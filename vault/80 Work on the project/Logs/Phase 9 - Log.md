@@ -1045,11 +1045,11 @@ Evidence log: `logs/phase9-download-test.txt` (local HTTP server on `127.0.0.1` 
 
 **Vault check**
 
-`python -B scripts/phase2_vault_check.py`: **PASS 7/7** (42 vault notes, 1,224,318 bytes; 193 public files scanned; 0 unresolved wikilinks; 560 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-restriction hits; log ).
+`python -B scripts/phase2_vault_check.py`: **PASS 7/7** (42 vault notes; 193 public files scanned; 0 unresolved wikilinks; 560 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-restriction hits; log `logs/phase2-vault-check.json`).
 
 **Git**
 
-- Main scripts/docs commit: recorded in the follow-up log commit.
+- Main scripts/docs commit: `cedac27`. This log update is the follow-up commit that records that hash.
 
 **Open / owner decision**
 
