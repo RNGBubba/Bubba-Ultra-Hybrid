@@ -1045,7 +1045,7 @@ Evidence log: `logs/phase9-download-test.txt` (local HTTP server on `127.0.0.1` 
 
 **Vault check**
 
-`python -B scripts/phase2_vault_check.py`: **PASS 7/7** (42 vault notes; 193 public files scanned; 0 unresolved wikilinks; 560 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-restriction hits; log `logs/phase2-vault-check.json`).
+`python -B scripts/phase2_vault_check.py`: **PASS 7/7** (0 unresolved wikilinks, 0 missing log refs, 0 forbidden personal name hits, 0 drive-restriction hits; run after the edits; mutable counts in log `logs/phase2-vault-check.json`).
 
 **Git**
 
