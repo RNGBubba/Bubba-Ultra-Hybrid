@@ -18,6 +18,7 @@ Usage:
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import sys
 import time
@@ -102,6 +103,15 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
     BACKUPS.mkdir(parents=True, exist_ok=True)
     LOGS.mkdir(parents=True, exist_ok=True)
     date = date or time.strftime("%Y-%m-%d")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date)):
+        return fail(f"--date must be YYYY-MM-DD, got {date!r}")
+    try:
+        time.strptime(str(date), "%Y-%m-%d")
+    except Exception:
+        return fail(f"--date must be a real date YYYY-MM-DD, got {date!r}")
+    for stale in sorted(bp.TEMP.glob(".backup-stage-*")):
+        if stale.is_dir():
+            shutil.rmtree(stale, ignore_errors=True)
     log_file = Path(log_path) if log_path else DEFAULT_LOG
     if not log_file.is_absolute():
         log_file = ROOT / log_file
@@ -205,6 +215,13 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
     lines.append(f"slot after: {slot_name}/{date}")
     lines.append(f"finished: {time.strftime('%Y-%m-%d %H:%M:%S')}")
     lines.append("RESULT: PASS")
+    if readme.is_file():
+        try:
+            with open(readme, "a", encoding="utf-8") as f:
+                f.write(f"- `{slot_name}\\{date}\\` holds the backup for **{label}** "
+                        f"(taken {time.strftime('%Y-%m-%d %H:%M:%S')}; log: `{log_file}`).\n")
+        except Exception:
+            pass
     log_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     return 0

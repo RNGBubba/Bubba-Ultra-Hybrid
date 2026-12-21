@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import phase7_common as p7  # noqa: E402
 import phase3_common as c  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 ROOT = c.ROOT
 LOGS = c.LOGS
@@ -17,7 +18,7 @@ WEBSITE_DIR = bp.WEBSITE
 WEBSITE_DATA = WEBSITE_DIR / "data"
 WEBSITE_JSON = CONFIGS / "website.json"
 SERVICE_HOST = "127.0.0.1"
-SERVICE_PORT = 8089
+SERVICE_PORT = sg.PORTS["website"]
 SERVICE_URL = f"http://{SERVICE_HOST}:{SERVICE_PORT}"
 GRAPH_URL = p7.SERVICE_URL
 JSPACE_URL = p7.JSPACE_URL
@@ -116,7 +117,7 @@ def stop_everything(website=None, graph=None, jspace=None, memory_shutdown=True)
         except Exception as e:
             out["memory_shutdown_error"] = f"{type(e).__name__}: {e}"
     try:
-        out["swap_unload"] = c.unload_all() if c.health_ok(8080, 0.5) else None
+        out["swap_unload"] = c.unload_all() if c.health_ok(sg.PORTS["llama_swap"], 0.5) else None
     except Exception as e:
         out["swap_unload_error"] = f"{type(e).__name__}: {e}"
     c.kill_all()

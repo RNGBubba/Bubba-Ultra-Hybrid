@@ -6,6 +6,7 @@ copies under tmp/ and checks 403/415 responses. No model is loaded. The live
 memory.db and graph.db are only read (hash check at start and end).
 """
 import hashlib
+import atexit
 import json
 import shutil
 import subprocess
@@ -89,6 +90,7 @@ def stop(proc, logf, port):
 def main():
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     checks = res["checks"]
+    atexit.register(shutil.rmtree, TEST_DIR, ignore_errors=True)
     if TEST_DIR.exists():
         shutil.rmtree(TEST_DIR)
     TEST_DIR.mkdir(parents=True, exist_ok=True)

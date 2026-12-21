@@ -77,7 +77,7 @@ def main():
     raw_tmp = json.loads(bp.PATHS_FILE.read_text(encoding="utf-8"))
     raw_tmp["temp"] = "tmp/_phase9_paths_web_test/checked_dir"
     tmp_paths.write_text(json.dumps(raw_tmp, indent=2), encoding="utf-8")
-    expected_root = Path(raw_tmp["root"])
+    expected_root = bp.resolve_root(raw_tmp)
 
     cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
     cfg["service"]["port"] = PORT
@@ -126,20 +126,21 @@ def main():
 
         raw_base = json.loads(bp.PATHS_FILE.read_text(encoding="utf-8"))
 
-        def path_file_refused(key, value):
+        def path_file_refused(loader, key, value):
             raw = json.loads(json.dumps(raw_base))
             raw[key] = value
             bad = TEST_DIR / "bad-paths.json"
             bad.write_text(json.dumps(raw), encoding="utf-8")
             try:
-                bp.load_paths(bad)
+                loader(bad)
                 return False
             except (ValueError, SystemExit):
                 return True
 
-        checks["read_paths_refuses_unc"] = path_file_refused("temp", r"\\server\share")
-        checks["load_paths_refuses_unc_root"] = path_file_refused("root", r"\\server\share")
-        checks["read_paths_refuses_outside_root"] = path_file_refused("models", "D:/outside_root/models")
+        checks["read_paths_refuses_unc"] = path_file_refused(bp.read_paths, "temp", r"\\server\share")
+        checks["load_paths_refuses_unc_root"] = path_file_refused(bp.load_paths, "root", r"\\server\share")
+        checks["read_paths_refuses_outside_root"] = path_file_refused(bp.read_paths, "models", "D:/outside_root/models")
+        checks["load_paths_refuses_outside_root"] = path_file_refused(bp.load_paths, "models", "D:/outside_root/models")
         t0 = time.perf_counter()
         try:
             ws.run_with_timeout(lambda: time.sleep(1.5), timeout=0.2)

@@ -141,8 +141,8 @@ def main():
         refs_total = 0
         for p in notes:
             text = open(p, encoding="utf-8", errors="replace").read()
-            for m in re.finditer(r"logs/[A-Za-z0-9_.*\-/]+", text):
-                ref = m.group(0).rstrip(".,);`'\"")
+            for m in re.finditer(r"logs[/\\][A-Za-z0-9_.*\-/\\]+", text):
+                ref = m.group(0).replace("\\", "/").rstrip(".,);`'\"")
                 refs_total += 1
                 full = os.path.join(str(ROOT), ref.replace("/", os.sep))
                 if not glob.glob(full):

@@ -33,6 +33,7 @@ LIVE_DB = MEM_DIR / "memory.db"
 sys.path.insert(0, str(ROOT / "scripts"))
 import phase3_common as c  # noqa: E402
 import stop_bubba as sb  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 
 def sha256(path):
@@ -98,24 +99,29 @@ def main():
         lines.append(f"tasklist error: {e}")
     try:
         ps2 = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' } | "
-               "Select-Object ProcessId,CommandLine | Format-List")
+               "ForEach-Object { $_.ProcessId.ToString() + ' | ' + $_.CommandLine }")
         r2 = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps2],
                             capture_output=True, text=True, timeout=30)
-        py_lines = [ln.strip() for ln in (r2.stdout or "").splitlines() if ln.strip()]
-        lines.append(f"python.exe processes: {len([l for l in py_lines if l.startswith('ProcessId')])}")
+        py_pids = []
+        for ln in (r2.stdout or "").splitlines():
+            ln = ln.strip()
+            if not ln or " | " not in ln:
+                continue
+            pid = ln.split(" | ", 1)[0].strip()
+            if pid not in (str(os.getpid()), str(os.getppid())):
+                py_pids.append(pid)
+        lines.append(f"python.exe processes besides this clean-stop script and its parent: {len(py_pids)}")
     except Exception as e:
         lines.append(f"python process check error: {e}")
 
     try:
-        ns = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=20).stdout
         listen = {}
-        for line in ns.splitlines():
-            m = re.match(r"\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)", line)
-            if m and 8080 <= int(m.group(1)) <= 8089:
-                listen[m.group(1)] = m.group(2)
-        lines.append(f"ports 8080-8089 listening: {json.dumps(listen) if listen else '(none)'}")
+        for port in sorted(sg.FIXED_PORTS):
+            if sg.port_open(port):
+                listen[str(port)] = sg.port_owner(port)
+        lines.append(f"ports {min(sg.FIXED_PORTS)}-{max(sg.FIXED_PORTS)} listening: {json.dumps(listen) if listen else '(none)'}")
     except Exception as e:
-        lines.append(f"netstat error: {e}")
+        lines.append(f"port check error: {e}")
 
     try:
         apps = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
@@ -141,6 +147,7 @@ def main():
     dbp = LIVE_DB
     if dbp.exists():
         conn = sqlite3.connect(str(dbp))
+        conn.execute("PRAGMA query_only=ON")
         counts_t = {}
         for t in ("raw", "episodes", "facts", "chunks", "entities", "summaries", "graph_nodes", "graph_edges", "searches"):
             counts_t[t] = conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
@@ -155,7 +162,7 @@ def main():
         lines.append(f"evidence {name}: {'present' if pth.exists() else 'missing'}"
                      + (f" ({pth.stat().st_size} bytes)" if pth.exists() else ""))
     try:
-        du = subprocess.run(["du", "-sk", str(ROOT / "backups")], capture_output=True, text=True, timeout=30).stdout.split()[0]
+        du = int(shutil.disk_usage(str(ROOT / "backups")).used // 1024)
         lines.append(f"backups size: {du} KB; slot3={sorted(p.name for p in (ROOT / 'backups/slot3').iterdir())}")
     except Exception as e:
         lines.append(f"backups check error: {e}")

@@ -37,6 +37,7 @@ SECTIONS = [("recall", "recall 18/18 + graph/J-Space"), ("long261k", "261k promp
 sys.path.insert(0, str(ROOT / "scripts"))
 import phase3_common as c  # noqa: E402
 import stop_bubba as sb  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 
 def sha256(path):
@@ -113,9 +114,9 @@ def main():
             if not ln or " | " not in ln:
                 continue
             pid = ln.split(" | ", 1)[0].strip()
-            if pid != str(os.getpid()):
+            if pid not in (str(os.getpid()), str(os.getppid())):
                 py_other.append(ln)
-        lines.append(f"python.exe processes besides this clean-stop script: {len(py_other)}")
+        lines.append(f"python.exe processes besides this clean-stop script and its parent: {len(py_other)}")
         for ln in py_other[:5]:
             lines.append("  python: " + ln[:220])
         py_ok = len(py_other) == 0
@@ -125,15 +126,13 @@ def main():
     listen = {}
     ports_ok = False
     try:
-        ns = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=20).stdout
-        for line in ns.splitlines():
-            m = re.match(r"\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)", line)
-            if m and 8080 <= int(m.group(1)) <= 8089:
-                listen[m.group(1)] = m.group(2)
+        for port in sorted(sg.FIXED_PORTS):
+            if sg.port_open(port):
+                listen[str(port)] = sg.port_owner(port)
         ports_ok = True
     except Exception as e:
-        lines.append(f"netstat error: {e}")
-    lines.append(f"ports 8080-8089 listening: {json.dumps(listen) if listen else '(none)'}")
+        lines.append(f"port check error: {e}")
+    lines.append(f"ports {min(sg.FIXED_PORTS)}-{max(sg.FIXED_PORTS)} listening: {json.dumps(listen) if listen else '(none)'}")
 
     try:
         apps = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
@@ -159,6 +158,7 @@ def main():
     db_ok = False
     if LIVE_DB.exists():
         conn = sqlite3.connect(str(LIVE_DB))
+        conn.execute("PRAGMA query_only=ON")
         counts_t = {}
         for t in ("raw", "episodes", "facts", "chunks", "entities", "summaries", "graph_nodes", "graph_edges", "searches"):
             counts_t[t] = conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
@@ -189,7 +189,7 @@ def main():
                      f"json={jp.stat().st_size if jp.exists() else 'missing'}B pass={pass_v}")
 
     try:
-        du = subprocess.run(["du", "-sk", str(ROOT / "backups")], capture_output=True, text=True, timeout=30).stdout.split()[0]
+        du = int(shutil.disk_usage(str(ROOT / "backups")).used // 1024)
         lines.append(f"backups size: {du} KB; slot3={sorted(p.name for p in (ROOT / 'backups/slot3').iterdir())}")
     except Exception as e:
         lines.append(f"backups check error: {e}")

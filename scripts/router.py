@@ -5,8 +5,8 @@ fields; Phase 7 adds the graph service fields.
 
 Reads config/drafter.json for the slot model, port and drafting mode,
 and reads config/memory.json, config/jspace.json and config/graph.json for the
-tool service descriptions. Calls the slot llama-server on 127.0.0.1:8082 (the selected slot
-model) with thinking off to classify the request, then applies plan §4.4 server
+tool service descriptions. Calls the slot llama-server on the slot port from
+service_guard.PORTS (the selected slot model) with thinking off to classify the request, then applies plan §4.4 server
 rules. When the slot model and a server rule disagree, the server rule wins.
 Every decision is appended to logs/router-decisions.jsonl under the root from config/paths.json.
 
@@ -27,6 +27,7 @@ import sys as _bp_sys
 from pathlib import Path as _bp_Path
 _bp_sys.path.insert(0, str(_bp_Path(__file__).resolve().parent))
 import bubba_paths as bp
+import service_guard as sg
 ROOT = bp.ROOT
 DRAFTER_JSON = bp.CONFIG / "drafter.json"
 MEMORY_JSON = bp.CONFIG / "memory.json"
@@ -49,13 +50,13 @@ def load_memory_service(path=MEMORY_JSON):
         if not isinstance(svc, dict):
             raise ValueError("service must be an object")
         host = svc.get("host", "127.0.0.1")
-        port = int(svc.get("port", 8084))
-        name = svc.get("name", "bubba-memory")
+        port = int(svc.get("port", sg.PORTS["memory"]))
+        name = svc.get("name", sg.SERVICE_NAMES["memory"])
         if host != "127.0.0.1" or port <= 0:
             raise ValueError("bad memory service host or port")
         available = True
     except Exception:
-        host, port, name = "127.0.0.1", 8084, "bubba-memory"
+        host, port, name = "127.0.0.1", sg.PORTS["memory"], sg.SERVICE_NAMES["memory"]
     address = f"http://{host}:{port}"
     return {"name": name, "address": address, "health": address + "/health",
             "available": available,
@@ -69,7 +70,7 @@ def load_jspace_service(path=JSPACE_JSON):
     loopback/tool-list checks; it does not probe the live service over HTTP.
     """
     tools = ["jspace_open", "jspace_write_step", "jspace_read", "jspace_list"]
-    host, port, name, data_dir = "127.0.0.1", 8087, "bubba-jspace", str(bp.JSPACE)
+    host, port, name, data_dir = "127.0.0.1", sg.PORTS["jspace"], sg.SERVICE_NAMES["jspace"], str(bp.JSPACE)
     available = False
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -100,7 +101,7 @@ def load_graph_service(path=GRAPH_JSON):
     """
     tools = ["graph_add_note", "graph_add_link", "graph_search", "graph_get",
              "graph_update_note", "graph_update_link", "graph_delete_note", "graph_delete_link"]
-    host, port, name, data_dir = "127.0.0.1", 8088, "bubba-graph", str(bp.GRAPH)
+    host, port, name, data_dir = "127.0.0.1", sg.PORTS["graph"], sg.SERVICE_NAMES["graph"], str(bp.GRAPH)
     available = False
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))

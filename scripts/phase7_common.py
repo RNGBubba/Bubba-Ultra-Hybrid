@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import phase6_common as p6  # noqa: E402
 import phase3_common as c  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 ROOT = c.ROOT
 LOGS = c.LOGS
@@ -20,10 +21,10 @@ MEMORY_JSON = CONFIGS / "memory.json"
 JSPACE_JSON = CONFIGS / "jspace.json"
 JSPACE_DIR = bp.JSPACE
 SERVICE_HOST = "127.0.0.1"
-SERVICE_PORT = 8088
+SERVICE_PORT = sg.PORTS["graph"]
 SERVICE_URL = f"http://{SERVICE_HOST}:{SERVICE_PORT}"
-MEMORY_URL = "http://127.0.0.1:8084"
-JSPACE_URL = "http://127.0.0.1:8087"
+MEMORY_URL = f"http://127.0.0.1:{sg.PORTS['memory']}"
+JSPACE_URL = f"http://127.0.0.1:{sg.PORTS['jspace']}"
 GRAPH_TOOL_PATHS = {
     "graph_add_note": "/tools/graph_add_note",
     "graph_add_link": "/tools/graph_add_link",
@@ -150,7 +151,7 @@ def stop_everything(graph=None, jspace=None, memory_shutdown=True):
         except Exception as e:
             out["memory_shutdown_error"] = f"{type(e).__name__}: {e}"
     try:
-        out["swap_unload"] = c.unload_all() if c.health_ok(8080, 0.5) else None
+        out["swap_unload"] = c.unload_all() if c.health_ok(sg.PORTS["llama_swap"], 0.5) else None
     except Exception as e:
         out["swap_unload_error"] = f"{type(e).__name__}: {e}"
     c.kill_all()

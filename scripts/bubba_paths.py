@@ -57,6 +57,14 @@ def read_paths(path=None):
             raise ValueError(f"paths.json {key!r} must not be a network path (UNC): {val}")
         if key != "root" and not _rel_ok(val):
             raise ValueError(f"paths.json {key!r} must not contain '..': {val}")
+    root = resolve_root(out)
+    for key in DIR_KEYS:
+        val = out.get(key)
+        if val is None or str(val).strip() == "":
+            continue
+        cand = resolve_value(val, root)
+        if is_unc_path(str(cand)) or not is_inside(cand, root):
+            raise ValueError(f"paths.json {key!r} must be inside the main folder {root}: {val}")
     return out
 
 

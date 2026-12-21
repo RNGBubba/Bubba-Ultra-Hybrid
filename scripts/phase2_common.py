@@ -111,9 +111,16 @@ def llama_process_count():
 
 
 def stop_all_llama():
-    if llama_process_count() > 0:
-        subprocess.run(["taskkill", "/F", "/IM", "llama-server.exe"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """Stop only llama-server PIDs recorded by the Bubba launcher or memory service.
+
+    Never kills by image name: a llama-server started outside Bubba stays alive.
+    Returns True when no llama-server.exe process remains.
+    """
+    try:
+        import stop_bubba as sb
+        sb.stop_recorded_processes(log=lambda *_args, **_kwargs: None)
+    except Exception:
+        pass
     for _ in range(20):
         if llama_process_count() <= 0:
             return True

@@ -60,7 +60,8 @@ def main():
     res["live_graph_db_hashes"] = live_hash
     test_db = TEST_DIR / "graph" / "graph.db"
     if live_db.exists():
-        src = sqlite3.connect(f"file:{live_db}?mode=ro", uri=True)
+        # immutable=1 keeps the read-only backup from creating -wal/-shm sidecars on the live DB
+        src = sqlite3.connect(f"file:{live_db.as_posix()}?mode=ro&immutable=1", uri=True)
         dst = sqlite3.connect(str(test_db))
         src.backup(dst)
         dst.close()

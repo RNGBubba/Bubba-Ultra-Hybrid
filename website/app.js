@@ -89,8 +89,23 @@ function showToast(msg, isError = false) {
   state.toastTimer = setTimeout(() => { t.className = 'toast'; }, 3400);
 }
 
-async function fetchJson(url, options = {}) {
-  const r = await fetch(url, options);
+async function fetchJson(url, options = {}, timeoutMs = 0) {
+  let timer = null;
+  const opts = { ...options };
+  if (timeoutMs > 0 && !opts.signal) {
+    const ctrl = new AbortController();
+    opts.signal = ctrl.signal;
+    timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  }
+  let r;
+  try {
+    r = await fetch(url, opts);
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} s`);
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (!r.ok) {
@@ -384,7 +399,7 @@ function renderModels(swap, models, runningIds) {
 
   const unload = $('#unload-btn');
   unload.disabled = !(swap.online && runningIds.length);
-  if (!state.unloadArmed) unload.textContent = 'Unload all models';
+  if (!state.unloadArmed) unload.textContent = 'Unload llama-swap models';
 }
 
 function renderServices(services) {
@@ -746,7 +761,7 @@ async function sendChat(message, toolOverride) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: text, model, tool: toolSel, thinking, history: prior })
-    });
+    }, 305000);
     typing.remove();
     appendAssistantMessage(res);
     state.history.push({ role: 'assistant', content: res.reply || '' });
@@ -756,7 +771,7 @@ async function sendChat(message, toolOverride) {
   } catch (e) {
     typing.remove();
     appendAssistantMessage({ error: e.message || 'Request failed' });
-    state.history.pop();
+    state.history.push({ role: 'assistant', content: `Error: ${e.message || 'Request failed'}` });
     setChatStatus('Request failed: ' + (e.message || 'unknown error'), 'offline');
     showToast(e.message || 'Chat request failed', true);
   } finally {
@@ -784,14 +799,14 @@ function clearChat() {
 function armUnloadButton() {
   state.unloadArmed = true;
   const btn = $('#unload-btn');
-  btn.textContent = 'Click again to unload all';
+  btn.textContent = 'Click again to unload llama-swap models';
   btn.classList.add('confirm');
   btn.disabled = false;
   clearTimeout(state.unloadTimer);
   state.unloadTimer = setTimeout(() => {
     state.unloadArmed = false;
     btn.classList.remove('confirm');
-    btn.textContent = 'Unload all models';
+    btn.textContent = 'Unload llama-swap models';
     if (state.status) renderModels(state.status.llama_swap || {}, (state.status.llama_swap || {}).models || [], (state.status.llama_swap || {}).running_ids || []);
   }, 4000);
 }
@@ -799,7 +814,7 @@ function armUnloadButton() {
 async function handleUnload() {
   if (!state.unloadArmed) {
     armUnloadButton();
-    showToast('Click the button again to unload all models.');
+    showToast('Click the button again to unload the llama-swap models.');
     return;
   }
   clearTimeout(state.unloadTimer);
@@ -810,11 +825,11 @@ async function handleUnload() {
   btn.textContent = 'Unloading...';
   try {
     const res = await fetchJson('/api/models/unload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    showToast(res.running && res.running.length === 0 ? 'All models unloaded.' : 'Unload request sent.');
+    showToast(res.running && res.running.length === 0 ? 'Llama-swap models unloaded.' : 'Unload request sent.');
     await loadStatus(true);
   } catch (e) {
     showToast(e.message || 'Unload failed', true);
-    btn.textContent = 'Unload all models';
+    btn.textContent = 'Unload llama-swap models';
     await loadStatus(true);
   }
 }

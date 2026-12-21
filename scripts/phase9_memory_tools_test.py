@@ -13,6 +13,7 @@ import http.client
 import json
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -176,6 +177,11 @@ def main():
             "http_save_entity_too_long_400": ("/tools/memory_save", {"text": "x", "entities": ["e" * 201]}),
             "http_save_too_many_triples_400": ("/tools/memory_save", {"text": "x", "triples": [["a", "b", "c"]] * 101}),
             "http_save_triple_too_long_400": ("/tools/memory_save", {"text": "x", "triples": [["a" * 1001, "b", "c"]]}),
+            "http_save_session_too_long_400": ("/tools/memory_save", {"text": "x", "session": "s" * 201}),
+            "http_save_source_too_long_400": ("/tools/memory_save", {"text": "x", "source": "s" * 201}),
+            "http_save_tags_wrong_type_400": ("/tools/memory_save", {"text": "x", "tags": "one"}),
+            "http_save_too_many_tags_400": ("/tools/memory_save", {"text": "x", "tags": ["t"] * 51}),
+            "http_save_tag_too_long_400": ("/tools/memory_save", {"text": "x", "tags": ["t" * 201]}),
         }
         for check_name, (path, payload) in bad_http.items():
             st, _ = request("POST", path, payload, origin="http://127.0.0.1:8089")
@@ -311,6 +317,29 @@ def main():
         checks["save_accepts_valid_lists"] = (
             good.get("ok") is True and after_good == 61
             and "Alice" in (good.get("entities") or []))
+        long_text = "Longword " * 300  # 2700 chars with no sentence break
+        checks["split_facts_clips_long_part"] = (
+            len(ms.split_facts(long_text)) >= 2
+            and all(len(p) <= ms.MAX_FACT_CHARS for p in ms.split_facts(long_text))
+            and "".join(ms.split_facts(long_text)).replace(" ", "") == long_text.replace(" ", ""))
+        clamp_mgr.save({"text": long_text})
+        conn = sqlite3.connect(str(TEST_DIR / "clamp" / "memory.db"))
+        long_rows = [r[0] for r in conn.execute("SELECT text FROM facts WHERE id > 61 ORDER BY id")]
+        conn.close()
+        checks["save_long_text_split_ok"] = (
+            len(long_rows) >= 2 and all(len(r) <= 2000 for r in long_rows)
+            and "".join(reversed(long_rows)).replace(" ", "") == long_text.replace(" ", ""))
+        dead_proc = subprocess.Popen([sys.executable, "-B", "-c", "pass"])
+        dead_proc.wait(timeout=10)
+        dead_file = TEST_DIR / "dead-children.json"
+        dead_file.write_text(json.dumps({str(dead_proc.pid): {
+            "pid": dead_proc.pid, "key": "embed", "port": clamp_mgr.models["embed"]["port"],
+            "model": "dead.gguf"}}), encoding="utf-8")
+        old_children_file = clamp_mgr.children_file
+        clamp_mgr.children_file = dead_file
+        clamp_mgr._cleanup_stale_children()
+        clamp_mgr.children_file = old_children_file
+        checks["stale_child_dead_entry_pruned"] = json.loads(dead_file.read_text(encoding="utf-8")) == {}
         checks["graph_lookup_hops_high_clamped_to_4"] = clamp_mgr.graph_lookup(
             {"entity": "Alice", "hops": 99}).get("hops") == 4
         checks["graph_lookup_hops_low_clamped_to_1"] = clamp_mgr.graph_lookup(

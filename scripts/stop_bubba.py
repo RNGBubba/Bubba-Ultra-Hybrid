@@ -207,32 +207,59 @@ def load_json(path):
         return {}
 
 
+def _save_children(data):
+    try:
+        tmp = CHILDREN_FILE.with_name(CHILDREN_FILE.name + ".tmp-" + str(os.getpid()))
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(tmp, CHILDREN_FILE)
+    except Exception:
+        pass
+
+
 def stop_memory_children(log=print):
     children = load_json(CHILDREN_FILE)
-    for key, ent in children.items():
+    changed = False
+    for key, ent in list(children.items()):
         if not isinstance(ent, dict):
+            children.pop(key, None)
+            changed = True
             continue
         pid = ent.get("pid") or key
         port = ent.get("port")
-        if pid is None:
+        try:
+            pid_int = int(pid)
+        except Exception:
+            children.pop(key, None)
+            changed = True
             continue
-        if not port_open(port or 0) and not pid_alive(pid):
+        listening = bool(port and port_open(port))
+        if not listening and not pid_alive(pid_int):
+            children.pop(key, None)
+            changed = True
             continue
-        info = process_info(pid)
+        info = process_info(pid_int)
         if info is None:
+            children.pop(key, None)
+            changed = True
             continue
         if "error" in info:
-            log(f"[refuse] memory child pid {pid}: {info['error']}")
+            log(f"[refuse] memory child pid {pid_int}: {info['error']}")
             continue
         name = (info.get("name") or "").lower()
         model = ent.get("model") or ""
-        ok_model = _contains_path(info.get("cmd"), model) if model else True
-        if name != "llama-server.exe" or not ok_model:
-            log(f"[refuse] pid {pid} on port {port} is {info.get('name')!r} and not the recorded "
-                f"memory child; not killed")
+        ok_model = _contains_path(info.get("cmd"), model) if model else False
+        owner = port_owner(port) if listening else pid_int
+        ok_port = (not listening) or owner == pid_int
+        if name != "llama-server.exe" or not ok_model or not ok_port:
+            log(f"[refuse] pid {pid_int} on port {port} is {info.get('name')!r} and not the recorded "
+                f"memory child (model match={ok_model}, port owner match={ok_port}); not killed")
             continue
-        taskkill_pid(pid)
-        log(f"[stop] memory child pid {pid} on port {port} was still alive; stopped")
+        taskkill_pid(pid_int)
+        children.pop(key, None)
+        changed = True
+        log(f"[stop] memory child pid {pid_int} on port {port} was still alive; stopped")
+    if changed:
+        _save_children(children)
 
 
 def stop_recorded_processes(log=print):
@@ -257,7 +284,9 @@ def stop_recorded_processes(log=print):
 
     rec_ports = []
     for name in ("website", "graph", "jspace", "memory"):
-        entry = pids.get(name) or {}
+        entry = pids.get(name)
+        if not isinstance(entry, dict):
+            entry = {}
         port = service_port(name, entry)
         if entry.get("pid"):
             rec_ports.append(port)
@@ -265,7 +294,9 @@ def stop_recorded_processes(log=print):
         summary["shutdown"].append({"name": name, "port": port, "status": status})
     wait_ports_closed(rec_ports or SERVICE_PORTS, seconds=6.0)
     for name in ("website", "graph", "jspace", "memory"):
-        info = pids.get(name) or {}
+        info = pids.get(name)
+        if not isinstance(info, dict):
+            info = {}
         pid = info.get("pid")
         if not pid:
             continue
@@ -284,7 +315,9 @@ def stop_recorded_processes(log=print):
     # Memory child ports can stay open if the memory service was force-killed.
     stop_memory_children(log=log)
     summary["children"] = list(load_json(CHILDREN_FILE).keys())
-    swap = pids.get("llama_swap") or {}
+    swap = pids.get("llama_swap")
+    if not isinstance(swap, dict):
+        swap = {}
     pid = swap.get("pid")
     if pid:
         pinfo = process_info(pid)

@@ -159,8 +159,9 @@ def model_healthy(port, alias, timeout=1.5):
     return any(isinstance(m, dict) and m.get("id") == alias for m in data)
 
 
-def swap_healthy(port=8080, timeout=1.0):
+def swap_healthy(port=None, timeout=1.0):
     """True only when llama-swap answers /health and /running with its JSON shape."""
+    port = PORTS["llama_swap"] if port is None else int(port)
     if not port_open(port, "127.0.0.1", timeout=timeout):
         return False
     try:

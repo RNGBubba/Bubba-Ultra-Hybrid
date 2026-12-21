@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bubba memory service (Phase 5) on 127.0.0.1:8084.
+"""Bubba memory service (Phase 5) on the memory port from service_guard.PORTS.
 
 Six linked tiers + unified graph + Graph RAG, all stored in the memory database set by config/paths.json and config/memory.json:
   1. raw       - verbatim saved text, source, session, time
@@ -10,7 +10,8 @@ Six linked tiers + unified graph + Graph RAG, all stored in the memory database 
   6. summaries - per-session rollups linked to facts
 
 The two memory models are llama.cpp llama-server processes started on demand on
-127.0.0.1:8085 (embedding, /v1/embeddings) and 127.0.0.1:8086 (reranker, /v1/rerank):
+the embed and rerank ports from service_guard.PORTS (embedding, /v1/embeddings;
+reranker, /v1/rerank):
   - GPU when the card has at least gpu_min_free_mib free (e.g. Mode A + room).
   - CPU/RAM when VRAM is tight (Mode B/C/D): both models when RAM allows, one at
     a time when RAM is tight (Mode B); beside Mode C (ephemeral_modes) the pair is
@@ -215,14 +216,33 @@ def extract_entities(text):
     return out[:20]
 
 
+MAX_FACT_CHARS = 2000
+MAX_FACTS = 50
+
+
 def split_facts(text):
+    """Split text into facts; long parts are cut at word boundaries under the fact cap."""
     t = (text or "").strip()
     if not t:
         return []
     parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", t) if s.strip()]
     if not parts:
         parts = [t]
-    return parts[:12]
+    out = []
+    for part in parts:
+        while len(part) > MAX_FACT_CHARS and len(out) < MAX_FACTS:
+            cut = part.rfind(" ", 0, MAX_FACT_CHARS + 1)
+            if cut < MAX_FACT_CHARS // 2:
+                cut = MAX_FACT_CHARS
+            piece = part[:cut].strip()
+            if piece:
+                out.append(piece)
+            part = part[cut:].strip()
+        if len(out) >= MAX_FACTS:
+            break
+        if part:
+            out.append(part)
+    return out[:MAX_FACTS]
 
 
 def clip_text(s, n=600):
@@ -377,7 +397,11 @@ class MemoryManager:
 
     def _forget_child(self, pid):
         data = self._read_children()
-        if data.pop(str(int(pid)), None) is not None:
+        try:
+            key = str(int(pid))
+        except Exception:
+            key = str(pid)
+        if data.pop(key, None) is not None:
             self._write_children(data)
 
     def _process_image(self, pid):
@@ -400,17 +424,54 @@ class MemoryManager:
                 return parts[0].strip()
         return None
 
-    def _cleanup_stale_children(self):
-        """Stop a leftover listener on the embed/rerank ports only if it is our recorded llama-server child."""
+    def _process_command(self, pid):
+        """Return (command line, image path) for a live PID, or ('', '') on failure."""
+        script = (
+            f"$p = Get-CimInstance Win32_Process -Filter \"ProcessId={int(pid)}\" -ErrorAction SilentlyContinue; "
+            "if ($null -ne $p) { Write-Output ('CMD=' + $p.CommandLine); "
+            "Write-Output ('EXE=' + $p.ExecutablePath) }"
+        )
         try:
-            r = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=15)
+            out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script],
+                                 capture_output=True, text=True, timeout=20)
+        except Exception:
+            return "", ""
+        cmd = exe = ""
+        for line in out.stdout.splitlines():
+            if line.startswith("CMD="):
+                cmd = line[4:].strip()
+            elif line.startswith("EXE="):
+                exe = line[4:].strip()
+        return cmd, exe
+
+    def _cleanup_stale_children(self):
+        """Stop a leftover listener on the embed/rerank ports only if it is our recorded llama-server child.
+
+        Uses service_guard.port_owner for the listener PID, checks the image name, the
+        recorded model path in the command line and the recorded port, and prunes dead
+        entries from the children state file.
+        """
+        try:
+            recorded = self._read_children()
+            for key, ent in list(recorded.items()):
+                if not isinstance(ent, dict):
+                    self._forget_child(key)
+                    continue
+                pid = ent.get("pid") or key
+                try:
+                    pid_int = int(pid)
+                except Exception:
+                    self._forget_child(key)
+                    continue
+                if self._process_image(pid_int) is None:
+                    self._forget_child(pid_int if str(pid_int) in recorded else key)
             recorded = self._read_children()
             own_ports = (int(self.models["embed"]["port"]), int(self.models["rerank"]["port"]))
             listeners = {}
-            for line in r.stdout.splitlines():
-                m = re.match(r"\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)", line)
-                if m and int(m.group(1)) in own_ports:
-                    listeners[int(m.group(2))] = int(m.group(1))
+            for port in own_ports:
+                owner = sg.port_owner(port)
+                if owner:
+                    listeners[int(owner)] = int(port)
             for pid, port in listeners.items():
                 ent = recorded.get(str(pid))
                 if not ent:
@@ -422,6 +483,11 @@ class MemoryManager:
                     continue
                 if int(ent.get("port", -1)) != int(port):
                     self.log(f"refusing to stop pid {pid} on port {port}: recorded port is {ent.get('port')!r}")
+                    continue
+                model = str(ent.get("model") or "")
+                cmd, _exe = self._process_command(pid)
+                if model and (not cmd or os.path.normcase(model).replace("/", "\\") not in os.path.normcase(cmd).replace("/", "\\")):
+                    self.log(f"refusing to stop pid {pid} on port {port}: command line does not hold recorded model {model}")
                     continue
                 p.stop_pid(pid)
                 self._forget_child(pid)
@@ -514,7 +580,7 @@ class MemoryManager:
 
     def _swap_running(self):
         try:
-            st, body, _e = p.http_request("GET", f"http://{p.HOST}:8080/running", timeout=0.3)
+            st, body, _e = p.http_request("GET", f"http://{p.HOST}:{sg.PORTS['llama_swap']}/running", timeout=0.3)
             if st == 200 and isinstance(body, dict):
                 return [r.get("model") for r in body.get("running", [])]
         except Exception:
@@ -691,7 +757,27 @@ class MemoryManager:
                 if len(f) > 2000:
                     raise ValueError(f"facts[{i}] is too long (max 2000 chars)")
             session = str(req.get("session") or "default")
+            if len(session) > 200:
+                raise ValueError("session is too long (max 200 chars)")
             source = str(req.get("source") or "api")
+            if len(source) > 200:
+                raise ValueError("source is too long (max 200 chars)")
+            tags = req.get("tags")
+            if tags is None:
+                tags = []
+            elif not isinstance(tags, list):
+                raise ValueError("tags must be a list of strings")
+            elif len(tags) > 50:
+                raise ValueError("tags is too long (max 50 items)")
+            else:
+                clean_tags = []
+                for i, tag in enumerate(tags):
+                    if not isinstance(tag, str) or not tag.strip():
+                        raise ValueError(f"tags[{i}] must be a non-empty string")
+                    if len(tag.strip()) > 200:
+                        raise ValueError(f"tags[{i}] is too long (max 200 chars)")
+                    clean_tags.append(tag.strip())
+                tags = clean_tags
             triples_raw = req.get("triples")
             if triples_raw is None:
                 triples = []
@@ -775,7 +861,7 @@ class MemoryManager:
                 for i, f in enumerate(facts):
                     fact_cur = conn.execute(
                         "INSERT INTO facts(ts,session,raw_id,episode_id,text,tags) VALUES (?,?,?,?,?,?)",
-                        (ts, session, raw_id, episode_id, f, json.dumps(req.get("tags") or [])))
+                        (ts, session, raw_id, episode_id, f, json.dumps(tags)))
                     fid = fact_cur.lastrowid
                     fact_ids.append(fid)
                     chunk_cur = conn.execute(
@@ -1237,7 +1323,7 @@ def make_handler(manager):
                     return
                 if not sg.origin_allowed(self.headers.get("Origin"), manager.port,
                                          allowed_ports=(sg.WEBSITE_PORT,)):
-                    self._send(403, {"ok": False, "error": "cross-origin GET blocked; only the local website (8089) may call this service"})
+                    self._send(403, {"ok": False, "error": f"cross-origin GET blocked; only the local website ({sg.WEBSITE_PORT}) may call this service"})
                     return
                 path = self.path.split("?", 1)[0]
                 if path == "/health":
@@ -1273,7 +1359,7 @@ def make_handler(manager):
                     return
                 if not sg.origin_allowed(self.headers.get("Origin"), manager.port,
                                          allowed_ports=(sg.WEBSITE_PORT,)):
-                    self._send(403, {"ok": False, "error": "cross-origin POST blocked; only the local website (8089) may call this service"})
+                    self._send(403, {"ok": False, "error": f"cross-origin POST blocked; only the local website ({sg.WEBSITE_PORT}) may call this service"})
                     return
                 if not sg.content_type_is_json(self.headers.get("Content-Type")):
                     self._send(415, {"ok": False, "error": "POST requests must use Content-Type: application/json"})
@@ -1324,7 +1410,7 @@ def make_handler(manager):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Bubba memory service on 127.0.0.1:8084")
+    ap = argparse.ArgumentParser(description=f"Bubba memory service on 127.0.0.1:{sg.PORTS['memory']}")
     ap.add_argument("--config", default=str(DEFAULT_CONFIG))
     ap.add_argument("--host", default=None)
     ap.add_argument("--port", type=int, default=None)

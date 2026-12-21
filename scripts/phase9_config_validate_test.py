@@ -8,6 +8,7 @@ Checks:
 - The XML-leak detector flags a <function_calls> block.
 No model is loaded. Live config/llama-swap.yaml is not changed by this test.
 """
+import atexit
 import copy
 import json
 import shutil
@@ -42,6 +43,7 @@ def run_main(argv):
 def main():
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     checks = res["checks"]
+    atexit.register(shutil.rmtree, TEST_DIR, ignore_errors=True)
     if TEST_DIR.exists():
         shutil.rmtree(TEST_DIR)
     TEST_DIR.mkdir(parents=True, exist_ok=True)
@@ -207,6 +209,52 @@ def main():
         sc.load_website, base_website, "website", lambda c: c["service"].__setitem__("port", 9090))
     checks["accepts_real_website_config"] = sc.load_website(bp.CONFIG / "website.json")["service"]["port"] == 8089
 
+    # 3b3. stack modules build every port from service_guard (no literal stack ports)
+    import re as _re
+    port_literal = _re.compile(r"(?<!\d)(?:808[0-9]|1808[0-9])(?!\d)")
+    stack_modules = ("phase3_slot_config.py", "phase5_common.py", "phase7_common.py",
+                     "phase8_common.py", "router.py", "memory_service.py")
+    literal_hits = [name for name in stack_modules
+                    if port_literal.search((bp.ROOT / "scripts" / name).read_text(encoding="utf-8"))]
+    checks["stack_modules_no_literal_ports"] = not literal_hits
+
+    # 3b4. Ornith entry validation and quoted aliases
+    def ornith_entry_rejects(mutate):
+        cfg = copy.deepcopy(base_ornith)
+        mutate(cfg)
+        p = TEST_DIR / "ornith-entry-bad.json"
+        p.write_text(json.dumps(cfg), encoding="utf-8")
+        try:
+            sc.load_ornith(p)
+            return False
+        except SystemExit:
+            return True
+
+    _k0 = next(iter(base_ornith["entries"]))
+    checks["rejects_ornith_entry_ctx_string"] = ornith_entry_rejects(
+        lambda c: c["entries"][_k0].__setitem__("ctx", "4096"))
+    checks["rejects_ornith_entry_mtp_string"] = ornith_entry_rejects(
+        lambda c: c["entries"][_k0].__setitem__("mtp", "yes"))
+    checks["rejects_ornith_entry_name_missing"] = ornith_entry_rejects(
+        lambda c: c["entries"][_k0].pop("name", None))
+    checks["rejects_ornith_flag_newline"] = ornith_entry_rejects(
+        lambda c: c["flags"].append("--alias x\n--port 1"))
+    checks["generated_alias_is_quoted"] = bool(
+        text and '--alias "bubba-4b"' in text
+        and all(f'--alias "{eid}"' in text for eid in base_ornith["entries"]))
+
+    # 3b5. website health checks require status ok, expected service name and port
+    checks["website_health_accepts_expected"] = ws.health_payload_ok(
+        {"status": "ok", "service": "bubba-memory", "port": 8084}, "bubba-memory", 8084) is True
+    checks["website_health_rejects_bad_service"] = ws.health_payload_ok(
+        {"status": "ok", "service": "foreign", "port": 8084}, "bubba-memory", 8084) is False
+    checks["website_health_rejects_bad_port"] = ws.health_payload_ok(
+        {"status": "ok", "service": "bubba-memory", "port": 9999}, "bubba-memory", 8084) is False
+    checks["website_health_rejects_non_ok"] = ws.health_payload_ok(
+        {"status": "starting", "service": "bubba-memory", "port": 8084}, "bubba-memory", 8084) is False
+    checks["website_swap_health_requires_ok"] = (
+        ws.swap_health_ok({"status": "ok"}) is True and ws.swap_health_ok({"ok": True}) is False)
+
     # 3c. prompts and auto keywords live in config/website-prompts.json, not in the service source
     prompts_path = bp.CONFIG / "website-prompts.json"
     prompts_data = json.loads(prompts_path.read_text(encoding="utf-8")) if prompts_path.is_file() else {}
@@ -258,6 +306,10 @@ def main():
             d6t.get("rule") == "6" and "memory service available: true" in d6t.get("reason", ""))
         checks["router_memory_unavailable_on_bad_config"] = rt.load_memory_service(
             TEST_DIR / "no_such_memory.json")["available"] is False
+        checks["router_defaults_come_from_port_map"] = bool(
+            rt.load_memory_service(TEST_DIR / "no_such_memory.json")["address"]
+            == f"http://127.0.0.1:{rt.sg.PORTS['memory']}" and rt.JSPACE_SERVICE["address"].endswith(
+            f":{rt.sg.PORTS['jspace']}") and rt.GRAPH_SERVICE["address"].endswith(f":{rt.sg.PORTS['graph']}"))
     finally:
         rt.MEMORY_SERVICE = old_mem
         rt.classify = orig_classify

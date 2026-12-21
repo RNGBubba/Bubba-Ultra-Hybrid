@@ -111,6 +111,26 @@ def clip(text, n):
     return text if len(text) <= n else text[: max(0, n - 3)] + "..."
 
 
+def health_payload_ok(body, expected_service=None, expected_port=None):
+    """True only when /health is a JSON object with status ok, the expected service and port."""
+    if not isinstance(body, dict) or body.get("status") != "ok":
+        return False
+    if expected_service is not None and body.get("service") != expected_service:
+        return False
+    if expected_port is not None:
+        try:
+            if body.get("port") is None or int(body["port"]) != int(expected_port):
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def swap_health_ok(body):
+    """True only when llama-swap /health is a JSON object with status ok."""
+    return isinstance(body, dict) and body.get("status") == "ok"
+
+
 class MEMORYSTATUSEX(ctypes.Structure):
     _fields_ = [
         ("dwLength", ctypes.c_ulong),
@@ -472,8 +492,13 @@ class WebsiteService:
         h = http_json("GET", base + "/health", timeout=0.8)
         out["health"] = {"http_status": h["status"], "status": clip(h["body"], 80),
                          "elapsed_ms": h["elapsed_ms"], "error": h["error"]}
-        if h["status"] != 200:
-            out["errors"].append(f"health: {h['error'] or ('HTTP ' + str(h['status']))}")
+        if h["status"] != 200 or not swap_health_ok(h["body"]):
+            out["errors"].append(f"health: {h['error'] or ('HTTP ' + str(h['status']) + ' (not llama-swap)')}")
+            return out
+        rr = http_json("GET", base + "/running", timeout=1.5)
+        rows = rr["body"].get("running") if isinstance(rr["body"], dict) else None
+        if rr["status"] != 200 or not isinstance(rows, list):
+            out["errors"].append(f"/running: {rr['error'] or ('HTTP ' + str(rr['status']) + ' (bad shape)')}")
             return out
         out["online"] = True
         mr = http_json("GET", base + "/v1/models", timeout=1.5)
@@ -489,22 +514,16 @@ class WebsiteService:
                                       "owned_by": m.get("owned_by")})
         else:
             out["errors"].append(f"/v1/models: {mr['error'] or ('HTTP ' + str(mr['status']))}")
-        rr = http_json("GET", base + "/running", timeout=1.5)
-        if rr["status"] == 200:
-            body = rr["body"]
-            rows = body.get("running") if isinstance(body, dict) else body
-            for r in (rows or []):
-                if isinstance(r, str):
-                    out["running"].append({"model": r, "state": "ready"})
-                elif isinstance(r, dict):
-                    item = dict(r)
-                    model = item.get("model") or item.get("id") or item.get("name")
-                    if model and not item.get("model"):
-                        item["model"] = model
-                    out["running"].append(item)
-            out["running_ids"] = [r.get("model") for r in out["running"] if r.get("model")]
-        else:
-            out["errors"].append(f"/running: {rr['error'] or ('HTTP ' + str(rr['status']))}")
+        for r in rows:
+            if isinstance(r, str):
+                out["running"].append({"model": r, "state": "ready"})
+            elif isinstance(r, dict):
+                item = dict(r)
+                model = item.get("model") or item.get("id") or item.get("name")
+                if model and not item.get("model"):
+                    item["model"] = model
+                out["running"].append(item)
+        out["running_ids"] = [r.get("model") for r in out["running"] if r.get("model")]
         return out
 
     def get_service_state(self, key):
@@ -515,12 +534,17 @@ class WebsiteService:
         out["health"] = h["body"] if h["status"] == 200 else None
         out["health_status"] = h["status"]
         out["health_elapsed_ms"] = h["elapsed_ms"]
+        want_name = sg.SERVICE_NAMES.get(key)
+        want_port = sg.SERVICE_PORTS.get(key)
         if h["status"] != 200:
             out["error"] = h["error"] or f"health HTTP {h['status']}"
             return out
+        if not health_payload_ok(h["body"], want_name, want_port):
+            out["error"] = (f"health reply on {base} is not the expected service "
+                            f"{want_name or key} on port {want_port}")
+            return out
         out["online"] = True
-        if isinstance(h["body"], dict) and h["body"].get("service"):
-            out["name"] = h["body"]["service"]
+        out["name"] = want_name or key
         sr = http_json("GET", base + "/stats", timeout=1.5)
         if sr["status"] == 200:
             out["stats"] = sr["body"]
@@ -583,7 +607,8 @@ class WebsiteService:
         out["database_bytes"] = total_bytes
         conn = None
         try:
-            conn = sqlite3.connect(f"file:{dbp.as_posix()}?mode=ro", uri=True, timeout=3)
+            conn = sqlite3.connect(str(dbp), timeout=3)
+            conn.execute("PRAGMA query_only=ON")
             conn.row_factory = sqlite3.Row
             notes = []
             for r in conn.execute("SELECT id, title, text, tags, created, updated FROM notes "
@@ -909,9 +934,9 @@ class WebsiteService:
     def unload_models(self, wait_s=20.0):
         base = self.upstreams["llama_swap"]
         health = http_json("GET", base + "/health", timeout=0.8)
-        if health["status"] != 200:
+        if health["status"] != 200 or not swap_health_ok(health["body"]):
             raise UpstreamDown(f"llama-swap is not reachable at {base} "
-                               f"({health['error'] or ('HTTP ' + str(health['status']))})")
+                               f"({health['error'] or ('HTTP ' + str(health['status']) + ' (not llama-swap)')})")
         res = http_json("POST", base + "/api/models/unload", body=None, timeout=15)
         if res["status"] is None:
             raise UpstreamDown(f"llama-swap is not reachable at {base} ({res['error']})")

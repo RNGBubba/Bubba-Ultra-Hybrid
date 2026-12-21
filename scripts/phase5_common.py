@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import phase3_common as c  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 ROOT = c.ROOT
 LOGS = c.LOGS
@@ -19,9 +20,9 @@ MEMORY_JSON = CONFIGS / "memory.json"
 EMBED_MODEL = MODELS / "Qwen3-Embedding-0.6B-Q8_0.gguf"
 RERANK_MODEL = MODELS / "qwen3-reranker-0.6b-q8_0.gguf"
 SERVICE_HOST = "127.0.0.1"
-SERVICE_PORT = 8084
-EMBED_PORT = 8085
-RERANK_PORT = 8086
+SERVICE_PORT = sg.PORTS["memory"]
+EMBED_PORT = sg.PORTS["memory_embed"]
+RERANK_PORT = sg.PORTS["memory_rerank"]
 SERVICE_URL = f"http://{SERVICE_HOST}:{SERVICE_PORT}"
 
 HOST = c.HOST

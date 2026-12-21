@@ -162,7 +162,7 @@ def main():
             proc.poll() is None and healthy(port) and marker_lines(marker) == 1)
 
         stop_sources = [bp.ROOT / "scripts" / n for n in (
-            "phase3_common.py", "stop_bubba.py", "phase8_clean_stop.py",
+            "phase2_common.py", "phase3_common.py", "stop_bubba.py", "phase8_clean_stop.py",
             "phase9_clean_stop_part2a.py", "phase9_clean_stop_part2b.py",
             "phase9_clean_stop_mem_end.py", "phase9_clean_stop_jspace_fix.py",
             "phase9_clean_stop_part3.py")]
@@ -172,6 +172,79 @@ def main():
             if "/IM" in src or "Stop-Process -Id" in src or "CommandLine -match" in src:
                 bad_src.append(p.name)
         checks["stop_code_has_no_image_name_kill"] = not bad_src
+        p2_src = (bp.ROOT / "scripts" / "phase2_common.py").read_text(encoding="utf-8")
+        checks["phase2_common_stop_uses_recorded_pids"] = (
+            "stop_recorded_processes" in p2_src and "taskkill" not in p2_src)
+
+        # corrupt PID file values must not crash stop_bubba
+        corrupt_pids = TEST_DIR / "corrupt-pids.json"
+        corrupt_pids.write_text(json.dumps({
+            "website": "not-a-dict", "graph": [1, 2], "llama_swap": 5, "memory": None}),
+            encoding="utf-8")
+        empty_children = TEST_DIR / "empty-children.json"
+        empty_children.write_text("{}", encoding="utf-8")
+        sb.PID_FILE = corrupt_pids
+        sb.CHILDREN_FILE = empty_children
+        try:
+            corrupt_summary = sb.stop_recorded_processes(log=lambda *_a: None)
+            checks["corrupt_pid_file_values_refused"] = (
+                isinstance(corrupt_summary, dict) and len(corrupt_summary.get("shutdown") or []) == 4)
+        except Exception:
+            checks["corrupt_pid_file_values_refused"] = False
+
+        # dead memory-child entries are pruned from memory-children.json
+        dead_children = TEST_DIR / "dead-children.json"
+        dead_children.write_text(json.dumps({
+            "999999": {"pid": 999999, "key": "embed", "port": free_port(), "model": "x.gguf"},
+            "bad": "not-a-dict"}), encoding="utf-8")
+        sb.CHILDREN_FILE = dead_children
+        sb.stop_memory_children(log=lambda *_a: None)
+        checks["memory_child_dead_entries_pruned"] = (
+            json.loads(dead_children.read_text(encoding="utf-8")) == {})
+
+        # dummy-parent: a helper started by a Python parent must exclude that parent from the count
+        dummy_dir = TEST_DIR / "dummy_parent"
+        dummy_dir.mkdir(parents=True, exist_ok=True)
+        count_script = dummy_dir / "dummy_count.py"
+        parent_script = dummy_dir / "dummy_parent.py"
+        count_script.write_text(
+            "import json, os, subprocess\n"
+            "ps = (\"Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' } | \"\n"
+            "      \"ForEach-Object { $_.ProcessId.ToString() + ' | ' + $_.CommandLine }\")\n"
+            "r = subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps], capture_output=True, text=True, timeout=30)\n"
+            "pids = [ln.split(' | ', 1)[0].strip() for ln in (r.stdout or '').splitlines() if ' | ' in ln]\n"
+            "own = str(os.getpid()); parent = str(os.getppid())\n"
+            "other = [p for p in pids if p not in (own, parent)]\n"
+            "other_with_parent = [p for p in pids if p != own]\n"
+            "print(json.dumps({'own': own, 'parent': parent, 'other': other, 'other_with_parent': other_with_parent}))\n",
+            encoding="utf-8")
+        parent_script.write_text(
+            "import subprocess, sys\n"
+            "r = subprocess.run([sys.executable, '-B', sys.argv[1]], capture_output=True, text=True, timeout=60)\n"
+            "print(r.stdout.strip() or r.stderr.strip())\n",
+            encoding="utf-8")
+        dummy = subprocess.run([sys.executable, "-B", str(parent_script), str(count_script)],
+                               capture_output=True, text=True, timeout=60)
+        try:
+            dummy_data = json.loads((dummy.stdout or "").strip().splitlines()[-1])
+        except Exception:
+            dummy_data = {}
+        checks["dummy_parent_excluded_from_python_count"] = bool(
+            dummy_data.get("own") and dummy_data.get("parent")
+            and dummy_data["parent"] in dummy_data.get("other_with_parent", [])
+            and dummy_data["parent"] not in dummy_data.get("other", [])
+            and dummy_data["own"] not in dummy_data.get("other", []))
+
+        helper_names = ("phase9_clean_stop_part2a.py", "phase9_clean_stop_part2b.py",
+                        "phase9_clean_stop_mem_end.py", "phase9_clean_stop_jspace_fix.py",
+                        "phase9_clean_stop_part3.py")
+        helper_bad = []
+        for name in helper_names:
+            src = (bp.ROOT / "scripts" / name).read_text(encoding="utf-8")
+            if ("getppid" not in src or "LISTENING" in src or '"du"' in src
+                    or "PRAGMA query_only=ON" not in src):
+                helper_bad.append(name)
+        checks["clean_stop_helpers_parent_pid_read_only"] = not helper_bad
 
         # positive case: a recorded own PID gets the shutdown POST, then a verified kill.
         rec_pids = TEST_DIR / "recorded-pids.json"

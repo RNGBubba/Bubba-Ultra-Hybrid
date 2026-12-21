@@ -1155,3 +1155,47 @@ Command: `python -B scripts/phase2_vault_check.py`. Result: **PASS 7/7** (42 vau
 - Owner confirms the two model-licence TODO items and the NVIDIA CUDA EULA redistribution terms.
 - Fresh-start 6-step proof on a clean clone with the 8 model files (END GOAL F3).
 - Code chat: `Stop-Bubba.cmd` exit code, `scripts/start_bubba.py` log mode, and whether `scripts/phase3_slot_config.py` should emit relative paths so the generated `config/llama-swap.yaml` matches the committed relative form.
+
+## 23. Fix pass 4A (2026-12-21): code and no-GPU tests
+
+Fix pass 4A answers the code audit and the tests audit from round 4 (`GamePlan\12-swarm-round4-a-code.md`, `GamePlan\12-swarm-round4-b-tests.md`). A WARN is an audit finding that should be fixed; a NOTE is a smaller finding or a follow-up. A no-GPU suite is a test script that needs no model on the graphics card. A broken copy is a copy of a test script with one check deliberately broken, run to prove the test really fails when something is wrong. The vault check is the script that scans the public files and notes for a forbidden personal name, drive-letter restrictions and broken log links.
+
+**Backup and limits**
+
+- Backup before edits: `backups/slot1/2026-12-21` (oldest slot rotated; log `logs\backup-20261220-231306.txt`; all backups 26.9 MB, under the 400 GB limit; main backup kept).
+- No GPU work, no model load, no stack start. Ports 8080–8089 and 18084/18087–18089 were closed before and after. Temp files removed.
+
+**Code fixes**
+
+- **W1 one port map:** `scripts\service_guard.py` (`PORTS` and `FIXED_PORTS`) is now the only source of port numbers for `phase3_slot_config.py` reserved sets, `phase5_common.py`, `phase7_common.py`, `phase8_common.py`, `router.py` and `memory_service.py`. No literal `808x` port number is left in those six files. The config test checks this (`stack_modules_no_literal_ports`).
+- **W2 recorded-PID stop:** `phase2_common.stop_all_llama()` now calls `stop_bubba.stop_recorded_processes()` (recorded PIDs only, no `taskkill` by image name). `phase2_common.py` is in the stop-ownership test source list and has its own check (`phase2_common_stop_uses_recorded_pids`).
+- **W3 website health:** the website status panel and the unload control now require a JSON reply with `status=ok`, the expected service name and the expected port (`health_payload_ok` and `swap_health_ok` in `scripts\website_service.py`).
+- **Hardening:** memory save clips long split facts to 2000 characters, allows at most 50 facts, and caps `session` and `source` at 200 characters and `tags` at 50 items of 200 characters each. Memory child cleanup and `stop_bubba.py` check the exact Python process, the recorded model path and the port owner (the process listening on the port), and prune dead child entries. PID-file values must be dictionaries, and `read_paths` refuses paths outside the root folder.
+- **Small NOTEs fixed:** N2 (Ornith entries, flags, quoted aliases), N3 (`backup.py` date check, stale stage cleanup, backup README record), N4 (`.gitignore` cache rules), N5 (chat error history and 305 s request timeout), N6 (button label "Unload llama-swap models"), N9 (website graph read and clean-stop helpers use read-only queries, `shutil.disk_usage` and `sg.port_owner`), N11, N12, N13, N15, N16 (temp cleanup at exit in guard/config tests).
+- **NOTEs left open:** N1 (router availability stays config-only), N7 (memory delete orphan rows and summary refresh), N8 (memory search reads all chunks, no retention), N10 (docs prose: backup README and manual start command; docs pass), N14 (vault check still skips unknown suffixes and line-wrapped names; the backslash fix is done), N17 (historical commit hash record), N18 (old phase scripts keep folder literals and the model file literal).
+
+**Test fixes**
+
+- **T4 download harness kept:** `scripts\test_download_scripts.py` runs 12 synthetic cases (55 assertions) against a local HTTP server with two small test files and copies of the two download scripts; no external network. Log: `logs\phase9-download-test.txt`.
+- **T5 parent PID:** the stop-ownership test now checks that the five clean-stop helpers exclude the parent Python process, and a dummy-parent launch proves the exclusion. Count rose from 16 to 21 checks.
+- **T6 backslash refs:** the vault check normalises backslashes before matching log references, so `logs\...` links are checked too (previously only forward-slash links were counted).
+- **Test stability:** read-only copies of the live graph database now use `immutable=1` so the graph test does not create `-wal`/`-shm` sidecar files on the live database; the paths test resolves the root value `"."` from `config/paths.json` against the install folder (config and docs pass commit `c3166f7`).
+
+**Fresh numbers (machine time 2026-12-20 23:26–23:38; vault date 2026-12-21)**
+
+| No-GPU suite | Result | Log |
+| --- | --- | --- |
+| Service guard | **PASS 39/39** | `logs\phase9-service-guard-test.json` |
+| Graph tools | **PASS 16/16** | `logs\phase9-graph-tools-test.json` |
+| Memory tools | **PASS 60/60** (was 52) | `logs\phase9-memory-tools-test.json` |
+| Config validate | **PASS 73/73** (was 61) | `logs\phase9-config-validate-test.json` |
+| Paths web | **PASS 31/31** (was 30) | `logs\phase9-paths-web-test.json` |
+| Stop ownership | **PASS 21/21** (was 16) | `logs\phase9-stop-ownership-test.json` |
+| Phase 8 logic | **PASS 20/20** | `logs\phase8-logic-check.json` |
+| Phase 8 smoke | **PASS 34/34** | `logs\phase8-smoke.json` |
+| Vault check | **PASS 7/7** (42 notes; 0 unresolved links; 0 missing log refs; 0 forbidden name hits; 0 drive-restriction hits; mutable totals in `logs\phase2-vault-check.json`) | `logs\phase2-vault-check.json` |
+
+- Download harness: **PASS**, 12 synthetic cases, 55 assertions, 0 failures (`logs\phase9-download-test.txt`).
+- Broken copies: all nine suites exit 1 and name the failing check (vault copy: forbidden personal name hits 2657).
+- Details and every round-4 item (CLOSED / PARTLY / OPEN): `GamePlan\13-fix-pass4-a-code-tests.md`.
+- Git: one code and tests commit, author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote. The commit hash is in the final report.

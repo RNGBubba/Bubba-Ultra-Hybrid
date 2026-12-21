@@ -5,29 +5,31 @@ One setting picks the drafter slot model: drafter.model in config/drafter.json.
 Phase 4 adds Bubba 9B (Ornith-1.5-9B) entries from config/ornith.json.
 The script reads both files and writes config/llama-swap.yaml (default).
 All folder keys come from config/paths.json (root may be on any drive).
-  - bubba-4b: Bubba 4B for the default Mode A set (port 8081, --ctx-size 32768 so
-    rule 1 "reading up to 32k" fits); drafting flags come from drafting.mode.
-  - bubba-4b-256k: Bubba 4B at 256k (port 8081, q8_0 KV, flash attention on), plain.
-  - bubba-4b-coding: Bubba 4B plain (no drafter, no MTP) for Mode B (port 8081, 32768).
-  - bubba-slot / bubba-slot-256k: the selected slot model on port 8082 (two IDs
+  - bubba-4b: Bubba 4B for the default Mode A set (model_4b port from
+    service_guard.PORTS, --ctx-size 32768 so rule 1 "reading up to 32k" fits);
+    drafting flags come from drafting.mode.
+  - bubba-4b-256k: Bubba 4B at 256k (same model_4b port, q8_0 KV, flash attention on), plain.
+  - bubba-4b-coding: Bubba 4B plain (no drafter, no MTP) for Mode B (model_4b port, 32768).
+  - bubba-slot / bubba-slot-256k: the selected slot model on the slot port (two IDs
     because llama-swap lets a model belong to only one group: Mode A vs Mode D).
-  - bubba-9b / bubba-9b-long: Ornith on port 8083 (Mode B short vs Mode C long).
+  - bubba-9b / bubba-9b-long: Ornith on the ornith port (Mode B short vs Mode C long).
     Model path, flags, context and per-entry MTP on/off come from ornith.json.
   - routing groups main-4k (Mode A), main-256k (Mode D/E), coding-short (Mode B),
     ornith-long (Mode C). Each model ID is in one group only.
 Phase 5 adds config/memory.json: the two memory models are checked here (files,
 ports, flags) but stay OUT of the llama-swap groups; scripts/memory_service.py
-starts them on demand on ports 8085/8086 and serves memory tools on port 8084.
+starts them on demand on the memory_embed/memory_rerank ports and serves memory
+tools on the memory port, all from service_guard.PORTS.
 Phase 6 adds config/jspace.json: the J-Space tool service is checked here (port,
 loopback host, paths from config/paths.json, tool list) and listed in the header; it adds no models
-or groups because it is a Python service with no model weights on port 8087.
+or groups because it is a Python service with no model weights on the jspace port.
 Phase 7 adds config/graph.json: the graph tool service is checked here (port,
 loopback host, database/log paths from config/paths.json, tool list) and listed in the header; it
-adds no models or groups (Python service with no model weights on port 8088).
+adds no models or groups (Python service with no model weights on the graph port).
 Phase 8 adds config/website.json: the trainer website service is checked here
 (port, loopback host, static/data/log paths from config/paths.json, loopback upstreams, chat models)
 and listed in the header; it adds no models or groups (Python service, no
-weights, on port 8089).
+weights, on the website port).
 Then it validates the YAML with llama-swap.exe -validate.
 
 Run: python -B scripts/phase3_slot_config.py [--draft-mode off|draft-simple|draft-mtp]
@@ -83,8 +85,18 @@ VALID_DRAFT_MODES = ("off", "draft-simple", "draft-mtp")
 PLAIN_4B_FLAGS = ["--n-gpu-layers 99", "-lv 4", "--jinja", "-ctk q8_0", "-ctv q8_0", "-fa on"]
 
 
-SLOT_RESERVED_PORTS = {8080, 8081, 8083, 8084, 8085, 8086, 8087, 8088, 8089}
-ORNITH_RESERVED_PORTS = {8080, 8081, 8082, 8084, 8085, 8086, 8087, 8088, 8089}
+SLOT_RESERVED_PORTS = set(sg.FIXED_PORTS) - {sg.PORTS["slot"]}
+ORNITH_RESERVED_PORTS = set(sg.FIXED_PORTS) - {sg.PORTS["ornith"]}
+
+
+def check_flags(flags, label):
+    """Require a list of non-empty flag strings with no newline or double quote."""
+    if not isinstance(flags, list) or not flags or not all(isinstance(x, str) and x.strip() for x in flags):
+        raise SystemExit(f"{label} flags must be a list of non-empty strings")
+    for x in flags:
+        if any(ch in x for ch in ("\r", "\n", '"')):
+            raise SystemExit(f"{label} flags must not contain newlines or double quotes: {x!r}")
+    return flags
 
 
 def check_port(value, label, reserved):
@@ -112,8 +124,7 @@ def load_drafter(path, reserved_ports=None):
     slot_port = check_port(slot["port"], "drafter.json slot port", SLOT_RESERVED_PORTS | set(reserved_ports or ()))
     if slot_port != sg.PORTS["slot"]:
         raise SystemExit(f"drafter.json slot port must be {sg.PORTS['slot']} from the one port map, got {slot_port}")
-    if not isinstance(slot["flags"], list) or not all(isinstance(x, str) and x.strip() for x in slot["flags"]):
-        raise SystemExit(f"slot model {key!r} flags must be a list of non-empty strings")
+    check_flags(slot["flags"], f"slot model {key!r}")
     model_path = resolve_inside(slot["path"], f"drafter model {key} path")
     if not model_path.exists():
         raise SystemExit(f"slot model file does not exist: {model_path}")
@@ -141,8 +152,12 @@ def load_ornith(path, reserved_ports=None):
     o_port = check_port(data["port"], "ornith.json port", ORNITH_RESERVED_PORTS | set(reserved_ports or ()))
     if o_port != sg.PORTS["ornith"]:
         raise SystemExit(f"ornith.json port must be {sg.PORTS['ornith']} from the one port map, got {o_port}")
-    if not isinstance(data["flags"], list) or not all(isinstance(x, str) and x.strip() for x in data["flags"]):
-        raise SystemExit("ornith.json flags must be a list of non-empty strings")
+    check_flags(data["flags"], "ornith.json")
+    if "mtp_flags" in data:
+        mf = data["mtp_flags"]
+        if not isinstance(mf, list) or not all(
+                isinstance(x, str) and x.strip() and not any(ch in x for ch in ("\r", "\n", '"')) for x in mf):
+            raise SystemExit("ornith.json mtp_flags must be a list of strings without newlines or double quotes")
     model_path = resolve_inside(data["model"], "ornith model path")
     if not model_path.exists():
         raise SystemExit(f"Ornith model file does not exist: {model_path}")
@@ -151,14 +166,24 @@ def load_ornith(path, reserved_ports=None):
     if not isinstance(data["entries"], dict) or not data["entries"]:
         raise SystemExit("ornith.json entries must be a non-empty object")
     for eid, ent in data["entries"].items():
+        if not isinstance(eid, str) or not eid.strip() or any(ch in eid for ch in ("\r", "\n", '"')):
+            raise SystemExit(f"Ornith entry key must be a non-empty name without newlines or quotes: {eid!r}")
+        if not isinstance(ent, dict):
+            raise SystemExit(f"Ornith entry {eid!r} must be an object")
         for field in ("name", "ctx"):
             if field not in ent:
                 raise SystemExit(f"Ornith entry {eid!r} is missing field {field!r}")
+        if not isinstance(ent["name"], str) or not ent["name"].strip() or any(ch in ent["name"] for ch in ("\r", "\n")):
+            raise SystemExit(f"Ornith entry {eid!r} name must be a non-empty string without newlines")
+        if isinstance(ent["ctx"], bool) or not isinstance(ent["ctx"], int) or ent["ctx"] <= 0:
+            raise SystemExit(f"Ornith entry {eid!r} ctx must be a positive integer, got {ent['ctx']!r}")
+        if "mtp" in ent and not isinstance(ent["mtp"], bool):
+            raise SystemExit(f"Ornith entry {eid!r} mtp must be true or false")
     return data
 
 
 def load_memory(path):
-    """Read config/memory.json and check the port-8084 service + model settings."""
+    """Read config/memory.json and check the memory service + model settings."""
     path = Path(path)
     if not path.exists():
         raise SystemExit(f"memory config file does not exist: {path}")
@@ -193,7 +218,7 @@ def load_memory(path):
         if not mp.exists():
             raise SystemExit(f"memory model file does not exist: {mp}")
         m["path"] = str(mp)
-        port = check_port(m["port"], f"memory model {key!r} port", used_ports | {8080, 8081, 8082, 8083})
+        port = check_port(m["port"], f"memory model {key!r} port", used_ports | (set(sg.FIXED_PORTS) - {sg.CHILD_PORTS.get(key)}))
         want_port = sg.CHILD_PORTS.get(key)
         if want_port is None or port != want_port:
             raise SystemExit(f"memory model {key!r} port must be {want_port} from the one port map, got {port}")
@@ -205,7 +230,7 @@ def load_memory(path):
 
 
 def load_jspace(path, reserved_ports=None):
-    """Read config/jspace.json and check the port-8087 J-Space service settings."""
+    """Read config/jspace.json and check the J-Space service settings."""
     path = Path(path)
     if not path.exists():
         raise SystemExit(f"J-Space config file does not exist: {path}")
@@ -219,7 +244,7 @@ def load_jspace(path, reserved_ports=None):
         if field not in svc:
             raise SystemExit(f"jspace.json service is missing field {field!r}")
     require_loopback_host(svc["host"], "jspace.json service")
-    reserved = set(reserved_ports or ()) | {8080, 8081, 8082, 8083, 8084, 8085, 8086}
+    reserved = set(reserved_ports or ()) | (set(sg.FIXED_PORTS) - {sg.SERVICE_PORTS["jspace"]})
     for field in ("max_workspaces", "max_steps_per_workspace", "max_text_chars", "request_timeout_s"):
         try:
             value = int(svc[field])
@@ -242,7 +267,7 @@ def load_jspace(path, reserved_ports=None):
 
 
 def load_graph(path, reserved_ports=None):
-    """Read config/graph.json and check the port-8088 graph service settings."""
+    """Read config/graph.json and check the graph service settings."""
     path = Path(path)
     if not path.exists():
         raise SystemExit(f"graph config file does not exist: {path}")
@@ -256,7 +281,7 @@ def load_graph(path, reserved_ports=None):
         if field not in svc:
             raise SystemExit(f"graph.json service is missing field {field!r}")
     require_loopback_host(svc["host"], "graph.json service")
-    reserved = set(reserved_ports or ()) | {8080, 8081, 8082, 8083, 8084, 8085, 8086}
+    reserved = set(reserved_ports or ()) | (set(sg.FIXED_PORTS) - {sg.SERVICE_PORTS["graph"]})
     for field in ("max_notes", "max_links", "max_title_chars", "max_text_chars",
                   "default_hops", "max_hops", "max_paths", "max_search_seeds", "request_timeout_s"):
         try:
@@ -285,7 +310,7 @@ def load_graph(path, reserved_ports=None):
 
 
 def load_website(path, reserved_ports=None, valid_models=None):
-    """Read config/website.json and check the port-8089 website service settings."""
+    """Read config/website.json and check the website service settings."""
     path = Path(path)
     if not path.exists():
         raise SystemExit(f"website config file does not exist: {path}")
@@ -299,7 +324,7 @@ def load_website(path, reserved_ports=None, valid_models=None):
         if field not in svc:
             raise SystemExit(f"website.json service is missing field {field!r}")
     require_loopback_host(svc["host"], "website.json service")
-    reserved = set(reserved_ports or ()) | {8080, 8081, 8082, 8083, 8084, 8085, 8086, 8087, 8088}
+    reserved = set(reserved_ports or ()) | (set(sg.FIXED_PORTS) - {sg.SERVICE_PORTS["website"]})
     for field in ("request_timeout_s", "chat_timeout_s", "max_tool_rounds", "max_tokens",
                   "max_history", "max_message_chars"):
         try:
@@ -404,7 +429,7 @@ def server_cmd(port, model, alias, flags, extra=None):
         "--host 127.0.0.1",
         f"--port {port}",
         f"--model {yaml_quote(yaml_path(model))}",
-        f"--alias {alias}",
+        f"--alias {yaml_quote(alias)}",
     ]
     lines += list(flags)
     lines += list(extra or [])
@@ -458,10 +483,10 @@ def render(data, key, slot, drafting, draft_mode, ornith, mtp_override=None, mem
     y.append(f"# Selected drafter: {key} ({slot_name}) | drafting mode: {draft_mode}")
     y.append(f"# Ornith MTP: {mtp_summary}")
     y.append("# Port map (plan 01-gameplan.md §4.1, draft 4):")
-    y.append("#   8080 llama-swap front: one OpenAI-compatible address for all clients")
-    y.append("#   8081 Bubba 4B: bubba-4b (Mode A, 32768), bubba-4b-256k (Mode D/E), bubba-4b-coding (Mode B, plain 32768)")
-    y.append("#   8082 drafter slot: bubba-slot (Mode A group) and bubba-slot-256k (Mode D group)")
-    y.append(f"#   8083 Bubba 9B (Ornith-1.5-9B): " + ", ".join(f"{eid} (Mode {'B' if eid == 'bubba-9b' else 'C'}, {ent['ctx']})" for eid, ent in o_entries.items()))
+    y.append(f"#   {sg.PORTS['llama_swap']} llama-swap front: one OpenAI-compatible address for all clients")
+    y.append(f"#   {sg.PORTS['model_4b']} Bubba 4B: bubba-4b (Mode A, 32768), bubba-4b-256k (Mode D/E), bubba-4b-coding (Mode B, plain 32768)")
+    y.append(f"#   {sg.PORTS['slot']} drafter slot: bubba-slot (Mode A group) and bubba-slot-256k (Mode D group)")
+    y.append(f"#   {sg.PORTS['ornith']} Bubba 9B (Ornith-1.5-9B): " + ", ".join(f"{eid} (Mode {'B' if eid == 'bubba-9b' else 'C'}, {ent['ctx']})" for eid, ent in o_entries.items()))
     if memory:
         ms = memory["service"]
         me = memory["models"]["embed"]
@@ -469,13 +494,13 @@ def render(data, key, slot, drafting, draft_mode, ornith, mtp_override=None, mem
         y.append(f"#   {ms['port']} memory service (scripts/memory_service.py): {ms['name']}; data {ms['database']}")
         y.append(f"#   {me['port']} {me['alias']} ({me['name']}) and {mr['port']} {mr['alias']} ({mr['name']}) are started on demand by the memory service, not by llama-swap groups")
     else:
-        y.append("#   8084 tool services (memory, J-Space, graph, tool router): later phases")
+        y.append(f"#   {sg.SERVICE_PORTS['memory']} tool services (memory, J-Space, graph, tool router): later phases")
     if jspace:
         js = jspace["service"]
-        y.append(f"#   {js['port']} J-Space service (scripts/jspace_service.py): {js['name']}; data {js['data_dir']}; no model weights (hosted separately from memory on 8084)")
+        y.append(f"#   {js['port']} J-Space service (scripts/jspace_service.py): {js['name']}; data {js['data_dir']}; no model weights (hosted separately from memory on {sg.PORTS['memory']})")
     if graph:
         gs = graph["service"]
-        y.append(f"#   {gs['port']} Graph service (scripts/graph_service.py): {gs['name']}; data {gs['database']}; no model weights (hosted separately from memory on 8084 and J-Space on 8087)")
+        y.append(f"#   {gs['port']} Graph service (scripts/graph_service.py): {gs['name']}; data {gs['database']}; no model weights (hosted separately from memory on {sg.PORTS['memory']} and J-Space on {sg.PORTS['jspace']})")
     if website:
         ws = website["service"]
         y.append(f"#   {ws['port']} Website (scripts/website_service.py): {ws['name']}; static {ws['static_dir']}; local UI, model/service status and tool-loop chat; no model weights")
@@ -507,21 +532,21 @@ def render(data, key, slot, drafting, draft_mode, ornith, mtp_override=None, mem
     y.append('  "bubba-4b":')
     y.append('    name: "Bubba 4B (Mode A)"')
     y.append("    cmd: |")
-    y.append(server_cmd(8081, MODEL_4B, "bubba-4b",
+    y.append(server_cmd(sg.PORTS["model_4b"], MODEL_4B, "bubba-4b",
                         ["--ctx-size 32768"] + PLAIN_4B_FLAGS, draft_lines))
-    y.append("    proxy: http://127.0.0.1:8081")
+    y.append(f"    proxy: http://127.0.0.1:{sg.PORTS['model_4b']}")
     y.append('  "bubba-4b-256k":')
     y.append('    name: "Bubba 4B (256k, Mode D/E)"')
     y.append("    cmd: |")
-    y.append(server_cmd(8081, MODEL_4B, "bubba-4b-256k",
+    y.append(server_cmd(sg.PORTS["model_4b"], MODEL_4B, "bubba-4b-256k",
                         ["--ctx-size 262144"] + PLAIN_4B_FLAGS))
-    y.append("    proxy: http://127.0.0.1:8081")
+    y.append(f"    proxy: http://127.0.0.1:{sg.PORTS['model_4b']}")
     y.append('  "bubba-4b-coding":')
     y.append('    name: "Bubba 4B (Mode B, coding, plain)"')
     y.append("    cmd: |")
-    y.append(server_cmd(8081, MODEL_4B, "bubba-4b-coding",
+    y.append(server_cmd(sg.PORTS["model_4b"], MODEL_4B, "bubba-4b-coding",
                         ["--ctx-size 32768"] + PLAIN_4B_FLAGS))
-    y.append("    proxy: http://127.0.0.1:8081")
+    y.append(f"    proxy: http://127.0.0.1:{sg.PORTS['model_4b']}")
     y.append('  "bubba-slot":')
     y.append(f'    name: "Slot: {yaml_name(slot_name)}"')
     y.append("    cmd: |")

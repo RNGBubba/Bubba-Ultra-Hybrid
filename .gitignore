@@ -3,6 +3,8 @@ private/
 BaseResearch/
 models/
 backups/
+__pycache__/
+*.pyc
 /logs/
 tmp/
 memory/*.db
