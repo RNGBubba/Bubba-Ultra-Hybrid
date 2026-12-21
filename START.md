@@ -15,7 +15,7 @@ This guide gives the plain steps to run BubbaAI on a Windows PC. Everything stay
 
 ## 2. What is not included
 
-- **Model files (`.gguf`):** not shipped and not downloaded by the launcher. Get them in section 4.
+- **Model files (`.gguf`):** not shipped and not downloaded by the launcher. Get them with the script in section 4.
 - **Tool programs:** included in this project folder: `llama-server.exe` and its DLLs (llama.cpp b13435, Windows CUDA 13.5 build) and `llama-swap.exe` (llama-swap v284). See section 3 and `LICENSES\`.
 - **Folders left out of the public set:** `BaseResearch/` (research reports), `backups/`, `logs/`, `tmp/` and `private/`.
 - **Old archive:** the old project archive is not part of this build and is not used.
@@ -40,6 +40,26 @@ The tool programs are included in `tools\` in this project package. The llama.cp
 ## 4. Model files (download these)
 
 The 8 files are about 12.71 GB together (12,707,151,680 bytes; `logs/phase1-models.txt` and the `models` folder, 2026-12-17). Put them in the `models` folder with these exact names:
+
+### Get the models with one script
+
+Use one script to download all 8 files into one folder of your choice:
+
+- **Windows (from `cmd.exe`, no extra installs):** `download-bubba.cmd` (or `download-bubba.cmd D:\some\folder`)
+- **Linux or macOS (`bash` + `curl`):** `bash download-bubba.sh` (or `bash download-bubba.sh /some/folder`)
+
+The default folder is `models\` on Windows and `models/` on Linux/macOS, next to the script. The script checks free disk space first, resumes a partial `<file>.part`, skips a file that is already complete and matches its SHA-256, checks size and SHA-256 after each download, prints a final table (`OK` / `FAILED` / `SKIPPED`) with the total bytes, and exits nonzero if any file failed. Add `--dry-run` to check free space and existing files without the network; files still to fetch show `PENDING`.
+
+The 8 files all have a public home on Hugging Face (checked 2026-12-21); no file needs a release asset, and all 8 sit in one list at the top of both scripts:
+
+- `ggml-org/Qwen3.5-4B-GGUF`: `Qwen3.5-4B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf`, `mmproj-Qwen3.5-4B-Q8_0.gguf`
+- `unsloth/Qwen3.5-0.8B-GGUF`: `Qwen3.5-0.8B-Q4_K_M.gguf`
+- `unsloth/Qwen3.5-2B-GGUF`: `Qwen3.5-2B-Q4_K_M.gguf`
+- `ornith-ai/Ornith-1.5-9B-GGUF`: `Ornith-1.5-9B-Q4_K_M.gguf`
+- `Qwen/Qwen3-Embedding-0.6B-GGUF`: `Qwen3-Embedding-0.6B-Q8_0.gguf`
+- `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`: `qwen3-reranker-0.6b-q8_0.gguf`
+
+The exact URL for each file is in the marked `FILE SOURCES` block at the top of both scripts; edit only that block if the host moves. **Check it worked:** run the script again (or with `--dry-run`); all 8 rows must show `SKIPPED`, `Total bytes: 12707151680` and `RESULT: PASS`. On the first run every row must show `OK` and `RESULT: PASS`. The SHA-256 column in the table below is the same check the script uses.
 
 | File | Bytes | SHA-256 | Role |
 | --- | --- | --- | --- |

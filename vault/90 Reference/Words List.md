@@ -26,6 +26,11 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | CUDA | NVIDIA's software layer that lets programs use the GPU. |
 | Data flow | The path data takes through the system, step by step. |
 | Dependency | A part that another part needs in order to work (a program, file or service). |
+| Download script | `download-bubba.cmd` (Windows) or `download-bubba.sh` (Linux/macOS): gets the 8 model files into one folder with a free-space check, resume of partial files, SHA-256 check and a final table. |
+| Dry run (`--dry-run`) | A check run that uses no network and changes no files: shows free space, checks existing files by SHA-256, and lists what would be downloaded (`PENDING`). |
+| Free disk space | Bytes not used yet on the drive that holds the target folder. The download script stops before downloading if it is less than the bytes still needed. |
+| Partial file (`.part`) | A file that stopped before the end. The downloader writes `<name>.part` and resumes it with `curl -C -` (an HTTP Range request), so bytes already on disk are kept. |
+| Resume | Continue a partial download from the bytes already on disk instead of starting from zero. |
 | Development pass | One work session where we change, test or plan something. |
 | DLL | Dynamic Link Library: a file with code that a Windows program loads and uses at run time (for example `ggml-cuda.dll`). |
 | Drafter | A small model that guesses tokens ahead to raise speed. The main model checks the guesses in one pass. Here the slot model also routes requests. Phase 3: the slot model as drafter (`draft-simple`) was about half speed; the separate MTP head (`draft-mtp`) was the winner. |

@@ -1,0 +1,82 @@
+# Get the Models With One Script
+
+Status: **done 2026-12-21** (download scripts pass; no model load, no GPU, no stack start). Part: Model. Folder: `10 Model\`.
+Plain words for the terms here are in [[Words List]]. Related: [[Main Brain - Bubba 4B]], [[Drafter Slot]], [[Ornith - Bubba 9B]], [[Embedding and Reranker]], [[Phase 9 - Log]], [[Index]].
+
+## Get the models with one script
+
+The model files (`.gguf`) are too big for the repo, so two scripts fetch all 8 of them into one folder of your choice. They do the same thing and hold the same list:
+
+- **Windows (from `cmd.exe`, no extra installs):** `download-bubba.cmd` [target folder]
+- **Linux or macOS (`bash` + `curl`):** `bash download-bubba.sh` [target folder]
+
+The default target folder is `models\` (Windows) or `models/` (Linux/macOS) next to the script. Give a folder as the first argument to use another place. Add `--dry-run` to check free disk space and existing files only: it uses no network and changes nothing; files still to fetch show `PENDING`.
+
+### What it downloads and where from
+
+All 8 files have a public home on Hugging Face today (checked 2026-12-21 against each repository file list). No file needs a release asset; the 8 entries sit in one list in both scripts.
+
+| File | Bytes | Source repository (Hugging Face) |
+| --- | --- | --- |
+| `Qwen3.5-4B-Q4_K_M.gguf` | 3,032,091,584 | `ggml-org/Qwen3.5-4B-GGUF` |
+| `mtp-Qwen3.5-4B-Q4_0.gguf` | 436,417,984 | `ggml-org/Qwen3.5-4B-GGUF` |
+| `Qwen3.5-0.8B-Q4_K_M.gguf` | 532,517,120 | `unsloth/Qwen3.5-0.8B-GGUF` |
+| `Qwen3.5-2B-Q4_K_M.gguf` | 1,280,835,840 | `unsloth/Qwen3.5-2B-GGUF` |
+| `Ornith-1.5-9B-Q4_K_M.gguf` | 5,780,090,816 | `ornith-ai/Ornith-1.5-9B-GGUF` |
+| `Qwen3-Embedding-0.6B-Q8_0.gguf` | 639,150,592 | `Qwen/Qwen3-Embedding-0.6B-GGUF` |
+| `qwen3-reranker-0.6b-q8_0.gguf` | 639,153,184 | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` |
+| `mmproj-Qwen3.5-4B-Q8_0.gguf` | 366,894,560 | `ggml-org/Qwen3.5-4B-GGUF` |
+
+Total: 12,707,151,680 bytes. Sizes and SHA-256 values match `START.md` section 4, the files in `models\` on this PC (all 8 re-hashed on 2026-12-20/21), and the Hugging Face LFS entries.
+
+Each URL is a Hugging Face resolve URL, for example `https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf`. The exact URL for each of the 8 files is in the marked **FILE SOURCES** block at the top of both scripts. If the host changes, edit only that block (and the one list below it if a file name changes); the logic stays the same. One URL per file is needed because the 8 files live in 6 different Hugging Face repositories, so a single base URL cannot cover them.
+
+The tools (`tools\`) are already in the repo through Git LFS; these scripts download only the model files, not the tools.
+
+### What it does, step by step
+
+| Step | Plain meaning |
+| --- | --- |
+| 1. Pick target | First argument, or `models\` / `models/` next to the script. The folder is created if needed. A network UNC path is refused on Windows. |
+| 2. Check free disk space | Before any download, the script counts the bytes still needed (a `.part` file counts only for its missing bytes) and prints free bytes and needed bytes. If free is too low, it stops with `ERROR: not enough free disk space ...` and exits 1. |
+| 3. Skip a complete file | If `<name>` exists with the exact size and its SHA-256 matches, it shows `SKIPPED` and makes no request. |
+| 4. Resume a partial file | A partial download sits in `<name>.part`. The script continues it with `curl -C -` (an HTTP Range request), so bytes already on disk are kept. If the `.part` is already complete, it is checked and moved into place. |
+| 5. Verify after download | Size and SHA-256 are checked before the file is moved from `.part` to its final name. A bad `.part` is removed, so the next run starts clean; a wrong final file is removed and downloaded again. |
+| 6. Final table | Prints one row per file: `FILE`, `STATUS` (`OK`, `FAILED`, `SKIPPED`), `BYTES`, then `Total bytes`, `Verified bytes (OK + SKIPPED)` and `RESULT: PASS` or `RESULT: FAIL`. Exit code is 0 only when no file failed. |
+
+Windows uses the built-in `curl.exe` (Windows 10 version 1803 or later and Windows 11), `certutil` for SHA-256 and PowerShell for 64-bit byte arithmetic. Linux/macOS uses `curl` and `sha256sum` or `shasum`.
+
+### How to check it worked
+
+1. Run the script again (or with `--dry-run`). All 8 rows must show `SKIPPED`, `Total bytes: 12707151680` and `Verified bytes (OK + SKIPPED): 12707151680`, with `RESULT: PASS`.
+2. On the first run, every row must show `OK` and `RESULT: PASS`.
+3. To check a file by hand: `sha256sum <file>` on Linux/macOS, or `certutil -hashfile <file> SHA256` (or `Get-FileHash <file> -Algorithm SHA256` in PowerShell) on Windows. The value must equal the SHA-256 column in `START.md` section 4.
+
+### Tests without the model network
+
+Evidence: `logs/phase9-download-test.txt` (local HTTP server on `127.0.0.1` with Range support, plus real `--dry-run` on the `models` folder). Both scripts were tested with 2 small files; all assertions passed:
+
+- space check too low: clear message, exit 1, 0 HTTP requests;
+- full download: size and SHA-256 checked, 2 `OK`, exit 0;
+- skip-if-complete: 2 `SKIPPED`, 0 HTTP requests, exit 0;
+- resume: `.part` of 40,000 bytes continued with HTTP 206 `Range: bytes=40000-`, final hash OK, exit 0;
+- SHA-256 mismatch and HTTP 404: `FAILED` row, bad file removed, exit 1;
+- real scripts with `--dry-run` on `E:\Bubba\models`: all 8 `SKIPPED`, total 12,707,151,680 bytes, exit 0 (sh 51.6 s, cmd 57.5 s).
+
+One real bug was caught and fixed by the test: in the Windows `.cmd`, `shift` in the argument parser cleared `%~dp0`, so `--dry-run` without a target folder put `models\` under the current folder. The script now saves `SCRIPT_DIR=%~dp0` at the top before parsing arguments.
+
+### Alternatives not used
+
+- **One Python downloader:** the project already has Python, but the owner asked for a `.cmd` that runs with no extra installs and a `.sh` with only bash and curl.
+- **One base URL:** not possible while the files sit in 6 Hugging Face repositories; one URL per file in one marked block is simpler than a mapping table.
+- **Downloading tools too:** not needed; tools travel in the repo through Git LFS.
+
+## Links
+
+- [[Main Brain - Bubba 4B]]
+- [[Drafter Slot]]
+- [[Ornith - Bubba 9B]]
+- [[Embedding and Reranker]]
+- [[Words List]]
+- [[Phase 9 - Log]]
+- [[Index]]

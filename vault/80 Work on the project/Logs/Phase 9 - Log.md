@@ -983,3 +983,75 @@ Note on smoke: the task note said 33/33, but the current `logs/phase8-smoke.json
 - [[Graph and Graph RAG]]
 - [[Words List]]
 - [[Index]]
+## 20. Download scripts pass (2026-12-21): one script pair for the 8 model files
+
+Plain words: [[Words List]]. Teaching note: [[Get the Models With One Script]]. Scope: two model download scripts, `START.md` and vault docs. No model load, no GPU, no stack start. Nothing uploaded; nothing pushed.
+
+**Backup**
+
+- Pre-edit backup: `backups/slot1/2026-12-21` (oldest slot rotated: `2026-12-20` replaced by `2026-12-21`; log `logs/backup-20261220-220942.txt`; trees matched live; backups total 26,232,398 bytes). The first backup call without `--date` failed because slot1 already held `2026-12-20` (same machine date); reran with `--date 2026-12-21`, PASS.
+
+**Files added and changed**
+
+- Root: `download-bubba.cmd` (399 lines, Windows `cmd.exe`) and `download-bubba.sh` (332 lines, Linux/macOS `bash` + `curl`). Both hold the same 8-file list (name, bytes, SHA-256, URL). One marked `FILE SOURCES` block at the top of each script holds one Hugging Face resolve URL per file; the one list below it is the only file list. No release asset is needed.
+- `START.md`: section 2 points to the script; section 4 has the new subsection "Get the models with one script" (what it downloads, where from, how to check it worked).
+- Vault: new note [[Get the Models With One Script]]; links and plain words in [[Index]], [[Start Here]] and [[Words List]]; this section.
+
+**Where the 8 files come from today (2026-12-21)**
+
+All 8 files have a public home on Hugging Face; none of the 8 lacks a public home. Checked against each repository file list through the Hugging Face API on 2026-12-21: every listed file name, size and LFS SHA-256 matched the values in `START.md` and the real files in `models\` (all 8 re-hashed on disk with `sha256sum`, match).
+
+| File | Bytes | SHA-256 (first 8) | Hugging Face repository |
+| --- | --- | --- | --- |
+| `Qwen3.5-4B-Q4_K_M.gguf` | 3,032,091,584 | `217002fa` | `ggml-org/Qwen3.5-4B-GGUF` |
+| `mtp-Qwen3.5-4B-Q4_0.gguf` | 436,417,984 | `ed8be990` | `ggml-org/Qwen3.5-4B-GGUF` |
+| `Qwen3.5-0.8B-Q4_K_M.gguf` | 532,517,120 | `bd258782` | `unsloth/Qwen3.5-0.8B-GGUF` |
+| `Qwen3.5-2B-Q4_K_M.gguf` | 1,280,835,840 | `aaf42c8b` | `unsloth/Qwen3.5-2B-GGUF` |
+| `Ornith-1.5-9B-Q4_K_M.gguf` | 5,780,090,816 | `70c11219` | `ornith-ai/Ornith-1.5-9B-GGUF` |
+| `Qwen3-Embedding-0.6B-Q8_0.gguf` | 639,150,592 | `06507c7b` | `Qwen/Qwen3-Embedding-0.6B-GGUF` |
+| `qwen3-reranker-0.6b-q8_0.gguf` | 639,153,184 | `22c9979c` | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` |
+| `mmproj-Qwen3.5-4B-Q8_0.gguf` | 366,894,560 | `5a5ba634` | `ggml-org/Qwen3.5-4B-GGUF` |
+
+Total 12,707,151,680 bytes; URL form `https://huggingface.co/<repo>/resolve/main/<file>`. The tools in `tools\` are already in the repo through Git LFS and are not downloaded by these scripts.
+
+**What the scripts do**
+
+- Target folder: first argument, or `models\` / `models/` next to the script (created if missing). Windows refuses a UNC path.
+- Free disk space check first: counts bytes still needed (a `.part` file counts only for its missing bytes), prints free and needed bytes, stops with `ERROR: not enough free disk space ...` and exit 1 if low.
+- Skip: if `<name>` exists with the exact size and matching SHA-256, show `SKIPPED` and make no request.
+- Resume: a partial `<name>.part` continues with `curl -C -` (HTTP Range); a complete `.part` with matching SHA-256 is verified and moved into place.
+- Verify: size and SHA-256 are checked after download; a bad `.part` is removed, a wrong final file is removed and downloaded again.
+- Final table: `FILE`, `STATUS` (`OK` / `FAILED` / `SKIPPED`), `BYTES`, then `Total bytes`, `Verified bytes (OK + SKIPPED)` and `RESULT: PASS` or `RESULT: FAIL`; exit code 1 if any file failed.
+- `--dry-run`: space check and existing-file hash checks only; no network, no changes; files to fetch show `PENDING`.
+- Windows uses built-in `curl.exe`, `certutil` (SHA-256) and PowerShell (64-bit byte arithmetic); Linux/macOS uses `curl` and `sha256sum` or `shasum`.
+
+**Tests without the model network**
+
+Evidence log: `logs/phase9-download-test.txt` (local HTTP server on `127.0.0.1` with Range support, 2 small test files, test copies of both scripts with only the list block replaced, plus real `--dry-run` on `models`). Final run: **all assertions passed**, exit 0.
+
+| Case | Result (both scripts) |
+| --- | --- |
+| Space check too low (huge test size, `--dry-run`) | clear `ERROR: not enough free disk space`, exit **1**, 0 HTTP requests |
+| Full download (2 test files) | SHA-256 verified, 2 `OK`, `Total bytes: 220000`, exit **0** |
+| Skip if complete (same folder) | 2 `SKIPPED`, 0 HTTP requests, exit **0** |
+| Resume partial `.part` (40,000 bytes) | HTTP **206** `Range: bytes=40000-`, final hash OK, exit **0** |
+| SHA-256 mismatch (wrong expected hash) | `FAILED` row, bad file removed, good file `OK`, exit **1** |
+| HTTP 404 | `FAILED: curl could not download ...`, exit **1** |
+| Real scripts `--dry-run` on `E:\Bubba\models` | all 8 `SKIPPED`, `Total bytes: 12707151680`, `Verified bytes: 12707151680`, exit **0** (sh 51.6 s, cmd 57.5 s) |
+
+- **Failure kept (first test run, 3 failed assertions):** (1) the harness compared the word `SKIPPED` count to 2, but the summary line `OK + SKIPPED` added one more match (harness bug, fixed); (2) the real cmd `--dry-run` used the current folder instead of `models\` next to the script because `shift` in the argument parser cleared `%~dp0`. Fix: save `set "SCRIPT_DIR=%~dp0"` at the top of the `.cmd` before the list and argument parser, then use `%SCRIPT_DIR%models`; rerun passed all assertions. The evidence log is the final passing run.
+- `bash -n download-bubba.sh`: syntax OK. Both `--help` pages print.
+- Temporary harness and test folders were deleted after the run.
+
+**Vault check**
+
+`python -B scripts/phase2_vault_check.py`: **PASS 7/7** (42 vault notes, 1,224,318 bytes; 193 public files scanned; 0 unresolved wikilinks; 560 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-restriction hits; log ).
+
+**Git**
+
+- Main scripts/docs commit: recorded in the follow-up log commit.
+
+**Open / owner decision**
+
+- Hosting the weights: the scripts work today against the 6 public Hugging Face repositories, but the owner must choose the long-term public home (keep these Hugging Face repos, or publish the 8 files in one owner-controlled Hugging Face repository or another host). If the host changes, edit only the `FILE SOURCES` block at the top of both scripts.
+- Base model licence file and revenue cap remain open from sections 16–18.

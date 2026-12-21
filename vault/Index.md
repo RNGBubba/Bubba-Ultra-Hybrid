@@ -33,6 +33,7 @@ Read in this order:
 - `10 Model\`
   - [[Main Brain - Bubba 4B]]
   - [[Drafter Slot]]
+  - [[Get the Models With One Script]]
   - `Sidecars\`
     - [[Ornith - Bubba 9B]]
 - `20 Server and engine\`
