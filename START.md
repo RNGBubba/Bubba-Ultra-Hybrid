@@ -33,9 +33,9 @@ The tool programs are included in `tools\` in this project package. The llama.cp
   - Release page: https://github.com/mostlygeek/llama-swap/releases/tag/v284
   - `llama-swap_284_windows_amd64.zip` — 24,999,209 bytes — SHA-256 `8f9c9ce6a1890f8f9d5d60a313d7f97002a9fd17f2e63c998235dcc5ce2a5d4c`
   - The release archive was unpacked into that folder; `llama-swap.exe` and `LICENSE.md` are there.
-- Licence texts: `LICENSES\README.md` lists what ships with each tool. llama-swap v284 ships the MIT licence (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 ships only `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`), and its main licence file is not in the tool folder.
+- Licence texts: `LICENSES\README.md` lists every source. llama-swap v284 ships MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 is MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repository at tag b13435) and ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs have no shipped licence file (`LICENSES\NVIDIA-CUDA-EULA-NOTE.md`, EULA link only).
 - Check a file in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above for a re-downloaded archive.
-- Size note (2026-12-21): `tools\` holds 148 files and 893,794,053 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so a plain GitHub repo cannot track those two files; the tools are in the project package on disk.
+- Size and storage (2026-12-21): `tools\` holds 148 files and 893,794,053 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (33 DLLs); all 148 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
 
 ## 4. Model files (download these)
 
@@ -109,6 +109,6 @@ The script checks hosts, ports and paths, writes a temp file, validates it with 
 ## 9. Licence and revenue cap
 
 - Our own scripts, website and docs are under the MIT License (`LICENSE`).
-- The tools included in `tools\` keep their own licences: llama-swap v284 MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`), and its main licence file is not on disk, so it is not quoted (`LICENSES\README.md`).
+- The tools included in `tools\` keep their own licences: llama-swap v284 MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repo at tag b13435) and `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); NVIDIA CUDA runtime DLLs follow the NVIDIA CUDA EULA (`LICENSES\NVIDIA-CUDA-EULA-NOTE.md`). See `LICENSES\README.md`.
 - The renamed models keep their upstream licences (`NOTICE`, `MODEL-LICENCES.md`); the base model's licence file is not on disk, so its text is not quoted yet.
 - Revenue cap: none is set yet; the owner must decide any cap before publishing (`MODEL-LICENCES.md`).

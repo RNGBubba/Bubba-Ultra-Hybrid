@@ -20,7 +20,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 ## 3. Install
 - Copy or clone this folder to any local drive; all folders come from `config/paths.json`.
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
-- Tools are included in `tools/`: llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
+- Tools are included in `tools/` and tracked through Git LFS: llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
 - Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 
 ## 4. Run

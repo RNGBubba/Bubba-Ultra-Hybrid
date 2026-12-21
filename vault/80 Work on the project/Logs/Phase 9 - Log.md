@@ -869,6 +869,44 @@ Committed without `tools/` in commit `258ba9a`: root docs (`.gitignore`, `README
 - Add the main llama.cpp licence file (MIT) and the NVIDIA CUDA DLL licence text from upstream before publishing.
 - Base model licence file and revenue cap remain open from section 16.
 
+## 18. Git LFS tools pass (2026-12-21): tools committed in the repo through Git LFS
+
+Plain words: [[Words List]]. Owner wants all tools in the one repo. No model load, no GPU, no stack start. Pre-edit backup: `backups/slot1/2026-12-21` (oldest slot rotated; log `logs/backup-20261220-214553.txt`; backups 26,211,057 bytes).
+
+**Git LFS**
+
+- `git lfs version`: `git-lfs/3.8.0 (GitHub; windows amd64; go 1.27.0; git aece9221)`, already installed at `/ucrt64/bin/git-lfs` (Git for Windows). No new install was needed.
+- `git lfs install --local`: initialized local filters and hooks (`filter.lfs.*` in `.git/config`).
+- `git lfs track "tools/**/*.dll"`: wrote `.gitattributes` with `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text`; 33 DLLs match.
+- Staged and committed all 148 tool files (893,794,053 bytes): `tools\llama.cpp\b13435\` 56 files / 845,901,421 bytes and `tools\llama-swap\v284\` 92 files / 47,892,632 bytes; commit **`f62b68b`**. `git ls-files tools` lists both big DLLs: `tools/llama.cpp/b13435/cublasLt64_13.dll` and `tools/llama.cpp/b13435/ggml-cuda.dll`; `git show :tools/llama.cpp/b13435/cublasLt64_13.dll` is an LFS pointer (size 499,102,832). `git lfs ls-files` shows 33 files; local `.git/lfs` store has 33 objects / 792 MB. Tracked files after this commit: 328. No remote; nothing pushed.
+- This supersedes the section 17 state where tools were left untracked.
+
+**Licences**
+
+- `LICENSES\llama.cpp-b13435-LICENSE`: MIT text fetched on 2026-12-21 from https://raw.githubusercontent.com/ggml-org/llama.cpp/b13435/LICENSE (llama.cpp repository at tag b13435): 1078 bytes, "MIT License", "Copyright (c) 2023-2026 The ggml authors", SHA-256 `94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d`. The shipped tool folder itself has no main licence file.
+- `LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP` (copied from the folder) and `LICENSES\llama-swap-v284-LICENSE.md` (copied from the folder) stay as in section 17; `LICENSES\README.md` updated with all sources, hashes and the NVIDIA note.
+- NVIDIA CUDA runtime DLLs: no licence file ships in the folder. `LICENSES\NVIDIA-CUDA-EULA-NOTE.md` says plainly they are redistributable runtime files under the NVIDIA CUDA Toolkit EULA and links https://docs.nvidia.com/cuda/eula/index.html; no NVIDIA text was copied or invented.
+- `NOTICE`, `START.md` and `README.md` named the new licence files and the Git LFS rule.
+
+**Vault**
+
+[[Start Here]], [[Index]], [[Fresh Project - Stack]] and [[Decision - Paths and Setup]] now say the tools travel in the repo through Git LFS, with size, tracked count and pattern.
+
+**Vault check**
+
+`python -B scripts/phase2_vault_check.py`: PASS 7/7 (run after the edits; log `logs/phase2-vault-check.json`).
+
+**Git**
+
+- `f62b68b` — tools committed with Git LFS (148 tool files + `.gitattributes`).
+- Docs/licence/vault commit: this pass's main commit; this record update is the follow-up commit.
+
+**Open**
+
+- If the repo goes to GitHub, GitHub applies its own LFS storage and bandwidth limits (check GitHub's current terms); the local `.git/lfs` store is 792 MB for 33 DLLs. Nothing pushed yet.
+- The NVIDIA CUDA EULA redistribution terms were not read line by line here; read them before publishing.
+- Base model licence file and revenue cap remain open from sections 16 and 17.
+
 ## 13. Links
 
 - [[Decision - Paths and Setup]]
