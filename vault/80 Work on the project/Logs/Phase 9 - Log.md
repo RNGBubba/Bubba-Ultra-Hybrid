@@ -952,7 +952,7 @@ Note on smoke: the task note said 33/33, but the current `logs/phase8-smoke.json
 
 **Git**
 
-- Main docs commit: this pass's commit (hash added in the follow-up record commit).
+- Main docs commit: `cc01007` (9 vault notes); this hash was recorded in the follow-up commit.
 - This log is 985 lines after this section.
 
 **Open**

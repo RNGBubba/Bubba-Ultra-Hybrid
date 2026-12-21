@@ -109,7 +109,7 @@ No GPU work, no model loaded, no stack started. The other chat fixed the code an
 
 **Vault notes updated (9):** [[Decision - Paths and Setup]], [[Phase 9 - Log]] (section 19), [[Start Here]], [[Index]], [[Phase 8 - Website]], [[Phase 8 - Log]], [[Server and Ports]], [[Memory Overview]], [[Graph and Graph RAG]]. The past audit reports in `GamePlan\11-swarm-round3-*.md` stay unchanged as a record of what was true then.
 
-**Vault check:** `python -B scripts/phase2_vault_check.py` PASS 7/7. **Commit:** in [[Phase 9 - Log]] section 19.
+**Vault check:** `python -B scripts/phase2_vault_check.py` PASS 7/7. **Commit:** `cc01007` (recorded in [[Phase 9 - Log]] section 19).
 
 ## Pass 3B (2026-12-21): docs, start guide, licence files, vault, git repo
 
