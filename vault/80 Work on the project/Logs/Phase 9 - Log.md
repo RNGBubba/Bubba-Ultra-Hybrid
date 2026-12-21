@@ -1279,5 +1279,5 @@ Fix pass 6 answers the three round-6 audit reports: `GamePlan\16-swarm-round6-a-
 - Vault check after `GamePlan\17-fix-pass6.md` was written: PASS 7/7, 42 notes, 207 public files scanned, 1,485 log refs checked (0 missing), 0 forbidden-name hits, 0 drive-restriction hits.
 - One guard run at 12:40 failed once with `ConnectionAbortedError` on the first new J-Space check; it passed at 12:45 and in a separate rerun. Recorded in `GamePlan\17-fix-pass6.md`; cause not isolated.
 - Left open: round-4 N1, N7, N8, N18; round-2 W3 real-embed memory edit/delete; N9/N14/N17 PARTLY; graph service live checks; round-6 tests/docs GPU/live/browser list; owner decisions. Details in `GamePlan\17-fix-pass6.md` section 5.
-- Git: pass commit and record commit hashes are in `GamePlan\17-fix-pass6.md` section 6; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
+- Git: pass commit `18479bacc7d3c463c5b616c12ba67992b6344436` (code, tests, docs, vault and round-6 reports plus `GamePlan\17-fix-pass6.md`); a follow-up record commit adds this hash to the log and report; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 

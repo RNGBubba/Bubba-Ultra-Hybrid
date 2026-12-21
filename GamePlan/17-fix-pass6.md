@@ -89,6 +89,6 @@ No new FAIL or WARN was left from the round-6 lists in sections 1–3. The only 
 
 ## 6. Git
 
-Local commits by `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. Pass commit hash: recorded in the follow-up record commit below and in `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 25. The commit includes the three round-6 audit reports, this report, the code/tests/docs/vault edits and `Stop-Bubba.cmd`; logs and backups are ignored and stay untracked.
+Local commits by `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. Pass commit: `18479bacc7d3c463c5b616c12ba67992b6344436` ("Fix pass 6: round-6 audit fixes for code, tests and docs"); a follow-up record commit adds this hash to `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 25 and to this section. The pass commit includes the three round-6 audit reports, this report, the code/tests/docs/vault edits and `Stop-Bubba.cmd`; logs and backups are ignored and stay untracked.
 
 Final vault check after this report was written (`python -B scripts\phase2_vault_check.py`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,267,706 bytes); 207 public files scanned; 1,485 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden-name hits; 0 drive-restriction hits; floors 20/50/1. It rewrote `logs\phase2-vault-check.json`.
