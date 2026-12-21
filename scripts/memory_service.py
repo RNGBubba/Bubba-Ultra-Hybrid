@@ -249,6 +249,24 @@ def split_facts(text):
     return out
 
 
+def clean_tags(tags):
+    """Validate and clean a tags value; None means no tags. Shared by save and update."""
+    if tags is None:
+        return []
+    if not isinstance(tags, list):
+        raise ValueError("tags must be a list of strings")
+    if len(tags) > 50:
+        raise ValueError("tags is too long (max 50 items)")
+    clean_tags_out = []
+    for i, tag in enumerate(tags):
+        if not isinstance(tag, str) or not tag.strip():
+            raise ValueError(f"tags[{i}] must be a non-empty string")
+        if len(tag.strip()) > 200:
+            raise ValueError(f"tags[{i}] is too long (max 200 chars)")
+        clean_tags_out.append(tag.strip())
+    return clean_tags_out
+
+
 def clip_text(s, n=600):
     s = str(s or "").replace("\r", " ").replace("\n", " ").strip()
     return s if len(s) <= n else s[: n - 3] + "..."
@@ -771,22 +789,7 @@ class MemoryManager:
             source = str(req.get("source") or "api")
             if len(source) > 200:
                 raise ValueError("source is too long (max 200 chars)")
-            tags = req.get("tags")
-            if tags is None:
-                tags = []
-            elif not isinstance(tags, list):
-                raise ValueError("tags must be a list of strings")
-            elif len(tags) > 50:
-                raise ValueError("tags is too long (max 50 items)")
-            else:
-                clean_tags = []
-                for i, tag in enumerate(tags):
-                    if not isinstance(tag, str) or not tag.strip():
-                        raise ValueError(f"tags[{i}] must be a non-empty string")
-                    if len(tag.strip()) > 200:
-                        raise ValueError(f"tags[{i}] is too long (max 200 chars)")
-                    clean_tags.append(tag.strip())
-                tags = clean_tags
+            tags = clean_tags(req.get("tags"))
             triples_raw = req.get("triples")
             if triples_raw is None:
                 triples = []
@@ -1205,8 +1208,9 @@ class MemoryManager:
             text = str(req.get("text") or req.get("fact") or "").strip()
             if not text:
                 raise ValueError("text is required")
-            if len(text) > 8000:
-                raise ValueError("text is too long (max 8000 chars)")
+            if len(text) > MAX_FACT_CHARS:
+                raise ValueError(f"text is too long (max {MAX_FACT_CHARS} chars)")
+            new_tags = clean_tags(req.get("tags")) if req.get("tags") is not None else None
             with self.db() as conn:
                 if not conn.execute("SELECT id FROM facts WHERE id=?", (fid,)).fetchone():
                     raise ValueError(f"fact {fid} not found")
@@ -1217,8 +1221,8 @@ class MemoryManager:
             vec, embed_ms, usage = self.embed(text)
             with self.db() as conn:
                 conn.execute("UPDATE facts SET text=? WHERE id=?", (text, fid))
-                if isinstance(req.get("tags"), list):
-                    conn.execute("UPDATE facts SET tags=? WHERE id=?", (json.dumps(req["tags"]), fid))
+                if new_tags is not None:
+                    conn.execute("UPDATE facts SET tags=? WHERE id=?", (json.dumps(new_tags), fid))
                 chunks = conn.execute("SELECT id FROM chunks WHERE fact_id=?", (fid,)).fetchall()
                 for ch in chunks:
                     conn.execute("UPDATE chunks SET text=?, embedding=?, dim=?, token_count=? WHERE id=?",

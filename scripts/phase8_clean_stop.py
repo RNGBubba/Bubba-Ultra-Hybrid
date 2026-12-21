@@ -109,7 +109,8 @@ def main():
     lines.append(f"graph dir {gdir}: {gfiles}")
     dbp = gdir / "graph.db"
     if dbp.exists():
-        conn = sqlite3.connect(f"file:{dbp.as_posix()}?mode=ro", uri=True)
+        # mode=ro&immutable=1: read-only copy form used by the other checks; no -wal/-shm sidecars
+        conn = sqlite3.connect(f"file:{dbp.as_posix()}?mode=ro&immutable=1", uri=True)
         try:
             gcounts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("notes", "links", "searches")}
             notes = [{"id": r[0], "title": r[1]} for r in conn.execute("SELECT id, title FROM notes ORDER BY id").fetchall()]
@@ -133,7 +134,8 @@ def main():
     lines.append(f"memory dir {mem}: {mem_files}")
     mdb = mem / "memory.db"
     if mdb.exists():
-        conn = sqlite3.connect(f"file:{mdb.as_posix()}?mode=ro", uri=True)
+        # mode=ro&immutable=1: read-only copy form used by the other checks; no -wal/-shm sidecars
+        conn = sqlite3.connect(f"file:{mdb.as_posix()}?mode=ro&immutable=1", uri=True)
         try:
             mcounts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
                        for t in ("raw", "episodes", "facts", "chunks", "entities", "summaries",

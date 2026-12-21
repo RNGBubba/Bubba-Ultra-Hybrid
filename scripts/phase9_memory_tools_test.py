@@ -4,7 +4,7 @@ checks and memory service guards.
 
 Uses temporary copies of memory.db under tmp/. The embed and rerank models are
 stubbed in-process, so no model is loaded. The real memory HTTP handler
-(make_handler, the same one main() uses) runs on 127.0.0.1:18084 and receives
+(make_handler, the same one main() uses) runs on a per-run 127.0.0.1 port and receives
 real POST requests for /memory/update and /memory/delete. The live memory.db
 is only hashed and read with mode=ro&immutable=1, so no -wal/-shm sidecar file
 is created next to it.
@@ -12,6 +12,7 @@ is created next to it.
 import hashlib
 import http.client
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -25,8 +26,17 @@ import bubba_paths as bp  # noqa: E402
 import memory_service as ms  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-memory-tools-test.json"
-TEST_DIR = bp.TEMP / "_phase9_memory_tools_test"
-PORT = 18084
+# Fix pass 6: per-run temp folder, loopback test port and log write (no collision between runs)
+TEST_DIR = bp.TEMP / f"_phase9_memory_tools_test_{os.getpid()}"
+TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
+PORT = 20000 + (os.getpid() % 700) * 40
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def sha(path):
@@ -107,8 +117,8 @@ def main():
         src.close()
 
     cfg = json.loads((bp.CONFIG / "memory.json").read_text(encoding="utf-8"))
-    cfg["service"]["database"] = "tmp/_phase9_memory_tools_test/memory/memory.db"
-    cfg["service"]["data_dir"] = "tmp/_phase9_memory_tools_test/memory"
+    cfg["service"]["database"] = f"{TEST_REL}/memory/memory.db"
+    cfg["service"]["data_dir"] = f"{TEST_REL}/memory"
     cfg["service"]["port"] = PORT
     cfg_path = TEST_DIR / "memory.json"
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -186,6 +196,11 @@ def main():
             "http_save_tags_wrong_type_400": ("/tools/memory_save", {"text": "x", "tags": "one"}),
             "http_save_too_many_tags_400": ("/tools/memory_save", {"text": "x", "tags": ["t"] * 51}),
             "http_save_tag_too_long_400": ("/tools/memory_save", {"text": "x", "tags": ["t" * 201]}),
+            "http_update_text_too_long_400": ("/tools/memory_update", {"fact_id": fid_a, "text": "a" * 2001}),
+            "http_update_tags_wrong_type_400": ("/tools/memory_update", {"fact_id": fid_a, "text": "x", "tags": "one"}),
+            "http_update_too_many_tags_400": ("/tools/memory_update", {"fact_id": fid_a, "text": "x", "tags": ["t"] * 51}),
+            "http_update_tag_too_long_400": ("/tools/memory_update", {"fact_id": fid_a, "text": "x", "tags": ["t" * 201]}),
+            "http_update_tag_empty_400": ("/tools/memory_update", {"fact_id": fid_a, "text": "x", "tags": [""]}),
         }
         for check_name, (path, payload) in bad_http.items():
             st, _ = request("POST", path, payload, origin="http://127.0.0.1:8089")
@@ -237,8 +252,8 @@ def main():
 
         # ---------- search bounds and save type checks on a clean temp DB ----------
         clamp_cfg = json.loads(json.dumps(cfg))
-        clamp_cfg["service"]["database"] = "tmp/_phase9_memory_tools_test/clamp/memory.db"
-        clamp_cfg["service"]["data_dir"] = "tmp/_phase9_memory_tools_test/clamp"
+        clamp_cfg["service"]["database"] = f"{TEST_REL}/clamp/memory.db"
+        clamp_cfg["service"]["data_dir"] = f"{TEST_REL}/clamp"
         clamp_cfg_path = TEST_DIR / "memory_clamp.json"
         clamp_cfg_path.write_text(json.dumps(clamp_cfg, indent=2), encoding="utf-8")
         clamp_mgr = stub_manager(ms.MemoryManager(clamp_cfg_path,
@@ -390,7 +405,7 @@ def main():
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    write_out(OUT_JSON, json.dumps(res, indent=2))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

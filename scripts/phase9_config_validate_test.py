@@ -11,6 +11,7 @@ No model is loaded. Live config/llama-swap.yaml is not changed by this test.
 import atexit
 import copy
 import json
+import os
 import shutil
 import sys
 import threading
@@ -27,7 +28,16 @@ import router as rt  # noqa: E402
 import website_service as ws  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-config-validate-test.json"
-TEST_DIR = bp.TEMP / "_phase9_config_validate_test"
+# Fix pass 6: per-run temp folder and log write (no collision between two suite runs)
+TEST_DIR = bp.TEMP / f"_phase9_config_validate_test_{os.getpid()}"
+TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def run_main(argv):
@@ -371,7 +381,7 @@ def main():
     shutil.copy2(bp.PATHS_FILE, tmp_paths)
     bad_missing = False
     try:
-        bp.save_paths({"models": "tmp/_phase9_config_validate_test/no_such_folder"}, tmp_paths)
+        bp.save_paths({"models": f"{TEST_REL}/no_such_folder"}, tmp_paths)
     except ValueError:
         bad_missing = True
     checks["save_paths_rejects_missing_folder"] = bad_missing
@@ -397,7 +407,7 @@ def main():
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    write_out(OUT_JSON, json.dumps(res, indent=2))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

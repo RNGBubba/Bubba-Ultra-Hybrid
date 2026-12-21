@@ -757,10 +757,12 @@ class GraphStore:
                                      extra={"entity": entity, "query": entity})
 
     def _hops(self, raw):
-        try:
-            hops = int(raw) if raw is not None else self.default_hops
-        except Exception:
+        if raw is None:
+            hops = self.default_hops
+        elif isinstance(raw, bool) or not isinstance(raw, int):
             raise ValueError("hops must be an integer")
+        else:
+            hops = raw
         if hops < 1:
             raise ValueError("hops must be at least 1")
         if hops > self.max_hops:
@@ -812,10 +814,13 @@ class GraphStore:
             if len(query) > self.max_text:
                 raise ValueError(f"query is too long (max {self.max_text} chars)")
             hops = self._hops(req.get("hops"))
-            try:
-                k = int(req.get("k")) if req.get("k") is not None else 3
-            except Exception:
+            raw_k = req.get("k")
+            if raw_k is None:
+                k = 3
+            elif isinstance(raw_k, bool) or not isinstance(raw_k, int):
                 raise ValueError("k must be an integer")
+            else:
+                k = raw_k
             k = max(1, min(k, self.max_search_seeds))
             notes = self._all_notes()
             scored, qt = self._score_notes(query, notes)

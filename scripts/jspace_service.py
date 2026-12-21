@@ -11,6 +11,10 @@ Tools (OpenAI function schemas at GET /tools):
   POST /tools/jspace_read       {"workspace": "..."}
   POST /tools/jspace_list       {}
 Aliases: /jspace/open, /jspace/write_step, /jspace/read, /jspace/list.
+Limits: step text must be at most max_text_chars (8000); longer text is refused
+with HTTP 400. When max_workspaces (200) files exist, jspace_open deletes the
+oldest workspace file (least recently updated) first, so the cap is never a
+dead end; the reply lists the removed ids in pruned_workspaces.
 
 Phase 9 fix (2026-12-20): jspace_open always creates a NEW workspace and never
 reopens an existing one. The model-facing schema does not offer a workspace
@@ -176,6 +180,7 @@ class JSpaceStore:
         self.request_log.parent.mkdir(parents=True, exist_ok=True)
         self.started = now_str()
         self.request_count = 0
+        self.pruned_total = 0
 
     def log(self, msg):
         line = f"{now_str()} {msg}"
@@ -223,6 +228,28 @@ class JSpaceStore:
     def _files(self):
         return sorted([p for p in self.data_dir.glob("*.json") if p.is_file()])
 
+    def _oldest_workspace(self):
+        """Oldest workspace file by updated time (falls back to created, then mtime)."""
+        files = self._files()
+        if not files:
+            return None
+
+        def key(p):
+            stamp = ""
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(rec, dict):
+                    stamp = str(rec.get("updated") or rec.get("created") or "")
+            except Exception:
+                pass
+            try:
+                mtime = p.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            return (stamp == "", stamp, mtime, p.name)
+
+        return sorted(files, key=key)[0]
+
     def _new_id(self):
         stamp = time.strftime("%Y%m%d-%H%M%S")
         for _ in range(20):
@@ -241,12 +268,25 @@ class JSpaceStore:
                 raise ValueError(f"task is too long (max {self.max_text} chars)")
             requested = req.get("workspace")
             requested_label = None
-            requested_in_use = False
             if requested:
                 requested_label = self._workspace_id(requested)
-                requested_in_use = (self.data_dir / f"{requested_label}.json").exists()
-            if len(self._files()) >= self.max_workspaces:
-                raise ValueError("workspace limit reached")
+            # Fix pass 6: prune path. When the folder is full, remove the oldest
+            # workspace file (least recently updated) so a full folder never
+            # blocks new tasks. The reply lists the removed ids.
+            pruned = []
+            keep = max(1, self.max_workspaces)
+            while len(self._files()) >= keep:
+                victim = self._oldest_workspace()
+                if victim is None:
+                    break
+                try:
+                    victim.unlink()
+                except FileNotFoundError:
+                    continue
+                pruned.append(victim.stem)
+                self.pruned_total += 1
+                self.log(f"prune workspace={victim.stem} reason=workspace_limit max={keep}")
+            requested_in_use = bool(requested_label) and (self.data_dir / f"{requested_label}.json").exists()
             # Phase 9 fix: jspace_open always creates a fresh workspace. A requested
             # label is only used when free; an existing label is never reopened here.
             ws = requested_label if (requested_label and not requested_in_use) else self._new_id()
@@ -270,6 +310,8 @@ class JSpaceStore:
             if requested_label:
                 out["requested_workspace"] = requested_label
                 out["requested_workspace_existed"] = requested_in_use
+            if pruned:
+                out["pruned_workspaces"] = pruned
             if note:
                 out["note"] = note
             return out
@@ -291,7 +333,7 @@ class JSpaceStore:
             if not text:
                 raise ValueError("text is required")
             if len(text) > self.max_text:
-                text = text[: self.max_text]
+                raise ValueError(f"text is too long (max {self.max_text} chars)")
             if len(rec["steps"]) >= self.max_steps:
                 raise ValueError(f"step limit reached ({self.max_steps})")
             step = {"n": len(rec["steps"]) + 1, "text": text, "ts": iso_now()}
@@ -353,6 +395,7 @@ class JSpaceStore:
                 "workspaces": len(files), "total_steps": total_steps,
                 "data_bytes": data_bytes,
                 "max_workspaces": self.max_workspaces, "max_steps_per_workspace": self.max_steps,
+                "pruned_total": self.pruned_total,
                 "tools": self.tools,
                 "model_weights": "none",
                 "hosted_on": "CPU/RAM only; no GPU or llama-server child",

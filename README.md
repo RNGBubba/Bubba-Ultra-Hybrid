@@ -18,8 +18,8 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - Full requirements: [START.md](START.md).
 
 ## 3. Install
-- Copy or clone this folder to any local drive or folder; set `root` in `config/paths.json` if you move it (the default `.` means "this folder") and run `python -B scripts/phase3_slot_config.py` once before the first start; all folders come from `config/paths.json`.
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
+- Copy or clone this folder to any local drive or folder; set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
 - All 148 tool files are in `tools/`; the 33 DLLs use Git LFS (install it first: `git lfs install`): llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
 - Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 
@@ -33,7 +33,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 2. Open `http://127.0.0.1:8080/health`; it returns `{"status":"ok"}`.
 3. Ask for model `bubba-4b` (in the website Chat tab or through `http://127.0.0.1:8080`); it loads on demand.
 4. Ask one chat question and get a reply.
-5. Run one memory recall check: save a fact and search for it (see `START.md` step 5).
+5. Run one memory recall check: save a fact and search for it (see `START.md` section 7, step 5).
 6. Double-click `Stop-Bubba.cmd`; it stops the services and checks the ports.
 
 ## 6. Results, licence and links

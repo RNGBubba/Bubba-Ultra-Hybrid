@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No-model test: website folders API (/api/paths and /api/paths/browse).
 
-Starts the website service on port 18089 with a temp config and a temp copy of
+Starts the website service on a per-run loopback port with a temp config and a temp copy of
 config/paths.json (BUBBA_PATHS), so the live paths file is not changed. Checks
 root/label values as real booleans, read-only folder checks, UNC refusal and
 root folder validation.
@@ -23,8 +23,17 @@ import bubba_paths as bp  # noqa: E402
 import website_service as ws  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-paths-web-test.json"
-TEST_DIR = bp.TEMP / "_phase9_paths_web_test"
-PORT = 18089
+# Fix pass 6: per-run temp folder, loopback test port and log write (no collision between runs)
+TEST_DIR = bp.TEMP / f"_phase9_paths_web_test_{os.getpid()}"
+TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
+PORT = 20000 + (os.getpid() % 700) * 40 + 6
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def sha(path):
@@ -35,7 +44,7 @@ def same_path(a, b):
     return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
 
 
-def request(method, path, body=None, host=None, origin="http://127.0.0.1:18089", ctype="application/json"):
+def request(method, path, body=None, host=None, origin=f"http://127.0.0.1:{PORT}", ctype="application/json"):
     conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20)
     headers = {"Host": host or f"127.0.0.1:{PORT}"}
     if origin is not None:
@@ -234,16 +243,16 @@ def main():
     live_paths_hash = sha(bp.PATHS_FILE)
     tmp_paths = TEST_DIR / "paths.json"
     raw_tmp = json.loads(bp.PATHS_FILE.read_text(encoding="utf-8"))
-    raw_tmp["temp"] = "tmp/_phase9_paths_web_test/checked_dir"
+    raw_tmp["temp"] = f"{TEST_REL}/checked_dir"
     tmp_paths.write_text(json.dumps(raw_tmp, indent=2), encoding="utf-8")
     expected_root = bp.resolve_root(raw_tmp)
 
     cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
     cfg["service"]["port"] = PORT
     cfg["service"]["static_dir"] = "website"
-    cfg["service"]["data_dir"] = "tmp/_phase9_paths_web_test/website"
-    cfg["service"]["log_file"] = "tmp/_phase9_paths_web_test/website/service.log"
-    cfg["service"]["request_log"] = "tmp/_phase9_paths_web_test/website/requests.jsonl"
+    cfg["service"]["data_dir"] = f"{TEST_REL}/website"
+    cfg["service"]["log_file"] = f"{TEST_REL}/website/service.log"
+    cfg["service"]["request_log"] = f"{TEST_REL}/website/requests.jsonl"
     cfg_path = TEST_DIR / "website.json"
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     env = dict(os.environ)
@@ -429,7 +438,7 @@ def main():
     res["non_bool_checks"] = non_bool
     res["pass"] = bool(checks) and not non_bool and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    write_out(OUT_JSON, json.dumps(res, indent=2))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

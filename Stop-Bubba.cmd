@@ -8,5 +8,10 @@ if errorlevel 1 (
   exit /b 1
 )
 python -B scripts\stop_bubba.py
+if errorlevel 1 (
+  echo Stop FAILED: one or more stack ports are still open. See the FAIL lines above.
+  pause
+  exit /b 1
+)
 pause
 exit /b 0

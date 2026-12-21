@@ -35,9 +35,9 @@ One settings file, like `config\memory.json`, `config\drafter.json` and `config\
 | `service.port` | `8087` | New tool-service port after memory's 8084. |
 | `service.data_dir` | `E:\Bubba\jspace` | Folder for one JSON file per workspace. |
 | `service.ram_limit_gb` | `19.2` | The project RAM limit (60% of 32 GB), recorded in `/stats`. |
-| `service.max_workspaces` | `200` | Hard cap on workspace files. |
+| `service.max_workspaces` | `200` | Cap on workspace files. When full, `jspace_open` deletes the oldest workspace file (least recently updated) first and lists the removed ids in `pruned_workspaces` (fix pass 6). |
 | `service.max_steps_per_workspace` | `200` | Hard cap on numbered steps in one workspace. |
-| `service.max_text_chars` | `8000` | Task text over this is rejected; a step text over this is cut to 8000 chars. |
+| `service.max_text_chars` | `8000` | Task text and step text over this are rejected with HTTP 400 (fix pass 6 stopped silent cutting). |
 | `service.request_timeout_s` | `30` | HTTP request/socket timeout in seconds, applied as the handler socket timeout (a stalled client connection is dropped). |
 | `service.log_file` | `E:\Bubba\logs\phase6-jspace-service.log` | Service log lines. |
 | `service.request_log` | `E:\Bubba\logs\phase6-jspace-requests.jsonl` | One JSON line per HTTP request. |
@@ -80,7 +80,7 @@ Admin and info endpoints: `GET /health`, `GET /tools` (also `/v1/tools`), `GET /
   ]
 }
 ```
-Workspace ids must match `[a-z0-9][a-z0-9._-]{0,63}` so a model cannot use `..` or slashes to escape the data folder. A lock in the service serializes writes. `write_step` saves by writing `<workspace>.json.tmp-<random>` in the same folder and calling `os.replace`, which is atomic on the same drive. Writes over 8000 chars are cut; opening over 200 workspaces or adding over 200 steps returns an error.
+Workspace ids must match `[a-z0-9][a-z0-9._-]{0,63}` so a model cannot use `..` or slashes to escape the data folder. A lock in the service serializes writes. `write_step` saves by writing `<workspace>.json.tmp-<random>` in the same folder and calling `os.replace`, which is atomic on the same drive. A step text over 8000 chars returns HTTP 400 with no write (fix pass 6); when 200 workspace files exist, `jspace_open` prunes the oldest updated workspace file and reports `pruned_workspaces`; adding over 200 steps to one workspace returns an error.
 
 ### Logging
 
@@ -259,6 +259,10 @@ The one audit found the test-number schema example; the neutral wording replaced
 ## Fix pass 1 (2026-12-21): paths and shared request guard
 
 No model was loaded. `config/jspace.json` paths (`data_dir`, `log_file`, `request_log`) are relative to the root in `config/paths.json`; the service checks every path is inside the root. Requests go through `scripts/service_guard.py`: wrong Host 403 (GET and POST), Origin other than the website on 8089 403, POST without `Content-Type: application/json` 415, body cap 2,000,000 bytes. The four tools are unchanged. Test: J-Space on temp port 18087 with a temp config under `tmp/` — bad Host 403, bad Origin 403, own port Origin 403, `text/plain` 415, website Origin with JSON accepted (`logs/phase9-service-guard-test.json`, PASS 38/38 across the three tool services plus website GET/POST checks; live data untouched). See [[Decision - Paths and Setup]], [[Phase 9 - Log]].
+
+## Fix pass 6 (2026-12-21): step text limit and prune at the cap
+
+No model was loaded. `jspace_write_step` now refuses text over `max_text_chars` (8000) with HTTP 400 instead of cutting it silently. `jspace_open` no longer returns "workspace limit reached": when `max_workspaces` (200) workspace files exist, it deletes the oldest workspace file (least recently updated; ties use file time and name) and lists the removed ids in `pruned_workspaces`; `/stats` reports `pruned_total`. Guard test `logs\phase9-service-guard-test.json` (43/43, 2026-12-21) adds four checks: 8001 chars returns 400, 8000 chars is stored whole, two opens with a small cap prune one old workspace and keep the cap. See [[Phase 9 - Log]] section 25.
 
 ## Related notes
 

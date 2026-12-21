@@ -8,6 +8,7 @@ memory.db and graph.db are only read (hash check at start and end).
 import hashlib
 import atexit
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,20 @@ import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-service-guard-test.json"
-TEST_DIR = bp.TEMP / "_phase9_guard_test"
+# Fix pass 6: per-run temp folder, per-run test ports (no collision between two suite runs)
+TEST_DIR = bp.TEMP / f"_phase9_guard_test_{os.getpid()}"
+TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
+PORT_OFFSET = (os.getpid() % 700) * 40
+MEM_PORT = 20000 + PORT_OFFSET
+GRAPH_PORT = 20000 + PORT_OFFSET + 2
+JSPACE_PORT = 20000 + PORT_OFFSET + 4
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def sha(path):
@@ -113,39 +127,40 @@ def main():
 
     # temp configs
     mem_cfg = json.loads((bp.CONFIG / "memory.json").read_text(encoding="utf-8"))
-    mem_cfg["service"]["database"] = "tmp/_phase9_guard_test/memory/memory.db"
-    mem_cfg["service"]["data_dir"] = "tmp/_phase9_guard_test/memory"
+    mem_cfg["service"]["database"] = f"{TEST_REL}/memory/memory.db"
+    mem_cfg["service"]["data_dir"] = f"{TEST_REL}/memory"
     mem_cfg_path = TEST_DIR / "memory.json"
     mem_cfg_path.write_text(json.dumps(mem_cfg, indent=2), encoding="utf-8")
 
     graph_cfg = json.loads((bp.CONFIG / "graph.json").read_text(encoding="utf-8"))
-    graph_cfg["service"]["database"] = "tmp/_phase9_guard_test/graph/graph.db"
-    graph_cfg["service"]["data_dir"] = "tmp/_phase9_guard_test/graph"
-    graph_cfg["service"]["log_file"] = "tmp/_phase9_guard_test/graph/service.log"
-    graph_cfg["service"]["request_log"] = "tmp/_phase9_guard_test/graph/requests.jsonl"
+    graph_cfg["service"]["database"] = f"{TEST_REL}/graph/graph.db"
+    graph_cfg["service"]["data_dir"] = f"{TEST_REL}/graph"
+    graph_cfg["service"]["log_file"] = f"{TEST_REL}/graph/service.log"
+    graph_cfg["service"]["request_log"] = f"{TEST_REL}/graph/requests.jsonl"
     graph_cfg_path = TEST_DIR / "graph.json"
     graph_cfg_path.write_text(json.dumps(graph_cfg, indent=2), encoding="utf-8")
 
     jspace_cfg = json.loads((bp.CONFIG / "jspace.json").read_text(encoding="utf-8"))
-    jspace_cfg["service"]["data_dir"] = "tmp/_phase9_guard_test/jspace"
-    jspace_cfg["service"]["log_file"] = "tmp/_phase9_guard_test/jspace/service.log"
-    jspace_cfg["service"]["request_log"] = "tmp/_phase9_guard_test/jspace/requests.jsonl"
+    jspace_cfg["service"]["data_dir"] = f"{TEST_REL}/jspace"
+    jspace_cfg["service"]["log_file"] = f"{TEST_REL}/jspace/service.log"
+    jspace_cfg["service"]["request_log"] = f"{TEST_REL}/jspace/requests.jsonl"
+    jspace_cfg["service"]["max_workspaces"] = 2  # small cap so the prune path is proven
     jspace_cfg_path = TEST_DIR / "jspace.json"
     jspace_cfg_path.write_text(json.dumps(jspace_cfg, indent=2), encoding="utf-8")
 
     procs = []
     try:
-        g_proc, g_log = start(bp.ROOT / "scripts/graph_service.py", graph_cfg_path, 18088, 18088)
-        procs.append((g_proc, g_log, 18088))
-        m_proc, m_log = start(bp.ROOT / "scripts/memory_service.py", mem_cfg_path, 18084, 18084)
-        procs.append((m_proc, m_log, 18084))
-        j_proc, j_log = start(bp.ROOT / "scripts/jspace_service.py", jspace_cfg_path, 18087, 18087)
-        procs.append((j_proc, j_log, 18087))
+        g_proc, g_log = start(bp.ROOT / "scripts/graph_service.py", graph_cfg_path, GRAPH_PORT, GRAPH_PORT)
+        procs.append((g_proc, g_log, GRAPH_PORT))
+        m_proc, m_log = start(bp.ROOT / "scripts/memory_service.py", mem_cfg_path, MEM_PORT, MEM_PORT)
+        procs.append((m_proc, m_log, MEM_PORT))
+        j_proc, j_log = start(bp.ROOT / "scripts/jspace_service.py", jspace_cfg_path, JSPACE_PORT, JSPACE_PORT)
+        procs.append((j_proc, j_log, JSPACE_PORT))
 
         cases = {
-            "graph": (18088, "/tools/graph_search", {"query": "x"}, graph_cfg["service"]["name"]),
-            "memory": (18084, "/admin/unload", {}, mem_cfg["service"]["name"]),
-            "jspace": (18087, "/tools/jspace_list", {}, jspace_cfg["service"]["name"]),
+            "graph": (GRAPH_PORT, "/tools/graph_search", {"query": "x"}, graph_cfg["service"]["name"]),
+            "memory": (MEM_PORT, "/admin/unload", {}, mem_cfg["service"]["name"]),
+            "jspace": (JSPACE_PORT, "/tools/jspace_list", {}, jspace_cfg["service"]["name"]),
         }
         for name, (port, path, body, svc_name) in cases.items():
             st, _ = request(port, "POST", path, body, host=f"evil.example:{port}")
@@ -171,6 +186,34 @@ def main():
             st, pbody = request(port, "POST", path, body, origin="http://127.0.0.1:8089", ctype="application/json")
             checks[f"{name}_website_origin_ok"] = (
                 st == 200 and isinstance(pbody, dict) and pbody.get("ok") is True)
+        # Fix pass 6: J-Space contract checks (long step text refused; oldest workspace pruned at cap)
+        ws_origin = "http://127.0.0.1:8089"
+        st, opened = request(JSPACE_PORT, "POST", "/tools/jspace_open", {"task": "guard long step"}, origin=ws_origin)
+        ws_long = opened.get("workspace") if isinstance(opened, dict) else None
+        st, body = request(JSPACE_PORT, "POST", "/tools/jspace_write_step",
+                           {"workspace": ws_long, "text": "a" * 8001}, origin=ws_origin)
+        checks["jspace_write_step_long_text_400"] = (
+            st == 400 and isinstance(body, dict) and "too long" in str(body.get("error", "")))
+        st, body = request(JSPACE_PORT, "POST", "/tools/jspace_write_step",
+                           {"workspace": ws_long, "text": "b" * 8000}, origin=ws_origin)
+        checks["jspace_write_step_max_text_ok"] = (
+            st == 200 and isinstance(body, dict) and len((body.get("step") or {}).get("text", "")) == 8000)
+        ids = [ws_long]
+        pruned_last = []
+        for i in range(2):
+            st, opened = request(JSPACE_PORT, "POST", "/tools/jspace_open",
+                                 {"task": f"guard prune {i}"}, origin=ws_origin)
+            if st == 200 and isinstance(opened, dict):
+                ids.append(opened.get("workspace"))
+                pruned_last = opened.get("pruned_workspaces") or []
+        st, lst = request(JSPACE_PORT, "POST", "/tools/jspace_list", {}, origin=ws_origin)
+        names = [w.get("workspace") for w in (lst.get("workspaces") or [])] if isinstance(lst, dict) else []
+        checks["jspace_prune_keeps_limit"] = bool(
+            isinstance(lst, dict) and lst.get("count") == 2 and len(ids) == 3
+            and all(isinstance(x, str) for x in ids) and len(set(ids)) == 3
+            and ids[-1] in names and sum(1 for x in ids if x in names) == 2)
+        checks["jspace_prune_reported"] = bool(
+            len(pruned_last) == 1 and pruned_last[0] in ids[:-1] and pruned_last[0] not in names)
         # live models/db untouched by guard probes
         checks["live_memory_db_unchanged"] = db_state(bp.MEMORY / "memory.db") == live_mem
         checks["live_graph_db_unchanged"] = db_state(bp.GRAPH / "graph.db") == live_graph
@@ -213,7 +256,7 @@ def main():
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    write_out(OUT_JSON, json.dumps(res, indent=2))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

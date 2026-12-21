@@ -214,7 +214,10 @@ def main():
         res["finished"] = now()
         try:
             OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-            OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+            # Fix pass 6: write through a per-run temp name, then replace (no collision between runs)
+            tmp_out = OUT_JSON.with_name(f"{OUT_JSON.name}.{os.getpid()}.tmp")
+            tmp_out.write_text(json.dumps(res, indent=2), encoding="utf-8")
+            os.replace(tmp_out, OUT_JSON)
         except Exception as e:
             res["write_error"] = f"{type(e).__name__}: {e}"
             res["pass"] = False

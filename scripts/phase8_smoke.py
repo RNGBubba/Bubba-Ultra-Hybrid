@@ -8,6 +8,7 @@ shutdown. Evidence: logs/phase8-smoke.txt/.json.
 """
 import http.client
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -19,6 +20,13 @@ import service_guard as sg  # noqa: E402
 
 OUT_TXT = p.LOGS / "phase8-smoke.txt"
 OUT_JSON = p.LOGS / "phase8-smoke.json"
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def main():
@@ -249,8 +257,8 @@ def main():
             v is True for v in (res.get("checks") or {}).values())
         log(f"after: {json.dumps(res['after'])}")
         log(f"=== Phase 8 website smoke test done {res['finished']} ===")
-        OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        p.write_json(OUT_JSON, res)
+        write_out(OUT_TXT, "\n".join(lines) + "\n")
+        write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False))
     return 0 if res.get("pass") else 1
 
 

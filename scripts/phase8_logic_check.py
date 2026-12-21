@@ -2,6 +2,7 @@
 """Phase 8 logic checks: tool precedence, auto keyword pick, graph path pick."""
 import copy
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -13,6 +14,14 @@ import website_service as w
 
 OUT_TXT = p.LOGS / "phase8-logic-check.txt"
 OUT_JSON = p.LOGS / "phase8-logic-check.json"
+# Fix pass 6: per-run temp name for the temp config and the log write (no collision between runs)
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def main():
@@ -98,7 +107,7 @@ def main():
     base_cfg = json.loads(p.WEBSITE_JSON.read_text(encoding="utf-8"))
     valid_models = {"bubba-4b", "bubba-4b-256k", "bubba-4b-coding", "bubba-slot", "bubba-slot-256k",
                     "bubba-9b", "bubba-9b-long"}
-    tmp_cfg = p.ROOT / "tmp" / "_phase8_logic_website.json"
+    tmp_cfg = p.ROOT / "tmp" / f"_phase8_logic_website_{os.getpid()}.json"
 
     def generator_rejects(mutate):
         cfg = copy.deepcopy(base_cfg)
@@ -131,8 +140,8 @@ def main():
         lines.append(f"  {k}: {v}")
     lines.append("graph path display: " + json.dumps((path or {}).get("display")))
     lines.append(f"RESULT: {'PASS' if res['pass'] else 'FAIL'}")
-    OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    p.write_json(OUT_JSON, res)
+    write_out(OUT_TXT, "\n".join(lines) + "\n")
+    write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False))
     print("\n".join(lines))
     return 0 if res["pass"] else 1
 

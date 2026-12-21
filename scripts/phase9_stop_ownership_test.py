@@ -11,6 +11,7 @@ No model is loaded. No real stack port is touched. Log:
 logs/phase9-stop-ownership-test.json.
 """
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -24,7 +25,15 @@ import bubba_paths as bp  # noqa: E402
 import stop_bubba as sb  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-stop-ownership-test.json"
-TEST_DIR = bp.TEMP / "_phase9_stop_ownership_test"
+# Fix pass 6: per-run temp folder and log write (no collision between two suite runs)
+TEST_DIR = bp.TEMP / f"_phase9_stop_ownership_test_{os.getpid()}"
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def free_port():
@@ -279,6 +288,9 @@ def main():
         sb_src = (bp.ROOT / "scripts" / "stop_bubba.py").read_text(encoding="utf-8")
         checks["clean_stop_helpers_parent_pid_read_only"] = bool(
             not helper_bad and "os.getppid()" in sb_src and "def other_python_processes(" in sb_src)
+        p8c_src = (bp.ROOT / "scripts" / "phase8_clean_stop.py").read_text(encoding="utf-8")
+        checks["phase8_clean_stop_immutable_read_only"] = bool(
+            p8c_src.count("?mode=ro&immutable=1") == 2 and '?mode=ro"' not in p8c_src)
         import backup as bk
         backups_walk = sum(p.stat().st_size for p in (bp.ROOT / "backups").rglob("*") if p.is_file())
         checks["backups_dir_bytes_matches_walk"] = bool(bk.dir_bytes(bp.ROOT / "backups") == backups_walk)
@@ -313,7 +325,7 @@ def main():
                 pass
         shutil.rmtree(TEST_DIR, ignore_errors=True)
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    write_out(OUT_JSON, json.dumps(res, indent=2))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res.get("pass") else "FAIL")

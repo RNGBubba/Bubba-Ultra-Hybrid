@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """No-model test: graph update/delete tools on a temporary graph DB copy.
 
-Starts scripts/graph_service.py on port 18088 with a temp config and DB copy.
+Starts scripts/graph_service.py on a per-run loopback port with a temp config and DB copy.
 Checks note update, link update, note delete, link delete, 404s, and that the
 live graph/graph.db is unchanged.
 """
 import hashlib
 import http.client
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -19,8 +20,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-graph-tools-test.json"
-TEST_DIR = bp.TEMP / "_phase9_graph_tools_test"
-PORT = 18088
+# Fix pass 6: per-run temp folder, loopback test port and log write (no collision between runs)
+TEST_DIR = bp.TEMP / f"_phase9_graph_tools_test_{os.getpid()}"
+TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
+PORT = 20000 + (os.getpid() % 700) * 40 + 2
+
+
+def write_out(path, text):
+    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def sha(path):
@@ -67,10 +77,10 @@ def main():
         dst.close()
         src.close()
     cfg = json.loads((bp.CONFIG / "graph.json").read_text(encoding="utf-8"))
-    cfg["service"]["database"] = "tmp/_phase9_graph_tools_test/graph/graph.db"
-    cfg["service"]["data_dir"] = "tmp/_phase9_graph_tools_test/graph"
-    cfg["service"]["log_file"] = "tmp/_phase9_graph_tools_test/graph/service.log"
-    cfg["service"]["request_log"] = "tmp/_phase9_graph_tools_test/graph/requests.jsonl"
+    cfg["service"]["database"] = f"{TEST_REL}/graph/graph.db"
+    cfg["service"]["data_dir"] = f"{TEST_REL}/graph"
+    cfg["service"]["log_file"] = f"{TEST_REL}/graph/service.log"
+    cfg["service"]["request_log"] = f"{TEST_REL}/graph/requests.jsonl"
     cfg_path = TEST_DIR / "graph.json"
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     logf = open(TEST_DIR / "graph.stdout.log", "w", encoding="utf-8")
@@ -96,6 +106,16 @@ def main():
         names = [t.get("function", {}).get("name") for t in tools.get("tools", [])] if isinstance(tools, dict) else []
         checks["tools_list_has_update_delete"] = all(n in names for n in (
             "graph_update_note", "graph_update_link", "graph_delete_note", "graph_delete_link"))
+
+        # Fix pass 6: hops and k reject booleans and other non-integers (HTTP 400)
+        st, _ = request("POST", "/tools/graph_search", {"query": "Test", "hops": True})
+        checks["search_rejects_bool_hops_400"] = st == 400
+        st, _ = request("POST", "/tools/graph_search", {"query": "Test", "k": True})
+        checks["search_rejects_bool_k_400"] = st == 400
+        st, _ = request("POST", "/tools/graph_search", {"query": "Test", "hops": "2"})
+        checks["search_rejects_string_hops_400"] = st == 400
+        st, _ = request("POST", "/tools/graph_search", {"query": "Test", "k": 2.5})
+        checks["search_rejects_float_k_400"] = st == 400
 
         st, r = request("POST", "/tools/graph_add_note", {"title": "Test Note A", "text": "Original text A.", "tags": ["t1"]})
         note_a = r.get("id") if isinstance(r, dict) else None
@@ -155,7 +175,7 @@ def main():
         shutil.rmtree(TEST_DIR, ignore_errors=True)
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    write_out(OUT_JSON, json.dumps(res, indent=2))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
