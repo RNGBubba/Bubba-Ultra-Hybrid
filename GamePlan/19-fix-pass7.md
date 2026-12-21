@@ -81,6 +81,6 @@ No round-7 WARN or NOTE from the listed items is left open; the only open items 
 
 ## 6. Git
 
-Local commits by `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. Pass commit: `PASS_COMMIT_HASH` ("Fix pass 7: round-7 audit fixes for code, tests and docs"), including the three round-7 audit reports, this report, the code/tests/docs/vault edits. A follow-up record commit adds this hash to `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 26 and to this section. Logs and backups are ignored and stay untracked.
+Local commits by `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. Pass commit: `aa82414a265a5717e35692ba30e1e4d989a7f4d3` ("Fix pass 7: round-7 audit fixes for code, tests and docs"), including the three round-7 audit reports, this report, the code/tests/docs/vault edits. A follow-up record commit adds this hash to `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 26 and to this section. Logs and backups are ignored and stay untracked.
 
 Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,280,808 bytes; mutable, see `logs\phase2-vault-check.json`); backup bytes 35,430,296; 211 public files scanned; 1,503 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/50/1. It rewrote `logs\phase2-vault-check.json`.
