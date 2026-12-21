@@ -814,6 +814,31 @@ All no-model tests rerun after the fixes, on the final files: `phase9_service_gu
 Self-audit of fix pass 2 (read-only; SPEC 7, DESIGN 5, CORRECTNESS 6, QUALITY 6) found seven gaps; all fixed and the no-model tests rerun: (1) vault notes quoted stale vault-check numbers — they now point to `logs/phase2-vault-check.json` for mutable totals and keep only the stable 7/7 pass and zero-error counts; (2) `stop_bubba.py` sent `/admin/shutdown` before checking ownership — it now verifies the recorded PID, image, script/config and port owner before any POST or kill, and the new stop ownership test proves refusal against a foreign listener for stop and memory startup cleanup (11/11); (3) `backup.py` did not require `backups/main` and deleted the oldest slot before copying — it now requires a dated main backup, stages and verifies the copy outside `backups/`, then deletes the oldest slot and moves the copy in, with a temporary-folder simulation PASS; (4) the generator checked the Ornith port before loading services with custom ports — main now rechecks it against memory/J-Space/graph/website ports, with a new rejection check (config 48/48); (5) the paths test compared labels to the service's own constant — it now uses a hardcoded expected label map; (6) memory startup child refusal was only described in text — the new stop ownership test calls `MemoryManager._cleanup_stale_children()` against the foreign listener (unrecorded and wrong-image cases both refuse, listener stays alive); (7) the self-audit notes were circular placeholders — this paragraph and [[Decision - Paths and Setup]] now record the findings and fixes. Design notes left for a future refactor: the two large service files and repeated test helpers; the real launchers and a real `llama-server.exe` memory child stop were not run in this no-GPU pass.
 
 
+## 16. Fix pass 3B (2026-12-21): docs, start guide, licence files, vault, git repo
+
+Plain words: [[Words List]]. Scope: docs, root files, vault and git only. No model load, no GPU, no stack start. Pre-edit backup: `backups/slot5/2026-12-21` (oldest slot rotated; log `logs/backup-20261220-212749.txt`; backups 12,973,064 bytes). Old `.git` copied to `backups/git-before-rebuild-2026-12-21/.git` (18 MB) before any edit.
+
+**Files changed**
+
+- Root: `README.md` (new, 70 lines, 6 sections: what the system is, what you need, install, run, check it works, results/licence/links; scoreboard and chart with sources and dates); `START.md` (113 lines: not-included list, tool download links with versions and SHA-256, 8 model files with sizes and SHA-256, 6-step check-it-works, licence lines); `LICENSE` (MIT, Copyright (c) 2026 MrBubba); `NOTICE` (upstream notices, renamed-models statement, tools); `MODEL-LICENCES.md` (licence file missing on disk said plainly; card licence labels; revenue cap not set); `.gitignore` (`logs/` → `/logs/`).
+- GamePlan: `11-swarm-round3-c-docs.md` lines 11, 32, 52 reworded (no drive-restriction wording); `09-swarm-audit-c-docs.md` line 123 reworded; `README.md` rewritten (70 lines: loop state, file rows 06–11, benchmarks row, owner machine rules removed, neutral test PC); `00-END-GOAL.md` lines 41, 48, 114, 116–119 neutralised.
+- Vault (41 notes): Start Here, Index, Fresh Project - Stack, Drafter Slot, Engine, Server and Ports, Memory Overview, J-Space, Graph and Graph RAG, Benchmarks (comparison table + five Phase 9 sections), Trainer Website (six tabs, 94,022 bytes, complete), Main Brain - Bubba 4B, Embedding and Reranker, Six Linked Tiers (licence rows), Phase 9 Log (lines 780–781, 789, 797 wording and this section), Words List (repo row), Decision - New Build Only, Phase 0/3/4 Logs and Phase 9 - Tests and Benchmarks ([[Words List]] links), Decision - Paths and Setup (drive wording, stop ownership 11, Pass 3B record, vault check limit).
+
+**Vault check**
+
+Command: `python -B scripts/phase2_vault_check.py`. Result: **PASS 7/7** (41 vault notes, 190 public files scanned, 0 unresolved wikilinks, 520 log refs checked / 0 missing, 0 forbidden personal name hits, 0 drive-restriction hits); log `logs/phase2-vault-check.json`.
+
+**Git repo**
+
+Old repo: branch `main`, commit `d93933b` (2026-12-15), 411 tracked files, no remote; safe copy at `backups/git-before-rebuild-2026-12-21/.git`. Rebuilt: `rm -rf .git`, `git init -b main`, local author set to `MrBubba <mrbubba@localhost>` (the old global author handle and personal email are kept out of the new public history), `git add -A`. Tracked set after rebuild: **176 files** = root files (`.gitignore`, `LICENSE`, `MODEL-LICENCES.md`, `NOTICE`, `README.md`, `START.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `VaultTeaching.md`), 18 `GamePlan` files, all 41 `vault` notes (including `vault/80 Work on the project/Logs/Phase 9 - Log.md`), 94 `scripts`, 10 `config`, 4 `website`. Not tracked (ignored): `BaseResearch/`, `backups/`, `logs/`, `models/`, `tools/`, `tmp/`, `private/`. Proof: `git check-ignore -v "vault/80 Work on the project/Logs/Phase 9 - Log.md"` prints nothing (exit 1); `git check-ignore -v logs/phase2-vault-check.json` prints `.gitignore:7:/logs/`. First rebuild commit `40a3e95`; this record is added in the follow-up commit. Nothing pushed; no remote.
+
+**Open after this pass**
+
+- Base model licence file is missing on disk; upstream Apache-2.0 text must be added to `MODEL-LICENCES.md` before publishing.
+- Revenue cap not set; owner decision.
+- Vault check does not inspect git tracking; proof is the separate `git check-ignore` / `git ls-files` commands above.
+- Doc lines that need code or test changes belong to the other chat (fix pass 3A); no code, config or tests edited here.
+
 ## 13. Links
 
 - [[Decision - Paths and Setup]]
