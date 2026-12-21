@@ -10,32 +10,32 @@ This guide gives the plain steps to run BubbaAI on a Windows PC. Everything stay
 - **NVIDIA driver and CUDA:** a current NVIDIA driver with CUDA 13.5 support. (Tested here: NVIDIA-SMI 621.40, CUDA driver version 13.5; the engine loads the CUDA 13 runtime DLLs `cublas64_13` and `cudart64_13`.)
 - **RAM:** 32 GB. (Tested here: 32 GB, with the tests limited to 19.2 GB = 60%.)
 - **Free disk:** about 15 GB for the model files (8 files, about 12.71 GB total) plus space for the logs, data and backups.
-- **Tools (not included):** download the two programs in section 3 and put them in the `tools` folder.
+- **Tools:** included in this project folder (`tools\`). The llama.cpp b13435 build is a Windows CUDA 13.5 build; see section 3.
 - **A web browser** to open the site.
 
 ## 2. What is not included
 
 - **Model files (`.gguf`):** not shipped and not downloaded by the launcher. Get them in section 4.
-- **Tool programs:** `llama-server.exe` (llama.cpp b13435) and `llama-swap.exe` (llama-swap v284) are not shipped. Download them in section 3.
+- **Tool programs:** included in this project folder: `llama-server.exe` and its DLLs (llama.cpp b13435, Windows CUDA 13.5 build) and `llama-swap.exe` (llama-swap v284). See section 3 and `LICENSES\`.
 - **Folders left out of the public set:** `BaseResearch/` (research reports), `backups/`, `logs/`, `tmp/` and `private/`.
 - **Old archive:** the old project archive is not part of this build and is not used.
 
-## 3. Tool programs (download these)
+## 3. Tool programs (included in this repo)
 
-Sources: `logs/phase1-download.log` (2026-12-17), `logs/phase1-engine-version.txt`, `logs/phase1-llama-swap-version.txt`.
+The tool programs are included in `tools\` in this project package. The llama.cpp build is the **Windows CUDA 13.5 x64** build. Versions and release archive hashes come from `logs/phase1-download.log` (2026-12-17), `logs/phase1-engine-version.txt` and `logs/phase1-llama-swap-version.txt`.
 
-- **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build):
+- **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build) — included at `tools\llama.cpp\b13435\` (56 files, 845,901,421 bytes):
   - Release page: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
   - `llama-b13435-bin-win-cuda-13.5-x64.zip` — 230,106,910 bytes — SHA-256 `87fbc108d57e6aad439463efa6d1753702eae45fecbca133616247e5b6737dde`
   - `cudart-llama-bin-win-cuda-13.5-x64.zip` — 426,314,199 bytes — SHA-256 `c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba`
-  - Download link: `https://github.com/ggml-org/llama.cpp/releases/download/b13435/` + the file name.
-  - Unzip both so `llama-server.exe` and its `.dll` files sit in `tools\llama.cpp\b13435\`.
-- **llama-swap v284** (commit d243996, built 2026-12-17T06:14:48Z):
+  - The two release archives were unpacked into that folder; `llama-server.exe`, the DLLs and `LICENSE-LLVM-OpenMP` are there.
+- **llama-swap v284** (commit d243996, built 2026-12-17T06:14:48Z) — included at `tools\llama-swap\v284\` (92 files, 47,892,632 bytes):
   - Release page: https://github.com/mostlygeek/llama-swap/releases/tag/v284
   - `llama-swap_284_windows_amd64.zip` — 24,999,209 bytes — SHA-256 `8f9c9ce6a1890f8f9d5d60a313d7f97002a9fd17f2e63c998235dcc5ce2a5d4c`
-  - Download link: https://github.com/mostlygeek/llama-swap/releases/download/v284/llama-swap_284_windows_amd64.zip
-  - Unzip so `llama-swap.exe` sits in `tools\llama-swap\v284\`.
-- Check a download in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above.
+  - The release archive was unpacked into that folder; `llama-swap.exe` and `LICENSE.md` are there.
+- Licence texts: `LICENSES\README.md` lists what ships with each tool. llama-swap v284 ships the MIT licence (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 ships only `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`), and its main licence file is not in the tool folder.
+- Check a file in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above for a re-downloaded archive.
+- Size note (2026-12-21): `tools\` holds 148 files and 893,794,053 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so a plain GitHub repo cannot track those two files; the tools are in the project package on disk.
 
 ## 4. Model files (download these)
 
@@ -109,5 +109,6 @@ The script checks hosts, ports and paths, writes a temp file, validates it with 
 ## 9. Licence and revenue cap
 
 - Our own scripts, website and docs are under the MIT License (`LICENSE`).
+- The tools included in `tools\` keep their own licences: llama-swap v284 MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`), and its main licence file is not on disk, so it is not quoted (`LICENSES\README.md`).
 - The renamed models keep their upstream licences (`NOTICE`, `MODEL-LICENCES.md`); the base model's licence file is not on disk, so its text is not quoted yet.
 - Revenue cap: none is set yet; the owner must decide any cap before publishing (`MODEL-LICENCES.md`).

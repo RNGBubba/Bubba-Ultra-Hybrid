@@ -839,6 +839,36 @@ Old repo: branch `main`, commit `d93933b` (2026-12-15), 411 tracked files, no re
 - Vault check does not inspect git tracking; proof is the separate `git check-ignore` / `git ls-files` commands above.
 - Doc lines that need code or test changes belong to the other chat (fix pass 3A); no code, config or tests edited here.
 
+## 17. Tools included pass (2026-12-21): package contents, tool licences, size block
+
+Plain words: [[Words List]]. Owner changed the package decision: the package includes everything needed to run it, tools included, because hosting is private on his own PC. No model load, no GPU, no stack start. Pre-edit backup: `backups/slot1/2026-12-20` (all five slots already held `2026-12-21`, so the oldest slot rotated to the machine date; log `logs/backup-20261220-214235.txt`; backups 27,040,108 bytes).
+
+**Changed**
+
+- `.gitignore`: removed `tools/` so the tool folders are no longer excluded.
+- `tools\` measured on disk 2026-12-21 before any commit: **148 files, 893,794,053 bytes**. `tools\llama.cpp\b13435\` = 56 files / 845,901,421 bytes; `tools\llama-swap\v284\` = 92 files / 47,892,632 bytes.
+- Files over 50 MB: `cublasLt64_13.dll` 499,102,832 bytes; `ggml-cuda.dll` 218,644,480 bytes; `cublas64_13.dll` 55,212,656 bytes. Two of them are over 100 MB, so **the tools were not staged or committed** (GitHub refuses files over 100 MB). Largest file: `tools\llama.cpp\b13435\cublasLt64_13.dll` (499,102,832 bytes).
+- `LICENSES\`: `llama-swap-v284-LICENSE.md` copied byte-for-byte from `tools\llama-swap\v284\LICENSE.md` (MIT, Copyright (c) 2024 Benson Wong; SHA-256 `59dd6928…`); `llama.cpp-b13435-LICENSE-LLVM-OpenMP` copied byte-for-byte from `tools\llama.cpp\b13435\LICENSE-LLVM-OpenMP` (Apache-2.0 with LLVM exception; SHA-256 `fdad1758…`); `LICENSES\README.md` lists source paths, versions, hashes and the missing files.
+- Missing licence files, stated plainly and not guessed: the main llama.cpp licence file (MIT upstream) is not in `tools\llama.cpp\b13435\`; the NVIDIA CUDA runtime DLLs (`cublas64_13.dll`, `cublasLt64_13.dll`, `cudart64_13.dll`) ship without a licence file in that folder.
+- `NOTICE`: tools section now says included in `tools\`, names versions and the licence files in `LICENSES\`.
+- `START.md`: tools are "included in this repo"; versions, release archive sizes and SHA-256 values kept; notes the Windows CUDA 13.5 build, tool file counts and sizes, the two >100 MB DLLs and the missing licences; licence lines updated. `README.md` install and licence lines updated (still 70 lines; START 114 lines).
+- Vault: [[Start Here]], [[Index]], [[Fresh Project - Stack]], [[Decision - Paths and Setup]] and this log describe the new package contents.
+- Versions and archive hashes come from `logs/phase1-download.log` (2026-12-17), `logs/phase1-engine-version.txt`, `logs/phase1-llama-swap-version.txt`; sizes and counts measured on disk 2026-12-21.
+
+**Vault check**
+
+`python -B scripts/phase2_vault_check.py`: PASS 7/7 (run after the edits; log `logs/phase2-vault-check.json`).
+
+**Git**
+
+Committed without `tools/`: root docs (`.gitignore`, `README.md`, `START.md`, `NOTICE`, `LICENSES\`), vault notes. `tools\` stays untracked on disk. Nothing pushed.
+
+**Open**
+
+- Decide how to host the two >100 MB DLLs (`cublasLt64_13.dll`, `ggml-cuda.dll`) if the code repo goes to GitHub: Git LFS, a release asset, or private local hosting. Until then, `tools\` stays out of git commits.
+- Add the main llama.cpp licence file (MIT) and the NVIDIA CUDA DLL licence text from upstream before publishing.
+- Base model licence file and revenue cap remain open from section 16.
+
 ## 13. Links
 
 - [[Decision - Paths and Setup]]

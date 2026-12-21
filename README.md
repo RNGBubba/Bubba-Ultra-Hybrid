@@ -20,8 +20,8 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 ## 3. Install
 - Copy or clone this folder to any local drive; all folders come from `config/paths.json`.
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
-- Download the two tool programs (not included): llama.cpp build b13435 and llama-swap v284; links and SHA-256 hashes are in `START.md`.
-- Not included: model files, tool programs, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
+- Tools are included in `tools/`: llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
+- Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 
 ## 4. Run
 - Double-click `Start-Bubba.cmd`: it starts memory (8084), J-Space (8087), graph (8088), website (8089), then llama-swap (8080).
@@ -65,6 +65,6 @@ LiveCodeBench  Bubba 4B  |###########      55.8
 Sources: Qwen3.5-4B model card (`huggingface.co/Qwen/Qwen3.5-4B`, release 2026-03-02) and Gemma 3 model card (`ai.google.dev/gemma/docs/core/model_card_3`, release 2025-03-12), both read 2026-12-17; TAU2-Bench, BFCL-V4, AA-LCR and LongBench v2 for Gemma 3 4B are not measured; speed for Qwen3.5-4B on this PC and Gemma 3 4B on this PC is not measured.
 
 Full tables: [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md).
-Licence: MIT for our own scripts, website and docs ([LICENSE](LICENSE)); renamed models keep their upstream licences ([NOTICE](NOTICE), [MODEL-LICENCES.md](MODEL-LICENCES.md)).
+Licence: MIT for our own scripts, website and docs ([LICENSE](LICENSE)); tool licences are in [LICENSES](LICENSES/README.md); renamed models keep their upstream licences ([NOTICE](NOTICE), [MODEL-LICENCES.md](MODEL-LICENCES.md)).
 Revenue cap: none is set yet; the owner must decide any cap before publishing (see [MODEL-LICENCES.md](MODEL-LICENCES.md)).
 Vault: [Start Here](vault/Start%20Here.md), [Index](vault/Index.md). Start guide: [START.md](START.md).

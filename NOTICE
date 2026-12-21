@@ -21,9 +21,13 @@ No changes were made to the weights, architecture, tokenizer or any GGUF file of
 
 Note: the full upstream licence texts and copyright notices are not stored with the model files on disk. See `MODEL-LICENCES.md`.
 
-## Tools (not shipped; downloaded by the reader)
+## Tools (included in this repo)
 
-| Tool | Version | Upstream licence | Source |
-| --- | --- | --- | --- |
-| llama.cpp (`llama-server.exe`) | b13435 (1.2.0-dev, commit 0c93da0d7) | MIT (upstream project; the licence text is not copied in the tools folder) | https://github.com/ggml-org/llama.cpp |
-| llama-swap (`llama-swap.exe`) | v284 (d243996) | MIT (see `LICENSE.md` in its release folder) | https://github.com/mostlygeek/llama-swap |
+The tool programs are included in `tools\` in this project package. They are not covered by our MIT license.
+
+| Tool | Folder and version | Upstream licence | Licence text in this repo | Source |
+| --- | --- | --- | --- | --- |
+| llama.cpp (`llama-server.exe` and DLLs) | `tools\llama.cpp\b13435\` — b13435 (1.2.0-dev, commit 0c93da0d7, Windows CUDA 13.5 build) | Main llama.cpp licence file (MIT upstream) is NOT shipped in this folder; the folder ships `LICENSE-LLVM-OpenMP` (Apache-2.0 with LLVM exception, for the LLVM/OpenMP components) | `LICENSES/llama.cpp-b13435-LICENSE-LLVM-OpenMP` (copied from the folder); main licence: missing on disk, not quoted | https://github.com/ggml-org/llama.cpp |
+| llama-swap (`llama-swap.exe`) | `tools\llama-swap\v284\` — v284 (d243996) | MIT, Copyright (c) 2024 Benson Wong | `LICENSES/llama-swap-v284-LICENSE.md` (copied from the folder) | https://github.com/mostlygeek/llama-swap |
+
+Missing licence files: the main llama.cpp `LICENSE` file (MIT) is not in `tools\llama.cpp\b13435\`, and the NVIDIA CUDA runtime DLLs (`cublas64_13.dll`, `cublasLt64_13.dll`, `cudart64_13.dll`) ship without a licence file in that folder. See `LICENSES/README.md`.
