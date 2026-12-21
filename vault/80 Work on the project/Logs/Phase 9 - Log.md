@@ -1102,7 +1102,7 @@ Plain words: [[Words List]]. Scope: review and commit the uncommitted code fix p
 
 **Git**
 
-- Main commit (7 code/config files + this section): __MAIN_HASH__. This log update is the follow-up commit that records that hash.
+- Main commit (7 code/config files + this section): `6e257d4`. This log update is the follow-up commit that records that hash.
 
 **Open**
 
