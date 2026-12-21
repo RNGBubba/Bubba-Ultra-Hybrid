@@ -94,4 +94,4 @@ All nine no-GPU suites ran fresh with `python -B` from `E:\Bubba` between 10:51:
 
 ## 6. Git
 
-Two local commits by `MrBubba <mrbubba@localhost>`: the pass commit (code, tests, docs, vault, round-5 reports and this report) and a small follow-up that records its hash here and in `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 24. Nothing pushed; no remote.
+Two local commits by `MrBubba <mrbubba@localhost>`: the pass commit `19dece1` (code, tests, docs, vault, round-5 reports and this report) and a small follow-up that records its hash here and in `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 24. Nothing pushed; no remote.
