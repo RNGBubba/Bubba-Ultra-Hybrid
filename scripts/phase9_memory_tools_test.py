@@ -140,6 +140,9 @@ def main():
 
         st, health = request("GET", "/health", origin=None)
         checks["http_health_ok"] = st == 200 and isinstance(health, dict) and health.get("status") == "ok"
+        checks["http_health_body_service"] = bool(
+            isinstance(health, dict) and health.get("service") == cfg["service"]["name"]
+            and health.get("port") == PORT)
         st, _ = request("POST", "/tools/memory_get", {"fact_id": fid_a}, host=f"evil.example:{PORT}",
                         origin="http://127.0.0.1:8089")
         checks["http_bad_host_403"] = st == 403
@@ -156,6 +159,31 @@ def main():
         st, body = request("POST", "/tools/memory_get", {"fact_id": fid_a},
                            origin="http://127.0.0.1:8089")
         checks["http_website_origin_memory_get_ok"] = st == 200 and isinstance(body, dict)
+
+        conn = sqlite3.connect(str(test_db))
+        bad_http_tables = ("raw", "facts", "chunks", "entities", "graph_nodes", "graph_edges")
+        before_bad_http = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in bad_http_tables}
+        conn.close()
+        bad_http = {
+            "http_search_bad_k_400": ("/tools/memory_search", {"query": "seed", "k": "5"}),
+            "http_search_bad_candidate_k_400": ("/tools/memory_search", {"query": "seed", "candidate_k": True}),
+            "http_save_bad_entities_400": ("/tools/memory_save", {"text": "x", "entities": "Alice"}),
+            "http_save_bad_triples_400": ("/tools/memory_save", {"text": "x", "triples": [["a", "b"]]}),
+            "http_save_text_too_long_400": ("/tools/memory_save", {"text": "a" * 8001}),
+            "http_save_too_many_facts_400": ("/tools/memory_save", {"text": "x", "facts": ["f"] * 51}),
+            "http_save_fact_too_long_400": ("/tools/memory_save", {"text": "x", "facts": ["f" * 2001]}),
+            "http_save_too_many_entities_400": ("/tools/memory_save", {"text": "x", "entities": ["e"] * 101}),
+            "http_save_entity_too_long_400": ("/tools/memory_save", {"text": "x", "entities": ["e" * 201]}),
+            "http_save_too_many_triples_400": ("/tools/memory_save", {"text": "x", "triples": [["a", "b", "c"]] * 101}),
+            "http_save_triple_too_long_400": ("/tools/memory_save", {"text": "x", "triples": [["a" * 1001, "b", "c"]]}),
+        }
+        for check_name, (path, payload) in bad_http.items():
+            st, _ = request("POST", path, payload, origin="http://127.0.0.1:8089")
+            checks[check_name] = st == 400
+        conn = sqlite3.connect(str(test_db))
+        after_bad_http = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in bad_http_tables}
+        conn.close()
+        checks["http_bad_requests_no_side_effect"] = before_bad_http == after_bad_http
 
         # real /memory/update route
         st, upd = request("POST", "/memory/update", {"fact_id": fid_a, "text": "edited fact text for test"},
@@ -260,6 +288,21 @@ def main():
         after = conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
         conn.close()
         checks["save_wrong_types_no_side_effect"] = before == after == 60
+        cap_saves = [
+            {"text": "a" * 8001},
+            {"text": "x", "facts": ["f"] * 51},
+            {"text": "x", "facts": ["f" * 2001]},
+            {"text": "x", "entities": ["e"] * 101},
+            {"text": "x", "entities": ["e" * 201]},
+            {"text": "x", "triples": [["a", "b", "c"]] * 101},
+            {"text": "x", "triples": [["a" * 1001, "b", "c"]]},
+        ]
+        checks["save_rejects_size_caps"] = all(
+            raises_value(lambda b=b: clamp_mgr.save(b)) for b in cap_saves)
+        conn = sqlite3.connect(str(TEST_DIR / "clamp" / "memory.db"))
+        after_caps = conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
+        conn.close()
+        checks["save_size_caps_no_side_effect"] = after_caps == 60
         good = clamp_mgr.save({"text": "Alice knows Bob", "entities": ["Alice", "Bob"],
                                "triples": [["Alice", "knows", "Bob"]]})
         conn = sqlite3.connect(str(TEST_DIR / "clamp" / "memory.db"))
@@ -268,6 +311,16 @@ def main():
         checks["save_accepts_valid_lists"] = (
             good.get("ok") is True and after_good == 61
             and "Alice" in (good.get("entities") or []))
+        checks["graph_lookup_hops_high_clamped_to_4"] = clamp_mgr.graph_lookup(
+            {"entity": "Alice", "hops": 99}).get("hops") == 4
+        checks["graph_lookup_hops_low_clamped_to_1"] = clamp_mgr.graph_lookup(
+            {"entity": "Alice", "hops": 0}).get("hops") == 1
+        checks["graph_lookup_hops_default_2"] = clamp_mgr.graph_lookup(
+            {"entity": "Alice"}).get("hops") == 2
+        checks["graph_lookup_rejects_string_hops"] = raises_value(
+            lambda: clamp_mgr.graph_lookup({"entity": "Alice", "hops": "2"}))
+        checks["graph_lookup_rejects_bool_hops"] = raises_value(
+            lambda: clamp_mgr.graph_lookup({"entity": "Alice", "hops": True}))
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
         checks["error"] = False
@@ -290,6 +343,7 @@ def main():
                 except Exception:
                     pass
         checks["live_memory_db_unchanged"] = db_state(live_db) == live_hash
+        shutil.rmtree(TEST_DIR, ignore_errors=True)
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")

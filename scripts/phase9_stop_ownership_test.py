@@ -86,6 +86,7 @@ def main():
     proc = subprocess.Popen([sys.executable, "-B", str(helper), str(port), str(marker)],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     old_children_file = sb.CHILDREN_FILE
+    old_pid_file = sb.PID_FILE
     try:
         t0 = time.perf_counter()
         while not healthy(port) and time.perf_counter() - t0 < 10 and proc.poll() is None:
@@ -147,15 +148,51 @@ def main():
             proc.poll() is None and healthy(port)
             and any("not llama-server.exe" in x for x in stub_logs))
 
-        foreign_bad = {"pid": proc.pid, "port": port, "image": sys.executable,
-                       "script": str(helper.resolve())}
         # Same image/script as the test process but this is not a recorded service entry.
         checks["missing_entry_still_refused_after_checks"] = (
             sb.request_service_shutdown("foreign", port, {}) is None and marker_lines(marker) == 1)
+
+        # kill_all must stop only recorded PIDs: a foreign listener stays alive, no POST.
+        import phase3_common as c
+        empty_pids = TEST_DIR / "empty-pids.json"
+        empty_pids.write_text("{}", encoding="utf-8")
+        sb.PID_FILE = empty_pids
+        c.kill_all()
+        checks["kill_all_leaves_foreign_server_alive_no_post"] = (
+            proc.poll() is None and healthy(port) and marker_lines(marker) == 1)
+
+        stop_sources = [bp.ROOT / "scripts" / n for n in (
+            "phase3_common.py", "stop_bubba.py", "phase8_clean_stop.py",
+            "phase9_clean_stop_part2a.py", "phase9_clean_stop_part2b.py",
+            "phase9_clean_stop_mem_end.py", "phase9_clean_stop_jspace_fix.py",
+            "phase9_clean_stop_part3.py")]
+        bad_src = []
+        for p in stop_sources:
+            src = p.read_text(encoding="utf-8")
+            if "/IM" in src or "Stop-Process -Id" in src or "CommandLine -match" in src:
+                bad_src.append(p.name)
+        checks["stop_code_has_no_image_name_kill"] = not bad_src
+
+        # positive case: a recorded own PID gets the shutdown POST, then a verified kill.
+        rec_pids = TEST_DIR / "recorded-pids.json"
+        rec_pids.write_text(json.dumps({"website": {
+            "pid": proc.pid, "port": port, "image": sys.executable,
+            "script": str(helper.resolve())}}), encoding="utf-8")
+        sb.PID_FILE = rec_pids
+        stop_logs = []
+        stop_summary = sb.stop_recorded_processes(log=stop_logs.append)
+        t0 = time.perf_counter()
+        while proc.poll() is None and time.perf_counter() - t0 < 8:
+            time.sleep(0.1)
+        checks["recorded_stop_posts_shutdown_to_own_pid"] = marker_lines(marker) == 2
+        checks["recorded_stop_kills_own_pid"] = proc.poll() is not None and not healthy(port)
+        checks["recorded_stop_summary_counts_one"] = len(stop_summary.get("stopped") or []) == 1
+        sb.PID_FILE = old_pid_file
         res["checks"] = checks
         res["pass"] = bool(checks) and all(v is True for v in checks.values())
     finally:
         sb.CHILDREN_FILE = old_children_file
+        sb.PID_FILE = old_pid_file
         try:
             proc.terminate()
             proc.wait(timeout=5)

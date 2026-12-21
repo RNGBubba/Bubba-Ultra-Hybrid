@@ -372,7 +372,7 @@ class WebsiteService:
         out["note"] = "Saved. Restart the services to use new folders."
         return out
 
-        def browse_path(self, raw_path=None):
+    def browse_path(self, raw_path=None):
         if raw_path is not None and bp.is_unc_path(raw_path):
             raise ValueError(f"network paths (UNC) are not allowed; pick a local folder: {raw_path}")
         p = Path(raw_path).expanduser() if raw_path else Path(self.root)
@@ -412,7 +412,7 @@ class WebsiteService:
             raise ValueError(f"cannot read folder {p}: {type(e).__name__}")
 
         def scan_drives():
-            return [f"{letter}:/" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{letter}:/ ".strip()).exists()]
+            return [f"{letter}:/" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if Path(letter + ":/").exists()]
 
         try:
             drives = run_with_timeout(scan_drives, timeout=2.0)

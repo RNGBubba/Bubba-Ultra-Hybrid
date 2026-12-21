@@ -1055,3 +1055,56 @@ Evidence log: `logs/phase9-download-test.txt` (local HTTP server on `127.0.0.1` 
 
 - Hosting the weights: the scripts work today against the 6 public Hugging Face repositories, but the owner must choose the long-term public home (keep these Hugging Face repos, or publish the 8 files in one owner-controlled Hugging Face repository or another host). If the host changes, edit only the `FILE SOURCES` block at the top of both scripts.
 - Base model licence file and revenue cap remain open from sections 16–18.
+## 21. Cleanup pass (2026-12-21): commit the code fix pass scripts and config
+
+Plain words: [[Words List]]. Scope: review and commit the uncommitted code fix pass changes in `scripts\` and `config\`, run the nine no-GPU suites once, record the pass. No model load, no GPU, no stack start. Nothing uploaded; nothing pushed.
+
+**Backup**
+
+- Pre-edit backup: `backups/slot1/2026-12-20` (oldest slot rotated: `2026-12-21` replaced by the machine date `2026-12-20`; log `logs/backup-20261220-223031.txt`; trees matched live; backups total 26,245,925 bytes).
+
+**Before the commit**
+
+- `git status --short` showed 7 modified files in `scripts\` and `config\` and no untracked files. `git diff --stat`: 7 files changed, 174 insertions(+), 9 deletions(-).
+- Each uncommitted change was checked against the code fix pass list. All 7 were kept; **no stray scratch edit was found, so nothing was reverted**.
+
+| File | Kept change |
+| --- | --- |
+| `config/llama-swap.yaml` | Adds the two-line swap log comment that the generator writes. The comment says llama-swap v284 has no log-file key and that stdout/stderr goes to the file `bubba-llama-swap.stdout.log` in the logs folder. Matches `scripts/phase3_slot_config.py` and the new config check. |
+| `scripts/website_service.py` | Restores `browse_path` to class level (`WebsiteService.browse_path`, was nested under `save_folder` after `return`, which broke `/api/paths/browse` and the module syntax) and simplifies the drive scan path expression. Path checks fix. |
+| `scripts/phase9_service_guard_test.py` | Uses distinct `hbody` / `pbody` variables so the GET `/health` body check and the POST body check each read their own JSON reply. Guard body check. |
+| `scripts/phase9_memory_tools_test.py` | Adds health body service/port check, HTTP 400 checks for bad `k`/`candidate_k`/`entities`/`triples` and over-cap saves with no side effect, `memory_save` size caps, `graph_lookup` hops clamp 1–4 (default 2, string/bool rejected), and removes the test temp folder. Memory save caps and graph path budget. |
+| `scripts/phase9_config_validate_test.py` | Adds `--no-validate` rejection, generated swap log note, non-standard port rejection (memory, embed, rerank, slot, Ornith, J-Space, graph, website), real fixed-port accepts, and removes the test temp folder. One port map. |
+| `scripts/phase9_paths_web_test.py` | Adds paths-file refusal for UNC and outside-root values, browse timeout helper check, refusal of a stale absolute key after a root change, relative folder save accepted, and removes the test temp folder. Path checks. |
+| `scripts/phase9_stop_ownership_test.py` | Adds `kill_all()` leaves a foreign listener alive, no image-name kill in stop helpers, a recorded own PID is stopped after the verified shutdown POST, and restores `sb.PID_FILE`. Port owner / recorded PID stop checks. |
+
+- The `sys.exit(1)` returns in the Phase 8 checks are already in the committed files (`scripts/phase8_logic_check.py` and `scripts/phase8_smoke.py`); no change was needed.
+
+**Nine no-GPU suites (one run after keeping the changes; machine time 2026-12-20 22:27, vault date 2026-12-21)**
+
+| Suite | Real result | Log |
+| --- | --- | --- |
+| Service guard | **PASS 39/39** | `logs/phase9-service-guard-test.json` |
+| Graph tools | **PASS 16/16** | `logs/phase9-graph-tools-test.json` |
+| Memory tools | **PASS 52/52** | `logs/phase9-memory-tools-test.json` |
+| Config validate | **PASS 61/61** | `logs/phase9-config-validate-test.json` |
+| Paths web | **PASS 30/30** | `logs/phase9-paths-web-test.json` |
+| Stop ownership | **PASS 16/16** | `logs/phase9-stop-ownership-test.json` |
+| Phase 8 logic check | **PASS 20/20** | `logs/phase8-logic-check.txt` / `.json` |
+| Phase 8 smoke | **PASS 34/34** | `logs/phase8-smoke.txt` / `.json` |
+| Vault check | **PASS 7/7** | `logs/phase2-vault-check.json` |
+
+- All nine commands exited 0. No left-over `.part` files; `tmp\` held only the existing `phase9-image-red-square.png`.
+
+**Vault check**
+
+`python -B scripts/phase2_vault_check.py`: **PASS 7/7** (0 unresolved wikilinks, 0 missing log refs, 0 forbidden personal name hits, 0 drive-restriction hits; run after the log edits; mutable counts in `logs/phase2-vault-check.json`). The first run caught one log reference that did not exist (a stdout log name written with the logs folder prefix); the line was reworded and the rerun passed.
+
+**Git**
+
+- Main commit (7 code/config files + this section): __MAIN_HASH__. This log update is the follow-up commit that records that hash.
+
+**Open**
+
+- No stray scratch edit was found in the 7 files.
+- Base model licence file and revenue cap remain open from sections 16–20.

@@ -69,6 +69,9 @@ def main():
         sc.validate = real_validate
     checks["first_run_invalid_exit_nonzero"] = first_code != 0 and not first_out.exists()
     checks["first_run_invalid_removes_temp"] = len(list(first_out.parent.glob("llama-swap.tmp-*"))) == 0
+    nv_out = TEST_DIR / "no-validate" / "llama-swap.yaml"
+    nv_code = run_main(["--no-validate", "--out", str(nv_out)])
+    checks["no_validate_flag_rejected"] = nv_code != 0 and not nv_out.exists()
 
     # 2. real validator run to a temp output path
     good = TEST_DIR / "valid" / "llama-swap.yaml"
@@ -85,6 +88,7 @@ def main():
         for flag in ("--model ", "--spec-draft-model "):
             if s.startswith(flag):
                 path_args.append((flag, s[len(flag):].strip()))
+    checks["generated_config_has_swap_log_note"] = "bubba-llama-swap.stdout.log" in text
     checks["generated_quoted_absolute_server_path"] = bool(text) and srv_q in text and sc.yaml_path(sc.LLAMA_SERVER) == sc.LLAMA_SERVER.resolve().as_posix()
     checks["generated_quoted_absolute_model_path"] = bool(text) and ("--model " + model_q) in text
     checks["generated_model_args_absolute_quoted"] = bool(path_args) and all(
@@ -109,6 +113,12 @@ def main():
     checks["rejects_memory_db_outside_root"] = rejects(lambda c: c["service"].__setitem__("database", "C:/outside_root/memory.db"))
     checks["rejects_memory_data_dir_outside_root"] = rejects(lambda c: c["service"].__setitem__("data_dir", "D:/other_root/memory"))
     checks["accepts_real_memory_config"] = sc.load_memory(bp.CONFIG / "memory.json")["service"]["host"] == "127.0.0.1"
+    checks["rejects_memory_port_nonstandard"] = rejects(
+        lambda c: c["service"].__setitem__("port", 9090))
+    checks["rejects_memory_embed_port_nonstandard"] = rejects(
+        lambda c: c["models"]["embed"].__setitem__("port", 9091))
+    checks["rejects_memory_rerank_port_nonstandard"] = rejects(
+        lambda c: c["models"]["rerank"].__setitem__("port", 9092))
 
     # 3b. generator rejects bad slot/ornith host and port values
     base_drafter = json.loads((bp.CONFIG / "drafter.json").read_text(encoding="utf-8"))
@@ -135,6 +145,7 @@ def main():
     checks["rejects_slot_port_zero"] = drafter_rejects(lambda c: set_slot(c, port=0))
     checks["rejects_slot_port_out_of_range"] = drafter_rejects(lambda c: set_slot(c, port=70000))
     checks["rejects_slot_port_wrong_type"] = drafter_rejects(lambda c: set_slot(c, port="8082"))
+    checks["rejects_slot_port_nonstandard"] = drafter_rejects(lambda c: set_slot(c, port=18082))
     checks["accepts_real_drafter_config"] = sc.load_drafter(bp.CONFIG / "drafter.json")[1] == base_drafter["drafter"]["model"]
 
     base_ornith = json.loads((bp.CONFIG / "ornith.json").read_text(encoding="utf-8"))
@@ -156,6 +167,7 @@ def main():
     checks["rejects_ornith_port_zero"] = ornith_rejects(lambda c: c.__setitem__("port", 0))
     checks["rejects_ornith_port_out_of_range"] = ornith_rejects(lambda c: c.__setitem__("port", 70000))
     checks["rejects_ornith_port_wrong_type"] = ornith_rejects(lambda c: c.__setitem__("port", "8083"))
+    checks["rejects_ornith_port_nonstandard"] = ornith_rejects(lambda c: c.__setitem__("port", 18083))
     checks["accepts_real_ornith_config"] = sc.load_ornith(bp.CONFIG / "ornith.json")["port"] == 8083
     # main rechecks the Ornith port against dynamic memory/J-Space/graph/website ports
     custom_port = 18084
@@ -168,6 +180,32 @@ def main():
         checks["rejects_ornith_port_custom_reserved"] = False
     except SystemExit:
         checks["rejects_ornith_port_custom_reserved"] = True
+
+    # 3b2. fixed service ports: J-Space 8087, graph 8088, website 8089
+    base_jspace = json.loads((bp.CONFIG / "jspace.json").read_text(encoding="utf-8"))
+    base_graph = json.loads((bp.CONFIG / "graph.json").read_text(encoding="utf-8"))
+    base_website = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
+
+    def service_rejects(loader, base, name, mutate):
+        cfg = copy.deepcopy(base)
+        mutate(cfg)
+        p = TEST_DIR / (name + "-bad.json")
+        p.write_text(json.dumps(cfg), encoding="utf-8")
+        try:
+            loader(p)
+            return False
+        except SystemExit:
+            return True
+
+    checks["rejects_jspace_port_nonstandard"] = service_rejects(
+        sc.load_jspace, base_jspace, "jspace", lambda c: c["service"].__setitem__("port", 9090))
+    checks["accepts_real_jspace_config"] = sc.load_jspace(bp.CONFIG / "jspace.json")["service"]["port"] == 8087
+    checks["rejects_graph_port_nonstandard"] = service_rejects(
+        sc.load_graph, base_graph, "graph", lambda c: c["service"].__setitem__("port", 9090))
+    checks["accepts_real_graph_config"] = sc.load_graph(bp.CONFIG / "graph.json")["service"]["port"] == 8088
+    checks["rejects_website_port_nonstandard"] = service_rejects(
+        sc.load_website, base_website, "website", lambda c: c["service"].__setitem__("port", 9090))
+    checks["accepts_real_website_config"] = sc.load_website(bp.CONFIG / "website.json")["service"]["port"] == 8089
 
     # 3c. prompts and auto keywords live in config/website-prompts.json, not in the service source
     prompts_path = bp.CONFIG / "website-prompts.json"
@@ -255,6 +293,7 @@ def main():
     checks["xml_detector_function_calls"] = pf.xml_tool_call_in_text(excerpt) is True
     checks["xml_detector_tool_call"] = pf.xml_tool_call_in_text("text <tool_call> x") is True
     checks["xml_detector_plain_text"] = pf.xml_tool_call_in_text("It is sunny in Paris.") is False
+    shutil.rmtree(TEST_DIR, ignore_errors=True)
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")

@@ -20,6 +20,8 @@
 #   coding-short = Mode B (4B plain + Ornith short): bubba-4b-coding, bubba-9b
 #   ornith-long = Mode C (Ornith alone, long): bubba-9b-long
 # All servers bind to 127.0.0.1 only. Disk: install root from config/paths.json.
+# Log: llama-swap v284 has no log-file key. Start it through Start-Bubba.cmd,
+#   scripts/start_bubba.py or phase3_common.Swap; stdout/stderr is redirected to logs/bubba-llama-swap.stdout.log.
 healthCheckTimeout: 180
 logLevel: info
 logTimeFormat: "2006-01-02 15:04:05"

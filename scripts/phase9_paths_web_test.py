@@ -124,6 +124,30 @@ def main():
         checks["bubba_paths_has_no_mkstemp"] = "mkstemp" not in (
             bp.ROOT / "scripts" / "bubba_paths.py").read_text(encoding="utf-8")
 
+        raw_base = json.loads(bp.PATHS_FILE.read_text(encoding="utf-8"))
+
+        def path_file_refused(key, value):
+            raw = json.loads(json.dumps(raw_base))
+            raw[key] = value
+            bad = TEST_DIR / "bad-paths.json"
+            bad.write_text(json.dumps(raw), encoding="utf-8")
+            try:
+                bp.load_paths(bad)
+                return False
+            except (ValueError, SystemExit):
+                return True
+
+        checks["read_paths_refuses_unc"] = path_file_refused("temp", r"\\server\share")
+        checks["load_paths_refuses_unc_root"] = path_file_refused("root", r"\\server\share")
+        checks["read_paths_refuses_outside_root"] = path_file_refused("models", "D:/outside_root/models")
+        t0 = time.perf_counter()
+        try:
+            ws.run_with_timeout(lambda: time.sleep(1.5), timeout=0.2)
+            timeout_ok = False
+        except TimeoutError:
+            timeout_ok = (time.perf_counter() - t0) < 1.2
+        checks["browse_timeout_helper"] = timeout_ok
+
         st, data = request("GET", "/api/paths", origin=None)
         folders = data.get("folders", {}) if isinstance(data, dict) else {}
         checks["get_paths_ok"] = (
@@ -209,12 +233,20 @@ def main():
             st == 400 and "scripts/bubba_paths.py" in str(bad.get("error", ""))
             and tmp_paths.read_text(encoding="utf-8") == before_root)
         fake_ok = make_fake_root("fake_root_ok", with_script=True, with_config=True)
+        before_root_change = tmp_paths.read_text(encoding="utf-8")
+        st, bad = request("POST", "/api/paths", {"key": "root", "path": str(fake_ok)})
+        checks["post_root_rejects_stale_absolute_key_400"] = bool(
+            st == 400 and "inside the main folder" in str(bad.get("error", "")).lower()
+            and tmp_paths.read_text(encoding="utf-8") == before_root_change)
+        st, rel = request("POST", "/api/paths", {"key": "temp", "path": "tmp"})
+        checks["post_paths_relative_temp_ok"] = bool(st == 200 and rel.get("ok") is True)
         st, saved_root = request("POST", "/api/paths", {"key": "root", "path": str(fake_ok)})
         raw_after = json.loads(tmp_paths.read_text(encoding="utf-8"))
         checks["post_root_valid_200"] = bool(
             st == 200 and saved_root.get("ok") is True
             and saved_root.get("saved", {}).get("key") == "root"
             and same_path(raw_after.get("root", ""), fake_ok)
+            and raw_after.get("temp") == "tmp"
             and "/" in raw_after.get("root", "") and "\\" not in raw_after.get("root", ""))
         checks["live_paths_file_unchanged"] = sha(bp.PATHS_FILE) == live_paths_hash
     except Exception as e:
@@ -230,6 +262,7 @@ def main():
         except Exception:
             proc.kill()
         logf.close()
+        shutil.rmtree(TEST_DIR, ignore_errors=True)
 
     non_bool = [k for k, v in checks.items() if not isinstance(v, bool)]
     res["non_bool_checks"] = non_bool

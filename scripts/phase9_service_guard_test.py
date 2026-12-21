@@ -162,13 +162,13 @@ def main():
             checks[f"{name}_get_bad_origin_403"] = st == 403
             st, _ = request(port, "GET", "/health", origin=f"http://127.0.0.1:{port}")
             checks[f"{name}_get_own_origin_403"] = st == 403
-            st, body = request(port, "GET", "/health", origin="http://127.0.0.1:8089")
+            st, hbody = request(port, "GET", "/health", origin="http://127.0.0.1:8089")
             checks[f"{name}_get_website_origin_ok"] = (
-                st == 200 and isinstance(body, dict) and body.get("status") == "ok"
-                and body.get("service") == svc_name and body.get("port") == port)
-            st, body = request(port, "POST", path, body, origin="http://127.0.0.1:8089", ctype="application/json")
+                st == 200 and isinstance(hbody, dict) and hbody.get("status") == "ok"
+                and hbody.get("service") == svc_name and hbody.get("port") == port)
+            st, pbody = request(port, "POST", path, body, origin="http://127.0.0.1:8089", ctype="application/json")
             checks[f"{name}_website_origin_ok"] = (
-                st == 200 and isinstance(body, dict) and body.get("ok") is True)
+                st == 200 and isinstance(pbody, dict) and pbody.get("ok") is True)
         # live models/db untouched by guard probes
         checks["live_memory_db_unchanged"] = db_state(bp.MEMORY / "memory.db") == live_mem
         checks["live_graph_db_unchanged"] = db_state(bp.GRAPH / "graph.db") == live_graph
