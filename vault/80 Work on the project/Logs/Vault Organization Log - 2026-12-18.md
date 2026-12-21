@@ -34,7 +34,7 @@ The owner (mrbubba) asked: "please make sure it is very organized and not just s
 | HARD rule note exists | `90 Reference\Vault Rules - HARD.md` lists the full rule from `E:\Bubba\VaultTeaching.md` |
 | Banned owner name | 0 matches (text search on 2026-12-18) |
 | GamePlan README line count | 69 lines (50–70 pass); checked 2026-12-18; not edited by this pass |
-| Files outside vault changed by this pass | No writes outside `E:\Bubba\vault\`. `E:\bubba.rar`, `E:\Bubba\BaseResearch\`, `E:\Bubba\VaultTeaching.md` and `E:\Bubba\backups\` were not changed. During this time the `E:\Bubba\GamePlan\` files changed to draft 4 (mtimes 18:16–18:22 local); that was not done by this pass. |
+| Files outside vault changed by this pass | No writes outside the vault folder. Files outside the vault were not changed. During this time the `E:\Bubba\GamePlan\` files changed to draft 4 (mtimes 18:16–18:22 local); that was not done by this pass. |
 
 Note: the job text asked to confirm `E:\Bubba\vault\Vault Rules - HARD.md`. That note moved to `90 Reference\Vault Rules - HARD.md` in this pass as the folder plan asks. Its note name is still `Vault Rules - HARD`. It still lists the HARD rule: the quoted rule contains "permanent knowledge base and must be updated after EVERY development pass" and the "Core principle" paragraph.
 

@@ -103,20 +103,10 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
     BACKUPS.mkdir(parents=True, exist_ok=True)
     LOGS.mkdir(parents=True, exist_ok=True)
     date = date or time.strftime("%Y-%m-%d")
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date)):
-        return fail(f"--date must be YYYY-MM-DD, got {date!r}")
-    try:
-        time.strptime(str(date), "%Y-%m-%d")
-    except Exception:
-        return fail(f"--date must be a real date YYYY-MM-DD, got {date!r}")
-    for stale in sorted(bp.TEMP.glob(".backup-stage-*")):
-        if stale.is_dir():
-            shutil.rmtree(stale, ignore_errors=True)
     log_file = Path(log_path) if log_path else DEFAULT_LOG
     if not log_file.is_absolute():
         log_file = ROOT / log_file
     log_file.parent.mkdir(parents=True, exist_ok=True)
-    main_dir = BACKUPS / "main"
     lines = [f"=== BubbaAI backup: {label} ===",
              f"started: {time.strftime('%Y-%m-%d %H:%M:%S')}",
              f"date folder: {date}",
@@ -127,6 +117,19 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
         log_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print("\n".join(lines))
         return 1
+
+    # Date checks run after fail(), the log path and the header exist, so a bad
+    # --date exits 1 with a RESULT: FAIL log and no traceback.
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(date)):
+        return fail(f"--date must be YYYY-MM-DD, got {date!r}")
+    try:
+        time.strptime(str(date), "%Y-%m-%d")
+    except Exception:
+        return fail(f"--date must be a real date YYYY-MM-DD, got {date!r}")
+    for stale in sorted(bp.TEMP.glob(".backup-stage-*")):
+        if stale.is_dir():
+            shutil.rmtree(stale, ignore_errors=True)
+    main_dir = BACKUPS / "main"
 
     if not main_dir.is_dir() or not slot_dates(main_dir):
         return fail(f"main backup is missing: {main_dir} must hold a dated backup; it is never deleted")

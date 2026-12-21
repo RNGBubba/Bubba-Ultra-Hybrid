@@ -7,7 +7,7 @@ The model weights and the third-party tool programs are not covered by that lice
 ## Renamed models: published GGUF files used as downloaded
 
 Bubba names are display names only. The GGUF files keep their upstream filenames and are used as downloaded.
-The GGUF files are quantized files published by the Hugging Face repositories named in the last column; this project did not make those quantized files and did not modify them.
+The GGUF files are quantized files published by the Hugging Face repositories named in the `GGUF download repo` column; this project did not make those quantized files and did not modify them.
 Changes made: the project uses its own display names ("Bubba 4B", "Bubba 0.8B", "Bubba 2B", "Bubba 9B", "Bubba Embed 0.6B", "Bubba Rerank 0.6B"), prompts and settings.
 No changes were made to the weights, architecture, tokenizer or any GGUF file.
 

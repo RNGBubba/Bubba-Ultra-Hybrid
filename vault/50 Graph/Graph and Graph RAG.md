@@ -78,11 +78,11 @@ SQLite at `E:\Bubba\graph\graph.db` (WAL mode, foreign keys on):
 - `links(id PK, src FK, dst FK, relation, created, UNIQUE(src,dst,relation))`
 - `searches(id PK, ts, kind, query, hops, seed_ids JSON, path_count, elapsed_ms)`
 
-Writes are serialized by a lock in the service. No delete or update tool is exposed yet.
+Writes are serialized by a lock in the service. Update and delete tools were added in fix pass 1: `graph_update_note`, `graph_update_link`, `graph_delete_note` and `graph_delete_link` (see the tools table above).
 
 ## Wiring
 
-- **Generator (`scripts\phase3_slot_config.py`):** reads `config\graph.json` via `load_graph()` and checks loopback host, the one shared port map in `scripts/service_guard.py` (graph port fixed at 8088; a non-standard port is rejected), positive limits, `default_hops <= max_hops <= 4`, paths relative to the root in `config/paths.json` (every path inside the root), and the required tools (the four original plus the four update/delete tools). Adds a `graph` summary object and header line; adds **0 llama-swap models or groups**. Regenerated: `config is valid: 7 model(s), 0 peer(s)` (2026-12-21; `logs/phase9-config-validate-test.json` 61/61; earlier `logs/phase7-config-gen.txt`). Snapshots: `config\phase7-snapshots\`.
+- **Generator (`scripts\phase3_slot_config.py`):** reads `config\graph.json` via `load_graph()` and checks loopback host, the one shared port map in `scripts/service_guard.py` (graph port fixed at 8088; a non-standard port is rejected), positive limits, `default_hops <= max_hops <= 4`, paths relative to the root in `config/paths.json` (every path inside the root), and the required tools (the four original plus the four update/delete tools). Adds a `graph` summary object and header line; adds **0 llama-swap models or groups**. Regenerated: `config is valid: 7 model(s), 0 peer(s)` (2026-12-21; `logs/phase9-config-validate-test.json` 79/79 at fix pass 5, 73/73 at fix pass 4A, 61/61 at fix pass 2; earlier `logs/phase7-config-gen.txt`). Snapshots: `config\phase7-snapshots\`.
 - **Router (`scripts\router.py`):** `load_graph_service()` reads `config\graph.json`; every decision includes `graph_service` beside `memory_service` and `jspace_service`. Rule 3 with `flags.graph_tool` sets top-level `address: http://127.0.0.1:8088`, `available: true`. Precedence: memory > J-Space > graph (documented in the reason line).
 - **`available`** is config-based (true when the config reads and passes basic checks), not a live HTTP probe.
 

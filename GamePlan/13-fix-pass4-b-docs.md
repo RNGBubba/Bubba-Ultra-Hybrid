@@ -55,7 +55,7 @@ Git: one docs commit, author `MrBubba <mrbubba@localhost>`, no remote, nothing p
 
 ## 4. Vault check and numbers
 
-Command: `python -B scripts/phase2_vault_check.py` (after all edits). Result: **PASS 7/7** — 42 vault notes, 198 public files scanned, 0 unresolved WikiLinks, 1,436 log refs checked, 0 missing, 0 forbidden personal name hits, 0 drive-restriction hits; log `logs/phase2-vault-check.json`. The updated checker also counts backslash log references (the round-4 audit quoted 572 forward-slash references); placeholder log names in vault notes were replaced with exact file names so all 1,436 references resolve. Every number in this report matches that log.
+Command: `python -B scripts/phase2_vault_check.py` (after all edits). Result: **PASS 7/7**: 42 vault notes, 0 unresolved WikiLinks, 0 missing log refs, 0 forbidden personal name hits, 0 drive-restriction hits; log `logs/phase2-vault-check.json`. The updated checker also counts backslash log references (the round-4 audit quoted 572 forward-slash references); placeholder log names in vault notes were replaced with exact file names. Totals that change as files are added are not quoted here as current values: the pass-4B run saw 198 public files and 1,436 log refs; the same log was rewritten by fix pass 4A (199 public files, 1,450 log refs) and by fix pass 5, and every check passed each time.
 
 ## 5. Still needs the owner
 

@@ -128,6 +128,21 @@ def main():
         checks["memory_child_foreign_image_not_killed"] = (
             proc.poll() is None and healthy(port) and str(proc.pid) in json.loads(
                 children_file.read_text(encoding="utf-8")))
+        orig_pinfo = sb.process_info
+        sb.process_info = lambda pid: {
+            "pid": int(pid), "name": "llama-server.exe",
+            "exe": str(TEST_DIR / "fake" / "llama-server.exe"),
+            "cmd": "llama-server.exe --model " + str(TEST_DIR / "x.gguf")}
+        try:
+            children_file.write_text(json.dumps({
+                str(proc.pid): {"pid": proc.pid, "key": "embed", "port": port,
+                                "model": str(TEST_DIR / "x.gguf")}}), encoding="utf-8")
+            sb.stop_memory_children(log=lambda *_a: None)
+            checks["memory_child_wrong_image_path_not_killed"] = (
+                proc.poll() is None and healthy(port) and str(proc.pid) in json.loads(
+                    children_file.read_text(encoding="utf-8")))
+        finally:
+            sb.process_info = orig_pinfo
 
         # memory_service startup cleanup must refuse the same foreign listener too.
         import memory_service as mm
@@ -147,6 +162,29 @@ def main():
         checks["memory_service_refuses_foreign_image"] = (
             proc.poll() is None and healthy(port)
             and any("not llama-server.exe" in x for x in stub_logs))
+        # exact image path and a recorded model are required, even when the image name matches
+        stub._process_image = lambda pid: "llama-server.exe"
+        stub._process_command = lambda pid: (
+            "llama-server.exe --model " + str(TEST_DIR / "x.gguf"),
+            str(TEST_DIR / "fake" / "llama-server.exe"))
+        stub.children_file.write_text(json.dumps({
+            str(proc.pid): {"pid": proc.pid, "port": port, "key": "embed",
+                            "model": str(TEST_DIR / "x.gguf")}}), encoding="utf-8")
+        stub_logs.clear()
+        stub._cleanup_stale_children()
+        checks["memory_service_refuses_wrong_image_path"] = (
+            proc.poll() is None and healthy(port)
+            and any("image path is" in x for x in stub_logs))
+        stub._process_command = lambda pid: (
+            "llama-server.exe --model " + str(TEST_DIR / "x.gguf"),
+            str(bp.TOOLS / "llama.cpp/b13435/llama-server.exe"))
+        stub.children_file.write_text(json.dumps({
+            str(proc.pid): {"pid": proc.pid, "port": port, "key": "embed"}}), encoding="utf-8")
+        stub_logs.clear()
+        stub._cleanup_stale_children()
+        checks["memory_service_refuses_missing_model"] = (
+            proc.poll() is None and healthy(port)
+            and any("recorded model" in x for x in stub_logs))
 
         # Same image/script as the test process but this is not a recorded service entry.
         checks["missing_entry_still_refused_after_checks"] = (
@@ -202,28 +240,21 @@ def main():
         checks["memory_child_dead_entries_pruned"] = (
             json.loads(dead_children.read_text(encoding="utf-8")) == {})
 
-        # dummy-parent: a helper started by a Python parent must exclude that parent from the count
+        # dummy-parent: a child Python process calls the real helper functions; the
+        # test process is its Python parent and must not appear in the other list.
         dummy_dir = TEST_DIR / "dummy_parent"
         dummy_dir.mkdir(parents=True, exist_ok=True)
-        count_script = dummy_dir / "dummy_count.py"
-        parent_script = dummy_dir / "dummy_parent.py"
+        count_script = dummy_dir / "real_count.py"
         count_script.write_text(
-            "import json, os, subprocess\n"
-            "ps = (\"Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' } | \"\n"
-            "      \"ForEach-Object { $_.ProcessId.ToString() + ' | ' + $_.CommandLine }\")\n"
-            "r = subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps], capture_output=True, text=True, timeout=30)\n"
-            "pids = [ln.split(' | ', 1)[0].strip() for ln in (r.stdout or '').splitlines() if ' | ' in ln]\n"
-            "own = str(os.getpid()); parent = str(os.getppid())\n"
-            "other = [p for p in pids if p not in (own, parent)]\n"
-            "other_with_parent = [p for p in pids if p != own]\n"
-            "print(json.dumps({'own': own, 'parent': parent, 'other': other, 'other_with_parent': other_with_parent}))\n",
+            "import json, os, sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import stop_bubba as sb\n"
+            "all_pids = [ln.split(' | ', 1)[0].strip() for ln in sb.python_process_lines()]\n"
+            "other_pids = [ln.split(' | ', 1)[0].strip() for ln in sb.other_python_processes()]\n"
+            "print(json.dumps({'own': str(os.getpid()), 'parent': str(os.getppid()),\n"
+            "                  'all': all_pids, 'others': other_pids}))\n",
             encoding="utf-8")
-        parent_script.write_text(
-            "import subprocess, sys\n"
-            "r = subprocess.run([sys.executable, '-B', sys.argv[1]], capture_output=True, text=True, timeout=60)\n"
-            "print(r.stdout.strip() or r.stderr.strip())\n",
-            encoding="utf-8")
-        dummy = subprocess.run([sys.executable, "-B", str(parent_script), str(count_script)],
+        dummy = subprocess.run([sys.executable, "-B", str(count_script), str(bp.ROOT / "scripts")],
                                capture_output=True, text=True, timeout=60)
         try:
             dummy_data = json.loads((dummy.stdout or "").strip().splitlines()[-1])
@@ -231,9 +262,9 @@ def main():
             dummy_data = {}
         checks["dummy_parent_excluded_from_python_count"] = bool(
             dummy_data.get("own") and dummy_data.get("parent")
-            and dummy_data["parent"] in dummy_data.get("other_with_parent", [])
-            and dummy_data["parent"] not in dummy_data.get("other", [])
-            and dummy_data["own"] not in dummy_data.get("other", []))
+            and dummy_data["parent"] in dummy_data.get("all", [])
+            and dummy_data["parent"] not in dummy_data.get("others", [])
+            and dummy_data["own"] not in dummy_data.get("others", []))
 
         helper_names = ("phase9_clean_stop_part2a.py", "phase9_clean_stop_part2b.py",
                         "phase9_clean_stop_mem_end.py", "phase9_clean_stop_jspace_fix.py",
@@ -241,10 +272,16 @@ def main():
         helper_bad = []
         for name in helper_names:
             src = (bp.ROOT / "scripts" / name).read_text(encoding="utf-8")
-            if ("getppid" not in src or "LISTENING" in src or '"du"' in src
+            if ("sb.other_python_processes()" not in src or "bk.dir_bytes(" not in src
+                    or "LISTENING" in src or '"du"' in src or "shutil.disk_usage" in src
                     or "PRAGMA query_only=ON" not in src):
                 helper_bad.append(name)
-        checks["clean_stop_helpers_parent_pid_read_only"] = not helper_bad
+        sb_src = (bp.ROOT / "scripts" / "stop_bubba.py").read_text(encoding="utf-8")
+        checks["clean_stop_helpers_parent_pid_read_only"] = bool(
+            not helper_bad and "os.getppid()" in sb_src and "def other_python_processes(" in sb_src)
+        import backup as bk
+        backups_walk = sum(p.stat().st_size for p in (bp.ROOT / "backups").rglob("*") if p.is_file())
+        checks["backups_dir_bytes_matches_walk"] = bool(bk.dir_bytes(bp.ROOT / "backups") == backups_walk)
 
         # positive case: a recorded own PID gets the shutdown POST, then a verified kill.
         rec_pids = TEST_DIR / "recorded-pids.json"

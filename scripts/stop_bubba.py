@@ -149,6 +149,31 @@ def port_owner(port):
     return sg.port_owner(port)
 
 
+def python_process_lines(timeout=30):
+    """Return python process lines 'pid | command line' from Win32_Process (CIM)."""
+    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' } | "
+          "ForEach-Object { $_.ProcessId.ToString() + ' | ' + $_.CommandLine }")
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps],
+                       capture_output=True, text=True, timeout=timeout)
+    out = []
+    for ln in (r.stdout or "").splitlines():
+        ln = ln.strip()
+        if ln and " | " in ln:
+            out.append(ln)
+    return out
+
+
+def other_python_processes(timeout=30):
+    """Python process lines except this process and its parent (os.getppid()).
+
+    Clean-stop helpers call this so a helper started by a Python parent does not
+    count its own parent as another running job.
+    """
+    skip = {str(os.getpid()), str(os.getppid())}
+    return [ln for ln in python_process_lines(timeout=timeout)
+            if ln.split(" | ", 1)[0].strip() not in skip]
+
+
 def service_shutdown_allowed(entry, port):
     """True only when the recorded process is ours and any listener on the port is that PID."""
     ok, why = recorded_owned(entry)
@@ -248,11 +273,13 @@ def stop_memory_children(log=print):
         name = (info.get("name") or "").lower()
         model = ent.get("model") or ""
         ok_model = _contains_path(info.get("cmd"), model) if model else False
+        expected_exe = _norm(bp.TOOLS / "llama.cpp" / "b13435" / "llama-server.exe")
+        ok_image = bool(info.get("exe")) and _norm(info.get("exe")) == expected_exe
         owner = port_owner(port) if listening else pid_int
         ok_port = (not listening) or owner == pid_int
-        if name != "llama-server.exe" or not ok_model or not ok_port:
-            log(f"[refuse] pid {pid_int} on port {port} is {info.get('name')!r} and not the recorded "
-                f"memory child (model match={ok_model}, port owner match={ok_port}); not killed")
+        if name != "llama-server.exe" or not ok_image or not ok_model or not ok_port:
+            log(f"[refuse] pid {pid_int} on port {port} is {info.get('name')!r} at {info.get('exe')!r} and not the recorded "
+                f"memory child (image path match={ok_image}, model match={ok_model}, port owner match={ok_port}); not killed")
             continue
         taskkill_pid(pid_int)
         children.pop(key, None)

@@ -223,9 +223,16 @@ def load_memory(path):
         if want_port is None or port != want_port:
             raise SystemExit(f"memory model {key!r} port must be {want_port} from the one port map, got {port}")
         used_ports.add(port)
-        flags = [m["mode_flag"]] + list(m["common_flags"]) + list(m["gpu_flags"]) + list(m["cpu_flags"])
-        if not all(isinstance(x, str) and x.strip() for x in flags):
-            raise SystemExit(f"memory model {key!r} flags must be non-empty strings")
+        alias = m.get("alias")
+        if not isinstance(alias, str) or not alias.strip() or any(ch in alias for ch in ("\r", "\n", '"')):
+            raise SystemExit(f"memory model {key!r} alias must be a non-empty string without newlines or double quotes")
+        if not isinstance(m["mode_flag"], str):
+            raise SystemExit(f"memory model {key!r} mode_flag must be a non-empty string")
+        for field in ("common_flags", "gpu_flags", "cpu_flags"):
+            if not isinstance(m[field], list):
+                raise SystemExit(f"memory model {key!r} {field} must be a list of strings")
+        check_flags([m["mode_flag"]] + list(m["common_flags"]) + list(m["gpu_flags"]) + list(m["cpu_flags"]),
+                    f"memory model {key!r}")
     return data
 
 

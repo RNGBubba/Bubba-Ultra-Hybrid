@@ -58,7 +58,11 @@ def main():
     except Exception as e:
         res["netstat_error"] = str(e)
     res["disk"] = {}
-    for drv in ("E:/", "F:/"):
+    drives = []
+    for anchor in (c.ROOT.anchor, c.MODELS.anchor):
+        if anchor and anchor not in drives:
+            drives.append(anchor)
+    for drv in drives:
         try:
             u = shutil.disk_usage(drv)
             res["disk"][drv] = {"total_gb": round(u.total / 1024 ** 3, 1), "used_gb": round(u.used / 1024 ** 3, 1),

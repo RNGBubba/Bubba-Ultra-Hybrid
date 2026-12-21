@@ -41,6 +41,7 @@ SECTIONS = [("part3-modes", "Modes A-D budgets in one pass (website + services l
 sys.path.insert(0, str(ROOT / "scripts"))
 import phase3_common as c  # noqa: E402
 import stop_bubba as sb  # noqa: E402
+import backup as bk  # noqa: E402
 import service_guard as sg  # noqa: E402
 
 
@@ -109,17 +110,7 @@ def main():
     py_other = []
     py_ok = False
     try:
-        ps2 = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' } | "
-               "ForEach-Object { $_.ProcessId.ToString() + ' | ' + $_.CommandLine }")
-        r2 = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps2],
-                            capture_output=True, text=True, timeout=30)
-        for ln in (r2.stdout or "").splitlines():
-            ln = ln.strip()
-            if not ln or " | " not in ln:
-                continue
-            pid = ln.split(" | ", 1)[0].strip()
-            if pid not in (str(os.getpid()), str(os.getppid())):
-                py_other.append(ln)
+        py_other = sb.other_python_processes()
         lines.append(f"python.exe processes besides this clean-stop script and its parent: {len(py_other)}")
         for ln in py_other[:5]:
             lines.append("  python: " + ln[:220])
@@ -230,7 +221,7 @@ def main():
                      f"json={jp.stat().st_size if jp.exists() else 'missing'}B parsed={parsed} recorded_pass={pass_v}")
 
     try:
-        du = int(shutil.disk_usage(str(ROOT / "backups")).used // 1024)
+        du = bk.dir_bytes(ROOT / "backups") // 1024
         lines.append(f"backups size: {du} KB; slot1={sorted(p.name for p in (ROOT / 'backups/slot1').iterdir())}")
     except Exception as e:
         lines.append(f"backups check error: {e}")

@@ -221,7 +221,11 @@ MAX_FACTS = 50
 
 
 def split_facts(text):
-    """Split text into facts; long parts are cut at word boundaries under the fact cap."""
+    """Split text into facts; long parts are cut at word boundaries under the fact cap.
+
+    Raises ValueError when the text splits into more than MAX_FACTS parts. Facts
+    are never dropped silently.
+    """
     t = (text or "").strip()
     if not t:
         return []
@@ -230,7 +234,7 @@ def split_facts(text):
         parts = [t]
     out = []
     for part in parts:
-        while len(part) > MAX_FACT_CHARS and len(out) < MAX_FACTS:
+        while len(part) > MAX_FACT_CHARS:
             cut = part.rfind(" ", 0, MAX_FACT_CHARS + 1)
             if cut < MAX_FACT_CHARS // 2:
                 cut = MAX_FACT_CHARS
@@ -238,11 +242,17 @@ def split_facts(text):
             if piece:
                 out.append(piece)
             part = part[cut:].strip()
-        if len(out) >= MAX_FACTS:
+            if len(out) > MAX_FACTS:
+                break
+        if len(out) > MAX_FACTS:
             break
         if part:
             out.append(part)
-    return out[:MAX_FACTS]
+        if len(out) > MAX_FACTS:
+            break
+    if len(out) > MAX_FACTS:
+        raise ValueError(f"text splits into more than {MAX_FACTS} facts; send a shorter text or an explicit facts list")
+    return out
 
 
 def clip_text(s, n=600):
@@ -485,8 +495,13 @@ class MemoryManager:
                     self.log(f"refusing to stop pid {pid} on port {port}: recorded port is {ent.get('port')!r}")
                     continue
                 model = str(ent.get("model") or "")
-                cmd, _exe = self._process_command(pid)
-                if model and (not cmd or os.path.normcase(model).replace("/", "\\") not in os.path.normcase(cmd).replace("/", "\\")):
+                cmd, exe = self._process_command(pid)
+                want_exe = os.path.normcase(os.path.normpath(str(SERVER_BIN)))
+                got_exe = os.path.normcase(os.path.normpath(exe)) if exe else ""
+                if not got_exe or got_exe != want_exe:
+                    self.log(f"refusing to stop pid {pid} on port {port}: image path is {exe!r}, not {SERVER_BIN}")
+                    continue
+                if not model or not cmd or os.path.normcase(model).replace("/", "\\") not in os.path.normcase(cmd).replace("/", "\\"):
                     self.log(f"refusing to stop pid {pid} on port {port}: command line does not hold recorded model {model}")
                     continue
                 p.stop_pid(pid)

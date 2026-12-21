@@ -29,8 +29,8 @@ SWAP_CONFIG = CONFIGS / "llama-swap.yaml"
 DRAFTER_JSON = CONFIGS / "drafter.json"
 FIXED_PROMPTS = CONFIGS / "router-fixed-prompts.json"
 HOST = "127.0.0.1"
-FRONT = f"http://{HOST}:8080"
-DIRECT = f"http://{HOST}:8081"
+FRONT = f"http://{HOST}:{sg.PORTS['llama_swap']}"
+DIRECT = f"http://{HOST}:{sg.PORTS['model_4b']}"
 
 for d in (LOGS, TMP):
     d.mkdir(parents=True, exist_ok=True)
@@ -168,8 +168,15 @@ def http_request(method, url, body=None, timeout=600):
 
 
 def health_ok(port, timeout=1.0):
-    st, _b, _e = http_request("GET", f"http://{HOST}:{port}/health", timeout=timeout)
-    return st == 200
+    """True only when the expected service answers with a real health reply.
+
+    The llama-swap port must also answer /running with its list shape; any other
+    port must answer /health with JSON status ok (use service_guard directly when
+    the expected service name is known).
+    """
+    if int(port) == sg.PORTS["llama_swap"]:
+        return sg.swap_healthy(int(port), timeout=timeout)
+    return sg.service_healthy(int(port), timeout=timeout)
 
 
 def swap_running():
@@ -226,7 +233,7 @@ def _record_swap_pid(pid, config, log_path):
 
 
 class Swap:
-    """Start/stop llama-swap on 127.0.0.1:8080 with config/llama-swap.yaml.
+    """Start/stop llama-swap on its loopback port from the one port map with config/llama-swap.yaml.
 
     stdout/stderr go to the given log file (llama-swap v284 has no file-log key).
     The PID is recorded so kill_all() and the clean-stop helpers stop it by

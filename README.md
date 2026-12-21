@@ -5,7 +5,7 @@ BubbaAI is a local-only AI assistant that runs on one Windows PC.
 Plain words for technical terms are in [Words List](vault/90%20Reference/Words%20List.md); the full start steps are in [START.md](START.md).
 
 ## 1. What BubbaAI is
-- **Bubba 4B** is the main brain: the published **Qwen3.5-4B** weights in a Q4_K_M GGUF file (used as downloaded; the quantizer is named in [NOTICE](NOTICE)), renamed for this project.
+- **Bubba 4B** is the main brain: the published **Qwen3.5-4B** weights in a Q4_K_M GGUF file (used as downloaded; the publishing repository is named in [NOTICE](NOTICE)), renamed for this project.
 - A small **drafter slot** model (Bubba 0.8B by default; Bubba 2B is the other choice) routes requests and can draft tokens ahead.
 - **Bubba 9B** (upstream Ornith-1.5-9B) swaps in for heavy coding.
 - Memory (Bubba Embed 0.6B + Bubba Rerank 0.6B), J-Space and the graph run as local tool services on ports 8084, 8087 and 8088.

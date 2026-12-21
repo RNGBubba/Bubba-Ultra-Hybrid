@@ -64,6 +64,165 @@ def make_fake_root(name, with_script=True, with_config=True):
     return root
 
 
+def add_unload_confirm_checks(checks):
+    """Real service handler plus a fake llama-swap upstream: unload and chat must confirm it."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    state = {"health": (200, {"status": "ok"}), "running_get": (200, {"running": []}),
+             "running_after": (200, {"running": []}), "post": (200, {"msg": "ok"}),
+             "posts": 0, "posted": False}
+
+    class FakeSwap(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, obj):
+            body = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/health":
+                self._send(*state["health"])
+            elif self.path == "/running":
+                self._send(*(state["running_after"] if state["posted"] else state["running_get"]))
+            else:
+                self._send(404, {"ok": False})
+
+        def do_POST(self):
+            if self.path == "/api/models/unload":
+                state["posts"] += 1
+                state["posted"] = True
+                self._send(*state["post"])
+            else:
+                self._send(404, {"ok": False})
+
+    cfg_path = TEST_DIR / "website.json"
+    fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeSwap)
+    fake.daemon_threads = True
+    fport = fake.server_address[1]
+    fthread = threading.Thread(target=fake.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    fthread.start()
+    svc = ws.WebsiteService(cfg_path, port=PORT)
+    svc.upstreams["llama_swap"] = f"http://127.0.0.1:{fport}"
+    route = None
+    rthread = None
+    try:
+        # 1. foreign 200 /health with no /running list: refused before any POST
+        state.update({"health": (200, {"status": "ok"}), "running_get": (404, {"ok": False}),
+                      "post": (200, {"msg": "ok"}), "posts": 0, "posted": False})
+        refused = False
+        try:
+            svc.unload_models(wait_s=1.0)
+        except ws.UpstreamDown:
+            refused = True
+        checks["unload_rejects_foreign_health_no_running"] = bool(refused and state["posts"] == 0)
+        # 2. /running wrong shape: refused before any POST
+        state.update({"running_get": (200, {"running": "not-a-list"}), "posts": 0, "posted": False})
+        refused = False
+        try:
+            svc.unload_models(wait_s=1.0)
+        except ws.UpstreamDown:
+            refused = True
+        checks["unload_rejects_wrong_running_shape"] = bool(refused and state["posts"] == 0)
+        # 3. POST 404 with an empty /running list: ok false with an error message
+        state.update({"running_get": (200, {"running": []}), "running_after": (200, {"running": []}),
+                      "post": (404, {"ok": False}), "posts": 0, "posted": False})
+        out = svc.unload_models(wait_s=1.0)
+        checks["unload_post_404_not_ok"] = bool(
+            out.get("ok") is False and out.get("post_status") == 404
+            and out.get("running") == [] and out.get("error"))
+        # 4. POST 200 but /running never confirms: running None and ok false
+        state.update({"running_after": (500, {"ok": False}), "post": (200, {"msg": "ok"}),
+                      "posts": 0, "posted": False})
+        out = svc.unload_models(wait_s=0.3)
+        checks["unload_unconfirmed_running_none"] = bool(
+            out.get("ok") is False and out.get("confirmed") is False
+            and out.get("running") is None and out.get("error"))
+        # 5. POST 200 and /running empty: confirmed success
+        state.update({"running_after": (200, {"running": []}), "post": (200, {"msg": "ok"}),
+                      "posts": 0, "posted": False})
+        out = svc.unload_models(wait_s=1.0)
+        checks["unload_confirmed_ok"] = bool(
+            out.get("ok") is True and out.get("confirmed") is True
+            and out.get("running") == [] and state["posts"] == 1)
+        # 6. route returns 502 when not ok and 200 when confirmed
+        route = ThreadingHTTPServer(("127.0.0.1", 0), ws.make_handler(svc))
+        route.daemon_threads = True
+        rout_port = route.server_address[1]
+        svc.port = rout_port
+        rthread = threading.Thread(target=route.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        rthread.start()
+
+        def post_unload():
+            conn = http.client.HTTPConnection("127.0.0.1", rout_port, timeout=15)
+            conn.request("POST", "/api/models/unload", body=" {}".strip(),
+                         headers={"Host": f"127.0.0.1:{rout_port}",
+                                  "Origin": f"http://127.0.0.1:{rout_port}",
+                                  "Content-Type": "application/json"})
+            resp = conn.getresponse()
+            raw = resp.read()
+            conn.close()
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except Exception:
+                parsed = None
+            return resp.status, parsed
+
+        state.update({"running_get": (200, {"running": []}), "running_after": (200, {"running": []}),
+                      "post": (404, {"ok": False}), "posts": 0, "posted": False})
+        st, parsed = post_unload()
+        checks["unload_route_502_when_not_ok"] = bool(
+            st == 502 and isinstance(parsed, dict) and parsed.get("ok") is False)
+        state.update({"running_after": (200, {"running": []}), "post": (200, {"msg": "ok"}),
+                      "posts": 0, "posted": False})
+        st, parsed = post_unload()
+        checks["unload_route_200_when_confirmed"] = bool(
+            st == 200 and isinstance(parsed, dict) and parsed.get("ok") is True)
+        # 7. chat refuses a foreign 200 /health with no /running list
+        state.update({"health": (200, {"status": "ok"}), "running_get": (404, {"ok": False}),
+                      "posted": False})
+        refused = False
+        try:
+            svc.chat({"message": "hello", "tool": "none", "model": svc.chat_models[0]})
+        except ws.UpstreamDown:
+            refused = True
+        checks["chat_rejects_foreign_health_no_running"] = bool(refused)
+        # 8. chat refuses a JSON 200 /health that is not a llama-swap status ok
+        state.update({"health": (200, {"ok": True})})
+        refused = False
+        try:
+            svc.chat({"message": "hello", "tool": "none", "model": svc.chat_models[0]})
+        except ws.UpstreamDown:
+            refused = True
+        checks["chat_rejects_non_swap_health_json"] = bool(refused)
+    finally:
+        if route is not None:
+            try:
+                route.shutdown()
+                route.server_close()
+            except Exception:
+                pass
+        if rthread is not None:
+            try:
+                rthread.join(timeout=3)
+            except Exception:
+                pass
+        try:
+            fake.shutdown()
+            fake.server_close()
+        except Exception:
+            pass
+        try:
+            fthread.join(timeout=3)
+        except Exception:
+            pass
+
+
 def main():
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     checks = res["checks"]
@@ -250,6 +409,7 @@ def main():
             and raw_after.get("temp") == "tmp"
             and "/" in raw_after.get("root", "") and "\\" not in raw_after.get("root", ""))
         checks["live_paths_file_unchanged"] = sha(bp.PATHS_FILE) == live_paths_hash
+        add_unload_confirm_checks(checks)
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
         checks["error"] = False

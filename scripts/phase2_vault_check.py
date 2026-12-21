@@ -32,6 +32,12 @@ ROOT = bp.ROOT
 VAULT = bp.VAULT
 OUT_JSON = bp.LOGS / "phase2-vault-check.json"
 
+# Drift floors: a collapsed vault or a broken scanner must fail, not pass with
+# near-zero counts (for example a vault with one note and no log references).
+MIN_VAULT_NOTES = 20
+MIN_PUBLIC_FILES = 50
+MIN_LOG_REFS = 1
+
 # Built from character codes so this public script carries no forbidden literal.
 FORBIDDEN_NAME = "".join(chr(c) for c in (74, 111, 110, 97, 116, 104, 97, 110))
 FORBIDDEN_RE = re.compile(re.escape(FORBIDDEN_NAME), re.I)
@@ -186,11 +192,13 @@ def main():
             "c_ban_hit_count": len(c_ban_hits), "c_ban_hits": c_ban_hits,
             "excluded_dirs": ["private", "BaseResearch", "backups", "logs", "tmp", "models", "tools",
                               "memory", "graph", "jspace", "website/data"],
+            "drift_floors": {"vault_notes": MIN_VAULT_NOTES, "public_files": MIN_PUBLIC_FILES,
+                             "log_refs": MIN_LOG_REFS},
         })
-        checks["vault_notes_found"] = len(notes) > 0
+        checks["vault_notes_found"] = len(notes) >= MIN_VAULT_NOTES
         checks["vault_wikilinks_resolve"] = len(unresolved) == 0
-        checks["vault_log_refs_exist"] = len(missing_logs) == 0
-        checks["public_files_scanned"] = scanned > 0
+        checks["vault_log_refs_exist"] = len(missing_logs) == 0 and refs_total >= MIN_LOG_REFS
+        checks["public_files_scanned"] = scanned >= MIN_PUBLIC_FILES
         checks["public_no_forbidden_name"] = len(forbidden_hits) == 0
         checks["public_no_c_drive_ban"] = len(c_ban_hits) == 0
         checks["private_and_baseresearch_excluded"] = bool(scanned_files) and all(
@@ -211,6 +219,7 @@ def main():
             res["write_error"] = f"{type(e).__name__}: {e}"
             res["pass"] = False
 
+    print("drift floors:", details.get("drift_floors"))
     print("vault notes:", details.get("vault_notes"), "bytes:", details.get("vault_bytes"))
     print("backup bytes:", details.get("backup_bytes"))
     print("public files scanned:", details.get("public_files_scanned"))

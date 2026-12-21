@@ -18,6 +18,7 @@ import sys as _bp_sys
 from pathlib import Path as _bp_Path
 _bp_sys.path.insert(0, str(_bp_Path(__file__).resolve().parent))
 import bubba_paths as bp
+import service_guard as sg
 ROOT = bp.ROOT
 BIN = ROOT / "tools/llama.cpp/b13435/llama-server.exe"
 MODELS = ROOT / "models"
@@ -27,7 +28,7 @@ MTP_4B = MODELS / "mtp-Qwen3.5-4B-Q4_0.gguf"
 LOGS = ROOT / "logs"
 TMP = ROOT / "tmp"
 HOST = "127.0.0.1"
-PORT = 8081
+PORT = sg.PORTS["model_4b"]
 BASE_URL = f"http://{HOST}:{PORT}"
 
 for d in (LOGS, TMP):

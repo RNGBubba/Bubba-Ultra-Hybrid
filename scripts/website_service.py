@@ -131,6 +131,15 @@ def swap_health_ok(body):
     return isinstance(body, dict) and body.get("status") == "ok"
 
 
+def swap_running_shape(base, timeout=2.0):
+    """Return (ok, rows, reply): ok is True only for a 200 reply with a running list."""
+    rr = http_json("GET", base + "/running", timeout=timeout)
+    rows = rr["body"].get("running") if isinstance(rr["body"], dict) else None
+    if rr["status"] != 200 or not isinstance(rows, list):
+        return False, None, rr
+    return True, rows, rr
+
+
 class MEMORYSTATUSEX(ctypes.Structure):
     _fields_ = [
         ("dwLength", ctypes.c_ulong),
@@ -608,6 +617,8 @@ class WebsiteService:
         conn = None
         try:
             conn = sqlite3.connect(str(dbp), timeout=3)
+            # query_only blocks writes. A mode=ro URI open leaves -shm/-wal sidecars behind on
+            # this SQLite/Windows build, and immutable=1 could miss WAL data, so query_only stays.
             conn.execute("PRAGMA query_only=ON")
             conn.row_factory = sqlite3.Row
             notes = []
@@ -801,9 +812,13 @@ class WebsiteService:
 
         sel = self.select_tools(body, message)
         swap_health = http_json("GET", self.upstreams["llama_swap"] + "/health", timeout=0.8)
-        if swap_health["status"] != 200:
+        if swap_health["status"] != 200 or not swap_health_ok(swap_health["body"]):
             raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
-                               f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']))})")
+                               f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']) + ' (not llama-swap)')})")
+        shape_ok, _rows, rr_chat = swap_running_shape(self.upstreams["llama_swap"], timeout=1.5)
+        if not shape_ok:
+            raise UpstreamDown(f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
+                               f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
 
         key = sel["selected"]
         tools = []
@@ -937,22 +952,30 @@ class WebsiteService:
         if health["status"] != 200 or not swap_health_ok(health["body"]):
             raise UpstreamDown(f"llama-swap is not reachable at {base} "
                                f"({health['error'] or ('HTTP ' + str(health['status']) + ' (not llama-swap)')})")
+        # A llama-swap server also answers /running with {"running": [...]}. A foreign
+        # listener that only returns {"status": "ok"} on /health must not get the POST.
+        shape_ok, _pre_rows, rr0 = swap_running_shape(base, timeout=2.0)
+        if not shape_ok:
+            raise UpstreamDown(f"llama-swap is not confirmed at {base}: /running did not return a llama-swap list "
+                               f"({rr0['error'] or ('HTTP ' + str(rr0['status']))})")
         res = http_json("POST", base + "/api/models/unload", body=None, timeout=15)
         if res["status"] is None:
             raise UpstreamDown(f"llama-swap is not reachable at {base} ({res['error']})")
+        post_status = res["status"]
         t0 = time.perf_counter()
         running = None
+        confirmed = False
         while time.perf_counter() - t0 < wait_s:
             rr = http_json("GET", base + "/running", timeout=2.0)
-            if rr["status"] == 200:
-                body = rr["body"]
-                rows = body.get("running") if isinstance(body, dict) else body
-                running = rows if isinstance(rows, list) else []
-                if not running:
+            rows = rr["body"].get("running") if isinstance(rr["body"], dict) else None
+            if rr["status"] == 200 and isinstance(rows, list):
+                running = rows
+                if not rows:
+                    confirmed = True
                     break
             time.sleep(0.2)
         models_after = None
-        attempts = 4 if running == [] else 1
+        attempts = 4 if confirmed else 1
         for attempt in range(attempts):
             mr = http_json("GET", base + "/v1/models", timeout=1.5)
             if mr["status"] == 200 and isinstance(mr["body"], dict):
@@ -965,14 +988,20 @@ class WebsiteService:
                         st = st.get("value") or st.get("state") or "unloaded"
                     parsed[str(m["id"])] = str(st or "unloaded")
                 models_after = parsed
-                if running != [] or (parsed and all(v.lower() == "unloaded" for v in parsed.values())):
+                if confirmed or (parsed and all(v.lower() == "unloaded" for v in parsed.values())):
                     break
             if attempt + 1 < attempts:
                 time.sleep(0.2)
-        out = {"ok": res["status"] == 200, "post_status": res["status"], "body": res["body"],
-               "unload_s": round(time.perf_counter() - t0, 3), "running": running if running is not None else [],
-               "models_after": models_after}
-        self.log(f"unload_models post_status={res['status']} unload_s={out['unload_s']} running={len(out['running'])}")
+        ok = post_status == 200 and confirmed
+        out = {"ok": ok, "post_status": post_status, "body": res["body"],
+               "unload_s": round(time.perf_counter() - t0, 3), "running": running,
+               "confirmed": confirmed, "models_after": models_after}
+        if not ok:
+            out["error"] = (("llama-swap POST /api/models/unload returned HTTP " + str(post_status))
+                            if post_status != 200 else
+                            "unload not confirmed: llama-swap /running did not report an empty list")
+        running_txt = "unknown" if running is None else str(len(running))
+        self.log(f"unload_models post_status={post_status} confirmed={confirmed} unload_s={out['unload_s']} running={running_txt}")
         return out
 
 
@@ -1145,7 +1174,8 @@ def make_handler(service):
                     self._send_json(200, res, action=action, extra=extra)
                 elif path == "/api/models/unload":
                     action = "unload_models"
-                    self._send_json(200, service.unload_models(), action=action)
+                    unload = service.unload_models()
+                    self._send_json(200 if unload.get("ok") else 502, unload, action=action)
                 elif path == "/api/paths":
                     action = "paths_save"
                     self._send_json(200, service.save_folder(body), action=action)

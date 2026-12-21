@@ -13,11 +13,14 @@ import copy
 import json
 import shutil
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
+import service_guard as sg  # noqa: E402
 import phase3_slot_config as sc  # noqa: E402
 import phase9_preflight as pf  # noqa: E402
 import router as rt  # noqa: E402
@@ -121,6 +124,12 @@ def main():
         lambda c: c["models"]["embed"].__setitem__("port", 9091))
     checks["rejects_memory_rerank_port_nonstandard"] = rejects(
         lambda c: c["models"]["rerank"].__setitem__("port", 9092))
+    checks["rejects_memory_flag_newline"] = rejects(
+        lambda c: c["models"]["embed"]["common_flags"].append("--alias x\n--port 1"))
+    checks["rejects_memory_flag_quote"] = rejects(
+        lambda c: c["models"]["rerank"]["gpu_flags"].append('--alias "x"'))
+    checks["rejects_memory_alias_newline"] = rejects(
+        lambda c: c["models"]["embed"].__setitem__("alias", "bubba-embed\n--port 1"))
 
     # 3b. generator rejects bad slot/ornith host and port values
     base_drafter = json.loads((bp.CONFIG / "drafter.json").read_text(encoding="utf-8"))
@@ -213,7 +222,8 @@ def main():
     import re as _re
     port_literal = _re.compile(r"(?<!\d)(?:808[0-9]|1808[0-9])(?!\d)")
     stack_modules = ("phase3_slot_config.py", "phase5_common.py", "phase7_common.py",
-                     "phase8_common.py", "router.py", "memory_service.py")
+                     "phase8_common.py", "router.py", "memory_service.py",
+                     "phase3_common.py", "phase2_common.py")
     literal_hits = [name for name in stack_modules
                     if port_literal.search((bp.ROOT / "scripts" / name).read_text(encoding="utf-8"))]
     checks["stack_modules_no_literal_ports"] = not literal_hits
@@ -254,6 +264,44 @@ def main():
         {"status": "starting", "service": "bubba-memory", "port": 8084}, "bubba-memory", 8084) is False
     checks["website_swap_health_requires_ok"] = (
         ws.swap_health_ok({"status": "ok"}) is True and ws.swap_health_ok({"ok": True}) is False)
+
+    # 3b6. shared health helper (phase3_common): real JSON status ok only; ports from the port map
+    import phase3_common as p3
+    import phase2_common as p2
+    hstate = {"body": b'{"status":"ok"}', "code": 200}
+
+    class _HealthProbe(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = hstate["body"]
+            self.send_response(hstate["code"])
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    probe = HTTPServer(("127.0.0.1", 0), _HealthProbe)
+    probe_port = probe.server_address[1]
+    pth = threading.Thread(target=probe.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    pth.start()
+    try:
+        health_true = p3.health_ok(probe_port, 0.5) is True
+        hstate["body"] = b"ok"
+        health_false_text = p3.health_ok(probe_port, 0.5) is False
+        hstate["body"] = b'{"status":"starting"}'
+        health_false_status = p3.health_ok(probe_port, 0.5) is False
+    finally:
+        probe.shutdown()
+        probe.server_close()
+        pth.join(timeout=3)
+    checks["phase3_health_ok_requires_json_status"] = bool(health_true and health_false_text and health_false_status)
+    checks["phase3_front_direct_from_port_map"] = bool(
+        p3.FRONT == f"http://127.0.0.1:{sg.PORTS['llama_swap']}"
+        and p3.DIRECT == f"http://127.0.0.1:{sg.PORTS['model_4b']}")
+    checks["phase2_common_port_from_port_map"] = bool(
+        p2.PORT == sg.PORTS["model_4b"] and p2.BASE_URL.endswith(f":{sg.PORTS['model_4b']}"))
 
     # 3c. prompts and auto keywords live in config/website-prompts.json, not in the service source
     prompts_path = bp.CONFIG / "website-prompts.json"

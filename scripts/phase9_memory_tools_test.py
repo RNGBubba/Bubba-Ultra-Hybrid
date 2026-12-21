@@ -6,7 +6,8 @@ Uses temporary copies of memory.db under tmp/. The embed and rerank models are
 stubbed in-process, so no model is loaded. The real memory HTTP handler
 (make_handler, the same one main() uses) runs on 127.0.0.1:18084 and receives
 real POST requests for /memory/update and /memory/delete. The live memory.db
-plus -wal and -shm are only hashed (never opened for writing).
+is only hashed and read with mode=ro&immutable=1, so no -wal/-shm sidecar file
+is created next to it.
 """
 import hashlib
 import http.client
@@ -94,10 +95,12 @@ def main():
     (TEST_DIR / "clamp").mkdir(parents=True, exist_ok=True)
     live_db = bp.MEMORY / "memory.db"
     live_hash = db_state(live_db)
+    live_sidecars_before = {s: Path(str(live_db) + s).exists() for s in ("-wal", "-shm")}
     res["live_memory_db_hashes"] = live_hash
     test_db = TEST_DIR / "memory" / "memory.db"
     if live_db.exists():
-        src = sqlite3.connect(f"file:{live_db}?mode=ro", uri=True)
+        # immutable=1 keeps the read-only open from creating -shm/-wal sidecar files.
+        src = sqlite3.connect(f"file:{live_db}?mode=ro&immutable=1", uri=True)
         dst = sqlite3.connect(str(test_db))
         src.backup(dst)
         dst.close()
@@ -172,6 +175,7 @@ def main():
             "http_save_bad_triples_400": ("/tools/memory_save", {"text": "x", "triples": [["a", "b"]]}),
             "http_save_text_too_long_400": ("/tools/memory_save", {"text": "a" * 8001}),
             "http_save_too_many_facts_400": ("/tools/memory_save", {"text": "x", "facts": ["f"] * 51}),
+            "http_save_split_over_50_facts_400": ("/tools/memory_save", {"text": " ".join(f"s{i}." for i in range(55))}),
             "http_save_fact_too_long_400": ("/tools/memory_save", {"text": "x", "facts": ["f" * 2001]}),
             "http_save_too_many_entities_400": ("/tools/memory_save", {"text": "x", "entities": ["e"] * 101}),
             "http_save_entity_too_long_400": ("/tools/memory_save", {"text": "x", "entities": ["e" * 201]}),
@@ -296,6 +300,7 @@ def main():
         checks["save_wrong_types_no_side_effect"] = before == after == 60
         cap_saves = [
             {"text": "a" * 8001},
+            {"text": " ".join(f"p{i}." for i in range(51))},
             {"text": "x", "facts": ["f"] * 51},
             {"text": "x", "facts": ["f" * 2001]},
             {"text": "x", "entities": ["e"] * 101},
@@ -329,6 +334,13 @@ def main():
         checks["save_long_text_split_ok"] = (
             len(long_rows) >= 2 and all(len(r) <= 2000 for r in long_rows)
             and "".join(reversed(long_rows)).replace(" ", "") == long_text.replace(" ", ""))
+        try:
+            ms.split_facts(" ".join(f"s{i}." for i in range(51)))
+            split_over_rejected = False
+        except ValueError:
+            split_over_rejected = True
+        checks["split_facts_rejects_over_50"] = bool(
+            split_over_rejected and len(ms.split_facts(" ".join(f"s{i}." for i in range(50)))) == 50)
         dead_proc = subprocess.Popen([sys.executable, "-B", "-c", "pass"])
         dead_proc.wait(timeout=10)
         dead_file = TEST_DIR / "dead-children.json"
@@ -372,6 +384,8 @@ def main():
                 except Exception:
                     pass
         checks["live_memory_db_unchanged"] = db_state(live_db) == live_hash
+        checks["live_memory_no_sidecar_created"] = {
+            s: Path(str(live_db) + s).exists() for s in ("-wal", "-shm")} == live_sidecars_before
         shutil.rmtree(TEST_DIR, ignore_errors=True)
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())

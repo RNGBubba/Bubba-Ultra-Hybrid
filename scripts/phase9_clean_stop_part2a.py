@@ -33,6 +33,7 @@ LIVE_DB = MEM_DIR / "memory.db"
 sys.path.insert(0, str(ROOT / "scripts"))
 import phase3_common as c  # noqa: E402
 import stop_bubba as sb  # noqa: E402
+import backup as bk  # noqa: E402
 import service_guard as sg  # noqa: E402
 
 
@@ -98,18 +99,7 @@ def main():
     except Exception as e:
         lines.append(f"tasklist error: {e}")
     try:
-        ps2 = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'python' } | "
-               "ForEach-Object { $_.ProcessId.ToString() + ' | ' + $_.CommandLine }")
-        r2 = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps2],
-                            capture_output=True, text=True, timeout=30)
-        py_pids = []
-        for ln in (r2.stdout or "").splitlines():
-            ln = ln.strip()
-            if not ln or " | " not in ln:
-                continue
-            pid = ln.split(" | ", 1)[0].strip()
-            if pid not in (str(os.getpid()), str(os.getppid())):
-                py_pids.append(pid)
+        py_pids = sb.other_python_processes()
         lines.append(f"python.exe processes besides this clean-stop script and its parent: {len(py_pids)}")
     except Exception as e:
         lines.append(f"python process check error: {e}")
@@ -162,7 +152,7 @@ def main():
         lines.append(f"evidence {name}: {'present' if pth.exists() else 'missing'}"
                      + (f" ({pth.stat().st_size} bytes)" if pth.exists() else ""))
     try:
-        du = int(shutil.disk_usage(str(ROOT / "backups")).used // 1024)
+        du = bk.dir_bytes(ROOT / "backups") // 1024
         lines.append(f"backups size: {du} KB; slot3={sorted(p.name for p in (ROOT / 'backups/slot3').iterdir())}")
     except Exception as e:
         lines.append(f"backups check error: {e}")
