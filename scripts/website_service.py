@@ -1,0 +1,1198 @@
+#!/usr/bin/env python3
+r"""BubbaAI trainer website service (Phase 8) on 127.0.0.1:8089.
+
+A loopback-only Python standard-library HTTP service with NO model weights.
+It serves the local static website from the website folder set in config/paths.json and adds a small API:
+
+  GET  /                     local site (index.html, styles.css, app.js, favicon.svg)
+  GET  /health               service health
+  GET  /api/status           combined state: llama-swap models + memory/J-Space/graph + GPU/RAM
+  GET  /api/models           llama-swap model state (/v1/models, /running, /health)
+  GET  /api/services         memory (8084), J-Space (8087) and graph (8088) health/stats/tools
+  GET  /api/graph            read-only notes, links and the two-hop path from the graph database
+  GET  /api/paths            folder settings from config/paths.json with exists/writable checks
+  POST /api/paths            validate a folder path and save it to config/paths.json
+  GET  /api/paths/browse     list folders under a path for the folder picker
+  POST /api/chat             chat through llama-swap 8080 with client-side tools
+  POST /api/models/unload    proxied llama-swap unload-all control
+  POST /admin/shutdown       stop the website service
+
+Chat tool loop:
+  - tools come from the selected service's GET /tools (OpenAI function schemas)
+  - tool calls run against that service's POST /tools/<name>
+  - if several tool flags/services are requested, priority is memory > J-Space > graph
+  - thinking is off by default and prompt cache is on
+  - tool calls go through /v1/chat/completions on the llama-swap front (8080)
+
+All files stay inside the install root from config/paths.json. No external services or CDNs.
+
+Run: python -B scripts/website_service.py [--config PATH] [--host 127.0.0.1] [--port N]
+"""
+import argparse
+import atexit
+import concurrent.futures
+import ctypes
+import json
+import mimetypes
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.error
+import os
+import urllib.request
+from datetime import datetime
+from urllib.parse import parse_qs, urlsplit
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import service_guard as sg  # noqa: E402
+from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
+
+ROOT = bp.ROOT
+DEFAULT_CONFIG = bp.CONFIG / "website.json"
+GRAPH_CONFIG = bp.CONFIG / "graph.json"
+TOOL_KEYS = ("memory", "jspace", "graph")
+SERVICE_LABEL = {"memory": "memory service", "jspace": "J-Space service", "graph": "graph service"}
+UPSTREAM_PORTS = {"llama_swap": sg.PORTS["llama_swap"], "memory": sg.PORTS["memory"],
+                  "jspace": sg.PORTS["jspace"], "graph": sg.PORTS["graph"]}
+
+PROMPTS_FILE = bp.CONFIG / "website-prompts.json"
+
+
+def load_prompts(path=None):
+    """Read chat prompts and auto-tool keywords from config/website-prompts.json."""
+    p = Path(path) if path else PROMPTS_FILE
+    if not p.is_file():
+        raise SystemExit(f"website prompts file does not exist: {p}")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise SystemExit(f"website prompts file is not valid JSON: {p}: {e}")
+    if not isinstance(data, dict):
+        raise SystemExit("website prompts file must hold a JSON object")
+    prompts = data.get("system_prompts")
+    plain = data.get("plain_system")
+    keywords = data.get("auto_keywords")
+    if not isinstance(prompts, dict) or not all(
+            isinstance(prompts.get(k), str) and prompts[k].strip() for k in TOOL_KEYS):
+        raise SystemExit("website prompts file must hold non-empty system_prompts for memory, jspace and graph")
+    if not isinstance(plain, str) or not plain.strip():
+        raise SystemExit("website prompts file must hold a non-empty plain_system")
+    if not isinstance(keywords, dict) or not all(
+            isinstance(keywords.get(k), list) and keywords[k]
+            and all(isinstance(x, str) and x.strip() for x in keywords[k]) for k in TOOL_KEYS):
+        raise SystemExit("website prompts file must hold auto_keywords lists for memory, jspace and graph")
+    return prompts, plain, keywords
+
+
+class UpstreamDown(Exception):
+    pass
+
+
+class UpstreamError(Exception):
+    pass
+
+
+def now_str():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def iso_now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def clip(text, n):
+    text = str(text or "")
+    return text if len(text) <= n else text[: max(0, n - 3)] + "..."
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def gpu_mem(timeout=4):
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.used,memory.total,utilization.gpu",
+             "--format=csv,noheader,nounits"],
+            text=True, stderr=subprocess.STDOUT, timeout=timeout,
+        ).strip().splitlines()[0]
+        parts = [p.strip() for p in out.split(",")]
+        used, total = int(float(parts[0])), int(float(parts[1]))
+        return {"ok": True, "used_mib": used, "total_mib": total, "free_mib": total - used,
+                "util_pct": int(float(parts[2])) if len(parts) > 2 else None}
+    except Exception as e:
+        return {"ok": False, "used_mib": None, "total_mib": None, "free_mib": None,
+                "util_pct": None, "error": str(e)}
+
+
+def ram_status():
+    try:
+        ms = MEMORYSTATUSEX()
+        ms.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+        gb = 1024 ** 3
+        return {"ok": True, "total_gb": round(ms.ullTotalPhys / gb, 2),
+                "avail_gb": round(ms.ullAvailPhys / gb, 2),
+                "used_gb": round((ms.ullTotalPhys - ms.ullAvailPhys) / gb, 2)}
+    except Exception as e:
+        return {"ok": False, "total_gb": None, "avail_gb": None, "used_gb": None, "error": str(e)}
+
+
+def http_json(method, url, body=None, timeout=30):
+    """Return dict: status (None on connection error), body, elapsed_ms, error."""
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            status = r.status
+    except urllib.error.HTTPError as e:
+        try:
+            raw = e.read()
+        except Exception:
+            raw = b""
+        parsed = None
+        try:
+            parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        except Exception:
+            parsed = raw.decode("utf-8", errors="replace")
+        return {"status": e.code, "body": parsed, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "error": None}
+    except Exception as e:
+        return {"status": None, "body": None, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "error": f"{type(e).__name__}: {e}"}
+    elapsed = round((time.perf_counter() - t0) * 1000, 2)
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        parsed = raw.decode("utf-8", errors="replace")
+    return {"status": status, "body": parsed, "elapsed_ms": elapsed, "error": None}
+
+
+def run_with_timeout(fn, timeout=2.0):
+    """Run fn in a daemon thread and raise TimeoutError after timeout seconds."""
+    box = {}
+    done = threading.Event()
+
+    def worker():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 - re-raised below
+            box["error"] = e
+        finally:
+            done.set()
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    if not done.wait(timeout):
+        raise TimeoutError(f"operation timed out after {timeout} s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+def norm_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return default
+
+
+class WebsiteService:
+    def __init__(self, config_path, host=None, port=None, static_dir=None, data_dir=None,
+                 log_file=None, request_log=None):
+        self.config_path = Path(config_path)
+        if not self.config_path.exists():
+            raise SystemExit(f"website config file does not exist: {self.config_path}")
+        raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+        svc = raw.get("service")
+        if not isinstance(svc, dict):
+            raise SystemExit("website.json must hold a 'service' object")
+        self.svc = dict(svc)
+        self.host = str(host or svc.get("host") or "127.0.0.1")
+        self.port = int(port or svc.get("port") or sg.WEBSITE_PORT)
+        if self.host != "127.0.0.1":
+            raise SystemExit(f"website host must be 127.0.0.1 (local only), got {self.host!r}")
+        if not (1 <= self.port <= 65535):
+            raise SystemExit(f"website port must be 1-65535, got {self.port}")
+        self.name = svc.get("name", "bubba-website")
+        self.system_prompts, self.plain_system, self.auto_keywords = load_prompts(
+            svc.get("prompts_file") or None)
+        self.root, self.dirs, self.raw_paths = bp.load_paths()
+        self.paths_file = bp.PATHS_FILE
+        self.static_dir = Path(static_dir) if static_dir else bp.resolve_value(
+            svc.get("static_dir") or "website", self.root)
+        self.data_dir = Path(data_dir) if data_dir else bp.resolve_value(
+            svc.get("data_dir") or "website/data", self.root)
+        self.log_path = Path(log_file) if log_file else bp.resolve_value(
+            svc.get("log_file") or "logs/phase8-website-service.log", self.root)
+        self.request_log = Path(request_log) if request_log else bp.resolve_value(
+            svc.get("request_log") or "logs/phase8-website-requests.jsonl", self.root)
+        for label, p in (("static_dir", self.static_dir), ("data_dir", self.data_dir),
+                         ("log_file", self.log_path), ("request_log", self.request_log)):
+            if not p.is_absolute():
+                p = bp.resolve_value(p, self.root)
+            bp.validate_inside(p, self.root, f"website {label}")
+            if label == "static_dir":
+                self.static_dir = p
+            elif label == "data_dir":
+                self.data_dir = p
+            elif label == "log_file":
+                self.log_path = p
+            else:
+                self.request_log = p
+        if not self.static_dir.exists() or not (self.static_dir / "index.html").exists():
+            raise SystemExit(f"website static_dir must exist and hold index.html: {self.static_dir}")
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.request_log.parent.mkdir(parents=True, exist_ok=True)
+
+        upstreams = raw.get("upstreams")
+        if not isinstance(upstreams, dict):
+            raise SystemExit("website.json must hold an 'upstreams' object")
+        self.upstreams = {}
+        for key, want_port in UPSTREAM_PORTS.items():
+            url = str(upstreams.get(key) or "").strip().rstrip("/")
+            try:
+                u = urlsplit(url)
+                up_port = u.port
+            except Exception:
+                raise SystemExit(f"website upstream {key!r} must be http://127.0.0.1:{want_port}, got {url!r}")
+            if (u.scheme != "http" or u.hostname != "127.0.0.1" or up_port != want_port
+                    or u.path or u.query or u.fragment or u.username is not None or u.password is not None):
+                raise SystemExit(f"website upstream {key!r} must be http://127.0.0.1:{want_port}, got {url!r}")
+            self.upstreams[key] = url
+        self.chat_models = list(raw.get("chat_models") or [])
+        if not self.chat_models or not all(isinstance(x, str) and x.strip() for x in self.chat_models):
+            raise SystemExit("website.json chat_models must be a non-empty list of model IDs")
+        order = list(raw.get("tool_precedence") or ["memory", "jspace", "graph"])
+        if set(order) != set(TOOL_KEYS):
+            raise SystemExit("website.json tool_precedence must list memory, jspace and graph once each")
+        self.tool_precedence = order
+
+        self.request_timeout_s = int(svc.get("request_timeout_s", 30))
+        self.chat_timeout_s = int(svc.get("chat_timeout_s", 300))
+        self.max_tool_rounds = int(svc.get("max_tool_rounds", 8))
+        self.max_tokens = int(svc.get("max_tokens", 1024))
+        self.max_history = int(svc.get("max_history", 8))
+        self.max_message_chars = int(svc.get("max_message_chars", 8000))
+        self.status_cache_s = float(svc.get("status_cache_s", 2.0))
+        self.ram_limit_gb = float(svc.get("ram_limit_gb", 19.2))
+        self.cache_prompt = norm_bool(svc.get("cache_prompt"), True)
+        for label, value in (("request_timeout_s", self.request_timeout_s), ("chat_timeout_s", self.chat_timeout_s),
+                             ("max_tool_rounds", self.max_tool_rounds), ("max_tokens", self.max_tokens),
+                             ("max_history", self.max_history), ("max_message_chars", self.max_message_chars)):
+            if value <= 0:
+                raise SystemExit(f"website.json {label} must be a positive integer, got {value}")
+        if self.status_cache_s < 0:
+            raise SystemExit("website.json status_cache_s must be 0 or more")
+
+        self.graph_db = self._graph_db_path()
+        self.request_count = 0
+        self.started = iso_now()
+        self._status_lock = threading.Lock()
+        self._status_cache = None
+        self._status_cache_t = 0.0
+        self._log_lock = threading.Lock()
+
+    FOLDER_LABELS = {
+        "root": "Main folder (root)",
+        "models": "Models folder",
+        "tools": "Tools folder (llama.cpp and llama-swap)",
+        "data": "Data folder",
+        "memory": "Memory folder",
+        "jspace": "J-Space folder",
+        "graph": "Graph folder",
+        "logs": "Logs folder",
+        "backups": "Backups folder",
+        "vault": "Vault folder",
+        "website": "Website folder",
+        "temp": "Temporary folder",
+    }
+
+    def paths_state(self):
+        root, resolved, raw = bp.load_paths(self.paths_file)
+        folders = {}
+        for key in bp.ALL_KEYS:
+            p = resolved.get(key) or root
+            info = bp.check_dir(p)
+            folders[key] = {
+                "key": key,
+                "label": self.FOLDER_LABELS.get(key, key),
+                "value": raw.get(key, ""),
+                "path": str(p),
+                "exists": info["exists"],
+                "is_dir": info["is_dir"],
+                "writable": info["writable"],
+            }
+        return {"ok": True, "paths_file": str(self.paths_file), "root": str(root),
+                "keys": list(bp.ALL_KEYS), "folders": folders}
+
+    def save_folder(self, body):
+        key = body.get("key")
+        value = body.get("path")
+        if not isinstance(key, str) or key not in bp.ALL_KEYS:
+            raise ValueError(f"key must be one of: {', '.join(bp.ALL_KEYS)}")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("path is required")
+        root, resolved, raw = bp.save_paths({key: value}, self.paths_file)
+        self.root = root
+        self.dirs = resolved
+        self.raw_paths = raw
+        self.graph_db = self._graph_db_path()
+        self.log(f"paths saved key={key} path={value.strip()!r} resolved={resolved.get(key)}")
+        out = self.paths_state()
+        out["saved"] = {"key": key, "value": raw.get(key), "path": str(resolved.get(key))}
+        out["note"] = "Saved. Restart the services to use new folders."
+        return out
+
+        def browse_path(self, raw_path=None):
+        if raw_path is not None and bp.is_unc_path(raw_path):
+            raise ValueError(f"network paths (UNC) are not allowed; pick a local folder: {raw_path}")
+        p = Path(raw_path).expanduser() if raw_path else Path(self.root)
+        if not p.is_absolute():
+            if bp.is_unc_path(raw_path or ""):
+                raise ValueError(f"network paths (UNC) are not allowed; pick a local folder: {raw_path}")
+            p = bp.resolve_value(raw_path, self.root)
+
+        def scan_folder():
+            if not p.exists():
+                raise FileNotFoundError(str(p))
+            if not p.is_dir():
+                raise NotADirectoryError(str(p))
+            entries = sorted(p.iterdir(), key=lambda e: e.name.lower())
+            found = []
+            for e in entries:
+                if len(found) >= 300:
+                    break
+                if e.name.startswith("."):
+                    continue
+                try:
+                    if e.is_dir():
+                        found.append({"name": e.name, "path": str(e)})
+                except Exception:
+                    continue
+            return found
+
+        try:
+            folders = run_with_timeout(scan_folder, timeout=2.0)
+        except TimeoutError:
+            raise ValueError(f"folder browse timed out after 2 s (unavailable drive?): {p}")
+        except FileNotFoundError:
+            raise ValueError(f"folder does not exist: {p}")
+        except NotADirectoryError:
+            raise ValueError(f"path is not a folder: {p}")
+        except Exception as e:
+            raise ValueError(f"cannot read folder {p}: {type(e).__name__}")
+
+        def scan_drives():
+            return [f"{letter}:/" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{letter}:/ ".strip()).exists()]
+
+        try:
+            drives = run_with_timeout(scan_drives, timeout=2.0)
+        except Exception:
+            drives = []
+        parent = str(p.parent) if p.parent != p else None
+        return {"ok": True, "path": str(p), "parent": parent, "folders": folders, "drives": drives}
+
+    def _graph_db_path(self):
+        try:
+            data = json.loads(GRAPH_CONFIG.read_text(encoding="utf-8"))
+            raw = str((data.get("service") or {}).get("database") or "")
+            if raw:
+                db = bp.resolve_value(raw, self.root)
+                if bp.is_inside(db, self.root):
+                    return db
+        except Exception:
+            pass
+        return self.dirs["graph"] / "graph.db"
+
+    def log(self, msg):
+        line = f"{now_str()} {msg}"
+        try:
+            with self._log_lock:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+        except Exception:
+            pass
+
+    def session_log(self, entry):
+        try:
+            with self._log_lock:
+                with open(self.request_log, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    # ---------- health / status ----------
+
+    def health(self):
+        return {"status": "ok", "service": self.name, "version": "phase8", "host": self.host,
+                "port": self.port, "static_dir": str(self.static_dir), "data_dir": str(self.data_dir),
+                "local_only": True, "model_weights": "none", "started": self.started,
+                "request_count": self.request_count}
+
+    def website_info(self):
+        return {"name": self.name, "version": "phase8", "port": self.port,
+                "static_dir": str(self.static_dir), "data_dir": str(self.data_dir),
+                "upstreams": dict(self.upstreams), "chat_models": list(self.chat_models),
+                "tool_precedence": list(self.tool_precedence), "local_only": True,
+                "model_weights": "none", "external_assets": False}
+
+    def get_llama_swap_state(self):
+        base = self.upstreams["llama_swap"]
+        out = {"url": base, "online": False, "health": None, "models": [], "running": [],
+               "running_ids": [], "errors": []}
+        h = http_json("GET", base + "/health", timeout=0.8)
+        out["health"] = {"http_status": h["status"], "status": clip(h["body"], 80),
+                         "elapsed_ms": h["elapsed_ms"], "error": h["error"]}
+        if h["status"] != 200:
+            out["errors"].append(f"health: {h['error'] or ('HTTP ' + str(h['status']))}")
+            return out
+        out["online"] = True
+        mr = http_json("GET", base + "/v1/models", timeout=1.5)
+        if mr["status"] == 200 and isinstance(mr["body"], dict):
+            for m in (mr["body"].get("data") or []):
+                if not isinstance(m, dict):
+                    continue
+                st = m.get("status")
+                if isinstance(st, dict):
+                    st = st.get("value") or st.get("state") or "unloaded"
+                out["models"].append({"id": m.get("id"), "name": m.get("name") or m.get("id"),
+                                      "status": str(st or "unloaded"),
+                                      "owned_by": m.get("owned_by")})
+        else:
+            out["errors"].append(f"/v1/models: {mr['error'] or ('HTTP ' + str(mr['status']))}")
+        rr = http_json("GET", base + "/running", timeout=1.5)
+        if rr["status"] == 200:
+            body = rr["body"]
+            rows = body.get("running") if isinstance(body, dict) else body
+            for r in (rows or []):
+                if isinstance(r, str):
+                    out["running"].append({"model": r, "state": "ready"})
+                elif isinstance(r, dict):
+                    item = dict(r)
+                    model = item.get("model") or item.get("id") or item.get("name")
+                    if model and not item.get("model"):
+                        item["model"] = model
+                    out["running"].append(item)
+            out["running_ids"] = [r.get("model") for r in out["running"] if r.get("model")]
+        else:
+            out["errors"].append(f"/running: {rr['error'] or ('HTTP ' + str(rr['status']))}")
+        return out
+
+    def get_service_state(self, key):
+        base = self.upstreams[key]
+        out = {"key": key, "url": base, "online": False, "health": None, "health_status": None,
+               "health_elapsed_ms": None, "stats": None, "tools": [], "error": None}
+        h = http_json("GET", base + "/health", timeout=0.8)
+        out["health"] = h["body"] if h["status"] == 200 else None
+        out["health_status"] = h["status"]
+        out["health_elapsed_ms"] = h["elapsed_ms"]
+        if h["status"] != 200:
+            out["error"] = h["error"] or f"health HTTP {h['status']}"
+            return out
+        out["online"] = True
+        if isinstance(h["body"], dict) and h["body"].get("service"):
+            out["name"] = h["body"]["service"]
+        sr = http_json("GET", base + "/stats", timeout=1.5)
+        if sr["status"] == 200:
+            out["stats"] = sr["body"]
+        else:
+            out["error"] = f"stats: {sr['error'] or ('HTTP ' + str(sr['status']))}"
+        tr = http_json("GET", base + "/tools", timeout=1.5)
+        if tr["status"] == 200 and isinstance(tr["body"], dict):
+            out["tools"] = [((t.get("function") or {}).get("name")) for t in (tr["body"].get("tools") or [])
+                            if isinstance(t, dict) and (t.get("function") or {}).get("name")]
+        return out
+
+    def get_services_state(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(TOOL_KEYS)) as ex:
+            futs = {key: ex.submit(self.get_service_state, key) for key in TOOL_KEYS}
+            return {key: futs[key].result() for key in TOOL_KEYS}
+
+    def get_system_state(self):
+        g = gpu_mem()
+        r = ram_status()
+        r["limit_gb"] = self.ram_limit_gb
+        return {"gpu": g, "ram": r}
+
+    def status(self, force=False):
+        with self._status_lock:
+            now = time.time()
+            if not force and self._status_cache is not None and (now - self._status_cache_t) < self.status_cache_s:
+                return json.loads(json.dumps(self._status_cache))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                f_swap = ex.submit(self.get_llama_swap_state)
+                f_services = ex.submit(self.get_services_state)
+                f_system = ex.submit(self.get_system_state)
+                swap = f_swap.result()
+                services = f_services.result()
+                system = f_system.result()
+            payload = {
+                "ok": True, "service": self.name, "version": "phase8", "time": now_str(),
+                "time_iso": iso_now(), "port": self.port, "local_only": True,
+                "model_weights": "none", "llama_swap": swap, "services": services,
+                "system": system, "website": self.website_info(),
+            }
+            self._status_cache = payload
+            self._status_cache_t = time.time()
+            return json.loads(json.dumps(payload))
+
+    # ---------- graph read-only snapshot ----------
+
+    def read_graph(self):
+        dbp = self.graph_db
+        out = {"ok": True, "available": False, "read_only": True, "database": str(dbp),
+               "database_bytes": None, "notes": [], "links": [], "note_count": 0, "link_count": 0,
+               "two_hop_path": None, "message": None}
+        if not dbp.exists():
+            out["message"] = f"graph database not found at {dbp}"
+            return out
+        total_bytes = 0
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(dbp) + suffix)
+            if p.exists():
+                total_bytes += p.stat().st_size
+        out["database_bytes"] = total_bytes
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{dbp.as_posix()}?mode=ro", uri=True, timeout=3)
+            conn.row_factory = sqlite3.Row
+            notes = []
+            for r in conn.execute("SELECT id, title, text, tags, created, updated FROM notes "
+                                  "ORDER BY title COLLATE NOCASE").fetchall():
+                try:
+                    tags = json.loads(r["tags"] or "[]")
+                except Exception:
+                    tags = []
+                notes.append({"id": r["id"], "title": r["title"], "text": r["text"],
+                              "tags": tags, "created": r["created"], "updated": r["updated"]})
+            titles = {n["id"]: n["title"] for n in notes}
+            links = []
+            for r in conn.execute("SELECT id, src, dst, relation, created FROM links ORDER BY id").fetchall():
+                st, dt = titles.get(r["src"], r["src"]), titles.get(r["dst"], r["dst"])
+                links.append({"id": r["id"], "source": r["src"], "source_title": st,
+                              "target": r["dst"], "target_title": dt, "relation": r["relation"],
+                              "display": f"{st} -[{r['relation']}]-> {dt}", "created": r["created"]})
+            out.update({"available": True, "notes": notes, "links": links,
+                        "note_count": len(notes), "link_count": len(links)})
+            out["two_hop_path"] = self._longest_path(notes, links)
+        except Exception as e:
+            out["ok"] = False
+            out["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        return out
+
+    MAX_PATH_EXPANSIONS = 50_000
+
+    def _longest_path(self, notes, links):
+        """Return the best path up to 2 hops with one title map and one budgeted best candidate.
+
+        No path list is stored or sorted: each candidate is compared with the
+        single best candidate, and the walk stops after MAX_PATH_EXPANSIONS steps.
+        """
+        titles = {n["id"]: n["title"] for n in notes}
+        adj = {}
+        for l in links:
+            adj.setdefault(l["source"], []).append(l)
+        best = None
+        best_key = None
+        budget = self.MAX_PATH_EXPANSIONS
+        for n in notes:
+            if budget <= 0:
+                break
+            q = [(n["id"], [n["id"]], [])]
+            while q and budget > 0:
+                cur, node_ids, steps = q.pop(0)
+                if len(steps) >= 2:
+                    continue
+                for l in adj.get(cur, []):
+                    budget -= 1
+                    if budget <= 0:
+                        break
+                    nxt = l["target"]
+                    if nxt in node_ids:
+                        continue
+                    new_ids = node_ids + [nxt]
+                    new_steps = steps + [{"from_id": cur, "from": titles.get(cur, cur),
+                                          "relation": l["relation"], "to_id": nxt,
+                                          "to": titles.get(nxt, nxt)}]
+                    display = titles.get(new_ids[0], new_ids[0])
+                    for s in new_steps:
+                        display += f" -[{s['relation']}]-> {s['to']}"
+                    cand = {"display": display, "hops": len(new_steps), "node_ids": new_ids,
+                            "titles": [titles.get(x, x) for x in new_ids],
+                            "relations": [s["relation"] for s in new_steps],
+                            "steps": new_steps}
+                    key = (-cand["hops"], cand["display"].lower())
+                    if best_key is None or key < best_key:
+                        best, best_key = cand, key
+                    q.append((nxt, new_ids, new_steps))
+        return best
+
+    # ---------- tool selection and schemas ----------
+
+    def auto_pick(self, message):
+        low = str(message or "").lower()
+        matched = {}
+        for key in self.tool_precedence:
+            hits = [kw for kw in self.auto_keywords.get(key, []) if kw in low]
+            if hits:
+                matched[key] = hits
+        if not matched:
+            return None, "no keyword match"
+        for key in self.tool_precedence:
+            if key in matched:
+                others = [k for k in matched if k != key]
+                note = f"matched keyword {matched[key][0]!r}"
+                if others:
+                    note += f"; also matched {', '.join(others)}; {key} wins by precedence"
+                return key, note
+        return None, "no keyword match"
+
+    def select_tools(self, body, message=""):
+        raw_list = body.get("tools")
+        if raw_list is not None:
+            if not isinstance(raw_list, list) or not raw_list:
+                raise ValueError("tools must be a non-empty list of service names: memory, jspace, graph")
+            picked = []
+            for item in raw_list:
+                if not isinstance(item, str):
+                    raise ValueError("tools must be a list of service names: memory, jspace, graph")
+                k = item.strip().lower().replace("-", "").replace("_", "")
+                if k in ("memory", "memorytool"):
+                    k = "memory"
+                elif k in ("jspace", "jspacetool"):
+                    k = "jspace"
+                elif k in ("graph", "graphtool"):
+                    k = "graph"
+                else:
+                    raise ValueError(f"unknown tool service {item!r}; use memory, jspace or graph")
+                if k not in picked:
+                    picked.append(k)
+            if len(picked) > 1:
+                note = f"multiple tools requested ({', '.join(picked)}); priority is memory > J-Space > graph"
+            else:
+                note = ""
+            for key in self.tool_precedence:
+                if key in picked:
+                    return {"requested": raw_list, "selected": key, "note": note, "auto_reason": None}
+            raise ValueError("tools list is empty after validation")
+        raw_tool = body.get("tool")
+        if raw_tool is None:
+            raw_tool = "auto"
+        if isinstance(raw_tool, (list, tuple)):
+            return self.select_tools({"tools": list(raw_tool)}, message)
+        if not isinstance(raw_tool, str):
+            raise ValueError("tool must be a string: auto, none, memory, jspace or graph")
+        t = raw_tool.strip().lower()
+        normalized = t.replace("-", "").replace("_", "")
+        if normalized in ("", "none", "off", "no", "disabled"):
+            return {"requested": raw_tool, "selected": None, "note": "", "auto_reason": None}
+        if normalized in ("memory", "memorytool"):
+            return {"requested": raw_tool, "selected": "memory", "note": "", "auto_reason": None}
+        if normalized in ("jspace", "jspacetool"):
+            return {"requested": raw_tool, "selected": "jspace", "note": "", "auto_reason": None}
+        if normalized in ("graph", "graphtool"):
+            return {"requested": raw_tool, "selected": "graph", "note": "", "auto_reason": None}
+        if normalized == "auto":
+            key, reason = self.auto_pick(message)
+            if key is None:
+                return {"requested": raw_tool, "selected": None, "note": "", "auto_reason": reason}
+            return {"requested": raw_tool, "selected": key, "note": "auto-selected", "auto_reason": reason}
+        raise ValueError(f"unknown tool value {raw_tool!r}; use auto, none, memory, jspace or graph")
+
+    def tool_schemas(self, key):
+        base = self.upstreams[key]
+        tr = http_json("GET", base + "/tools", timeout=1.5)
+        if tr["status"] is None:
+            raise UpstreamDown(f"{SERVICE_LABEL[key]} is not running at {base} ({tr['error']})")
+        if tr["status"] != 200 or not isinstance(tr["body"], dict):
+            raise UpstreamError(f"{SERVICE_LABEL[key]} /tools returned HTTP {tr['status']}: {clip(tr['body'], 200)}")
+        schemas = [t for t in (tr["body"].get("tools") or [])
+                   if isinstance(t, dict) and (t.get("function") or {}).get("name")]
+        if not schemas:
+            raise UpstreamError(f"{SERVICE_LABEL[key]} /tools returned no tool schemas")
+        return schemas
+
+    # ---------- chat with client-side tool loop ----------
+
+    def chat(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        message = body.get("message")
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("message is required")
+        message = message.strip()
+        if len(message) > self.max_message_chars:
+            raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
+        model = str(body.get("model") or self.chat_models[0]).strip()
+        if model not in self.chat_models:
+            raise ValueError(f"model {model!r} is not in the website chat_models list: {', '.join(self.chat_models)}")
+        thinking = norm_bool(body.get("thinking"), False)
+        history_in = body.get("history")
+        history = []
+        if isinstance(history_in, list):
+            for item in history_in:
+                if not isinstance(item, dict):
+                    continue
+                role = item.get("role")
+                content = item.get("content")
+                if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+                    history.append({"role": role, "content": clip(content.strip(), 4000)})
+        history = history[-self.max_history:] if self.max_history > 0 else []
+
+        sel = self.select_tools(body, message)
+        swap_health = http_json("GET", self.upstreams["llama_swap"] + "/health", timeout=0.8)
+        if swap_health["status"] != 200:
+            raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
+                               f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']))})")
+
+        key = sel["selected"]
+        tools = []
+        tool_paths = {}
+        if key:
+            try:
+                tools = self.tool_schemas(key)
+            except UpstreamDown:
+                raise
+            service_base = self.upstreams[key]
+            for t in tools:
+                name = t["function"]["name"]
+                tool_paths[name] = service_base + "/tools/" + name
+            system_prompt = self.system_prompts[key]
+        else:
+            service_base = None
+            system_prompt = self.plain_system
+
+        messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
+        t0 = time.perf_counter()
+        started_at = now_str()
+        rounds = []
+        tool_events = []
+        usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        final_content = None
+        max_rounds_reached = False
+        model_url = self.upstreams["llama_swap"] + "/v1/chat/completions"
+        session = str(body.get("session") or f"web-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+
+        for r in range(1, self.max_tool_rounds + 1):
+            payload = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0,
+                "seed": 42,
+                "max_tokens": self.max_tokens,
+                "cache_prompt": self.cache_prompt,
+                "chat_template_kwargs": {"enable_thinking": bool(thinking)},
+            }
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+            res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s)
+            if res["status"] is None:
+                raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({res['error']})")
+            if res["status"] != 200 or not isinstance(res["body"], dict):
+                raise UpstreamError(f"llama-swap returned HTTP {res['status']}: {clip(res['body'], 400)}")
+            resp = res["body"]
+            choice = (resp.get("choices") or [{}])[0]
+            msg = choice.get("message") or {}
+            content = msg.get("content") or ""
+            reasoning = msg.get("reasoning_content") or ""
+            tcs = msg.get("tool_calls") or []
+            timings = resp.get("timings") or {}
+            usage = resp.get("usage") or {}
+            for k in usage_total:
+                if isinstance(usage.get(k), (int, float)):
+                    usage_total[k] += int(usage[k])
+            rd = {"round": r, "status": res["status"], "elapsed_s": round(res["elapsed_ms"] / 1000, 3),
+                  "finish_reason": choice.get("finish_reason"), "content_chars": len(content),
+                  "reasoning_chars": len(reasoning), "cache_n": timings.get("cache_n"),
+                  "prompt_n": timings.get("prompt_n"), "predicted_n": timings.get("predicted_n"),
+                  "tool_calls": [((tc.get("function") or {}).get("name")) for tc in tcs],
+                  "usage": usage}
+            if not tcs:
+                messages.append({"role": "assistant", "content": content})
+                final_content = content
+                rounds.append(rd)
+                break
+            messages.append({"role": "assistant", "content": content, "tool_calls": tcs})
+            for i, tc in enumerate(tcs):
+                fn = tc.get("function") or {}
+                name = fn.get("name")
+                args_raw = fn.get("arguments")
+                try:
+                    args = json.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
+                except Exception:
+                    args = {"_raw": args_raw}
+                if not isinstance(args, dict):
+                    args = {"_raw": args}
+                call_id = tc.get("id") or f"call_{r}_{i}"
+                if name not in tool_paths:
+                    ev = {"round": r, "name": name, "arguments": args, "http_status": 400,
+                          "elapsed_s": 0.0, "ok": False,
+                          "response_preview": json.dumps({"ok": False, "error": f"unknown tool {name}"}),
+                          "error": f"unknown tool {name}"}
+                    tool_result = {"ok": False, "error": f"unknown tool {name}"}
+                else:
+                    tr = http_json("POST", tool_paths[name], args,
+                                   timeout=180 if key == "memory" else 60)
+                    if tr["status"] is None:
+                        tool_result = {"ok": False, "error": f"tool service did not answer: {tr['error']}"}
+                    else:
+                        tool_result = tr["body"]
+                    ev = {"round": r, "name": name, "arguments": args, "http_status": tr["status"],
+                          "elapsed_s": round(tr["elapsed_ms"] / 1000, 3),
+                          "ok": tool_result.get("ok") if isinstance(tool_result, dict) else None,
+                          "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
+                tool_events.append(ev)
+                messages.append({"role": "tool", "tool_call_id": call_id,
+                                 "content": clip(json.dumps(tool_result, ensure_ascii=False), 8000)})
+            rounds.append(rd)
+        else:
+            max_rounds_reached = True
+            final_content = (messages[-1].get("content") if messages and messages[-1].get("role") == "assistant" else "") or ""
+            if not final_content:
+                final_content = "I stopped after the maximum number of tool rounds without a final answer."
+
+        elapsed = round(time.perf_counter() - t0, 3)
+        out = {
+            "ok": True, "reply": final_content or "", "model": model,
+            "tool_requested": sel["requested"], "tool_service": key,
+            "tool_note": sel["note"], "auto_reason": sel["auto_reason"],
+            "tools_attached": [t["function"]["name"] for t in tools],
+            "tool_calls": tool_events, "rounds": rounds,
+            "round_count": len(rounds), "tool_call_count": len(tool_events),
+            "max_rounds_reached": max_rounds_reached,
+            "elapsed_s": elapsed, "thinking": bool(thinking), "cache_prompt": self.cache_prompt,
+            "usage_total": usage_total, "session": session,
+            "started": started_at, "finished": now_str(),
+        }
+        self.log(f"chat model={model} tool={key or 'none'} requested={sel['requested']!r} "
+                 f"tools_called={[e['name'] for e in tool_events]} rounds={len(rounds)} elapsed_s={elapsed}")
+        return out
+
+    # ---------- model unload control ----------
+
+    def unload_models(self, wait_s=20.0):
+        base = self.upstreams["llama_swap"]
+        health = http_json("GET", base + "/health", timeout=0.8)
+        if health["status"] != 200:
+            raise UpstreamDown(f"llama-swap is not reachable at {base} "
+                               f"({health['error'] or ('HTTP ' + str(health['status']))})")
+        res = http_json("POST", base + "/api/models/unload", body=None, timeout=15)
+        if res["status"] is None:
+            raise UpstreamDown(f"llama-swap is not reachable at {base} ({res['error']})")
+        t0 = time.perf_counter()
+        running = None
+        while time.perf_counter() - t0 < wait_s:
+            rr = http_json("GET", base + "/running", timeout=2.0)
+            if rr["status"] == 200:
+                body = rr["body"]
+                rows = body.get("running") if isinstance(body, dict) else body
+                running = rows if isinstance(rows, list) else []
+                if not running:
+                    break
+            time.sleep(0.2)
+        models_after = None
+        attempts = 4 if running == [] else 1
+        for attempt in range(attempts):
+            mr = http_json("GET", base + "/v1/models", timeout=1.5)
+            if mr["status"] == 200 and isinstance(mr["body"], dict):
+                parsed = {}
+                for m in (mr["body"].get("data") or []):
+                    if not isinstance(m, dict) or not m.get("id"):
+                        continue
+                    st = m.get("status")
+                    if isinstance(st, dict):
+                        st = st.get("value") or st.get("state") or "unloaded"
+                    parsed[str(m["id"])] = str(st or "unloaded")
+                models_after = parsed
+                if running != [] or (parsed and all(v.lower() == "unloaded" for v in parsed.values())):
+                    break
+            if attempt + 1 < attempts:
+                time.sleep(0.2)
+        out = {"ok": res["status"] == 200, "post_status": res["status"], "body": res["body"],
+               "unload_s": round(time.perf_counter() - t0, 3), "running": running if running is not None else [],
+               "models_after": models_after}
+        self.log(f"unload_models post_status={res['status']} unload_s={out['unload_s']} running={len(out['running'])}")
+        return out
+
+
+SAFE_CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".txt": "text/plain; charset=utf-8",
+}
+CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+       "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
+def make_handler(service):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "BubbaWebsite/1.0"
+        timeout = service.request_timeout_s
+
+        def log_message(self, fmt, *args):
+            return
+
+        def _host_ok(self):
+            return host_allowed(self.headers.get("Host"), service.port)
+
+        def _headers(self, content_type, length, cache="no-store"):
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(length))
+            self.send_header("Cache-Control", cache)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", CSP)
+
+        def _send_json(self, status, obj, action=None, extra=None):
+            if hasattr(self, "_t0"):
+                self._elapsed_ms = round((time.perf_counter() - self._t0) * 1000, 2)
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self._headers("application/json; charset=utf-8", len(raw))
+            self.end_headers()
+            self.wfile.write(raw)
+            entry = {"ts": iso_now(), "method": self.command, "path": self.path, "action": action,
+                     "status": status, "elapsed_ms": getattr(self, "_elapsed_ms", None)}
+            if extra:
+                entry.update(extra)
+            service.session_log(entry)
+
+        def _send_file(self, path):
+            raw = path.read_bytes()
+            ctype = SAFE_CONTENT_TYPES.get(path.suffix.lower()) or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+            self.send_response(200)
+            self._headers(ctype, len(raw), cache="no-cache")
+            self.end_headers()
+            self.wfile.write(raw)
+            service.session_log({"ts": iso_now(), "method": self.command, "path": self.path,
+                                 "action": "static", "status": 200,
+                                 "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
+
+        def _body(self):
+            return sg.read_json_object(self)
+
+        def _static_target(self, path):
+            rel = path.lstrip("/") or "index.html"
+            first = rel.split("/", 1)[0].lower()
+            if first in ("api", "admin", "data") or rel in ("health", "docs"):
+                return None
+            cand = (service.static_dir / rel).resolve()
+            root = service.static_dir.resolve()
+            try:
+                cand.relative_to(root)
+            except Exception:
+                return None
+            if not cand.is_file():
+                return None
+            return cand
+
+        def do_GET(self):
+            t0 = self._t0 = time.perf_counter()
+            try:
+                if not self._host_ok():
+                    self._send_json(403, {"ok": False, "error": "local host only (127.0.0.1)"}, action="blocked")
+                    return
+                if not origin_allowed(self.headers.get("Origin"), service.port):
+                    self._send_json(403, {"ok": False, "error": "cross-origin GET blocked; Origin must match this local site"}, action="blocked")
+                    return
+                service.request_count += 1
+                path, _, query = self.path.partition("?")
+                if path == "/health":
+                    self._send_json(200, service.health(), action="health")
+                elif path == "/api/status":
+                    fresh = any(part == "fresh=1" for part in query.split("&"))
+                    self._send_json(200, service.status(force=fresh), action="status")
+                elif path == "/api/models":
+                    swap = service.get_llama_swap_state()
+                    self._send_json(200, {"ok": True, "time": now_str(), "llama_swap": swap}, action="models")
+                elif path == "/api/services":
+                    self._send_json(200, {"ok": True, "time": now_str(),
+                                          "services": service.get_services_state()}, action="services")
+                elif path == "/api/graph":
+                    g = service.read_graph()
+                    self._send_json(200 if g.get("ok") else 500, g, action="graph_read")
+                elif path == "/api/config":
+                    self._send_json(200, {"ok": True, "website": service.website_info(),
+                                          "graph_database": str(service.graph_db)}, action="config")
+                elif path == "/api/paths":
+                    self._send_json(200, service.paths_state(), action="paths")
+                elif path == "/api/paths/browse":
+                    q = parse_qs(query)
+                    wanted = (q.get("path") or [None])[0]
+                    self._send_json(200, service.browse_path(wanted), action="paths_browse")
+                elif path in ("/docs", "/api"):
+                    self._send_json(200, {
+                        "service": service.name, "port": service.port, "local_only": True,
+                        "endpoints": ["/", "/health", "/api/status", "/api/models", "/api/services",
+                                      "/api/graph", "/api/config", "/api/paths", "/api/paths/browse",
+                                      "/api/chat", "/api/models/unload", "/admin/shutdown"],
+                        "note": "Static site and API are loopback-only. No external assets or CDNs.",
+                    }, action="docs")
+                else:
+                    target = self._static_target(path)
+                    if target is not None:
+                        self._send_file(target)
+                    else:
+                        self._send_json(404, {"ok": False, "error": "not found"})
+            except BrokenPipeError:
+                pass
+            except ValueError as e:
+                try:
+                    self._send_json(400, {"ok": False, "error": str(e)}, action="blocked")
+                except Exception:
+                    pass
+            except Exception as e:
+                service.log(f"GET error {self.path}: {type(e).__name__}: {e}")
+                try:
+                    self._send_json(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+                except Exception:
+                    pass
+            finally:
+                self._elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+
+        def do_POST(self):
+            t0 = self._t0 = time.perf_counter()
+            path = self.path.split("?", 1)[0]
+            action = None
+            extra = None
+            try:
+                if not self._host_ok():
+                    self._send_json(403, {"ok": False, "error": "local host only (127.0.0.1)"}, action="blocked")
+                    return
+                if not origin_allowed(self.headers.get("Origin"), service.port):
+                    self._send_json(403, {"ok": False, "error": "cross-origin POST blocked; Origin must match this local site"}, action="blocked")
+                    return
+                if not sg.content_type_is_json(self.headers.get("Content-Type")):
+                    self._send_json(415, {"ok": False, "error": "POST requests must use Content-Type: application/json"}, action="blocked")
+                    return
+                body = self._body()
+                service.request_count += 1
+                if path == "/api/chat":
+                    action = "chat"
+                    res = service.chat(body)
+                    extra = {"tool_service": res.get("tool_service"),
+                             "tool_calls": res.get("tool_call_count"),
+                             "elapsed_s": res.get("elapsed_s")}
+                    self._send_json(200, res, action=action, extra=extra)
+                elif path == "/api/models/unload":
+                    action = "unload_models"
+                    self._send_json(200, service.unload_models(), action=action)
+                elif path == "/api/paths":
+                    action = "paths_save"
+                    self._send_json(200, service.save_folder(body), action=action)
+                elif path == "/admin/shutdown":
+                    self._send_json(200, {"ok": True, "service": service.name, "shutting_down": True},
+                                    action="shutdown")
+                    threading.Thread(target=self._do_shutdown, daemon=True).start()
+                else:
+                    self._send_json(404, {"ok": False, "error": "not found"})
+            except sg.BodyTooLarge as e:
+                self._send_json(413, {"ok": False, "error": str(e)}, action=action)
+            except ValueError as e:
+                self._send_json(400, {"ok": False, "error": str(e)}, action=action)
+            except UpstreamDown as e:
+                self._send_json(503, {"ok": False, "error": str(e)}, action=action)
+            except UpstreamError as e:
+                self._send_json(502, {"ok": False, "error": str(e)}, action=action)
+            except BrokenPipeError:
+                pass
+            except Exception as e:
+                service.log(f"POST error {path}: {type(e).__name__}: {e}\n{traceback.format_exc()}")
+                try:
+                    self._send_json(500, {"ok": False, "error": f"{type(e).__name__}: {e}"}, action=action)
+                except Exception:
+                    pass
+            finally:
+                self._elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+
+        def _do_shutdown(self):
+            time.sleep(0.1)
+            try:
+                self.server.shutdown()
+            except Exception:
+                pass
+
+    return Handler
+
+
+def main():
+    ap = argparse.ArgumentParser(description="BubbaAI website service on 127.0.0.1:8089 (local only)")
+    ap.add_argument("--config", default=str(DEFAULT_CONFIG))
+    ap.add_argument("--host", default=None)
+    ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--static-dir", default=None)
+    ap.add_argument("--data-dir", default=None)
+    ap.add_argument("--log-file", default=None)
+    ap.add_argument("--request-log", default=None)
+    args = ap.parse_args()
+    service = WebsiteService(args.config, host=args.host, port=args.port,
+                             static_dir=args.static_dir, data_dir=args.data_dir,
+                             log_file=args.log_file, request_log=args.request_log)
+    atexit.register(lambda: service.log("BubbaAI website process exit"))
+    sg.require_port_free(service.port, "website service", service.host)
+    server = sg.LocalHTTPServer((service.host, service.port), make_handler(service))
+    server.daemon_threads = True
+    service.log(f"BubbaAI website listening on http://{service.host}:{service.port} "
+                f"static={service.static_dir} data={service.data_dir}")
+    print(json.dumps({"service": service.name, "host": service.host, "port": service.port,
+                      "static_dir": str(service.static_dir), "data_dir": str(service.data_dir),
+                      "upstreams": service.upstreams, "chat_models": service.chat_models,
+                      "model_weights": "none", "local_only": True}, ensure_ascii=False), flush=True)
+    try:
+        server.serve_forever(poll_interval=0.2)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            server.server_close()
+        except Exception:
+            pass
+        service.log("BubbaAI website stopped")
+
+
+if __name__ == "__main__":
+    main()

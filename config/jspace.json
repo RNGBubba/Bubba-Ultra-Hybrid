@@ -1,0 +1,22 @@
+{
+  "_comment": "Phase 6 J-Space service settings. Paths are relative to the install root in config/paths.json (folders: jspace, logs). The generator scripts/phase3_slot_config.py validates this file and lists the service in the generated config/llama-swap.yaml header (it adds no llama-swap models or groups). scripts/jspace_service.py reads this file. J-Space is a loopback-only HTTP tool service on port 8087 with no model weights; workspaces are saved as JSON files under the configured jspace folder. Memory owns port 8084, so J-Space uses the next free tool-service port (8087+).",
+  "service": {
+    "name": "bubba-jspace",
+    "host": "127.0.0.1",
+    "port": 8087,
+    "data_dir": "jspace",
+    "ram_limit_gb": 19.2,
+    "max_workspaces": 200,
+    "max_steps_per_workspace": 200,
+    "max_text_chars": 8000,
+    "request_timeout_s": 30,
+    "log_file": "logs/phase6-jspace-service.log",
+    "request_log": "logs/phase6-jspace-requests.jsonl"
+  },
+  "tools": [
+    "jspace_open",
+    "jspace_write_step",
+    "jspace_read",
+    "jspace_list"
+  ]
+}

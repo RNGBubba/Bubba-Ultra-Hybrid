@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""No-model test: website folders API (/api/paths and /api/paths/browse).
+
+Starts the website service on port 18089 with a temp config and a temp copy of
+config/paths.json (BUBBA_PATHS), so the live paths file is not changed. Checks
+root/label values as real booleans, read-only folder checks, UNC refusal and
+root folder validation.
+"""
+import hashlib
+import http.client
+import inspect
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import website_service as ws  # noqa: E402
+
+OUT_JSON = bp.LOGS / "phase9-paths-web-test.json"
+TEST_DIR = bp.TEMP / "_phase9_paths_web_test"
+PORT = 18089
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def same_path(a, b):
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def request(method, path, body=None, host=None, origin="http://127.0.0.1:18089", ctype="application/json"):
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20)
+    headers = {"Host": host or f"127.0.0.1:{PORT}"}
+    if origin is not None:
+        headers["Origin"] = origin
+    if body is not None:
+        headers["Content-Type"] = ctype
+    conn.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read()
+    conn.close()
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        parsed = raw.decode("utf-8", errors="replace")
+    return resp.status, parsed
+
+
+def make_fake_root(name, with_script=True, with_config=True):
+    root = TEST_DIR / name
+    (root / "scripts").mkdir(parents=True, exist_ok=True)
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    if with_script:
+        (root / "scripts" / "bubba_paths.py").write_text("# test stub\n", encoding="utf-8")
+    if with_config:
+        (root / "config" / "paths.json").write_text('{"root": "."}\n', encoding="utf-8")
+    return root
+
+
+def main():
+    res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
+    checks = res["checks"]
+    if TEST_DIR.exists():
+        shutil.rmtree(TEST_DIR)
+    (TEST_DIR / "website").mkdir(parents=True, exist_ok=True)
+    checked_dir = TEST_DIR / "checked_dir"
+    checked_dir.mkdir(parents=True, exist_ok=True)
+    live_paths_hash = sha(bp.PATHS_FILE)
+    tmp_paths = TEST_DIR / "paths.json"
+    raw_tmp = json.loads(bp.PATHS_FILE.read_text(encoding="utf-8"))
+    raw_tmp["temp"] = "tmp/_phase9_paths_web_test/checked_dir"
+    tmp_paths.write_text(json.dumps(raw_tmp, indent=2), encoding="utf-8")
+    expected_root = Path(raw_tmp["root"])
+
+    cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
+    cfg["service"]["port"] = PORT
+    cfg["service"]["static_dir"] = "website"
+    cfg["service"]["data_dir"] = "tmp/_phase9_paths_web_test/website"
+    cfg["service"]["log_file"] = "tmp/_phase9_paths_web_test/website/service.log"
+    cfg["service"]["request_log"] = "tmp/_phase9_paths_web_test/website/requests.jsonl"
+    cfg_path = TEST_DIR / "website.json"
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    env = dict(os.environ)
+    env["BUBBA_PATHS"] = str(tmp_paths)
+    env["BUBBA_ROOT"] = ""
+    logf = open(TEST_DIR / "website.stdout.log", "w", encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, "-B", str(bp.ROOT / "scripts/website_service.py"),
+                             "--config", str(cfg_path), "--port", str(PORT)],
+                            cwd=str(bp.ROOT), stdout=logf, stderr=subprocess.STDOUT, env=env)
+    try:
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < 25:
+            try:
+                st, _ = request("GET", "/health", origin=None)
+                if st == 200:
+                    break
+            except Exception:
+                pass
+            if proc.poll() is not None:
+                raise RuntimeError("website service exited early: " + (TEST_DIR / "website.stdout.log").read_text(encoding="utf-8", errors="replace")[:600])
+            time.sleep(0.15)
+        else:
+            raise RuntimeError("website service health timeout")
+
+        # read-only check_dir unit checks
+        before_entries = sorted((p.name, p.stat().st_size) for p in checked_dir.iterdir())
+        info = bp.check_dir(checked_dir)
+        after_entries = sorted((p.name, p.stat().st_size) for p in checked_dir.iterdir())
+        checks["check_dir_read_only"] = (
+            before_entries == after_entries
+            and all(isinstance(info.get(k), bool) for k in ("exists", "is_dir", "writable"))
+            and info["exists"] is True and info["is_dir"] is True)
+        src = inspect.getsource(bp.check_dir)
+        checks["check_dir_source_has_no_write_calls"] = not any(
+            token in src for token in ("mkstemp", "NamedTemporaryFile", "write_text", "write_bytes",
+                                       "open(", "touch", "mkdir"))
+        checks["bubba_paths_has_no_mkstemp"] = "mkstemp" not in (
+            bp.ROOT / "scripts" / "bubba_paths.py").read_text(encoding="utf-8")
+
+        st, data = request("GET", "/api/paths", origin=None)
+        folders = data.get("folders", {}) if isinstance(data, dict) else {}
+        checks["get_paths_ok"] = (
+            st == 200 and data.get("ok") is True
+            and len(folders) == len(bp.ALL_KEYS) and all(k in folders for k in bp.ALL_KEYS))
+        root_entry = folders.get("root", {})
+        expected_labels = {
+            "root": "Main folder (root)",
+            "models": "Models folder",
+            "tools": "Tools folder (llama.cpp and llama-swap)",
+            "data": "Data folder",
+            "memory": "Memory folder",
+            "jspace": "J-Space folder",
+            "graph": "Graph folder",
+            "logs": "Logs folder",
+            "backups": "Backups folder",
+            "vault": "Vault folder",
+            "website": "Website folder",
+            "temp": "Temporary folder",
+        }
+        checks["get_paths_has_root_and_labels"] = bool(
+            folders
+            and same_path(root_entry.get("path", ""), expected_root)
+            and data.get("root") and same_path(data.get("root"), expected_root)
+            and all(folders.get(k, {}).get("label") == expected_labels.get(k) for k in bp.ALL_KEYS)
+            and all(isinstance(folders.get(k, {}).get(f), bool)
+                    for k in bp.ALL_KEYS for f in ("exists", "is_dir", "writable")))
+        checks["get_paths_temp_value_matches"] = bool(
+            same_path(folders.get("temp", {}).get("path", ""), checked_dir)
+            and folders.get("temp", {}).get("exists") is True
+            and folders.get("temp", {}).get("is_dir") is True)
+        checks["get_paths_does_not_write_in_folders"] = list(checked_dir.iterdir()) == []
+        checks["get_paths_bad_origin_403"] = request("GET", "/api/paths", origin="http://evil.example")[0] == 403
+        checks["get_paths_bad_host_403"] = request(
+            "GET", "/api/paths", host=f"evil.example:{PORT}", origin=None)[0] == 403
+
+        st, br = request("GET", "/api/paths/browse?path=" + str(bp.ROOT).replace("\\", "/"), origin=None)
+        names = [f.get("name") for f in br.get("folders", [])] if isinstance(br, dict) else []
+        checks["browse_ok"] = st == 200 and br.get("ok") is True and "scripts" in names and "config" in names
+        checks["browse_has_drives"] = isinstance(br.get("drives"), list) and len(br.get("drives", [])) >= 1
+
+        unc_back = urllib.parse.quote(r"\\server\share", safe="")
+        st1, b1 = request("GET", "/api/paths/browse?path=" + unc_back, origin=None)
+        unc_fwd = urllib.parse.quote("//server/share", safe="")
+        st2, b2 = request("GET", "/api/paths/browse?path=" + unc_fwd, origin=None)
+        checks["browse_unc_400"] = bool(
+            st1 == 400 and st2 == 400
+            and "network paths" in str(b1.get("error", "")).lower()
+            and "network paths" in str(b2.get("error", "")).lower())
+
+        new_temp = TEST_DIR / "website"
+        st, saved = request("POST", "/api/paths", {"key": "temp", "path": str(new_temp)})
+        checks["post_paths_valid_ok"] = (
+            st == 200 and saved.get("ok") is True and saved.get("saved", {}).get("key") == "temp")
+        saved_raw = json.loads(tmp_paths.read_text(encoding="utf-8"))
+        checks["post_paths_written_to_file"] = same_path(saved_raw.get("temp", ""), new_temp)
+        before_unc = tmp_paths.read_text(encoding="utf-8")
+        st, unc = request("POST", "/api/paths", {"key": "temp", "path": r"\\server\share"})
+        checks["post_paths_unc_400"] = bool(
+            st == 400 and "network paths" in str(unc.get("error", "")).lower()
+            and tmp_paths.read_text(encoding="utf-8") == before_unc)
+        st, bad = request("POST", "/api/paths", {"key": "temp", "path": str(TEST_DIR / "no_such_dir")})
+        checks["post_paths_missing_400"] = st == 400
+        st, bad = request("POST", "/api/paths", {"key": "bogus", "path": str(new_temp)})
+        checks["post_paths_bad_key_400"] = st == 400
+        st, _ = request("POST", "/api/paths", {"key": "temp", "path": str(new_temp)}, origin="http://evil.example")
+        checks["post_paths_bad_origin_403"] = st == 403
+        st, _ = request("POST", "/api/paths", {"key": "temp", "path": str(new_temp)}, host=f"evil.example:{PORT}")
+        checks["post_paths_bad_host_403"] = st == 403
+        st, _ = request("POST", "/api/paths", {"key": "temp", "path": str(new_temp)}, ctype="text/plain")
+        checks["post_paths_text_plain_415"] = st == 415
+
+        # root folder validation: must hold scripts/bubba_paths.py and config/paths.json
+        before_root = tmp_paths.read_text(encoding="utf-8")
+        fake_no_config = make_fake_root("fake_no_config", with_script=True, with_config=False)
+        st, bad = request("POST", "/api/paths", {"key": "root", "path": str(fake_no_config)})
+        checks["post_root_missing_config_400"] = bool(
+            st == 400 and "config/paths.json" in str(bad.get("error", ""))
+            and tmp_paths.read_text(encoding="utf-8") == before_root)
+        fake_no_script = make_fake_root("fake_no_script", with_script=False, with_config=True)
+        st, bad = request("POST", "/api/paths", {"key": "root", "path": str(fake_no_script)})
+        checks["post_root_missing_script_400"] = bool(
+            st == 400 and "scripts/bubba_paths.py" in str(bad.get("error", ""))
+            and tmp_paths.read_text(encoding="utf-8") == before_root)
+        fake_ok = make_fake_root("fake_root_ok", with_script=True, with_config=True)
+        st, saved_root = request("POST", "/api/paths", {"key": "root", "path": str(fake_ok)})
+        raw_after = json.loads(tmp_paths.read_text(encoding="utf-8"))
+        checks["post_root_valid_200"] = bool(
+            st == 200 and saved_root.get("ok") is True
+            and saved_root.get("saved", {}).get("key") == "root"
+            and same_path(raw_after.get("root", ""), fake_ok)
+            and "/" in raw_after.get("root", "") and "\\" not in raw_after.get("root", ""))
+        checks["live_paths_file_unchanged"] = sha(bp.PATHS_FILE) == live_paths_hash
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {e}"
+        checks["error"] = False
+    finally:
+        try:
+            request("POST", "/admin/shutdown", {}, origin=None)
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+        logf.close()
+
+    non_bool = [k for k, v in checks.items() if not isinstance(v, bool)]
+    res["non_bool_checks"] = non_bool
+    res["pass"] = bool(checks) and not non_bool and all(v is True for v in checks.values())
+    res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    for k, v in checks.items():
+        print(f"{k}: {v}")
+    print("RESULT:", "PASS" if res["pass"] else "FAIL")
+    return 0 if res["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

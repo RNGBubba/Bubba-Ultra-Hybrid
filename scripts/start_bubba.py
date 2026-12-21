@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Start the BubbaAI stack in order, reading folders from config/paths.json.
+
+Order: memory (8084), J-Space (8087), graph (8088), website (8089), then
+llama-swap (8080) with config/llama-swap.yaml. Ports come from the one port map
+in service_guard.py. A service that already answers /health with its own name
+and port is skipped. A port owned by a foreign listener makes the start fail
+loudly (exit 1); the launcher never starts a second server on a busy port.
+PIDs are written to logs/bubba-pids.json after each start, with the image path
+and script (or llama-swap config) so stop_bubba.py can check ownership before
+any kill.
+"""
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import service_guard as sg  # noqa: E402
+import stop_bubba as sb  # noqa: E402
+
+ROOT, DIRS, RAW = bp.load_paths()
+LOGS = DIRS["logs"]
+LOGS.mkdir(parents=True, exist_ok=True)
+PID_FILE = LOGS / "bubba-pids.json"
+CONFIG = bp.CONFIG / "llama-swap.yaml"
+MODEL_4B = DIRS["models"] / bp.MODEL_4B_FILENAME
+SWAP_PORT = sg.PORTS["llama_swap"]
+SWAP_BIN = DIRS["tools"] / "llama-swap/v284/llama-swap.exe"
+
+
+def configured_name(cfg_path, default):
+    try:
+        data = json.loads(Path(cfg_path).read_text(encoding="utf-8"))
+        name = (data.get("service") or {}).get("name")
+        return str(name) if name else default
+    except Exception:
+        return default
+
+
+SERVICES = [
+    ("memory", "scripts/memory_service.py", ["--config", str(bp.CONFIG / "memory.json")],
+     sg.SERVICE_PORTS["memory"], configured_name(bp.CONFIG / "memory.json", sg.SERVICE_NAMES["memory"])),
+    ("jspace", "scripts/jspace_service.py", ["--config", str(bp.CONFIG / "jspace.json")],
+     sg.SERVICE_PORTS["jspace"], configured_name(bp.CONFIG / "jspace.json", sg.SERVICE_NAMES["jspace"])),
+    ("graph", "scripts/graph_service.py", ["--config", str(bp.CONFIG / "graph.json")],
+     sg.SERVICE_PORTS["graph"], configured_name(bp.CONFIG / "graph.json", sg.SERVICE_NAMES["graph"])),
+    ("website", "scripts/website_service.py", ["--config", str(bp.CONFIG / "website.json")],
+     sg.SERVICE_PORTS["website"], configured_name(bp.CONFIG / "website.json", sg.SERVICE_NAMES["website"])),
+]
+
+
+def healthy(port, service_name, timeout=1.0):
+    """True only when the expected service answers /health on that port."""
+    return sg.service_healthy(port, service_name, timeout=timeout)
+
+
+def wait_health(port, proc, service_name, seconds=30):
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < seconds:
+        if proc is not None and proc.poll() is not None:
+            return False
+        if healthy(port, service_name):
+            return proc is None or proc.poll() is None
+        time.sleep(0.2)
+    return False
+
+
+def wait_swap_health(proc, seconds=40):
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < seconds:
+        if proc is not None and proc.poll() is not None:
+            return False
+        if sg.swap_healthy(SWAP_PORT):
+            return proc is None or proc.poll() is None
+        time.sleep(0.2)
+    return False
+
+
+def load_pids():
+    try:
+        data = json.loads(PID_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_pids(pids):
+    PID_FILE.write_text(json.dumps(pids, indent=2), encoding="utf-8")
+
+
+def record_skipped(pids, name, script_path, port, log_path):
+    """Record an already-running service only if its process is ours. Returns True when ours."""
+    existing = pids.get(name) or {}
+    ok, _why = sb.recorded_owned(existing)
+    if ok and existing.get("port") == port:
+        return True
+    pid = sb.port_owner(port)
+    if pid:
+        info = sb.process_info(pid)
+        ok, _why = sb.matches_process(info, sys.executable, script_path, None)
+        if ok:
+            pids[name] = {"pid": pid, "port": port, "log": str(log_path),
+                          "image": sys.executable, "script": script_path}
+            return True
+    pids.pop(name, None)
+    return False
+
+
+def missing_files():
+    """Check the tool files and every model file named in the config files."""
+    missing = []
+    for label, p in (("llama-server.exe", DIRS["tools"] / "llama.cpp/b13435/llama-server.exe"),
+                     ("llama-swap.exe", DIRS["tools"] / "llama-swap/v284/llama-swap.exe")):
+        if not p.is_file():
+            missing.append(f"{label}: {p}")
+    try:
+        drafter = json.loads((bp.CONFIG / "drafter.json").read_text(encoding="utf-8"))
+        key = (drafter.get("drafter") or {}).get("model")
+        slot = (drafter.get("models") or {}).get(key) or {}
+        paths = [slot.get("path")]
+        drafting = drafter.get("drafting") or {}
+        if drafting.get("mode") == "draft-mtp":
+            paths.append(drafting.get("mtp_head"))
+        for raw in paths:
+            if raw:
+                p = bp.resolve_value(raw, ROOT)
+                if not p.is_file():
+                    missing.append(f"drafter model ({key}): {p}")
+    except Exception as e:
+        missing.append(f"config/drafter.json could not be read: {e}")
+    try:
+        ornith = json.loads((bp.CONFIG / "ornith.json").read_text(encoding="utf-8"))
+        for raw in (ornith.get("model"), str(MODEL_4B)):
+            if raw:
+                p = bp.resolve_value(raw, ROOT) if "/" in str(raw) or "\\" in str(raw) else DIRS["models"] / str(raw)
+                if not p.is_file():
+                    missing.append(f"model: {p}")
+    except Exception as e:
+        missing.append(f"config/ornith.json could not be read: {e}")
+    try:
+        memory = json.loads((bp.CONFIG / "memory.json").read_text(encoding="utf-8"))
+        for mkey, m in (memory.get("models") or {}).items():
+            raw = (m or {}).get("path")
+            if raw:
+                p = bp.resolve_value(raw, ROOT)
+                if not p.is_file():
+                    missing.append(f"memory model ({mkey}): {p}")
+    except Exception as e:
+        missing.append(f"config/memory.json could not be read: {e}")
+    return missing
+
+
+def main():
+    missing = missing_files()
+    if missing:
+        print("[FAIL] required files are missing. Put the model files in the models folder (see START.md):")
+        for item in missing:
+            print("  - " + item)
+        return 1
+    pids = load_pids()
+    failed = False
+    for name, script, extra, port, svc_name in SERVICES:
+        script_path = str((ROOT / script).resolve())
+        log_path = LOGS / f"bubba-{name}.stdout.log"
+        if healthy(port, svc_name):
+            if record_skipped(pids, name, script_path, port, log_path):
+                print(f"[skip] {name} already running on 127.0.0.1:{port}")
+            else:
+                owner = sg.port_owner(port)
+                print(f"[FAIL] 127.0.0.1:{port} already has a listener (pid {owner or 'unknown'}) "
+                      f"that is not the BubbaAI {name} service; refusing to continue")
+                failed = True
+            write_pids(pids)
+            continue
+        if sg.port_open(port):
+            owner = sg.port_owner(port)
+            print(f"[FAIL] port 127.0.0.1:{port} is already in use by pid {owner or 'unknown'} "
+                  f"and is not the {name} service; refusing to start {name}")
+            failed = True
+            continue
+        logf = open(log_path, "w", encoding="utf-8", errors="replace")
+        cmd = [sys.executable, "-B", script_path] + extra
+        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
+                                creationflags=creation)
+        pids[name] = {"pid": proc.pid, "port": port, "log": str(log_path),
+                      "image": sys.executable, "script": script_path}
+        write_pids(pids)
+        if wait_health(port, proc, svc_name):
+            print(f"[ok]   {name} on 127.0.0.1:{port} (pid {proc.pid})")
+        else:
+            print(f"[FAIL] {name} did not answer /health as {svc_name!r} on 127.0.0.1:{port}; see {log_path}")
+            failed = True
+        write_pids(pids)
+    # llama-swap front door last (it loads model servers on demand).
+    if sg.swap_healthy(SWAP_PORT):
+        print(f"[skip] llama-swap already running on 127.0.0.1:{SWAP_PORT}")
+        existing = pids.get("llama_swap") or {}
+        ok, _why = sb.recorded_owned(existing)
+        if not ok:
+            pid = sb.port_owner(SWAP_PORT)
+            info = sb.process_info(pid) if pid else None
+            if pid and info and sb.matches_process(info, str(SWAP_BIN.resolve()), None, str(CONFIG.resolve()))[0]:
+                pids["llama_swap"] = {"pid": pid, "port": SWAP_PORT,
+                                      "log": str(LOGS / "bubba-llama-swap.stdout.log"),
+                                      "image": str(SWAP_BIN.resolve()), "config": str(CONFIG.resolve())}
+                write_pids(pids)
+            else:
+                pids.pop("llama_swap", None)
+                write_pids(pids)
+                print(f"[FAIL] llama-swap health on 127.0.0.1:{SWAP_PORT} is not our recorded llama-swap "
+                      f"process (pid {pid or 'unknown'}); refusing to continue")
+                failed = True
+    elif sg.port_open(SWAP_PORT):
+        owner = sg.port_owner(SWAP_PORT)
+        print(f"[FAIL] port 127.0.0.1:{SWAP_PORT} is already in use by pid {owner or 'unknown'} "
+              f"and is not llama-swap; refusing to start llama-swap")
+        failed = True
+    else:
+        if not SWAP_BIN.is_file():
+            print(f"[FAIL] llama-swap not found: {SWAP_BIN}")
+            failed = True
+        elif not CONFIG.is_file():
+            print(f"[FAIL] llama-swap config not found: {CONFIG}. Run: python -B scripts/phase3_slot_config.py")
+            failed = True
+        else:
+            log_path = LOGS / "bubba-llama-swap.stdout.log"
+            logf = open(log_path, "w", encoding="utf-8", errors="replace")
+            swap_bin_abs = str(SWAP_BIN.resolve())
+            config_abs = str(CONFIG.resolve())
+            proc = subprocess.Popen([swap_bin_abs, "-config", config_abs, "-listen", f"127.0.0.1:{SWAP_PORT}"],
+                                    cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            pids["llama_swap"] = {"pid": proc.pid, "port": SWAP_PORT, "log": str(log_path),
+                                  "image": swap_bin_abs, "config": config_abs}
+            write_pids(pids)
+            if wait_swap_health(proc):
+                print(f"[ok]   llama-swap on 127.0.0.1:{SWAP_PORT} (pid {proc.pid})")
+            else:
+                print(f"[FAIL] llama-swap did not answer /health and /running on 127.0.0.1:{SWAP_PORT}; see {log_path}")
+                failed = True
+            write_pids(pids)
+    print("Open the website: http://127.0.0.1:8089")
+    print("Stop everything with: Stop-Bubba.cmd")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

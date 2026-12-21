@@ -1,0 +1,23 @@
+# Local data, large files, private notes and old archives (future public repo ignore list)
+private/
+BaseResearch/
+models/
+tools/
+backups/
+/logs/
+tmp/
+memory/*.db
+memory/*.db-wal
+memory/*.db-shm
+graph/*.db
+graph/*.db-wal
+graph/*.db-shm
+jspace/
+website/data/
+data/
+vault/.obsidian/
+GamePlan/.obsidian/
+*.rar
+config/phase*-snapshots/
+.cloud-attachments/
+.freebuff/

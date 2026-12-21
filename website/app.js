@@ -1,0 +1,875 @@
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const MODEL_INFO = {
+  'bubba-4b': { label: 'Bubba 4B', ctx: '32k', mode: 'Mode A', group: 'main-4k', role: 'Main brain + MTP head (separate file)' },
+  'bubba-slot': { label: 'Drafter slot · 0.8B', ctx: '4k', mode: 'Mode A', group: 'main-4k', role: 'Router; MTP head drafts tokens' },
+  'bubba-4b-256k': { label: 'Bubba 4B · 256k', ctx: '256k', mode: 'Mode D/E', group: 'main-256k', role: 'Long-context reading, q8_0 KV' },
+  'bubba-slot-256k': { label: 'Slot router · 0.8B', ctx: '4k', mode: 'Mode D', group: 'main-256k', role: 'Router only at 256k' },
+  'bubba-4b-coding': { label: 'Bubba 4B · coding plain', ctx: '32k', mode: 'Mode B', group: 'coding-short', role: 'Plain 4B beside Ornith' },
+  'bubba-9b': { label: 'Bubba 9B (Ornith)', ctx: '32k', mode: 'Mode B', group: 'coding-short', role: 'Heavy coding swap-in, MTP on' },
+  'bubba-9b-long': { label: 'Bubba 9B (Ornith) · long', ctx: '256k', mode: 'Mode C', group: 'ornith-long', role: 'Long coding alone, MTP off' }
+};
+const MODEL_ORDER = ['bubba-4b', 'bubba-slot', 'bubba-4b-256k', 'bubba-slot-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'];
+const SERVICE_META = {
+  memory: {
+    title: 'Memory', sub: 'port 8084 · six tiers + graph',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/><path d="M4 9.3h16M4 14.6h16M9 4v5.3M15 14.6V20"/></svg>',
+    desc: 'Stores facts, episodes and links. Embed and rerank models load on demand.'
+  },
+  jspace: {
+    title: 'J-Space', sub: 'port 8087 · JSON workspaces',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/><path d="M10 7h6.5v7M7.5 10v7H14"/></svg>',
+    desc: 'Saved multi-step workspaces the model can write to and read back.'
+  },
+  graph: {
+    title: 'Graph', sub: 'port 8088 · SQLite notes',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="17" r="2.2"/><circle cx="12" cy="6" r="2.2"/><circle cx="18" cy="16" r="2.2"/><path d="m7.5 15 3.2-6.9M13.4 7.6l3.3 6.6M8.2 17h7.6"/></svg>',
+    desc: 'Linked notes and lexical Graph RAG. Zero model weights.'
+  }
+};
+
+const TABS = ['overview', 'chat', 'models', 'services', 'graph', 'folders'];
+const DEFAULT_TAB = 'overview';
+
+const state = {
+  status: null,
+  history: [],
+  busy: false,
+  unloadArmed: false,
+  unloadTimer: null,
+  toastTimer: null,
+  activeTab: null,
+  folders: null,
+  browserKey: null
+};
+
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k === 'html') node.innerHTML = v; // trusted constants only
+    else if (k === 'dataset') Object.assign(node.dataset, v);
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+    else if (k in node && k !== 'list') node[k] = v;
+    else node.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    node.appendChild(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return node;
+}
+
+function fmtBytes(n) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
+  let v = Number(n);
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  if (v < 1024 * 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+function fmtNum(n) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return '—';
+  return Number(n).toLocaleString('en-US');
+}
+function fmtMs(n) {
+  if (n === null || n === undefined) return '';
+  return `${Number(n).toFixed(n < 10 ? 2 : 0)} ms`;
+}
+function showToast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isError ? ' error' : '');
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => { t.className = 'toast'; }, 3400);
+}
+
+async function fetchJson(url, options = {}) {
+  const r = await fetch(url, options);
+  let data = null;
+  try { data = await r.json(); } catch (e) { data = null; }
+  if (!r.ok) {
+    const msg = data && data.error ? data.error : `Request failed (HTTP ${r.status})`;
+    const err = new Error(msg);
+    err.status = r.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function detectMode(runningIds) {
+  const r = new Set(runningIds || []);
+  const has = (...ids) => ids.every(id => r.has(id));
+  if (!r.size) return { name: 'Idle', sub: 'No models loaded' };
+  if (r.has('bubba-9b-long')) return { name: 'Mode C', sub: 'Bubba 9B alone, long context' };
+  if (has('bubba-9b', 'bubba-4b-coding')) return { name: 'Mode B', sub: 'Bubba 4B + Bubba 9B short' };
+  if (has('bubba-4b-256k', 'bubba-slot-256k')) return { name: 'Mode D', sub: 'Bubba 4B 256k + slot router' };
+  if (r.has('bubba-4b-256k')) return { name: 'Mode E', sub: 'Bubba 4B alone at 256k' };
+  if (has('bubba-4b', 'bubba-slot')) return { name: 'Mode A', sub: 'Bubba 4B + drafter slot' };
+  if (r.has('bubba-4b')) return { name: 'Mode A', sub: 'Bubba 4B loaded (slot not loaded)' };
+  return { name: 'Custom', sub: Array.from(r).join(', ') };
+}
+
+function setPill(node, text, cls) {
+  node.textContent = text;
+  node.className = 'pill ' + cls;
+}
+
+/* ---------------- Tabs ---------------- */
+
+function tabFromHash() {
+  const raw = location.hash.replace(/^#/, '').toLowerCase();
+  return TABS.includes(raw) ? raw : null;
+}
+
+function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false } = {}) {
+  if (!TABS.includes(name)) name = DEFAULT_TAB;
+  state.activeTab = name;
+  for (const id of TABS) {
+    const tab = document.getElementById('tab-' + id);
+    const panel = document.getElementById(id);
+    const on = id === name;
+    if (tab) {
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
+    }
+    if (panel) panel.hidden = !on;
+  }
+  const skip = $('.skip-link');
+  if (skip) skip.setAttribute('href', '#' + name);
+  const want = '#' + name;
+  if (historyMode === 'push') history.pushState({ tab: name }, '', want);
+  else if (historyMode === 'replace') history.replaceState({ tab: name }, '', want);
+  if (scrollTop) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  if (focus === 'tab') {
+    const tab = document.getElementById('tab-' + name);
+    if (tab) tab.focus({ preventScroll: true });
+  } else if (focus === 'panel') {
+    const panel = document.getElementById(name);
+    if (panel) panel.focus({ preventScroll: true });
+  }
+}
+
+function syncTabFromHash() {
+  const raw = tabFromHash();
+  const name = raw || DEFAULT_TAB;
+  const before = document.activeElement;
+  if (state.activeTab === name && location.hash === '#' + name) {
+    const panel = document.getElementById(name);
+    if (panel && document.activeElement === panel) {
+      const tab = document.getElementById('tab-' + name);
+      if (tab) tab.focus({ preventScroll: true });
+    }
+    return;
+  }
+  selectTab(name, { scrollTop: true });
+  if (!raw) history.replaceState({ tab: name }, '', '#' + name);
+  const lost = before && before !== document.body && (
+    before.closest('[hidden]') ||
+    (before.getAttribute('role') === 'tab' && before.getAttribute('aria-selected') !== 'true')
+  );
+  if (lost) {
+    const tab = document.getElementById('tab-' + name);
+    if (tab) tab.focus({ preventScroll: true });
+  }
+}
+
+function initTabs() {
+  const tablist = $('.tabs[role="tablist"]');
+  if (!tablist) return;
+
+  tablist.addEventListener('keydown', (ev) => {
+    const current = ev.target.closest('[role="tab"]');
+    if (!current) return;
+    const idx = TABS.indexOf(current.id.replace(/^tab-/, ''));
+    if (idx < 0) return;
+    let next = null;
+    if (ev.key === 'ArrowRight') next = (idx + 1) % TABS.length;
+    else if (ev.key === 'ArrowLeft') next = (idx - 1 + TABS.length) % TABS.length;
+    else if (ev.key === 'Home') next = 0;
+    else if (ev.key === 'End') next = TABS.length - 1;
+    else if (ev.key === ' ' || ev.key === 'Spacebar') next = idx;
+    if (next === null) return;
+    ev.preventDefault();
+    const name = TABS[next];
+    selectTab(name, {
+      historyMode: state.activeTab === name ? 'none' : 'push',
+      focus: 'tab',
+      scrollTop: true
+    });
+  });
+
+  document.addEventListener('click', (ev) => {
+    const link = ev.target.closest('a[href^="#"]');
+    if (!link) return;
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const name = (link.getAttribute('href') || '').slice(1).toLowerCase();
+    if (!TABS.includes(name)) return;
+    ev.preventDefault();
+    const isSkip = link.classList.contains('skip-link');
+    selectTab(name, {
+      historyMode: state.activeTab === name ? 'none' : 'push',
+      focus: isSkip ? 'panel' : 'tab',
+      scrollTop: true
+    });
+  });
+
+  window.addEventListener('popstate', syncTabFromHash);
+  window.addEventListener('hashchange', syncTabFromHash);
+  syncTabFromHash();
+}
+
+/* ---------------- Status rendering ---------------- */
+
+async function loadStatus(force = false) {
+  try {
+    const s = await fetchJson('/api/status' + (force ? '?fresh=1' : ''));
+    state.status = s;
+    renderStatus(s);
+  } catch (e) {
+    setPill($('#status-pill'), 'STATUS UNAVAILABLE', 'pill-bad');
+    $('#hero-swap-state').textContent = 'status API unreachable';
+    $('#hero-gpu').textContent = 'GPU state unavailable';
+    $('#hero-ram').textContent = 'RAM state unavailable';
+  }
+}
+
+function renderStatus(s) {
+  const swap = s.llama_swap || {};
+  const services = s.services || {};
+  const keys = ['memory', 'jspace', 'graph'];
+  const onlineCount = keys.filter(k => services[k] && services[k].online).length;
+  const runningIds = swap.running_ids || ((swap.running || []).map(r => r.model));
+  const models = swap.models || [];
+  const mode = detectMode(runningIds);
+  const gpu = (s.system && s.system.gpu) || {};
+  const ram = (s.system && s.system.ram) || {};
+  const limitGb = ram.limit_gb || 19.2;
+  const ramTotalGb = ram.total_gb || 32;
+
+  const pill = $('#status-pill');
+  if (swap.online && onlineCount === keys.length) setPill(pill, 'ALL SYSTEMS ONLINE', 'pill-ok');
+  else if (swap.online || onlineCount > 0) setPill(pill, `${onlineCount + (swap.online ? 1 : 0)}/4 ONLINE`, 'pill-warn');
+  else setPill(pill, 'STACK OFFLINE', 'pill-bad');
+
+  $('#refresh-time').textContent = `Last refresh: ${s.time || '—'}`;
+
+  const swapDot = $('#hero-swap-dot');
+  swapDot.className = 'dot ' + (swap.online ? 'online' : 'offline');
+  $('#hero-swap-state').textContent = swap.online
+    ? `llama-swap online · ${runningIds.length} loaded`
+    : 'llama-swap offline (port 8080)';
+
+  const gpuOk = gpu.used_mib !== null && gpu.used_mib !== undefined;
+  $('#hero-gpu-dot').className = 'dot ' + (gpuOk ? 'online' : 'offline');
+  $('#hero-gpu').textContent = gpuOk ? `GPU ${fmtNum(gpu.used_mib)} / ${fmtNum(gpu.total_mib)} MiB` : 'GPU telemetry unavailable';
+  const ramOk = ram.used_gb !== null && ram.used_gb !== undefined;
+  $('#hero-ram-dot').className = 'dot ' + (ramOk ? 'online' : 'offline');
+  $('#hero-ram').textContent = ramOk ? `RAM ${ram.used_gb} / ${ramTotalGb} GB` : 'RAM telemetry unavailable';
+
+  $('#hero-mode').textContent = mode.name;
+  $('#hero-mode-sub').textContent = mode.sub;
+  const activeLetter = { 'Mode A': 'A', 'Mode B': 'B', 'Mode C': 'C', 'Mode D': 'D', 'Mode E': 'D' }[mode.name];
+  $$('.plate-row').forEach(row => row.classList.toggle('is-active', row.dataset.mode === activeLetter));
+
+  if (gpuOk) {
+    $('#metric-gpu').textContent = `${fmtNum(gpu.used_mib)} MiB`;
+    const gpuTotal = gpu.total_mib || 12288;
+    const pct = Math.min(100, (gpu.used_mib / gpuTotal) * 100);
+    $('#gpu-bar').style.width = pct.toFixed(1) + '%';
+    const markMib = mode.name === 'Mode C' ? gpuTotal : 11250;
+    const gpuMark = $('#gpu-mark');
+    if (gpuMark) {
+      gpuMark.style.left = Math.min(100, (markMib / gpuTotal) * 100).toFixed(2) + '%';
+      gpuMark.title = `${fmtNum(markMib)} MiB working mark`;
+    }
+    const mark = markMib - gpu.used_mib;
+    $('#gpu-text').textContent = `${fmtNum(gpu.free_mib)} MiB free · ${mark >= 0 ? mark + ' under' : Math.abs(mark) + ' over'} ${fmtNum(markMib)} mark${mode.name === 'Mode C' ? ' (card total)' : ''}`;
+  } else {
+    $('#metric-gpu').textContent = '—';
+    $('#gpu-text').textContent = gpu.error ? `nvidia-smi: ${gpu.error}` : 'Telemetry unavailable';
+  }
+  if (ramOk) {
+    $('#metric-ram').textContent = `${ram.used_gb} GB`;
+    const pct = Math.min(100, (ram.used_gb / ramTotalGb) * 100);
+    const bar = $('#ram-bar');
+    bar.style.width = pct.toFixed(1) + '%';
+    bar.className = 'bar-fill ram-fill';
+    const ramMark = $('#ram-mark');
+    if (ramMark) {
+      const limitPct = Math.min(100, (limitGb / ramTotalGb) * 100).toFixed(1);
+      ramMark.style.left = limitPct + '%';
+      ramMark.title = `${limitPct}% of ${ramTotalGb} GB = ${limitGb} GB limit`;
+    }
+    const margin = (limitGb - ram.used_gb).toFixed(2);
+    $('#ram-text').textContent = `${ramTotalGb} GB total · ${margin >= 0 ? margin + ' GB under' : Math.abs(margin).toFixed(2) + ' GB over'} ${limitGb} GB limit`;
+  } else {
+    $('#metric-ram').textContent = '—';
+    $('#ram-text').textContent = 'RAM telemetry unavailable';
+  }
+  $('#metric-models').textContent = `${runningIds.length} / ${models.length}`;
+  $('#models-text').textContent = swap.online
+    ? (runningIds.length ? `Running: ${runningIds.join(', ')}` : 'No models loaded · front ready')
+    : 'llama-swap is not running';
+  $('#metric-mode').textContent = mode.name;
+  $('#mode-text').textContent = mode.sub;
+
+  renderModels(swap, models, runningIds);
+  renderServices(services);
+}
+
+function renderModels(swap, models, runningIds) {
+  const grid = $('#models-grid');
+  const summary = $('#models-summary');
+  grid.textContent = '';
+  summary.textContent = '';
+  const byId = {};
+  for (const m of models) byId[m.id] = m;
+  const ids = MODEL_ORDER.filter(id => byId[id]).concat(models.map(m => m.id).filter(id => !MODEL_ORDER.includes(id)));
+  const runningSet = new Set(runningIds);
+
+  if (!swap.online) {
+    summary.append(
+      el('span', { class: 'summary-tag' }, el('i', { class: 'dot offline' }), 'llama-swap front offline'),
+      el('span', { class: 'summary-tag' }, 'expected at 127.0.0.1:8080')
+    );
+    grid.append(el('article', { class: 'model-card' },
+      el('div', { class: 'model-top' }, el('div', {}, el('div', { class: 'model-id' }, 'llama-swap'), el('div', { class: 'model-name' }, 'Front door not running'))),
+      el('p', { class: 'model-role' }, 'Start llama-swap with config/llama-swap.yaml to see all seven model IDs and their live status.')
+    ));
+  } else {
+    summary.append(
+      el('span', { class: 'summary-tag' }, el('i', { class: 'dot online' }), 'front online'),
+      el('span', { class: 'summary-tag' }, `${models.length} models`),
+      el('span', { class: 'summary-tag' }, `${runningIds.length} loaded`),
+      el('span', { class: 'summary-tag' }, swap.health && swap.health.http_status ? `health ${swap.health.http_status} · ${fmtMs(swap.health.elapsed_ms)}` : 'health ok')
+    );
+    if (!models.length) {
+      grid.append(el('article', { class: 'model-card' }, el('p', { class: 'model-role' }, 'llama-swap returned no models.')));
+    }
+  }
+
+  for (const id of ids) {
+    const m = byId[id] || { id, name: id, status: 'unloaded' };
+    const info = MODEL_INFO[id] || { label: m.name || id, ctx: null, mode: null, group: m.group || null, role: '' };
+    const statusRaw = String(m.status || 'unloaded').toLowerCase();
+    const isReady = statusRaw === 'ready' || statusRaw === 'loaded';
+    const isLoading = statusRaw === 'loading' || statusRaw === 'starting';
+    const dotCls = isReady ? 'ready' : isLoading ? 'loading' : 'idle';
+    const card = el('article', { class: 'model-card' + (isReady ? ' ready' : isLoading ? ' loading' : '') },
+      el('div', { class: 'model-top' },
+        el('div', {},
+          el('div', { class: 'model-id' }, id),
+          el('div', { class: 'model-name' }, m.name || info.label)
+        ),
+        el('span', { class: 'status-pill ' + (isReady ? 'ready' : isLoading ? 'loading' : '') },
+          el('i', { class: 'dot ' + dotCls }), statusRaw)
+      )
+    );
+    const meta = el('div', { class: 'model-meta' });
+    if (info.ctx) meta.append(el('span', { class: 'meta-tag' }, `ctx ${info.ctx}`));
+    if (info.mode) meta.append(el('span', { class: 'meta-tag mode' }, info.mode));
+    if (info.group) meta.append(el('span', { class: 'meta-tag' }, info.group));
+    if (runningSet.has(id)) meta.append(el('span', { class: 'meta-tag' }, 'running now'));
+    card.append(meta);
+    if (info.role) card.append(el('p', { class: 'model-role' }, info.role));
+    grid.append(card);
+  }
+
+  const unload = $('#unload-btn');
+  unload.disabled = !(swap.online && runningIds.length);
+  if (!state.unloadArmed) unload.textContent = 'Unload all models';
+}
+
+function renderServices(services) {
+  const grid = $('#services-grid');
+  grid.textContent = '';
+  for (const key of ['memory', 'jspace', 'graph']) {
+    const meta = SERVICE_META[key];
+    const svc = services[key] || { online: false };
+    const stats = svc.stats || {};
+    const tools = svc.tools || [];
+    const card = el('article', { class: 'service-card ' + key },
+      el('div', { class: 'service-head' },
+        el('div', { class: 'service-icon', html: meta.icon }),
+        el('div', {},
+          el('div', { class: 'service-title' }, meta.title),
+          el('div', { class: 'service-sub' }, meta.sub)
+        ),
+        el('span', { class: 'service-state status-pill ' + (svc.online ? 'ready' : '') },
+          el('i', { class: 'dot ' + (svc.online ? 'online' : 'offline') }), svc.online ? 'online' : 'offline')
+      ),
+      el('p', { class: 'service-desc' }, meta.desc)
+    );
+    const statGrid = el('div', { class: 'service-stats' });
+    const boxes = [];
+    if (key === 'memory') {
+      const c = stats.counts || {};
+      boxes.push(['Facts', fmtNum(c.facts)], ['Episodes', fmtNum(c.episodes)],
+        ['Chunks', fmtNum(c.chunks)], ['DB size', fmtBytes(stats.db_bytes)]);
+    } else if (key === 'jspace') {
+      boxes.push(['Workspaces', fmtNum(stats.workspaces)], ['Steps', fmtNum(stats.total_steps)],
+        ['Data', fmtBytes(stats.data_bytes)], ['Requests', fmtNum(stats.request_count)]);
+    } else {
+      boxes.push(['Notes', fmtNum(stats.notes)], ['Links', fmtNum(stats.links)],
+        ['Searches', fmtNum(stats.searches)], ['DB size', fmtBytes(stats.database_bytes)]);
+    }
+    for (const [label, value] of boxes) {
+      statGrid.append(el('div', { class: 'stat-box' }, el('span', {}, label), el('strong', {}, value)));
+    }
+    card.append(statGrid);
+    if (tools.length) {
+      const toolWrap = el('div', { class: 'service-tools' });
+      for (const t of tools) toolWrap.append(el('span', { class: 'tool-tag' }, t));
+      card.append(toolWrap);
+    }
+    const details = [];
+    if (svc.online) {
+      details.push(`health ${svc.health_status || 200}${svc.health_elapsed_ms != null ? ' · ' + fmtMs(svc.health_elapsed_ms) : ''}`);
+      if (key === 'memory') {
+        const mgr = stats.manager || {};
+        const loaded = mgr.loaded || mgr.loaded_names || mgr.loaded_models || (Array.isArray(mgr.children) ? mgr.children.map(x => x.name || x.alias || x) : []);
+        if (Array.isArray(loaded) && loaded.length) details.push(`models loaded: ${loaded.join(', ')}`);
+        else if (mgr && typeof mgr === 'object' && mgr.gpu_pair_loaded === false) details.push('memory models idle');
+      }
+      if (stats.database) details.push(stats.database);
+      else if (stats.data_dir) details.push(stats.data_dir);
+      if (stats.model_weights) details.push('weights: none');
+    } else {
+      details.push(svc.error || 'service not running');
+      details.push(svc.url || '');
+    }
+    card.append(el('p', { class: 'service-foot' }, details.join(' · ')));
+    grid.append(card);
+  }
+}
+
+/* ---------------- Graph rendering ---------------- */
+
+async function loadGraph() {
+  try {
+    const g = await fetchJson('/api/graph');
+    renderGraph(g);
+  } catch (e) {
+    $('#graph-summary').textContent = 'Graph read failed: ' + e.message;
+    $('#graph-path').textContent = '';
+    $('#graph-notes').textContent = '';
+  }
+}
+
+function renderGraph(g) {
+  const summary = $('#graph-summary');
+  const pathWrap = $('#graph-path');
+  const notesWrap = $('#graph-notes');
+  summary.textContent = '';
+  pathWrap.textContent = '';
+  notesWrap.textContent = '';
+  if (!g || g.available === false) {
+    summary.append(el('span', { class: 'summary-tag' }, el('i', { class: 'dot offline' }), 'graph database not found'));
+    notesWrap.append(el('p', { class: 'graph-empty' }, g && g.message ? g.message : 'No graph data yet. Add notes with the graph service on port 8088.'));
+    return;
+  }
+  summary.append(
+    el('span', { class: 'summary-tag' }, el('i', { class: 'dot online' }), 'read-only snapshot'),
+    el('span', { class: 'summary-tag' }, `${fmtNum(g.note_count)} notes`),
+    el('span', { class: 'summary-tag' }, `${fmtNum(g.link_count)} links`),
+    el('span', { class: 'summary-tag' }, fmtBytes(g.database_bytes)),
+    el('span', { class: 'summary-tag' }, g.database || 'graph/graph.db')
+  );
+  const notesById = {};
+  for (const n of (g.notes || [])) notesById[n.id] = n;
+  const path = g.two_hop_path;
+  if (path && path.titles && path.titles.length > 1) {
+    const ids = path.node_ids || [];
+    path.steps.forEach((step, i) => {
+      const nodeId = ids[i];
+      const note = notesById[nodeId] || {};
+      pathWrap.append(el('div', { class: 'graph-node hop-' + i },
+        el('div', { class: 'graph-hop' }, `HOP ${i}`),
+        el('div', { class: 'graph-title' }, path.titles[i]),
+        el('div', { class: 'graph-text' }, note.text || step.from || '')
+      ));
+      pathWrap.append(el('div', { class: 'graph-arrow' },
+        el('span', {}, step.relation),
+        el('span', { class: 'arrow-line' }, '──▶')
+      ));
+    });
+    const lastIdx = path.titles.length - 1;
+    const lastNote = notesById[ids[lastIdx]] || {};
+    pathWrap.append(el('div', { class: 'graph-node hop-' + lastIdx },
+      el('div', { class: 'graph-hop' }, `HOP ${lastIdx} · END`),
+      el('div', { class: 'graph-title' }, path.titles[lastIdx]),
+      el('div', { class: 'graph-text' }, lastNote.text || '')
+    ));
+  } else {
+    pathWrap.append(el('p', { class: 'graph-empty' }, 'No linked path with two or more notes yet.'));
+  }
+  for (const n of (g.notes || [])) {
+    const card = el('div', { class: 'note-card' },
+      el('div', { class: 'note-title' }, n.title),
+      el('div', { class: 'note-text' }, n.text)
+    );
+    if (Array.isArray(n.tags) && n.tags.length) {
+      const tagWrap = el('div', { class: 'note-tags' });
+      for (const t of n.tags) tagWrap.append(el('span', { class: 'tool-tag' }, t));
+      card.append(tagWrap);
+    }
+    notesWrap.append(card);
+  }
+}
+
+/* ---------------- Folders and setup ---------------- */
+
+async function loadFolders() {
+  try {
+    const data = await fetchJson('/api/paths');
+    state.folders = data;
+    renderFolders(data);
+  } catch (e) {
+    $('#folders-summary').textContent = 'Could not read folders: ' + e.message;
+    $('#folders-list').textContent = '';
+  }
+}
+
+function folderStateText(f) {
+  if (!f.exists) return 'Folder not found';
+  if (!f.is_dir) return 'Path is not a folder';
+  if (!f.writable) return 'Folder is not writable';
+  return 'Folder exists and is writable';
+}
+
+function renderFolders(data) {
+  const summary = $('#folders-summary');
+  const list = $('#folders-list');
+  summary.textContent = '';
+  list.textContent = '';
+  summary.append(
+    el('span', { class: 'summary-tag' }, el('i', { class: 'dot online' }), 'saved in config/paths.json'),
+    el('span', { class: 'summary-tag' }, 'main folder: ' + (data.root || '—'))
+  );
+  const order = data.keys || [];
+  const folders = data.folders || {};
+  for (const key of order) {
+    const f = folders[key];
+    if (!f) continue;
+    const input = el('input', { class: 'folder-input', type: 'text', value: f.path || '', spellcheck: false, 'aria-label': f.label + ' path' });
+    const stateLine = el('div', { class: 'folder-state' },
+      el('span', { class: f.exists && f.is_dir && f.writable ? 'ok' : 'bad' }, folderStateText(f)),
+      ' · ' + (f.value || '')
+    );
+    const row = el('div', { class: 'folder-row', dataset: { key } },
+      el('div', { class: 'folder-name' }, el('strong', {}, f.label), el('small', {}, key === 'root' ? 'main folder' : 'folder')),
+      input,
+      el('div', { class: 'folder-actions' },
+        el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => openBrowser(key) }, 'Browse'),
+        el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => saveFolder(key, input, stateLine) }, 'Save')
+      ),
+      stateLine
+    );
+    list.append(row);
+  }
+}
+
+async function saveFolder(key, input, stateLine) {
+  const value = input.value.trim();
+  if (!value) { showToast('Type a folder path first.', true); return; }
+  stateLine.textContent = 'Checking folder...';
+  try {
+    const res = await fetchJson('/api/paths', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key, path: value })
+    });
+    state.folders = res;
+    renderFolders(res);
+    showToast(res.note || 'Folder saved.');
+  } catch (e) {
+    stateLine.textContent = '';
+    stateLine.append(el('span', { class: 'bad' }, e.message || 'Could not save folder'));
+    showToast(e.message || 'Could not save folder', true);
+  }
+}
+
+function openBrowser(key) {
+  state.browserKey = key;
+  const f = (state.folders && state.folders.folders || {})[key];
+  const start = f ? f.path : '';
+  $('#folder-browser').hidden = false;
+  browseTo(start);
+}
+
+function browseTo(path) {
+  const box = $('#folder-browser');
+  const url = '/api/paths/browse' + (path ? '?path=' + encodeURIComponent(path) : '');
+  fetchJson(url).then(data => renderBrowser(data)).catch(e => {
+    box.textContent = '';
+    box.append(el('p', { class: 'folder-state' }, el('span', { class: 'bad' }, e.message || 'Could not open folder')));
+  });
+}
+
+function renderBrowser(data) {
+  const box = $('#folder-browser');
+  box.textContent = '';
+  const input = el('input', { type: 'text', value: data.path || '', spellcheck: false, 'aria-label': 'Folder path' });
+  const go = () => browseTo(input.value.trim());
+  const head = el('div', { class: 'folder-browser-head' },
+    el('strong', {}, 'Pick a folder for ' + ((state.folders && state.folders.folders && state.folders.folders[state.browserKey] || {}).label || state.browserKey)),
+    input,
+    el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: go }, 'Open'),
+    data.parent ? el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => browseTo(data.parent) }, 'Up one level') : null,
+    el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => {
+      const row = $('.folder-row[data-key="' + state.browserKey + '"]');
+      if (row) { const inp = row.querySelector('.folder-input'); if (inp) inp.value = data.path; }
+      box.hidden = true;
+      showToast('Folder picked. Press Save to store it.');
+    } }, 'Use this folder'),
+    el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => { box.hidden = true; } }, 'Close')
+  );
+  box.append(head);
+  const list = el('div', { class: 'folder-browser-list' });
+  for (const d of (data.drives || [])) {
+    list.append(el('button', { type: 'button', onclick: () => browseTo(d) }, 'Drive ' + d));
+  }
+  for (const f of (data.folders || [])) {
+    list.append(el('button', { type: 'button', onclick: () => browseTo(f.path) }, f.name + '/'));
+  }
+  if (!(data.folders || []).length) list.append(el('span', { class: 'folder-state' }, 'No subfolders here.'));
+  box.append(list);
+}
+
+/* ---------------- Chat ---------------- */
+
+function setChatStatus(text, cls = '') {
+  const wrap = $('#chat-status');
+  wrap.textContent = '';
+  wrap.append(el('i', { class: 'dot ' + cls }), el('span', {}, text));
+}
+
+function hideChatEmpty() {
+  const empty = $('#chat-empty');
+  if (empty) empty.remove();
+}
+
+function appendUserMessage(text) {
+  hideChatEmpty();
+  const box = el('div', { class: 'msg user' },
+    el('div', { class: 'msg-role' }, 'You'),
+    el('div', { class: 'msg-bubble' }, text)
+  );
+  $('#chat-messages').append(box);
+  scrollChat();
+}
+
+function appendAssistantMessage(res) {
+  hideChatEmpty();
+  const msg = el('div', { class: 'msg assistant' });
+  msg.append(el('div', { class: 'msg-role' }, 'Bubba'));
+  if (res.error) {
+    msg.classList.add('error');
+    msg.append(el('div', { class: 'msg-bubble' }, res.error));
+  } else {
+    msg.append(el('div', { class: 'msg-bubble' }, res.reply || '(empty reply)'));
+  }
+  if (Array.isArray(res.tool_calls) && res.tool_calls.length) {
+    const wrap = el('div', { class: 'msg-tools' });
+    for (const tc of res.tool_calls) {
+      const status = tc.http_status || tc.status || '?';
+      const detail = el('details', { class: 'tool-call' },
+        el('summary', {},
+          el('span', { class: 'tool-name' }, tc.name || 'tool'),
+          el('span', {}, status === 200 ? 'ok' : `HTTP ${status}`),
+          el('span', { class: 'tool-time' }, `${tc.elapsed_s != null ? Number(tc.elapsed_s).toFixed(2) + ' s' : ''}`)
+        ),
+        el('pre', {}, 'arguments: ' + JSON.stringify(tc.arguments || {}, null, 2) + '\n\n' + (tc.response_preview || tc.response || '(no response)'))
+      );
+      wrap.append(detail);
+    }
+    msg.append(wrap);
+  }
+  if (!res.error) {
+    const bits = [];
+    if (res.model) bits.push(res.model);
+    if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
+    else if (res.tools_attached && res.tools_attached.length) bits.push('tool: none called');
+    if (res.elapsed_s != null) bits.push(`${res.elapsed_s} s`);
+    if (res.rounds) bits.push(`${res.rounds.length} round${res.rounds.length === 1 ? '' : 's'}`);
+    if (res.usage_total && res.usage_total.total_tokens) bits.push(`${res.usage_total.total_tokens} tokens`);
+    if (res.thinking) bits.push('thinking on');
+    msg.append(el('div', { class: 'msg-meta' }, bits.join(' · ')));
+  }
+  $('#chat-messages').append(msg);
+  scrollChat();
+}
+
+function appendTyping() {
+  hideChatEmpty();
+  const wrap = el('div', { class: 'msg assistant', id: 'typing-msg' },
+    el('div', { class: 'msg-role' }, 'Bubba'),
+    el('div', { class: 'typing' }, el('i'), el('i'), el('i'))
+  );
+  $('#chat-messages').append(wrap);
+  scrollChat();
+  return wrap;
+}
+
+function scrollChat() {
+  const box = $('#chat-messages');
+  box.scrollTop = box.scrollHeight;
+}
+
+async function sendChat(message, toolOverride) {
+  if (state.busy) return;
+  const text = String(message || '').trim();
+  if (!text) return;
+  const model = $('#chat-model').value;
+  const toolSel = toolOverride || $('#chat-tool').value;
+  const thinking = $('#chat-thinking').checked;
+  const prior = state.history.slice(-8);
+
+  state.busy = true;
+  $('#chat-send').disabled = true;
+  $('#chat-input').value = '';
+  appendUserMessage(text);
+  state.history.push({ role: 'user', content: text });
+  const typing = appendTyping();
+  const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : `${toolSel} tools`;
+  setChatStatus(`Bubba is working · ${model} · ${toolLabel}${thinking ? ' · thinking on' : ''}`, 'loading');
+
+  try {
+    const res = await fetchJson('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, model, tool: toolSel, thinking, history: prior })
+    });
+    typing.remove();
+    appendAssistantMessage(res);
+    state.history.push({ role: 'assistant', content: res.reply || '' });
+    const used = res.tool_calls && res.tool_calls.length ? `${res.tool_calls.length} tool call${res.tool_calls.length === 1 ? '' : 's'}` : 'no tool calls';
+    setChatStatus(`Done in ${res.elapsed_s} s · ${used}`, 'online');
+    loadStatus(true);
+  } catch (e) {
+    typing.remove();
+    appendAssistantMessage({ error: e.message || 'Request failed' });
+    state.history.pop();
+    setChatStatus('Request failed: ' + (e.message || 'unknown error'), 'offline');
+    showToast(e.message || 'Chat request failed', true);
+  } finally {
+    state.busy = false;
+    $('#chat-send').disabled = false;
+    $('#chat-input').focus();
+  }
+}
+
+function clearChat() {
+  if (state.busy) return;
+  state.history = [];
+  const box = $('#chat-messages');
+  box.textContent = '';
+  box.append(el('div', { class: 'chat-empty', id: 'chat-empty' },
+    el('div', { class: 'chat-empty-mark' }, 'B'),
+    el('h3', {}, 'Start a local conversation'),
+    el('p', {}, 'Pick a tool service, or tap a quick prompt. The model answers through llama-swap on this PC.')
+  ));
+  setChatStatus('Ready. No conversation yet.', '');
+}
+
+/* ---------------- Actions ---------------- */
+
+function armUnloadButton() {
+  state.unloadArmed = true;
+  const btn = $('#unload-btn');
+  btn.textContent = 'Click again to unload all';
+  btn.classList.add('confirm');
+  btn.disabled = false;
+  clearTimeout(state.unloadTimer);
+  state.unloadTimer = setTimeout(() => {
+    state.unloadArmed = false;
+    btn.classList.remove('confirm');
+    btn.textContent = 'Unload all models';
+    if (state.status) renderModels(state.status.llama_swap || {}, (state.status.llama_swap || {}).models || [], (state.status.llama_swap || {}).running_ids || []);
+  }, 4000);
+}
+
+async function handleUnload() {
+  if (!state.unloadArmed) {
+    armUnloadButton();
+    showToast('Click the button again to unload all models.');
+    return;
+  }
+  clearTimeout(state.unloadTimer);
+  state.unloadArmed = false;
+  const btn = $('#unload-btn');
+  btn.classList.remove('confirm');
+  btn.disabled = true;
+  btn.textContent = 'Unloading...';
+  try {
+    const res = await fetchJson('/api/models/unload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    showToast(res.running && res.running.length === 0 ? 'All models unloaded.' : 'Unload request sent.');
+    await loadStatus(true);
+  } catch (e) {
+    showToast(e.message || 'Unload failed', true);
+    btn.textContent = 'Unload all models';
+    await loadStatus(true);
+  }
+}
+
+async function refreshAll(show = false) {
+  await Promise.all([loadStatus(show), loadGraph(), loadFolders()]);
+  if (show) showToast('State refreshed.');
+}
+
+function bindEvents() {
+  $('#refresh-btn').addEventListener('click', () => refreshAll(true));
+  $('#graph-refresh').addEventListener('click', () => loadGraph());
+  $('#folders-refresh').addEventListener('click', () => loadFolders());
+  $('#unload-btn').addEventListener('click', handleUnload);
+  $('#chat-clear').addEventListener('click', clearChat);
+
+  $('#chat-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    sendChat($('#chat-input').value);
+  });
+  $('#chat-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      sendChat($('#chat-input').value);
+    }
+  });
+  $$('.prompt-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      if (state.busy) return;
+      const tool = chip.dataset.tool || 'auto';
+      const prompt = chip.dataset.prompt || '';
+      $('#chat-tool').value = tool;
+      $('#chat-input').value = prompt;
+      sendChat(prompt, tool);
+      const chatPanel = $('.chat-panel');
+      if (chatPanel && window.matchMedia('(max-width: 680px)').matches) {
+        chatPanel.scrollIntoView({ block: 'start' });
+      }
+    });
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshAll(false);
+  });
+}
+
+async function init() {
+  initTabs();
+  bindEvents();
+  await refreshAll(false);
+  setInterval(() => {
+    if (!document.hidden) loadStatus();
+  }, 5000);
+  setInterval(() => {
+    if (!document.hidden) loadGraph();
+  }, 30000);
+}
+
+document.addEventListener('DOMContentLoaded', init);

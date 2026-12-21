@@ -1,0 +1,70 @@
+# BubbaAI
+
+BubbaAI is a local-only AI assistant that runs on one Windows PC.
+"Local-only" means every model and service stays on `127.0.0.1` (this PC only); nothing goes to the internet.
+Plain words for technical terms are in [Words List](vault/90%20Reference/Words%20List.md); the full start steps are in [START.md](START.md).
+
+## 1. What BubbaAI is
+- **Bubba 4B** is the main brain: the unmodified **Qwen3.5-4B** weights (Q4_K_M GGUF), renamed for this project.
+- A small **drafter slot** model (Bubba 0.8B by default; Bubba 2B is the other choice) routes requests and can draft tokens ahead.
+- **Bubba 9B** (upstream Ornith-1.5-9B) swaps in for heavy coding.
+- Memory (Bubba Embed 0.6B + Bubba Rerank 0.6B), J-Space and the graph run as local tool services on ports 8084, 8087 and 8088.
+- The local website runs on `http://127.0.0.1:8089`; llama-swap on `http://127.0.0.1:8080` is the one address for model requests.
+
+## 2. What you need
+- Windows 10 or 11, 64-bit; Python 3.11 or newer (tested with 3.15.2); a web browser.
+- An NVIDIA GPU with a driver for CUDA 13.5 (tested on an RTX 3060 12 GB).
+- 32 GB RAM and about 15 GB free disk for the model files.
+- Full requirements: [START.md](START.md).
+
+## 3. Install
+- Copy or clone this folder to any local drive; all folders come from `config/paths.json`.
+- Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
+- Download the two tool programs (not included): llama.cpp build b13435 and llama-swap v284; links and SHA-256 hashes are in `START.md`.
+- Not included: model files, tool programs, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
+
+## 4. Run
+- Double-click `Start-Bubba.cmd`: it starts memory (8084), J-Space (8087), graph (8088), website (8089), then llama-swap (8080).
+- Open `http://127.0.0.1:8089` in your browser.
+- To change a setting, edit the config files and run `python -B scripts/phase3_slot_config.py`.
+
+## 5. Check it works
+1. Start it with `Start-Bubba.cmd`.
+2. Open `http://127.0.0.1:8080/health`; it returns `{"status":"ok"}`.
+3. Ask for model `bubba-4b` (in the website Chat tab or through `http://127.0.0.1:8080`); it loads on demand.
+4. Ask one chat question and get a reply.
+5. Run one memory recall check: save a fact and search for it (see `START.md` step 5).
+6. Double-click `Stop-Bubba.cmd`; it stops the services and checks the ports.
+
+## 6. Results, licence and links
+Bubba 4B measured on this PC (RTX 3060 12 GB, llama.cpp b13435, Q4_K_M, `q8_0` KV cache, 3-run mean, long-read prompt; source `logs/phase2-benchmarks.txt`, machine log 2026-12-17, vault date 2026-12-18):
+
+| Context | Output speed | Mode |
+| --- | --- | --- |
+| 4k | 74.73 tok/s | plain |
+| 32k | 57.90 tok/s | plain |
+| 128k | 32.18 tok/s | plain |
+| 256k | 19.95 tok/s | plain |
+| 256k | 24.22 tok/s | MTP draft |
+
+Model-card quality scores (0–100; Bubba 4B uses the same weights as Qwen3.5-4B; longer bar = higher):
+
+```text
+                          score
+MMLU-Pro       Bubba 4B  |################ 79.1
+               Qwen3.5-4B|################ 79.1
+               Gemma 3 4B|#########        43.6
+GPQA Diamond   Bubba 4B  |###############  76.2
+               Qwen3.5-4B|###############  76.2
+               Gemma 3 4B|######           30.8
+LiveCodeBench  Bubba 4B  |###########      55.8
+               Qwen3.5-4B|###########      55.8
+               Gemma 3 4B|###              12.6
+```
+
+Sources: Qwen3.5-4B model card (`huggingface.co/Qwen/Qwen3.5-4B`, release 2026-03-02) and Gemma 3 model card (`ai.google.dev/gemma/docs/core/model_card_3`, release 2025-03-12), both read 2026-12-17; TAU2-Bench, BFCL-V4, AA-LCR and LongBench v2 for Gemma 3 4B are not measured; speed for Qwen3.5-4B on this PC and Gemma 3 4B on this PC is not measured.
+
+Full tables: [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md).
+Licence: MIT for our own scripts, website and docs ([LICENSE](LICENSE)); renamed models keep their upstream licences ([NOTICE](NOTICE), [MODEL-LICENCES.md](MODEL-LICENCES.md)).
+Revenue cap: none is set yet; the owner must decide any cap before publishing (see [MODEL-LICENCES.md](MODEL-LICENCES.md)).
+Vault: [Start Here](vault/Start%20Here.md), [Index](vault/Index.md). Start guide: [START.md](START.md).

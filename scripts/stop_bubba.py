@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Stop the BubbaAI stack, only for processes recorded by start_bubba.py.
+
+Every kill is checked first: the exact PID must be alive, the running process
+image path must match the recorded image path, and for a service the recorded
+script (or llama-swap config) must be in the process command line. If any check
+fails, the script refuses to kill that process and says why.
+
+It asks a Python service to shut down through /admin/shutdown (JSON POST)
+only after the recorded PID, image and script matter match and the port owner
+is the recorded PID; otherwise it refuses and sends nothing. Then it stops
+recorded PIDs that are still alive, stops recorded memory child PIDs on
+8085/8086, and stops the saved llama-swap PID with its child tree. It never
+kills by image name. Returns 1 if any stack port stays open.
+"""
+import csv
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import service_guard as sg  # noqa: E402
+
+ROOT, DIRS, RAW = bp.load_paths()
+PID_FILE = DIRS["logs"] / "bubba-pids.json"
+CHILDREN_FILE = DIRS["logs"] / "memory-children.json"
+PORTS = [("website", sg.PORTS["website"]), ("graph", sg.PORTS["graph"]),
+         ("jspace", sg.PORTS["jspace"]), ("memory", sg.PORTS["memory"]),
+         ("llama-swap", sg.PORTS["llama_swap"]), ("memory-embed", sg.PORTS["memory_embed"]),
+         ("memory-rerank", sg.PORTS["memory_rerank"])]
+SERVICE_PORTS = [sg.PORTS["website"], sg.PORTS["graph"], sg.PORTS["jspace"], sg.PORTS["memory"]]
+CHILD_PORTS = [sg.PORTS["memory_embed"], sg.PORTS["memory_rerank"]]
+ALL_PORTS = [sg.PORTS["llama_swap"]] + SERVICE_PORTS + CHILD_PORTS
+
+
+def port_open(port):
+    return sg.port_open(port)
+
+
+def post_shutdown(port):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/admin/shutdown",
+                                 data=b"{}", headers={"Content-Type": "application/json"},
+                                 method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.status
+    except Exception:
+        return None
+
+
+def pid_alive(pid):
+    """True only when the exact PID column matches in tasklist output."""
+    try:
+        out = subprocess.check_output(
+            ["tasklist", "/FI", f"PID eq {int(pid)}", "/FO", "CSV", "/NH"],
+            text=True, stderr=subprocess.STDOUT, timeout=10)
+    except Exception:
+        return False
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            parts = next(csv.reader([line]))
+        except Exception:
+            continue
+        if len(parts) >= 2 and parts[1].strip() == str(int(pid)):
+            return True
+    return False
+
+
+def process_info(pid):
+    """Return {'pid','name','exe','cmd'} for a live PID, None if gone, {'error':...} on failure."""
+    pid = int(pid)
+    script = (
+        f"$p = Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\" -ErrorAction SilentlyContinue; "
+        "if ($null -ne $p) { Write-Output ('NAME=' + $p.Name); "
+        "Write-Output ('EXE=' + $p.ExecutablePath); Write-Output ('CMD=' + $p.CommandLine) }"
+    )
+    try:
+        out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script],
+                             capture_output=True, text=True, timeout=20)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+    if out.returncode != 0:
+        return {"error": (out.stderr or out.stdout or "powershell failed").strip()[:200]}
+    info = {"pid": pid, "name": "", "exe": "", "cmd": ""}
+    for line in out.stdout.splitlines():
+        if line.startswith("NAME="):
+            info["name"] = line[5:].strip()
+        elif line.startswith("EXE="):
+            info["exe"] = line[4:].strip()
+        elif line.startswith("CMD="):
+            info["cmd"] = line[4:].strip()
+    if not info["name"] and not info["exe"]:
+        return None
+    return info
+
+
+def _norm(value):
+    return os.path.normcase(os.path.normpath(str(value))).replace("/", "\\") if value else ""
+
+
+def _contains_path(text, path):
+    if not text or not path:
+        return False
+    hay = _norm(text)
+    needle = _norm(path)
+    return needle in hay
+
+
+def matches_process(info, image=None, script=None, config=None):
+    """Check image path (and optional script/config path in the command line)."""
+    if not info or info.get("error"):
+        return False, "process info unavailable"
+    exe = info.get("exe") or ""
+    if not image:
+        return False, "no recorded image path"
+    rec = _norm(image)
+    if _norm(exe) != rec:
+        return False, f"image is {exe!r}, recorded {image!r}"
+    if script and not _contains_path(info.get("cmd"), script):
+        return False, f"command line does not contain script {script}"
+    if config and not _contains_path(info.get("cmd"), config):
+        return False, f"command line does not contain config {config}"
+    return True, "ok"
+
+
+def recorded_owned(entry):
+    """True when a recorded PID entry matches a live process with the same image."""
+    if not isinstance(entry, dict) or not entry.get("pid"):
+        return False, "no recorded pid"
+    info = process_info(entry["pid"])
+    if info is None:
+        return False, "process is gone"
+    if "error" in info:
+        return False, info["error"]
+    return matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+
+
+def port_owner(port):
+    """Return the listening PID on <port> from netstat, or None (state word not used)."""
+    return sg.port_owner(port)
+
+
+def service_shutdown_allowed(entry, port):
+    """True only when the recorded process is ours and any listener on the port is that PID."""
+    ok, why = recorded_owned(entry)
+    if not ok:
+        return False, why
+    pid = int(entry["pid"])
+    if not port_open(port):
+        return True, "port is closed"
+    owner = port_owner(port)
+    if owner is None:
+        return False, f"port {port} is open but its owner could not be verified"
+    if owner != pid:
+        return False, f"port {port} is owned by pid {owner}, not recorded pid {pid}"
+    return True, "ok"
+
+
+def request_service_shutdown(name, port, entry, log=print):
+    """POST /admin/shutdown only for a verified recorded service; refuse otherwise."""
+    if not isinstance(entry, dict) or not entry.get("pid"):
+        if port_open(port):
+            log(f"[refuse] {name} on 127.0.0.1:{port} has no recorded pid; not stopped")
+        return None
+    ok, why = service_shutdown_allowed(entry, port)
+    if not ok:
+        if port_open(port):
+            log(f"[refuse] {name} on 127.0.0.1:{port}: {why}; not stopped")
+        return None
+    if not port_open(port):
+        return None
+    status = post_shutdown(port)
+    log(f"[{'ok' if status == 200 else 'note'}] {name} shutdown HTTP {status}")
+    return status
+
+
+def taskkill_pid(pid, tree=False):
+    args = ["taskkill", "/F", "/PID", str(int(pid))]
+    if tree:
+        args.insert(2, "/T")
+    return subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+
+
+def wait_ports_closed(ports, seconds=8.0):
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < seconds:
+        if not any(port_open(p) for p in ports):
+            return True
+        time.sleep(0.25)
+    return not any(port_open(p) for p in ports)
+
+
+def load_json(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def stop_memory_children(log=print):
+    children = load_json(CHILDREN_FILE)
+    for key, ent in children.items():
+        if not isinstance(ent, dict):
+            continue
+        pid = ent.get("pid") or key
+        port = ent.get("port")
+        if pid is None:
+            continue
+        if not port_open(port or 0) and not pid_alive(pid):
+            continue
+        info = process_info(pid)
+        if info is None:
+            continue
+        if "error" in info:
+            log(f"[refuse] memory child pid {pid}: {info['error']}")
+            continue
+        name = (info.get("name") or "").lower()
+        model = ent.get("model") or ""
+        ok_model = _contains_path(info.get("cmd"), model) if model else True
+        if name != "llama-server.exe" or not ok_model:
+            log(f"[refuse] pid {pid} on port {port} is {info.get('name')!r} and not the recorded "
+                f"memory child; not killed")
+            continue
+        taskkill_pid(pid)
+        log(f"[stop] memory child pid {pid} on port {port} was still alive; stopped")
+
+
+def stop_recorded_processes(log=print):
+    """Stop only processes recorded in logs/bubba-pids.json and memory-children.json.
+
+    Every shutdown POST and kill goes through the recorded PID, image and
+    script/config checks. Never kills by image name. Returns a summary dict.
+    """
+    pids = load_json(PID_FILE)
+    summary = {"pid_file": str(PID_FILE), "had_pid_file": PID_FILE.exists(),
+               "shutdown": [], "stopped": [], "refused": [], "children": []}
+    if not PID_FILE.exists():
+        log("[note] no pid file found; no recorded processes to stop")
+
+    def service_port(name, entry):
+        try:
+            if isinstance(entry, dict) and entry.get("port"):
+                return int(entry["port"])
+        except Exception:
+            pass
+        return int(sg.SERVICE_PORTS.get(name, 0))
+
+    rec_ports = []
+    for name in ("website", "graph", "jspace", "memory"):
+        entry = pids.get(name) or {}
+        port = service_port(name, entry)
+        if entry.get("pid"):
+            rec_ports.append(port)
+        status = request_service_shutdown(name, port, entry, log=log)
+        summary["shutdown"].append({"name": name, "port": port, "status": status})
+    wait_ports_closed(rec_ports or SERVICE_PORTS, seconds=6.0)
+    for name in ("website", "graph", "jspace", "memory"):
+        info = pids.get(name) or {}
+        pid = info.get("pid")
+        if not pid:
+            continue
+        pinfo = process_info(pid)
+        if pinfo is None:
+            continue
+        ok, why = matches_process(pinfo, info.get("image"), info.get("script"), info.get("config"))
+        if not ok:
+            log(f"[refuse] {name} pid {pid} was not started by this launcher ({why}); not killed")
+            summary["refused"].append({"name": name, "pid": pid, "why": why})
+            continue
+        taskkill_pid(pid, tree=(name == "memory"))
+        log(f"[stop] {name} pid {pid} was still alive; stopped"
+            + (" with its child tree" if name == "memory" else ""))
+        summary["stopped"].append({"name": name, "pid": pid})
+    # Memory child ports can stay open if the memory service was force-killed.
+    stop_memory_children(log=log)
+    summary["children"] = list(load_json(CHILDREN_FILE).keys())
+    swap = pids.get("llama_swap") or {}
+    pid = swap.get("pid")
+    if pid:
+        pinfo = process_info(pid)
+        if pinfo is not None:
+            ok, why = matches_process(pinfo, swap.get("image"), swap.get("script"), swap.get("config"))
+            if not ok:
+                log(f"[refuse] llama-swap pid {pid} was not started by this launcher ({why}); not killed")
+                summary["refused"].append({"name": "llama_swap", "pid": pid, "why": why})
+            else:
+                taskkill_pid(pid, tree=True)
+                log(f"[stop] llama-swap pid {pid} and its child tree stopped")
+                summary["stopped"].append({"name": "llama_swap", "pid": pid})
+    wait_ports_closed(rec_ports + [sg.PORTS["memory_embed"], sg.PORTS["memory_rerank"]], seconds=8.0)
+    return summary
+
+
+def main():
+    stop_recorded_processes(log=print)
+    wait_ports_closed(ALL_PORTS, seconds=8.0)
+    still = [f"{name}:{port}" for name, port in PORTS if port_open(port)]
+    if still:
+        print("[FAIL] these stack ports are still open: " + ", ".join(still))
+        print("They were not started by this pid file or did not close; stop the owning process yourself.")
+        return 1
+    try:
+        PID_FILE.unlink()
+    except Exception:
+        pass
+    print("Stop verified: ports 8080, 8084, 8085, 8086, 8087, 8088, 8089 are closed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

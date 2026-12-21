@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""No-model test: config generator validation and paths checks.
+
+Checks:
+- A failed llama-swap validation leaves the output file untouched and removes the temp file.
+- A valid generation with the real llama-swap -validate writes a temp file, validates, then replaces.
+- The generator rejects a non-loopback host and a path outside the root.
+- The XML-leak detector flags a <function_calls> block.
+No model is loaded. Live config/llama-swap.yaml is not changed by this test.
+"""
+import copy
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import phase3_slot_config as sc  # noqa: E402
+import phase9_preflight as pf  # noqa: E402
+import router as rt  # noqa: E402
+import website_service as ws  # noqa: E402
+
+OUT_JSON = bp.LOGS / "phase9-config-validate-test.json"
+TEST_DIR = bp.TEMP / "_phase9_config_validate_test"
+
+
+def run_main(argv):
+    old_argv = sys.argv
+    sys.argv = ["phase3_slot_config.py"] + argv
+    code = 0
+    try:
+        sc.main()
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    finally:
+        sys.argv = old_argv
+    return code
+
+
+def main():
+    res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
+    checks = res["checks"]
+    if TEST_DIR.exists():
+        shutil.rmtree(TEST_DIR)
+    TEST_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 1. validation failure must not replace the existing output file
+    marker = TEST_DIR / "keep-me.yaml"
+    marker.write_text("# old good config marker\n", encoding="utf-8")
+    real_validate = sc.validate
+    sc.validate = lambda path: (1, "simulated invalid config")
+    try:
+        code = run_main(["--out", str(marker)])
+    finally:
+        sc.validate = real_validate
+    checks["invalid_exit_nonzero"] = code != 0
+    checks["invalid_keeps_old_file"] = marker.read_text(encoding="utf-8") == "# old good config marker\n"
+    leftovers = list(TEST_DIR.glob("keep-me.tmp-*"))
+    checks["invalid_removes_temp"] = len(leftovers) == 0
+
+    # first run with no existing output file and a failed validation must exit cleanly
+    first_out = TEST_DIR / "first-run" / "llama-swap.yaml"
+    sc.validate = lambda path: (1, "simulated invalid first run")
+    try:
+        first_code = run_main(["--out", str(first_out)])
+    finally:
+        sc.validate = real_validate
+    checks["first_run_invalid_exit_nonzero"] = first_code != 0 and not first_out.exists()
+    checks["first_run_invalid_removes_temp"] = len(list(first_out.parent.glob("llama-swap.tmp-*"))) == 0
+
+    # 2. real validator run to a temp output path
+    good = TEST_DIR / "valid" / "llama-swap.yaml"
+    code = run_main(["--out", str(good)])
+    checks["valid_exit_zero"] = code == 0
+    checks["valid_file_written"] = good.is_file() and "bubba-4b" in good.read_text(encoding="utf-8")
+    # paths are absolute from the root resolved at generate time and quoted, so any start folder works
+    text = good.read_text(encoding="utf-8") if good.is_file() else ""
+    srv_q = sc.yaml_quote(sc.yaml_path(sc.LLAMA_SERVER))
+    model_q = sc.yaml_quote(sc.yaml_path(sc.MODEL_4B))
+    path_args = []
+    for line in text.splitlines():
+        s = line.strip()
+        for flag in ("--model ", "--spec-draft-model "):
+            if s.startswith(flag):
+                path_args.append((flag, s[len(flag):].strip()))
+    checks["generated_quoted_absolute_server_path"] = bool(text) and srv_q in text and sc.yaml_path(sc.LLAMA_SERVER) == sc.LLAMA_SERVER.resolve().as_posix()
+    checks["generated_quoted_absolute_model_path"] = bool(text) and ("--model " + model_q) in text
+    checks["generated_model_args_absolute_quoted"] = bool(path_args) and all(
+        arg.startswith('"') and arg.endswith('"') and Path(arg.strip('"')).is_absolute()
+        for _flag, arg in path_args)
+    checks["yaml_quote_spaces"] = sc.yaml_quote("C:/Program Files/x y/llama-server.exe") == '"C:/Program Files/x y/llama-server.exe"'
+    checks["yaml_name_escapes_quotes"] = sc.yaml_name('a"b') == 'a\\"b'
+
+    # 3. generator rejects non-loopback memory host and path outside root
+    base_mem = json.loads((bp.CONFIG / "memory.json").read_text(encoding="utf-8"))
+    def rejects(mutate):
+        cfg = copy.deepcopy(base_mem)
+        mutate(cfg)
+        p = TEST_DIR / "memory-bad.json"
+        p.write_text(json.dumps(cfg), encoding="utf-8")
+        try:
+            sc.load_memory(p)
+            return False
+        except SystemExit:
+            return True
+    checks["rejects_memory_host_0000"] = rejects(lambda c: c["service"].__setitem__("host", "0.0.0.0"))
+    checks["rejects_memory_db_outside_root"] = rejects(lambda c: c["service"].__setitem__("database", "C:/outside_root/memory.db"))
+    checks["rejects_memory_data_dir_outside_root"] = rejects(lambda c: c["service"].__setitem__("data_dir", "D:/other_root/memory"))
+    checks["accepts_real_memory_config"] = sc.load_memory(bp.CONFIG / "memory.json")["service"]["host"] == "127.0.0.1"
+
+    # 3b. generator rejects bad slot/ornith host and port values
+    base_drafter = json.loads((bp.CONFIG / "drafter.json").read_text(encoding="utf-8"))
+
+    def drafter_rejects(mutate):
+        cfg = copy.deepcopy(base_drafter)
+        mutate(cfg)
+        p = TEST_DIR / "drafter-bad.json"
+        p.write_text(json.dumps(cfg), encoding="utf-8")
+        try:
+            sc.load_drafter(p)
+            return False
+        except SystemExit:
+            return True
+
+    def set_slot(cfg, **kw):
+        key = cfg["drafter"]["model"]
+        cfg["models"][key].update(kw)
+
+    checks["rejects_slot_host_0000"] = drafter_rejects(lambda c: c["slot"].__setitem__("host", "0.0.0.0"))
+    checks["rejects_slot_port_8080"] = drafter_rejects(lambda c: set_slot(c, port=8080))
+    checks["rejects_slot_port_8085"] = drafter_rejects(lambda c: set_slot(c, port=8085))
+    checks["rejects_slot_port_8089"] = drafter_rejects(lambda c: set_slot(c, port=8089))
+    checks["rejects_slot_port_zero"] = drafter_rejects(lambda c: set_slot(c, port=0))
+    checks["rejects_slot_port_out_of_range"] = drafter_rejects(lambda c: set_slot(c, port=70000))
+    checks["rejects_slot_port_wrong_type"] = drafter_rejects(lambda c: set_slot(c, port="8082"))
+    checks["accepts_real_drafter_config"] = sc.load_drafter(bp.CONFIG / "drafter.json")[1] == base_drafter["drafter"]["model"]
+
+    base_ornith = json.loads((bp.CONFIG / "ornith.json").read_text(encoding="utf-8"))
+
+    def ornith_rejects(mutate):
+        cfg = copy.deepcopy(base_ornith)
+        mutate(cfg)
+        p = TEST_DIR / "ornith-bad.json"
+        p.write_text(json.dumps(cfg), encoding="utf-8")
+        try:
+            sc.load_ornith(p)
+            return False
+        except SystemExit:
+            return True
+
+    checks["rejects_ornith_host_0000"] = ornith_rejects(lambda c: c.__setitem__("host", "0.0.0.0"))
+    checks["rejects_ornith_port_8082"] = ornith_rejects(lambda c: c.__setitem__("port", 8082))
+    checks["rejects_ornith_port_8085"] = ornith_rejects(lambda c: c.__setitem__("port", 8085))
+    checks["rejects_ornith_port_zero"] = ornith_rejects(lambda c: c.__setitem__("port", 0))
+    checks["rejects_ornith_port_out_of_range"] = ornith_rejects(lambda c: c.__setitem__("port", 70000))
+    checks["rejects_ornith_port_wrong_type"] = ornith_rejects(lambda c: c.__setitem__("port", "8083"))
+    checks["accepts_real_ornith_config"] = sc.load_ornith(bp.CONFIG / "ornith.json")["port"] == 8083
+    # main rechecks the Ornith port against dynamic memory/J-Space/graph/website ports
+    custom_port = 18084
+    custom_cfg = copy.deepcopy(base_ornith)
+    custom_cfg["port"] = custom_port
+    custom_ornith = TEST_DIR / "ornith-custom.json"
+    custom_ornith.write_text(json.dumps(custom_cfg), encoding="utf-8")
+    try:
+        sc.load_ornith(custom_ornith, reserved_ports={custom_port})
+        checks["rejects_ornith_port_custom_reserved"] = False
+    except SystemExit:
+        checks["rejects_ornith_port_custom_reserved"] = True
+
+    # 3c. prompts and auto keywords live in config/website-prompts.json, not in the service source
+    prompts_path = bp.CONFIG / "website-prompts.json"
+    prompts_data = json.loads(prompts_path.read_text(encoding="utf-8")) if prompts_path.is_file() else {}
+    tools = ("memory", "jspace", "graph")
+    checks["prompts_file_valid"] = bool(
+        isinstance(prompts_data.get("system_prompts"), dict)
+        and all(isinstance(prompts_data["system_prompts"].get(k), str) and prompts_data["system_prompts"][k].strip()
+                for k in tools)
+        and isinstance(prompts_data.get("plain_system"), str) and prompts_data["plain_system"].strip()
+        and isinstance(prompts_data.get("auto_keywords"), dict)
+        and all(isinstance(prompts_data["auto_keywords"].get(k), list) and prompts_data["auto_keywords"][k]
+                for k in tools))
+    sp, plain_s, kw = ws.load_prompts()
+    checks["prompts_loader_ok"] = bool(sp and plain_s and kw)
+    svc_src = (bp.ROOT / "scripts" / "website_service.py").read_text(encoding="utf-8")
+    old_constants = ["SYSTEM_PROMPTS", "AUTO_KEYWORDS", "PLAIN_SYSTEM"]
+    service_words = ["You are Bubba", "Nightingale", "cedar-42", "maple-77", "Orchid Room",
+                     "seed collection", "library workshop", "oak room", "pine room", "hidden store",
+                     "Cabinet 9", "launch code"]
+    checks["service_has_no_prompts_or_test_words"] = (
+        all(w not in svc_src for w in old_constants)
+        and all(w.lower() not in svc_src.lower() for w in service_words))
+    prompts_text = prompts_path.read_text(encoding="utf-8").lower() if prompts_path.is_file() else ""
+    fixture_words = ["nightingale", "cedar-42", "maple-77", "orchid room", "seed collection",
+                     "library workshop", "oak room", "pine room", "hidden store", "cabinet 9", "launch code"]
+    checks["prompts_file_has_no_test_fixtures"] = bool(prompts_text) and all(w not in prompts_text for w in fixture_words)
+
+    # 3d. router rule 6 and rule 3 report the real memory service state
+    old_mem = rt.MEMORY_SERVICE
+    orig_classify = rt.classify
+    try:
+        rt.classify = lambda *a, **k: {"label": "hard_reasoning", "reply": "hard_reasoning"}
+        rt.MEMORY_SERVICE = {"name": "bubba-memory", "address": "http://127.0.0.1:8084",
+                             "health": "http://127.0.0.1:8084/health", "available": False, "tools": []}
+        dcfg = rt.load_drafter()[0]
+        d6f = rt.decide({"tag": "t", "text": "hard puzzle", "context_tokens": 10, "flags": {}},
+                        ask_model=True, drafter_cfg=dcfg, log=False)
+        checks["router_rule6_real_state_false"] = bool(
+            d6f.get("rule") == "6" and "memory service available: false" in d6f.get("reason", ""))
+        d3 = rt.decide({"tag": "t", "text": "remember", "context_tokens": 10,
+                        "flags": {"memory_tool": True}}, ask_model=True, drafter_cfg=dcfg, log=False)
+        checks["router_rule3_real_state_false"] = bool(
+            d3.get("rule") == "3" and d3.get("available") is False
+            and d3.get("address") == "http://127.0.0.1:8084" and "available: false" in d3.get("reason", ""))
+        rt.MEMORY_SERVICE = dict(rt.MEMORY_SERVICE, available=True)
+        d6t = rt.decide({"tag": "t", "text": "hard puzzle", "context_tokens": 10, "flags": {}},
+                        ask_model=True, drafter_cfg=dcfg, log=False)
+        checks["router_rule6_real_state_true"] = bool(
+            d6t.get("rule") == "6" and "memory service available: true" in d6t.get("reason", ""))
+        checks["router_memory_unavailable_on_bad_config"] = rt.load_memory_service(
+            TEST_DIR / "no_such_memory.json")["available"] is False
+    finally:
+        rt.MEMORY_SERVICE = old_mem
+        rt.classify = orig_classify
+
+    # 4. paths file checks
+    root, dirs, raw = bp.load_paths()
+    checks["paths_has_all_keys"] = all(k in raw for k in bp.ALL_KEYS) and root == bp.ROOT
+    checks["paths_defaults_inside_root"] = all(bp.is_inside(dirs[k], root) for k in bp.DIR_KEYS)
+    # save_paths validation on a temp paths file: reject missing folder and '..'
+    tmp_paths = TEST_DIR / "paths.json"
+    shutil.copy2(bp.PATHS_FILE, tmp_paths)
+    bad_missing = False
+    try:
+        bp.save_paths({"models": "tmp/_phase9_config_validate_test/no_such_folder"}, tmp_paths)
+    except ValueError:
+        bad_missing = True
+    checks["save_paths_rejects_missing_folder"] = bad_missing
+    bad_dotdot = False
+    try:
+        bp.save_paths({"models": "../outside"}, tmp_paths)
+    except ValueError:
+        bad_dotdot = True
+    checks["save_paths_rejects_dotdot"] = bad_dotdot
+    bad_outside = False
+    try:
+        bp.save_paths({"models": "D:/other_drive/models"}, tmp_paths)
+    except ValueError:
+        bad_outside = True
+    checks["save_paths_rejects_outside_root"] = bad_outside
+
+    # 5. XML-leak detector unit check (saved excerpt shape from audit B C2)
+    excerpt = '<function_calls>[{"function": "get_weather", "arguments": {"city": "Paris"}}]</function_calls>'
+    checks["xml_detector_function_calls"] = pf.xml_tool_call_in_text(excerpt) is True
+    checks["xml_detector_tool_call"] = pf.xml_tool_call_in_text("text <tool_call> x") is True
+    checks["xml_detector_plain_text"] = pf.xml_tool_call_in_text("It is sunny in Paris.") is False
+
+    res["pass"] = bool(checks) and all(v is True for v in checks.values())
+    res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    for k, v in checks.items():
+        print(f"{k}: {v}")
+    print("RESULT:", "PASS" if res["pass"] else "FAIL")
+    return 0 if res["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,113 @@
+# Start BubbaAI
+
+This guide gives the plain steps to run BubbaAI on a Windows PC. Everything stays on this computer. All folders come from one file: `config/paths.json`.
+
+## 1. Machine requirements
+
+- **Windows:** Windows 10 or Windows 11, 64-bit. (Built and tested here on Windows 10, 64-bit.)
+- **Python:** Python 3.11 or newer. Check with `python --version` in a terminal. On Windows, tick **Add python.exe to PATH** during install. (Tested here with Python 3.15.2.) No extra Python packages are needed; the small services use only the Python standard library.
+- **GPU:** an NVIDIA GPU with enough VRAM and a CUDA-capable driver. (Tested here on an RTX 3060 12 GB.)
+- **NVIDIA driver and CUDA:** a current NVIDIA driver with CUDA 13.5 support. (Tested here: NVIDIA-SMI 621.40, CUDA driver version 13.5; the engine loads the CUDA 13 runtime DLLs `cublas64_13` and `cudart64_13`.)
+- **RAM:** 32 GB. (Tested here: 32 GB, with the tests limited to 19.2 GB = 60%.)
+- **Free disk:** about 15 GB for the model files (8 files, about 12.71 GB total) plus space for the logs, data and backups.
+- **Tools (not included):** download the two programs in section 3 and put them in the `tools` folder.
+- **A web browser** to open the site.
+
+## 2. What is not included
+
+- **Model files (`.gguf`):** not shipped and not downloaded by the launcher. Get them in section 4.
+- **Tool programs:** `llama-server.exe` (llama.cpp b13435) and `llama-swap.exe` (llama-swap v284) are not shipped. Download them in section 3.
+- **Folders left out of the public set:** `BaseResearch/` (research reports), `backups/`, `logs/`, `tmp/` and `private/`.
+- **Old archive:** the old project archive is not part of this build and is not used.
+
+## 3. Tool programs (download these)
+
+Sources: `logs/phase1-download.log` (2026-12-17), `logs/phase1-engine-version.txt`, `logs/phase1-llama-swap-version.txt`.
+
+- **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build):
+  - Release page: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
+  - `llama-b13435-bin-win-cuda-13.5-x64.zip` — 230,106,910 bytes — SHA-256 `87fbc108d57e6aad439463efa6d1753702eae45fecbca133616247e5b6737dde`
+  - `cudart-llama-bin-win-cuda-13.5-x64.zip` — 426,314,199 bytes — SHA-256 `c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba`
+  - Download link: `https://github.com/ggml-org/llama.cpp/releases/download/b13435/` + the file name.
+  - Unzip both so `llama-server.exe` and its `.dll` files sit in `tools\llama.cpp\b13435\`.
+- **llama-swap v284** (commit d243996, built 2026-12-17T06:14:48Z):
+  - Release page: https://github.com/mostlygeek/llama-swap/releases/tag/v284
+  - `llama-swap_284_windows_amd64.zip` — 24,999,209 bytes — SHA-256 `8f9c9ce6a1890f8f9d5d60a313d7f97002a9fd17f2e63c998235dcc5ce2a5d4c`
+  - Download link: https://github.com/mostlygeek/llama-swap/releases/download/v284/llama-swap_284_windows_amd64.zip
+  - Unzip so `llama-swap.exe` sits in `tools\llama-swap\v284\`.
+- Check a download in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above.
+
+## 4. Model files (download these)
+
+The 8 files are about 12.71 GB together (12,707,151,680 bytes; `logs/phase1-models.txt` and the `models` folder, 2026-12-17). Put them in the `models` folder with these exact names:
+
+| File | Bytes | SHA-256 | Role |
+| --- | --- | --- | --- |
+| `Qwen3.5-4B-Q4_K_M.gguf` | 3,032,091,584 | `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14` | Main brain (Bubba 4B) |
+| `mtp-Qwen3.5-4B-Q4_0.gguf` | 436,417,984 | `ed8be990c89a87df4bfa09201707802fb0a59308ce10cda664a820ee352e71df` | MTP head for Bubba 4B |
+| `Qwen3.5-0.8B-Q4_K_M.gguf` | 532,517,120 | `bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517` | Drafter slot (default) |
+| `Qwen3.5-2B-Q4_K_M.gguf` | 1,280,835,840 | `aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223` | Drafter slot (other choice) |
+| `Ornith-1.5-9B-Q4_K_M.gguf` | 5,780,090,816 | `70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6` | Coding sidecar (Bubba 9B) |
+| `Qwen3-Embedding-0.6B-Q8_0.gguf` | 639,150,592 | `06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439` | Memory embed model |
+| `qwen3-reranker-0.6b-q8_0.gguf` | 639,153,184 | `22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48` | Memory rerank model |
+| `mmproj-Qwen3.5-4B-Q8_0.gguf` | 366,894,560 | `5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654` | Image projector for Bubba 4B |
+
+Hashes come from `logs/phase1-models-sha256.txt` and `logs/phase2-extra-models-sha256.txt` (2026-12-17).
+
+Download pages (match files by name, then check size and SHA-256):
+- Qwen3.5-4B, its MTP head and its image projector: https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF
+- Qwen3.5-0.8B: https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF
+- Qwen3.5-2B: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF
+- Ornith-1.5-9B: https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF
+- Qwen3-Embedding-0.6B: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF
+- Qwen3-Reranker-0.6B: https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF
+
+The launcher tells you if a required file is missing.
+
+## 5. Folders and the project root
+
+**The root is the project folder that holds `scripts\` and `config\`.** If you move the whole project folder to another local drive or folder, set `root` in `config/paths.json` to that folder's path. The root must be the local folder that contains `scripts\bubba_paths.py` and `config\paths.json`, or the launcher cannot start. A network (UNC) path is refused. Every other key is a folder name (or a local full path) inside the root: `models`, `tools`, `data`, `memory`, `jspace`, `graph`, `logs`, `backups`, `vault`, `website`, `temp`.
+
+You can edit `config/paths.json` by hand, or open the website after the first run and use the **Folders** tab: type or browse a path, check that it exists and is writable, then save. The tab never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder.
+
+## 6. First run
+
+1. Double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
+   It reads `config/paths.json` and starts the services in this order:
+   - memory on `127.0.0.1:8084`
+   - J-Space on `127.0.0.1:8087`
+   - graph on `127.0.0.1:8088`
+   - website on `127.0.0.1:8089`
+   - llama-swap on `127.0.0.1:8080` (it loads a model only when a request asks for one)
+2. Open the site in your browser: **http://127.0.0.1:8089**
+3. To stop everything, double-click **`Stop-Bubba.cmd`**.
+
+Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
+
+## 7. Check it works
+
+1. Start the stack with `Start-Bubba.cmd`; wait for `[ok]` for memory, J-Space, graph, website and llama-swap.
+2. Open `http://127.0.0.1:8080/health` in a browser (or run `curl.exe http://127.0.0.1:8080/health`); it must return `{"status":"ok"}`.
+3. Load Bubba 4B: open `http://127.0.0.1:8089`, go to the **Chat** tab and choose model `bubba-4b` (or send a request with `"model": "bubba-4b"` to `http://127.0.0.1:8080/v1/chat/completions`). llama-swap loads the model on demand; the first load takes a few seconds.
+4. Ask one chat question (for example "Reply with OK.") and check that a reply appears.
+5. Run one memory recall check: save a fact, then search for it.
+   - `curl.exe -s http://127.0.0.1:8084/tools/memory_save -H "Content-Type: application/json" -d "{\"text\":\"The launch code is cedar-42.\",\"facts\":[\"The launch code is cedar-42.\"]}"`
+   - `curl.exe -s http://127.0.0.1:8084/tools/memory_search -H "Content-Type: application/json" -d "{\"query\":\"launch code\",\"k\":1}"`
+   - The search reply must contain `cedar-42`.
+6. Double-click **`Stop-Bubba.cmd`**; it stops the saved service processes and checks that ports 8080, 8084, 8087, 8088 and 8089 are closed.
+
+## 8. Change a setting and rebuild the llama-swap config
+
+The llama-swap config is generated from the config files. After you edit `config/drafter.json`, `config/ornith.json`, `config/memory.json`, `config/jspace.json`, `config/graph.json`, `config/website.json` or `config/paths.json`, run:
+
+```
+python -B scripts/phase3_slot_config.py
+```
+
+The script checks hosts, ports and paths, writes a temp file, validates it with `llama-swap.exe -validate`, and only then replaces `config/llama-swap.yaml`. A bad config never lands on disk.
+
+## 9. Licence and revenue cap
+
+- Our own scripts, website and docs are under the MIT License (`LICENSE`).
+- The renamed models keep their upstream licences (`NOTICE`, `MODEL-LICENCES.md`); the base model's licence file is not on disk, so its text is not quoted yet.
+- Revenue cap: none is set yet; the owner must decide any cap before publishing (`MODEL-LICENCES.md`).

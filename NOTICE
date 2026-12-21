@@ -1,0 +1,29 @@
+# NOTICE
+
+BubbaAI is built by MrBubba (the owner).
+Our own scripts, website and documentation are under the MIT License in `LICENSE`.
+The model weights and the third-party tool programs are not covered by that license; their upstream terms are listed below.
+
+## Renamed models: weights unchanged
+
+Bubba names are display names only. The GGUF files keep their upstream filenames and are run unmodified.
+Changes made: the project uses its own display names ("Bubba 4B", "Bubba 0.8B", "Bubba 2B", "Bubba 9B", "Bubba Embed 0.6B", "Bubba Rerank 0.6B"), prompts and settings.
+No changes were made to the weights, architecture, tokenizer or any GGUF file of the base model or the other models.
+
+| Bubba name | Upstream model | Upstream licence (listed on the model card read 2026-12-17) | Source |
+| --- | --- | --- | --- |
+| Bubba 4B | Qwen3.5-4B (`Qwen/Qwen3.5-4B`, Qwen team, Alibaba Cloud; release 2026-03-02) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-4B |
+| Bubba 0.8B | Qwen3.5-0.8B (`Qwen/Qwen3.5-0.8B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-0.8B |
+| Bubba 2B | Qwen3.5-2B (`Qwen/Qwen3.5-2B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-2B |
+| Bubba 9B | Ornith-1.5-9B (`ornith-ai/Ornith-1.5-9B`) | MIT | https://huggingface.co/ornith-ai/Ornith-1.5-9B |
+| Bubba Embed 0.6B | Qwen3-Embedding-0.6B (`Qwen/Qwen3-Embedding-0.6B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-Embedding-0.6B |
+| Bubba Rerank 0.6B | Qwen3-Reranker-0.6B (`Qwen/Qwen3-Reranker-0.6B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B |
+
+Note: the full upstream licence texts and copyright notices are not stored with the model files on disk. See `MODEL-LICENCES.md`.
+
+## Tools (not shipped; downloaded by the reader)
+
+| Tool | Version | Upstream licence | Source |
+| --- | --- | --- | --- |
+| llama.cpp (`llama-server.exe`) | b13435 (1.2.0-dev, commit 0c93da0d7) | MIT (upstream project; the licence text is not copied in the tools folder) | https://github.com/ggml-org/llama.cpp |
+| llama-swap (`llama-swap.exe`) | v284 (d243996) | MIT (see `LICENSE.md` in its release folder) | https://github.com/mostlygeek/llama-swap |

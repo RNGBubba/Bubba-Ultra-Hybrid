@@ -1,0 +1,176 @@
+# Bubba 4B Ultra Hybrid - llama-swap config
+# GENERATED FILE - do not edit by hand.
+# Source: config/drafter.json, config/ornith.json, config/memory.json, config/jspace.json, config/graph.json, config/website.json (folders from config/paths.json)
+#   (edit those files, then run: python -B scripts/phase3_slot_config.py)
+# Selected drafter: bubba-0.8b (Bubba 0.8B) | drafting mode: draft-mtp
+# Ornith MTP: bubba-9b=on, bubba-9b-long=off
+# Port map (plan 01-gameplan.md §4.1, draft 4):
+#   8080 llama-swap front: one OpenAI-compatible address for all clients
+#   8081 Bubba 4B: bubba-4b (Mode A, 32768), bubba-4b-256k (Mode D/E), bubba-4b-coding (Mode B, plain 32768)
+#   8082 drafter slot: bubba-slot (Mode A group) and bubba-slot-256k (Mode D group)
+#   8083 Bubba 9B (Ornith-1.5-9B): bubba-9b (Mode B, 32768), bubba-9b-long (Mode C, 262144)
+#   8084 memory service (scripts/memory_service.py): bubba-memory; data memory/memory.db
+#   8085 bubba-embed (Bubba Embed 0.6B) and 8086 bubba-rerank (Bubba Rerank 0.6B) are started on demand by the memory service, not by llama-swap groups
+#   8087 J-Space service (scripts/jspace_service.py): bubba-jspace; data jspace; no model weights (hosted separately from memory on 8084)
+#   8088 Graph service (scripts/graph_service.py): bubba-graph; data graph/graph.db; no model weights (hosted separately from memory on 8084 and J-Space on 8087)
+#   8089 Website (scripts/website_service.py): bubba-website; static website; local UI, model/service status and tool-loop chat; no model weights
+# Groups (each model ID is in one group only; swap: false + exclusive: true):
+#   main-4k = Mode A (4B + slot): bubba-4b, bubba-slot
+#   main-256k = Mode D/E (4B 256k + slot router): bubba-4b-256k, bubba-slot-256k
+#   coding-short = Mode B (4B plain + Ornith short): bubba-4b-coding, bubba-9b
+#   ornith-long = Mode C (Ornith alone, long): bubba-9b-long
+# All servers bind to 127.0.0.1 only. Disk: install root from config/paths.json.
+healthCheckTimeout: 180
+logLevel: info
+logTimeFormat: "2006-01-02 15:04:05"
+logToStdout: "proxy,upstream,http"
+
+routing:
+  router:
+    use: group
+    settings:
+      groups:
+        main-4k:
+          swap: false
+          exclusive: true
+          members:
+            - "bubba-4b"
+            - "bubba-slot"
+        main-256k:
+          swap: false
+          exclusive: true
+          members:
+            - "bubba-4b-256k"
+            - "bubba-slot-256k"
+        coding-short:
+          swap: false
+          exclusive: true
+          members:
+            - "bubba-4b-coding"
+            - "bubba-9b"
+        ornith-long:
+          swap: false
+          exclusive: true
+          members:
+            - "bubba-9b-long"
+
+models:
+  "bubba-4b":
+    name: "Bubba 4B (Mode A)"
+    cmd: |
+      "E:/Bubba/tools/llama.cpp/b13435/llama-server.exe"
+      --host 127.0.0.1
+      --port 8081
+      --model "E:/Bubba/models/Qwen3.5-4B-Q4_K_M.gguf"
+      --alias bubba-4b
+      --ctx-size 32768
+      --n-gpu-layers 99
+      -lv 4
+      --jinja
+      -ctk q8_0
+      -ctv q8_0
+      -fa on
+      --spec-type draft-mtp
+      --spec-draft-model "E:/Bubba/models/mtp-Qwen3.5-4B-Q4_0.gguf"
+      --spec-draft-n-max 3
+      --spec-draft-type-k q8_0
+      --spec-draft-type-v q8_0
+    proxy: http://127.0.0.1:8081
+  "bubba-4b-256k":
+    name: "Bubba 4B (256k, Mode D/E)"
+    cmd: |
+      "E:/Bubba/tools/llama.cpp/b13435/llama-server.exe"
+      --host 127.0.0.1
+      --port 8081
+      --model "E:/Bubba/models/Qwen3.5-4B-Q4_K_M.gguf"
+      --alias bubba-4b-256k
+      --ctx-size 262144
+      --n-gpu-layers 99
+      -lv 4
+      --jinja
+      -ctk q8_0
+      -ctv q8_0
+      -fa on
+    proxy: http://127.0.0.1:8081
+  "bubba-4b-coding":
+    name: "Bubba 4B (Mode B, coding, plain)"
+    cmd: |
+      "E:/Bubba/tools/llama.cpp/b13435/llama-server.exe"
+      --host 127.0.0.1
+      --port 8081
+      --model "E:/Bubba/models/Qwen3.5-4B-Q4_K_M.gguf"
+      --alias bubba-4b-coding
+      --ctx-size 32768
+      --n-gpu-layers 99
+      -lv 4
+      --jinja
+      -ctk q8_0
+      -ctv q8_0
+      -fa on
+    proxy: http://127.0.0.1:8081
+  "bubba-slot":
+    name: "Slot: Bubba 0.8B"
+    cmd: |
+      "E:/Bubba/tools/llama.cpp/b13435/llama-server.exe"
+      --host 127.0.0.1
+      --port 8082
+      --model "E:/Bubba/models/Qwen3.5-0.8B-Q4_K_M.gguf"
+      --alias bubba-slot
+      --ctx-size 4096
+      --n-gpu-layers 99
+      -lv 4
+      --jinja
+      -ctk q8_0
+      -ctv q8_0
+      -fa on
+    proxy: http://127.0.0.1:8082
+  "bubba-slot-256k":
+    name: "Slot router: Bubba 0.8B"
+    cmd: |
+      "E:/Bubba/tools/llama.cpp/b13435/llama-server.exe"
+      --host 127.0.0.1
+      --port 8082
+      --model "E:/Bubba/models/Qwen3.5-0.8B-Q4_K_M.gguf"
+      --alias bubba-slot-256k
+      --ctx-size 4096
+      --n-gpu-layers 99
+      -lv 4
+      --jinja
+      -ctk q8_0
+      -ctv q8_0
+      -fa on
+    proxy: http://127.0.0.1:8082
+  "bubba-9b":
+    name: "Bubba 9B (Mode B, coding short)"
+    cmd: |
+      "E:/Bubba/tools/llama.cpp/b13435/llama-server.exe"
+      --host 127.0.0.1
+      --port 8083
+      --model "E:/Bubba/models/Ornith-1.5-9B-Q4_K_M.gguf"
+      --alias bubba-9b
+      --ctx-size 32768
+      --n-gpu-layers 99
+      -lv 4
+      --jinja
+      -ctk q8_0
+      -ctv q8_0
+      -fa on
+      --spec-type draft-mtp
+      --spec-draft-n-max 2
+    proxy: http://127.0.0.1:8083
+  "bubba-9b-long":
+    name: "Bubba 9B (Mode C, long, q8_0 KV)"
+    cmd: |
+      "E:/Bubba/tools/llama.cpp/b13435/llama-server.exe"
+      --host 127.0.0.1
+      --port 8083
+      --model "E:/Bubba/models/Ornith-1.5-9B-Q4_K_M.gguf"
+      --alias bubba-9b-long
+      --ctx-size 262144
+      --n-gpu-layers 99
+      -lv 4
+      --jinja
+      -ctk q8_0
+      -ctv q8_0
+      -fa on
+    proxy: http://127.0.0.1:8083

@@ -1,0 +1,31 @@
+{
+  "_comment": "Phase 4: Ornith (Bubba 9B) settings for the llama-swap config generator. Model path is relative to the install root in config/paths.json (folder: models). The generator scripts/phase3_slot_config.py reads this file and config/drafter.json, then writes config/llama-swap.yaml (generated file, do not edit it by hand). Two Ornith IDs share port 8083 because llama-swap lets a model belong to one group only: bubba-9b (Mode B, coding-short, short context) and bubba-9b-long (Mode C, ornith-long, long context). Final Phase 4 setting (2026-12-18): bubba-9b mtp true (4k and 32k pass the 50 tok/s floor only with MTP); bubba-9b-long mtp false (at 262144 ctx the MTP draft KV is 1024 MiB and the pair would not fit on the 12 GB card; MTP off measured 11339 MiB whole GPU, 949 free).",
+  "model": "models/Ornith-1.5-9B-Q4_K_M.gguf",
+  "name": "Ornith-1.5-9B",
+  "host": "127.0.0.1",
+  "port": 8083,
+  "flags": [
+    "--n-gpu-layers 99",
+    "-lv 4",
+    "--jinja",
+    "-ctk q8_0",
+    "-ctv q8_0",
+    "-fa on"
+  ],
+  "mtp_flags": [
+    "--spec-type draft-mtp",
+    "--spec-draft-n-max 2"
+  ],
+  "entries": {
+    "bubba-9b": {
+      "name": "Bubba 9B (Mode B, coding short)",
+      "ctx": 32768,
+      "mtp": true
+    },
+    "bubba-9b-long": {
+      "name": "Bubba 9B (Mode C, long, q8_0 KV)",
+      "ctx": 262144,
+      "mtp": false
+    }
+  }
+}

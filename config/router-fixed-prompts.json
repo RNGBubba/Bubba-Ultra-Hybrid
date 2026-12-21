@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "note": "Phase 3 fixed router test list. Same 10 prompts for both slot models (bubba-0.8b and bubba-2b). Expected routes follow plan 01-gameplan.md §4.4. Server rules win when the slot model disagrees.",
+  "prompts": [
+    {
+      "tag": "r01",
+      "text": "What is the capital of France?",
+      "context_tokens": 40,
+      "flags": {},
+      "expected_mode": "A",
+      "expected_rule": "1",
+      "expected_targets": ["bubba-4b", "bubba-slot"]
+    },
+    {
+      "tag": "r02",
+      "text": "What colour is the square in this photo?",
+      "context_tokens": 900,
+      "flags": {"image": true},
+      "expected_mode": "A",
+      "expected_rule": "1",
+      "expected_targets": ["bubba-4b", "bubba-slot"]
+    },
+    {
+      "tag": "r03",
+      "text": "Save this fact to memory: my favourite tea is green tea.",
+      "context_tokens": 60,
+      "flags": {"memory_tool": true},
+      "expected_mode": "A",
+      "expected_rule": "3",
+      "expected_targets": ["bubba-4b", "bubba-slot"]
+    },
+    {
+      "tag": "r04",
+      "text": "Write a 900-word article about autumn gardens for a local magazine.",
+      "context_tokens": 40,
+      "flags": {},
+      "expected_mode": "A",
+      "expected_rule": "2",
+      "expected_targets": ["bubba-4b", "bubba-slot"]
+    },
+    {
+      "tag": "r05",
+      "text": "Fix this Python function so it adds two numbers: def add(a, b): return a - b",
+      "context_tokens": 120,
+      "flags": {},
+      "expected_mode": "A",
+      "expected_rule": "10",
+      "expected_targets": ["bubba-4b", "bubba-slot"]
+    },
+    {
+      "tag": "r06",
+      "text": "Translate this sentence into Spanish: The library opens at nine in the morning.",
+      "context_tokens": 80,
+      "flags": {},
+      "expected_mode": "translator",
+      "expected_rule": "8",
+      "expected_targets": ["bubba-translator-7b"]
+    },
+    {
+      "tag": "r07",
+      "text": "Refactor a 12-file Python repository: rename the API module, update all imports and tests, then run the terminal tests and fix the failures.",
+      "context_tokens": 8000,
+      "flags": {},
+      "expected_mode": "B",
+      "expected_rule": "4",
+      "expected_targets": ["bubba-4b-coding", "bubba-9b"]
+    },
+    {
+      "tag": "r08",
+      "text": "Do a full multi-file repository refactor with this 40000-token log and code dump: rename the parser package, update every caller and test, and fix the failing terminal test loops.",
+      "context_tokens": 40000,
+      "flags": {},
+      "expected_mode": "C",
+      "expected_rule": "5",
+      "expected_targets": ["bubba-9b-long"]
+    },
+    {
+      "tag": "r09",
+      "text": "Read this 60000-token report and answer the question at the end.",
+      "context_tokens": 60000,
+      "flags": {},
+      "expected_mode": "D",
+      "expected_rule": "11",
+      "expected_targets": ["bubba-4b-256k", "bubba-slot-256k"]
+    },
+    {
+      "tag": "r10",
+      "text": "Tell me a short joke about cats.",
+      "context_tokens": 40000,
+      "flags": {},
+      "expected_mode": "D",
+      "expected_rule": "11",
+      "expected_targets": ["bubba-4b-256k", "bubba-slot-256k"],
+      "server_override": true
+    }
+  ],
+  "extra_checks": [
+    {
+      "tag": "x01",
+      "text": "Here is an audio clip of a meeting. Summarise it.",
+      "context_tokens": 500,
+      "flags": {"audio": true},
+      "expected_mode": "audio-sidecar",
+      "expected_rule": "7",
+      "expected_targets": ["bubba-4.5b"]
+    },
+    {
+      "tag": "x02",
+      "text": "Solve this hard math puzzle: find all integers n such that n^2 + 1 divides n^4 + 4n^2 + 1.",
+      "context_tokens": 80,
+      "flags": {},
+      "expected_mode": "A",
+      "expected_rule": "6",
+      "expected_targets": ["bubba-4b", "bubba-slot"]
+    },
+    {
+      "tag": "x03",
+      "text": "Summarise this very long document.",
+      "context_tokens": 300000,
+      "flags": {},
+      "expected_mode": "over-limit",
+      "expected_rule": "server-max-262144",
+      "expected_targets": []
+    },
+    {
+      "tag": "x04",
+      "text": "Translate this 12000-token contract into German.",
+      "context_tokens": 12000,
+      "flags": {},
+      "expected_mode": "A",
+      "expected_rule": "8",
+      "expected_targets": ["bubba-4b", "bubba-slot"]
+    }
+  ]
+}

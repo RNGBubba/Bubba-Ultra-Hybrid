@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""One shared request guard and port map for every BubbaAI HTTP service.
+
+One port map:
+  llama-swap 8080, Bubba 4B 8081, drafter slot 8082, Ornith 8083,
+  memory service 8084, memory embed 8085, memory rerank 8086,
+  J-Space 8087, graph 8088, website 8089.
+Every service, the launcher, the stop script and the config generator read these
+values. Health checks must prove that the expected service answers, not just
+that any HTTP server returns 200.
+
+Request rules:
+- Host header must be 127.0.0.1 or localhost on the service's own port (403).
+- POST requests must be Content-Type: application/json (415).
+- On GET and POST, if an Origin header is present it must be http://127.0.0.1:<port>
+  or http://localhost:<port> for an allowed port (403 otherwise). For the tool
+  services the only allowed caller is the website on port 8089. Requests with no
+  Origin (local scripts and the website server itself) are allowed after the Host check.
+- POST bodies are capped at 2,000,000 bytes and must be a JSON object (400/413).
+"""
+import json
+import os
+import socket
+import subprocess
+import urllib.request
+from http.server import ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+MAX_BODY_BYTES = 2_000_000
+
+PORTS = {
+    "llama_swap": 8080,
+    "model_4b": 8081,
+    "slot": 8082,
+    "ornith": 8083,
+    "memory": 8084,
+    "memory_embed": 8085,
+    "memory_rerank": 8086,
+    "jspace": 8087,
+    "graph": 8088,
+    "website": 8089,
+}
+FIXED_PORTS = frozenset(PORTS.values())
+SERVICE_PORTS = {"memory": PORTS["memory"], "jspace": PORTS["jspace"],
+                 "graph": PORTS["graph"], "website": PORTS["website"]}
+SERVICE_NAMES = {"memory": "bubba-memory", "jspace": "bubba-jspace",
+                 "graph": "bubba-graph", "website": "bubba-website"}
+CHILD_PORTS = {"embed": PORTS["memory_embed"], "rerank": PORTS["memory_rerank"]}
+WEBSITE_PORT = PORTS["website"]
+
+
+class BodyTooLarge(Exception):
+    pass
+
+
+class LocalHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with no address reuse and exclusive bind on Windows."""
+
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                pass
+        super().server_bind()
+
+
+def port_open(port, host="127.0.0.1", timeout=0.4):
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
+def _endpoint_port(endpoint):
+    try:
+        return int(str(endpoint).rsplit(":", 1)[1])
+    except Exception:
+        return None
+
+
+def port_owner(port):
+    """Return the PID listening on <port> from netstat, or None.
+
+    The state word is not checked (Windows localizes it); a listening socket has
+    foreign port 0. Works for IPv4 and IPv6 lines.
+    """
+    try:
+        r = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=15)
+    except Exception:
+        return None
+    want = int(port)
+    for line in r.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].upper() == "TCP" and _endpoint_port(parts[1]) == want \
+                and _endpoint_port(parts[2]) == 0:
+            try:
+                return int(parts[-1])
+            except Exception:
+                return None
+    return None
+
+
+def require_port_free(port, label, host="127.0.0.1"):
+    """Exit with a clear message when another listener already owns the port."""
+    if port_open(port, host):
+        owner = port_owner(port)
+        who = f"pid {owner}" if owner else "another process"
+        raise SystemExit(f"[FAIL] {label}: port {port} on {host} is already in use by {who}; refusing to start")
+
+
+def _get_json(port, path, timeout=1.0):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}{path}", timeout=timeout) as r:
+            raw = r.read()
+            if r.status != 200:
+                return None
+            try:
+                return json.loads(raw.decode("utf-8", errors="replace"))
+            except Exception:
+                return None
+    except Exception:
+        return None
+
+
+def service_healthy(port, service_name=None, timeout=1.0):
+    """True only when /health answers 200 with status ok and the expected service."""
+    body = _get_json(port, "/health", timeout)
+    if not isinstance(body, dict):
+        return False
+    if body.get("status") != "ok":
+        return False
+    if body.get("port") is not None:
+        try:
+            if int(body["port"]) != int(port):
+                return False
+        except Exception:
+            return False
+    if service_name and body.get("service") != service_name:
+        return False
+    return True
+
+
+def model_healthy(port, alias, timeout=1.5):
+    """True only when a llama-server answers health and lists the expected alias."""
+    body = _get_json(port, "/health", timeout)
+    if not isinstance(body, dict) or body.get("status") != "ok":
+        return False
+    models = _get_json(port, "/v1/models", timeout)
+    if not isinstance(models, dict):
+        return False
+    data = models.get("data")
+    if not isinstance(data, list):
+        return False
+    return any(isinstance(m, dict) and m.get("id") == alias for m in data)
+
+
+def swap_healthy(port=8080, timeout=1.0):
+    """True only when llama-swap answers /health and /running with its JSON shape."""
+    if not port_open(port, "127.0.0.1", timeout=timeout):
+        return False
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/health", timeout=timeout) as r:
+            if r.status != 200:
+                return False
+    except Exception:
+        return False
+    body = _get_json(port, "/running", timeout)
+    return isinstance(body, dict) and isinstance(body.get("running"), list)
+
+
+def host_allowed(host_header, port):
+    host = str(host_header or "").strip().lower()
+    if not host:
+        return False
+    if host == f"127.0.0.1:{int(port)}" or host == f"localhost:{int(port)}":
+        return True
+    if ":" not in host:
+        return int(port) == 80 and host in ("127.0.0.1", "localhost")
+    try:
+        u = urlsplit("//" + host)
+        up = u.port
+    except Exception:
+        return False
+    if u.netloc != host or u.path or u.query or u.fragment or u.username is not None or u.password is not None:
+        return False
+    if u.hostname not in ("127.0.0.1", "localhost"):
+        return False
+    return up in (None, int(port))
+
+
+def origin_allowed(origin_header, port, allowed_ports=None):
+    """Absent Origin is allowed. Present Origin must match an allowed local port."""
+    if origin_header is None or str(origin_header).strip() == "":
+        return True
+    allowed = tuple(int(p) for p in (allowed_ports if allowed_ports is not None else (port,)))
+    origin = str(origin_header).strip().lower()
+    try:
+        u = urlsplit(origin)
+        up = u.port
+    except Exception:
+        return False
+    if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost"):
+        return False
+    if up not in allowed or u.path or u.query or u.fragment or u.username is not None or u.password is not None:
+        return False
+    return True
+
+
+def content_type_is_json(header):
+    ctype = str(header or "").split(";", 1)[0].strip().lower()
+    return ctype == "application/json"
+
+
+def read_json_object(handler):
+    """Read a capped JSON object body from a BaseHTTPRequestHandler."""
+    raw_len = handler.headers.get("Content-Length")
+    try:
+        n = int(raw_len or 0)
+    except Exception:
+        raise ValueError("Content-Length must be an integer")
+    if n < 0:
+        raise ValueError("Content-Length must be zero or more")
+    if n == 0:
+        return {}
+    if n > MAX_BODY_BYTES:
+        raise BodyTooLarge(f"request body is too large (max {MAX_BODY_BYTES} bytes)")
+    raw = handler.rfile.read(n)
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise ValueError("request body must be valid JSON")
+    if not isinstance(body, dict):
+        raise ValueError("request body must be a JSON object")
+    return body

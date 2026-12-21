@@ -1,0 +1,131 @@
+# Words List
+
+This is the plain-word list for the new BubbaAI build. It lives in `90 Reference\`. Every technical word used in a vault note has a plain meaning here (or in that note). If a word is missing, add it here.
+
+Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and the Phase 0 notes. Numbers marked "estimate" are worked out from reports, not measured on this PC.
+
+| Word | Plain meaning |
+| --- | --- |
+| 127.0.0.1 | The local address that means "this PC only". Servers listen here; other computers cannot connect. |
+| Acceptance rate (draft acceptance) | The share of draft tokens the main model accepts in one check. Measured 62.9% (83 of 132) for MTP at 256k on Bubba 4B (Phase 2); Phase 3: `draft-mtp` 39.66% at 4k and 48.39% at 32k, `draft-simple` 35.6–46.3%. |
+| Agent work (agentic workflow) | The model takes several steps and calls tools to finish a task, instead of giving one answer. |
+| Mode budget with add-ons (Phase 7) | With graph + J-Space live and one memory search: A 7717 MiB / 13.68 GB; B 10879 MiB / 17.68 GB (1.52 GB RAM left, 371 MiB under 11250); C 11527 MiB / 14.34 GB (761 MiB card free, pair ephemeral); D 10349 MiB / 13.42 GB. Graph delta 0 MiB VRAM, +0.01–0.03 GB RAM; J-Space 0 MiB, +0.01–0.02 GB. |
+| Mode budget with add-ons (Phase 9 Part 3) | One pass on the final build with the website live too (no game running, idle GPU 730 MiB from desktop apps): A 7965 MiB / 13.93 GB; B **11356 MiB (106 over the 11250 mark, 932 card free) / 17.89 GB — FAIL on GPU only**; C 11814 MiB (474 card free) / 14.52 GB; D 10622 MiB / 13.59 GB. Website delta 0 MiB, +0.01–0.04 GB RAM. |
+| API | Application Programming Interface: a way for one program to ask another program for something, like a menu of requests. Here: the local server's web addresses. |
+| Architecture | The main parts of the system and how they connect. |
+| Backup | A saved copy made before a change, so the old state can be restored. |
+| Baseline (VRAM baseline) | The VRAM that other programs use when no project model is loaded. Here about 497 MiB on 2026-12-17. |
+| Benchmark | A fixed test that gives a number to compare. Here: speed tests on this PC. |
+| Build (build number) | One compiled version of llama.cpp, named by a number. Here build 13435, commit 0c93da0d7, built 2026-12-17 with Clang 22.1.8. |
+| Client-side tools | Tools that the calling program runs. The caller sends the tool list in its request, runs the tool, and sends the result back to the model. |
+| Cold load | The time from starting a model server (model not loaded yet) until the first request is answered. A warm start reuses a loaded model. Phase 3 through llama-swap: 4B 4.29–4.32 s (5.26 s with the MTP head), slot 2.26–2.27 s, 4B-256k 4.28–4.30 s, slot-256k 2.29–2.34 s. Phase 4 through llama-swap: `bubba-4b` 5.29 s, `bubba-slot` 2.32 s, `bubba-9b` (Ornith 32k) 5.79 s, `bubba-4b-coding` 4.31 s, `bubba-9b-long` (Ornith 262144 ctx) 5.74 s. |
+| Commit | A fixed version of source code, named by a short code. Here 0c93da0d7. |
+| Config generator | The script that writes a config file from a small settings file. Here `scripts/phase3_slot_config.py` writes `config/llama-swap.yaml` from `config/drafter.json` and `config/ornith.json`, validates `config/memory.json`, `config/jspace.json`, `config/graph.json` and `config/website.json`, and checks the result with llama-swap `-validate` (Phase 8: valid, 7 models, 0 peers; graph and website add 0 models). Do not edit the generated file by hand. |
+| Context, k | All the text a model can see at one time. 4k = 4,000 tokens; 256k = 256,000 tokens. |
+| CPU | The main processor of the computer (here: Intel i5-6600K). It can also run small models, slower than the GPU. |
+| CUDA | NVIDIA's software layer that lets programs use the GPU. |
+| Data flow | The path data takes through the system, step by step. |
+| Dependency | A part that another part needs in order to work (a program, file or service). |
+| Development pass | One work session where we change, test or plan something. |
+| DLL | Dynamic Link Library: a file with code that a Windows program loads and uses at run time (for example `ggml-cuda.dll`). |
+| Drafter | A small model that guesses tokens ahead to raise speed. The main model checks the guesses in one pass. Here the slot model also routes requests. Phase 3: the slot model as drafter (`draft-simple`) was about half speed; the separate MTP head (`draft-mtp`) was the winner. |
+| Draft-simple | Drafting mode that uses the slot model itself as the draft model (`--spec-type draft-simple`). Phase 3: tokenizer matched and drafts were accepted, but it was 46.9–53.7% slower than plain; not used. |
+| Embedding model | A model that turns text into number lists so similar text can be found. |
+| Engine | The program that runs a model on the GPU. Here llama.cpp (`llama-server.exe`). |
+| Estimate | A number worked out from reports, not measured on this PC. |
+| Exit code | A number a program returns when it ends. 0 usually means success; other numbers mean a failure. |
+| Fabricate | To make something up. Never invent code, numbers or test results. |
+| Flash Attention (FA) | A faster attention method inside llama.cpp. Here `-fa on` is used with q8_0 KV cache; llama.cpp says flash attention is required for a quantized V cache. |
+| GGUF | A one-file model format used by llama.cpp. |
+| GPU | Graphics processing unit: the graphics card (here: RTX 3060 12 GB). |
+| Graph RAG | Search that follows the links in a knowledge graph to gather context for the model. Phase 7 graph service: lexical seed search (word overlap) + link walk up to N hops (default 2, max 3), returning reached notes, paths, `best_path` and a context block; no embeddings and no reranker. |
+| Graph service | The local tool service for linked notes and Graph RAG. Phase 7: `127.0.0.1:8088`, `scripts\graph_service.py`, config `config\graph.json`, SQLite `E:\Bubba\graph\graph.db`; no model weights (0 MiB VRAM, +0.01–0.03 GB RAM); tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`. |
+| Graph note | One node in the graph service: id, unique title, text and optional tags; stored in the `notes` table. |
+| Graph link (edge) | A typed edge between two graph notes with a relation word, for example `Orchid Room -[keeps]-> Hidden store`; stored in `links`, unique per source, target and relation; a reverse walk shows `B <-[rel]- A`. |
+| `graph_search` / `graph_get` | Graph RAG search tool (query, hops, k) returning reached notes, paths, `best_path` and context; and a look-up tool for one note's linked neighbourhood (called `graph_get` to avoid a duplicate name with memory's `graph_lookup`). |
+| `graph_add_note` / `graph_add_link` | Tools that create a note (title, text, tags) and a typed link (source, target, relation) in the graph service. |
+| `best_path` | The longest readable path returned by `graph_search` from its best seed, for example `Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9` (two hops). |
+| Two-hop test | The Phase 7 plan test: add 3 linked notes, ask a question that needs two links, and check the answer shows the linked path. Result 3/3 PASS with real `bubba-4b`; 1 `graph_search` call per run. |
+| Group (llama-swap group) | A llama-swap setting that ties model entries together. `main-4k` = [bubba-4b, bubba-slot] (Mode A); `main-256k` = [bubba-4b-256k, bubba-slot-256k] (Mode D); `coding-short` = [bubba-4b-coding, bubba-9b] (Mode B); `ornith-long` = [bubba-9b-long] (Mode C). `swap: false` lets members load together; `exclusive: true` unloads the other group when one group loads. A model ID can sit in one group only. |
+| HDD, SSD | HDD = hard disk drive (slower, larger; here E: 2 TB). SSD = solid-state drive (faster, smaller; here F: 256 GB). |
+| Health check | A small test request that shows a server is up and ready. |
+| J-Space | The project's workspace service on `127.0.0.1:8087` (`scripts\jspace_service.py`, config `config\jspace.json`, data `E:\Bubba\jspace\`). The model writes numbered steps and scratch reasoning there with tools (`jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`) and can read them back in later steps. Phase 6: no model weights, no GPU, +0.01–0.03 GB RAM; 12/12 multi-step runs passed. |
+| Attach way | How the tools reach the model. The chosen way is **client-side tools** over `/v1/chat/completions`: the caller sends the tool schemas, the model replies with tool calls, the caller runs them and sends the results back. Memory (Phase 5), J-Space (Phase 6) and graph (Phase 7) use this way; MCP stdio was not used. The Phase 7 two-hop plan test made 1 `graph_search` call per run over this path. |
+| Workspace (J-Space) | One saved J-Space task: a JSON file under `E:\Bubba\jspace\` with id, task, created/updated times and numbered steps. |
+| Atomic write | Saving a file by writing a temporary file in the same folder and then renaming it over the old file (`os.replace`), so a crash cannot leave a half-written file. J-Space uses this for every workspace save. |
+| Cache reuse (`cache_n`) | The number of prompt tokens llama-server reused from the prompt cache on a request. 0 when prompt cache is off. Phase 6 J-Space matrix with cache on: `cache_n` about 1848–1870 in the write session and 674–731 in read-back, reused after round 1. |
+| Knowledge base | The place where project knowledge is kept for later readers. |
+| Knowledge graph | A set of notes (nodes) joined by edges (links). |
+| KV cache, fp16, q8_0 | KV cache = the memory a model keeps for the text it has read; it grows with context. fp16 = normal 16-bit storage. q8_0 = 8-bit storage (about half the size, slightly less exact). |
+| llama.cpp, llama-server | llama.cpp = the program that runs GGUF model files on the GPU. llama-server = its local server. |
+| llama-swap | A small local proxy that loads and unloads model servers on demand behind one web address. |
+| Load line | The log line that shows a model file was loaded (for example the model name and the load result). |
+| Load mode (A–E) | Named sets of loaded models from the plan. A = Bubba 4B + drafter slot (default, 5.1 GB estimate at 4k; **measured Phase 3: 5199 MiB with 0.8B slot, 5919 MiB with 2B, whole GPU**; Phase 4 with MTP: 5780 MiB). B = Bubba 4B + Ornith at short context (10.36 GB estimate, tight; **measured Phase 4 at 32k for both: 10371 MiB whole GPU, 1917 MiB free, RAM 16.42 GB**; final config with Ornith MTP on: **10733 MiB whole GPU, 1555 MiB free, RAM 17.60 GB**). C = Ornith alone at long context (10.83 GB estimate, tight; **measured Phase 4 at 262144 ctx: 11339 MiB whole GPU, 949 MiB free**). D = Bubba 4B at 256k + slot model as router only (9.3 GB estimate; **measured Phase 3 plain: 10131 MiB with 0.8B slot, 10851 MiB with 2B**). E = Bubba 4B alone at 256k (7.9 GB estimate; measured Phase 2: 9388 MiB; Phase 3 via llama-swap 9368 MiB). Phase 3 also measured 4B at 128k + slot: 7316 MiB (0.8B) / 8038 MiB (2B). |
+| Main brain | The model that answers most requests. Here: Bubba 4B. |
+| max_tokens (output token limit) | The most output tokens a request allows. `finish_reason=length` means the reply stopped at this limit before finishing. llama.cpp counts reasoning (thinking) tokens in this limit too: in Phase 4 Ornith spent 4096 and 8192 tokens thinking on the coding task and wrote no code until thinking was turned off. |
+| MCP, stdio MCP | Model Context Protocol: a standard way to give a model tools as small server programs. Stdio MCP = a tool program the server starts and talks to through input/output pipes (experimental in llama.cpp). |
+| Memory | The add-on memory system: six linked tiers, a unified graph and Graph RAG, run as a local service with tools. |
+| mmproj (projector) | Multimodal projector: a small extra GGUF file that turns an image into tokens the model can read. Here `mmproj-Qwen3.5-4B-Q8_0.gguf`, needed for image input. |
+| Model | A trained file of numbers that reads text and writes a reply. |
+| MTP (multi-token prediction) | A head trained with the model that guesses several tokens ahead. For the chosen ggml-org 4B file the head is a separate GGUF (`mtp-Qwen3.5-4B-Q4_0.gguf`), loaded as a draft model; the main file has no MTP tensors. Ornith (Bubba 9B) carries its own MTP layer inside the main GGUF (33 blocks, 15 `blk.32.*` tensors): `--spec-type draft-mtp --spec-draft-n-max 2` needs no extra file. |
+| Note | One text file in the vault. |
+| Phase | One step in the project work plan (`E:\Bubba\GamePlan\01-gameplan.md` §7). |
+| Planned note (stub) | A short note (also called a stub) that holds a place for a full note written in the phase named in the stub. |
+| Port | A number that names one network door on this PC (for example 8080). All project ports bind to `127.0.0.1`. |
+| Pre-flight check | A set of checks run before normal use, to find known problems early. |
+| Prefill | A request that gives the start of the assistant reply and asks the model to continue it. |
+| Prompt cache | Saved prompt state reused between requests to save work. |
+| Prompt processing (prefill speed) | The step where the server reads the prompt before it starts writing output. Measured in tok/s; it took most of the wall time at 128k and 256k. |
+| Proxy | A program in front of other servers. Clients use one address; the proxy sends each request to the right server. |
+| Quant (quantized model file) | A model file stored at lower precision to use less memory. Q4_K_M is about 4 bits per weight, medium quality. Q8_0 is 8 bits per weight, more exact. |
+| RAM | Main computer memory (here 32 GB, with a 60% limit = 19.2 GB). |
+| Recall test | A test: save facts, start a new session, ask a question, and check the model finds the right fact. |
+| Repository (repo) | A place where files are kept, often with their version history. Here: the model download pages (Hugging Face) and, for publishing, the GitHub code repo and the Hugging Face model repo. |
+| Required tool call | A request that tells the model it must call a tool (`tool_choice=required`). The model can still write prose instead and hit `max_tokens` (seen on 4B with thinking on and a prompt unrelated to the tool; a realistic weather prompt passed). |
+| Reranker | A model that puts found text in order of relevance. |
+| Router | A small model or rule that reads a request and picks the path or the tool. Here `scripts/router.py`: the slot model labels the request, then fixed server rules can override it. |
+| Router decision | One JSON line logged for each routed request (tag, slot model, label, mode, group, targets, drafting, rule, reason) in `logs/router-decisions.jsonl`. |
+| Server | A local program on `127.0.0.1` (this PC only) that offers models and tools. |
+| Service | A local program that runs on this PC and answers requests. Here: memory on 8084, J-Space on 8087, graph on 8088 and the website on 8089 are local services. |
+| Website (trainer website) | The local-only site on `127.0.0.1:8089` (`scripts\website_service.py`, config `config\website.json`, static files `E:\Bubba\website\`). It shows model and service state, the graph trail, and a tool-loop chat. Python standard library only; no model weights; 0 MiB VRAM and +0.02–0.03 GB RAM in Modes A–D (Phase 8). |
+| Tool loop | The back-and-forth in website chat: the site sends the message and tool schemas to llama-swap; the model asks for a tool; the site runs it on the service and sends the result back; this repeats up to 8 rounds until the model answers. Phase 8 tested graph, memory, J-Space and plain chats. |
+| Host guard | A check in the website service that rejects requests whose `Host` header is not `127.0.0.1` or `localhost` (HTTP 403), so only local browser requests are served. |
+| SHA-256 (hash, checksum) | A fingerprint of a file. If one byte changes, the fingerprint changes. Used to prove a download is complete and unchanged. |
+| Sidecar | An extra model that loads only when a task needs it. |
+| Six linked tiers | The six storage layers of the new memory system. |
+| Slot entry | The llama-swap model entry for the drafter slot, generated from `drafter.model` on port 8082 (`bubba-slot` for Mode A, `bubba-slot-256k` for Mode D). |
+| Smoke test | A quick test that shows the main path works (for example the server starts and answers one request). It is not a full test or benchmark. |
+| Stack | The set of parts that make up the system. |
+| Stack overflow (tokenizer crash) | A crash when a program runs out of its small working memory. In llama.cpp issue #21919, a long prompt made the tokenizer recurse until the stack overflowed. |
+| Swap-in | Unload one model from the GPU and load another in its place. |
+| Swap time | The time to switch loaded sets. Phase 3 through llama-swap: swap back Mode D → Mode A 7.03 s (trigger requests); forward Mode A → D 6.61–6.68 s (unload all + two cold loads). Phase 4 through llama-swap: A → B 10.100 s, B → A 8.185 s, A → C 5.738 s, C → A 8.123 s. Plan budget 30 s. |
+| System prompt injection | Putting memory or graph text into the system message (the instruction text sent to the model) instead of using a tool call. |
+| Teaching resource | Writing that explains ideas so a reader with zero knowledge can follow. |
+| Thinking mode, thinking block | Thinking mode = the model writes its reasoning steps before the answer. The thinking block is the part with those steps. |
+| Token, tok/s | A token is a small piece of text (about 3/4 of a word). tok/s = tokens per second = output speed. |
+| Tokenizer | The part that splits text into tokens. Two models with the same tokenizer split text the same way, which a drafter needs. A tokenizer match is proof from the server log (Phase 3: main 4B and 0.8B/2B draft logs all showed BPE, `n_vocab` 248320, `pre qwen35`, and draft tokens were accepted). |
+| Tool call (function call) | The model asks the server to run a function (for example "search memory" or "write a J-Space step") and gets the result back. Phase 6 J-Space matrix: 5–7 write-session calls (open, writes, read) and 1 read-back call. Phase 7 graph plan test: 1 `graph_search` call per run. |
+| Tool service | A local service the model can call through a tool call. Memory runs on 8084, J-Space on 8087, graph on 8088; all three use client-side tools, and the website on 8089 connects them to its chat box (priority memory > J-Space > graph). |
+| Unified graph | The knowledge graph inside the memory system (`graph_nodes` / `graph_edges`), used for six-tier linking and `graph_lookup` on 8084. Different from the Phase 7 graph service on 8088 (`E:\Bubba\graph\graph.db`), which holds user-facing linked notes; see [[Graph and Graph RAG]]. |
+| Vault | A folder of notes that link to each other. Here: `E:\Bubba\vault`. |
+| Verbosity level (`-lv`) | How much detail the llama.cpp log prints. The default is 3; `-lv 4` adds the build line and the device lines. |
+| VRAM | Memory on the graphics card (GPU). Here: 11.0 GB usable (estimate). |
+| WikiLink | An Obsidian link written as `[[Note name]]`. It opens another note and joins the notes into a graph. |
+| XML | A text format with tags like `<tag>...</tag>`. Here: tool calls printed as tagged text instead of the normal tool-call format. |
+| Chunk | A small piece of saved text that gets an embedding and is searched. Here one chunk per fact. |
+| Cosine similarity | A number from -1 to 1 that shows how close two number lists (vectors) point in the same direction; used to rank text by meaning. |
+| Embedding | The list of numbers (here 1024) that an embedding model makes from text. |
+| Ephemeral mode | A setting where the memory pair is loaded for one request and unloaded right after. Used beside Mode C (`bubba-9b-long`) so the pair is never kept resident there. |
+| Memory pair | The two memory models together: Bubba Embed 0.6B and Bubba Rerank 0.6B. Measured Phase 5: +1950 MiB whole GPU and +2.06 GB RAM on GPU; +2.03 GB RAM after load on CPU (peak 10.57 GB). |
+| Memory policy | The rule the memory service uses per request to pick GPU or CPU/RAM from live free VRAM and used RAM (config `memory.json`: GPU when free VRAM ≥ 2400 MiB and no tight mode; else CPU/RAM, both resident when RAM allows, one at a time when not; unload after request in ephemeral modes). |
+| On-demand load | Start a model server only when a request needs it and stop it when done, instead of keeping it loaded. The memory service does this for its two child servers (ports 8085/8086). |
+| Top-1 hit (recall) | A search result where the right fact is the first result (rank 1). Phase 5 recall: 18 of 18 runs top-1. |
+| Triple (subject, relation, object) | Three words that make one graph edge, for example ("RTX 3060", "connected_to", "monitoring station"). |
+| Unified graph | One graph of nodes and edges shared by all six memory tiers (`graph_nodes`, `graph_edges` in `memory.db`). |
+
+## Related notes
+
+- [[Start Here]]
+- [[Index]]
+- [[Vault Rules - HARD]]
+- [[Fresh Project - Stack]]

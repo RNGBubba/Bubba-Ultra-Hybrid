@@ -1,0 +1,32 @@
+{
+  "_comment": "Phase 7 graph service settings. Paths are relative to the install root in config/paths.json (folders: graph, logs). The generator scripts/phase3_slot_config.py validates this file and lists the service in the generated config/llama-swap.yaml header (it adds no llama-swap models or groups). scripts/graph_service.py reads this file. The graph service is a loopback-only HTTP tool service on port 8088 with no model weights; notes, links and search rows live in the configured SQLite database (graph/graph.db). Memory owns 8084 (children 8085/8086) and J-Space owns 8087, so the graph uses the next free tool-service port 8088.",
+  "service": {
+    "name": "bubba-graph",
+    "host": "127.0.0.1",
+    "port": 8088,
+    "data_dir": "graph",
+    "database": "graph/graph.db",
+    "ram_limit_gb": 19.2,
+    "max_notes": 2000,
+    "max_links": 8000,
+    "max_title_chars": 200,
+    "max_text_chars": 8000,
+    "default_hops": 2,
+    "max_hops": 3,
+    "max_paths": 40,
+    "max_search_seeds": 5,
+    "request_timeout_s": 30,
+    "log_file": "logs/phase7-graph-service.log",
+    "request_log": "logs/phase7-graph-requests.jsonl"
+  },
+  "tools": [
+    "graph_add_note",
+    "graph_add_link",
+    "graph_search",
+    "graph_get",
+    "graph_update_note",
+    "graph_update_link",
+    "graph_delete_note",
+    "graph_delete_link"
+  ]
+}

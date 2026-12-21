@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""No-model test: shared Host/Origin/Content-Type guard on memory, J-Space and graph.
+
+Starts the three small services on temporary ports with temporary data/config
+copies under tmp/ and checks 403/415 responses. No model is loaded. The live
+memory.db and graph.db are only read (hash check at start and end).
+"""
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import time
+import http.client
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import service_guard as sg  # noqa: E402
+
+OUT_JSON = bp.LOGS / "phase9-service-guard-test.json"
+TEST_DIR = bp.TEMP / "_phase9_guard_test"
+
+
+def sha(path):
+    if not path.exists():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def db_state(db_path):
+    """Hash the database file plus -wal and -shm so a write cannot hide in the side files."""
+    return {suffix: sha(Path(str(db_path) + suffix)) for suffix in ("", "-wal", "-shm")}
+
+
+def request(port, method, path, body=None, host=None, origin=None, ctype="application/json"):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    headers = {"Host": host or f"127.0.0.1:{port}"}
+    if origin is not None:
+        headers["Origin"] = origin
+    if body is not None:
+        headers["Content-Type"] = ctype
+    data = body if isinstance(body, (bytes, str)) else json.dumps(body)
+    conn.request(method, path, body=data, headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read()
+    conn.close()
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        parsed = raw.decode("utf-8", errors="replace")
+    return resp.status, parsed
+
+
+def start(script, cfg, port, wait_port):
+    logf = open(TEST_DIR / f"{script.stem}.stdout.log", "w", encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, "-B", str(bp.ROOT / "scripts" / script.name),
+                             "--config", str(cfg), "--port", str(port)],
+                            cwd=str(bp.ROOT), stdout=logf, stderr=subprocess.STDOUT)
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < 25:
+        try:
+            st, _ = request(wait_port, "GET", "/health")
+            if st == 200:
+                return proc, logf
+        except Exception:
+            pass
+        if proc.poll() is not None:
+            break
+        time.sleep(0.15)
+    raise RuntimeError(f"{script.name} did not start; log: {logf.name}")
+
+
+def stop(proc, logf, port):
+    try:
+        request(port, "POST", "/admin/shutdown", {})
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        proc.kill()
+    try:
+        logf.close()
+    except Exception:
+        pass
+
+
+def main():
+    res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
+    checks = res["checks"]
+    if TEST_DIR.exists():
+        shutil.rmtree(TEST_DIR)
+    TEST_DIR.mkdir(parents=True, exist_ok=True)
+    live_mem = db_state(bp.MEMORY / "memory.db")
+    live_graph = db_state(bp.GRAPH / "graph.db")
+    res["live_memory_db_hashes"] = live_mem
+    res["live_graph_db_hashes"] = live_graph
+
+    # shared helper unit checks
+    checks["guard_host_ok"] = sg.host_allowed("127.0.0.1:8084", 8084) and sg.host_allowed("localhost:8084", 8084)
+    checks["guard_host_bad"] = not sg.host_allowed("evil.example:8084", 8084) and not sg.host_allowed("192.168.1.5:8084", 8084)
+    checks["guard_origin_website_only"] = (
+        sg.origin_allowed("http://127.0.0.1:8089", 8084, allowed_ports=(8089,))
+        and sg.origin_allowed("http://localhost:8089", 8084, allowed_ports=(8089,))
+        and not sg.origin_allowed("http://127.0.0.1:8084", 8084, allowed_ports=(8089,))
+        and not sg.origin_allowed("http://evil.example:8089", 8084, allowed_ports=(8089,))
+        and not sg.origin_allowed("null", 8084, allowed_ports=(8089,))
+        and sg.origin_allowed(None, 8084, allowed_ports=(8089,)))
+    checks["guard_json_ct"] = sg.content_type_is_json("application/json") and sg.content_type_is_json("Application/JSON; charset=utf-8") and not sg.content_type_is_json("text/plain") and not sg.content_type_is_json(None)
+
+    # temp configs
+    mem_cfg = json.loads((bp.CONFIG / "memory.json").read_text(encoding="utf-8"))
+    mem_cfg["service"]["database"] = "tmp/_phase9_guard_test/memory/memory.db"
+    mem_cfg["service"]["data_dir"] = "tmp/_phase9_guard_test/memory"
+    mem_cfg_path = TEST_DIR / "memory.json"
+    mem_cfg_path.write_text(json.dumps(mem_cfg, indent=2), encoding="utf-8")
+
+    graph_cfg = json.loads((bp.CONFIG / "graph.json").read_text(encoding="utf-8"))
+    graph_cfg["service"]["database"] = "tmp/_phase9_guard_test/graph/graph.db"
+    graph_cfg["service"]["data_dir"] = "tmp/_phase9_guard_test/graph"
+    graph_cfg["service"]["log_file"] = "tmp/_phase9_guard_test/graph/service.log"
+    graph_cfg["service"]["request_log"] = "tmp/_phase9_guard_test/graph/requests.jsonl"
+    graph_cfg_path = TEST_DIR / "graph.json"
+    graph_cfg_path.write_text(json.dumps(graph_cfg, indent=2), encoding="utf-8")
+
+    jspace_cfg = json.loads((bp.CONFIG / "jspace.json").read_text(encoding="utf-8"))
+    jspace_cfg["service"]["data_dir"] = "tmp/_phase9_guard_test/jspace"
+    jspace_cfg["service"]["log_file"] = "tmp/_phase9_guard_test/jspace/service.log"
+    jspace_cfg["service"]["request_log"] = "tmp/_phase9_guard_test/jspace/requests.jsonl"
+    jspace_cfg_path = TEST_DIR / "jspace.json"
+    jspace_cfg_path.write_text(json.dumps(jspace_cfg, indent=2), encoding="utf-8")
+
+    procs = []
+    try:
+        g_proc, g_log = start(bp.ROOT / "scripts/graph_service.py", graph_cfg_path, 18088, 18088)
+        procs.append((g_proc, g_log, 18088))
+        m_proc, m_log = start(bp.ROOT / "scripts/memory_service.py", mem_cfg_path, 18084, 18084)
+        procs.append((m_proc, m_log, 18084))
+        j_proc, j_log = start(bp.ROOT / "scripts/jspace_service.py", jspace_cfg_path, 18087, 18087)
+        procs.append((j_proc, j_log, 18087))
+
+        cases = {
+            "graph": (18088, "/tools/graph_search", {"query": "x"}, graph_cfg["service"]["name"]),
+            "memory": (18084, "/admin/unload", {}, mem_cfg["service"]["name"]),
+            "jspace": (18087, "/tools/jspace_list", {}, jspace_cfg["service"]["name"]),
+        }
+        for name, (port, path, body, svc_name) in cases.items():
+            st, _ = request(port, "POST", path, body, host=f"evil.example:{port}")
+            checks[f"{name}_bad_host_403"] = st == 403
+            st, _ = request(port, "POST", path, body, origin="http://evil.example")
+            checks[f"{name}_bad_origin_403"] = st == 403
+            st, _ = request(port, "POST", path, body, origin=f"http://127.0.0.1:{port}")
+            checks[f"{name}_own_origin_403"] = st == 403
+            st, _ = request(port, "POST", path, body, origin="http://evil.example", ctype="text/plain")
+            checks[f"{name}_bad_origin_text_plain_403"] = st == 403
+            st, _ = request(port, "POST", path, body, origin="http://127.0.0.1:8089", ctype="text/plain")
+            checks[f"{name}_text_plain_415"] = st == 415
+            st, _ = request(port, "GET", "/health", host=f"evil.example:{port}")
+            checks[f"{name}_get_bad_host_403"] = st == 403
+            st, _ = request(port, "GET", "/health", origin="http://evil.example")
+            checks[f"{name}_get_bad_origin_403"] = st == 403
+            st, _ = request(port, "GET", "/health", origin=f"http://127.0.0.1:{port}")
+            checks[f"{name}_get_own_origin_403"] = st == 403
+            st, body = request(port, "GET", "/health", origin="http://127.0.0.1:8089")
+            checks[f"{name}_get_website_origin_ok"] = (
+                st == 200 and isinstance(body, dict) and body.get("status") == "ok"
+                and body.get("service") == svc_name and body.get("port") == port)
+            st, body = request(port, "POST", path, body, origin="http://127.0.0.1:8089", ctype="application/json")
+            checks[f"{name}_website_origin_ok"] = (
+                st == 200 and isinstance(body, dict) and body.get("ok") is True)
+        # live models/db untouched by guard probes
+        checks["live_memory_db_unchanged"] = db_state(bp.MEMORY / "memory.db") == live_mem
+        checks["live_graph_db_unchanged"] = db_state(bp.GRAPH / "graph.db") == live_graph
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {e}"
+        checks["error"] = False
+    finally:
+        for proc, logf, port in procs:
+            stop(proc, logf, port)
+
+    # memory service must refuse a non-loopback bind and a path outside the root
+    bad_host = subprocess.run([sys.executable, "-B", str(bp.ROOT / "scripts/memory_service.py"),
+                               "--config", str(mem_cfg_path), "--host", "0.0.0.0"],
+                              cwd=str(bp.ROOT), capture_output=True, text=True, timeout=30)
+    checks["memory_host_0000_refused"] = bad_host.returncode != 0 and "127.0.0.1" in (bad_host.stdout + bad_host.stderr)
+    bad_cfg = json.loads(mem_cfg_path.read_text(encoding="utf-8"))
+    bad_cfg["service"]["database"] = "C:/outside_root/memory.db"
+    bad_cfg_path = TEST_DIR / "memory_badpath.json"
+    bad_cfg_path.write_text(json.dumps(bad_cfg), encoding="utf-8")
+    bad_path = subprocess.run([sys.executable, "-B", str(bp.ROOT / "scripts/memory_service.py"),
+                               "--config", str(bad_cfg_path)],
+                              cwd=str(bp.ROOT), capture_output=True, text=True, timeout=30)
+    checks["memory_outside_path_refused"] = bad_path.returncode != 0 and "inside the install root" in (bad_path.stdout + bad_path.stderr)
+
+    # a foreign listener on the service port must make the service start fail loudly
+    import socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    busy_port = sock.getsockname()[1]
+    try:
+        busy = subprocess.run([sys.executable, "-B", str(bp.ROOT / "scripts/memory_service.py"),
+                               "--config", str(mem_cfg_path), "--port", str(busy_port)],
+                              cwd=str(bp.ROOT), capture_output=True, text=True, timeout=30)
+    finally:
+        sock.close()
+    checks["memory_port_conflict_refused"] = (
+        busy.returncode != 0 and "already in use" in (busy.stdout + busy.stderr))
+    shutil.rmtree(TEST_DIR, ignore_errors=True)
+
+    res["pass"] = bool(checks) and all(v is True for v in checks.values())
+    res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    for k, v in checks.items():
+        print(f"{k}: {v}")
+    print("RESULT:", "PASS" if res["pass"] else "FAIL")
+    return 0 if res["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

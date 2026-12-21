@@ -1,0 +1,15 @@
+{
+  "_comment": "Single source of every BubbaAI folder. root may be on any drive. Other keys are folder names (or full paths) relative to root. All services, scripts and the config generator read this file. Defaults point inside the install root.",
+  "root": "E:/Bubba",
+  "models": "models",
+  "tools": "tools",
+  "data": "data",
+  "memory": "memory",
+  "jspace": "jspace",
+  "graph": "graph",
+  "logs": "logs",
+  "backups": "backups",
+  "vault": "vault",
+  "website": "website",
+  "temp": "tmp"
+}

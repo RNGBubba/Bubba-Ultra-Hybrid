@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="BubbaAI local model room: Bubba 4B Ultra Hybrid models, memory, J-Space and graph on 127.0.0.1.">
+  <title>BubbaAI · Local Model Room</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#overview">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="#overview" aria-label="BubbaAI — Overview">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" width="38" height="38">
+          <rect x="1" y="1" width="38" height="38" fill="#1c1b15"/>
+          <rect x="5" y="5" width="30" height="30" fill="none" stroke="#f2ecdb" stroke-width="1"/>
+          <text x="20" y="28.5" text-anchor="middle" font-family="Palatino Linotype, Book Antiqua, Georgia, serif" font-size="25" font-weight="700" fill="#f2ecdb">B</text>
+          <rect x="29" y="1" width="10" height="10" fill="#c3411c"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <strong>BubbaAI</strong>
+        <small>Local model room</small>
+      </span>
+    </a>
+    <div class="tabs" role="tablist" aria-label="Website sections" aria-orientation="horizontal">
+      <a class="tab" id="tab-overview" role="tab" href="#overview" aria-controls="overview" aria-selected="true" tabindex="0"><i>01</i><span>Overview</span></a>
+      <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="false" tabindex="-1"><i>02</i><span>Chat</span></a>
+      <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>03</i><span>Models</span></a>
+      <a class="tab" id="tab-services" role="tab" href="#services" aria-controls="services" aria-selected="false" tabindex="-1"><i>04</i><span>Services</span></a>
+      <a class="tab" id="tab-graph" role="tab" href="#graph" aria-controls="graph" aria-selected="false" tabindex="-1"><i>05</i><span>Graph</span></a>
+      <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>06</i><span>Folders</span></a>
+    </div>
+    <div class="topbar-status">
+      <span class="pill pill-local" title="All traffic stays on this PC">LOCAL ONLY</span>
+      <span id="status-pill" class="pill pill-wait">CONNECTING</span>
+    </div>
+  </header>
+
+  <main id="top">
+    <section id="overview" class="tab-panel tab-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-line"></span>Field note 01 · 127.0.0.1:8089</p>
+          <h1>A local mind,<br>kept on<br><em>your own desk.</em></h1>
+          <p class="hero-lede">
+            Bubba 4B Ultra Hybrid is a private model room: chat, long-term memory, J-Space
+            workspaces and a linked knowledge graph, all on this PC. No cloud, no CDNs, all
+            files stay on your own drives. Every number below comes from the local services on <code>127.0.0.1</code>.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#chat">
+              <span>Open chat</span>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="btn btn-ghost" href="#graph">See the two-hop path</a>
+          </div>
+          <div class="hero-chips">
+            <span class="chip-live"><i class="dot" id="hero-swap-dot"></i><span id="hero-swap-state">llama-swap: checking...</span></span>
+            <span class="chip-live"><i class="dot" id="hero-gpu-dot"></i><span id="hero-gpu">GPU: checking...</span></span>
+            <span class="chip-live"><i class="dot" id="hero-ram-dot"></i><span id="hero-ram">RAM: checking...</span></span>
+          </div>
+        </div>
+        <div class="hero-visual" aria-hidden="true">
+          <div class="plate">
+            <div class="plate-top">
+              <span>Instrument 01 · Operating state</span>
+              <span>Ref. Bubba-4B / 32k</span>
+            </div>
+            <div class="plate-mode">
+              <span class="plate-label">Active mode</span>
+              <strong id="hero-mode">Idle</strong>
+              <span class="plate-sub" id="hero-mode-sub">No models loaded</span>
+            </div>
+            <div class="plate-scale">
+              <div class="plate-row" data-mode="A"><b>A</b><span>4B + drafter slot</span><i>32k</i></div>
+              <div class="plate-row" data-mode="B"><b>B</b><span>4B + 9B short</span><i>32k</i></div>
+              <div class="plate-row" data-mode="C"><b>C</b><span>9B alone, long</span><i>256k</i></div>
+              <div class="plate-row" data-mode="D"><b>D/E</b><span>4B at long context</span><i>256k</i></div>
+            </div>
+            <div class="plate-foot">
+              <span>Front door · llama-swap :8080</span>
+              <span>Helpers · memory :8084 · J-Space :8087 · graph :8088</span>
+            </div>
+          </div>
+          <div class="plate-stamp">
+            <span>LOCAL<br>ONLY</span>
+            <small>No. 04</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="metrics" aria-label="Live telemetry">
+        <article class="metric-card">
+          <div class="metric-head"><span>GPU memory</span><span class="metric-code">A/01</span></div>
+          <div class="metric-value" id="metric-gpu">—</div>
+          <div class="bar"><span id="gpu-bar" class="bar-fill gpu-fill" style="width:0%"></span><i class="bar-mark" id="gpu-mark" style="left:0%" title="Working memory mark"></i></div>
+          <p class="metric-sub" id="gpu-text">Waiting for telemetry...</p>
+        </article>
+        <article class="metric-card">
+          <div class="metric-head"><span>System RAM</span><span class="metric-code">A/02</span></div>
+          <div class="metric-value" id="metric-ram">—</div>
+          <div class="bar"><span id="ram-bar" class="bar-fill ram-fill" style="width:0%"></span><i class="bar-mark" id="ram-mark" style="left:0%" title="RAM limit mark from config"></i></div>
+          <p class="metric-sub" id="ram-text">Waiting for telemetry...</p>
+        </article>
+        <article class="metric-card">
+          <div class="metric-head"><span>Models loaded</span><span class="metric-code">A/03</span></div>
+          <div class="metric-value" id="metric-models">—</div>
+          <p class="metric-sub" id="models-text">llama-swap state</p>
+        </article>
+        <article class="metric-card">
+          <div class="metric-head"><span>Active mode</span><span class="metric-code">A/04</span></div>
+          <div class="metric-value" id="metric-mode">Idle</div>
+          <p class="metric-sub" id="mode-text">Mode A–D map from running models</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="chat" class="section section-chat tab-panel" role="tabpanel" aria-labelledby="tab-chat" tabindex="0" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>02 / Tool-loop chat</p>
+          <h2>Talk to Bubba.</h2>
+          <p class="section-lede">Client-side tools over <code>/v1/chat/completions</code>. Thinking is off by default because it is the fastest, cleanest mode for tool calls.</p>
+        </div>
+      </div>
+      <div class="chat-layout">
+        <div class="chat-panel">
+          <div class="chat-toolbar">
+            <div class="chat-status" id="chat-status"><i class="dot"></i><span>Ready. No conversation yet.</span></div>
+            <button id="chat-clear" class="btn btn-ghost btn-xs" type="button">Clear chat</button>
+          </div>
+          <div id="chat-messages" class="chat-messages" aria-live="polite">
+            <div id="chat-empty" class="chat-empty">
+              <div class="chat-empty-mark" aria-hidden="true">B</div>
+              <h3>Start a local conversation</h3>
+              <p>Pick a tool service, or tap a quick prompt. The model answers through llama-swap on this PC.</p>
+            </div>
+          </div>
+          <form id="chat-form" class="chat-form" autocomplete="off">
+            <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line)" aria-label="Message"></textarea>
+            <button id="chat-send" class="btn btn-primary send-btn" type="submit">
+              <span>Send</span>
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+            </button>
+          </form>
+        </div>
+        <aside class="chat-side">
+          <div class="side-block">
+            <label for="chat-model">Model</label>
+            <select id="chat-model">
+              <option value="bubba-4b">Bubba 4B · Mode A (32k, MTP)</option>
+              <option value="bubba-4b-256k">Bubba 4B · 256k (Mode D/E)</option>
+              <option value="bubba-4b-coding">Bubba 4B plain · Mode B</option>
+              <option value="bubba-9b">Bubba 9B (Ornith) · Mode B</option>
+              <option value="bubba-9b-long">Bubba 9B long · Mode C (256k)</option>
+            </select>
+          </div>
+          <div class="side-block">
+            <label for="chat-tool">Tool service</label>
+            <select id="chat-tool">
+              <option value="auto">Auto · pick from the message</option>
+              <option value="memory">Memory · recall + save facts</option>
+              <option value="jspace">J-Space · saved steps</option>
+              <option value="graph">Graph · linked notes (2 hops)</option>
+              <option value="none">No tools · plain chat</option>
+            </select>
+            <p class="side-note">If several tools are requested, priority is <strong>Memory → J-Space → Graph</strong>.</p>
+          </div>
+          <div class="side-block">
+            <label class="switch-row" for="chat-thinking">
+              <span>
+                <strong>Thinking mode</strong>
+                <small>Off is fastest for tool calls</small>
+              </span>
+              <input type="checkbox" id="chat-thinking">
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <p class="side-foot">Each reply shows its tool calls, rounds and time. Tool schemas come from each service's <code>/tools</code> endpoint.</p>
+        </aside>
+        <aside class="chat-prompts" aria-labelledby="quick-prompts-title">
+          <span class="side-title" id="quick-prompts-title">Quick prompts</span>
+          <div class="quick-prompts">
+            <button type="button" class="prompt-chip" data-tool="graph" data-prompt="Where is the collection that the Orchid Room keeps? Search the graph and show the linked path.">
+              <strong>Graph · two hops</strong>
+              <span>Orchid Room → Cabinet 9</span>
+            </button>
+            <button type="button" class="prompt-chip" data-tool="memory" data-prompt="What is the launch code? Search your memory and answer.">
+              <strong>Memory · recall</strong>
+              <span>“What is the launch code?”</span>
+            </button>
+            <button type="button" class="prompt-chip" data-tool="jspace" data-prompt="Plan a small library workshop with J-Space. Step 1: Pick the smallest room that seats at least 24 people. Rooms: Oak Room (30 seats), Pine Room (18 seats). Step 2: There are 3 sessions, each with 12 seats. Calculate total seats: 3 x 12. Step 3: State the final room and total seats. Save each step with jspace_write_step, then read the workspace back.">
+              <strong>J-Space · plan</strong>
+              <span>Save steps, then read back</span>
+            </button>
+            <button type="button" class="prompt-chip" data-tool="none" data-prompt="In two short sentences, tell me what Bubba 4B Ultra Hybrid is.">
+              <strong>Plain chat</strong>
+              <span>No tools attached</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="models" class="section tab-panel" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>03 / Model state</p>
+          <h2>Seven models, one front door.</h2>
+          <p class="section-lede">Seven local model IDs across four groups. llama-swap starts, swaps and unloads them on demand through one front door on port 8080.</p>
+        </div>
+        <div class="section-actions">
+          <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+          <button id="unload-btn" class="btn btn-danger btn-sm" type="button">Unload all models</button>
+        </div>
+      </div>
+      <div id="models-summary" class="summary-strip">Reading llama-swap...</div>
+      <div id="models-grid" class="models-grid"></div>
+      <p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code>. Chat requests load or swap the model set they need. “Unload all” calls <code>POST /api/models/unload</code>.</p>
+    </section>
+
+    <section id="services" class="section tab-panel" role="tabpanel" aria-labelledby="tab-services" tabindex="0" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>04 / Tool services</p>
+          <h2>Memory, J-Space, and a small graph.</h2>
+          <p class="section-lede">Three light Python services on loopback. They add zero model weights and keep their data in the folders set on the Folders tab.</p>
+        </div>
+      </div>
+      <div id="services-grid" class="services-grid"></div>
+    </section>
+
+    <section id="graph" class="section tab-panel" role="tabpanel" aria-labelledby="tab-graph" tabindex="0" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>05 / Knowledge trail</p>
+          <h2>The two-hop path, drawn plainly.</h2>
+          <p class="section-lede">Read-only view of the live graph store. The highlighted trail is the longest linked path found from the saved notes.</p>
+        </div>
+        <div class="section-actions">
+          <button id="graph-refresh" class="btn btn-ghost btn-sm" type="button">Reload graph</button>
+        </div>
+      </div>
+      <div id="graph-summary" class="summary-strip">Reading graph...</div>
+      <div id="graph-path" class="graph-path"></div>
+      <div id="graph-notes" class="graph-notes"></div>
+    </section>
+
+    <section id="folders" class="section tab-panel" role="tabpanel" aria-labelledby="tab-folders" tabindex="0" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>06 / Folders and setup</p>
+          <h2>Where Bubba keeps its files.</h2>
+          <p class="section-lede">Each folder is checked and saved in one place. Type a full path or pick a folder. A folder must exist and be writable before it is saved.</p>
+        </div>
+        <div class="section-actions">
+          <button id="folders-refresh" class="btn btn-ghost btn-sm" type="button">Reload folders</button>
+        </div>
+      </div>
+      <div id="folders-summary" class="summary-strip">Reading folders...</div>
+      <div id="folders-list" class="folders-list"></div>
+      <div id="folder-browser" class="folder-browser" hidden></div>
+      <p class="footnote">Saved in <code>config/paths.json</code>. The main folder is the base for the other folders when they hold a folder name. Restart the services after a change.</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-brand">
+      <span class="footer-monogram" aria-hidden="true">B</span>
+      <div>
+        <strong>BubbaAI</strong>
+        <span>Local only · 127.0.0.1:8089</span>
+      </div>
+    </div>
+    <div class="footer-note">No external services · No CDNs · All files stay local</div>
+    <div id="refresh-time">Last refresh: —</div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""No-model test: graph update/delete tools on a temporary graph DB copy.
+
+Starts scripts/graph_service.py on port 18088 with a temp config and DB copy.
+Checks note update, link update, note delete, link delete, 404s, and that the
+live graph/graph.db is unchanged.
+"""
+import hashlib
+import http.client
+import json
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+
+OUT_JSON = bp.LOGS / "phase9-graph-tools-test.json"
+TEST_DIR = bp.TEMP / "_phase9_graph_tools_test"
+PORT = 18088
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def db_state(db_path):
+    return {suffix: sha(Path(str(db_path) + suffix)) for suffix in ("", "-wal", "-shm")}
+
+
+def request(method, path, body=None, origin="http://127.0.0.1:8089", ctype="application/json"):
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20)
+    headers = {"Host": f"127.0.0.1:{PORT}"}
+    if origin is not None:
+        headers["Origin"] = origin
+    if body is not None:
+        headers["Content-Type"] = ctype
+    conn.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers)
+    resp = conn.getresponse()
+    raw = resp.read()
+    conn.close()
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        parsed = raw.decode("utf-8", errors="replace")
+    return resp.status, parsed
+
+
+def main():
+    res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
+    checks = res["checks"]
+    if TEST_DIR.exists():
+        shutil.rmtree(TEST_DIR)
+    (TEST_DIR / "graph").mkdir(parents=True, exist_ok=True)
+    live_db = bp.GRAPH / "graph.db"
+    live_hash = db_state(live_db)
+    res["live_graph_db_hashes"] = live_hash
+    test_db = TEST_DIR / "graph" / "graph.db"
+    if live_db.exists():
+        src = sqlite3.connect(f"file:{live_db}?mode=ro", uri=True)
+        dst = sqlite3.connect(str(test_db))
+        src.backup(dst)
+        dst.close()
+        src.close()
+    cfg = json.loads((bp.CONFIG / "graph.json").read_text(encoding="utf-8"))
+    cfg["service"]["database"] = "tmp/_phase9_graph_tools_test/graph/graph.db"
+    cfg["service"]["data_dir"] = "tmp/_phase9_graph_tools_test/graph"
+    cfg["service"]["log_file"] = "tmp/_phase9_graph_tools_test/graph/service.log"
+    cfg["service"]["request_log"] = "tmp/_phase9_graph_tools_test/graph/requests.jsonl"
+    cfg_path = TEST_DIR / "graph.json"
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    logf = open(TEST_DIR / "graph.stdout.log", "w", encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, "-B", str(bp.ROOT / "scripts/graph_service.py"),
+                             "--config", str(cfg_path), "--port", str(PORT)],
+                            cwd=str(bp.ROOT), stdout=logf, stderr=subprocess.STDOUT)
+    try:
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < 25:
+            try:
+                st, _ = request("GET", "/health", origin=None)
+                if st == 200:
+                    break
+            except Exception:
+                pass
+            if proc.poll() is not None:
+                raise RuntimeError("graph service exited early")
+            time.sleep(0.15)
+        else:
+            raise RuntimeError("graph service health timeout")
+
+        st, tools = request("GET", "/tools", origin=None)
+        names = [t.get("function", {}).get("name") for t in tools.get("tools", [])] if isinstance(tools, dict) else []
+        checks["tools_list_has_update_delete"] = all(n in names for n in (
+            "graph_update_note", "graph_update_link", "graph_delete_note", "graph_delete_link"))
+
+        st, r = request("POST", "/tools/graph_add_note", {"title": "Test Note A", "text": "Original text A.", "tags": ["t1"]})
+        note_a = r.get("id") if isinstance(r, dict) else None
+        checks["add_note_a"] = st == 200 and bool(note_a) and r.get("ok") is True
+        st, r = request("POST", "/tools/graph_add_note", {"title": "Test Note B", "text": "Original text B."})
+        note_b = r.get("id") if isinstance(r, dict) else None
+        checks["add_note_b"] = st == 200 and bool(note_b)
+        st, r = request("POST", "/tools/graph_add_link", {"source": note_a, "target": note_b, "relation": "knows"})
+        link_id = (r.get("edge") or {}).get("id") if isinstance(r, dict) else None
+        checks["add_link"] = st == 200 and bool(link_id)
+
+        st, r = request("POST", "/tools/graph_update_note", {"id": note_a, "title": "Test Note A2", "text": "Edited text A."})
+        checks["update_note"] = st == 200 and r.get("ok") and r.get("title") == "Test Note A2" and r.get("text") == "Edited text A."
+        st, r = request("POST", "/tools/graph_get", {"id": note_a})
+        got = r.get("note") or r.get("result") or r if isinstance(r, dict) else {}
+        checks["update_note_readback"] = st == 200 and "Edited text A." in json.dumps(r)
+
+        st, r = request("POST", "/tools/graph_update_link", {"id": link_id, "relation": "works_with"})
+        checks["update_link"] = st == 200 and r.get("ok") and (r.get("edge") or {}).get("relation") == "works_with"
+
+        st, r = request("POST", "/tools/graph_update_note", {"id": "missing-note-id", "text": "x"})
+        checks["update_missing_note_404"] = st == 404
+        st, r = request("POST", "/tools/graph_update_link", {"id": 999999, "relation": "x"})
+        checks["update_missing_link_404"] = st == 404
+
+        st, r = request("POST", "/tools/graph_delete_link", {"id": link_id})
+        checks["delete_link"] = st == 200 and r.get("ok") and r.get("deleted") is True
+        st, r = request("POST", "/tools/graph_delete_link", {"id": link_id})
+        checks["delete_link_again_404"] = st == 404
+
+        st, r = request("POST", "/tools/graph_add_link", {"source": note_a, "target": note_b, "relation": "knows"})
+        link2 = (r.get("edge") or {}).get("id") if isinstance(r, dict) else None
+        st, r = request("POST", "/tools/graph_delete_note", {"id": note_a})
+        checks["delete_note"] = st == 200 and r.get("ok") and r.get("deleted") is True and r.get("links_removed", 0) >= 1
+        st, r = request("POST", "/tools/graph_update_note", {"id": note_a, "text": "after delete"})
+        checks["delete_note_gone_404"] = st == 404
+        conn = sqlite3.connect(str(test_db))
+        row = conn.execute("SELECT COUNT(*) FROM notes WHERE id=?", (note_a,)).fetchone()
+        conn.close()
+        checks["delete_note_row_gone"] = row[0] == 0
+        st, r = request("POST", "/tools/graph_delete_link", {"id": link2})
+        checks["link_removed_with_note"] = st == 404
+        checks["live_graph_db_unchanged"] = db_state(live_db) == live_hash
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {e}"
+        checks["error"] = False
+    finally:
+        try:
+            request("POST", "/admin/shutdown", {}, origin=None)
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+        logf.close()
+        shutil.rmtree(TEST_DIR, ignore_errors=True)
+    res["pass"] = bool(checks) and all(v is True for v in checks.values())
+    res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    for k, v in checks.items():
+        print(f"{k}: {v}")
+    print("RESULT:", "PASS" if res["pass"] else "FAIL")
+    return 0 if res["pass"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

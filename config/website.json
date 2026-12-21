@@ -1,0 +1,39 @@
+{
+  "_comment": "Phase 8 trainer website settings. Paths are relative to the install root in config/paths.json (folders: website, logs). The generator scripts/phase3_slot_config.py validates this file and lists the service in the generated config/llama-swap.yaml header (it adds no llama-swap models or groups). scripts/website_service.py reads this file. The website is a loopback-only HTTP service on port 8089 with no model weights: it serves the local static site from the website folder and reports model state from llama-swap (8080) plus the tool services (memory 8084, J-Space 8087, graph 8088). Its chat box uses client-side tools through llama-swap on 8080 with tool priority memory > J-Space > graph and thinking off by default. No external services or CDNs; all files stay inside the folders from config/paths.json.",
+  "service": {
+    "name": "bubba-website",
+    "host": "127.0.0.1",
+    "port": 8089,
+    "static_dir": "website",
+    "data_dir": "website/data",
+    "ram_limit_gb": 19.2,
+    "request_timeout_s": 30,
+    "chat_timeout_s": 300,
+    "max_tool_rounds": 8,
+    "max_tokens": 1024,
+    "max_history": 8,
+    "max_message_chars": 8000,
+    "status_cache_s": 2.0,
+    "cache_prompt": true,
+    "log_file": "logs/phase8-website-service.log",
+    "request_log": "logs/phase8-website-requests.jsonl"
+  },
+  "upstreams": {
+    "llama_swap": "http://127.0.0.1:8080",
+    "memory": "http://127.0.0.1:8084",
+    "jspace": "http://127.0.0.1:8087",
+    "graph": "http://127.0.0.1:8088"
+  },
+  "chat_models": [
+    "bubba-4b",
+    "bubba-4b-256k",
+    "bubba-4b-coding",
+    "bubba-9b",
+    "bubba-9b-long"
+  ],
+  "tool_precedence": [
+    "memory",
+    "jspace",
+    "graph"
+  ]
+}

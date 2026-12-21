@@ -1,0 +1,77 @@
+{
+  "_comment": "Phase 5 memory service settings. Paths are relative to the install root in config/paths.json (folders: memory, models, logs). The generator scripts/phase3_slot_config.py reads this file together with drafter.json and ornith.json. It validates the two memory models and writes the llama-swap config; scripts/memory_service.py reads this file for the port-8084 service and starts the two LLM servers on demand. The memory models are NOT in llama-swap groups: the service starts and stops them itself so it can choose GPU (room on the card) or CPU/RAM (Mode B/C/D tight VRAM) and so it never keeps them on the GPU beside Mode C.",
+  "service": {
+    "name": "bubba-memory",
+    "host": "127.0.0.1",
+    "port": 8084,
+    "data_dir": "memory",
+    "database": "memory/memory.db",
+    "ram_limit_gb": 19.2,
+    "gpu_min_free_mib": 2400,
+    "cpu_pair_reserve_gb": 2.4,
+    "ram_safety_gb": 0.3,
+    "idle_unload_seconds": 120,
+    "request_timeout_s": 180,
+      "ephemeral_modes": [
+   "bubba-9b-long"
+  ],
+  "gpu_tight_modes": [
+   "bubba-9b",
+   "bubba-9b-long",
+   "bubba-4b-256k",
+   "bubba-4b-coding"
+  ],
+  "monitor_poll_s": 0.5,
+    "retrieval": {
+      "candidate_k": 12,
+      "top_k": 5,
+      "graph_hops": 1
+    }
+  },
+  "models": {
+    "embed": {
+      "name": "Bubba Embed 0.6B",
+      "upstream": "Qwen3-Embedding-0.6B-Q8_0",
+      "path": "models/Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "port": 8085,
+      "alias": "bubba-embed",
+      "mode_flag": "--embedding",
+      "common_flags": [
+        "--ctx-size 4096",
+        "-lv 4",
+        "-ctk q8_0",
+        "-ctv q8_0",
+        "-fa on"
+      ],
+      "gpu_flags": [
+        "--n-gpu-layers 99"
+      ],
+      "cpu_flags": [
+        "--device none",
+        "--n-gpu-layers 0"
+      ]
+    },
+    "rerank": {
+      "name": "Bubba Rerank 0.6B",
+      "upstream": "Qwen3-Reranker-0.6B-Q8_0",
+      "path": "models/qwen3-reranker-0.6b-q8_0.gguf",
+      "port": 8086,
+      "alias": "bubba-rerank",
+      "mode_flag": "--rerank",
+      "common_flags": [
+        "--ctx-size 4096",
+        "-lv 4",
+        "-ctk q8_0",
+        "-ctv q8_0",
+        "-fa on"
+      ],
+      "gpu_flags": [
+        "--n-gpu-layers 99"
+      ],
+      "cpu_flags": [
+        "--device none",
+        "--n-gpu-layers 0"
+      ]
+    }
+  }
+}
