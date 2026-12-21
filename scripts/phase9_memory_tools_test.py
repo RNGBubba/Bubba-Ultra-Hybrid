@@ -408,8 +408,10 @@ def main():
             s: Path(str(live_db) + s).exists() for s in ("-wal", "-shm")} == live_sidecars_before
         shutil.rmtree(TEST_DIR, ignore_errors=True)
 
-    res["pass"] = bool(checks) and all(v is True for v in checks.values())
+    res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    if not res["pass"] and not res.get("traceback"):
+        res["traceback"] = sg.fail_traceback(res)
     failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
@@ -423,4 +425,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(sg.run_guarded(main, OUT_JSON))

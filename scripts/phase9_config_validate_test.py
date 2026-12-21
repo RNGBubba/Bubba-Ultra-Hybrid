@@ -16,6 +16,7 @@ import shutil
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -54,6 +55,29 @@ def run_main(argv):
 def main():
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     checks = res["checks"]
+    try:
+        _run_checks(res, checks)
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
+        checks["error"] = False
+    res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
+    res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    if not res["pass"] and not res.get("traceback"):
+        res["traceback"] = sg.fail_traceback(res)
+    failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
+    for k, v in checks.items():
+        print(f"{k}: {v}")
+    if res.get("error"):
+        print("ERROR:", res["error"])
+        print(res.get("traceback", ""))
+    if failed_copy:
+        print("FAILED_RUN_LOG:", failed_copy)
+    print("RESULT:", "PASS" if res["pass"] else "FAIL")
+    return 0 if res["pass"] else 1
+
+
+def _run_checks(res, checks):
     atexit.register(shutil.rmtree, TEST_DIR, ignore_errors=True)
     if TEST_DIR.exists():
         shutil.rmtree(TEST_DIR)
@@ -403,14 +427,6 @@ def main():
     checks["xml_detector_plain_text"] = pf.xml_tool_call_in_text("It is sunny in Paris.") is False
     shutil.rmtree(TEST_DIR, ignore_errors=True)
 
-    res["pass"] = bool(checks) and all(v is True for v in checks.values())
-    res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res.get("pass"))
-    for k, v in checks.items():
-        print(f"{k}: {v}")
-    print("RESULT:", "PASS" if res["pass"] else "FAIL")
-    return 0 if res["pass"] else 1
-
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(sg.run_guarded(main, OUT_JSON))

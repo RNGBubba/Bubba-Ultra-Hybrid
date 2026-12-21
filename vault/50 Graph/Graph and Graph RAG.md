@@ -176,7 +176,7 @@ Log times 16:41:50–16:45:19 (valid reruns; failed attempts kept, see [[Phase 9
 
 ## Fix pass 7 (2026-12-21): rejected POST body drain and read-only helper opens
 
-No model was loaded. The graph service drains up to 64 KB of a POST body before replying 403 (bad Host or Origin) or 415 (wrong Content-Type), so an unread body cannot make Windows abort the client connection. The guard test repeats that POST shape 400 times across J-Space, graph and memory (`reject_post_large_body_no_abort`, 48/48 PASS). The clean-stop helpers now read the live graph and memory DBs with `mode=ro&immutable=1` (no `-wal`/`-shm` sidecars); the stop suite adds `clean_stop_helpers_immutable_read_only` (28/28 PASS). Graph tools suite count is unchanged at 20/20. See [[Phase 9 - Log]] section 26.
+No model was loaded. The graph service drains up to 64 KB of a POST body before replying 403 (bad Host or Origin) or 415 (wrong Content-Type), so an unread body cannot make Windows abort the client connection. The guard test repeats that POST shape 400 times across J-Space, graph and memory (`reject_post_large_body_no_abort`, 48/48 at fix pass 7; 49/49 at fix pass 8 PASS). The clean-stop helpers now read the live graph and memory DBs with `mode=ro&immutable=1` (no `-wal`/`-shm` sidecars); the stop suite adds `clean_stop_helpers_immutable_read_only` (28/28 PASS). Graph tools suite count is unchanged at 20/20. See [[Phase 9 - Log]] section 26.
 
 ## Fix pass 1 (2026-12-21): paths, guard and update/delete tools
 

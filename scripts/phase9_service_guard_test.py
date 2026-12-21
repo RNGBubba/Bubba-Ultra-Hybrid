@@ -263,6 +263,20 @@ def main():
         busy_names = [w.get("workspace") for w in (bl.get("workspaces") or [])] if isinstance(bl, dict) else []
         checks["jspace_prune_refusal_keeps_workspace"] = bool(
             st == 200 and isinstance(bl, dict) and bl.get("count") == 1 and busy_ws in busy_names)
+        # Fix pass 8: when the folder is already over the cap, a fresh workspace in
+        # the prune set must stop the whole prune (all or nothing, no half state).
+        idle_ws = "ws-20200101-000000-idle"
+        busy_dir = TEST_DIR / "jspace_busy"
+        (busy_dir / f"{idle_ws}.json").write_text(json.dumps({
+            "workspace": idle_ws, "task": "guard over-cap idle", "created": "2020-01-01T00:00:00",
+            "updated": "2020-01-01T00:00:00", "steps": []}), encoding="utf-8")
+        st, over = request(JSPACE_BUSY_PORT, "POST", "/tools/jspace_open",
+                           {"task": "guard over-cap third"}, origin=ws_origin)
+        files_after = sorted(p.name for p in busy_dir.glob("*.json"))
+        checks["jspace_overcap_refusal_deletes_nothing"] = bool(
+            st == 409 and isinstance(over, dict) and "still in use" in str(over.get("error", "")).lower()
+            and f"{idle_ws}.json" in files_after and f"{busy_ws}.json" in files_after
+            and len(files_after) == 2)
         # Fix pass 7: rejected POST with an 8 KB unread body must not abort the
         # connection; the service drains the body before the 403/415 reply.
         big_body = "x" * 8192
@@ -338,8 +352,10 @@ def main():
         busy.returncode != 0 and "already in use" in (busy.stdout + busy.stderr))
     shutil.rmtree(TEST_DIR, ignore_errors=True)
 
-    res["pass"] = bool(checks) and all(v is True for v in checks.values())
+    res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    if not res["pass"] and not res.get("traceback"):
+        res["traceback"] = sg.fail_traceback(res)
     failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
@@ -353,4 +369,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(sg.run_guarded(main, OUT_JSON))

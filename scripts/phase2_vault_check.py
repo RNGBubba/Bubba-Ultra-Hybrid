@@ -23,6 +23,7 @@ import os
 import re
 import sys
 import time
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,11 +34,14 @@ ROOT = bp.ROOT
 VAULT = bp.VAULT
 OUT_JSON = bp.LOGS / "phase2-vault-check.json"
 
-# Drift floors: a collapsed vault or a broken scanner must fail, not pass with
-# near-zero counts (for example a vault with one note and no log references).
-MIN_VAULT_NOTES = 20
-MIN_PUBLIC_FILES = 50
-MIN_LOG_REFS = 1
+# Drift floors (fix pass 8): a collapsed vault or a slow loss of notes, public
+# files or log refs must fail with a clear message, not pass with near-zero or
+# shrinking counts. A run also fails when a count drops by more than
+# MAX_DROP_SHARE of the previous recorded run (logs/phase2-vault-check.json).
+MIN_VAULT_NOTES = 40
+MIN_PUBLIC_FILES = 190
+MIN_LOG_REFS = 1400
+MAX_DROP_SHARE = 0.10
 
 # Built from character codes so this public script carries no forbidden literal.
 FORBIDDEN_NAME = "".join(chr(c) for c in (74, 111, 110, 97, 116, 104, 97, 110))
@@ -120,6 +124,12 @@ def main():
     res = {"started": started, "checks": {}, "details": {}}
     checks = res["checks"]
     details = res["details"]
+    prev_details = {}
+    try:
+        if OUT_JSON.is_file():
+            prev_details = json.loads(OUT_JSON.read_text(encoding="utf-8")).get("details") or {}
+    except Exception:
+        prev_details = {}
     try:
         notes = sorted(glob.glob(os.path.join(str(VAULT), "**", "*.md"), recursive=True))
         names = set()
@@ -185,6 +195,30 @@ def main():
                         c_ban_hits.append({"file": rel, "line": lineno, "rule": idx})
                         break
 
+        # Fix pass 8: drift floors and a drop limit against the previous run.
+        labels = {"vault_notes": "vault notes", "public_files": "public files", "log_refs": "log refs"}
+        current = {"vault_notes": len(notes), "public_files": scanned, "log_refs": refs_total}
+        previous = {"vault_notes": prev_details.get("vault_notes"),
+                    "public_files": prev_details.get("public_files_scanned"),
+                    "log_refs": prev_details.get("log_refs_checked")}
+        floors = {"vault_notes": MIN_VAULT_NOTES, "public_files": MIN_PUBLIC_FILES,
+                  "log_refs": MIN_LOG_REFS}
+        drift_ok = {k: True for k in labels}
+        drift_messages = []
+        for key in ("vault_notes", "public_files", "log_refs"):
+            cur = current[key]
+            if cur < floors[key]:
+                drift_ok[key] = False
+                drift_messages.append(
+                    f"{labels[key]} count {cur} is below the drift floor {floors[key]} "
+                    f"(previous run {previous[key] if previous[key] is not None else 'none'})")
+            prev = previous[key]
+            if isinstance(prev, int) and prev > 0 and cur < prev * (1 - MAX_DROP_SHARE):
+                drift_ok[key] = False
+                drop = (prev - cur) / prev * 100
+                drift_messages.append(
+                    f"{labels[key]} count {cur} is {drop:.1f}% below the previous run ({prev}); "
+                    f"limit is {int(MAX_DROP_SHARE * 100)}% ({int(prev * (1 - MAX_DROP_SHARE))} or more expected)")
         details.update({
             "vault_notes": len(notes), "vault_bytes": vault_bytes, "backup_bytes": backup_bytes,
             "unresolved_wikilinks": unresolved, "log_refs_checked": refs_total,
@@ -195,11 +229,15 @@ def main():
                               "memory", "graph", "jspace", "website/data"],
             "drift_floors": {"vault_notes": MIN_VAULT_NOTES, "public_files": MIN_PUBLIC_FILES,
                              "log_refs": MIN_LOG_REFS},
+            "max_drop_share": MAX_DROP_SHARE,
+            "previous_totals": previous,
+            "drift_messages": drift_messages,
         })
-        checks["vault_notes_found"] = len(notes) >= MIN_VAULT_NOTES
+        checks["vault_notes_found"] = len(notes) >= MIN_VAULT_NOTES and drift_ok["vault_notes"]
         checks["vault_wikilinks_resolve"] = len(unresolved) == 0
-        checks["vault_log_refs_exist"] = len(missing_logs) == 0 and refs_total >= MIN_LOG_REFS
-        checks["public_files_scanned"] = scanned >= MIN_PUBLIC_FILES
+        checks["vault_log_refs_exist"] = (len(missing_logs) == 0 and refs_total >= MIN_LOG_REFS
+                                          and drift_ok["log_refs"])
+        checks["public_files_scanned"] = scanned >= MIN_PUBLIC_FILES and drift_ok["public_files"]
         checks["public_no_forbidden_name"] = len(forbidden_hits) == 0
         checks["public_no_c_drive_ban"] = len(c_ban_hits) == 0
         checks["private_and_baseresearch_excluded"] = bool(scanned_files) and all(
@@ -209,10 +247,13 @@ def main():
             for rel in [h["file"] for h in forbidden_hits + c_ban_hits])
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
         checks["script_error"] = False
     finally:
-        res["pass"] = bool(checks) and all(v is True for v in checks.values())
+        res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
         res["finished"] = now()
+        if not res["pass"] and not res.get("traceback"):
+            res["traceback"] = sg.check_failure_traceback(res)
         try:
             OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
             # Fix pass 6: write through a per-run temp name, then replace (no collision between runs)
@@ -234,7 +275,10 @@ def main():
             res["write_error"] = f"{type(e).__name__}: {e}"
             res["pass"] = False
 
-    print("drift floors:", details.get("drift_floors"))
+    print("drift floors:", details.get("drift_floors"),
+          "max drop share:", details.get("max_drop_share"))
+    for m in details.get("drift_messages", []):
+        print("  DRIFT FAIL:", m)
     print("vault notes:", details.get("vault_notes"), "bytes:", details.get("vault_bytes"))
     print("backup bytes:", details.get("backup_bytes"))
     print("public files scanned:", details.get("public_files_scanned"))
@@ -253,9 +297,10 @@ def main():
         print("  DRIVE RESTRICTION", h)
     if res.get("error"):
         print("ERROR:", res["error"])
+        print(res.get("traceback", ""))
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
     return 0 if res["pass"] else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(sg.run_guarded(main, OUT_JSON))

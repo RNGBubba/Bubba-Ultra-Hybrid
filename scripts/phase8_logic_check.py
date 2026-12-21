@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,10 +25,38 @@ def write_out(path, text, failed=False):
 
 
 def main():
-    lines = []
     res = {"started": p.now(), "checks": {}}
-    svc = w.WebsiteService(p.WEBSITE_JSON)
     checks = res["checks"]
+    try:
+        _run_checks(res, checks)
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
+        checks["error"] = False
+    res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
+    res["finished"] = p.now()
+    if not res["pass"] and not res.get("traceback"):
+        res["traceback"] = sg.fail_traceback(res)
+    lines = [f"=== Phase 8 logic check {res['started']} ==="]
+    for k, v in checks.items():
+        lines.append(f"  {k}: {v}")
+    lines.append("graph path display: " + json.dumps((res.get("graph_path") or {}).get("display")))
+    if res.get("error"):
+        lines.append("ERROR: " + res["error"])
+        lines.append(res.get("traceback", ""))
+    lines.append(f"RESULT: {'PASS' if res['pass'] else 'FAIL'}")
+    failed = not res["pass"]
+    copies = [write_out(OUT_TXT, "\n".join(lines) + "\n", failed=failed),
+              write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=failed)]
+    print("\n".join(lines))
+    for c in copies:
+        if c:
+            print("FAILED_RUN_LOG:", c)
+    return 0 if res["pass"] else 1
+
+
+def _run_checks(res, checks):
+    svc = w.WebsiteService(p.WEBSITE_JSON)
 
     sel = svc.select_tools({"tools": ["graph", "jspace", "memory"]}, "test")
     checks["precedence_all_three_memory"] = sel["selected"] == "memory" and "multiple" in (sel["note"] or "")
@@ -132,18 +161,7 @@ def main():
 
     res["sample_precedence"] = sel
     res["graph_path"] = path
-    res["pass"] = bool(checks) and all(v is True for v in checks.values())
-    res["finished"] = p.now()
-    lines.append(f"=== Phase 8 logic check {res['started']} ===")
-    for k, v in checks.items():
-        lines.append(f"  {k}: {v}")
-    lines.append("graph path display: " + json.dumps((path or {}).get("display")))
-    lines.append(f"RESULT: {'PASS' if res['pass'] else 'FAIL'}")
-    write_out(OUT_TXT, "\n".join(lines) + "\n", failed=not res["pass"])
-    write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=not res["pass"])
-    print("\n".join(lines))
-    return 0 if res["pass"] else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(sg.run_guarded(main, [OUT_TXT, OUT_JSON]))

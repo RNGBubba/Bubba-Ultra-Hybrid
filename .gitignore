@@ -16,6 +16,8 @@ graph/*.db-shm
 jspace/
 website/data/
 data/
+# Obsidian editor state is local only and stays out of the public package.
+# It is not tracked and not part of the release; see vault Decision - Paths and Setup.
 vault/.obsidian/
 GamePlan/.obsidian/
 *.rar

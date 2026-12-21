@@ -23,6 +23,7 @@ import os
 import socket
 import subprocess
 import time
+import traceback
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -291,6 +292,60 @@ def write_log(path, text, failed=False):
         copy.write_text(text, encoding="utf-8")
         return copy
     return None
+
+
+def check_failure_traceback(res):
+    """Traceback-style text for a run that failed on checks and raised nothing.
+
+    Every failed run stores a traceback. An exception has a real Python
+    traceback; a check-only failure gets this short summary of the failed
+    checks, so a .fail copy always says why the run failed.
+    """
+    failed = [k for k, v in (res.get("checks") or {}).items() if v is not True]
+    lines = ["Traceback (no Python exception was raised; one or more checks failed):"]
+    for k in failed:
+        lines.append(f'  File "checks", line 1, in {k}')
+        lines.append(f"{k}: FAILED")
+    if res.get("error"):
+        lines.append("error: " + str(res.get("error")))
+    if not failed and not res.get("error"):
+        lines.append("the run set pass false without a failed check or error text")
+    return "\n".join(lines)
+
+
+def fail_traceback(res):
+    """Return the traceback text for a failed run: the real one, or the check summary."""
+    if res.get("traceback"):
+        return res["traceback"]
+    return check_failure_traceback(res)
+
+
+def run_guarded(suite_main, out_paths):
+    """Run a suite main; an uncaught exception still keeps a .fail log with a traceback."""
+    try:
+        return int(suite_main())
+    except SystemExit:
+        raise
+    except Exception as e:
+        res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "checks": {"uncaught_exception": False},
+               "error": f"{type(e).__name__}: {e}",
+               "traceback": traceback.format_exc(),
+               "pass": False}
+        text = json.dumps(res, indent=2, ensure_ascii=False)
+        paths = list(out_paths) if isinstance(out_paths, (list, tuple)) else [out_paths]
+        copies = []
+        for path in paths:
+            copy = write_log(path, text, failed=True)
+            if copy:
+                copies.append(str(copy))
+        print("ERROR:", res["error"])
+        print(res["traceback"])
+        for c in copies:
+            print("FAILED_RUN_LOG:", c)
+        print("RESULT: FAIL")
+        return 1
 
 
 def read_json_object(handler):

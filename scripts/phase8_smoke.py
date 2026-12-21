@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Phase 8 website smoke test with no llama-swap and no tool services live.
 
-Starts scripts/website_service.py with the real config on 127.0.0.1:8089,
-checks the page and static files, the API shapes, the offline states, the
-read-only graph snapshot, friendly errors, Host guard, path guard and clean
-shutdown. Evidence: logs/phase8-smoke.txt/.json.
+Starts scripts/website_service.py on a free per-run loopback port with a temp
+config and temp service/request logs under tmp/_phase8_smoke_<pid>/ (the live
+website port 8089 is not needed), checks the page and static files, the API
+shapes, the offline states, the read-only graph snapshot, friendly errors,
+Host guard, path guard, the owned process is alive, and clean shutdown.
+Evidence: logs/phase8-smoke.txt/.json (failed runs also keep a .fail copy).
 """
 import http.client
 import json
@@ -13,6 +15,7 @@ import shutil
 import socket
 import sys
 import time
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -274,9 +277,11 @@ def main():
         log(f"SMOKE RESULT: {'PASS' if res['pass'] else 'FAIL'}")
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
         checks["no_error"] = False
         res["pass"] = False
         log("SMOKE ERROR: " + res["error"])
+        log("SMOKE TRACEBACK:\n" + res["traceback"])
     finally:
         if svc is not None:
             try:
@@ -289,14 +294,18 @@ def main():
         res["finished"] = p.now()
         res["pass"] = bool(res.get("checks")) and not res.get("error") and all(
             v is True for v in (res.get("checks") or {}).values())
+        if not res["pass"] and not res.get("traceback"):
+            res["traceback"] = sg.fail_traceback(res)
         log(f"after: {json.dumps(res['after'])}")
         log(f"=== Phase 8 website smoke test done {res['finished']} ===")
         failed = not res.get("pass")
-        write_out(OUT_TXT, "\n".join(lines) + "\n", failed=failed)
-        write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=failed)
+        for copy in (write_out(OUT_TXT, "\n".join(lines) + "\n", failed=failed),
+                     write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=failed)):
+            if copy:
+                log("FAILED_RUN_LOG: " + str(copy))
         shutil.rmtree(TEST_DIR, ignore_errors=True)
     return 0 if res.get("pass") else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(sg.run_guarded(main, [OUT_TXT, OUT_JSON]))

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Direct service check for the Phase 9 Part 2B J-Space fix (no GPU, no model).
 
-Starts scripts/jspace_service.py on 127.0.0.1:8087 with a temporary data folder
-under the J-Space folder from config/paths.json (_phase9_fixcheck) and a temporary config under logs/.
-Checks the model-facing tool schemas, that jspace_open always creates a fresh
-workspace (even when an existing label is passed), and that a step saves and
-reads back text. Removes the temporary folder and config; keeps the result in
-logs/phase9-jspace-fix-service-check.txt / .json.
+Starts scripts/jspace_service.py on a free per-run loopback port (pick_free_port)
+with per-PID temp names: folder jspace/_phase9_<tag>check_<pid>, config and
+service/request logs under logs/ with the PID in the name. Two copies no longer
+collide and it does not clash with a live J-Space service on 8087. Checks the
+model-facing tool schemas, that jspace_open always creates a fresh workspace
+(even when an existing label is passed), and that a step saves and reads back
+text. Removes the temporary folder; keeps per-PID results in
+logs/phase9-jspace-fix-service-check-<pid>.txt / .json (prefix option).
+This helper is manual-only, not one of the nine suites; it has no .fail copy
+(each run writes its own per-PID files).
 """
 import argparse
 import json

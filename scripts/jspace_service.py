@@ -240,11 +240,9 @@ class JSpaceStore:
     def _files(self):
         return sorted([p for p in self.data_dir.glob("*.json") if p.is_file()])
 
-    def _oldest_workspace(self):
-        """Oldest workspace file by updated time (falls back to created, then mtime)."""
+    def _sorted_workspaces(self):
+        """Workspace files ordered oldest first (updated time, fallback mtime, name)."""
         files = self._files()
-        if not files:
-            return None
 
         def key(p):
             stamp = ""
@@ -260,7 +258,12 @@ class JSpaceStore:
                 mtime = 0.0
             return (stamp == "", stamp, mtime, p.name)
 
-        return sorted(files, key=key)[0]
+        return sorted(files, key=key)
+
+    def _oldest_workspace(self):
+        """Oldest workspace file by updated time (falls back to created, then mtime)."""
+        files = self._sorted_workspaces()
+        return files[0] if files else None
 
     def _workspace_age_seconds(self, path):
         """Age of a workspace in seconds since its last update (falls back to mtime)."""
@@ -307,20 +310,24 @@ class JSpaceStore:
             requested_existed_before = bool(requested_label) and (
                 self.data_dir / f"{requested_label}.json").exists()
             # Fix pass 7: in-use guard. A workspace is prunable only when it has
-            # been idle for workspace_idle_seconds. If the oldest one is still in
-            # use, refuse with a clear 409 and delete nothing.
+            # been idle for workspace_idle_seconds. Fix pass 8: all or nothing.
+            # Plan the whole prune first; if any workspace that must be removed
+            # is still in use (also when the folder is already over the cap),
+            # refuse with 409 and delete nothing.
             pruned = []
             keep = max(1, self.max_workspaces)
-            while len(self._files()) >= keep:
-                victim = self._oldest_workspace()
-                if victim is None:
-                    break
+            files = self._sorted_workspaces()
+            need = len(files) - keep + 1 if len(files) >= keep else 0
+            victims = []
+            for victim in files[:need]:
                 age = self._workspace_age_seconds(victim)
                 if age < self.workspace_idle_seconds:
                     raise WorkspaceCapBusy(
                         f"workspace limit reached ({keep}) and workspace {victim.stem!r} is still in use "
                         f"(idle {int(age)} s < {int(self.workspace_idle_seconds)} s grace); "
                         "nothing was pruned; retry later")
+                victims.append((victim, age))
+            for victim, age in victims:
                 try:
                     victim.unlink()
                 except FileNotFoundError:
