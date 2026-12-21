@@ -1240,5 +1240,6 @@ Fix pass 5 answers the three round-5 audit reports: `GamePlan\14-swarm-round5-a-
 
 - Download harness: **PASS**, 12 synthetic cases, 55 assertions, 0 failures (`logs\phase9-download-test.txt`).
 - Broken copies and negative checks: all nine suites exit 1 on a broken copy and name the failing check; the collapsed-vault copy (1 note, 0 log refs) fails the drift floors; a backup bad date exits 1; log `logs\fix-pass5-negative-checks.txt`.
-- Details and every round-5 item: `GamePlan\15-fix-pass5.md`. Git: pass commit `19dece1` (code, tests, docs, vault and round-5 reports), then a small follow-up that records this hash; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
+- Post-audit fixes (one auditor run): slot rotation in `scripts\backup.py` now clears every child of the rotated slot, so a manual folder inside a slot is removed on rotation and the reported total matches the folder; `split_facts` inner breaks removed; the unreachable `res.running === null` branch removed in `website\app.js`; `Start Here.md:54` now says backups follow `scripts\backup.py`; `backups\README.md` slot-count wording removed; report line and time references corrected (`logs\fix-pass5-audit-fixes.txt`, PASS).
+- Details and every round-5 item: `GamePlan\15-fix-pass5.md`. Git: pass commit `19dece1` (code, tests, docs, vault and round-5 reports), record commit `ec72a66`, then a post-audit fix commit; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 

@@ -242,14 +242,8 @@ def split_facts(text):
             if piece:
                 out.append(piece)
             part = part[cut:].strip()
-            if len(out) > MAX_FACTS:
-                break
-        if len(out) > MAX_FACTS:
-            break
         if part:
             out.append(part)
-        if len(out) > MAX_FACTS:
-            break
     if len(out) > MAX_FACTS:
         raise ValueError(f"text splits into more than {MAX_FACTS} facts; send a shorter text or an explicit facts list")
     return out

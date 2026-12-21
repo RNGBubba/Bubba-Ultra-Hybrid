@@ -827,10 +827,8 @@ async function handleUnload() {
     const res = await fetchJson('/api/models/unload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     if (res && res.ok === true && Array.isArray(res.running) && res.running.length === 0) {
       showToast('Llama-swap models unloaded.');
-    } else if (res && res.running === null) {
-      showToast((res && res.error) || 'Unload not confirmed: llama-swap did not report an empty running list.', true);
     } else {
-      showToast((res && res.error) || 'Unload failed or models are still running.', true);
+      showToast((res && res.error) || 'Unload not confirmed: llama-swap did not report an empty running list.', true);
     }
     btn.textContent = 'Unload llama-swap models';
     await loadStatus(true);

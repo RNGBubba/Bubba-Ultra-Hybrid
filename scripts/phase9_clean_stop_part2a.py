@@ -99,8 +99,8 @@ def main():
     except Exception as e:
         lines.append(f"tasklist error: {e}")
     try:
-        py_pids = sb.other_python_processes()
-        lines.append(f"python.exe processes besides this clean-stop script and its parent: {len(py_pids)}")
+        py_other = sb.other_python_processes()
+        lines.append(f"python.exe processes besides this clean-stop script and its parent: {len(py_other)}")
     except Exception as e:
         lines.append(f"python process check error: {e}")
 

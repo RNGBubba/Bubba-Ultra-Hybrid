@@ -38,6 +38,16 @@ Line numbers below are after the edits in this pass.
 | N17 commit attribution mismatch (historical) | **PARTLY** (stays) | The old pass record is history and is not rewritten; this pass uses one clean local commit (plus a small follow-up that records its hash). |
 | N18 old phase scripts keep folder/model literals | **OPEN** (left) | Not in the Start/Stop runtime path. `phase2_common.py` now takes `PORT` from the port map; other old phase helpers are left for a cleanup pass to keep this pass focused. |
 
+### Post-audit fixes (one auditor run, 2026-12-21)
+
+The single post-pass auditor run found three worthwhile code items and a few wording and reference items; all were fixed and rechecked (`logs\fix-pass5-audit-fixes.txt`, RESULT: PASS):
+
+- `scripts\backup.py:199-209`: slot rotation now clears every child of the rotated slot (dated backups and manually copied folders alike). Before, a manual folder such as `slot1\2026-12-21-pass5` stayed in the slot while `total_after` counted it as removed. A temp-folder simulation with a manual folder in slot1 shows the slot holds only the new date, and the reported total plus the README record appended after it equals the actual folder size.
+- `scripts\memory_service.py:223-249`: the three inner `len(out) > MAX_FACTS` breaks in `split_facts` are replaced by the single check at the end (text is capped at 8,000 chars); 50 sentences give 50 facts and 51 sentences raise `ValueError`.
+- `website\app.js:826-834`: the unreachable `res.running === null` branch was removed. A non-2xx reply is thrown by `fetchJson` with the server error text and shown by the catch; a 200 reply that is not confirmed shows the "not confirmed" text (the 502 reply carries the same text).
+- Wording and references: `vault\Start Here.md:54` now says backups follow `scripts/backup.py`; `backups\README.md` no longer lists slot counts; the stale line citation (`Phase 9 - Log.md:805,1169`) and the suite-run time sentence in this report were corrected.
+- Not changed (design suggestions, no defect): the health plus `/running` check stays inline in `chat()` and `unload_models()`; the unload and chat fake-upstream checks stay in `phase9_paths_web_test.py`; the Log section 24 summary stays detailed.
+
 ## 2. Tests report (`14-swarm-round5-b-tests.md`)
 
 | Item | Finding | What was done | Where |
@@ -55,7 +65,7 @@ Round-4 tests items: T1, T2, T3, T4, T6 and T7 stay CLOSED; T5 is now CLOSED (th
 | Item | Finding | What was done | Where |
 | --- | --- | --- | --- |
 | FAIL 1 | Current test counts in public vault notes contradicted the logs | **Fixed.** See tests FAIL 1 above; every current line matches the fresh pass-5 logs | vault notes listed above; `logs\phase9-*.json`, `logs\phase2-vault-check.json` |
-| WARN 1 | Owner backup-rule wording and stale owner path wording in public notes | **Fixed.** Public notes now say the size limit is enforced in `scripts\backup.py` (owner rule stays only in `private\machine-rules.md`); `config/paths.json` root is described as `"."`; the old archive and folder names were removed from the vault organization log; `backups\README.md` no longer states slot counts or the size limit | `Decision - Paths and Setup.md:9,21,33`; `Start Here.md:54`; `Phase 9 - Log.md:805,1165`; `Vault Organization Log - 2026-12-18.md:37`; `backups\README.md:1-23` |
+| WARN 1 | Owner backup-rule wording and stale owner path wording in public notes | **Fixed.** Public notes now say the size limit is enforced in `scripts\backup.py` (owner rule stays only in `private\machine-rules.md`); `config/paths.json` root is described as `"."`; the old archive and folder names were removed from the vault organization log; `backups\README.md` no longer states slot counts or the size limit | `Decision - Paths and Setup.md:9,21,33`; `Start Here.md:54`; `Phase 9 - Log.md:805,1169`; `Vault Organization Log - 2026-12-18.md:37`; `backups\README.md:1-23` |
 | WARN 2 | Phase 9 Log still said the NVIDIA DLLs "are redistributable" | **Fixed.** Line now says the NVIDIA CUDA Toolkit EULA governs use and redistribution, notes that fix pass 4B corrected the note, and records that the earlier wording was removed | `Phase 9 - Log.md:890` |
 | WARN 3 | Stale pass summaries and missing `GamePlan` row for fix pass 4A | **Fixed.** Pass lists now include 3A, 3B, 4A, 4B and 5; `GamePlan\README.md` row covers `13-fix-pass4-a-code-tests.md`, `14-swarm-round5-*.md` and `15-fix-pass5.md`; still 70 lines | `Start Here.md:26`; `Index.md:23,103,106`; `GamePlan\README.md:21,70` |
 | NOTE 1 | `.gitignore` `models/` also ignored `LICENSES/models/` | **Fixed.** Changed to `/models/`. `git check-ignore -v --no-index LICENSES/models/README.md` prints nothing; `git check-ignore -v --no-index models/x.gguf` reports `.gitignore:4:/models/` | `.gitignore:4` |
@@ -66,7 +76,7 @@ Round-4 tests items: T1, T2, T3, T4, T6 and T7 stay CLOSED; T5 is now CLOSED (th
 
 ## 4. Fresh logs, counts and checks
 
-All nine no-GPU suites ran fresh with `python -B` from `E:\Bubba` between 10:51:21 and 10:52:41 (machine clock, 2026-12-21); console copies are `logs\fix-pass5-*.out`.
+All nine no-GPU suites and the download harness were rerun on the final files after the audit fixes, with `python -B` from `E:\Bubba` on 2026-12-21 (machine clock; started times are in each JSON log); console copies are `logs\fix-pass5-*.out`.
 
 | Suite | Result | Log |
 | --- | --- | --- |
@@ -81,7 +91,8 @@ All nine no-GPU suites ran fresh with `python -B` from `E:\Bubba` between 10:51:
 | Vault check | **PASS 7/7** (floors met; 42 notes; 0 unresolved links; 0 missing log refs; 0 forbidden name hits; 0 drive-restriction hits; mutable totals in the JSON log) | `logs\phase2-vault-check.json` |
 | Download harness | **PASS**, 12 cases, 55 assertions, 0 failures | `logs\phase9-download-test.txt` |
 
-- Negative checks (`logs\fix-pass5-negative-checks.txt`, RESULT: PASS): a broken copy of each of the nine suites exits 1 and names the broken check (guard 3 checks, graph, memory, config, paths web, stop ownership dummy-parent, logic, smoke, download harness 12 failed assertions); the collapsed-vault plant exits 1; missing backslash and forward-slash log refs fail and name the missing file; the forbidden-name plant and the drive-rule plant fail with 1 hit at the planted line; bad backup dates exit 1 with a `RESULT: FAIL` log. Scratch files were removed.
+- Negative checks (`logs\fix-pass5-negative-checks.txt`, RESULT: PASS): a broken copy of each of the nine suites exits 1 and names the broken check (guard 3 checks, graph, memory, config, paths web, stop ownership dummy-parent, logic, smoke, download harness 12 failed assertions); the collapsed-vault plant exits 1; missing backslash and forward-slash log refs fail and name the missing file; the forbidden-name plant and the drive-rule plant fail with 1 hit at the planted line; bad backup dates exit 1 with a `RESULT: FAIL` log. Scratch files were removed. The negative checks ran before the audit-fix edits; the edited code paths were rechecked by the post-audit checks above.
+- Post-audit checks (`logs\fix-pass5-audit-fixes.txt`, RESULT: PASS): backup rotation with a manual folder in a slot, `split_facts` 50/51 boundaries, `node --check website\app.js` exit 0 and the unload branch check.
 - Live DB hashes unchanged: `memory\memory.db` `6356f90e...`, `graph\graph.db` `03143c71...`; `memory\` and `graph\` hold only their database file; no port 8080-8089 or 18080-18089 open before or after; no Python or llama process left.
 - `llama-swap.exe -config config/llama-swap.yaml -validate` exits 0: `config is valid: 7 model(s), 0 peer(s)`. `config\llama-swap.yaml` and `config\paths.json` (`root` `"."`) are unchanged.
 - `python -B scripts\phase2_vault_check.py` after all edits: PASS 7/7. README 70 lines; `GamePlan\README.md` 70 lines.
@@ -94,4 +105,4 @@ All nine no-GPU suites ran fresh with `python -B` from `E:\Bubba` between 10:51:
 
 ## 6. Git
 
-Two local commits by `MrBubba <mrbubba@localhost>`: the pass commit `19dece1` (code, tests, docs, vault, round-5 reports and this report) and a small follow-up that records its hash here and in `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 24. Nothing pushed; no remote.
+Local commits by `MrBubba <mrbubba@localhost>`: pass commit `19dece1` (code, tests, docs, vault, round-5 reports and this report), record commit `ec72a66` (adds the hash to `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 24 and to this report), and a post-audit fix commit (backup rotation, `split_facts` cleanup, unload UI branch, wording and reference fixes). Nothing pushed; no remote.

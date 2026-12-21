@@ -197,10 +197,16 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
         return fail(f"copy failed for {type(e).__name__}: {e}; old slot backups kept")
 
     if action == "rotate-oldest":
-        lines.append(f"rotate: deleting oldest slot {slot_name} backups {old_dates} after verified copy")
+        # Reuse the whole slot: remove every child, dated backups and any manually
+        # copied folder alike. old_bytes above counted the whole slot, so the
+        # total-after estimate matches what remains after rotation.
+        removed = sorted(p.name for p in slot_dir.iterdir())
+        lines.append(f"rotate: clearing oldest slot {slot_name} (old dates {old_dates}; removing {removed}) after verified copy")
         for p in sorted(slot_dir.iterdir()):
-            if p.name in old_dates:
+            if p.is_dir():
                 shutil.rmtree(p)
+            else:
+                p.unlink()
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(stage), str(dest))
     lines.append(f"destination: {dest}")
