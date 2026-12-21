@@ -9,6 +9,8 @@ shutdown. Evidence: logs/phase8-smoke.txt/.json.
 import http.client
 import json
 import os
+import shutil
+import socket
 import sys
 import time
 from pathlib import Path
@@ -20,13 +22,24 @@ import service_guard as sg  # noqa: E402
 
 OUT_TXT = p.LOGS / "phase8-smoke.txt"
 OUT_JSON = p.LOGS / "phase8-smoke.json"
+# Fix pass 7: per-process temp folder, website port and stdout log so two smoke
+# runs (or a live website on 8089) do not collide.
+TEST_DIR = p.ROOT / "tmp" / f"_phase8_smoke_{os.getpid()}"
 
 
-def write_out(path, text):
-    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def pick_free_port():
+    for _ in range(50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if not sg.port_open(port):
+            return port
+    raise RuntimeError("could not find a free loopback port")
+
+
+def write_out(path, text, failed=False):
+    """Write through a per-run temp name, then replace; a failed run keeps its own copy."""
+    return sg.write_log(path, text, failed=failed)
 
 
 def main():
@@ -41,10 +54,11 @@ def main():
 
     log(f"=== Phase 8 website smoke test started {p.now()} ===")
     try:
+        # The smoke test starts its own website on a per-run port with a temp
+        # config and temp logs; the live website port 8089 is not needed.
         stack = (("llama-swap", sg.PORTS["llama_swap"]), ("memory", sg.PORTS["memory"]),
                  ("memory-embed", sg.PORTS["memory_embed"]), ("memory-rerank", sg.PORTS["memory_rerank"]),
-                 ("jspace", sg.PORTS["jspace"]), ("graph", sg.PORTS["graph"]),
-                 ("website", sg.PORTS["website"]))
+                 ("jspace", sg.PORTS["jspace"]), ("graph", sg.PORTS["graph"]))
         busy = [f"{name}:{port}" for name, port in stack if sg.port_open(port)]
         checks["stack_ports_free"] = not busy
         if busy:
@@ -55,9 +69,29 @@ def main():
         res["idle"] = p.snapshot()
         log(f"idle: gpu={res['idle']['gpu']} ram={res['idle']['ram']}")
 
-        svc = p.website_service("phase8-smoke-website.stdout.log")
+        if TEST_DIR.exists():
+            shutil.rmtree(TEST_DIR, ignore_errors=True)
+        TEST_DIR.mkdir(parents=True, exist_ok=True)
+        rel = TEST_DIR.relative_to(p.ROOT).as_posix()
+        port = pick_free_port()
+        p.SERVICE_PORT = port
+        p.SERVICE_URL = f"http://{p.SERVICE_HOST}:{port}"
+        res["port"] = port
+        cfg = json.loads(p.WEBSITE_JSON.read_text(encoding="utf-8"))
+        cfg["service"]["port"] = port
+        cfg["service"]["log_file"] = f"{rel}/website-service.log"
+        cfg["service"]["request_log"] = f"{rel}/website-requests.jsonl"
+        tmp_cfg = TEST_DIR / "website.json"
+        tmp_cfg.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        log(f"website port: {port} (per-run; live stack ports free)")
+
+        svc = p.website_service(f"phase8-smoke-website-{os.getpid()}.stdout.log",
+                                config=tmp_cfg, url=p.SERVICE_URL)
         res["start"] = svc.start()
+        checks["website_owned_process_alive"] = svc.proc is not None and svc.proc.poll() is None
         log(f"website start: {res['start']['start_s']}s health={json.dumps(res['start']['health'])}")
+        if not checks["website_owned_process_alive"]:
+            raise RuntimeError("website process died right after start (another listener on the test port?)")
 
         # Health
         h = p.get_json(p.SERVICE_URL + "/health", timeout=5)
@@ -196,14 +230,14 @@ def main():
 
         checks.update({
             "health": h["status"] == 200 and (h["body"] or {}).get("status") == "ok"
-            and (h["body"] or {}).get("service") == "bubba-website" and (h["body"] or {}).get("port") == 8089
+            and (h["body"] or {}).get("service") == "bubba-website" and (h["body"] or {}).get("port") == p.SERVICE_PORT
             and (h["body"] or {}).get("model_weights") == "none" and (h["body"] or {}).get("local_only") is True,
             "page_loads": assets["/"].copy() and assets["/"]["status"] == 200 and assets["/"]["has_marker"],
             "css_ok": assets["/styles.css"]["status"] == 200 and assets["/styles.css"]["has_marker"],
             "js_ok": assets["/app.js"]["status"] == 200 and assets["/app.js"]["has_marker"],
             "favicon_ok": assets["/favicon.svg"]["status"] == 200 and assets["/favicon.svg"]["has_marker"],
             "no_external_refs": all(len(v) == 0 for v in refs.values()),
-            "status_ok": st["status"] == 200 and body.get("ok") is True and body.get("port") == 8089
+            "status_ok": st["status"] == 200 and body.get("ok") is True and body.get("port") == p.SERVICE_PORT
             and body.get("local_only") is True,
             "status_offline_swap": (body.get("llama_swap") or {}).get("online") is False,
             "status_offline_services": all(v is False for v in res["status_offline"]["body_summary"]["services_online"].values()),
@@ -257,8 +291,10 @@ def main():
             v is True for v in (res.get("checks") or {}).values())
         log(f"after: {json.dumps(res['after'])}")
         log(f"=== Phase 8 website smoke test done {res['finished']} ===")
-        write_out(OUT_TXT, "\n".join(lines) + "\n")
-        write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False))
+        failed = not res.get("pass")
+        write_out(OUT_TXT, "\n".join(lines) + "\n", failed=failed)
+        write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=failed)
+        shutil.rmtree(TEST_DIR, ignore_errors=True)
     return 0 if res.get("pass") else 1
 
 

@@ -85,7 +85,7 @@ def hash_file(path):
 def graph_counts(path=LIVE_GRAPH):
     import sqlite3
     try:
-        conn = sqlite3.connect(f"file:{str(path).replace(chr(92), '/')}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{str(path).replace(chr(92), '/')}?mode=ro&immutable=1", uri=True)
         out = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("notes", "links", "searches")}
         conn.close()
         return out

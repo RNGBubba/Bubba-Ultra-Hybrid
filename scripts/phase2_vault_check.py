@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 ROOT = bp.ROOT
 VAULT = bp.VAULT
@@ -216,8 +217,19 @@ def main():
             OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
             # Fix pass 6: write through a per-run temp name, then replace (no collision between runs)
             tmp_out = OUT_JSON.with_name(f"{OUT_JSON.name}.{os.getpid()}.tmp")
-            tmp_out.write_text(json.dumps(res, indent=2), encoding="utf-8")
-            os.replace(tmp_out, OUT_JSON)
+            text_out = json.dumps(res, indent=2)
+            tmp_out.write_text(text_out, encoding="utf-8")
+            for attempt in range(50):
+                try:
+                    os.replace(tmp_out, OUT_JSON)
+                    break
+                except PermissionError:
+                    if attempt == 49:
+                        raise
+                    time.sleep(0.02 * (attempt + 1) if attempt < 10 else 0.2)
+            if not res["pass"]:
+                # Fix pass 7: a failed run keeps its own copy.
+                sg.write_log(OUT_JSON, text_out, failed=True)
         except Exception as e:
             res["write_error"] = f"{type(e).__name__}: {e}"
             res["pass"] = False

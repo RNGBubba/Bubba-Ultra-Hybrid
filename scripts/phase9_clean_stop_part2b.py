@@ -155,7 +155,8 @@ def main():
 
     db_ok = False
     if LIVE_DB.exists():
-        conn = sqlite3.connect(str(LIVE_DB))
+        # Fix pass 7: mode=ro&immutable=1 adds no -wal/-shm sidecars beside the live DB.
+        conn = sqlite3.connect(f"file:{LIVE_DB.as_posix()}?mode=ro&immutable=1", uri=True)
         conn.execute("PRAGMA query_only=ON")
         counts_t = {}
         for t in ("raw", "episodes", "facts", "chunks", "entities", "summaries", "graph_nodes", "graph_edges", "searches"):
@@ -177,7 +178,7 @@ def main():
             except Exception as e:
                 lines.append(f"graph sidecar remove error {side}: {e}")
     if LIVE_GRAPH.exists():
-        conn = sqlite3.connect(f"file:{LIVE_GRAPH.as_posix()}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{LIVE_GRAPH.as_posix()}?mode=ro&immutable=1", uri=True)
         gcounts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("notes", "links", "searches")}
         conn.close()
         graph_sha = sha256(LIVE_GRAPH)

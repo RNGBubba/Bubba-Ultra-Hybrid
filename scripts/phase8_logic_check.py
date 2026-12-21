@@ -11,17 +11,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import phase8_common as p
 import phase3_slot_config as sc
 import website_service as w
+import service_guard as sg  # noqa: E402
 
 OUT_TXT = p.LOGS / "phase8-logic-check.txt"
 OUT_JSON = p.LOGS / "phase8-logic-check.json"
 # Fix pass 6: per-run temp name for the temp config and the log write (no collision between runs)
 
 
-def write_out(path, text):
-    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def write_out(path, text, failed=False):
+    """Write through a per-run temp name, then replace; a failed run keeps its own copy."""
+    return sg.write_log(path, text, failed=failed)
 
 
 def main():
@@ -140,8 +139,8 @@ def main():
         lines.append(f"  {k}: {v}")
     lines.append("graph path display: " + json.dumps((path or {}).get("display")))
     lines.append(f"RESULT: {'PASS' if res['pass'] else 'FAIL'}")
-    write_out(OUT_TXT, "\n".join(lines) + "\n")
-    write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False))
+    write_out(OUT_TXT, "\n".join(lines) + "\n", failed=not res["pass"])
+    write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=not res["pass"])
     print("\n".join(lines))
     return 0 if res["pass"] else 1
 

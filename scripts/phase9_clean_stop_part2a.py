@@ -136,7 +136,8 @@ def main():
 
     dbp = LIVE_DB
     if dbp.exists():
-        conn = sqlite3.connect(str(dbp))
+        # Fix pass 7: mode=ro&immutable=1 adds no -wal/-shm sidecars beside the live DB.
+        conn = sqlite3.connect(f"file:{str(dbp).replace(chr(92), '/')}?mode=ro&immutable=1", uri=True)
         conn.execute("PRAGMA query_only=ON")
         counts_t = {}
         for t in ("raw", "episodes", "facts", "chunks", "entities", "summaries", "graph_nodes", "graph_edges", "searches"):

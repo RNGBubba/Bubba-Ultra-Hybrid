@@ -33,11 +33,9 @@ TEST_DIR = bp.TEMP / f"_phase9_config_validate_test_{os.getpid()}"
 TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
 
 
-def write_out(path, text):
-    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def write_out(path, text, failed=False):
+    """Write through a per-run temp name, then replace; a failed run keeps its own copy."""
+    return sg.write_log(path, text, failed=failed)
 
 
 def run_main(argv):
@@ -407,7 +405,7 @@ def main():
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    write_out(OUT_JSON, json.dumps(res, indent=2))
+    write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res.get("pass"))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

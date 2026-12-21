@@ -10,7 +10,9 @@ logs/phase9-jspace-fix-service-check.txt / .json.
 """
 import argparse
 import json
+import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -28,18 +30,33 @@ _ap.add_argument("--prefix", default="phase9-jspace-fix", help="Output prefix un
 _ARGS = _ap.parse_args()
 PREFIX = _ARGS.prefix
 _TAG = PREFIX.split("-")[-1]
-TMP_DIR = ROOT / f"jspace/_phase9_{_TAG}check"
-TMP_CFG = LOGS / f"{PREFIX}-config.json"
-OUT_TXT = LOGS / f"{PREFIX}-service-check.txt"
-OUT_JSON = LOGS / f"{PREFIX}-service-check.json"
-SERVICE_LOG = LOGS / f"{PREFIX}-check-service.log"
-REQUEST_LOG = LOGS / f"{PREFIX}-check-requests.jsonl"
-BASE = "http://127.0.0.1:8087"
+# Fix pass 7: per-process temp names and a free loopback port (no collision
+# between two runs, and no clash with a live J-Space service on 8087).
+_PID = os.getpid()
+TMP_DIR = ROOT / f"jspace/_phase9_{_TAG}check_{_PID}"
+TMP_CFG = LOGS / f"{PREFIX}-config-{_PID}.json"
+OUT_TXT = LOGS / f"{PREFIX}-service-check-{_PID}.txt"
+OUT_JSON = LOGS / f"{PREFIX}-service-check-{_PID}.json"
+SERVICE_LOG = LOGS / f"{PREFIX}-check-service-{_PID}.log"
+REQUEST_LOG = LOGS / f"{PREFIX}-check-requests-{_PID}.jsonl"
+BASE = None
 sys.path.insert(0, str(ROOT / "scripts"))
 import phase3_common as c  # noqa: E402
 
 
+def pick_free_port():
+    import service_guard as sg
+    for _ in range(50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if not sg.port_open(port):
+            return port
+    raise RuntimeError("could not find a free loopback port")
+
+
 def main():
+    global BASE
     lines = []
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     proc = None
@@ -48,11 +65,14 @@ def main():
         if TMP_DIR.exists():
             shutil.rmtree(TMP_DIR)
         TMP_DIR.mkdir(parents=True, exist_ok=True)
+        port = pick_free_port()
+        BASE = f"http://127.0.0.1:{port}"
+        res["port"] = port
         cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
         cfg["service"]["data_dir"] = str(TMP_DIR).replace("/", "\\")
         cfg["service"]["log_file"] = str(SERVICE_LOG).replace("/", "\\")
         cfg["service"]["request_log"] = str(REQUEST_LOG).replace("/", "\\")
-        cfg["service"]["port"] = 8087
+        cfg["service"]["port"] = port
         TMP_CFG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
         lines.append(f"=== Phase 9 Part 2B J-Space fix service check started {res['started']} ===")
         lines.append("config/jspace.json has no prompt wording: service settings and the four tool names only; "

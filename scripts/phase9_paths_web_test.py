@@ -21,19 +21,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import website_service as ws  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-paths-web-test.json"
 # Fix pass 6: per-run temp folder, loopback test port and log write (no collision between runs)
 TEST_DIR = bp.TEMP / f"_phase9_paths_web_test_{os.getpid()}"
 TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
-PORT = 20000 + (os.getpid() % 700) * 40 + 6
+# Fix pass 7: step the port base until the ports are free.
+PORT = sg.test_port_base(os.getpid(), (0, 2, 4, 6)) + 6
 
 
-def write_out(path, text):
-    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def write_out(path, text, failed=False):
+    """Write through a per-run temp name, then replace; a failed run keeps its own copy."""
+    return sg.write_log(path, text, failed=failed)
 
 
 def sha(path):
@@ -438,7 +438,7 @@ def main():
     res["non_bool_checks"] = non_bool
     res["pass"] = bool(checks) and not non_bool and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    write_out(OUT_JSON, json.dumps(res, indent=2))
+    write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

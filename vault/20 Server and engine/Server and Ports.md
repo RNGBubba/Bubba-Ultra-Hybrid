@@ -38,7 +38,7 @@ From plan `E:\Bubba\GamePlan\01-gameplan.md` §4.1 (draft 4). All servers bind t
 
 Start the stack on Windows with `Start-Bubba.cmd` (double-click it, or run it from a terminal). It calls `scripts\start_bubba.py`, reads `config\llama-swap.yaml` and writes llama-swap output to a launcher log under `logs\`; see `START.md` section 6.
 
-Stop the stack with `Stop-Bubba.cmd`. It runs `scripts\stop_bubba.py`, which stops only recorded PIDs and checks the ports; the script exits 1 if a stack port is still open.
+Stop the stack with `Stop-Bubba.cmd`. It runs `scripts\stop_bubba.py`, which stops only recorded PIDs and checks the ports; the script exits 1 if a stack port is still open, and `Stop-Bubba.cmd` passes that exit code through (fix pass 6, checked by the stop suite in fix pass 7). Fix pass 7: a rejected POST (403 bad Host/Origin or 415 wrong Content-Type) drains up to 64 KB of its body before the reply, so Windows does not abort the client connection; the guard test repeats that POST shape 400 times in a stress check.
 
 To unload only the model, use the website Unload button or call `POST http://127.0.0.1:8080/api/models/unload` (reply `{"msg":"ok"}`); llama-swap stops its child server and VRAM returns to the idle level. The per-service commands further down this note are the original Phase notes from the author's machine (old `E:` paths kept as history); use `Start-Bubba.cmd` for the normal start.
 

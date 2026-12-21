@@ -311,11 +311,22 @@ class MemoryManager:
         self.procs = {}
         self.load_history = []
         self.last_used = 0.0
-        self.service_log_path = Path(service_log) if service_log else (bp.LOGS / "phase5-memory-service.log")
+        # Fix pass 7: read log paths from the config so test services keep their
+        # logs in the test folder and never append to the live memory logs.
+        if service_log:
+            self.service_log_path = Path(service_log)
+        elif self.svc.get("log_file"):
+            self.service_log_path = bp.resolve_value(self.svc["log_file"], self.root)
+        else:
+            self.service_log_path = bp.LOGS / "phase5-memory-service.log"
         if not self.service_log_path.is_absolute():
             self.service_log_path = bp.resolve_value(self.service_log_path, self.root)
         bp.validate_inside(self.service_log_path, self.root, "memory service log")
         self.service_log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.request_log_path = bp.resolve_value(
+            self.svc.get("request_log") or "logs/phase5-memory-requests.jsonl", self.root)
+        bp.validate_inside(self.request_log_path, self.root, "memory request log")
+        self.request_log_path.parent.mkdir(parents=True, exist_ok=True)
         self.children_file = bp.LOGS / "memory-children.json"
         bp.validate_inside(self.children_file, self.root, "memory children state file")
         self.children_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1315,7 +1326,7 @@ def make_handler(manager):
             self.wfile.write(raw)
             try:
                 with manager._log_lock:
-                    with open(REQUESTS_LOG, "a", encoding="utf-8") as f:
+                    with open(manager.request_log_path, "a", encoding="utf-8") as f:
                         f.write(json.dumps({"ts": iso_now(), "method": self.command, "path": self.path,
                                             "status": status,
                                             "elapsed_ms": getattr(self, "_elapsed_ms", None)}) + "\n")
@@ -1368,13 +1379,16 @@ def make_handler(manager):
             path = self.path.split("?", 1)[0]
             try:
                 if not self._host_ok():
+                    sg.drain_body(self)
                     self._send(403, {"ok": False, "error": "local host only (127.0.0.1)"})
                     return
                 if not sg.origin_allowed(self.headers.get("Origin"), manager.port,
                                          allowed_ports=(sg.WEBSITE_PORT,)):
+                    sg.drain_body(self)
                     self._send(403, {"ok": False, "error": f"cross-origin POST blocked; only the local website ({sg.WEBSITE_PORT}) may call this service"})
                     return
                 if not sg.content_type_is_json(self.headers.get("Content-Type")):
+                    sg.drain_body(self)
                     self._send(415, {"ok": False, "error": "POST requests must use Content-Type: application/json"})
                     return
                 body = self._body()

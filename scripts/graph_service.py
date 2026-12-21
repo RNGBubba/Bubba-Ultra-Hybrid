@@ -962,13 +962,16 @@ def make_handler(store):
             action = None
             try:
                 if not self._host_ok():
+                    sg.drain_body(self)
                     self._send(403, {"ok": False, "error": "local host only (127.0.0.1)"}, action="blocked")
                     return
                 if not sg.origin_allowed(self.headers.get("Origin"), store.port,
                                          allowed_ports=(sg.WEBSITE_PORT,)):
+                    sg.drain_body(self)
                     self._send(403, {"ok": False, "error": "cross-origin POST blocked; only the local website (8089) may call this service"}, action="blocked")
                     return
                 if not sg.content_type_is_json(self.headers.get("Content-Type")):
+                    sg.drain_body(self)
                     self._send(415, {"ok": False, "error": "POST requests must use Content-Type: application/json"}, action="blocked")
                     return
                 body = self._body()

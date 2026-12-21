@@ -40,8 +40,8 @@ get_tools = p7.get_tools
 run_tool_chat = p7.run_tool_chat
 
 
-def website_service(log_name="phase8-website.stdout.log", config=None):
-    return p7.LocalService("scripts/website_service.py", SERVICE_URL, log_name, config=config)
+def website_service(log_name="phase8-website.stdout.log", config=None, url=None):
+    return p7.LocalService("scripts/website_service.py", url or SERVICE_URL, log_name, config=config)
 
 
 def graph_service(log_name="phase8-graph.stdout.log", config=None):

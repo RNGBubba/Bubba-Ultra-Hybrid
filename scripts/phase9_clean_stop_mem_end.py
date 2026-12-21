@@ -148,7 +148,8 @@ def main():
 
     db_ok = False
     if LIVE_DB.exists():
-        conn = sqlite3.connect(str(LIVE_DB))
+        # Fix pass 7: mode=ro&immutable=1 adds no -wal/-shm sidecars beside the live DB.
+        conn = sqlite3.connect(f"file:{LIVE_DB.as_posix()}?mode=ro&immutable=1", uri=True)
         conn.execute("PRAGMA query_only=ON")
         counts_t = {}
         for t in ("raw", "episodes", "facts", "chunks", "entities", "summaries", "graph_nodes", "graph_edges", "searches"):

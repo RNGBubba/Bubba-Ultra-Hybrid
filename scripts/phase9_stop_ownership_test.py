@@ -23,17 +23,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import stop_bubba as sb  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-stop-ownership-test.json"
 # Fix pass 6: per-run temp folder and log write (no collision between two suite runs)
 TEST_DIR = bp.TEMP / f"_phase9_stop_ownership_test_{os.getpid()}"
 
 
-def write_out(path, text):
-    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def write_out(path, text, failed=False):
+    """Write through a per-run temp name, then replace; a failed run keeps its own copy."""
+    return sg.write_log(path, text, failed=failed)
 
 
 def free_port():
@@ -291,6 +290,24 @@ def main():
         p8c_src = (bp.ROOT / "scripts" / "phase8_clean_stop.py").read_text(encoding="utf-8")
         checks["phase8_clean_stop_immutable_read_only"] = bool(
             p8c_src.count("?mode=ro&immutable=1") == 2 and '?mode=ro"' not in p8c_src)
+        # Fix pass 7: the clean-stop helpers also read the live DBs with immutable=1,
+        # and Stop-Bubba.cmd passes the stop script exit code through.
+        helper_immutable_bad = []
+        for name in ("phase9_clean_stop_part2a.py", "phase9_clean_stop_part2b.py",
+                     "phase9_clean_stop_mem_end.py", "phase9_clean_stop_jspace_fix.py",
+                     "phase9_clean_stop_part3.py", "phase9_graph.py"):
+            hsrc = (bp.ROOT / "scripts" / name).read_text(encoding="utf-8")
+            if "?mode=ro\"" in hsrc or ("mode=ro" in hsrc and "mode=ro&immutable=1" not in hsrc):
+                helper_immutable_bad.append(name)
+        checks["clean_stop_helpers_immutable_read_only"] = not helper_immutable_bad
+        stop_cmd = (bp.ROOT / "Stop-Bubba.cmd").read_text(encoding="utf-8")
+        idx_script = stop_cmd.find("scripts\\stop_bubba.py")
+        idx_err = stop_cmd.find("if errorlevel 1", idx_script if idx_script >= 0 else 0)
+        idx_pause = stop_cmd.find("pause", idx_err if idx_err >= 0 else 0)
+        idx_zero = stop_cmd.find("exit /b 0")
+        checks["stop_wrapper_checks_exit_code"] = bool(
+            -1 < idx_script < idx_err < idx_pause and idx_zero > idx_err
+            and "exit /b 1" in stop_cmd)
         import backup as bk
         backups_walk = sum(p.stat().st_size for p in (bp.ROOT / "backups").rglob("*") if p.is_file())
         checks["backups_dir_bytes_matches_walk"] = bool(bk.dir_bytes(bp.ROOT / "backups") == backups_walk)
@@ -325,7 +342,7 @@ def main():
                 pass
         shutil.rmtree(TEST_DIR, ignore_errors=True)
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    write_out(OUT_JSON, json.dumps(res, indent=2))
+    write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res.get("pass"))
     for k, v in checks.items():
         print(f"{k}: {v}")
     print("RESULT:", "PASS" if res.get("pass") else "FAIL")

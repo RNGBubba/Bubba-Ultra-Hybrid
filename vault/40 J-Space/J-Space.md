@@ -35,7 +35,8 @@ One settings file, like `config\memory.json`, `config\drafter.json` and `config\
 | `service.port` | `8087` | New tool-service port after memory's 8084. |
 | `service.data_dir` | `E:\Bubba\jspace` | Folder for one JSON file per workspace. |
 | `service.ram_limit_gb` | `19.2` | The project RAM limit (60% of 32 GB), recorded in `/stats`. |
-| `service.max_workspaces` | `200` | Cap on workspace files. When full, `jspace_open` deletes the oldest workspace file (least recently updated) first and lists the removed ids in `pruned_workspaces` (fix pass 6). |
+| `service.max_workspaces` | `200` | Cap on workspace files. When full, `jspace_open` deletes the oldest workspace file (least recently updated) only when it has been idle for `workspace_idle_seconds`; otherwise it returns HTTP 409 and deletes nothing (fix pass 7). Removed ids are listed in `pruned_workspaces` (fix pass 6). |
+| `service.workspace_idle_seconds` | `300` (default) | Grace time in seconds since a workspace was last updated. A workspace younger than this is still in use and is not pruned; `0` disables the grace time (used only by the guard test's prune-path service). |
 | `service.max_steps_per_workspace` | `200` | Hard cap on numbered steps in one workspace. |
 | `service.max_text_chars` | `8000` | Task text and step text over this are rejected with HTTP 400 (fix pass 6 stopped silent cutting). |
 | `service.request_timeout_s` | `30` | HTTP request/socket timeout in seconds, applied as the handler socket timeout (a stalled client connection is dropped). |
@@ -80,7 +81,7 @@ Admin and info endpoints: `GET /health`, `GET /tools` (also `/v1/tools`), `GET /
   ]
 }
 ```
-Workspace ids must match `[a-z0-9][a-z0-9._-]{0,63}` so a model cannot use `..` or slashes to escape the data folder. A lock in the service serializes writes. `write_step` saves by writing `<workspace>.json.tmp-<random>` in the same folder and calling `os.replace`, which is atomic on the same drive. A step text over 8000 chars returns HTTP 400 with no write (fix pass 6); when 200 workspace files exist, `jspace_open` prunes the oldest updated workspace file and reports `pruned_workspaces`; adding over 200 steps to one workspace returns an error.
+Workspace ids must match `[a-z0-9][a-z0-9._-]{0,63}` so a model cannot use `..` or slashes to escape the data folder. A lock in the service serializes writes. `write_step` saves by writing `<workspace>.json.tmp-<random>` in the same folder and calling `os.replace`, which is atomic on the same drive. A step text over 8000 chars returns HTTP 400 with no write (fix pass 6); when 200 workspace files exist, `jspace_open` prunes the oldest updated workspace file only if it has been idle for `workspace_idle_seconds` (300 s by default); if the oldest workspace is still in use it returns HTTP 409 and deletes nothing (fix pass 7), and otherwise it reports `pruned_workspaces`; adding over 200 steps to one workspace returns an error. `requested_workspace_existed` reports whether the requested label existed before the call, and a requested label that was pruned in the same call is reported with `requested_workspace_pruned: true` and is never reused (fix pass 7).
 
 ### Logging
 
@@ -263,6 +264,10 @@ No model was loaded. `config/jspace.json` paths (`data_dir`, `log_file`, `reques
 ## Fix pass 6 (2026-12-21): step text limit and prune at the cap
 
 No model was loaded. `jspace_write_step` now refuses text over `max_text_chars` (8000) with HTTP 400 instead of cutting it silently. `jspace_open` no longer returns "workspace limit reached": when `max_workspaces` (200) workspace files exist, it deletes the oldest workspace file (least recently updated; ties use file time and name) and lists the removed ids in `pruned_workspaces`; `/stats` reports `pruned_total`. Guard test `logs\phase9-service-guard-test.json` (43/43, 2026-12-21) adds four checks: 8001 chars returns 400, 8000 chars is stored whole, two opens with a small cap prune one old workspace and keep the cap. See [[Phase 9 - Log]] section 25.
+
+## Fix pass 7 (2026-12-21): in-use prune guard and honest requested-label flags
+
+No model was loaded. When `max_workspaces` is full, `jspace_open` now checks the age of the oldest workspace (time since `updated`, fallback `created` or file time). If that workspace is younger than `workspace_idle_seconds` (config key, default 300 s), the service refuses with **HTTP 409** and a message that says the workspace is still in use, and deletes nothing; a caller holding that id keeps its steps. When a workspace is old enough, the prune runs as before and the log line records `idle_s` and `grace_s`. `requested_workspace_existed` is now computed before the prune, so a requested label that existed before the call is reported as `true`; if that label was the one pruned in this call, the reply adds `requested_workspace_pruned: true` and the new workspace gets a fresh id (the pruned label is never reused). The reply also carries `prune_idle_seconds`, and `/stats` reports `workspace_idle_seconds`. Guard test `logs\phase9-service-guard-test.json` (48/48, 2026-12-21) adds four checks: a fresh workspace is not pruned and the new caller gets 409; the refusal keeps the workspace; the requested-label flag is true after a prune; a pruned requested label is not reused. See [[Phase 9 - Log]] section 26.
 
 ## Related notes
 

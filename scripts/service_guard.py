@@ -22,8 +22,10 @@ import json
 import os
 import socket
 import subprocess
+import time
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 MAX_BODY_BYTES = 2_000_000
@@ -215,6 +217,80 @@ def origin_allowed(origin_header, port, allowed_ports=None):
 def content_type_is_json(header):
     ctype = str(header or "").split(";", 1)[0].strip().lower()
     return ctype == "application/json"
+
+
+def drain_body(handler, cap=65536):
+    """Read and discard a small request body before rejecting a POST.
+
+    A 403/415 reply sent before the body is read leaves unread bytes in the
+    receive buffer; Windows can then abort or reset the connection and the
+    client raises ConnectionAbortedError instead of reading the reply.
+    Draining up to cap bytes fixes that for every client.
+    """
+    try:
+        raw_len = handler.headers.get("Content-Length")
+        try:
+            n = int(raw_len or 0)
+        except Exception:
+            return 0
+        if n <= 0:
+            return 0
+        n = min(n, int(cap))
+        got = 0
+        while got < n:
+            chunk = handler.rfile.read(min(65536, n - got))
+            if not chunk:
+                break
+            got += len(chunk)
+        return got
+    except Exception:
+        return 0
+
+
+def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
+    """Return a free test-port base for this process.
+
+    The base starts at 20000 + (pid % 700) * 40 (plus the given offsets) and
+    steps by 40 until the ports are free, so a busy port cannot cause a false
+    FAIL. Different processes usually get different bases because their PIDs
+    differ.
+    """
+    base = int(start) if start is not None else 20000 + (int(pid) % 700) * 40
+    for i in range(int(tries)):
+        cand = base + i * 40
+        if cand + max(offsets) > 65000:
+            break
+        if all(not port_open(cand + off) for off in offsets):
+            return cand
+    raise SystemExit(f"[FAIL] no free test port base found near {base}")
+
+
+def write_log(path, text, failed=False):
+    """Write through a per-run temp name then replace, so two runs cannot mix bytes.
+
+    A failed run also keeps its own copy with a timestamp and PID, so a later
+    rerun that replaces the main log cannot hide the failed run's evidence.
+    """
+    path = Path(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    # Two suite copies may replace the same shared JSON log at the same moment;
+    # Windows can refuse the replace for a few milliseconds while the other
+    # copy holds the target open, so retry briefly.
+    for attempt in range(50):
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.02 * (attempt + 1) if attempt < 10 else 0.2)
+    if failed:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        copy = path.with_name(f"{path.stem}.fail-{stamp}-{os.getpid()}{path.suffix}")
+        copy.write_text(text, encoding="utf-8")
+        return copy
+    return None
 
 
 def read_json_object(handler):

@@ -19,24 +19,25 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import memory_service as ms  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-memory-tools-test.json"
 # Fix pass 6: per-run temp folder, loopback test port and log write (no collision between runs)
 TEST_DIR = bp.TEMP / f"_phase9_memory_tools_test_{os.getpid()}"
 TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
-PORT = 20000 + (os.getpid() % 700) * 40
+# Fix pass 7: step the port base until the port is free.
+PORT = sg.test_port_base(os.getpid(), (0, 2, 4, 6))
 
 
-def write_out(path, text):
-    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def write_out(path, text, failed=False):
+    """Write through a per-run temp name, then replace; a failed run keeps its own copy."""
+    return sg.write_log(path, text, failed=failed)
 
 
 def sha(path):
@@ -120,6 +121,9 @@ def main():
     cfg["service"]["database"] = f"{TEST_REL}/memory/memory.db"
     cfg["service"]["data_dir"] = f"{TEST_REL}/memory"
     cfg["service"]["port"] = PORT
+    # Fix pass 7: temp memory logs so the test never appends to the live logs.
+    cfg["service"]["log_file"] = f"{TEST_REL}/memory/service.log"
+    cfg["service"]["request_log"] = f"{TEST_REL}/memory/requests.jsonl"
     cfg_path = TEST_DIR / "memory.json"
     cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
@@ -379,6 +383,7 @@ def main():
             lambda: clamp_mgr.graph_lookup({"entity": "Alice", "hops": True}))
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
         checks["error"] = False
     finally:
         if server is not None:
@@ -405,9 +410,14 @@ def main():
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    write_out(OUT_JSON, json.dumps(res, indent=2))
+    failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
+    if res.get("error"):
+        print("ERROR:", res["error"])
+        print(res.get("traceback", ""))
+    if failed_copy:
+        print("FAILED_RUN_LOG:", failed_copy)
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
     return 0 if res["pass"] else 1
 

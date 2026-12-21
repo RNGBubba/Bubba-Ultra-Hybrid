@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 import http.client
 from pathlib import Path
 
@@ -24,17 +25,18 @@ OUT_JSON = bp.LOGS / "phase9-service-guard-test.json"
 # Fix pass 6: per-run temp folder, per-run test ports (no collision between two suite runs)
 TEST_DIR = bp.TEMP / f"_phase9_guard_test_{os.getpid()}"
 TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
-PORT_OFFSET = (os.getpid() % 700) * 40
-MEM_PORT = 20000 + PORT_OFFSET
-GRAPH_PORT = 20000 + PORT_OFFSET + 2
-JSPACE_PORT = 20000 + PORT_OFFSET + 4
+# Fix pass 7: step the port base until the ports are free (a busy port cannot
+# cause a false FAIL).
+PORT_BASE = sg.test_port_base(os.getpid(), (0, 2, 4, 6))
+MEM_PORT = PORT_BASE
+GRAPH_PORT = PORT_BASE + 2
+JSPACE_PORT = PORT_BASE + 4
+JSPACE_BUSY_PORT = PORT_BASE + 6
 
 
-def write_out(path, text):
-    """Write through a per-run temp name, then replace, so two runs cannot mix log bytes."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def write_out(path, text, failed=False):
+    """Write through a per-run temp name, then replace; a failed run keeps its own copy."""
+    return sg.write_log(path, text, failed=failed)
 
 
 def sha(path):
@@ -129,6 +131,9 @@ def main():
     mem_cfg = json.loads((bp.CONFIG / "memory.json").read_text(encoding="utf-8"))
     mem_cfg["service"]["database"] = f"{TEST_REL}/memory/memory.db"
     mem_cfg["service"]["data_dir"] = f"{TEST_REL}/memory"
+    # Fix pass 7: temp memory logs so test services never append to the live logs.
+    mem_cfg["service"]["log_file"] = f"{TEST_REL}/memory/service.log"
+    mem_cfg["service"]["request_log"] = f"{TEST_REL}/memory/requests.jsonl"
     mem_cfg_path = TEST_DIR / "memory.json"
     mem_cfg_path.write_text(json.dumps(mem_cfg, indent=2), encoding="utf-8")
 
@@ -145,8 +150,20 @@ def main():
     jspace_cfg["service"]["log_file"] = f"{TEST_REL}/jspace/service.log"
     jspace_cfg["service"]["request_log"] = f"{TEST_REL}/jspace/requests.jsonl"
     jspace_cfg["service"]["max_workspaces"] = 2  # small cap so the prune path is proven
+    jspace_cfg["service"]["workspace_idle_seconds"] = 0  # no grace in the prune-path service
     jspace_cfg_path = TEST_DIR / "jspace.json"
     jspace_cfg_path.write_text(json.dumps(jspace_cfg, indent=2), encoding="utf-8")
+
+    # Fix pass 7: a second J-Space service with a real grace time proves that a
+    # fresh (in-use) workspace is not pruned and the new caller gets HTTP 409.
+    jspace_busy_cfg = json.loads(json.dumps(jspace_cfg))
+    jspace_busy_cfg["service"]["data_dir"] = f"{TEST_REL}/jspace_busy"
+    jspace_busy_cfg["service"]["log_file"] = f"{TEST_REL}/jspace_busy/service.log"
+    jspace_busy_cfg["service"]["request_log"] = f"{TEST_REL}/jspace_busy/requests.jsonl"
+    jspace_busy_cfg["service"]["max_workspaces"] = 1
+    jspace_busy_cfg["service"]["workspace_idle_seconds"] = 300
+    jspace_busy_cfg_path = TEST_DIR / "jspace_busy.json"
+    jspace_busy_cfg_path.write_text(json.dumps(jspace_busy_cfg, indent=2), encoding="utf-8")
 
     procs = []
     try:
@@ -156,6 +173,9 @@ def main():
         procs.append((m_proc, m_log, MEM_PORT))
         j_proc, j_log = start(bp.ROOT / "scripts/jspace_service.py", jspace_cfg_path, JSPACE_PORT, JSPACE_PORT)
         procs.append((j_proc, j_log, JSPACE_PORT))
+        b_proc, b_log = start(bp.ROOT / "scripts/jspace_service.py", jspace_busy_cfg_path,
+                              JSPACE_BUSY_PORT, JSPACE_BUSY_PORT)
+        procs.append((b_proc, b_log, JSPACE_BUSY_PORT))
 
         cases = {
             "graph": (GRAPH_PORT, "/tools/graph_search", {"query": "x"}, graph_cfg["service"]["name"]),
@@ -214,11 +234,75 @@ def main():
             and ids[-1] in names and sum(1 for x in ids if x in names) == 2)
         checks["jspace_prune_reported"] = bool(
             len(pruned_last) == 1 and pruned_last[0] in ids[:-1] and pruned_last[0] not in names)
+        # Fix pass 7: a requested label that existed before the call and was pruned
+        # in this call is reported honestly and never reused for the new workspace.
+        p0 = ids[-2]
+        st, req_pruned = request(JSPACE_PORT, "POST", "/tools/jspace_open",
+                                 {"task": "guard requested prune", "workspace": p0}, origin=ws_origin)
+        st_list, lst2 = request(JSPACE_PORT, "POST", "/tools/jspace_list", {}, origin=ws_origin)
+        names2 = [w.get("workspace") for w in (lst2.get("workspaces") or [])] if isinstance(lst2, dict) else []
+        checks["jspace_requested_existed_before_prune"] = bool(
+            st == 200 and isinstance(req_pruned, dict)
+            and req_pruned.get("requested_workspace_existed") is True
+            and req_pruned.get("requested_workspace_pruned") is True
+            and p0 in (req_pruned.get("pruned_workspaces") or []))
+        checks["jspace_requested_pruned_not_reused"] = bool(
+            st == 200 and isinstance(req_pruned, dict)
+            and req_pruned.get("workspace") != p0 and req_pruned.get("workspace") not in names
+            and p0 not in names2 and req_pruned.get("workspace") in names2)
+        # Fix pass 7: fresh workspace is still in use -> 409 and nothing is deleted.
+        st, b1 = request(JSPACE_BUSY_PORT, "POST", "/tools/jspace_open",
+                         {"task": "guard busy first"}, origin=ws_origin)
+        busy_ws = b1.get("workspace") if isinstance(b1, dict) else None
+        st, b2 = request(JSPACE_BUSY_PORT, "POST", "/tools/jspace_open",
+                         {"task": "guard busy second"}, origin=ws_origin)
+        checks["jspace_prune_refuses_active_409"] = bool(
+            st == 409 and isinstance(b2, dict)
+            and "still in use" in str(b2.get("error", "")).lower() and busy_ws)
+        st, bl = request(JSPACE_BUSY_PORT, "POST", "/tools/jspace_list", {}, origin=ws_origin)
+        busy_names = [w.get("workspace") for w in (bl.get("workspaces") or [])] if isinstance(bl, dict) else []
+        checks["jspace_prune_refusal_keeps_workspace"] = bool(
+            st == 200 and isinstance(bl, dict) and bl.get("count") == 1 and busy_ws in busy_names)
+        # Fix pass 7: rejected POST with an 8 KB unread body must not abort the
+        # connection; the service drains the body before the 403/415 reply.
+        big_body = "x" * 8192
+        stress_ok = True
+        stress_errors = []
+        stress_cases = [(JSPACE_PORT, "/tools/jspace_list", {})
+                        for _ in range(100)]
+        stress_cases += [(GRAPH_PORT, "/tools/graph_search", {"query": "x"})
+                         for _ in range(100)]
+        stress_cases += [(MEM_PORT, "/admin/unload", {}) for _ in range(100)]
+        for port, path, _body in stress_cases:
+            try:
+                st, _ = request(port, "POST", path, big_body, origin="http://evil.example")
+                if st != 403:
+                    stress_ok = False
+                    stress_errors.append(f"{port} {path}: status {st}")
+            except Exception as e:
+                stress_ok = False
+                stress_errors.append(f"{port} {path}: {type(e).__name__}: {e}")
+                break
+        if stress_ok:
+            for _ in range(100):
+                try:
+                    st, _ = request(JSPACE_PORT, "POST", "/tools/jspace_list", big_body,
+                                    origin=ws_origin, ctype="text/plain")
+                    if st != 415:
+                        stress_ok = False
+                        stress_errors.append(f"jspace text/plain: status {st}")
+                except Exception as e:
+                    stress_ok = False
+                    stress_errors.append(f"jspace text/plain: {type(e).__name__}: {e}")
+                    break
+        res["reject_stress"] = {"requests": 400, "ok": stress_ok, "errors": stress_errors[:5]}
+        checks["reject_post_large_body_no_abort"] = stress_ok
         # live models/db untouched by guard probes
         checks["live_memory_db_unchanged"] = db_state(bp.MEMORY / "memory.db") == live_mem
         checks["live_graph_db_unchanged"] = db_state(bp.GRAPH / "graph.db") == live_graph
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
         checks["error"] = False
     finally:
         for proc, logf, port in procs:
@@ -256,9 +340,14 @@ def main():
 
     res["pass"] = bool(checks) and all(v is True for v in checks.values())
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    write_out(OUT_JSON, json.dumps(res, indent=2))
+    failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
+    if res.get("error"):
+        print("ERROR:", res["error"])
+        print(res.get("traceback", ""))
+    if failed_copy:
+        print("FAILED_RUN_LOG:", failed_copy)
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
     return 0 if res["pass"] else 1
 

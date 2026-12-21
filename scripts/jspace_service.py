@@ -13,8 +13,12 @@ Tools (OpenAI function schemas at GET /tools):
 Aliases: /jspace/open, /jspace/write_step, /jspace/read, /jspace/list.
 Limits: step text must be at most max_text_chars (8000); longer text is refused
 with HTTP 400. When max_workspaces (200) files exist, jspace_open deletes the
-oldest workspace file (least recently updated) first, so the cap is never a
-dead end; the reply lists the removed ids in pruned_workspaces.
+oldest workspace file (least recently updated) only when that workspace has
+been idle for workspace_idle_seconds (300 by default). If the oldest workspace
+is still in use (updated less than that grace time ago), jspace_open refuses
+with HTTP 409 and deletes nothing, so a caller holding that id keeps its steps.
+The reply lists the removed ids in pruned_workspaces and says whether the
+requested label existed before the call and whether it was pruned.
 
 Phase 9 fix (2026-12-20): jspace_open always creates a NEW workspace and never
 reopens an existing one. The model-facing schema does not offer a workspace
@@ -138,6 +142,11 @@ class WorkspaceNotFound(Exception):
     pass
 
 
+class WorkspaceCapBusy(Exception):
+    """The workspace folder is full and the oldest workspace is still in use."""
+    pass
+
+
 class JSpaceStore:
     def __init__(self, config_path, host=None, port=None, data_dir=None, log_file=None):
         self.config_path = Path(config_path)
@@ -162,6 +171,9 @@ class JSpaceStore:
         self.max_workspaces = int(self.svc.get("max_workspaces", 200))
         self.max_steps = int(self.svc.get("max_steps_per_workspace", 200))
         self.max_text = int(self.svc.get("max_text_chars", 8000))
+        self.workspace_idle_seconds = float(self.svc.get("workspace_idle_seconds", 300))
+        if self.workspace_idle_seconds < 0:
+            raise SystemExit(f"workspace_idle_seconds must be zero or more, got {self.workspace_idle_seconds}")
         self.request_timeout_s = float(self.svc.get("request_timeout_s", 30))
         if self.request_timeout_s <= 0:
             raise SystemExit(f"request_timeout_s must be positive, got {self.request_timeout_s}")
@@ -250,6 +262,26 @@ class JSpaceStore:
 
         return sorted(files, key=key)[0]
 
+    def _workspace_age_seconds(self, path):
+        """Age of a workspace in seconds since its last update (falls back to mtime)."""
+        stamp = ""
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(rec, dict):
+                stamp = str(rec.get("updated") or rec.get("created") or "")
+        except Exception:
+            pass
+        if stamp:
+            try:
+                then = datetime.fromisoformat(stamp)
+                return max(0.0, (datetime.now() - then).total_seconds())
+            except Exception:
+                pass
+        try:
+            return max(0.0, time.time() - path.stat().st_mtime)
+        except OSError:
+            return 0.0
+
     def _new_id(self):
         stamp = time.strftime("%Y%m%d-%H%M%S")
         for _ in range(20):
@@ -270,35 +302,50 @@ class JSpaceStore:
             requested_label = None
             if requested:
                 requested_label = self._workspace_id(requested)
-            # Fix pass 6: prune path. When the folder is full, remove the oldest
-            # workspace file (least recently updated) so a full folder never
-            # blocks new tasks. The reply lists the removed ids.
+            # Fix pass 7: the flag reflects whether the requested id existed
+            # before this call, before any prune runs.
+            requested_existed_before = bool(requested_label) and (
+                self.data_dir / f"{requested_label}.json").exists()
+            # Fix pass 7: in-use guard. A workspace is prunable only when it has
+            # been idle for workspace_idle_seconds. If the oldest one is still in
+            # use, refuse with a clear 409 and delete nothing.
             pruned = []
             keep = max(1, self.max_workspaces)
             while len(self._files()) >= keep:
                 victim = self._oldest_workspace()
                 if victim is None:
                     break
+                age = self._workspace_age_seconds(victim)
+                if age < self.workspace_idle_seconds:
+                    raise WorkspaceCapBusy(
+                        f"workspace limit reached ({keep}) and workspace {victim.stem!r} is still in use "
+                        f"(idle {int(age)} s < {int(self.workspace_idle_seconds)} s grace); "
+                        "nothing was pruned; retry later")
                 try:
                     victim.unlink()
                 except FileNotFoundError:
                     continue
                 pruned.append(victim.stem)
                 self.pruned_total += 1
-                self.log(f"prune workspace={victim.stem} reason=workspace_limit max={keep}")
-            requested_in_use = bool(requested_label) and (self.data_dir / f"{requested_label}.json").exists()
+                self.log(f"prune workspace={victim.stem} reason=workspace_limit max={keep} "
+                         f"idle_s={int(age)} grace_s={int(self.workspace_idle_seconds)}")
+            requested_pruned = bool(requested_label) and requested_label in pruned
             # Phase 9 fix: jspace_open always creates a fresh workspace. A requested
-            # label is only used when free; an existing label is never reopened here.
-            ws = requested_label if (requested_label and not requested_in_use) else self._new_id()
+            # label is only used when free; an existing or just-pruned label is never
+            # reused in this call.
+            ws = requested_label if (requested_label and not requested_existed_before and not requested_pruned) \
+                else self._new_id()
             path = self.data_dir / f"{ws}.json"
             rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(), "steps": []}
             self._save(rec, path)
             note = None
-            if requested_in_use:
-                note = (f"workspace label {requested_label!r} already existed; "
+            if requested_existed_before:
+                note = (f"workspace label {requested_label!r} existed before this call; "
                         f"created fresh workspace {ws!r} instead (jspace_open never reuses a workspace)")
+                if requested_pruned:
+                    note += " (the requested label was also pruned in this call and was not reused)"
             self.log(f"open workspace={rec['workspace']} created=True steps={len(rec['steps'])}"
-                     + (f" requested_label={requested_label} existed=True" if requested_in_use else ""))
+                     + (f" requested_label={requested_label} existed=True" if requested_existed_before else ""))
             out = {
                 "ok": True, "workspace": rec["workspace"], "task": rec["task"],
                 "created": True, "fresh_workspace": True,
@@ -309,9 +356,12 @@ class JSpaceStore:
             }
             if requested_label:
                 out["requested_workspace"] = requested_label
-                out["requested_workspace_existed"] = requested_in_use
+                out["requested_workspace_existed"] = requested_existed_before
+                if requested_pruned:
+                    out["requested_workspace_pruned"] = True
             if pruned:
                 out["pruned_workspaces"] = pruned
+            out["prune_idle_seconds"] = self.workspace_idle_seconds
             if note:
                 out["note"] = note
             return out
@@ -396,6 +446,7 @@ class JSpaceStore:
                 "data_bytes": data_bytes,
                 "max_workspaces": self.max_workspaces, "max_steps_per_workspace": self.max_steps,
                 "pruned_total": self.pruned_total,
+                "workspace_idle_seconds": self.workspace_idle_seconds,
                 "tools": self.tools,
                 "model_weights": "none",
                 "hosted_on": "CPU/RAM only; no GPU or llama-server child",
@@ -479,13 +530,16 @@ def make_handler(store):
             ws = None
             try:
                 if not self._host_ok():
+                    sg.drain_body(self)
                     self._send(403, {"ok": False, "error": "local host only (127.0.0.1)"}, action="blocked")
                     return
                 if not sg.origin_allowed(self.headers.get("Origin"), store.port,
                                          allowed_ports=(sg.WEBSITE_PORT,)):
+                    sg.drain_body(self)
                     self._send(403, {"ok": False, "error": "cross-origin POST blocked; only the local website (8089) may call this service"}, action="blocked")
                     return
                 if not sg.content_type_is_json(self.headers.get("Content-Type")):
+                    sg.drain_body(self)
                     self._send(415, {"ok": False, "error": "POST requests must use Content-Type: application/json"}, action="blocked")
                     return
                 body = self._body()
@@ -518,6 +572,8 @@ def make_handler(store):
                 self._send(413, {"ok": False, "error": str(e)}, action=action, workspace=ws)
             except ValueError as e:
                 self._send(400, {"ok": False, "error": str(e)}, action=action, workspace=ws)
+            except WorkspaceCapBusy as e:
+                self._send(409, {"ok": False, "error": str(e)}, action=action, workspace=ws)
             except WorkspaceNotFound as e:
                 self._send(404, {"ok": False, "error": str(e)}, action=action, workspace=ws)
             except Exception as e:

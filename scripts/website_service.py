@@ -1155,12 +1155,15 @@ def make_handler(service):
             extra = None
             try:
                 if not self._host_ok():
+                    sg.drain_body(self)
                     self._send_json(403, {"ok": False, "error": "local host only (127.0.0.1)"}, action="blocked")
                     return
                 if not origin_allowed(self.headers.get("Origin"), service.port):
+                    sg.drain_body(self)
                     self._send_json(403, {"ok": False, "error": "cross-origin POST blocked; Origin must match this local site"}, action="blocked")
                     return
                 if not sg.content_type_is_json(self.headers.get("Content-Type")):
+                    sg.drain_body(self)
                     self._send_json(415, {"ok": False, "error": "POST requests must use Content-Type: application/json"}, action="blocked")
                     return
                 body = self._body()
