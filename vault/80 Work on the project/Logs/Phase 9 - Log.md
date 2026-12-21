@@ -899,7 +899,7 @@ Plain words: [[Words List]]. Owner wants all tools in the one repo. No model loa
 **Git**
 
 - `f62b68b` — tools committed with Git LFS (148 tool files + `.gitattributes`).
-- Docs/licence/vault commit: this pass's main commit; this record update is the follow-up commit.
+- Docs/licence/vault commit `c70381b`; this record update is the follow-up commit (adds the commit id).
 
 **Open**
 
