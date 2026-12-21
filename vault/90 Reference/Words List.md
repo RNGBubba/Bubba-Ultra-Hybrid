@@ -42,6 +42,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Fabricate | To make something up. Never invent code, numbers or test results. |
 | Flash Attention (FA) | A faster attention method inside llama.cpp. Here `-fa on` is used with q8_0 KV cache; llama.cpp says flash attention is required for a quantized V cache. |
 | GGUF | A one-file model format used by llama.cpp. |
+| Git LFS | Git Large File Storage: a Git add-on that keeps big files outside the normal Git store. Here the 33 DLLs under `tools\` (rule `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text`) are kept in Git LFS; all 148 tool files are tracked in the repo. Install it with `git lfs install` before cloning, or the clone gets small pointer files instead of the DLLs. |
 | GPU | Graphics processing unit: the graphics card (here: RTX 3060 12 GB). |
 | Graph RAG | Search that follows the links in a knowledge graph to gather context for the model. Phase 7 graph service: lexical seed search (word overlap) + link walk up to N hops (default 2, max 3), returning reached notes, paths, `best_path` and a context block; no embeddings and no reranker. |
 | Graph service | The local tool service for linked notes and Graph RAG. Phase 7: `127.0.0.1:8088`, `scripts\graph_service.py`, config `config\graph.json`, SQLite `E:\Bubba\graph\graph.db`; no model weights (0 MiB VRAM, +0.01–0.03 GB RAM); tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`. |

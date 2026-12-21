@@ -1,43 +1,50 @@
 # Model licences
 
-Checked 2026-12-21. This file covers the models used by BubbaAI and the like-sized model used for comparison.
+Checked 2026-12-21. This file covers the six shipped models, their GGUF download repositories and the like-sized model used for comparison.
 
-## Base model (Bubba 4B = Qwen3.5-4B): licence file missing on disk
+## Licence texts now stored
 
-The licence file that came with the base model is missing.
-The `models\` folder on disk holds only the 8 `.gguf` files; it has no `LICENSE`, `NOTICE` or model card file.
-Therefore this file does not quote the licence text and does not guess it.
-The upstream model card (https://huggingface.co/Qwen/Qwen3.5-4B, read 2026-12-17) lists the licence as Apache-2.0 and links https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE.
-Before publishing, the owner must download that upstream licence text, add it here (with any copyright or notice text), read it, and confirm the duties.
+- Every shipped model has its upstream licence text and copyright notice stored under `LICENSES/models/`; `LICENSES/models/README.md` names the GGUF download repo beside each and gives the exact source URL and fetch date (2026-12-21).
+- The `models\` folder on disk holds only the 8 `.gguf` files; no licence file came with them.
+- The GGUF files are quantized files published by the named Hugging Face repositories. This project uses them as downloaded and did not modify them.
+- The upstream model card licence labels were read 2026-12-17.
 
-## Renamed, weights unchanged, changes made
+## Renamed, files unchanged, changes made
 
-- Bubba 4B is a display name for Qwen3.5-4B. The file is `Qwen3.5-4B-Q4_K_M.gguf`, unmodified.
-- The other Bubba names are display names for the upstream models listed in `NOTICE`.
+- Bubba 4B is a display name for Qwen3.5-4B. Files: `Qwen3.5-4B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf` and `mmproj-Qwen3.5-4B-Q8_0.gguf` (all from `ggml-org/Qwen3.5-4B-GGUF`, used as downloaded).
+- The other Bubba names are display names for the upstream models listed in `NOTICE` and below.
 - Changes made: display names, prompts, config files and the local services of this project.
 - No changes were made to the weights, architecture, tokenizer or GGUF files.
 
-## Licence by model (from the model cards read 2026-12-17; full texts not on disk)
+## Licence by model (card labels read 2026-12-17; licence texts fetched 2026-12-21)
 
-| Bubba name | Upstream model | Licence listed on the card | Card link | Licence text on disk? |
-| --- | --- | --- | --- | --- |
-| Bubba 4B | Qwen3.5-4B | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-4B | No |
-| Bubba 0.8B | Qwen3.5-0.8B | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-0.8B | No |
-| Bubba 2B | Qwen3.5-2B | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-2B | No |
-| Bubba 9B | Ornith-1.5-9B | MIT | https://huggingface.co/ornith-ai/Ornith-1.5-9B | No |
-| Bubba Embed 0.6B | Qwen3-Embedding-0.6B | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-Embedding-0.6B | No |
-| Bubba Rerank 0.6B | Qwen3-Reranker-0.6B | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B | No |
-| Gemma 3 4B (comparison only, not shipped) | google/gemma-3-4b-it | Gemma Terms of Use (not Apache 2.0) | https://ai.google.dev/gemma/terms | No |
+| Bubba name | Upstream model | Licence listed on the card | Copyright / notice | Licence text on disk | GGUF download repo | Card link |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bubba 4B | Qwen3.5-4B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-4B-APACHE-2.0.txt` | `ggml-org/Qwen3.5-4B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-4B |
+| Bubba 0.8B | Qwen3.5-0.8B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-0.8B-APACHE-2.0.txt` | `unsloth/Qwen3.5-0.8B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-0.8B |
+| Bubba 2B | Qwen3.5-2B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-2B-APACHE-2.0.txt` | `unsloth/Qwen3.5-2B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-2B |
+| Bubba 9B | Ornith-1.5-9B | MIT | Copyright (c) 2026 deepreinforce.ai | Yes: `LICENSES/models/Ornith-1.5-9B-MIT.txt` | `ornith-ai/Ornith-1.5-9B-GGUF` | https://huggingface.co/ornith-ai/Ornith-1.5-9B |
+| Bubba Embed 0.6B | Qwen3-Embedding-0.6B | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model licence) | Yes: `LICENSES/models/Qwen3-Embedding-0.6B-APACHE-2.0.txt` | `Qwen/Qwen3-Embedding-0.6B-GGUF` | https://huggingface.co/Qwen/Qwen3-Embedding-0.6B |
+| Bubba Rerank 0.6B | Qwen3-Reranker-0.6B | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model licence) | Yes: `LICENSES/models/Qwen3-Reranker-0.6B-APACHE-2.0.txt` | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B |
+| Gemma 3 4B (comparison only, not shipped) | google/gemma-3-4b-it | Gemma Terms of Use (not Apache 2.0) | — | No (not shipped) | — | https://ai.google.dev/gemma/terms |
+
+## Notes on the stored texts
+
+- **Qwen3.5-4B, 0.8B, 2B:** Apache-2.0 text fetched from each `Qwen/Qwen3.5-*` repo `LICENSE` (HTTP 200 on 2026-12-21; the three files are byte-identical, SHA-256 `bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a`); the appendix reads "Copyright 2026 Alibaba Cloud".
+- **Qwen3-Embedding-0.6B and Qwen3-Reranker-0.6B:** their cards say `apache-2.0` with `base_model: Qwen/Qwen3-0.6B-Base`. Their own Hugging Face repos have no `LICENSE` file (HTTP 404 on 2026-12-21). The stored text is the base model repo `Qwen/Qwen3-0.6B-Base` `LICENSE` (HTTP 200; SHA-256 `832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e`; "Copyright 2024 Alibaba Cloud"). **TODO (owner):** confirm with Qwen whether a separate copyright or attribution wording applies to these two models.
+- **Ornith-1.5-9B:** the card says `license: mit`; the card's `license_link` (`https://huggingface.co/ornith-ai/Ornith-1.5-9B/blob/main/LICENSE`) returns HTTP 404 on 2026-12-21 and the repo has no `LICENSE` file. The real upstream licence text is in the publisher's GitHub repo `https://github.com/ornith-ai/Ornith-1` (`LICENSE`, MIT License, `Copyright (c) 2026 deepreinforce.ai`; fetched 2026-12-21; the repo README says both generations are MIT licensed).
+- **Qwen3.5 and Gemma 4 obligations:** the Ornith card says Ornith-1.0 was developed on top of Qwen3.5 and Gemma 4. Both are Apache-2.0: Qwen3.5 licence stored above; Gemma 4 card `https://huggingface.co/google/gemma-4-31B-it` and licence page `https://ai.google.dev/gemma/docs/gemma_4_license` state Apache License 2.0 (read 2026-12-21). Apache-2.0 section 4 duties that apply if those upstream works are redistributed: give recipients a copy of the licence; keep copyright, patent, trademark and attribution notices; state significant changes; include any upstream NOTICE file text. **TODO (owner):** confirm with the Ornith publisher which Qwen3.5 / Gemma 4 notices, if any, apply to Ornith-1.5-9B.
+- **Gemma 3 4B** is used for comparison only and is not shipped; no licence text is stored for it.
 
 ## Revenue cap
 
 No revenue cap has been set for this project: no amount or wording exists in the project today.
 The owner must decide the revenue-cap terms before publishing.
 The MIT licence for our own scripts, website and docs (`LICENSE`) sets no revenue cap of its own.
-The upstream model licences must be read when the missing base-model licence file is added.
+The upstream model licence texts are stored under `LICENSES/models/` for the owner to read with the revenue-cap decision.
 
 ## What to do before publishing
 
-1. Add the upstream licence texts and copyright or notice lines from the model pages.
-2. Update `NOTICE` and this file with the exact texts.
-3. Ask the owner for the revenue-cap decision.
+1. Owner: decide the revenue-cap terms (none is set today).
+2. Owner: confirm the two model-licence TODO items above (embedding/reranker attribution wording; Ornith upstream Qwen3.5/Gemma 4 notices).
+3. Owner: read the NVIDIA CUDA EULA redistribution terms before publishing.

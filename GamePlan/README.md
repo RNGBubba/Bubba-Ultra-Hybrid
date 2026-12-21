@@ -18,7 +18,7 @@ Phases 0–9 are complete (Phase 9 complete 2026-12-20); Phase 10 publishing is 
 | `06-audit-2.md` | Audit 2 of draft 2: 1 FAIL item and 3 required fixes, all fixed in draft 3. |
 | `07-audit-3.md` | Audit 3 of draft 3: CLEAN, 0 FAIL items. |
 | `08-audit-4.md` | Audit 4 of draft 4: CLEAN, 0 FAIL items. |
-| `09-swarm-audit-*.md`, `10-swarm-round2-*.md`, `11-swarm-round3-*.md` | Swarm audits of code, tests and docs after fix passes 1, 2 and 3 (three files each). |
+| `09-swarm-audit-*.md`, `10-swarm-round2-*.md`, `11-swarm-round3-*.md`, `12-swarm-round4-*.md` | Swarm audits of code, tests and docs after fix passes 1, 2, 3 and 4 (three files each); `13-fix-pass4-b-docs.md` is the fix pass 4B docs report. |
 | [[Benchmarks]] | Real measured numbers only. Rows exist in the vault note `vault/70 Tests and benchmarks/Benchmarks.md` through Phase 9. |
 
 ## Read order for a new reader

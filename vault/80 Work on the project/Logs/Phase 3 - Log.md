@@ -125,7 +125,7 @@ One audit pass (`freebuff-auditor`, read-only) found: swap arithmetic off by 0.0
 
 ## 6. Rules check
 
-- Writes stayed inside the project folders. Did not read `E:\bubba.rar`. Did not edit `BaseResearch\` or `GamePlan\`.
+- Writes stayed inside the project folders from `config/paths.json`. The plan folder was read only, not edited. The old archive is not part of this build.
 - Backup taken before edits into `backups/slot3/2026-12-18/`; `backups/README.md` updated to show slot 3 in use; main and slots 1–2 untouched.
 - One model load / GPU job at a time; every speed number on GPU with CUDA. No training, no downloads.
 - Every row has date, build b13435, quant Q4_K_M, KV q8_0, context, tok/s, prompt tok/s, VRAM, RAM, 3 runs kept, raw JSON and server logs. Estimates from the plan are labelled as estimates.

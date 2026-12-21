@@ -5,22 +5,22 @@ BubbaAI is a local-only AI assistant that runs on one Windows PC.
 Plain words for technical terms are in [Words List](vault/90%20Reference/Words%20List.md); the full start steps are in [START.md](START.md).
 
 ## 1. What BubbaAI is
-- **Bubba 4B** is the main brain: the unmodified **Qwen3.5-4B** weights (Q4_K_M GGUF), renamed for this project.
+- **Bubba 4B** is the main brain: the published **Qwen3.5-4B** weights in a Q4_K_M GGUF file (used as downloaded; the quantizer is named in [NOTICE](NOTICE)), renamed for this project.
 - A small **drafter slot** model (Bubba 0.8B by default; Bubba 2B is the other choice) routes requests and can draft tokens ahead.
 - **Bubba 9B** (upstream Ornith-1.5-9B) swaps in for heavy coding.
 - Memory (Bubba Embed 0.6B + Bubba Rerank 0.6B), J-Space and the graph run as local tool services on ports 8084, 8087 and 8088.
 - The local website runs on `http://127.0.0.1:8089`; llama-swap on `http://127.0.0.1:8080` is the one address for model requests.
 
 ## 2. What you need
-- Windows 10 or 11, 64-bit; Python 3.11 or newer (tested with 3.15.2); a web browser.
-- An NVIDIA GPU with a driver for CUDA 13.5 (tested on an RTX 3060 12 GB).
-- 32 GB RAM and about 15 GB free disk for the model files.
+- Windows 10 or 11, 64-bit; Python 3.11 or newer (tested with 3.15.2, checked 2026-12-21); a web browser.
+- An NVIDIA GPU with a driver for CUDA 13.5 (author's test PC, 2026-12-17: RTX 3060 12 GB, NVIDIA-SMI 621.40 / CUDA 13.5; source lines in [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md)).
+- About 32 GB RAM (test PC 2026-12-17: 32 GB total, tests limited to 60% = 19.2 GB) and about 15 GB free disk for the model files.
 - Full requirements: [START.md](START.md).
 
 ## 3. Install
-- Copy or clone this folder to any local drive; all folders come from `config/paths.json`.
+- Copy or clone this folder to any local drive or folder; set `root` in `config/paths.json` if you move it (the default `.` means "this folder") and run `python -B scripts/phase3_slot_config.py` once before the first start; all folders come from `config/paths.json`.
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
-- Tools are included in `tools/` and tracked through Git LFS: llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
+- All 148 tool files are in `tools/`; the 33 DLLs use Git LFS (install it first: `git lfs install`): llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
 - Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 
 ## 4. Run
@@ -37,7 +37,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 6. Double-click `Stop-Bubba.cmd`; it stops the services and checks the ports.
 
 ## 6. Results, licence and links
-Bubba 4B measured on this PC (RTX 3060 12 GB, llama.cpp b13435, Q4_K_M, `q8_0` KV cache, 3-run mean, long-read prompt; source `logs/phase2-benchmarks.txt`, machine log 2026-12-17, vault date 2026-12-18):
+Bubba 4B measured on the author's test PC (RTX 3060 12 GB, llama.cpp b13435, Q4_K_M, `q8_0` KV cache, 3-run mean, long-read prompt; source `logs/phase2-benchmarks.txt`, machine log 2026-12-17, vault date 2026-12-18; source log lines are copied into [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md) because `logs/` is not in the public clone):
 
 | Context | Output speed | Mode |
 | --- | --- | --- |

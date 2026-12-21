@@ -8,8 +8,8 @@ This note records the work, the tests, the real results and the failures of the 
 ## Owner rules checked before work
 
 - All downloads, tools, logs, config and scripts are inside the folders from `config/paths.json`. The second drive was not used because the local data drive had 1.6 TB free.
-- The forbidden F: folders were not touched (F: was not used at all).
-- Old project not used: `E:\bubba.rar` was not read, listed, copied or extracted. `E:\Bubba\BaseResearch\` and `E:\Bubba\GamePlan\` were not edited (only read for the plan).
+- Work stayed inside the project folders from `config/paths.json`; the owner's copy used `E:` only.
+- Old project not used: the rebuild is new and the old archive is not part of this build. The plan folder was read only for the plan and not edited.
 - One model load at a time. Every load ran on the GPU with CUDA; no CPU speed numbers. No training.
 - E: free space checked and written down before any download: `E: 1.9T, 249G used, 1.6T free (14%)`.
 - Backups made before editing: `vault\` and `backups\README.md` copied to `E:\Bubba\backups\slot1\2026-12-18\`; baseline vault copy in `E:\Bubba\backups\main\2026-12-18\vault\`. Restore test passed (`logs/phase1-backup.txt`).
@@ -60,7 +60,7 @@ This note records the work, the tests, the real results and the failures of the 
 - Backed up before edits: `E:\Bubba\backups\slot1\2026-12-18\vault\` (whole vault) and `E:\Bubba\backups\slot1\2026-12-18\backups-README.md`.
 - Baseline copy kept: `E:\Bubba\backups\main\2026-12-18\vault\`.
 - Restore test: copied `slot1\2026-12-18\backups-README.md` to a test folder and compared SHA-256 with the original: equal (both `783c0707…a3b`) → PASS. Hashes are in `logs/phase1-backup.txt`.
-- Total backup size after this pass: about 226 KB (limit 400 GB).
+- Total backup size after this pass: about 226 KB.
 - `E:\Bubba\backups\README.md`: fixed the vault rules pointer to `E:\Bubba\vault\90 Reference\Vault Rules - HARD.md`; updated the current-state section.
 
 ## What was not tested

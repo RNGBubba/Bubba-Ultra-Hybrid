@@ -2,7 +2,7 @@
 
 Status: **draft 4** (2026-12-17). This file changes after each audit and research pass.
 It says what "finished" looks like for the whole rebuild. Every item is a result a reader can check.
-The path to it is in [[01-gameplan]]. Names are in [[02-names]]. Writing rules: [[VaultTeaching]] (`E:\Bubba\VaultTeaching.md`) is a HARD rule for every doc.
+The path to it is in [[01-gameplan]]. Names are in [[02-names]]. Writing rules: [[VaultTeaching]] is a HARD rule for every doc.
 Draft 4 records mrbubba's decision: the build is new. Old section C (old project restored) is removed; the other section letters stay as in draft 3.
 
 ## Words used in this file
@@ -68,7 +68,7 @@ Rules for the build: the build is new and the old archive is not used; all folde
 
 - [ ] **B1. Memory.** The six linked tiers plus the unified graph and Graph RAG are running as a local service with tools. The memory models use Bubba Embed 0.6B (Qwen3-Embedding-0.6B) and Bubba Rerank 0.6B (Qwen3-Reranker-0.6B). Bubba 4B can save a fact and recall it in a new session.
   - Proof: end-to-end transcript (store -> new session -> ask -> model calls search tool -> right answer) + VRAM delta of the memory models recorded.
-- [ ] **B2. J-Space.** J-Space runs as a tool service. Bubba 4B can open a workspace, write steps and reuse them in a task. The workspace is saved on E:.
+- [ ] **B2. J-Space.** J-Space runs as a tool service. Bubba 4B can open a workspace, write steps and reuse them in a task. The workspace is saved in the J-Space folder from `config/paths.json`.
   - Proof: a multi-step task transcript + the saved file path + the way tools were attached (client-side tool, stdio MCP or system prompt; see [[01-gameplan]] §5).
 - [ ] **B3. Graph.** The knowledge graph runs as a local service with tools. A two-hop question is answered with the linked path shown.
   - Proof: add three linked notes, ask the two-hop question, show the answer and its path.

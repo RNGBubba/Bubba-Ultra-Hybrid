@@ -1,14 +1,15 @@
 # Start BubbaAI
 
 This guide gives the plain steps to run BubbaAI on a Windows PC. Everything stays on this computer. All folders come from one file: `config/paths.json`.
+Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.md).
 
 ## 1. Machine requirements
 
-- **Windows:** Windows 10 or Windows 11, 64-bit. (Built and tested here on Windows 10, 64-bit.)
-- **Python:** Python 3.11 or newer. Check with `python --version` in a terminal. On Windows, tick **Add python.exe to PATH** during install. (Tested here with Python 3.15.2.) No extra Python packages are needed; the small services use only the Python standard library.
-- **GPU:** an NVIDIA GPU with enough VRAM and a CUDA-capable driver. (Tested here on an RTX 3060 12 GB.)
-- **NVIDIA driver and CUDA:** a current NVIDIA driver with CUDA 13.5 support. (Tested here: NVIDIA-SMI 621.40, CUDA driver version 13.5; the engine loads the CUDA 13 runtime DLLs `cublas64_13` and `cudart64_13`.)
-- **RAM:** 32 GB. (Tested here: 32 GB, with the tests limited to 19.2 GB = 60%.)
+- **Windows:** Windows 10 or Windows 11, 64-bit. (Built and tested on the author's test PC: Windows 10 Home 64-bit, 2026-12-17; test-PC record in `vault/70 Tests and benchmarks/Benchmarks.md`.)
+- **Python:** Python 3.11 or newer. Check with `python --version` in a terminal. On Windows, tick **Add python.exe to PATH** during install. (Tested with Python 3.15.2; checked live on 2026-12-21 with `python --version`.) No extra Python packages are needed; the small services use only the Python standard library.
+- **GPU:** an NVIDIA GPU with enough VRAM and a CUDA-capable driver. (Author's test PC, 2026-12-17: RTX 3060 12 GB, 12288 MiB; source line in `vault/70 Tests and benchmarks/Benchmarks.md`.)
+- **NVIDIA driver and CUDA:** a current NVIDIA driver with CUDA 13.5 support. (Test PC record, 2026-12-17: NVIDIA-SMI 621.40, CUDA driver version 13.5, recorded in `vault/80 Work on the project/Logs/Phase 9 - Log.md` section 15; no raw nvidia-smi line is saved in `logs/`; TODO (owner): save one if a public raw log is wanted. The engine loads the CUDA 13 runtime DLLs `cublas64_13` and `cudart64_13`.)
+- **RAM:** 32 GB. (Test PC, 2026-12-17: 32 GB total, `logs/phase2-benchmarks.txt` reads `total_gb: 31.94`; tests limited to 60% = 19.2 GB per `config/memory.json`.)
 - **Free disk:** about 15 GB for the model files (8 files, about 12.71 GB total) plus space for the logs, data and backups.
 - **Tools:** included in this project folder (`tools\`). The llama.cpp b13435 build is a Windows CUDA 13.5 build; see section 3.
 - **A web browser** to open the site.
@@ -23,6 +24,8 @@ This guide gives the plain steps to run BubbaAI on a Windows PC. Everything stay
 ## 3. Tool programs (included in this repo)
 
 The tool programs are included in `tools\` in this project package. The llama.cpp build is the **Windows CUDA 13.5 x64** build. Versions and release archive hashes come from `logs/phase1-download.log` (2026-12-17), `logs/phase1-engine-version.txt` and `logs/phase1-llama-swap-version.txt`.
+
+**Git LFS first:** the repo keeps the 33 DLLs in Git LFS (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). Install it before cloning with `git lfs install`; a clone without Git LFS gets small pointer files instead of those DLLs. If you cannot use Git LFS, download the two release archives from the links above and check that `tools\llama.cpp\b13435\cublasLt64_13.dll` is 499,102,832 bytes.
 
 - **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build) — included at `tools\llama.cpp\b13435\` (56 files, 845,901,421 bytes):
   - Release page: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
@@ -39,7 +42,7 @@ The tool programs are included in `tools\` in this project package. The llama.cp
 
 ## 4. Model files (download these)
 
-The 8 files are about 12.71 GB together (12,707,151,680 bytes; `logs/phase1-models.txt` and the `models` folder, 2026-12-17). Put them in the `models` folder with these exact names:
+The 8 files are about 12.71 GB together (12,707,151,680 bytes; `models` folder, 2026-12-17). Hashes come from `logs/phase1-models-sha256.txt` (6 files) and `logs/phase2-extra-models-sha256.txt` (2 files added in Phase 2; `logs/phase1-models.txt` lists only the first 6). Put them in the `models` folder with these exact names:
 
 ### Get the models with one script
 
@@ -90,9 +93,19 @@ The launcher tells you if a required file is missing.
 
 You can edit `config/paths.json` by hand, or open the website after the first run and use the **Folders** tab: type or browse a path, check that it exists and is writable, then save. The tab never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder.
 
+### One-time step before the first run (fresh clone or moved folder)
+
+After you clone the repo or move the project folder, set `root` in `config/paths.json` to that folder (the default `.` means "this folder"), then run this once before `Start-Bubba.cmd`:
+
+```
+python -B scripts/phase3_slot_config.py
+```
+
+It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-swap.yaml` uses relative paths from the project root; this step sets them for your folder and is also needed after any other config change (section 8).
+
 ## 6. First run
 
-1. Double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
+1. If you cloned the repo or moved the folder, run the one-time step in section 5 first. Then double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
    It reads `config/paths.json` and starts the services in this order:
    - memory on `127.0.0.1:8084`
    - J-Space on `127.0.0.1:8087`
@@ -129,6 +142,6 @@ The script checks hosts, ports and paths, writes a temp file, validates it with 
 ## 9. Licence and revenue cap
 
 - Our own scripts, website and docs are under the MIT License (`LICENSE`).
-- The tools included in `tools\` keep their own licences: llama-swap v284 MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repo at tag b13435) and `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); NVIDIA CUDA runtime DLLs follow the NVIDIA CUDA EULA (`LICENSES\NVIDIA-CUDA-EULA-NOTE.md`). See `LICENSES\README.md`.
-- The renamed models keep their upstream licences (`NOTICE`, `MODEL-LICENCES.md`); the base model's licence file is not on disk, so its text is not quoted yet.
+- The tools included in `tools\` keep their own licences: llama-swap v284 MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repo at tag b13435) and `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs are shipped inside the NVIDIA CUDA 13.5 runtime used by this build; the NVIDIA CUDA Toolkit EULA governs their use and redistribution, and its redistribution terms were not read line by line (`LICENSES\NVIDIA-CUDA-EULA-NOTE.md`). See `LICENSES\README.md`.
+- The renamed models keep their upstream licences (`NOTICE`, `MODEL-LICENCES.md`); the licence text and copyright notice for all six shipped models are stored under `LICENSES\models\`, with the GGUF download repo named beside each (`LICENSES\models\README.md`).
 - Revenue cap: none is set yet; the owner must decide any cap before publishing (`MODEL-LICENCES.md`).

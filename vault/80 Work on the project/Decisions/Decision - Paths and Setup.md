@@ -50,7 +50,7 @@ Backup before edits: `backups/slot3/2026-12-21` (slot3 was rotated as the oldest
 | Stop ownership and memory child refusal on a temporary foreign listener: no recorded PID, wrong image, wrong script and memory-child entry with a non-llama-server image all refuse with no shutdown POST and no kill; memory startup cleanup refuses the unrecorded listener and the foreign image; the port owner is the foreign PID; `kill_all()` leaves the foreign listener alive; no stop helper kills by image name; only the matching recorded entry gets the shutdown POST, and a recorded own PID is stopped after the verified POST | **PASS** (16/16, 2026-12-21) | `logs/phase9-stop-ownership-test.json` |
 | Phase 8 logic check (generic auto prompts, precedence, guards, generator checks, XML detector) | **PASS** (20/20) | `logs/phase8-logic-check.txt` / `.json` |
 | Phase 8 website smoke (real config on 8089, offline stack, includes GET origin 403/200; six-tab site, 4 files / 94,022 bytes) | **PASS** (34/34, 2026-12-21; pass-2 log had 33, earlier log 31) | `logs/phase8-smoke.txt` / `.json` |
-| `phase2_vault_check.py`: 41 vault notes; 0 unresolved wikilinks; 0 missing log refs; 0 forbidden name hits; 0 drive-restriction hits; public files scanned and byte totals are in the JSON log | **PASS** (7/7) | `logs/phase2-vault-check.json` |
+| `phase2_vault_check.py`: 0 unresolved wikilinks; 0 missing log refs; 0 forbidden name hits; 0 drive-restriction hits; mutable totals (vault notes, public files, log refs, bytes) are in the JSON log | **PASS** (7/7) | `logs/phase2-vault-check.json` |
 
 ## Audit of pass 1 and pass 2 and fixes
 

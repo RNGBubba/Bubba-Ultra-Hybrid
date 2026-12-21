@@ -4,22 +4,29 @@ BubbaAI is built by MrBubba (the owner).
 Our own scripts, website and documentation are under the MIT License in `LICENSE`.
 The model weights and the third-party tool programs are not covered by that license; their upstream terms are listed below.
 
-## Renamed models: weights unchanged
+## Renamed models: published GGUF files used as downloaded
 
-Bubba names are display names only. The GGUF files keep their upstream filenames and are run unmodified.
+Bubba names are display names only. The GGUF files keep their upstream filenames and are used as downloaded.
+The GGUF files are quantized files published by the Hugging Face repositories named in the last column; this project did not make those quantized files and did not modify them.
 Changes made: the project uses its own display names ("Bubba 4B", "Bubba 0.8B", "Bubba 2B", "Bubba 9B", "Bubba Embed 0.6B", "Bubba Rerank 0.6B"), prompts and settings.
-No changes were made to the weights, architecture, tokenizer or any GGUF file of the base model or the other models.
+No changes were made to the weights, architecture, tokenizer or any GGUF file.
 
-| Bubba name | Upstream model | Upstream licence (listed on the model card read 2026-12-17) | Source |
-| --- | --- | --- | --- |
-| Bubba 4B | Qwen3.5-4B (`Qwen/Qwen3.5-4B`, Qwen team, Alibaba Cloud; release 2026-03-02) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-4B |
-| Bubba 0.8B | Qwen3.5-0.8B (`Qwen/Qwen3.5-0.8B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-0.8B |
-| Bubba 2B | Qwen3.5-2B (`Qwen/Qwen3.5-2B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-2B |
-| Bubba 9B | Ornith-1.5-9B (`ornith-ai/Ornith-1.5-9B`) | MIT | https://huggingface.co/ornith-ai/Ornith-1.5-9B |
-| Bubba Embed 0.6B | Qwen3-Embedding-0.6B (`Qwen/Qwen3-Embedding-0.6B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-Embedding-0.6B |
-| Bubba Rerank 0.6B | Qwen3-Reranker-0.6B (`Qwen/Qwen3-Reranker-0.6B`) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B |
+| Bubba name | Upstream model | Upstream licence (listed on the model card read 2026-12-17) | Copyright / notice | Licence text in this repo | GGUF download repo | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bubba 4B | Qwen3.5-4B (`Qwen/Qwen3.5-4B`, Qwen team, Alibaba Cloud; release 2026-03-02) | Apache-2.0 | Copyright 2026 Alibaba Cloud (licence appendix) | `LICENSES/models/Qwen3.5-4B-APACHE-2.0.txt` | `ggml-org/Qwen3.5-4B-GGUF` (also `mtp-Qwen3.5-4B-Q4_0.gguf` and `mmproj-Qwen3.5-4B-Q8_0.gguf`) | https://huggingface.co/Qwen/Qwen3.5-4B |
+| Bubba 0.8B | Qwen3.5-0.8B (`Qwen/Qwen3.5-0.8B`) | Apache-2.0 | Copyright 2026 Alibaba Cloud (licence appendix) | `LICENSES/models/Qwen3.5-0.8B-APACHE-2.0.txt` | `unsloth/Qwen3.5-0.8B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-0.8B |
+| Bubba 2B | Qwen3.5-2B (`Qwen/Qwen3.5-2B`) | Apache-2.0 | Copyright 2026 Alibaba Cloud (licence appendix) | `LICENSES/models/Qwen3.5-2B-APACHE-2.0.txt` | `unsloth/Qwen3.5-2B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-2B |
+| Bubba 9B | Ornith-1.5-9B (`ornith-ai/Ornith-1.5-9B`) | MIT | Copyright (c) 2026 deepreinforce.ai | `LICENSES/models/Ornith-1.5-9B-MIT.txt` | `ornith-ai/Ornith-1.5-9B-GGUF` | https://huggingface.co/ornith-ai/Ornith-1.5-9B ; licence https://github.com/ornith-ai/Ornith-1 |
+| Bubba Embed 0.6B | Qwen3-Embedding-0.6B (`Qwen/Qwen3-Embedding-0.6B`) | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model `Qwen/Qwen3-0.6B-Base` licence) | `LICENSES/models/Qwen3-Embedding-0.6B-APACHE-2.0.txt` | `Qwen/Qwen3-Embedding-0.6B-GGUF` | https://huggingface.co/Qwen/Qwen3-Embedding-0.6B |
+| Bubba Rerank 0.6B | Qwen3-Reranker-0.6B (`Qwen/Qwen3-Reranker-0.6B`) | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model `Qwen/Qwen3-0.6B-Base` licence) | `LICENSES/models/Qwen3-Reranker-0.6B-APACHE-2.0.txt` | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B |
 
-Note: the full upstream licence texts and copyright notices are not stored with the model files on disk. See `MODEL-LICENCES.md`.
+Licence texts and source URLs were fetched on 2026-12-21; the exact links, SHA-256 values and notes are in `LICENSES/models/README.md`. Every shipped model now has its licence text and copyright notice stored under `LICENSES/models/`; `MODEL-LICENCES.md` lists the open owner confirmations.
+
+## Qwen3.5 and Gemma 4 obligations
+
+The Ornith-1.5-9B model card says Ornith-1.0 was developed on top of Qwen3.5 and Gemma 4.
+Qwen3.5 is Apache-2.0 (text stored above). Gemma 4 is Apache-2.0: the Google model card https://huggingface.co/google/gemma-4-31B-it and the licence page https://ai.google.dev/gemma/docs/gemma_4_license state Apache License 2.0 (read 2026-12-21).
+Apache-2.0 section 4 duties that apply if those upstream works are redistributed: give recipients a copy of the licence; keep copyright, patent, trademark and attribution notices; state significant changes; include any upstream NOTICE file text. TODO (owner): confirm with the Ornith publisher which Qwen3.5 / Gemma 4 notices, if any, apply to Ornith-1.5-9B.
 
 ## Tools (included in this repo)
 
@@ -30,4 +37,4 @@ The tool programs are included in `tools\` in this project package. They are not
 | llama.cpp (`llama-server.exe` and DLLs) | `tools\llama.cpp\b13435\` — b13435 (1.2.0-dev, commit 0c93da0d7, Windows CUDA 13.5 build) | MIT, Copyright (c) 2023-2026 The ggml authors; the folder itself ships `LICENSE-LLVM-OpenMP` (Apache-2.0 with LLVM exception, for the LLVM/OpenMP components) | `LICENSES/llama.cpp-b13435-LICENSE` (MIT, fetched from the upstream repository at tag b13435); `LICENSES/llama.cpp-b13435-LICENSE-LLVM-OpenMP` (copied from the folder) | https://github.com/ggml-org/llama.cpp |
 | llama-swap (`llama-swap.exe`) | `tools\llama-swap\v284\` — v284 (d243996) | MIT, Copyright (c) 2024 Benson Wong | `LICENSES/llama-swap-v284-LICENSE.md` (copied from the folder) | https://github.com/mostlygeek/llama-swap |
 
-Licence files: llama.cpp's main MIT licence text was not in the shipped `tools\llama.cpp\b13435\` folder; it was fetched from the upstream llama.cpp repository at tag b13435 (`https://raw.githubusercontent.com/ggml-org/llama.cpp/b13435/LICENSE`) on 2026-12-21 and saved as `LICENSES/llama.cpp-b13435-LICENSE`. The NVIDIA CUDA runtime DLLs (`cublas64_13.dll`, `cublasLt64_13.dll`, `cudart64_13.dll`) ship without a licence file; they are redistributable runtime files under the NVIDIA CUDA Toolkit EULA. See `LICENSES/NVIDIA-CUDA-EULA-NOTE.md` (link https://docs.nvidia.com/cuda/eula/index.html; text not copied or guessed) and `LICENSES/README.md`.
+Licence files: llama.cpp's main MIT licence text was not in the shipped `tools\llama.cpp\b13435\` folder; it was fetched from the upstream llama.cpp repository at tag b13435 (`https://raw.githubusercontent.com/ggml-org/llama.cpp/b13435/LICENSE`) on 2026-12-21 and saved as `LICENSES/llama.cpp-b13435-LICENSE`. The NVIDIA CUDA runtime DLLs (`cublas64_13.dll`, `cublasLt64_13.dll`, `cudart64_13.dll`) ship without a licence file; they are shipped inside the NVIDIA CUDA 13.5 runtime used by this build, and the NVIDIA CUDA Toolkit EULA governs their use and redistribution. Read its redistribution terms before publishing; the terms were not copied or checked line by line. See `LICENSES/NVIDIA-CUDA-EULA-NOTE.md` (link https://docs.nvidia.com/cuda/eula/index.html) and `LICENSES/README.md`.

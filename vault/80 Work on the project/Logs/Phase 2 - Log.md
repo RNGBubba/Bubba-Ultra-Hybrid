@@ -91,7 +91,7 @@ Plan §8 sets the 50 tok/s floor at 4k and 32k only: both pass. 128k and 256k ar
 ## Rules check
 
 - **Files stay in the project folders.** Downloads, scripts, logs, backups and model files are under the root from `config/paths.json`. F: was not used. E: ended with 261G used, 1.6T free.
-- **Forbidden folders and `E:\bubba.rar`:** not touched. `BaseResearch\` and `GamePlan\` read only, not edited.
+- **Folders:** writes stayed inside the project folders from `config/paths.json`; the plan folder was read only, not edited. The old archive is not part of this build.
 - **One model load at a time:** yes. Each test or benchmark point started one server, waited for health, ran its requests, stopped the server, checked 0 llama processes before the next.
 - **No training, no invented numbers:** no training. Every number comes from the logs listed above. Untested items are marked untested.
 - **Clean after #32348 retest:** server stopped; 0 llama processes; GPU used 523 MiB at 19:49:47 and 521 MiB at the 19:52:52 check (includes desktop apps; small drift is normal). Logs: `logs/phase2-retest-required.txt`; `logs/phase2-clean-stop-after-retest.txt`.
