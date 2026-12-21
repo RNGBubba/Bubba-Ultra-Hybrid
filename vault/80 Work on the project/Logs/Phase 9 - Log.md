@@ -861,7 +861,7 @@ Plain words: [[Words List]]. Owner changed the package decision: the package inc
 
 **Git**
 
-Committed without `tools/`: root docs (`.gitignore`, `README.md`, `START.md`, `NOTICE`, `LICENSES\`), vault notes. `tools\` stays untracked on disk. Nothing pushed.
+Committed without `tools/` in commit `258ba9a`: root docs (`.gitignore`, `README.md`, `START.md`, `NOTICE`, `LICENSES\`), vault notes; tracked set grew to 179 files (adds `LICENSES\` 3 files). `tools\` stays untracked on disk (git status shows `?? tools/`); `.gitignore` no longer ignores it. This record update is the follow-up commit. Nothing pushed.
 
 **Open**
 
