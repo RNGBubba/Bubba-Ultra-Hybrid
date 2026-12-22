@@ -892,6 +892,11 @@ def make_handler(store):
         server_version = "BubbaGraph/1.0"
         timeout = store.request_timeout_s
 
+        def setup(self):
+            # Fix pass 12: whole-request deadline (headers plus body).
+            super().setup()
+            self._request_deadline = time.monotonic() + float(self.timeout or 30)
+
         def log_message(self, fmt, *args):
             return
 

@@ -317,7 +317,9 @@ def _run_checks(res, checks):
         def log_message(self, *a):
             pass
 
-    probe = HTTPServer(("127.0.0.1", 0), _HealthProbe)
+    # Fix pass 12: claimed low test port instead of port 0 (dynamic range).
+    probe_port = sg.pick_free_port(os.getpid())
+    probe = HTTPServer(("127.0.0.1", probe_port), _HealthProbe)
     probe_port = probe.server_address[1]
     pth = threading.Thread(target=probe.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     pth.start()

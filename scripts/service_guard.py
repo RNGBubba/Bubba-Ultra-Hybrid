@@ -29,6 +29,9 @@ Request rules:
 import atexit
 import json
 import os
+import re
+import secrets
+import signal
 import socket
 import subprocess
 import time
@@ -98,25 +101,31 @@ def _endpoint_port(endpoint):
         return None
 
 
-def port_owner(port):
+def port_owner(port, timeout=30):
     """Return the PID listening on <port> from netstat, or None.
 
     The state word is not checked (Windows localizes it); a listening socket has
-    foreign port 0. Works for IPv4 and IPv6 lines.
+    foreign port 0. Works for IPv4 and IPv6 lines. Fix pass 12: the netstat
+    timeout is 30 s (was 15 s) and a failed or timed-out netstat call is retried
+    once, so a loaded machine does not make an ownership check false-fail.
     """
-    try:
-        r = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=15)
-    except Exception:
-        return None
     want = int(port)
-    for line in r.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and parts[0].upper() == "TCP" and _endpoint_port(parts[1]) == want \
-                and _endpoint_port(parts[2]) == 0:
-            try:
-                return int(parts[-1])
-            except Exception:
-                return None
+    for _attempt in range(2):
+        try:
+            r = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, timeout=timeout)
+        except Exception:
+            continue
+        if r.returncode != 0:
+            continue
+        for line in r.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and parts[0].upper() == "TCP" and _endpoint_port(parts[1]) == want \
+                    and _endpoint_port(parts[2]) == 0:
+                try:
+                    return int(parts[-1])
+                except Exception:
+                    return None
+        return None
     return None
 
 
@@ -232,6 +241,75 @@ def content_type_is_json(header):
     return ctype == "application/json"
 
 
+def request_deadline(handler):
+    """Return the monotonic deadline for the whole request (headers plus body).
+
+    Fix pass 12: each service Handler sets 
+    `self._request_deadline = time.monotonic() + self.timeout` in setup(), so the
+    deadline starts when the connection is accepted and covers header reads and
+    body reads. A handler built without setup() gets a deadline here.
+    """
+    dl = getattr(handler, "_request_deadline", None)
+    if dl is None:
+        try:
+            seconds = float(getattr(handler, "timeout", 0) or 30)
+        except Exception:
+            seconds = 30.0
+        dl = time.monotonic() + seconds
+        handler._request_deadline = dl
+    return dl
+
+
+def _set_read_timeout(handler, deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("request deadline exceeded")
+    try:
+        per_read = float(getattr(handler, "timeout", 0) or left)
+        timeout = min(left, per_read) if per_read > 0 else left
+        handler.connection.settimeout(max(0.01, timeout))
+    except Exception:
+        pass
+    return left
+
+
+def _read_some(handler, n, deadline):
+    """Read up to n bytes once, with the socket timeout capped at the deadline."""
+    _set_read_timeout(handler, deadline)
+    read1 = getattr(handler.rfile, "read1", None)
+    if read1 is not None:
+        return read1(n)
+    return handler.rfile.read(min(n, 65536))
+
+
+def _read_exact_deadline(handler, n, deadline):
+    """Read up to n bytes, checking the whole-request deadline on every read."""
+    buf = bytearray()
+    while len(buf) < n:
+        if deadline - time.monotonic() <= 0:
+            raise TimeoutError("request deadline exceeded")
+        chunk = _read_some(handler, min(n - len(buf), 65536), deadline)
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _readline_deadline(handler, limit, deadline):
+    """Read one newline-terminated line (max limit bytes) under the deadline."""
+    buf = bytearray()
+    while len(buf) < limit:
+        if deadline - time.monotonic() <= 0:
+            raise TimeoutError("request deadline exceeded")
+        chunk = _read_some(handler, 1, deadline)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if chunk == b"\n":
+            break
+    return bytes(buf)
+
+
 def drain_body(handler, cap=DRAIN_CAP):
     """Read and discard a bounded request body before rejecting a POST.
 
@@ -256,30 +334,36 @@ def drain_body(handler, cap=DRAIN_CAP):
     handler._body_fully_drained = False
     try:
         cap = int(cap)
+        deadline = request_deadline(handler)
         te = str(handler.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
             got = 0
             while got < cap:
-                line = handler.rfile.readline(1024)
+                if deadline - time.monotonic() <= 0:
+                    break
+                line = _readline_deadline(handler, 1024, deadline)
                 if not line:
                     break
+                token = line.split(b";", 1)[0].strip()
+                if not re.fullmatch(rb"[0-9A-Fa-f]+", token or b""):
+                    break
                 try:
-                    size = int(line.split(b";", 1)[0].strip(), 16)
+                    size = int(token, 16)
                 except Exception:
                     break
                 if size <= 0:
                     for _ in range(64):
-                        trailer = handler.rfile.readline(1024)
+                        trailer = _readline_deadline(handler, 1024, deadline)
                         if not trailer or trailer in (b"\r\n", b"\n"):
                             break
                     handler._body_fully_drained = True
                     break
                 want = min(size, cap - got)
-                chunk = handler.rfile.read(want)
+                chunk = _read_exact_deadline(handler, want, deadline)
                 got += len(chunk)
                 if len(chunk) < want or size > want:
                     break
-                handler.rfile.read(2)
+                _read_exact_deadline(handler, 2, deadline)
             return got
         raw_len = handler.headers.get("Content-Length")
         try:
@@ -293,7 +377,9 @@ def drain_body(handler, cap=DRAIN_CAP):
         n = min(n, cap)
         got = 0
         while got < n:
-            chunk = handler.rfile.read(min(65536, n - got))
+            if deadline - time.monotonic() <= 0:
+                break
+            chunk = _read_some(handler, min(65536, n - got), deadline)
             if not chunk:
                 break
             got += len(chunk)
@@ -464,25 +550,56 @@ def _claim_test_base(cand, pid):
             continue
         except OSError:
             return False
+        token = secrets.token_hex(8)
+        claim_text = f"{os.getpid()} {pid} {token}"
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(f"{os.getpid()} {pid}")
+                f.write(claim_text)
         except OSError:
             try:
                 claim.unlink()
             except OSError:
                 pass
             return False
-        atexit.register(lambda p=claim: p.unlink(missing_ok=True))
+        # Fix pass 12: the claim holds a per-claim random token. Both release
+        # paths unlink only when the file still holds this exact token, so a
+        # stale atexit handler from a released claim cannot delete a later
+        # owner's claim (the round-12 W1 bug).
+        _OWNED_CLAIMS[claim] = claim_text
+        atexit.register(_atexit_release_claim, claim, claim_text)
         return True
     return False
 
 
-def _release_test_base(cand):
+_OWNED_CLAIMS = {}
+
+
+def _unlink_claim_if_mine(claim, expected_text):
+    """Unlink a claim file only when it still holds this owner's exact text."""
     try:
-        (_TEST_CLAIM_DIR / f"base-{int(cand)}.claim").unlink(missing_ok=True)
+        current = claim.read_text(encoding="utf-8")
     except OSError:
-        pass
+        return False
+    if not expected_text or current != expected_text:
+        return False
+    try:
+        claim.unlink()
+    except OSError:
+        return False
+    return True
+
+
+def _atexit_release_claim(claim, expected_text):
+    _OWNED_CLAIMS.pop(claim, None)
+    _unlink_claim_if_mine(claim, expected_text)
+
+
+def _release_test_base(cand):
+    claim = _TEST_CLAIM_DIR / f"base-{int(cand)}.claim"
+    expected_text = _OWNED_CLAIMS.pop(claim, None)
+    if expected_text is None:
+        return
+    _unlink_claim_if_mine(claim, expected_text)
 
 
 def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
@@ -491,7 +608,9 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
     Fix pass 11: the base no longer comes from the PID alone (PIDs 1488 and 8488
     used to give the same base). It comes from a port that the operating system
     assigns as free (bind port 0, read the number, close), rounded down to a
-    multiple of 40 inside the 20000..65000 test range. The block is claimed with
+    multiple of 40 inside the 20000..48000 test range. Fix pass 12: the test range
+    stays below the Windows dynamic port range (49152..65535), so test services
+    cannot collide with OS-assigned ports. The block is claimed with
     an exclusive claim file under `tmp/_test_port_claims` (whose owner process is
     checked for liveness, so a crashed run cannot hold it), the whole block (base
     + every offset) is checked free, and the claim is released at exit, so two
@@ -509,7 +628,7 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
     a loud FAIL and never a false PASS. The claim is shared state only in the
     ignored `tmp` folder and is removed on exit.
     """
-    lo, hi = 20000, 65000 - max(offsets)
+    lo, hi = 20000, 48000 - max(offsets)
     if start is not None:
         base = int(start)
         for i in range(int(tries)):
@@ -670,8 +789,23 @@ def _guarded_plain_text(res):
     return "\n".join(lines) + "\n"
 
 
+_FAILURE_INTERRUPTS = 0
+
+
+def _record_failure_interrupt(signum, frame):
+    """Count a Ctrl+C that arrives while a guarded failure is being written."""
+    global _FAILURE_INTERRUPTS
+    _FAILURE_INTERRUPTS += 1
+
+
 def _finish_guarded_fail(res, out_paths, exit_code):
-    """Write the guarded failure to every output path and report it."""
+    """Write the guarded failure to every output path and report it.
+
+    Fix pass 12: a second Ctrl+C while the failure copy is being written is
+    counted (not raised) by a temporary SIGINT handler, and each output write is
+    retried with a direct fallback, so a .fail copy is still written and the
+    exit code stays 130 for an interrupted run.
+    """
     paths = list(out_paths) if isinstance(out_paths, (list, tuple)) else [out_paths]
     # Fix pass 10: a failure result without details (for example a SystemExit
     # raised before the vault check built its details) keeps the previous run's
@@ -691,22 +825,65 @@ def _finish_guarded_fail(res, out_paths, exit_code):
                 print("DETAILS_KEEP_ERROR:", res["details_note"])
             break
     copies = []
-    for path in paths:
-        try:
-            text = (json.dumps(res, indent=2, ensure_ascii=False)
-                    if Path(path).suffix.lower() == ".json" else _guarded_plain_text(res))
-            copy = write_log(path, text, failed=True)
-            if copy:
-                copies.append(str(copy))
-        except Exception as e:
-            print("FAILED_RUN_LOG_ERROR:", f"{type(e).__name__}: {e}")
-    print("ERROR:", res["error"])
-    if res.get("exit_code") is not None:
-        print("EXIT_CODE:", res["exit_code"])
-    print(res["traceback"])
-    for c in copies:
-        print("FAILED_RUN_LOG:", c)
-    print("RESULT: FAIL")
+    old_sigint = None
+    try:
+        old_sigint = signal.signal(signal.SIGINT, _record_failure_interrupt)
+    except Exception:
+        old_sigint = None
+    try:
+        for path in paths:
+            try:
+                text = (json.dumps(res, indent=2, ensure_ascii=False)
+                        if Path(path).suffix.lower() == ".json" else _guarded_plain_text(res))
+            except BaseException as e:
+                print("FAILED_RUN_LOG_ERROR:", f"{type(e).__name__}: {_safe_text(e)}")
+                continue
+            last_err = None
+            written = None
+            for _attempt in range(3):
+                try:
+                    written = write_log(path, text, failed=True)
+                    last_err = None
+                    break
+                except BaseException as e:
+                    last_err = e
+                    continue
+            if last_err is None:
+                if written:
+                    copies.append(str(written))
+                continue
+            print("FAILED_RUN_LOG_ERROR:", f"{type(last_err).__name__}: {_safe_text(last_err)}")
+            # Direct fallback: a second interrupt or a broken writer must not
+            # lose the failure copy entirely.
+            try:
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                suffix = 0
+                while True:
+                    extra = f"-{suffix}" if suffix else ""
+                    fallback = Path(path).with_name(
+                        f"{Path(path).stem}.fail-{stamp}-{os.getpid()}{extra}{Path(path).suffix}")
+                    if not fallback.exists():
+                        break
+                    suffix += 1
+                fallback.write_text(text, encoding="utf-8")
+                copies.append(str(fallback))
+            except BaseException as e:
+                print("FAILED_RUN_LOG_ERROR:", f"{type(e).__name__}: {_safe_text(e)}")
+        if _FAILURE_INTERRUPTS:
+            res["interrupts_during_fail_write"] = _FAILURE_INTERRUPTS
+        print("ERROR:", res["error"])
+        if res.get("exit_code") is not None:
+            print("EXIT_CODE:", res["exit_code"])
+        print(res["traceback"])
+        for c in copies:
+            print("FAILED_RUN_LOG:", c)
+        print("RESULT: FAIL")
+    finally:
+        if old_sigint is not None:
+            try:
+                signal.signal(signal.SIGINT, old_sigint)
+            except Exception:
+                pass
     return exit_code
 
 
@@ -778,6 +955,7 @@ def _read_chunked_json(handler):
     handler._body_incomplete = True
     raw = bytearray()
     read_timeout = (TimeoutError, socket.timeout)
+    deadline = request_deadline(handler)
 
     def fail(message):
         handler._body_incomplete = True
@@ -785,24 +963,27 @@ def _read_chunked_json(handler):
 
     while True:
         try:
-            line = handler.rfile.readline(1024)
+            line = _readline_deadline(handler, 1024, deadline)
         except read_timeout:
             fail("chunked body ended early (timed out before the final zero chunk)")
         if not line:
             fail("chunked body ended early")
         if not line.endswith(b"\n"):
             fail("chunked body has an invalid chunk size")
-        try:
-            size = int(line.split(b";", 1)[0].strip(), 16)
-        except Exception:
+        # Fix pass 12: RFC chunk size is plain hex digits only; Python int()
+        # accepts +1F and 0x1F, which are rejected now.
+        token = line.split(b";", 1)[0].strip()
+        if not re.fullmatch(rb"[0-9A-Fa-f]+", token or b""):
             fail("chunked body has an invalid chunk size")
-        if size < 0:
+        try:
+            size = int(token, 16)
+        except Exception:
             fail("chunked body has an invalid chunk size")
         if size == 0:
             trailer_closed = False
             for _ in range(64):
                 try:
-                    trailer = handler.rfile.readline(1024)
+                    trailer = _readline_deadline(handler, 1024, deadline)
                 except read_timeout:
                     fail("chunked body ended early (timed out before the trailer ended)")
                 if trailer in (b"\r\n", b"\n"):
@@ -822,14 +1003,14 @@ def _read_chunked_json(handler):
             handler._body_too_large = True
             raise BodyTooLarge(f"request body is too large (max {MAX_BODY_BYTES} bytes)")
         try:
-            chunk = handler.rfile.read(size)
+            chunk = _read_exact_deadline(handler, size, deadline)
         except read_timeout:
             fail("chunked body ended early (timed out inside a chunk)")
         if len(chunk) < size:
             fail("chunked body ended early")
         raw.extend(chunk)
         try:
-            term = handler.rfile.read(2)
+            term = _read_exact_deadline(handler, 2, deadline)
         except read_timeout:
             fail("chunked body ended early (timed out after a chunk)")
         if term != b"\r\n":
@@ -857,8 +1038,13 @@ def read_json_object(handler):
     try:
         n = int(raw_len or 0)
     except Exception:
+        # Fix pass 12: a bad or negative Content-Length marks the body incomplete,
+        # so the reply is 400 with Connection: close and the bounded linger, the
+        # same as the chunked-body errors.
+        handler._body_incomplete = True
         raise ValueError("Content-Length must be an integer")
     if n < 0:
+        handler._body_incomplete = True
         raise ValueError("Content-Length must be zero or more")
     if n == 0:
         handler._body_fully_drained = True
@@ -867,8 +1053,9 @@ def read_json_object(handler):
         handler._body_too_large = True
         handler._body_bytes_left = n
         raise BodyTooLarge(f"request body is too large (max {MAX_BODY_BYTES} bytes)")
+    deadline = request_deadline(handler)
     try:
-        raw = handler.rfile.read(n)
+        raw = _read_exact_deadline(handler, n, deadline)
     except (TimeoutError, socket.timeout):
         handler._body_incomplete = True
         raise ValueError("request body ended early (timed out)")

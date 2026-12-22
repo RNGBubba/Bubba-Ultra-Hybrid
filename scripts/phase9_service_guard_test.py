@@ -185,6 +185,18 @@ def send_raw_chunked_post(port, body, half_close=False, timeout=6.0):
         sock.close()
 
 
+def send_raw_http(port, head, body=b"", timeout=6.0):
+    """Send raw HTTP bytes and return (status, headers, body, elapsed)."""
+    sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    try:
+        sock.sendall(head + body)
+        return read_raw_response(sock, timeout=timeout)
+    except (socket.timeout, OSError):
+        return None, {}, b"", 0.0
+    finally:
+        sock.close()
+
+
 def jspace_atomic_unit_checks(checks):
     """Fix pass 9: J-Space prune is all or nothing (locked, vanished, failed save)."""
     import jspace_service as js
@@ -377,6 +389,26 @@ def jspace_atomic_unit_checks(checks):
         and rec_second["seq"] > rec_first["seq"]
         and listed_ids == [second["workspace"], first["workspace"]])
 
+    # 8. Fix pass 12: the seq counter is persisted in .seq_counter, so a restart
+    # cannot reuse a value after the newest workspace file is removed, and order
+    # stays correct across the restart.
+    store, data = make_store("seqpersist", 0, 5)
+    opened = [store.open_workspace({"task": f"seq persist {i}"}) for i in range(3)]
+    seqs_before = [json.loads((data / f"{w['workspace']}.json").read_text(encoding="utf-8")).get("seq")
+                   for w in opened]
+    (data / f"{opened[-1]['workspace']}.json").unlink()
+    cfg_seq = base / "seqpersist.json"
+    store2 = js.JSpaceStore(cfg_seq, log_file=str(data / "service.log"))
+    after = store2.open_workspace({"task": "after restart"})
+    rec_after = json.loads((data / f"{after['workspace']}.json").read_text(encoding="utf-8"))
+    ordered_after = [p.stem for p in store2._sorted_workspaces()]
+    listed_after = [w.get("workspace") for w in (store2.list_workspaces({}).get("workspaces") or [])]
+    checks["jspace_seq_persists_across_restart_and_delete"] = bool(
+        seqs_before == [1, 2, 3] and rec_after.get("seq") == 4
+        and (data / ".seq_counter").exists()
+        and ordered_after == [opened[0]["workspace"], opened[1]["workspace"], after["workspace"]]
+        and listed_after == [after["workspace"], opened[1]["workspace"], opened[0]["workspace"]])
+
 
 def guarded_unit_checks(checks):
     """Fix pass 9: run_guarded covers SystemExit, locked targets, plain text and unique names."""
@@ -562,6 +594,112 @@ def guarded_unit_checks(checks):
         and rc_vb == 1 and len(vb_copies) == 1 and vb_data.get("pass") is False
         and "traceback formatting failed" in str(vb_data.get("traceback", "")))
 
+    # Fix pass 12: a second Ctrl+C while the guarded failure is being written
+    # must not lose the .fail copy; exit code stays 130.
+    second_dir = out_dir / "second_interrupt"
+    second_dir.mkdir(parents=True, exist_ok=True)
+    original_write = sg.write_log
+    calls2 = {"n": 0}
+
+    def interrupt_once(path, text, failed=False):
+        calls2["n"] += 1
+        if calls2["n"] == 1:
+            raise KeyboardInterrupt("simulated second ctrl-c while writing")
+        return original_write(path, text, failed=failed)
+
+    def kbd_first():
+        raise KeyboardInterrupt("first ctrl-c")
+
+    buf2 = io.StringIO()
+    sg.write_log = interrupt_once
+    try:
+        with contextlib.redirect_stdout(buf2):
+            rc_second = sg.run_guarded(kbd_first, [second_dir / "second.json"])
+    finally:
+        sg.write_log = original_write
+    second_copies = sorted(second_dir.glob("second.fail-*.json"))
+    second_data = json.loads(second_copies[-1].read_text(encoding="utf-8")) if second_copies else {}
+
+    def interrupt_always(path, text, failed=False):
+        raise KeyboardInterrupt("simulated repeated ctrl-c while writing")
+
+    buf3 = io.StringIO()
+    sg.write_log = interrupt_always
+    try:
+        with contextlib.redirect_stdout(buf3):
+            rc_second2 = sg.run_guarded(kbd_first, [second_dir / "second2.json"])
+    finally:
+        sg.write_log = original_write
+    fallback_copies = sorted(second_dir.glob("second2.fail-*.json"))
+    checks["run_guarded_second_interrupt_keeps_fail_copy"] = bool(
+        calls2["n"] >= 2 and rc_second == 130 and len(second_copies) == 1
+        and second_data.get("pass") is False and second_data.get("exit_code") == 130
+        and "FAILED_RUN_LOG:" in buf2.getvalue()
+        and rc_second2 == 130 and len(fallback_copies) >= 1
+        and json.loads(fallback_copies[-1].read_text(encoding="utf-8")).get("pass") is False
+        and "FAILED_RUN_LOG:" in buf3.getvalue())
+
+    # Fix pass 12: a released claim's atexit helper must not delete a later
+    # owner's claim (round-12 W1).
+    b = sg.test_port_base(1488, (0, 2, 4, 6))
+    claim = sg._TEST_CLAIM_DIR / f"base-{b}.claim"
+    old_text = claim.read_text(encoding="utf-8") if claim.exists() else ""
+    sg._release_test_base(b)
+    released_empty = not claim.exists()
+    later_text = f"{os.getpid()} 7777 later-owner-token"
+    kept = False
+    kept_after_release = False
+    blocked = False
+    try:
+        claim.write_text(later_text, encoding="utf-8")
+        sg._unlink_claim_if_mine(claim, old_text)
+        kept = claim.exists() and claim.read_text(encoding="utf-8") == later_text
+        sg._release_test_base(b)
+        kept_after_release = claim.exists() and claim.read_text(encoding="utf-8") == later_text
+        blocked = sg._claim_test_base(b, 7777) is False
+    finally:
+        try:
+            claim.unlink()
+        except OSError:
+            pass
+    checks["test_port_claim_release_keeps_later_owner"] = bool(
+        old_text and released_empty and kept and kept_after_release and blocked)
+
+    # Fix pass 12: the whole-request deadline is checked on every read, so a body
+    # that arrives piece by piece cannot outlive the request timeout.
+    class SlowRfile:
+        def read1(self, n=-1):
+            time.sleep(0.05)
+            return b"x"
+
+        def read(self, n=-1):
+            return self.read1(n)
+
+    class FakeConn:
+        def settimeout(self, t):
+            return None
+
+    class DeadlineHandler:
+        headers = {"Content-Length": "50"}
+        timeout = 5.0
+        connection = FakeConn()
+        rfile = SlowRfile()
+
+    dh = DeadlineHandler()
+    dh._request_deadline = time.monotonic() + 0.25
+    t_deadline = time.perf_counter()
+    deadline_err = ""
+    try:
+        sg.read_json_object(dh)
+    except ValueError as e:
+        deadline_err = str(e)
+    except Exception as e:
+        deadline_err = f"WRONG {type(e).__name__}: {e}"
+    deadline_elapsed = time.perf_counter() - t_deadline
+    checks["request_deadline_enforced_across_reads"] = bool(
+        "timed out" in deadline_err.lower() and deadline_elapsed < 1.0
+        and getattr(dh, "_body_incomplete", False) is True)
+
 
 def post_reject_connection(port, path, body, origin):
     """POST and return (status, Connection header) for a rejected reply."""
@@ -615,13 +753,15 @@ def vault_reset_unit_checks(checks):
                       f"sys.path.insert(0, r'{bp.ROOT / 'scripts'}')")
     fake = {"details": {"vault_notes": 100, "public_files_scanned": 400, "log_refs_checked": 3000}}
 
-    def make_copy(name, out_json, reset_log, min_notes=None):
+    def make_copy(name, out_json, reset_log, min_notes=None, replace_pairs=None):
         text = src.replace('OUT_JSON = bp.LOGS / "phase2-vault-check.json"',
                            f'OUT_JSON = Path(r"{out_json}")')
         text = text.replace('RESET_LOG = bp.LOGS / "phase2-vault-baseline-resets.jsonl"',
                             f'RESET_LOG = Path(r"{reset_log}")')
         if min_notes is not None:
             text = text.replace("MIN_VAULT_NOTES = 20", f"MIN_VAULT_NOTES = {min_notes}")
+        for old, new in (replace_pairs or ()):
+            text = text.replace(old, new)
         path = base / f"{name}.py"
         path.write_text(text, encoding="utf-8")
         return path
@@ -750,6 +890,52 @@ def vault_reset_unit_checks(checks):
         and "PREVIOUS RUN WARNING:" in r_cp_reset.stdout
         and "BASELINE RESET:" in r_cp_reset.stdout)
 
+    # 6. Fix pass 12: a partial last line in the reset log must not merge with
+    # the next reset record (the new record starts on its own line).
+    out_pl = base / "partial_prev.json"
+    log_pl = base / "partial.jsonl"
+    out_pl.write_text(json.dumps(fake), encoding="utf-8")
+    log_pl.write_text('{"time": "2026-01-01T00:00:00", "reason": "cut off', encoding="utf-8")
+    pl_py = make_copy("vault_partial", out_pl, log_pl)
+    r_pl = run(pl_py, ("--reset-baseline", "round12 after partial line"))
+    pl_lines = log_pl.read_text(encoding="utf-8").splitlines() if log_pl.exists() else []
+    pl_second = {}
+    try:
+        pl_second = json.loads(pl_lines[1]) if len(pl_lines) >= 2 else {}
+    except Exception:
+        pl_second = {}
+    pl_data = json.loads(out_pl.read_text(encoding="utf-8")) if out_pl.exists() else {}
+    checks["vault_partial_line_not_merged"] = bool(
+        r_pl.returncode == 0 and pl_data.get("pass") is True
+        and len(pl_lines) == 2
+        and pl_lines[0].startswith('{"time": "2026-01-01')
+        and pl_second.get("reason") == "round12 after partial line"
+        and "cut off" not in pl_lines[1])
+
+    # 7. Fix pass 12: a failed rollback truncate fails loudly (not swallowed).
+    out_rb = base / "rollback_fail.json"
+    log_rb = base / "rollback_fail.jsonl"
+    out_rb.write_text(json.dumps(fake), encoding="utf-8")
+    log_rb.write_text('{"old": true}\n', encoding="utf-8")
+    rb_py = make_copy("vault_rollback", out_rb, log_rb, replace_pairs=(
+        ("os.fsync(f.fileno())", 'raise OSError("simulated disk full after write")'),
+        ('with open(RESET_LOG, "r+b") as f:',
+         'with open(str(RESET_LOG) + ".no_such_dir/x", "r+b") as f:'),
+    ))
+    r_rb = run(rb_py, ("--reset-baseline", "round12 rollback fail"))
+    rb_data = json.loads(out_rb.read_text(encoding="utf-8")) if out_rb.exists() else {}
+    rb_copies = sorted(base.glob("rollback_fail.fail-*.json"))
+    checks["vault_failed_rollback_fails_loud"] = bool(
+        r_rb.returncode == 1 and rb_data.get("pass") is False
+        and "rollback truncate failed" in str(rb_data.get("error", "")).lower()
+        and bool(rb_data.get("baseline_reset_rollback_error"))
+        and rb_data.get("details", {}).get("baseline_updated") is False
+        and rb_data.get("details", {}).get("vault_notes") == 100
+        and rb_data.get("details", {}).get("public_files_scanned") == 400
+        and rb_data.get("details", {}).get("log_refs_checked") == 3000
+        and len(rb_copies) == 1
+        and "BASELINE RESET LOG ERROR:" in r_rb.stdout and "RESULT: FAIL" in r_rb.stdout)
+
 
 def main():
     global PORT_BASE, MEM_PORT, GRAPH_PORT, JSPACE_PORT, JSPACE_BUSY_PORT
@@ -766,8 +952,14 @@ def main():
     TEST_DIR.mkdir(parents=True, exist_ok=True)
     live_mem = db_state(bp.MEMORY / "memory.db")
     live_graph = db_state(bp.GRAPH / "graph.db")
+    # Fix pass 12: an unchanged check hashes the database file itself, not the
+    # transient -wal/-shm sidecars another reader can create or remove.
+    live_mem_main = sha(bp.MEMORY / "memory.db")
+    live_graph_main = sha(bp.GRAPH / "graph.db")
     res["live_memory_db_hashes"] = live_mem
     res["live_graph_db_hashes"] = live_graph
+    res["live_memory_db_main_hash"] = live_mem_main
+    res["live_graph_db_main_hash"] = live_graph_main
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
@@ -1047,6 +1239,27 @@ def main():
                 st_fast == 413 and (h_fast.get("connection") or "").lower() == "close"
                 and el_fast < 4.0 and isinstance(fast_json, dict)
                 and "too large" in str(fast_json.get("error", "")).lower())
+            # Fix pass 12: chunk sizes +1F and 0x1F are not plain hex digits
+            # (400 close), and a bad or negative Content-Length is 400 with
+            # Connection: close like the chunked errors.
+            plus_chunk = b"+1F\r\n" + b"x" * 31 + b"\r\n"
+            st_plus, h_plus, _bp, _elp = send_raw_chunked_post(JSPACE_PORT, plus_chunk)
+            hex_chunk = b"0x1F\r\n" + b"x" * 31 + b"\r\n"
+            st_hex, h_hex, _bh, _elh = send_raw_chunked_post(JSPACE_PORT, hex_chunk)
+            checks["chunked_chunk_size_strict_hex"] = bool(
+                st_plus == 400 and (h_plus.get("connection") or "").lower() == "close"
+                and st_hex == 400 and (h_hex.get("connection") or "").lower() == "close")
+            neg_head = (f"POST /tools/jspace_open HTTP/1.1\r\nHost: 127.0.0.1:{JSPACE_PORT}\r\n"
+                        f"Origin: http://127.0.0.1:8089\r\nContent-Type: application/json\r\n"
+                        f"Content-Length: -1\r\n\r\n").encode("latin-1")
+            st_ncl, h_ncl, _bn, _eln = send_raw_http(JSPACE_PORT, neg_head, b'{"task":"x"}')
+            bad_head = (f"POST /tools/jspace_open HTTP/1.1\r\nHost: 127.0.0.1:{JSPACE_PORT}\r\n"
+                        f"Origin: http://127.0.0.1:8089\r\nContent-Type: application/json\r\n"
+                        f"Content-Length: abc\r\n\r\n").encode("latin-1")
+            st_bcl, h_bcl, _bb, _elb = send_raw_http(JSPACE_PORT, bad_head, b'{"task":"x"}')
+            checks["bad_content_length_400_close"] = bool(
+                st_ncl == 400 and (h_ncl.get("connection") or "").lower() == "close"
+                and st_bcl == 400 and (h_bcl.get("connection") or "").lower() == "close")
             checks["chunked_malformed_body_400_close"] = bool(
                 st_neg == 400 and (h_neg.get("connection") or "").lower() == "close"
                 and "invalid chunk size" in str(neg_json.get("error", "")).lower()
@@ -1096,8 +1309,8 @@ def main():
         res["reject_stress"] = {"requests": 400, "ok": stress_ok, "errors": stress_errors[:5]}
         checks["reject_post_large_body_no_abort"] = stress_ok
         # live models/db untouched by guard probes
-        checks["live_memory_db_unchanged"] = db_state(bp.MEMORY / "memory.db") == live_mem
-        checks["live_graph_db_unchanged"] = db_state(bp.GRAPH / "graph.db") == live_graph
+        checks["live_memory_db_unchanged"] = sha(bp.MEMORY / "memory.db") == live_mem_main
+        checks["live_graph_db_unchanged"] = sha(bp.GRAPH / "graph.db") == live_graph_main
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
         res["traceback"] = traceback.format_exc()

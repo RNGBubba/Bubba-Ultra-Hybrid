@@ -117,7 +117,10 @@ def add_unload_confirm_checks(checks):
                 self._send(404, {"ok": False})
 
     cfg_path = TEST_DIR / "website.json"
-    fake = ThreadingHTTPServer(("127.0.0.1", 0), FakeSwap)
+    # Fix pass 12: bind a claimed low test port (below the Windows dynamic range
+    # 49152-65535) instead of port 0, like test_port_base does.
+    fport = sg.pick_free_port(os.getpid())
+    fake = ThreadingHTTPServer(("127.0.0.1", fport), FakeSwap)
     fake.daemon_threads = True
     fport = fake.server_address[1]
     fthread = threading.Thread(target=fake.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
@@ -166,7 +169,8 @@ def add_unload_confirm_checks(checks):
             out.get("ok") is True and out.get("confirmed") is True
             and out.get("running") == [] and state["posts"] == 1)
         # 6. route returns 502 when not ok and 200 when confirmed
-        route = ThreadingHTTPServer(("127.0.0.1", 0), ws.make_handler(svc))
+        rout_port = sg.pick_free_port(os.getpid())
+        route = ThreadingHTTPServer(("127.0.0.1", rout_port), ws.make_handler(svc))
         route.daemon_threads = True
         rout_port = route.server_address[1]
         svc.port = rout_port

@@ -40,7 +40,9 @@ ALL_PORTS = [sg.PORTS["llama_swap"]] + SERVICE_PORTS + CHILD_PORTS
 
 
 def port_open(port):
-    return sg.port_open(port)
+    # Fix pass 12: 1.5 s connect probe (was 0.4 s), so a loaded machine does not
+    # make a live service look closed before the ownership check and shutdown POST.
+    return sg.port_open(port, timeout=1.5)
 
 
 def post_shutdown(port):
@@ -48,7 +50,7 @@ def post_shutdown(port):
                                  data=b"{}", headers={"Content-Type": "application/json"},
                                  method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=8) as r:
+        with urllib.request.urlopen(req, timeout=20) as r:
             return r.status
     except Exception:
         return None
@@ -83,24 +85,34 @@ def process_info(pid):
         "if ($null -ne $p) { Write-Output ('NAME=' + $p.Name); "
         "Write-Output ('EXE=' + $p.ExecutablePath); Write-Output ('CMD=' + $p.CommandLine) }"
     )
-    try:
-        out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script],
-                             capture_output=True, text=True, timeout=20)
-    except Exception as e:
-        return {"error": f"{type(e).__name__}: {e}"}
-    if out.returncode != 0:
-        return {"error": (out.stderr or out.stdout or "powershell failed").strip()[:200]}
-    info = {"pid": pid, "name": "", "exe": "", "cmd": ""}
-    for line in out.stdout.splitlines():
-        if line.startswith("NAME="):
-            info["name"] = line[5:].strip()
-        elif line.startswith("EXE="):
-            info["exe"] = line[4:].strip()
-        elif line.startswith("CMD="):
-            info["cmd"] = line[4:].strip()
-    if not info["name"] and not info["exe"]:
-        return None
-    return info
+    # Fix pass 12: timeout 45 s (was 20 s) and one bounded retry on a timeout or
+    # PowerShell failure. The round-12 load seen worst case was 1.23 s per call
+    # under an 18-process two-copy run, so 45 s leaves about 36x margin (and two
+    # tries about 73x) against a loaded helper, and a missing process still
+    # returns None on the first try without a retry.
+    last_error = "powershell failed"
+    for _attempt in range(2):
+        try:
+            out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script],
+                                 capture_output=True, text=True, timeout=45)
+        except Exception as e:
+            last_error = f"{type(e).__name__}: {e}"
+            continue
+        if out.returncode != 0:
+            last_error = (out.stderr or out.stdout or "powershell failed").strip()[:200]
+            continue
+        info = {"pid": pid, "name": "", "exe": "", "cmd": ""}
+        for line in out.stdout.splitlines():
+            if line.startswith("NAME="):
+                info["name"] = line[5:].strip()
+            elif line.startswith("EXE="):
+                info["exe"] = line[4:].strip()
+            elif line.startswith("CMD="):
+                info["cmd"] = line[4:].strip()
+        if not info["name"] and not info["exe"]:
+            return None
+        return info
+    return {"error": last_error}
 
 
 def _norm(value):
@@ -182,7 +194,13 @@ def service_shutdown_allowed(entry, port):
     pid = int(entry["pid"])
     if not port_open(port):
         return True, "port is closed"
-    owner = port_owner(port)
+    owner = None
+    for _attempt in range(2):
+        owner = port_owner(port)
+        if owner is not None:
+            break
+        if not port_open(port):
+            return True, "port is closed"
     if owner is None:
         return False, f"port {port} is open but its owner could not be verified"
     if owner != pid:

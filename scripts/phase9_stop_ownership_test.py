@@ -56,6 +56,24 @@ def marker_lines(path):
         return 0
 
 
+def wait_marker(path, expected, timeout=3.0):
+    """Poll the marker up to timeout seconds (the helper writes before its 200 reply).
+
+    Fix pass 12: the marker wait is zero on the success path, so this poll is only
+    a cheap safety net. The real fix is in the helper deadlines: round-12 load
+    measured a worst case of 1.23 s for process_info under an 18-process two-copy
+    run; process_info now allows 45 s with one retry (about 73x margin), port_owner
+    30 s with one retry (about 400x margin against the round-12 0.137 s worst case)
+    and the shutdown POST 20 s (about 700x margin against 0.028 s).
+    """
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < timeout:
+        if marker_lines(path) >= expected:
+            return True
+        time.sleep(0.05)
+    return marker_lines(path) >= expected
+
+
 def main():
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     checks = res["checks"]
@@ -151,7 +169,7 @@ def _run_checks(res, checks):
         checks["recorded_good_entry_allowed"] = ok is True and why == "ok"
         status = sb.request_service_shutdown("owned", port, good)
         checks["recorded_good_entry_posts_shutdown"] = (
-            status == 200 and marker_lines(marker) == 1 and proc.poll() is None and healthy(port))
+            status == 200 and wait_marker(marker, 1) and proc.poll() is None and healthy(port))
 
         children_file = TEST_DIR / "children.json"
         children_file.write_text(json.dumps({
@@ -349,7 +367,7 @@ def _run_checks(res, checks):
         t0 = time.perf_counter()
         while proc.poll() is None and time.perf_counter() - t0 < 8:
             time.sleep(0.1)
-        checks["recorded_stop_posts_shutdown_to_own_pid"] = marker_lines(marker) == 2
+        checks["recorded_stop_posts_shutdown_to_own_pid"] = wait_marker(marker, 2)
         checks["recorded_stop_kills_own_pid"] = proc.poll() is not None and not healthy(port)
         checks["recorded_stop_summary_counts_one"] = len(stop_summary.get("stopped") or []) == 1
         sb.PID_FILE = old_pid_file

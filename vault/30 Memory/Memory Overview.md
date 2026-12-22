@@ -119,7 +119,7 @@ No model was loaded. The memory service now decodes a `Transfer-Encoding: chunke
 
 ## Fix pass 11 (2026-12-21): shared guard hardening
 
-No model was loaded. The memory service uses the shared request guard, so it picks up the fix pass 11 changes: an over-cap `Content-Length` or chunk size is refused before the body is read (a header-only over-cap POST gets 413 at once and the rest of the body is not drained), an incomplete or malformed chunked body gets 400 with `Connection: close`, and `run_guarded` always keeps the `.fail` copy and exits 130 on Ctrl+C even when error text or traceback formatting fails. Test ports now come from an OS-assigned seed held by an exclusive claim file, so two suite copies cannot collide. The memory tools suite stays 68/68 and the guard suite is 81/81. See [[Phase 9 - Log]] section 30.
+No model was loaded. The memory service uses the shared request guard, so it picks up the fix pass 11 changes: an over-cap `Content-Length` or chunk size is refused before the body is read (a header-only over-cap POST gets 413 at once and the rest of the body is not drained), an incomplete or malformed chunked body gets 400 with `Connection: close`, and `run_guarded` always keeps the `.fail` copy and exits 130 on Ctrl+C even when error text or traceback formatting fails. Test ports now come from an OS-assigned seed held by an exclusive claim file (a small lock file under `tmp/_test_port_claims` with the owner process ID and a token), so two suite copies cannot collide; a stale claim is reclaimed only when its owner is gone. The memory tools suite stays 68/68 and the guard suite is 81/81. See [[Phase 9 - Log]] section 30.
 
 ## Links
 

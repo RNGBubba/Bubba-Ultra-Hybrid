@@ -1312,6 +1312,11 @@ def make_handler(manager):
         server_version = "BubbaMemory/1.0"
         timeout = float(manager.svc.get("request_timeout_s", 180))
 
+        def setup(self):
+            # Fix pass 12: whole-request deadline (headers plus body).
+            super().setup()
+            self._request_deadline = time.monotonic() + float(self.timeout or 30)
+
         def log_message(self, fmt, *args):
             return
 

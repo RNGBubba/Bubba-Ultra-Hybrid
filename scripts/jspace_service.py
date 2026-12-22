@@ -42,7 +42,12 @@ timestamps and an ordered list of numbered steps. Writes use a temp file in the
 same folder and os.replace, so a crash cannot leave a half-written workspace.
 Fix pass 11: each new record also stores a monotonic `seq` counter, so workspaces
 created in the same clock tick sort and prune in real creation order instead of
-by the random part of their id.
+by the random part of their id. Fix pass 12: the counter is persisted in
+`.seq_counter` under the data folder, so a restart cannot reuse a value after
+the newest workspace is removed. Decision (fix pass 12): a file left in `.trash`
+by a hard process kill is not swept at startup; it is the only remaining copy
+of a workspace moved during a failed prune, so it is kept for manual recovery
+(a space leak only, no data loss).
 
 Run: python -B scripts/jspace_service.py [--config PATH] [--port N] [--data-dir PATH]
 """
@@ -206,6 +211,16 @@ class JSpaceStore:
         self.request_count = 0
         self.pruned_total = 0
         self.seq_counter = 0
+        # Fix pass 12: the counter is persisted in .seq_counter under the data
+        # folder, so removing the newest workspace cannot make a restart reuse
+        # its seq value. The highest seq in any workspace file is also read.
+        self.seq_counter_file = self.data_dir / ".seq_counter"
+        try:
+            stored_seq = int(self.seq_counter_file.read_text(encoding="utf-8").strip())
+            if stored_seq > 0:
+                self.seq_counter = stored_seq
+        except Exception:
+            pass
         for p in sorted(self.data_dir.glob("*.json")):
             try:
                 rec = json.loads(p.read_text(encoding="utf-8"))
@@ -214,6 +229,15 @@ class JSpaceStore:
             seq_val = rec.get("seq") if isinstance(rec, dict) else None
             if isinstance(seq_val, int) and not isinstance(seq_val, bool) and seq_val > self.seq_counter:
                 self.seq_counter = seq_val
+
+    def _persist_seq_counter(self):
+        """Save the seq counter atomically so a restart cannot reuse a value."""
+        try:
+            tmp = self.seq_counter_file.with_name(".seq_counter.tmp-" + secrets.token_hex(3))
+            tmp.write_text(str(self.seq_counter), encoding="utf-8")
+            os.replace(tmp, self.seq_counter_file)
+        except Exception as e:
+            self.log(f"seq counter save failed: {type(e).__name__}: {e}")
 
     def log(self, msg):
         line = f"{now_str()} {msg}"
@@ -420,6 +444,7 @@ class JSpaceStore:
                     else self._new_id()
                 path = self.data_dir / f"{ws}.json"
                 self.seq_counter += 1
+                self._persist_seq_counter()
                 rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(),
                        "seq": self.seq_counter, "steps": []}
                 self._save(rec, path)
@@ -575,6 +600,12 @@ def make_handler(store):
     class Handler(BaseHTTPRequestHandler):
         server_version = "BubbaJSpace/1.0"
         timeout = store.request_timeout_s
+
+        def setup(self):
+            # Fix pass 12: whole-request deadline starts at the connection, so it
+            # covers header reads and body reads together.
+            super().setup()
+            self._request_deadline = time.monotonic() + float(self.timeout or 30)
 
         def log_message(self, fmt, *args):
             return

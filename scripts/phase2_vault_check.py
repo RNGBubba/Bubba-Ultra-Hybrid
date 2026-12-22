@@ -331,18 +331,38 @@ def main(argv=None):
                 RESET_LOG.parent.mkdir(parents=True, exist_ok=True)
                 log_line = json.dumps(reset_candidate, ensure_ascii=False) + "\n"
                 start_size = RESET_LOG.stat().st_size if RESET_LOG.exists() else 0
+                # Fix pass 12: if the file already ends in a partial line (a
+                # failed append whose cut back did not happen), start the new
+                # record on its own line so it cannot merge with that line.
+                prefix = ""
+                if start_size > 0:
+                    try:
+                        with open(RESET_LOG, "rb") as rf:
+                            rf.seek(-1, os.SEEK_END)
+                            if rf.read(1) != b"\n":
+                                prefix = "\n"
+                    except Exception:
+                        prefix = "\n"
                 try:
                     with open(RESET_LOG, "a", encoding="utf-8") as f:
-                        f.write(log_line)
+                        f.write(prefix + log_line)
                         f.flush()
                         os.fsync(f.fileno())
-                except Exception:
+                except Exception as append_error:
+                    rollback_error = None
                     try:
                         if RESET_LOG.exists() and RESET_LOG.stat().st_size > start_size:
                             with open(RESET_LOG, "r+b") as f:
                                 f.truncate(start_size)
-                    except Exception:
-                        pass
+                    except Exception as rb:
+                        rollback_error = f"{type(rb).__name__}: {rb}"
+                    if rollback_error:
+                        # Fix pass 12: a failed rollback truncate must not pass
+                        # silently; name it in the error and fail the run.
+                        res["baseline_reset_rollback_error"] = rollback_error
+                        raise RuntimeError(
+                            f"{type(append_error).__name__}: {append_error}; "
+                            f"rollback truncate failed: {rollback_error}") from append_error
                     raise
             except Exception as e:
                 res["baseline_reset_log_error"] = f"{type(e).__name__}: {e}"
