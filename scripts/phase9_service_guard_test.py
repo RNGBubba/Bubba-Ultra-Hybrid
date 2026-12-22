@@ -1001,6 +1001,12 @@ def main():
                 JSPACE_PORT, chunk + b"-1\r\n\r\n")
             st_tr, h_tr, b_tr, _el_tr = send_raw_chunked_post(
                 JSPACE_PORT, chunk, half_close=True)
+            # Fix pass 11 follow-up: a zero chunk followed by EOF (no final
+            # blank line) or a trailer cut off by EOF is incomplete (400).
+            st_tre, h_tre, b_tre, _el_tre = send_raw_chunked_post(
+                JSPACE_PORT, chunk + b"0\r\n", half_close=True)
+            st_trh, h_trh, b_trh, _el_trh = send_raw_chunked_post(
+                JSPACE_PORT, chunk + b"0\r\nX-Test: cut", half_close=True)
             try:
                 neg_json = json.loads(b_neg.decode("utf-8"))
             except Exception:
@@ -1009,6 +1015,14 @@ def main():
                 tr_json = json.loads(b_tr.decode("utf-8"))
             except Exception:
                 tr_json = {}
+            try:
+                tre_json = json.loads(b_tre.decode("utf-8"))
+            except Exception:
+                tre_json = {}
+            try:
+                trh_json = json.loads(b_trh.decode("utf-8"))
+            except Exception:
+                trh_json = {}
 
             class FakeRfile:
                 def readline(self, limit=-1):
@@ -1038,6 +1052,10 @@ def main():
                 and "invalid chunk size" in str(neg_json.get("error", "")).lower()
                 and st_tr == 400 and (h_tr.get("connection") or "").lower() == "close"
                 and "ended early" in str(tr_json.get("error", "")).lower()
+                and st_tre == 400 and (h_tre.get("connection") or "").lower() == "close"
+                and "ended early" in str(tre_json.get("error", "")).lower()
+                and st_trh == 400 and (h_trh.get("connection") or "").lower() == "close"
+                and "ended early" in str(trh_json.get("error", "")).lower()
                 and "ended early" in fake_err.lower() and "timed out" in fake_err.lower()
                 and "WRONG" not in fake_err
                 and getattr(fake_handler, "_body_incomplete", False) is True)

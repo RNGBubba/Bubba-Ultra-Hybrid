@@ -1062,7 +1062,9 @@ def make_handler(service):
             if extra:
                 entry.update(extra)
             service.session_log(entry)
-            if self.command == "POST" and status in (403, 413, 415):
+            if self.command == "POST" and (
+                    status in (403, 413, 415)
+                    or (status == 400 and getattr(self, "_body_incomplete", False))):
                 sg.close_after_reply(self)
 
         def _send_file(self, path):

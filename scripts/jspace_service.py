@@ -603,7 +603,9 @@ def make_handler(store):
                 "ok": bool(obj.get("ok", status == 200)) if isinstance(obj, dict) else None,
             }
             store._session_log(self._log_entry)
-            if self.command == "POST" and status in (403, 413, 415):
+            if self.command == "POST" and (
+                    status in (403, 413, 415)
+                    or (status == 400 and getattr(self, "_body_incomplete", False))):
                 sg.close_after_reply(self)
 
         def _host_ok(self):

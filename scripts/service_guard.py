@@ -383,6 +383,47 @@ def _pid_alive(pid):
         return True
 
 
+def _reclaim_stale_claim(claim, expected_text):
+    """Remove a stale test-port claim only if it still matches what was read.
+
+    A per-block reclaim lock makes the check-and-unlink one step: only the
+    process that wins the lock checks the content again and unlinks it; any
+    other process that saw the same stale claim skips this block and moves on
+    to the next one. Returns True when the caller may retry the create.
+    """
+    lock = claim.with_name(claim.name + ".reclaim")
+    try:
+        _TEST_CLAIM_DIR.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            if time.time() - lock.stat().st_mtime > 60:
+                lock.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()} {time.time()}")
+        try:
+            current = claim.read_text(encoding="utf-8")
+        except OSError:
+            current = None
+        if current == expected_text:
+            try:
+                claim.unlink()
+            except OSError:
+                pass
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+    return True
+
+
 def _claim_test_base(cand, pid):
     """Hold one test-port block for this process with an exclusive claim file.
 
@@ -397,9 +438,14 @@ def _claim_test_base(cand, pid):
             _TEST_CLAIM_DIR.mkdir(parents=True, exist_ok=True)
             fd = os.open(str(claim), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
+            raw_claim = ""
+            try:
+                raw_claim = claim.read_text(encoding="utf-8")
+            except Exception:
+                raw_claim = ""
             owner = 0
             try:
-                owner = int(claim.read_text(encoding="utf-8").split()[0])
+                owner = int(raw_claim.split()[0])
             except Exception:
                 owner = 0
             if owner > 0 and _pid_alive(owner):
@@ -410,9 +456,10 @@ def _claim_test_base(cand, pid):
                         return False
                 except OSError:
                     continue
-            try:
-                claim.unlink()
-            except OSError:
+            # Fix pass 11: one reclaimer at a time (lock file) and only unlink
+            # the exact stale claim that was read, so two processes cannot
+            # delete each other's fresh claim for the same block.
+            if not _reclaim_stale_claim(claim, raw_claim):
                 return False
             continue
         except OSError:
@@ -724,7 +771,9 @@ def _read_chunked_json(handler):
     close_after_reply discards it within its 5 s / 16 MB bound), a negative or
     malformed chunk size and a missing final zero chunk are a 400 with
     Connection: close, each chunk must end with CRLF, and a read timeout becomes
-    a plain "chunked body ended early" error instead of a 500.
+    a plain "chunked body ended early" error instead of a 500. Fix pass 11
+    follow-up: a trailer section that ends at EOF or exceeds 64 lines is also
+    "chunked body ended early" (not a 200).
     """
     handler._body_incomplete = True
     raw = bytearray()
@@ -750,13 +799,21 @@ def _read_chunked_json(handler):
         if size < 0:
             fail("chunked body has an invalid chunk size")
         if size == 0:
+            trailer_closed = False
             for _ in range(64):
                 try:
                     trailer = handler.rfile.readline(1024)
                 except read_timeout:
                     fail("chunked body ended early (timed out before the trailer ended)")
-                if not trailer or trailer in (b"\r\n", b"\n"):
+                if trailer in (b"\r\n", b"\n"):
+                    trailer_closed = True
                     break
+                if not trailer:
+                    fail("chunked body ended early (before the trailer ended)")
+                if not trailer.endswith(b"\n"):
+                    fail("chunked body ended early (in the trailer)")
+            if not trailer_closed:
+                fail("chunked body ended early (trailer too long)")
             handler._body_incomplete = False
             handler._body_fully_drained = True
             break

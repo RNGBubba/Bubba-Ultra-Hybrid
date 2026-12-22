@@ -1340,7 +1340,9 @@ def make_handler(manager):
                                             "elapsed_ms": getattr(self, "_elapsed_ms", None)}) + "\n")
             except Exception:
                 pass
-            if self.command == "POST" and status in (403, 413, 415):
+            if self.command == "POST" and (
+                    status in (403, 413, 415)
+                    or (status == 400 and getattr(self, "_body_incomplete", False))):
                 sg.close_after_reply(self)
 
         def _host_ok(self):

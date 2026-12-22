@@ -918,7 +918,9 @@ def make_handler(store):
                 "elapsed_ms": getattr(self, "_elapsed_ms", None),
                 "ok": bool(obj.get("ok", status == 200)) if isinstance(obj, dict) else None,
             })
-            if self.command == "POST" and status in (403, 413, 415):
+            if self.command == "POST" and (
+                    status in (403, 413, 415)
+                    or (status == 400 and getattr(self, "_body_incomplete", False))):
                 sg.close_after_reply(self)
 
         def _host_ok(self):
