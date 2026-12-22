@@ -55,4 +55,4 @@ Broken copy: a scratch copy of the guard suite with `chunked_accepted_4kb_200` f
 
 ## Git
 
-Pass commit: `{{PASS_COMMIT}}` (this report, the round-10 reports, code, tests, docs and vault). A record commit adds that hash to this report and to [[Phase 9 - Log]] section 29. Author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
+Pass commit: `88bd28f5da3cc6bc38243b08603c50d064962c70` (this report, the round-10 reports, code, tests, docs and vault; 24 files, 1,075 insertions, 85 deletions). This record commit records that hash in the report and in [[Phase 9 - Log]] section 29. Author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
