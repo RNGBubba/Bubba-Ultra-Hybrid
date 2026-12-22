@@ -65,6 +65,7 @@ def main():
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     if not res["pass"] and not res.get("traceback"):
         res["failure_summary"] = sg.check_failure_summary(res)
+    res["exit_code"] = 0 if res["pass"] else 1
     failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")

@@ -260,7 +260,20 @@ def request_deadline(handler):
     return dl
 
 
+def _current_read_deadline(handler):
+    """Request deadline, capped by a shorter per-call deadline (fix pass 13)."""
+    dl = request_deadline(handler)
+    active = getattr(handler, "_read_deadline", None)
+    if isinstance(active, (int, float)) and active < dl:
+        dl = active
+    return dl
+
+
 def _set_read_timeout(handler, deadline):
+    try:
+        handler._read_deadline = deadline
+    except Exception:
+        pass
     left = deadline - time.monotonic()
     if left <= 0:
         raise TimeoutError("request deadline exceeded")
@@ -310,6 +323,88 @@ def _readline_deadline(handler, limit, deadline):
     return bytes(buf)
 
 
+DRAIN_WAIT_SECONDS = 1.0
+
+
+class _DeadlineRfile:
+    """Reader wrapper that checks the whole-request deadline on every read.
+
+    Fix pass 13: header reads now share the whole-request deadline. The base
+    reader's readline() can wait on a trickled header line until the per-read
+    socket timeout; this wrapper reads in chunks, sets the socket timeout to
+    the time left before the deadline, and raises TimeoutError once the
+    deadline has passed. Bytes read past a newline stay buffered for the next
+    read.
+    """
+
+    def __init__(self, handler, base):
+        self.handler = handler
+        self.base = base
+        self.buffer = bytearray()
+
+    def _fill(self, deadline):
+        if deadline - time.monotonic() <= 0:
+            raise TimeoutError("request deadline exceeded")
+        _set_read_timeout(self.handler, deadline)
+        chunk = self.base.read1(4096)
+        if chunk:
+            self.buffer.extend(chunk)
+        return bool(chunk)
+
+    def readline(self, limit=-1):
+        deadline = _current_read_deadline(self.handler)
+        if limit is None or limit < 0:
+            limit = 65537
+        while b"\n" not in self.buffer and len(self.buffer) < limit:
+            if not self._fill(deadline):
+                break
+        idx = self.buffer.find(b"\n")
+        end = idx + 1 if idx >= 0 else min(len(self.buffer), limit)
+        out = bytes(self.buffer[:end])
+        del self.buffer[:end]
+        return out
+
+    def read(self, n=-1):
+        deadline = _current_read_deadline(self.handler)
+        if n is None or n < 0:
+            while self._fill(deadline):
+                pass
+            out = bytes(self.buffer)
+            self.buffer.clear()
+            return out
+        while len(self.buffer) < n:
+            if not self._fill(deadline):
+                break
+        out = bytes(self.buffer[:n])
+        del self.buffer[:n]
+        return out
+
+    def read1(self, n=-1):
+        deadline = _current_read_deadline(self.handler)
+        if n is None or n < 0:
+            n = 65536
+        if not self.buffer:
+            if not self._fill(deadline):
+                return b""
+        out = bytes(self.buffer[:n])
+        del self.buffer[:n]
+        return out
+
+    def __getattr__(self, name):
+        return getattr(self.base, name)
+
+
+def install_deadline_reader(handler):
+    """Wrap handler.rfile so header and body reads share one request deadline."""
+    if getattr(handler, "_deadline_rfile", False):
+        return
+    try:
+        handler.rfile = _DeadlineRfile(handler, handler.rfile)
+        handler._deadline_rfile = True
+    except Exception:
+        pass
+
+
 def drain_body(handler, cap=DRAIN_CAP):
     """Read and discard a bounded request body before rejecting a POST.
 
@@ -334,7 +429,10 @@ def drain_body(handler, cap=DRAIN_CAP):
     handler._body_fully_drained = False
     try:
         cap = int(cap)
-        deadline = request_deadline(handler)
+        # Fix pass 13: the pre-reply drain waits at most DRAIN_WAIT_SECONDS (1 s),
+        # capped by the whole-request deadline, so a stalled rejected POST gets
+        # its 403/413/415 reply quickly instead of waiting the full timeout.
+        deadline = min(request_deadline(handler), time.monotonic() + DRAIN_WAIT_SECONDS)
         te = str(handler.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
             got = 0
@@ -453,11 +551,22 @@ def _pid_alive(pid):
     if os.name == "nt":
         try:
             import ctypes
-            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            k = ctypes.windll.kernel32
+            k.OpenProcess.restype = ctypes.c_void_p
+            k.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+            k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            k.WaitForSingleObject.restype = ctypes.c_ulong
+            k.CloseHandle.argtypes = [ctypes.c_void_p]
+            handle = k.OpenProcess(0x1000 | 0x00100000, False, pid)
             if not handle:
                 return False
-            ctypes.windll.kernel32.CloseHandle(handle)
-            return True
+            try:
+                # Fix pass 13: a terminated PID can still be opened while another
+                # process holds a handle to it; the wait object is signaled when
+                # the process has exited, so a dead process is not reported alive.
+                return k.WaitForSingleObject(handle, 0) != 0
+            finally:
+                k.CloseHandle(handle)
         except Exception:
             return True
     try:
@@ -610,7 +719,9 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
     assigns as free (bind port 0, read the number, close), rounded down to a
     multiple of 40 inside the 20000..48000 test range. Fix pass 12: the test range
     stays below the Windows dynamic port range (49152..65535), so test services
-    cannot collide with OS-assigned ports. The block is claimed with
+    cannot collide with OS-assigned ports. Fix pass 13: the OS seed is mapped
+    into the range with a modulo, so the seed is usable on Windows (the OS
+    dynamic range starts at 49152, above the test range). The block is claimed with
     an exclusive claim file under `tmp/_test_port_claims` (whose owner process is
     checked for liveness, so a crashed run cannot hold it), the whole block (base
     + every offset) is checked free, and the claim is released at exit, so two
@@ -638,16 +749,22 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
             if all(not port_open(cand + off) for off in offsets):
                 return cand
         raise SystemExit(f"[FAIL] no free test port base found near {base}")
+    span = ((hi - lo) // 40 + 1) * 40
     seed_base = None
     for _ in range(20):
         seed = _os_free_port()
-        cand_base = max(lo, (seed // 40) * 40)
+        # Fix pass 13: map the OS seed into the test range. The old rounding
+        # max(lo, seed // 40 * 40) was always above 48000 on Windows because the
+        # OS dynamic range starts at 49152, so every base came from the PID
+        # fallback. The block still stays in 20000..48000 and is held by an
+        # exclusive claim file.
+        cand_base = lo + ((int(seed) % span) // 40) * 40
         if lo <= cand_base <= hi:
             seed_base = cand_base
             break
     if seed_base is None:
+        # Fallback only when the OS seed bind fails after 20 tries.
         seed_base = 20000 + (int(pid) % 700) * 40
-    span = ((hi - lo) // 40 + 1) * 40
     for i in range(int(tries)):
         cand = lo + ((seed_base - lo) + i * 40) % span
         if cand > hi:
@@ -783,19 +900,12 @@ def _guarded_plain_text(res):
         lines.append("ERROR: " + str(res["error"]))
     if res.get("exit_code") is not None:
         lines.append(f"exit_code: {res['exit_code']}")
+    if res.get("interrupts_during_fail_write"):
+        lines.append(f"interrupts_during_fail_write: {res['interrupts_during_fail_write']}")
     if res.get("traceback"):
         lines.append(str(res["traceback"]))
     lines.append("RESULT: FAIL")
     return "\n".join(lines) + "\n"
-
-
-_FAILURE_INTERRUPTS = 0
-
-
-def _record_failure_interrupt(signum, frame):
-    """Count a Ctrl+C that arrives while a guarded failure is being written."""
-    global _FAILURE_INTERRUPTS
-    _FAILURE_INTERRUPTS += 1
 
 
 def _finish_guarded_fail(res, out_paths, exit_code):
@@ -824,13 +934,24 @@ def _finish_guarded_fail(res, out_paths, exit_code):
                                        f"{type(e).__name__}: {_safe_text(e)}")
                 print("DETAILS_KEEP_ERROR:", res["details_note"])
             break
+    res.setdefault("exit_code", exit_code)
     copies = []
+    # Fix pass 13: the Ctrl+C count is per run (no module global that leaks into
+    # a later failure result) and it is written into the failure result and
+    # printed.
+    interrupts = [0]
+
+    def _count_interrupt(signum, frame):
+        interrupts[0] += 1
+
     old_sigint = None
     try:
-        old_sigint = signal.signal(signal.SIGINT, _record_failure_interrupt)
+        old_sigint = signal.signal(signal.SIGINT, _count_interrupt)
     except Exception:
         old_sigint = None
-    try:
+
+    def _write_outputs():
+        got = []
         for path in paths:
             try:
                 text = (json.dumps(res, indent=2, ensure_ascii=False)
@@ -850,7 +971,7 @@ def _finish_guarded_fail(res, out_paths, exit_code):
                     continue
             if last_err is None:
                 if written:
-                    copies.append(str(written))
+                    got.append(str(written))
                 continue
             print("FAILED_RUN_LOG_ERROR:", f"{type(last_err).__name__}: {_safe_text(last_err)}")
             # Direct fallback: a second interrupt or a broken writer must not
@@ -866,14 +987,23 @@ def _finish_guarded_fail(res, out_paths, exit_code):
                         break
                     suffix += 1
                 fallback.write_text(text, encoding="utf-8")
-                copies.append(str(fallback))
+                got.append(str(fallback))
             except BaseException as e:
                 print("FAILED_RUN_LOG_ERROR:", f"{type(e).__name__}: {_safe_text(e)}")
-        if _FAILURE_INTERRUPTS:
-            res["interrupts_during_fail_write"] = _FAILURE_INTERRUPTS
+        return got
+
+    try:
+        if interrupts[0]:
+            res["interrupts_during_fail_write"] = interrupts[0]
+        copies = _write_outputs()
+        if interrupts[0] != res.get("interrupts_during_fail_write", 0):
+            res["interrupts_during_fail_write"] = max(1, interrupts[0])
+            copies = _write_outputs()
         print("ERROR:", res["error"])
         if res.get("exit_code") is not None:
             print("EXIT_CODE:", res["exit_code"])
+        if res.get("interrupts_during_fail_write"):
+            print("INTERRUPTS_DURING_FAIL_WRITE:", res["interrupts_during_fail_write"])
         print(res["traceback"])
         for c in copies:
             print("FAILED_RUN_LOG:", c)
@@ -934,6 +1064,18 @@ def run_guarded(suite_main, out_paths):
                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                "checks": {"uncaught_exception": False},
                "error": f"{type(e).__name__}: {_safe_text(e)}",
+               "exit_code": 1,
+               "traceback": _safe_format_exc(),
+               "pass": False}
+        return _finish_guarded_fail(res, out_paths, 1)
+    except BaseException as e:
+        # Fix pass 13: a custom BaseException (not Exception, SystemExit or
+        # KeyboardInterrupt) still keeps a .fail copy, a real traceback, exit 1.
+        res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "checks": {"uncaught_base_exception": False},
+               "error": f"{type(e).__name__}: {_safe_text(e)}",
+               "exit_code": 1,
                "traceback": _safe_format_exc(),
                "pass": False}
         return _finish_guarded_fail(res, out_paths, 1)

@@ -896,6 +896,8 @@ def make_handler(store):
             # Fix pass 12: whole-request deadline (headers plus body).
             super().setup()
             self._request_deadline = time.monotonic() + float(self.timeout or 30)
+            # Fix pass 13: header reads share the same request deadline.
+            sg.install_deadline_reader(self)
 
         def log_message(self, fmt, *args):
             return

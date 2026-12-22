@@ -83,7 +83,8 @@ def main():
         tmp_cfg.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
         log(f"website port: {port} (per-run; live stack ports free)")
 
-        svc = p.website_service(f"phase8-smoke-website-{os.getpid()}.stdout.log",
+        smoke_stdout_log = p.LOGS / f"phase8-smoke-website-{os.getpid()}.stdout.log"
+        svc = p.website_service(smoke_stdout_log.name,
                                 config=tmp_cfg, url=p.SERVICE_URL)
         res["start"] = svc.start()
         # Fix pass 9: check liveness again after a short pause, so a process that
@@ -287,6 +288,16 @@ def main():
                 svc.stop()
             except Exception:
                 pass
+        # Fix pass 13: remove the per-PID smoke stdout log so logs/ does not grow
+        # by one file per run, and record the cleanup as a check.
+        stdout_log_cleaned = False
+        try:
+            (p.LOGS / f"phase8-smoke-website-{os.getpid()}.stdout.log").unlink(missing_ok=True)
+            stdout_log_cleaned = not (p.LOGS / f"phase8-smoke-website-{os.getpid()}.stdout.log").exists()
+        except Exception:
+            stdout_log_cleaned = False
+        if isinstance(res.get("checks"), dict):
+            res["checks"]["smoke_stdout_log_cleaned"] = stdout_log_cleaned
         time.sleep(0.4)
         res["after"] = {"health": p.http_request("GET", p.SERVICE_URL + "/health", timeout=1)[0],
                         "gpu": p.gpu_mem(), "ram": p.ram_status()}
@@ -299,6 +310,7 @@ def main():
         log(f"after: {json.dumps(res['after'])}")
         log(f"=== Phase 8 website smoke test done {res['finished']} ===")
         failed = not res.get("pass")
+        res["exit_code"] = 0 if res.get("pass") else 1
         for copy in (write_out(OUT_TXT, "\n".join(lines) + "\n", failed=failed),
                      write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=failed)):
             if copy:

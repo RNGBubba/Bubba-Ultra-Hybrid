@@ -3,6 +3,7 @@
 
 Checks:
 - vault wikilinks resolve (code spans ignored);
+- no vault note holds a control character (fix pass 13);
 - every logs/... reference in the vault exists;
 - vault notes and backup byte counts;
 - public files (root text files, .gitignore, scripts/, GamePlan/, vault/, config/,
@@ -222,6 +223,24 @@ def main(argv=None):
                 if target.lower() not in names:
                     unresolved.append([os.path.relpath(p, VAULT).replace("\\", "/"), target])
 
+        # Fix pass 13: a control character (below 0x20 except tab and newline,
+        # or 0x7f..0x9f) in any note fails the check, so broken escaped paths cannot
+        # come back silently.
+        control_hits = []
+        for p in notes:
+            try:
+                raw_text = open(p, encoding="utf-8", errors="replace").read()
+            except Exception:
+                continue
+            rel_note = os.path.relpath(p, VAULT).replace("\\", "/")
+            lineno = 1
+            for ch in raw_text:
+                if ch == "\n":
+                    lineno += 1
+                elif ch != "\t" and (ord(ch) < 32 or 127 <= ord(ch) <= 159):
+                    control_hits.append({"file": rel_note, "line": lineno,
+                                         "codepoint": ord(ch)})
+
         missing_logs = []
         refs_total = 0
         for p in notes:
@@ -292,6 +311,7 @@ def main(argv=None):
             "vault_notes": len(notes), "vault_bytes": vault_bytes, "backup_bytes": backup_bytes,
             "unresolved_wikilinks": unresolved, "log_refs_checked": refs_total,
             "missing_logs": missing_logs, "public_files_scanned": scanned,
+            "control_char_hit_count": len(control_hits), "control_char_hits": control_hits[:50],
             "forbidden_name_hit_count": len(forbidden_hits), "forbidden_name_hits": forbidden_hits,
             "c_ban_hit_count": len(c_ban_hits), "c_ban_hits": c_ban_hits,
             "excluded_dirs": ["private", "BaseResearch", "backups", "logs", "tmp", "models", "tools",
@@ -308,6 +328,7 @@ def main(argv=None):
         checks["vault_wikilinks_resolve"] = len(unresolved) == 0
         checks["vault_log_refs_exist"] = (len(missing_logs) == 0 and refs_total >= MIN_LOG_REFS
                                           and drift_ok["log_refs"])
+        checks["vault_no_control_characters"] = len(control_hits) == 0
         checks["public_files_scanned"] = scanned >= MIN_PUBLIC_FILES and drift_ok["public_files"]
         checks["public_no_forbidden_name"] = len(forbidden_hits) == 0
         checks["public_no_c_drive_ban"] = len(c_ban_hits) == 0
@@ -399,11 +420,13 @@ def main(argv=None):
             OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
             # Fix pass 9: shared sg.write_log writes the .fail copy before the replace,
             # retries briefly, and returns that copy when the target stays locked.
+            res["exit_code"] = 0 if res["pass"] else 1
             text_out = json.dumps(res, indent=2)
             failed_copy = sg.write_log(OUT_JSON, text_out, failed=not res["pass"])
         except Exception as e:
             res["write_error"] = f"{type(e).__name__}: {e}"
             res["pass"] = False
+            res["exit_code"] = 1
             res["traceback"] = traceback.format_exc()
             try:
                 failed_copy = sg.write_log(OUT_JSON, json.dumps(res, indent=2), failed=True)
@@ -439,6 +462,9 @@ def main(argv=None):
     for h in details.get("forbidden_name_hits", []):
         print("  FORBIDDEN NAME", h)
     print("drive-letter restriction hits:", details.get("c_ban_hit_count"))
+    print("control character hits:", details.get("control_char_hit_count"))
+    for h in details.get("control_char_hits", []):
+        print("  CONTROL CHAR", h)
     for h in details.get("c_ban_hits", []):
         print("  DRIVE RESTRICTION", h)
     if res.get("error"):

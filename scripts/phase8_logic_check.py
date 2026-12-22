@@ -49,6 +49,7 @@ def main():
         lines.append(res["failure_summary"])
     lines.append(f"RESULT: {'PASS' if res['pass'] else 'FAIL'}")
     failed = not res["pass"]
+    res["exit_code"] = 0 if res["pass"] else 1
     copies = [write_out(OUT_TXT, "\n".join(lines) + "\n", failed=failed),
               write_out(OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False), failed=failed)]
     print("\n".join(lines))

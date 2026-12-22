@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
+import jspace_service as js  # noqa: E402
 
 OUT_JSON = bp.LOGS / "phase9-service-guard-test.json"
 # Fix pass 6: per-run temp folder, per-run test ports (no collision between two suite runs)
@@ -700,6 +702,210 @@ def guarded_unit_checks(checks):
         "timed out" in deadline_err.lower() and deadline_elapsed < 1.0
         and getattr(dh, "_body_incomplete", False) is True)
 
+    # Fix pass 13 (round-12 N5): two stores on one data folder never share a seq.
+    def _mk_jstore(name, cap=5):
+        data = TEST_DIR / "guarded_unit" / name
+        data.mkdir(parents=True, exist_ok=True)
+        cfg = json.loads((bp.CONFIG / "jspace.json").read_text(encoding="utf-8"))
+        cfg["service"]["port"] = 8097
+        cfg["service"]["data_dir"] = data.relative_to(bp.ROOT).as_posix()
+        cfg["service"]["max_workspaces"] = cap
+        cfg["service"]["workspace_idle_seconds"] = 0
+        cfg_path = TEST_DIR / "guarded_unit" / f"{name}.json"
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+        return js.JSpaceStore(cfg_path, log_file=str(data / "service.log")), data, cfg_path
+
+    store_a, data_a, cfg_two = _mk_jstore("seqtwo")
+    store_b = js.JSpaceStore(cfg_two, log_file=str(data_a / "service.log"))
+    seq_a1 = store_a.open_workspace({"task": "store A one"})
+    seq_b1 = store_b.open_workspace({"task": "store B one"})
+    seq_a2 = store_a.open_workspace({"task": "store A two"})
+
+    def _seq_of(data_dir, ws_id):
+        return json.loads((data_dir / f"{ws_id}.json").read_text(encoding="utf-8")).get("seq")
+
+    s_a1 = _seq_of(data_a, seq_a1["workspace"])
+    s_b1 = _seq_of(data_a, seq_b1["workspace"])
+    s_a2 = _seq_of(data_a, seq_a2["workspace"])
+    checks["jspace_two_stores_seq_unique"] = bool(
+        s_a1 == 1 and s_b1 == 2 and s_a2 == 3 and len({s_a1, s_b1, s_a2}) == 3
+        and int((data_a / ".seq_counter").read_text(encoding="utf-8").strip()) == 3)
+
+    # Fix pass 13 (round-12 N3): a non-object JSON workspace file is skipped by
+    # list_workspaces and stats instead of raising AttributeError.
+    store_nj, data_nj, _cfg_nj = _mk_jstore("nonobj")
+    good_ws = store_nj.open_workspace({"task": "object workspace"})
+    (data_nj / "bad-list.json").write_text('["not", "an", "object"]', encoding="utf-8")
+    (data_nj / "bad-str.json").write_text('"just a string"', encoding="utf-8")
+    listed_nj = store_nj.list_workspaces({})
+    stats_nj = store_nj.stats()
+    checks["jspace_list_workspaces_non_object_json"] = bool(
+        isinstance(listed_nj, dict) and listed_nj.get("ok") is True
+        and listed_nj.get("count") == 1
+        and [w.get("workspace") for w in listed_nj.get("workspaces", [])] == [good_ws["workspace"]]
+        and isinstance(stats_nj, dict) and stats_nj.get("workspaces") == 3)
+
+    # Fix pass 13: a custom BaseException keeps a .fail copy, real traceback, exit 1.
+    be_dir = out_dir / "base_exception"
+    be_dir.mkdir(parents=True, exist_ok=True)
+
+    class CustomBase(BaseException):
+        pass
+
+    def base_raiser():
+        raise CustomBase("round13 custom base exception")
+
+    buf4 = io.StringIO()
+    with contextlib.redirect_stdout(buf4):
+        rc_be = sg.run_guarded(base_raiser, [be_dir / "base.json"])
+    be_copies = sorted(be_dir.glob("base.fail-*.json"))
+    be_data = json.loads(be_copies[-1].read_text(encoding="utf-8")) if be_copies else {}
+    checks["run_guarded_custom_base_exception_fail_copy"] = bool(
+        rc_be == 1 and len(be_copies) == 1 and be_data.get("pass") is False
+        and be_data.get("exit_code") == 1
+        and "CustomBase" in str(be_data.get("error", ""))
+        and "Traceback (most recent call last)" in str(be_data.get("traceback", ""))
+        and "EXIT_CODE: 1" in buf4.getvalue())
+
+    # Fix pass 13: every .fail JSON written here carries the real exit_code.
+    checks["fail_copy_has_exit_code"] = bool(
+        rc_locked == 1 and ldata.get("exit_code") == 1
+        and second_data.get("exit_code") == 130 and int_data.get("exit_code") == 130
+        and be_data.get("exit_code") == 1)
+
+    # Fix pass 13: the real SIGINT handler counts into a per-run value, records
+    # it in the written failure result and prints it; a later failure does not
+    # inherit it.
+    sig_dir = out_dir / "sigint"
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    sig_calls = {"n": 0}
+
+    def write_with_sigint(path, text, failed=False):
+        sig_calls["n"] += 1
+        if sig_calls["n"] == 1:
+            signal.raise_signal(signal.SIGINT)
+        return original_write(path, text, failed=failed)
+
+    buf5 = io.StringIO()
+    sg.write_log = write_with_sigint
+    try:
+        with contextlib.redirect_stdout(buf5):
+            rc_sig = sg._finish_guarded_fail(
+                {"started": "a", "finished": "b", "checks": {"sig": False},
+                 "error": "real sigint probe", "traceback": "Traceback",
+                 "pass": False}, [sig_dir / "sig.json"], 130)
+    finally:
+        sg.write_log = original_write
+    sig_copies = sorted(sig_dir.glob("sig.fail-*.json"))
+    sig_newest = max(sig_copies, key=lambda p: p.stat().st_mtime_ns) if sig_copies else None
+    sig_data = json.loads(sig_newest.read_text(encoding="utf-8")) if sig_newest else {}
+    buf6 = io.StringIO()
+    with contextlib.redirect_stdout(buf6):
+        rc_clean = sg._finish_guarded_fail(
+            {"started": "a", "finished": "b", "checks": {"clean": False},
+             "error": "later failure probe", "traceback": "Traceback",
+             "pass": False}, [sig_dir / "clean.json"], 1)
+    clean_copies = sorted(sig_dir.glob("clean.fail-*.json"))
+    clean_data = json.loads(clean_copies[-1].read_text(encoding="utf-8")) if clean_copies else {}
+    checks["sigint_during_fail_write_recorded_per_run"] = bool(
+        rc_sig == 130 and sig_calls["n"] >= 2 and len(sig_copies) >= 1
+        and sig_data.get("interrupts_during_fail_write", 0) >= 1
+        and sig_data.get("exit_code") == 130
+        and "INTERRUPTS_DURING_FAIL_WRITE:" in buf5.getvalue()
+        and rc_clean == 1 and len(clean_copies) == 1
+        and "interrupts_during_fail_write" not in clean_data
+        and clean_data.get("exit_code") == 1)
+
+    # Fix pass 13: header reads share the whole-request deadline.
+    wh = DeadlineHandler()
+    wh.rfile = SlowRfile()
+    wh._request_deadline = time.monotonic() + 0.25
+    sg.install_deadline_reader(wh)
+    t_head = time.perf_counter()
+    head_err = ""
+    try:
+        while True:
+            line = wh.rfile.readline(65537)
+            if not line or line == b"\n":
+                break
+    except TimeoutError as e:
+        head_err = str(e)
+    except Exception as e:
+        head_err = f"WRONG {type(e).__name__}: {e}"
+    head_elapsed = time.perf_counter() - t_head
+    checks["header_deadline_enforced"] = bool(
+        "deadline" in head_err.lower() and head_elapsed < 1.0
+        and getattr(wh, "_deadline_rfile", False) is True)
+
+    wiring_ok = True
+    for name in ("jspace_service.py", "graph_service.py", "memory_service.py", "website_service.py"):
+        src = (bp.ROOT / "scripts" / name).read_text(encoding="utf-8")
+        setup_at = src.find("def setup(self):")
+        if setup_at < 0:
+            wiring_ok = False
+            continue
+        setup_src = src[setup_at:setup_at + 700]
+        if "_request_deadline" not in setup_src or "install_deadline_reader(self)" not in setup_src:
+            wiring_ok = False
+    checks["handler_deadline_wiring"] = wiring_ok
+
+    # Fix pass 13: the atexit helper removes only this owner's claim and keeps a
+    # later owner's claim.
+    b_at = sg.test_port_base(1488, (0, 2, 4, 6))
+    claim_at = sg._TEST_CLAIM_DIR / f"base-{b_at}.claim"
+    own_text = claim_at.read_text(encoding="utf-8") if claim_at.exists() else ""
+    sg._atexit_release_claim(claim_at, own_text)
+    removed_own = not claim_at.exists()
+    later_at = f"{os.getpid()} 8888 later-atexit-token"
+    kept_later = False
+    try:
+        claim_at.write_text(later_at, encoding="utf-8")
+        sg._atexit_release_claim(claim_at, own_text)
+        kept_later = claim_at.exists() and claim_at.read_text(encoding="utf-8") == later_at
+    finally:
+        try:
+            claim_at.unlink()
+        except OSError:
+            pass
+    sg._release_test_base(b_at)
+    checks["atexit_claim_release_keeps_later_and_removes_own"] = bool(
+        bool(own_text) and removed_own and kept_later)
+
+    # Fix pass 13: the OS port seed is mapped into 20000..48000, so it is usable
+    # on Windows (the dynamic range starts at 49152) instead of always falling back.
+    offsets6 = (0, 2, 4, 6)
+    lo_seed, hi_seed = 20000, 48000 - max(offsets6)
+    span_seed = ((hi_seed - lo_seed) // 40 + 1) * 40
+    real_seed_port = sg._os_free_port()
+    old_os_port = sg._os_free_port
+    seeded_base = real_base = None
+    fp_seed = None
+    try:
+        sg._os_free_port = lambda: 12345
+        seeded_base = sg.test_port_base(1488, offsets6)
+        sg._os_free_port = lambda: real_seed_port
+        real_base = sg.test_port_base(8488, offsets6)
+        fp_seed = sg.pick_free_port(1488)
+    finally:
+        sg._os_free_port = old_os_port
+        for bb in (seeded_base, real_base, fp_seed):
+            if bb is not None:
+                sg._release_test_base(bb)
+    expected_seed_base = lo_seed + ((12345 % span_seed) // 40) * 40
+    checks["test_port_base_seed_in_range"] = bool(
+        lo_seed <= expected_seed_base <= hi_seed and expected_seed_base % 40 == 0 and lo_seed <= seeded_base <= hi_seed
+        and (seeded_base - expected_seed_base) % 40 == 0 and lo_seed <= real_base <= hi_seed
+        and lo_seed <= fp_seed <= 48000 and 20000 <= real_seed_port <= 65535)
+
+    # Fix pass 13: a terminated PID is not alive while this process still holds
+    # the Popen handle (OpenProcess still succeeds on Windows then).
+    child = subprocess.Popen([sys.executable, "-B", "-c", "pass"])
+    child.wait(timeout=20)
+    dead_pid = child.pid
+    checks["_pid_alive_terminated_with_handle_false"] = bool(
+        child.poll() is not None and sg._pid_alive(dead_pid) is False
+        and sg._pid_alive(os.getpid()) is True)
+
 
 def post_reject_connection(port, path, body, origin):
     """POST and return (status, Connection header) for a rejected reply."""
@@ -1272,6 +1478,43 @@ def main():
                 and "ended early" in fake_err.lower() and "timed out" in fake_err.lower()
                 and "WRONG" not in fake_err
                 and getattr(fake_handler, "_body_incomplete", False) is True)
+            # Fix pass 13: the non-J-Space bad Content-Length and strict hex paths,
+            # and a rejected chunked POST in the drain path (J-Space).
+            for label_gm, port_gm, path_gm in (("graph", GRAPH_PORT, "/tools/graph_search"),
+                                               ("memory", MEM_PORT, "/admin/unload")):
+                bad_res = {}
+                for key_gm, cl_gm in (("neg", "-1"), ("alpha", "abc")):
+                    h_gm = (f"POST {path_gm} HTTP/1.1\r\nHost: 127.0.0.1:{port_gm}\r\n"
+                            f"Origin: http://127.0.0.1:8089\r\nContent-Type: application/json\r\n"
+                            f"Content-Length: {cl_gm}\r\n\r\n").encode("latin-1")
+                    bad_res[key_gm] = send_raw_http(port_gm, h_gm, b'{"x":1}')
+                checks[f"bad_content_length_400_close_{label_gm}"] = all(
+                    v[0] == 400 and (v[1].get("connection") or "").lower() == "close"
+                    for v in bad_res.values())
+                hex_res = {}
+                for key_gm, size_gm in (("plus", "+1F"), ("prefix", "0x1F")):
+                    h_gm = (f"POST {path_gm} HTTP/1.1\r\nHost: 127.0.0.1:{port_gm}\r\n"
+                            f"Origin: http://127.0.0.1:8089\r\nContent-Type: application/json\r\n"
+                            f"Transfer-Encoding: chunked\r\n\r\n").encode("latin-1")
+                    hex_res[key_gm] = send_raw_http(port_gm, h_gm, f"{size_gm}\r\n".encode("latin-1"))
+                checks[f"chunked_chunk_size_strict_hex_{label_gm}"] = all(
+                    v[0] == 400 and (v[1].get("connection") or "").lower() == "close"
+                    for v in hex_res.values())
+            drain_hex_head = (f"POST /tools/jspace_list HTTP/1.1\r\nHost: 127.0.0.1:{JSPACE_PORT}\r\n"
+                              f"Origin: http://evil.example\r\nContent-Type: application/json\r\n"
+                              f"Transfer-Encoding: chunked\r\n\r\n").encode("latin-1")
+            st_dh, h_dh, _bdh, _eldh = send_raw_http(JSPACE_PORT, drain_hex_head, b"+1F\r\n")
+            checks["drain_rejected_chunked_strict_hex"] = bool(
+                st_dh == 403 and (h_dh.get("connection") or "").lower() == "close")
+            # Fix pass 13: a rejected POST whose body stalls gets its 403 within the
+            # 1 s pre-reply drain cap, not the full 30 s request timeout.
+            stall_head = (f"POST /tools/jspace_list HTTP/1.1\r\nHost: 127.0.0.1:{JSPACE_PORT}\r\n"
+                          f"Origin: http://evil.example\r\nContent-Type: application/json\r\n"
+                          f"Content-Length: 1000\r\n\r\n").encode("latin-1")
+            st_st, h_st, _bst, el_st = send_raw_http(JSPACE_PORT, stall_head, b"", timeout=10.0)
+            checks["rejected_post_stalled_body_fast_403"] = bool(
+                st_st == 403 and (h_st.get("connection") or "").lower() == "close"
+                and el_st < 4.0)
         except Exception as e:
             checks["drain_probe_error"] = f"{type(e).__name__}: {e}"
         # Fix pass 7: rejected POST with an 8 KB unread body must not abort the
@@ -1353,6 +1596,7 @@ def main():
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     if not res["pass"] and not res.get("traceback"):
         res["failure_summary"] = sg.check_failure_summary(res)
+    res["exit_code"] = 0 if res["pass"] else 1
     failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")

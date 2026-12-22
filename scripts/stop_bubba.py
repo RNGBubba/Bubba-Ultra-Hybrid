@@ -220,6 +220,9 @@ def request_service_shutdown(name, port, entry, log=print):
             log(f"[refuse] {name} on 127.0.0.1:{port}: {why}; not stopped")
         return None
     if not port_open(port):
+        # Fix pass 13 (round-12 N6): a closed port after the ownership check is
+        # logged, not skipped silently.
+        log(f"[note] {name} on 127.0.0.1:{port} closed before the shutdown POST; skipped")
         return None
     status = post_shutdown(port)
     log(f"[{'ok' if status == 200 else 'note'}] {name} shutdown HTTP {status}")

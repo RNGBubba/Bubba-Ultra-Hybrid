@@ -56,7 +56,7 @@ def marker_lines(path):
         return 0
 
 
-def wait_marker(path, expected, timeout=3.0):
+def wait_marker(path, expected, timeout=10.0):
     """Poll the marker up to timeout seconds (the helper writes before its 200 reply).
 
     Fix pass 12: the marker wait is zero on the success path, so this poll is only
@@ -64,7 +64,9 @@ def wait_marker(path, expected, timeout=3.0):
     measured a worst case of 1.23 s for process_info under an 18-process two-copy
     run; process_info now allows 45 s with one retry (about 73x margin), port_owner
     30 s with one retry (about 400x margin against the round-12 0.137 s worst case)
-    and the shutdown POST 20 s (about 700x margin against 0.028 s).
+    and the shutdown POST 20 s (about 700x margin against 0.028 s). Fix pass 13:
+    the default wait rises from 3 s to 10 s; one two-copy round still missed the
+    marker count under 18-process load at 3 s.
     """
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < timeout:
@@ -87,6 +89,7 @@ def main():
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     if not res["pass"] and not res.get("traceback"):
         res["failure_summary"] = sg.check_failure_summary(res)
+    res["exit_code"] = 0 if res["pass"] else 1
     failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
@@ -371,6 +374,130 @@ def _run_checks(res, checks):
         checks["recorded_stop_kills_own_pid"] = proc.poll() is not None and not healthy(port)
         checks["recorded_stop_summary_counts_one"] = len(stop_summary.get("stopped") or []) == 1
         sb.PID_FILE = old_pid_file
+
+        # Fix pass 13: standing checks for the pass-12 stop-helper changes that
+        # only had probe coverage before (retries, timeouts, real deadlines).
+        orig_run_sb = sb.subprocess.run
+        pi_calls = {"n": 0, "timeouts": []}
+
+        def fake_run_sb(args, **kw):
+            pi_calls["n"] += 1
+            pi_calls["timeouts"].append(kw.get("timeout"))
+            if pi_calls["n"] == 1:
+                raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+
+            class _R:
+                returncode = 0
+                stdout = "NAME=python.exe\nEXE=C:\\py\\python.exe\nCMD=python x.py\n"
+                stderr = ""
+
+            return _R()
+
+        sb.subprocess.run = fake_run_sb
+        try:
+            info_pi = sb.process_info(4242)
+        finally:
+            sb.subprocess.run = orig_run_sb
+        checks["stop_process_info_retries_once_45s"] = bool(
+            pi_calls["n"] == 2 and pi_calls["timeouts"] == [45, 45]
+            and isinstance(info_pi, dict) and info_pi.get("name") == "python.exe")
+
+        orig_run_sg = sg.subprocess.run
+        po_calls = {"n": 0, "timeouts": []}
+
+        def fake_run_sg(args, **kw):
+            po_calls["n"] += 1
+            po_calls["timeouts"].append(kw.get("timeout"))
+            if po_calls["n"] == 1:
+                raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+
+            class _R:
+                returncode = 0
+                stdout = "  TCP    127.0.0.1:54321   127.0.0.1:0   LISTENING   4321\n"
+                stderr = ""
+
+            return _R()
+
+        sg.subprocess.run = fake_run_sg
+        try:
+            owner_po = sg.port_owner(54321)
+        finally:
+            sg.subprocess.run = orig_run_sg
+        checks["stop_port_owner_retries_once_30s"] = bool(
+            po_calls["n"] == 2 and po_calls["timeouts"] == [30, 30] and owner_po == 4321)
+
+        orig_allowed = (sb.port_open, sb.port_owner, sb.recorded_owned)
+        allowed_calls = {"n": 0}
+
+        def fake_port_owner_retry(port):
+            allowed_calls["n"] += 1
+            return None if allowed_calls["n"] == 1 else 4242
+
+        sb.port_open = lambda port: True
+        sb.port_owner = fake_port_owner_retry
+        sb.recorded_owned = lambda entry: (True, "ok")
+        try:
+            ok_retry, why_retry = sb.service_shutdown_allowed({"pid": 4242}, 54321)
+            allowed_calls["n"] = 0
+
+            def fake_port_owner_none(port):
+                allowed_calls["n"] += 1
+                return None
+
+            sb.port_owner = fake_port_owner_none
+            ok_none, why_none = sb.service_shutdown_allowed({"pid": 4242}, 54321)
+            none_calls = allowed_calls["n"]
+        finally:
+            sb.port_open, sb.port_owner, sb.recorded_owned = orig_allowed
+        checks["stop_service_shutdown_allowed_retries_port_owner"] = bool(
+            ok_retry is True and why_retry == "ok" and none_calls == 2
+            and ok_none is False and "could not be verified" in why_none)
+
+        orig_urlopen = sb.urllib.request.urlopen
+        orig_sg_port_open = sg.port_open
+        seen_to = {"post": None, "probe": None}
+
+        class _Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            seen_to["post"] = timeout
+            return _Resp()
+
+        def fake_port_open(port, host="127.0.0.1", timeout=0.4):
+            seen_to["probe"] = timeout
+            return False
+
+        sb.urllib.request.urlopen = fake_urlopen
+        sg.port_open = fake_port_open
+        try:
+            st_post = sb.post_shutdown(54321)
+            opened_probe = sb.port_open(54321)
+        finally:
+            sb.urllib.request.urlopen = orig_urlopen
+            sg.port_open = orig_sg_port_open
+        checks["stop_post_timeout_20_and_port_open_15"] = bool(
+            st_post == 200 and seen_to["post"] == 20
+            and opened_probe is False and seen_to["probe"] == 1.5)
+
+        orig_skip = (sb.port_open, sb.service_shutdown_allowed, sb.post_shutdown)
+        skip_logs = []
+        sb.port_open = lambda port: False
+        sb.service_shutdown_allowed = lambda entry, port: (True, "ok")
+        sb.post_shutdown = lambda port: 200
+        try:
+            skip_rc = sb.request_service_shutdown("website", 54321, {"pid": 4242},
+                                                  log=skip_logs.append)
+        finally:
+            sb.port_open, sb.service_shutdown_allowed, sb.post_shutdown = orig_skip
+        checks["stop_closed_port_skip_logged"] = bool(
+            skip_rc is None and any("closed before the shutdown POST" in ln for ln in skip_logs))
         res["checks"] = checks
         res["pass"] = bool(checks) and all(v is True for v in checks.values())
     finally:

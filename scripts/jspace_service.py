@@ -239,6 +239,62 @@ class JSpaceStore:
         except Exception as e:
             self.log(f"seq counter save failed: {type(e).__name__}: {e}")
 
+    def _next_seq(self):
+        """Return the next seq value; safe across stores on one data folder.
+
+        Fix pass 13: a lock file makes read-increment-persist one step, so two
+        JSpaceStore instances (same process or two processes) never issue the
+        same seq value.
+        """
+        lock = self.seq_counter_file.with_name(".seq_counter.lock")
+        fd = None
+        deadline = time.monotonic() + 5.0
+        while True:
+            try:
+                fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - lock.stat().st_mtime > 30:
+                        lock.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.01)
+            except OSError:
+                break
+        try:
+            cur = self.seq_counter
+            try:
+                stored = int(self.seq_counter_file.read_text(encoding="utf-8").strip())
+                if stored > cur:
+                    cur = stored
+            except Exception:
+                pass
+            for p in sorted(self.data_dir.glob("*.json")):
+                try:
+                    rec = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                val = rec.get("seq") if isinstance(rec, dict) else None
+                if isinstance(val, int) and not isinstance(val, bool) and val > cur:
+                    cur = val
+            self.seq_counter = cur + 1
+            self._persist_seq_counter()
+            return self.seq_counter
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
+
     def log(self, msg):
         line = f"{now_str()} {msg}"
         print(line, flush=True)
@@ -443,8 +499,7 @@ class JSpaceStore:
                 ws = requested_label if (requested_label and not requested_existed_before and not requested_pruned) \
                     else self._new_id()
                 path = self.data_dir / f"{ws}.json"
-                self.seq_counter += 1
-                self._persist_seq_counter()
+                self.seq_counter = self._next_seq()
                 rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(),
                        "seq": self.seq_counter, "steps": []}
                 self._save(rec, path)
@@ -551,6 +606,9 @@ class JSpaceStore:
                     rec = json.loads(p.read_text(encoding="utf-8"))
                 except Exception:
                     continue
+                # Fix pass 13 (round-12 N3): a non-object JSON file is skipped.
+                if not isinstance(rec, dict):
+                    continue
                 raw_seq = rec.get("seq")
                 items.append({
                     "workspace": rec.get("workspace", p.stem),
@@ -574,6 +632,8 @@ class JSpaceStore:
                 try:
                     data_bytes += p.stat().st_size
                     rec = json.loads(p.read_text(encoding="utf-8"))
+                    if not isinstance(rec, dict):
+                        continue
                     total_steps += len(rec.get("steps") or [])
                 except Exception:
                     continue
@@ -606,6 +666,8 @@ def make_handler(store):
             # covers header reads and body reads together.
             super().setup()
             self._request_deadline = time.monotonic() + float(self.timeout or 30)
+            # Fix pass 13: header reads share the same request deadline.
+            sg.install_deadline_reader(self)
 
         def log_message(self, fmt, *args):
             return
