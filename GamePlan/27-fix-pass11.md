@@ -76,4 +76,4 @@ Not changed (refactors, not defects): chunk framing exists in both `drain_body` 
 
 ## Git
 
-Pass commit: `923089b76794b86c19856502af02b9e2ae9461f3` (this report, the round-11 reports, code, tests, docs and vault; 23 files, 1,182 insertions, 104 deletions). Audit follow-up commit: `PENDING`. The record commit records both hashes in this report and in [[Phase 9 - Log]] section 30. Author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
+Pass commit: `923089b76794b86c19856502af02b9e2ae9461f3` (this report, the round-11 reports, code, tests, docs and vault; 23 files, 1,182 insertions, 104 deletions). Audit follow-up commit: `06a1769a6d59e14bb4f3d0ed7e48cba154b37baf` (8 files, 127 insertions, 30 deletions). The record commit records both hashes in this report and in [[Phase 9 - Log]] section 30. Author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
