@@ -37,9 +37,8 @@ def write_out(path, text, failed=False):
 
 
 def free_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """One free loopback test port; see sg.test_port_base for the shared window rule."""
+    return sg.pick_free_port(os.getpid())
 
 
 def healthy(port):

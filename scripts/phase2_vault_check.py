@@ -17,8 +17,10 @@ check does not require private/machine-rules.md to exist.
 Drift guard: the counts of vault notes, public files and log refs must stay
 above low absolute floors (20 / 120 / 500) and must not drop by more than 10%
 against the previous recorded run (logs/phase2-vault-check.json). The 10% rule
-is the real guard; the floors only catch a collapsed or empty tree. When a real
-shrink is intended, run once with a reason:
+is the real guard; the floors only catch a collapsed or empty tree. Why the
+floors are low is written in vault/80 Work on the project/Decisions/Decision -
+Paths and Setup.md, section "Why the vault floors are low". When a real shrink
+is intended, run once with a reason:
 
     python -B scripts/phase2_vault_check.py --reset-baseline "short reason"
 
@@ -26,7 +28,11 @@ That run skips the 10% drop check for that run only, still enforces the floors,
 records previous and new totals in the run JSON under baseline_reset, prints
 BASELINE RESET:, and appends one JSON line to
 logs/phase2-vault-baseline-resets.jsonl so the drop cannot hide. The next run
-compares against the new totals.
+compares against the new totals. Fix pass 10: the baseline moves only on a
+passing run. A failed run (including a reset run that fails a floor or another
+check) keeps the previous totals in the run JSON, and a reset record or
+reset-log line is written only after the run passed; a missing reason keeps
+the previous totals too, so the next run still enforces the 10% drop check.
 
 Always writes logs/phase2-vault-check.json (also when an error happens) and exits
 1 when any check fails.
@@ -52,7 +58,9 @@ RESET_LOG = bp.LOGS / "phase2-vault-baseline-resets.jsonl"
 # Drift floors (fix pass 9): low absolute guard rails so an honest smaller vault
 # (for example a public package without GamePlan) still passes. The 10% drop
 # limit against the previous recorded run is the real guard; an intended real
-# shrink is recorded with --reset-baseline REASON (see the docstring).
+# shrink is recorded with --reset-baseline REASON (see the docstring). The
+# reason the floors are low is a teaching note in the vault: Decision - Paths
+# and Setup.md, section "Why the vault floors are low".
 MIN_VAULT_NOTES = 20
 MIN_PUBLIC_FILES = 120
 MIN_LOG_REFS = 500
@@ -137,22 +145,36 @@ def iter_public_files():
 def main(argv=None):
     started = now()
     args = list(sys.argv[1:] if argv is None else argv)
-    reset_reason = None
-    if "--reset-baseline" in args:
-        idx = args.index("--reset-baseline")
-        if idx + 1 >= len(args) or not args[idx + 1].strip() or args[idx + 1].startswith("--"):
-            raise SystemExit("--reset-baseline needs a non-empty reason argument")
-        reset_reason = args[idx + 1].strip()
     res = {"started": started, "checks": {}, "details": {}}
     checks = res["checks"]
     details = res["details"]
     prev_details = {}
     failed_copy = None
+    reset_record = None
+    reset_candidate = None
+    reset_reason = None
     try:
         if OUT_JSON.is_file():
             prev_details = json.loads(OUT_JSON.read_text(encoding="utf-8")).get("details") or {}
     except Exception:
         prev_details = {}
+    # Fix pass 10: seed details with the previous totals before anything can
+    # fail, so an error result (for example a missing --reset-baseline reason)
+    # or a failed run never wipes the stored baseline the 10% drop check reads.
+    seed_previous = {"vault_notes": prev_details.get("vault_notes"),
+                     "public_files": prev_details.get("public_files_scanned"),
+                     "log_refs": prev_details.get("log_refs_checked")}
+    details.update({"vault_notes": seed_previous["vault_notes"],
+                    "public_files_scanned": seed_previous["public_files"],
+                    "log_refs_checked": seed_previous["log_refs"],
+                    "previous_totals": seed_previous,
+                    "baseline_reset": None})
+    if "--reset-baseline" in args:
+        idx = args.index("--reset-baseline")
+        if idx + 1 >= len(args) or not args[idx + 1].strip() or args[idx + 1].startswith("--"):
+            raise SystemExit("--reset-baseline needs a non-empty reason argument")
+        reset_reason = args[idx + 1].strip()
+        details["baseline_reset_requested"] = reset_reason
     try:
         notes = sorted(glob.glob(os.path.join(str(VAULT), "**", "*.md"), recursive=True))
         names = set()
@@ -221,17 +243,14 @@ def main(argv=None):
         # Fix pass 8: drift floors and a drop limit against the previous run.
         labels = {"vault_notes": "vault notes", "public_files": "public files", "log_refs": "log refs"}
         current = {"vault_notes": len(notes), "public_files": scanned, "log_refs": refs_total}
-        previous = {"vault_notes": prev_details.get("vault_notes"),
-                    "public_files": prev_details.get("public_files_scanned"),
-                    "log_refs": prev_details.get("log_refs_checked")}
+        previous = dict(seed_previous)
         floors = {"vault_notes": MIN_VAULT_NOTES, "public_files": MIN_PUBLIC_FILES,
                   "log_refs": MIN_LOG_REFS}
         drift_ok = {k: True for k in labels}
         drift_messages = []
-        reset_record = None
         if reset_reason is not None:
-            reset_record = {"time": now(), "reason": reset_reason,
-                            "previous_totals": previous, "new_totals": current}
+            reset_candidate = {"time": now(), "reason": reset_reason,
+                               "previous_totals": previous, "new_totals": current}
         for key in ("vault_notes", "public_files", "log_refs"):
             cur = current[key]
             if cur < floors[key]:
@@ -246,11 +265,6 @@ def main(argv=None):
                 drift_messages.append(
                     f"{labels[key]} count {cur} is {drop:.1f}% below the previous run ({prev}); "
                     f"limit is {int(MAX_DROP_SHARE * 100)}% ({int(prev * (1 - MAX_DROP_SHARE))} or more expected)")
-        if reset_record is not None:
-            res["baseline_reset"] = reset_record
-            RESET_LOG.parent.mkdir(parents=True, exist_ok=True)
-            with open(RESET_LOG, "a", encoding="utf-8") as f:
-                f.write(json.dumps(reset_record, ensure_ascii=False) + "\n")
         details.update({
             "vault_notes": len(notes), "vault_bytes": vault_bytes, "backup_bytes": backup_bytes,
             "unresolved_wikilinks": unresolved, "log_refs_checked": refs_total,
@@ -263,7 +277,8 @@ def main(argv=None):
                              "log_refs": MIN_LOG_REFS},
             "max_drop_share": MAX_DROP_SHARE,
             "previous_totals": previous,
-            "baseline_reset": reset_record,
+            "current_totals": current,
+            "baseline_reset": None,
             "drift_messages": drift_messages,
         })
         checks["vault_notes_found"] = len(notes) >= MIN_VAULT_NOTES and drift_ok["vault_notes"]
@@ -287,6 +302,31 @@ def main(argv=None):
         res["finished"] = now()
         if not res["pass"] and not res.get("traceback"):
             res["failure_summary"] = sg.check_failure_summary(res)
+        # Fix pass 10: the baseline (the totals the next run reads) moves only
+        # on a passing run. A failed run keeps the previous totals; a reset
+        # record and reset-log line are written only when the run passed.
+        cur = details.get("current_totals")
+        if isinstance(cur, dict):
+            kept = {}
+            for key, field in (("vault_notes", "vault_notes"),
+                               ("public_files", "public_files_scanned"),
+                               ("log_refs", "log_refs_checked")):
+                prev_val = seed_previous.get(key)
+                kept[field] = cur[key] if res["pass"] else (prev_val if isinstance(prev_val, int) else cur[key])
+            details.update(kept)
+            details["baseline_updated"] = bool(res["pass"])
+            if res["pass"] and reset_candidate is not None:
+                reset_record = reset_candidate
+                res["baseline_reset"] = reset_record
+                details["baseline_reset"] = reset_record
+                try:
+                    RESET_LOG.parent.mkdir(parents=True, exist_ok=True)
+                    with open(RESET_LOG, "a", encoding="utf-8") as f:
+                        f.write(json.dumps(reset_record, ensure_ascii=False) + "\n")
+                except Exception as e:
+                    res["baseline_reset_log_error"] = f"{type(e).__name__}: {e}"
+            else:
+                details["baseline_reset"] = None
         try:
             OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
             # Fix pass 9: shared sg.write_log writes the .fail copy before the replace,
@@ -306,6 +346,8 @@ def main(argv=None):
         br = details["baseline_reset"]
         print("BASELINE RESET:", f"{br['time']} previous={br['previous_totals']} "
               f"new={br['new_totals']} reason={br['reason']}")
+    elif details.get("baseline_reset_requested"):
+        print("BASELINE RESET: not recorded (run failed; baseline kept)")
     print("drift floors:", details.get("drift_floors"),
           "max drop share:", details.get("max_drop_share"))
     for m in details.get("drift_messages", []):

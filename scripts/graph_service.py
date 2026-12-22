@@ -902,6 +902,9 @@ def make_handler(store):
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            # Fix pass 10: tell a client with an unread body that the connection closes.
+            if self.command == "POST" and status in (403, 413, 415):
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
             store._session_log({

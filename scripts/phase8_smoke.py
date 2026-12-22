@@ -31,13 +31,8 @@ TEST_DIR = p.ROOT / "tmp" / f"_phase8_smoke_{os.getpid()}"
 
 
 def pick_free_port():
-    for _ in range(50):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        if not sg.port_open(port):
-            return port
-    raise RuntimeError("could not find a free loopback port")
+    """One free loopback test port; see sg.test_port_base for the shared window rule."""
+    return sg.pick_free_port(os.getpid())
 
 
 def write_out(path, text, failed=False):

@@ -1047,6 +1047,9 @@ def make_handler(service):
             raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self._headers("application/json; charset=utf-8", len(raw))
+            # Fix pass 10: tell a client with an unread body that the connection closes.
+            if self.command == "POST" and status in (403, 413, 415):
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
             entry = {"ts": iso_now(), "method": self.command, "path": self.path, "action": action,

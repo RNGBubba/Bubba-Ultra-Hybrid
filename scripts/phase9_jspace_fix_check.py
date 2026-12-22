@@ -49,14 +49,9 @@ import phase3_common as c  # noqa: E402
 
 
 def pick_free_port():
+    """One free loopback test port; see sg.test_port_base for the shared window rule."""
     import service_guard as sg
-    for _ in range(50):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        if not sg.port_open(port):
-            return port
-    raise RuntimeError("could not find a free loopback port")
+    return sg.pick_free_port(os.getpid())
 
 
 def main():

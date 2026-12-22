@@ -228,6 +228,81 @@ def jspace_atomic_unit_checks(checks):
         save_err is not None and "deliberate save failure" in str(save_err)
         and after == before and not leftover(data) and store.pruned_total == 0)
 
+    # 4. Fix pass 10: a restore that itself fails names the stranded file and
+    # does not say "nothing was pruned".
+    store, data = make_store("restorefail", 2, 1)
+    listed = store._sorted_workspaces()
+    first_stem = listed[0].stem
+    real_replace = js.os.replace
+
+    def fail_restore(src, dst):
+        if str(src).startswith(str(data / ".trash")) and str(dst).endswith(f"{first_stem}.json"):
+            raise PermissionError("round10 deliberate restore failure")
+        return real_replace(src, dst)
+
+    busy_restore = None
+    js.os.replace = fail_restore
+    try:
+        handle = open(listed[-1], "rb")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                store.open_workspace({"task": "unit restore fail"})
+        except js.WorkspaceCapBusy as e:
+            busy_restore = e
+        finally:
+            handle.close()
+    finally:
+        js.os.replace = real_replace
+    trash_now = leftover(data)
+    after_names = sorted(p.name for p in data.glob("*.json"))
+    checks["jspace_prune_restore_failure_named"] = bool(
+        busy_restore is not None and first_stem in str(busy_restore)
+        and "remain in the trash" in str(busy_restore).lower()
+        and "nothing was pruned" not in str(busy_restore).lower()
+        and after_names == [listed[-1].name] and len(trash_now) == 1
+        and trash_now[0].startswith(first_stem) and store.pruned_total == 0)
+
+    # 5. Fix pass 10: an unlink failure after a clean save is logged and named
+    # in the reply (trash_left).
+    store, data = make_store("unlinkfail", 2, 1)
+    real_unlink = Path.unlink
+
+    def fail_trash_unlink(self, *a, **kw):
+        if self.parent.name == ".trash":
+            raise PermissionError("round10 deliberate unlink failure")
+        return real_unlink(self, *a, **kw)
+
+    opened, open_err = None, None
+    Path.unlink = fail_trash_unlink
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            opened = store.open_workspace({"task": "unit unlink fail"})
+    except Exception as e:
+        open_err = e
+    finally:
+        Path.unlink = real_unlink
+    log_file = data / "service.log"
+    log_text = log_file.read_text(encoding="utf-8") if log_file.exists() else ""
+    checks["jspace_prune_unlink_failure_logged"] = bool(
+        open_err is None and isinstance(opened, dict) and opened.get("ok") is True
+        and sorted(opened.get("trash_left") or []) == sorted(opened.get("pruned_workspaces") or [])
+        and len(opened.get("trash_left") or []) == 2
+        and log_text.count("trash unlink failed") == 2
+        and len(leftover(data)) == 2)
+
+    # 6. Fix pass 10: a blocked trash folder is named, not shown as workspace None.
+    store, data = make_store("trashblocked", 1, 1)
+    (data / ".trash").write_text("not a folder", encoding="utf-8")
+    busy_trash = None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            store.open_workspace({"task": "unit trash blocked"})
+    except js.WorkspaceCapBusy as e:
+        busy_trash = e
+    checks["jspace_prune_trash_mkdir_message"] = bool(
+        busy_trash is not None and "trash folder" in str(busy_trash).lower()
+        and "workspace none" not in str(busy_trash).lower())
+
 
 def guarded_unit_checks(checks):
     """Fix pass 9: run_guarded covers SystemExit, locked targets, plain text and unique names."""
@@ -303,6 +378,164 @@ def guarded_unit_checks(checks):
         and "FAILED_RUN_LOG_ERROR:" not in buf.getvalue()
         and buf.getvalue().count("FAILED_RUN_LOG:") == 2)
 
+    # Fix pass 10: Ctrl+C keeps a .fail copy with a real traceback and exits 130.
+    intr = out_dir / "interrupt.json"
+
+    def interrupt_raiser():
+        raise KeyboardInterrupt("round10 deliberate interrupt")
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc_int = sg.run_guarded(interrupt_raiser, [intr])
+    int_copies = sorted(out_dir.glob("interrupt.fail-*.json"))
+    int_data = json.loads(int_copies[-1].read_text(encoding="utf-8")) if int_copies else {}
+    checks["run_guarded_keyboard_interrupt_fail_copy"] = bool(
+        rc_int == 130 and len(int_copies) == 1 and int_data.get("pass") is False
+        and int_data.get("exit_code") == 130
+        and (int_data.get("checks") or {}).get("interrupted") is False
+        and "Traceback (most recent call last)" in str(int_data.get("traceback", ""))
+        and "KeyboardInterrupt" in str(int_data.get("traceback", "")))
+
+    # Fix pass 10: a failure result without details keeps the previous details.
+    keep_json = out_dir / "keep_details.json"
+    keep_json.write_text(json.dumps({"details": {"vault_notes": 42, "public_files_scanned": 222,
+                                                  "log_refs_checked": 1542}}), encoding="utf-8")
+
+    def details_raiser():
+        raise RuntimeError("round10 details keeper")
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        sg.run_guarded(details_raiser, [keep_json])
+    kept = json.loads(keep_json.read_text(encoding="utf-8"))
+    checks["run_guarded_failure_keeps_previous_details"] = bool(
+        kept.get("pass") is False and isinstance(kept.get("details"), dict)
+        and kept["details"].get("vault_notes") == 42
+        and kept["details"].get("public_files_scanned") == 222
+        and kept["details"].get("log_refs_checked") == 1542)
+
+
+def post_reject_connection(port, path, body, origin):
+    """POST and return (status, Connection header) for a rejected reply."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    try:
+        conn.request("POST", path, body=body,
+                     headers={"Host": f"127.0.0.1:{port}", "Origin": origin,
+                              "Content-Type": "application/json"})
+        resp = conn.getresponse()
+        resp.read()
+        return resp.status, resp.getheader("Connection")
+    finally:
+        conn.close()
+
+
+def post_slow_overflow(port, origin, total=2_600_000, pieces=26, delay=0.08):
+    """Client sends a >2 MB body slowly (~2.1 s) to test the longer drain deadline."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        conn.putrequest("POST", "/tools/jspace_open", skip_host=True, skip_accept_encoding=True)
+        conn.putheader("Host", f"127.0.0.1:{port}")
+        conn.putheader("Origin", origin)
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(total))
+        conn.endheaders()
+        piece = b" " * (total // pieces)
+        sent = 0
+        for _ in range(pieces):
+            conn.send(piece)
+            sent += len(piece)
+            time.sleep(delay)
+        conn.send(b" " * (total - sent))
+        resp = conn.getresponse()
+        resp.read()
+        return resp.status, resp.getheader("Connection"), None
+    except Exception as e:
+        return None, None, f"{type(e).__name__}: {e}"
+    finally:
+        conn.close()
+
+
+def vault_reset_unit_checks(checks):
+    """Fix pass 10: standing checks for --reset-baseline and the kept baseline."""
+    base = TEST_DIR / "vault_reset_unit"
+    if base.exists():
+        shutil.rmtree(base)
+    base.mkdir(parents=True, exist_ok=True)
+    src = (bp.ROOT / "scripts" / "phase2_vault_check.py").read_text(encoding="utf-8")
+    src = src.replace("sys.path.insert(0, str(Path(__file__).resolve().parent))",
+                      f"sys.path.insert(0, r'{bp.ROOT / 'scripts'}')")
+    fake = {"details": {"vault_notes": 100, "public_files_scanned": 400, "log_refs_checked": 3000}}
+
+    def make_copy(name, out_json, reset_log, min_notes=None):
+        text = src.replace('OUT_JSON = bp.LOGS / "phase2-vault-check.json"',
+                           f'OUT_JSON = Path(r"{out_json}")')
+        text = text.replace('RESET_LOG = bp.LOGS / "phase2-vault-baseline-resets.jsonl"',
+                            f'RESET_LOG = Path(r"{reset_log}")')
+        if min_notes is not None:
+            text = text.replace("MIN_VAULT_NOTES = 20", f"MIN_VAULT_NOTES = {min_notes}")
+        path = base / f"{name}.py"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def run(script, args=()):
+        return subprocess.run([sys.executable, "-B", str(script), *args], cwd=str(bp.ROOT),
+                              capture_output=True, text=True, timeout=180)
+
+    # 1. A passing reset records the reason, prints BASELINE RESET: and logs one line.
+    out_ok = base / "reset_ok.json"
+    log_ok = base / "reset_ok.jsonl"
+    out_ok.write_text(json.dumps(fake), encoding="utf-8")
+    ok_py = make_copy("vault_ok", out_ok, log_ok)
+    r_ok = run(ok_py, ("--reset-baseline", "round10 unit reset"))
+    ok_data = json.loads(out_ok.read_text(encoding="utf-8")) if out_ok.exists() else {}
+    ok_lines = log_ok.read_text(encoding="utf-8").splitlines() if log_ok.exists() else []
+    checks["vault_reset_ok_logged"] = bool(
+        r_ok.returncode == 0 and ok_data.get("pass") is True
+        and isinstance(ok_data.get("baseline_reset"), dict)
+        and ok_data["baseline_reset"].get("reason") == "round10 unit reset"
+        and ok_data.get("details", {}).get("baseline_updated") is True
+        and ok_data.get("details", {}).get("vault_notes") == 42
+        and len(ok_lines) == 1 and "round10 unit reset" in ok_lines[0]
+        and "BASELINE RESET:" in r_ok.stdout)
+
+    # 2. A reset run that fails a floor writes no reset record and keeps the old
+    # baseline totals in the run JSON.
+    out_fail = base / "reset_fail.json"
+    log_fail = base / "reset_fail.jsonl"
+    out_fail.write_text(json.dumps(fake), encoding="utf-8")
+    fail_py = make_copy("vault_floor", out_fail, log_fail, min_notes=50)
+    r_fail = run(fail_py, ("--reset-baseline", "round10 floor fail"))
+    fail_data = json.loads(out_fail.read_text(encoding="utf-8")) if out_fail.exists() else {}
+    fail_lines = log_fail.read_text(encoding="utf-8").splitlines() if log_fail.exists() else []
+    fail_copies = sorted(base.glob("reset_fail.fail-*.json"))
+    checks["vault_reset_failed_keeps_baseline"] = bool(
+        r_fail.returncode == 1 and fail_data.get("pass") is False
+        and not fail_data.get("baseline_reset")
+        and (fail_data.get("details", {}).get("baseline_reset") is None)
+        and fail_data.get("details", {}).get("vault_notes") == 100
+        and fail_data.get("details", {}).get("baseline_updated") is False
+        and (fail_data.get("details", {}).get("current_totals") or {}).get("vault_notes") == 42
+        and not fail_lines and len(fail_copies) == 1
+        and "not recorded" in r_fail.stdout and "DRIFT FAIL:" in r_fail.stdout)
+
+    # 3. A no-reason error keeps the old totals; the next normal run still trips
+    # the 10% drop check against them.
+    out_nr = base / "no_reason.json"
+    log_nr = base / "no_reason.jsonl"
+    out_nr.write_text(json.dumps(fake), encoding="utf-8")
+    nr_py = make_copy("vault_nr", out_nr, log_nr)
+    r_nr = run(nr_py, ("--reset-baseline",))
+    nr_data = json.loads(out_nr.read_text(encoding="utf-8")) if out_nr.exists() else {}
+    nr_copies = sorted(base.glob("no_reason.fail-*.json"))
+    r_drop = run(nr_py)
+    checks["vault_no_reason_keeps_baseline_and_drop_fails"] = bool(
+        r_nr.returncode == 1 and len(nr_copies) == 1
+        and nr_data.get("details", {}).get("vault_notes") == 100
+        and nr_data.get("details", {}).get("public_files_scanned") == 400
+        and nr_data.get("details", {}).get("log_refs_checked") == 3000
+        and r_drop.returncode == 1 and "DRIFT FAIL:" in r_drop.stdout
+        and "below the previous run (100)" in r_drop.stdout
+        and not log_nr.exists())
+
 
 def main():
     global PORT_BASE, MEM_PORT, GRAPH_PORT, JSPACE_PORT, JSPACE_BUSY_PORT
@@ -325,6 +558,7 @@ def main():
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
     guarded_unit_checks(checks)
+    vault_reset_unit_checks(checks)
 
     # shared helper unit checks
     checks["guard_host_ok"] = sg.host_allowed("127.0.0.1:8084", 8084) and sg.host_allowed("localhost:8084", 8084)
@@ -507,6 +741,35 @@ def main():
             checks["drain_reject_over_2mb_413_no_abort"] = bool(
                 st == 413 and isinstance(parsed, dict)
                 and "too large" in str(parsed.get("error", "")).lower())
+            # Fix pass 10: rejected replies send Connection: close; an accepted
+            # chunked body is decoded (~4 KB) and an over-cap chunked body gets
+            # 413; a slow overflow body (~2.1 s send) still gets 413 with no abort.
+            st, hdr = post_reject_connection(JSPACE_PORT, "/tools/jspace_list", "x" * 70_000,
+                                             "http://evil.example")
+            checks["reject_reply_connection_close_header"] = bool(
+                st == 403 and (hdr or "").lower() == "close")
+            task_text = "round10 chunked accepted " + "a" * 4000
+            chunks_ok = [json.dumps({"task": task_text}).encode("utf-8")]
+            st, raw_ok = request_chunked(JSPACE_PORT, "/tools/jspace_open", chunks_ok, origin=ws_origin)
+            try:
+                parsed_ok = json.loads(raw_ok)
+            except Exception:
+                parsed_ok = raw_ok
+            checks["chunked_accepted_4kb_200"] = bool(
+                st == 200 and isinstance(parsed_ok, dict) and parsed_ok.get("ok") is True
+                and parsed_ok.get("workspace") and parsed_ok.get("task") == task_text)
+            big_chunks = [b"x" * 16384 for _ in range(132)]  # 2,162,688 B, over the 2,000,000 cap
+            st, raw_big = request_chunked(JSPACE_PORT, "/tools/jspace_open", big_chunks, origin=ws_origin)
+            try:
+                parsed_big = json.loads(raw_big)
+            except Exception:
+                parsed_big = raw_big
+            checks["chunked_accepted_over_2mb_413"] = bool(
+                st == 413 and isinstance(parsed_big, dict)
+                and "too large" in str(parsed_big.get("error", "")).lower())
+            st_slow, hdr_slow, err_slow = post_slow_overflow(JSPACE_PORT, ws_origin)
+            checks["drain_slow_overflow_413_no_abort"] = bool(
+                err_slow is None and st_slow == 413 and (hdr_slow or "").lower() == "close")
         except Exception as e:
             checks["drain_probe_error"] = f"{type(e).__name__}: {e}"
         # Fix pass 7: rejected POST with an 8 KB unread body must not abort the

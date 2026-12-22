@@ -113,6 +113,10 @@ No model was loaded. Every failed suite run keeps a `.fail` copy and a traceback
 
 No model was loaded. The memory service now drains up to 1 MB (1,048,576 bytes) of a rejected POST body (also a `Transfer-Encoding: chunked` body) before replying 403/413/415 and closes the connection cleanly; the 413 body-over-cap path drains first too. A check-only failure stores `failure_summary` instead of a fake `traceback`; `run_guarded` catches `SystemExit` and keeps a `.fail` copy with a real traceback and the exit code; `.fail` names get a counter; `.txt` logs get plain text. The memory suite stays 68/68 (2026-12-21); the guard suite adds the drain checks (70 KB, 1 MB, chunked, and a 2.1 MB 413) and is 62/62. See [[Phase 9 - Log]] section 28.
 
+## Fix pass 10 (2026-12-21): chunked accepted bodies, longer drain, Ctrl+C copies
+
+No model was loaded. The memory service now decodes a `Transfer-Encoding: chunked` POST body on an accepted request under the same 2,000,000 byte cap (a small chunked body is parsed; an over-cap chunked body gets 413). Rejected 403/413/415 replies send `Connection: close`, and `sg.close_after_reply` discards the rest of the body for up to 5 s and at most 16 MB, so a slow overflow client still reads the reply and no worker can hang. `run_guarded` catches `KeyboardInterrupt` with a real traceback, a `.fail` copy and exit code 130, and a failure result without details keeps the previous run's details. The memory suite stays 68/68 (2026-12-21); the guard suite is 74/74. See [[Phase 9 - Log]] section 29.
+
 ## Links
 
 - [[Phase 5 - Log]]

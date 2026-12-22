@@ -23,7 +23,11 @@ HTTP 409. A planned file that vanished is treated as already gone (no 409). If
 saving the new workspace fails, the moved files are restored. Moved files are
 deleted only after the new workspace saves cleanly. The reply lists the removed
 ids in pruned_workspaces and says whether the requested label existed before
-the call and whether it was pruned.
+the call and whether it was pruned. Fix pass 10: if a restore itself fails,
+the 409 (or the save error) names the stranded workspace ids that stay in the
+trash folder and does not say "nothing was pruned"; an unlink failure after a
+clean save is logged and listed in trash_left in the reply; a missing or
+blocked trash folder is named, not shown as workspace None.
 
 Phase 9 fix (2026-12-20): jspace_open always creates a NEW workspace and never
 reopens an existing one. The model-facing schema does not offer a workspace
@@ -345,6 +349,20 @@ class JSpaceStore:
             trash = self.data_dir / ".trash"
             moved = []  # (trash path, original path, age)
             current_stem = None
+
+            def restore_moved():
+                """Restore moved files; return the workspace ids that stay in trash."""
+                stranded = []
+                for trash_path, victim_path, _age in reversed(moved):
+                    try:
+                        os.replace(trash_path, victim_path)
+                    except OSError as restore_error:
+                        stranded.append(victim_path.stem)
+                        self.log(f"prune restore failed workspace={victim_path.stem} "
+                                 f"error={type(restore_error).__name__}: {restore_error} "
+                                 f"file={trash_path.name}")
+                return stranded
+
             try:
                 if victims:
                     trash.mkdir(exist_ok=True)
@@ -357,12 +375,16 @@ class JSpaceStore:
                         continue  # vanished since the age check: already gone
                     moved.append((trash_path, victim, age))
             except OSError as e:
-                for trash_path, victim_path, _age in reversed(moved):
-                    try:
-                        os.replace(trash_path, victim_path)
-                    except OSError as restore_error:
-                        self.log(f"prune restore failed workspace={victim_path.stem} "
-                                 f"error={type(restore_error).__name__}")
+                stranded = restore_moved()
+                if stranded:
+                    raise WorkspaceCapBusy(
+                        f"workspace limit reached ({keep}) and workspace {current_stem!r} could not be removed "
+                        f"({type(e).__name__}: {e}); restore failed for {', '.join(stranded)}; "
+                        f"{len(stranded)} file(s) remain in the trash folder; retry later")
+                if current_stem is None:
+                    raise WorkspaceCapBusy(
+                        f"workspace limit reached ({keep}) and the trash folder could not be prepared "
+                        f"({type(e).__name__}: {e}); nothing was pruned; retry later")
                 raise WorkspaceCapBusy(
                     f"workspace limit reached ({keep}) and workspace {current_stem!r} could not be removed "
                     f"({type(e).__name__}: {e}); nothing was pruned; retry later")
@@ -377,15 +399,17 @@ class JSpaceStore:
                 path = self.data_dir / f"{ws}.json"
                 rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(), "steps": []}
                 self._save(rec, path)
-            except Exception:
-                for trash_path, victim_path, _age in reversed(moved):
-                    try:
-                        os.replace(trash_path, victim_path)
-                    except OSError as restore_error:
-                        self.log(f"prune restore failed workspace={victim_path.stem} "
-                                 f"error={type(restore_error).__name__}")
+            except Exception as save_error:
+                stranded = restore_moved()
+                if stranded:
+                    self.log(f"prune save restore failed stranded={','.join(stranded)}")
+                    raise RuntimeError(
+                        f"workspace save failed ({type(save_error).__name__}: {save_error}) and "
+                        f"restore failed for {', '.join(stranded)}; those files remain in the trash "
+                        f"folder; retry later") from save_error
                 raise
             pruned = []
+            trash_left = []
             for trash_path, victim, age in moved:
                 pruned.append(victim.stem)
                 self.pruned_total += 1
@@ -393,8 +417,11 @@ class JSpaceStore:
                          f"idle_s={int(age)} grace_s={int(self.workspace_idle_seconds)}")
                 try:
                     trash_path.unlink()
-                except OSError:
-                    pass
+                except OSError as unlink_error:
+                    trash_left.append(victim.stem)
+                    self.log(f"trash unlink failed workspace={victim.stem} "
+                             f"error={type(unlink_error).__name__}: {unlink_error} "
+                             f"file={trash_path.name}")
             note = None
             if requested_existed_before:
                 note = (f"workspace label {requested_label!r} existed before this call; "
@@ -418,6 +445,8 @@ class JSpaceStore:
                     out["requested_workspace_pruned"] = True
             if pruned:
                 out["pruned_workspaces"] = pruned
+            if trash_left:
+                out["trash_left"] = trash_left
             out["prune_idle_seconds"] = self.workspace_idle_seconds
             if note:
                 out["note"] = note
@@ -528,6 +557,9 @@ def make_handler(store):
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            # Fix pass 10: tell a client with an unread body that the connection closes.
+            if self.command == "POST" and status in (403, 413, 415):
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
             self._log_entry = {

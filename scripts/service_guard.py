@@ -17,9 +17,12 @@ Request rules:
   services the only allowed caller is the website on port 8089. Requests with no
   Origin (local scripts and the website server itself) are allowed after the Host check.
 - POST bodies are capped at 2,000,000 bytes and must be a JSON object (400/413).
+  A Content-Length body or a Transfer-Encoding: chunked body (a body sent in
+  size-labelled pieces) is decoded on accepted POSTs; an over-cap body gets 413.
 - A rejected POST reply (403/413/415) first drains up to 1,048,576 bytes of the
-  body (Content-Length or Transfer-Encoding: chunked), then closes the
-  connection cleanly so the client reads the reply on Windows.
+  body (Content-Length or Transfer-Encoding: chunked), sends Connection: close,
+  then closes cleanly: it discards the rest for up to 5 s (16 MB cap) so the
+  client reads the reply on Windows and a worker cannot hang.
 """
 import json
 import os
@@ -34,6 +37,8 @@ from urllib.parse import urlsplit
 
 MAX_BODY_BYTES = 2_000_000
 DRAIN_CAP = 1024 * 1024
+DRAIN_LINGER_SECONDS = 5.0
+DRAIN_LINGER_MAX_BYTES = 16 * 1024 * 1024
 
 PORTS = {
     "llama_swap": 8080,
@@ -234,7 +239,12 @@ def drain_body(handler, cap=DRAIN_CAP):
     and decodes Transfer-Encoding: chunked up to the same cap. Sets
     handler._body_fully_drained to True only when the whole body was consumed;
     close_after_reply() handles anything left after the cap.
+    A body that read_json_object already consumed (for example an accepted
+    chunked POST that was too large) sets _body_fully_drained, so this returns
+    at once and leaves the flag set.
     """
+    if getattr(handler, "_body_fully_drained", False):
+        return 0
     handler._body_fully_drained = False
     try:
         cap = int(cap)
@@ -280,6 +290,7 @@ def drain_body(handler, cap=DRAIN_CAP):
                 break
             got += len(chunk)
         handler._body_fully_drained = got >= original
+        handler._body_bytes_left = original - got
         return got
     except Exception:
         return 0
@@ -289,10 +300,12 @@ def close_after_reply(handler):
     """Close a rejected POST connection cleanly after the reply is written.
 
     Flushes the reply, shuts down the write side, then reads and discards any
-    body bytes the client is still sending (for about one second at most)
-    before the socket closes. This lets a client with a body larger than the
-    drain cap, or a chunked body, read the 403/413/415 reply instead of getting
-    an aborted connection on Windows.
+    body bytes the client is still sending. The discard is bounded twice: at
+    most DRAIN_LINGER_SECONDS (5 s) and at most DRAIN_LINGER_MAX_BYTES (16 MB),
+    so a worker cannot hang on a slow or endless sender. When Content-Length is
+    known, the loop stops as soon as the remaining bytes are read. The caller
+    sends Connection: close on the reply, so a client that is still sending
+    reads the 403/413/415 reply instead of getting an aborted connection.
     """
     try:
         handler.wfile.flush()
@@ -303,13 +316,23 @@ def close_after_reply(handler):
     except Exception:
         pass
     if not getattr(handler, "_body_fully_drained", False):
+        left = getattr(handler, "_body_bytes_left", None)
+        discarded = 0
         try:
-            handler.connection.settimeout(1.0)
-            deadline = time.monotonic() + 1.0
-            while time.monotonic() < deadline:
-                data = handler.connection.recv(65536)
+            handler.connection.settimeout(0.25)
+            deadline = time.monotonic() + DRAIN_LINGER_SECONDS
+            while time.monotonic() < deadline and discarded < DRAIN_LINGER_MAX_BYTES:
+                if isinstance(left, int) and left > 0 and discarded >= left:
+                    break
+                if isinstance(left, int) and left <= 0:
+                    break
+                try:
+                    data = handler.connection.recv(65536)
+                except socket.timeout:
+                    continue
                 if not data:
                     break
+                discarded += len(data)
         except Exception:
             pass
     handler.close_connection = True
@@ -322,6 +345,15 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
     steps by 40 until the ports are free, so a busy port cannot cause a false
     FAIL. Different processes usually get different bases because their PIDs
     differ.
+
+    The probe-then-start window (a free port is checked, then a child service
+    binds it a moment later) is deliberate and stays for every test helper:
+    pick_free_port, test_port_base, smoke, stop ownership, paths web, guard
+    and the manual J-Space check all use this one helper. The suites run locally
+    with no other service on the 20000+ test range, and a port stolen in that
+    short window makes the service fail to start or the health check fail, so
+    it gives a loud FAIL and never a false PASS. A cross-process lock would add
+    shared state and cleanup risk for a very low-probability local case.
     """
     base = int(start) if start is not None else 20000 + (int(pid) % 700) * 40
     for i in range(int(tries)):
@@ -331,6 +363,16 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
         if all(not port_open(cand + off) for off in offsets):
             return cand
     raise SystemExit(f"[FAIL] no free test port base found near {base}")
+
+
+def pick_free_port(pid=None, start=None):
+    """Return one free loopback test port; see test_port_base for the shared rule.
+
+    Used by the smoke test, the stop ownership suite and the manual J-Space fix
+    check so every bind-then-start helper shares one PID-derived port pick and
+    one explanation of the probe/start window (in test_port_base above).
+    """
+    return test_port_base(os.getpid() if pid is None else pid, (0,), start=start)
 
 
 def write_log(path, text, failed=False):
@@ -428,6 +470,21 @@ def _guarded_plain_text(res):
 def _finish_guarded_fail(res, out_paths, exit_code):
     """Write the guarded failure to every output path and report it."""
     paths = list(out_paths) if isinstance(out_paths, (list, tuple)) else [out_paths]
+    # Fix pass 10: a failure result without details (for example a SystemExit
+    # raised before the vault check built its details) keeps the previous run's
+    # details, so the stored baseline totals are not wiped by an error result.
+    if "details" not in res:
+        for path in paths:
+            if Path(path).suffix.lower() != ".json":
+                continue
+            try:
+                old = json.loads(Path(path).read_text(encoding="utf-8"))
+                if isinstance(old, dict) and isinstance(old.get("details"), dict) and old["details"]:
+                    res["details"] = old["details"]
+                    res["details_note"] = "previous run details kept (this failed run has no new totals)"
+            except Exception:
+                pass
+            break
     copies = []
     for path in paths:
         try:
@@ -471,6 +528,15 @@ def run_guarded(suite_main, out_paths):
                "traceback": traceback.format_exc(),
                "pass": False}
         return _finish_guarded_fail(res, out_paths, exit_code)
+    except KeyboardInterrupt as e:
+        res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "checks": {"interrupted": False},
+               "error": (f"KeyboardInterrupt: {e}" if str(e) else "KeyboardInterrupt"),
+               "exit_code": 130,
+               "traceback": traceback.format_exc(),
+               "pass": False}
+        return _finish_guarded_fail(res, out_paths, 130)
     except Exception as e:
         res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -481,8 +547,58 @@ def run_guarded(suite_main, out_paths):
         return _finish_guarded_fail(res, out_paths, 1)
 
 
+def _read_chunked_json(handler):
+    """Read a Transfer-Encoding: chunked JSON object body up to MAX_BODY_BYTES.
+
+    Fix pass 10: an accepted POST with a chunked body used to return {} without
+    reading the body, and a large body was left in the socket (a client abort).
+    Now the chunks are decoded under the same 2,000,000 byte cap as a
+    Content-Length body. When the next chunk would pass the cap the stream is
+    left at that chunk header and BodyTooLarge is raised, so the caller's
+    drain_body and close_after_reply discard the rest cleanly.
+    """
+    raw = bytearray()
+    while True:
+        line = handler.rfile.readline(1024)
+        if not line:
+            raise ValueError("chunked body ended early")
+        try:
+            size = int(line.split(b";", 1)[0].strip(), 16)
+        except Exception:
+            raise ValueError("chunked body has an invalid chunk size")
+        if size <= 0:
+            for _ in range(64):
+                trailer = handler.rfile.readline(1024)
+                if not trailer or trailer in (b"\r\n", b"\n"):
+                    break
+            handler._body_fully_drained = True
+            break
+        if len(raw) + size > MAX_BODY_BYTES:
+            raise BodyTooLarge(f"request body is too large (max {MAX_BODY_BYTES} bytes)")
+        chunk = handler.rfile.read(size)
+        if len(chunk) < size:
+            raise ValueError("chunked body ended early")
+        raw.extend(chunk)
+        handler.rfile.read(2)  # chunk terminator CRLF
+    try:
+        body = json.loads(bytes(raw).decode("utf-8"))
+    except Exception:
+        raise ValueError("request body must be valid JSON")
+    if not isinstance(body, dict):
+        raise ValueError("request body must be a JSON object")
+    return body
+
+
 def read_json_object(handler):
-    """Read a capped JSON object body from a BaseHTTPRequestHandler."""
+    """Read a capped JSON object body from a BaseHTTPRequestHandler.
+
+    Accepts Content-Length bodies and Transfer-Encoding: chunked bodies; both
+    are capped at MAX_BODY_BYTES. _body_fully_drained is set only when the whole
+    body was consumed, so a rejected reply knows whether it must drain more.
+    """
+    te = str(handler.headers.get("Transfer-Encoding") or "").lower()
+    if "chunked" in te:
+        return _read_chunked_json(handler)
     raw_len = handler.headers.get("Content-Length")
     try:
         n = int(raw_len or 0)
@@ -491,10 +607,14 @@ def read_json_object(handler):
     if n < 0:
         raise ValueError("Content-Length must be zero or more")
     if n == 0:
+        handler._body_fully_drained = True
         return {}
     if n > MAX_BODY_BYTES:
         raise BodyTooLarge(f"request body is too large (max {MAX_BODY_BYTES} bytes)")
     raw = handler.rfile.read(n)
+    if len(raw) < n:
+        raise ValueError("request body ended early")
+    handler._body_fully_drained = True
     try:
         body = json.loads(raw.decode("utf-8"))
     except Exception:
