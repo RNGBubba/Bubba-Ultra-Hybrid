@@ -1332,6 +1332,8 @@ def make_handler(manager):
                                             "elapsed_ms": getattr(self, "_elapsed_ms", None)}) + "\n")
             except Exception:
                 pass
+            if self.command == "POST" and status in (403, 413, 415):
+                sg.close_after_reply(self)
 
         def _host_ok(self):
             return sg.host_allowed(self.headers.get("Host"), manager.port)
@@ -1417,6 +1419,7 @@ def make_handler(manager):
                     return
                 self._send(200, res)
             except sg.BodyTooLarge as e:
+                sg.drain_body(self)
                 self._send(413, {"ok": False, "error": str(e)})
             except ValueError as e:
                 self._send(400, {"ok": False, "error": str(e)})

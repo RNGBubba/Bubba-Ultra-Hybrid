@@ -14,6 +14,20 @@ Text inside backticks, single/double quotes or curly quotes is treated as a quot
 scans itself like any other public file; it has no self-exclusion. The exclusion
 check does not require private/machine-rules.md to exist.
 
+Drift guard: the counts of vault notes, public files and log refs must stay
+above low absolute floors (20 / 120 / 500) and must not drop by more than 10%
+against the previous recorded run (logs/phase2-vault-check.json). The 10% rule
+is the real guard; the floors only catch a collapsed or empty tree. When a real
+shrink is intended, run once with a reason:
+
+    python -B scripts/phase2_vault_check.py --reset-baseline "short reason"
+
+That run skips the 10% drop check for that run only, still enforces the floors,
+records previous and new totals in the run JSON under baseline_reset, prints
+BASELINE RESET:, and appends one JSON line to
+logs/phase2-vault-baseline-resets.jsonl so the drop cannot hide. The next run
+compares against the new totals.
+
 Always writes logs/phase2-vault-check.json (also when an error happens) and exits
 1 when any check fails.
 """
@@ -33,14 +47,15 @@ import service_guard as sg  # noqa: E402
 ROOT = bp.ROOT
 VAULT = bp.VAULT
 OUT_JSON = bp.LOGS / "phase2-vault-check.json"
+RESET_LOG = bp.LOGS / "phase2-vault-baseline-resets.jsonl"
 
-# Drift floors (fix pass 8): a collapsed vault or a slow loss of notes, public
-# files or log refs must fail with a clear message, not pass with near-zero or
-# shrinking counts. A run also fails when a count drops by more than
-# MAX_DROP_SHARE of the previous recorded run (logs/phase2-vault-check.json).
-MIN_VAULT_NOTES = 40
-MIN_PUBLIC_FILES = 190
-MIN_LOG_REFS = 1400
+# Drift floors (fix pass 9): low absolute guard rails so an honest smaller vault
+# (for example a public package without GamePlan) still passes. The 10% drop
+# limit against the previous recorded run is the real guard; an intended real
+# shrink is recorded with --reset-baseline REASON (see the docstring).
+MIN_VAULT_NOTES = 20
+MIN_PUBLIC_FILES = 120
+MIN_LOG_REFS = 500
 MAX_DROP_SHARE = 0.10
 
 # Built from character codes so this public script carries no forbidden literal.
@@ -119,12 +134,20 @@ def iter_public_files():
                 yield p
 
 
-def main():
+def main(argv=None):
     started = now()
+    args = list(sys.argv[1:] if argv is None else argv)
+    reset_reason = None
+    if "--reset-baseline" in args:
+        idx = args.index("--reset-baseline")
+        if idx + 1 >= len(args) or not args[idx + 1].strip() or args[idx + 1].startswith("--"):
+            raise SystemExit("--reset-baseline needs a non-empty reason argument")
+        reset_reason = args[idx + 1].strip()
     res = {"started": started, "checks": {}, "details": {}}
     checks = res["checks"]
     details = res["details"]
     prev_details = {}
+    failed_copy = None
     try:
         if OUT_JSON.is_file():
             prev_details = json.loads(OUT_JSON.read_text(encoding="utf-8")).get("details") or {}
@@ -205,6 +228,10 @@ def main():
                   "log_refs": MIN_LOG_REFS}
         drift_ok = {k: True for k in labels}
         drift_messages = []
+        reset_record = None
+        if reset_reason is not None:
+            reset_record = {"time": now(), "reason": reset_reason,
+                            "previous_totals": previous, "new_totals": current}
         for key in ("vault_notes", "public_files", "log_refs"):
             cur = current[key]
             if cur < floors[key]:
@@ -213,12 +240,17 @@ def main():
                     f"{labels[key]} count {cur} is below the drift floor {floors[key]} "
                     f"(previous run {previous[key] if previous[key] is not None else 'none'})")
             prev = previous[key]
-            if isinstance(prev, int) and prev > 0 and cur < prev * (1 - MAX_DROP_SHARE):
+            if reset_reason is None and isinstance(prev, int) and prev > 0 and cur < prev * (1 - MAX_DROP_SHARE):
                 drift_ok[key] = False
                 drop = (prev - cur) / prev * 100
                 drift_messages.append(
                     f"{labels[key]} count {cur} is {drop:.1f}% below the previous run ({prev}); "
                     f"limit is {int(MAX_DROP_SHARE * 100)}% ({int(prev * (1 - MAX_DROP_SHARE))} or more expected)")
+        if reset_record is not None:
+            res["baseline_reset"] = reset_record
+            RESET_LOG.parent.mkdir(parents=True, exist_ok=True)
+            with open(RESET_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps(reset_record, ensure_ascii=False) + "\n")
         details.update({
             "vault_notes": len(notes), "vault_bytes": vault_bytes, "backup_bytes": backup_bytes,
             "unresolved_wikilinks": unresolved, "log_refs_checked": refs_total,
@@ -231,6 +263,7 @@ def main():
                              "log_refs": MIN_LOG_REFS},
             "max_drop_share": MAX_DROP_SHARE,
             "previous_totals": previous,
+            "baseline_reset": reset_record,
             "drift_messages": drift_messages,
         })
         checks["vault_notes_found"] = len(notes) >= MIN_VAULT_NOTES and drift_ok["vault_notes"]
@@ -253,28 +286,26 @@ def main():
         res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
         res["finished"] = now()
         if not res["pass"] and not res.get("traceback"):
-            res["traceback"] = sg.check_failure_traceback(res)
+            res["failure_summary"] = sg.check_failure_summary(res)
         try:
             OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-            # Fix pass 6: write through a per-run temp name, then replace (no collision between runs)
-            tmp_out = OUT_JSON.with_name(f"{OUT_JSON.name}.{os.getpid()}.tmp")
+            # Fix pass 9: shared sg.write_log writes the .fail copy before the replace,
+            # retries briefly, and returns that copy when the target stays locked.
             text_out = json.dumps(res, indent=2)
-            tmp_out.write_text(text_out, encoding="utf-8")
-            for attempt in range(50):
-                try:
-                    os.replace(tmp_out, OUT_JSON)
-                    break
-                except PermissionError:
-                    if attempt == 49:
-                        raise
-                    time.sleep(0.02 * (attempt + 1) if attempt < 10 else 0.2)
-            if not res["pass"]:
-                # Fix pass 7: a failed run keeps its own copy.
-                sg.write_log(OUT_JSON, text_out, failed=True)
+            failed_copy = sg.write_log(OUT_JSON, text_out, failed=not res["pass"])
         except Exception as e:
             res["write_error"] = f"{type(e).__name__}: {e}"
             res["pass"] = False
+            res["traceback"] = traceback.format_exc()
+            try:
+                failed_copy = sg.write_log(OUT_JSON, json.dumps(res, indent=2), failed=True)
+            except Exception:
+                failed_copy = None
 
+    if details.get("baseline_reset"):
+        br = details["baseline_reset"]
+        print("BASELINE RESET:", f"{br['time']} previous={br['previous_totals']} "
+              f"new={br['new_totals']} reason={br['reason']}")
     print("drift floors:", details.get("drift_floors"),
           "max drop share:", details.get("max_drop_share"))
     for m in details.get("drift_messages", []):
@@ -297,7 +328,12 @@ def main():
         print("  DRIVE RESTRICTION", h)
     if res.get("error"):
         print("ERROR:", res["error"])
-        print(res.get("traceback", ""))
+    if res.get("traceback"):
+        print(res["traceback"])
+    if res.get("failure_summary"):
+        print(res["failure_summary"])
+    if failed_copy:
+        print("FAILED_RUN_LOG:", failed_copy)
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
     return 0 if res["pass"] else 1
 

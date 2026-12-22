@@ -17,6 +17,9 @@ Request rules:
   services the only allowed caller is the website on port 8089. Requests with no
   Origin (local scripts and the website server itself) are allowed after the Host check.
 - POST bodies are capped at 2,000,000 bytes and must be a JSON object (400/413).
+- A rejected POST reply (403/413/415) first drains up to 1,048,576 bytes of the
+  body (Content-Length or Transfer-Encoding: chunked), then closes the
+  connection cleanly so the client reads the reply on Windows.
 """
 import json
 import os
@@ -30,6 +33,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 MAX_BODY_BYTES = 2_000_000
+DRAIN_CAP = 1024 * 1024
 
 PORTS = {
     "llama_swap": 8080,
@@ -220,32 +224,95 @@ def content_type_is_json(header):
     return ctype == "application/json"
 
 
-def drain_body(handler, cap=65536):
-    """Read and discard a small request body before rejecting a POST.
+def drain_body(handler, cap=DRAIN_CAP):
+    """Read and discard a bounded request body before rejecting a POST.
 
-    A 403/415 reply sent before the body is read leaves unread bytes in the
+    A 403/413/415 reply sent before the body is read leaves unread bytes in the
     receive buffer; Windows can then abort or reset the connection and the
     client raises ConnectionAbortedError instead of reading the reply.
-    Draining up to cap bytes fixes that for every client.
+    Drains up to cap bytes (1 MB by default) when Content-Length is present,
+    and decodes Transfer-Encoding: chunked up to the same cap. Sets
+    handler._body_fully_drained to True only when the whole body was consumed;
+    close_after_reply() handles anything left after the cap.
     """
+    handler._body_fully_drained = False
     try:
+        cap = int(cap)
+        te = str(handler.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            got = 0
+            while got < cap:
+                line = handler.rfile.readline(1024)
+                if not line:
+                    break
+                try:
+                    size = int(line.split(b";", 1)[0].strip(), 16)
+                except Exception:
+                    break
+                if size <= 0:
+                    for _ in range(64):
+                        trailer = handler.rfile.readline(1024)
+                        if not trailer or trailer in (b"\r\n", b"\n"):
+                            break
+                    handler._body_fully_drained = True
+                    break
+                want = min(size, cap - got)
+                chunk = handler.rfile.read(want)
+                got += len(chunk)
+                if len(chunk) < want or size > want:
+                    break
+                handler.rfile.read(2)
+            return got
         raw_len = handler.headers.get("Content-Length")
         try:
             n = int(raw_len or 0)
         except Exception:
             return 0
         if n <= 0:
+            handler._body_fully_drained = True
             return 0
-        n = min(n, int(cap))
+        original = n
+        n = min(n, cap)
         got = 0
         while got < n:
             chunk = handler.rfile.read(min(65536, n - got))
             if not chunk:
                 break
             got += len(chunk)
+        handler._body_fully_drained = got >= original
         return got
     except Exception:
         return 0
+
+
+def close_after_reply(handler):
+    """Close a rejected POST connection cleanly after the reply is written.
+
+    Flushes the reply, shuts down the write side, then reads and discards any
+    body bytes the client is still sending (for about one second at most)
+    before the socket closes. This lets a client with a body larger than the
+    drain cap, or a chunked body, read the 403/413/415 reply instead of getting
+    an aborted connection on Windows.
+    """
+    try:
+        handler.wfile.flush()
+    except Exception:
+        pass
+    try:
+        handler.connection.shutdown(socket.SHUT_WR)
+    except Exception:
+        pass
+    if not getattr(handler, "_body_fully_drained", False):
+        try:
+            handler.connection.settimeout(1.0)
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                data = handler.connection.recv(65536)
+                if not data:
+                    break
+        except Exception:
+            pass
+    handler.close_connection = True
 
 
 def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
@@ -269,42 +336,65 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
 def write_log(path, text, failed=False):
     """Write through a per-run temp name then replace, so two runs cannot mix bytes.
 
-    A failed run also keeps its own copy with a timestamp and PID, so a later
-    rerun that replaces the main log cannot hide the failed run's evidence.
+    A failed run also keeps its own copy with a timestamp, PID and a counter
+    (-1, -2, ... when that name is already taken), so a later rerun cannot hide
+    the failed run's evidence and two failed writes in the same process and
+    second cannot overwrite each other. The failed copy is written before the
+    replace is tried, so a target that stays locked still keeps the copy; when
+    the replace fails for a failed run, the copy path is returned.
     """
     path = Path(path)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    # Two suite copies may replace the same shared JSON log at the same moment;
-    # Windows can refuse the replace for a few milliseconds while the other
-    # copy holds the target open, so retry briefly.
-    for attempt in range(50):
-        try:
-            os.replace(tmp, path)
-            break
-        except PermissionError:
-            if attempt == 49:
-                raise
-            time.sleep(0.02 * (attempt + 1) if attempt < 10 else 0.2)
+    copy = None
     if failed:
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        copy = path.with_name(f"{path.stem}.fail-{stamp}-{os.getpid()}{path.suffix}")
+        base = f"{path.stem}.fail-{stamp}-{os.getpid()}"
+        n = 0
+        while True:
+            suffix = f"-{n}" if n else ""
+            copy = path.with_name(f"{base}{suffix}{path.suffix}")
+            if not copy.exists():
+                break
+            n += 1
         copy.write_text(text, encoding="utf-8")
-        return copy
-    return None
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    replaced = False
+    last_error = None
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        # Two suite copies may replace the same shared JSON log at the same moment;
+        # Windows can refuse the replace for a few milliseconds while the other
+        # copy holds the target open, so retry briefly.
+        for attempt in range(50):
+            try:
+                os.replace(tmp, path)
+                replaced = True
+                break
+            except PermissionError as e:
+                last_error = e
+                time.sleep(0.02 * (attempt + 1) if attempt < 10 else 0.2)
+    except OSError as e:
+        last_error = e
+    if not replaced:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        if failed:
+            return copy
+        raise last_error
+    return copy
 
 
-def check_failure_traceback(res):
-    """Traceback-style text for a run that failed on checks and raised nothing.
+def check_failure_summary(res):
+    """Short summary text for a run that failed on checks and raised nothing.
 
-    Every failed run stores a traceback. An exception has a real Python
-    traceback; a check-only failure gets this short summary of the failed
-    checks, so a .fail copy always says why the run failed.
+    This is not a traceback: an exception stores the real Python traceback,
+    while a check-only failure stores this summary under the key
+    failure_summary, so a .fail copy always says why the run failed.
     """
     failed = [k for k, v in (res.get("checks") or {}).items() if v is not True]
-    lines = ["Traceback (no Python exception was raised; one or more checks failed):"]
+    lines = ["Check failure summary (no Python exception was raised):"]
     for k in failed:
-        lines.append(f'  File "checks", line 1, in {k}')
         lines.append(f"{k}: FAILED")
     if res.get("error"):
         lines.append("error: " + str(res.get("error")))
@@ -314,18 +404,73 @@ def check_failure_traceback(res):
 
 
 def fail_traceback(res):
-    """Return the traceback text for a failed run: the real one, or the check summary."""
+    """Return the real traceback when one exists, otherwise the check summary."""
     if res.get("traceback"):
         return res["traceback"]
-    return check_failure_traceback(res)
+    return check_failure_summary(res)
+
+
+def _guarded_plain_text(res):
+    """Plain-text form of a guarded failure, for outputs that are not .json files."""
+    lines = [f"started: {res.get('started')}", f"finished: {res.get('finished')}"]
+    for k, v in (res.get("checks") or {}).items():
+        lines.append(f"{k}: {v}")
+    if res.get("error"):
+        lines.append("ERROR: " + str(res["error"]))
+    if res.get("exit_code") is not None:
+        lines.append(f"exit_code: {res['exit_code']}")
+    if res.get("traceback"):
+        lines.append(str(res["traceback"]))
+    lines.append("RESULT: FAIL")
+    return "\n".join(lines) + "\n"
+
+
+def _finish_guarded_fail(res, out_paths, exit_code):
+    """Write the guarded failure to every output path and report it."""
+    paths = list(out_paths) if isinstance(out_paths, (list, tuple)) else [out_paths]
+    copies = []
+    for path in paths:
+        try:
+            text = (json.dumps(res, indent=2, ensure_ascii=False)
+                    if Path(path).suffix.lower() == ".json" else _guarded_plain_text(res))
+            copy = write_log(path, text, failed=True)
+            if copy:
+                copies.append(str(copy))
+        except Exception as e:
+            print("FAILED_RUN_LOG_ERROR:", f"{type(e).__name__}: {e}")
+    print("ERROR:", res["error"])
+    if res.get("exit_code") is not None:
+        print("EXIT_CODE:", res["exit_code"])
+    print(res["traceback"])
+    for c in copies:
+        print("FAILED_RUN_LOG:", c)
+    print("RESULT: FAIL")
+    return exit_code
 
 
 def run_guarded(suite_main, out_paths):
-    """Run a suite main; an uncaught exception still keeps a .fail log with a traceback."""
+    """Run a suite main; an uncaught exception or a non-zero SystemExit still
+    keeps a .fail copy and a real traceback.
+
+    .json outputs get the JSON result; other outputs (for example .txt) get
+    plain text. A failing log write is reported but does not escape this
+    function, so every output path is tried and the exit code stays non-zero.
+    """
     try:
         return int(suite_main())
-    except SystemExit:
-        raise
+    except SystemExit as e:
+        code = e.code
+        if code is None or code == 0:
+            return 0
+        exit_code = code if isinstance(code, int) else 1
+        res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+               "checks": {"uncaught_system_exit": False},
+               "error": f"SystemExit: {code}",
+               "exit_code": exit_code,
+               "traceback": traceback.format_exc(),
+               "pass": False}
+        return _finish_guarded_fail(res, out_paths, exit_code)
     except Exception as e:
         res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -333,19 +478,7 @@ def run_guarded(suite_main, out_paths):
                "error": f"{type(e).__name__}: {e}",
                "traceback": traceback.format_exc(),
                "pass": False}
-        text = json.dumps(res, indent=2, ensure_ascii=False)
-        paths = list(out_paths) if isinstance(out_paths, (list, tuple)) else [out_paths]
-        copies = []
-        for path in paths:
-            copy = write_log(path, text, failed=True)
-            if copy:
-                copies.append(str(copy))
-        print("ERROR:", res["error"])
-        print(res["traceback"])
-        for c in copies:
-            print("FAILED_RUN_LOG:", c)
-        print("RESULT: FAIL")
-        return 1
+        return _finish_guarded_fail(res, out_paths, 1)
 
 
 def read_json_object(handler):

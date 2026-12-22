@@ -1054,6 +1054,8 @@ def make_handler(service):
             if extra:
                 entry.update(extra)
             service.session_log(entry)
+            if self.command == "POST" and status in (403, 413, 415):
+                sg.close_after_reply(self)
 
         def _send_file(self, path):
             raw = path.read_bytes()
@@ -1189,6 +1191,7 @@ def make_handler(service):
                 else:
                     self._send_json(404, {"ok": False, "error": "not found"})
             except sg.BodyTooLarge as e:
+                sg.drain_body(self)
                 self._send_json(413, {"ok": False, "error": str(e)}, action=action)
             except ValueError as e:
                 self._send_json(400, {"ok": False, "error": str(e)}, action=action)

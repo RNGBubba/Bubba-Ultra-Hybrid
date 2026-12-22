@@ -910,6 +910,8 @@ def make_handler(store):
                 "elapsed_ms": getattr(self, "_elapsed_ms", None),
                 "ok": bool(obj.get("ok", status == 200)) if isinstance(obj, dict) else None,
             })
+            if self.command == "POST" and status in (403, 413, 415):
+                sg.close_after_reply(self)
 
         def _host_ok(self):
             return sg.host_allowed(self.headers.get("Host"), store.port)
@@ -1010,6 +1012,7 @@ def make_handler(store):
                     return
                 self._send(200, res, action=action)
             except sg.BodyTooLarge as e:
+                sg.drain_body(self)
                 self._send(413, {"ok": False, "error": str(e)}, action=action)
             except ValueError as e:
                 self._send(400, {"ok": False, "error": str(e)}, action=action)

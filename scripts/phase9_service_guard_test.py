@@ -7,6 +7,8 @@ memory.db and graph.db are only read (hash check at start and end).
 """
 import hashlib
 import atexit
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -26,12 +28,14 @@ OUT_JSON = bp.LOGS / "phase9-service-guard-test.json"
 TEST_DIR = bp.TEMP / f"_phase9_guard_test_{os.getpid()}"
 TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
 # Fix pass 7: step the port base until the ports are free (a busy port cannot
-# cause a false FAIL).
-PORT_BASE = sg.test_port_base(os.getpid(), (0, 2, 4, 6))
-MEM_PORT = PORT_BASE
-GRAPH_PORT = PORT_BASE + 2
-JSPACE_PORT = PORT_BASE + 4
-JSPACE_BUSY_PORT = PORT_BASE + 6
+# cause a false FAIL). Fix pass 9: the base is picked at the start of main(),
+# so a SystemExit from test_port_base still runs through run_guarded and keeps
+# a .fail copy and a traceback.
+PORT_BASE = None
+MEM_PORT = None
+GRAPH_PORT = None
+JSPACE_PORT = None
+JSPACE_BUSY_PORT = None
 
 
 def write_out(path, text, failed=False):
@@ -103,7 +107,210 @@ def stop(proc, logf, port):
         pass
 
 
+def request_chunked(port, path, chunks, origin=None, ctype="application/json"):
+    """POST a chunked body (no Content-Length) and return (status, text)."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    try:
+        conn.putrequest("POST", path, skip_host=True, skip_accept_encoding=True)
+        conn.putheader("Host", f"127.0.0.1:{port}")
+        if origin is not None:
+            conn.putheader("Origin", origin)
+        if ctype is not None:
+            conn.putheader("Content-Type", ctype)
+        conn.putheader("Transfer-Encoding", "chunked")
+        conn.endheaders()
+        for chunk in chunks:
+            conn.send(f"{len(chunk):X}\r\n".encode("ascii") + chunk + b"\r\n")
+        conn.send(b"0\r\n\r\n")
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        return resp.status, raw
+    finally:
+        conn.close()
+
+
+def jspace_atomic_unit_checks(checks):
+    """Fix pass 9: J-Space prune is all or nothing (locked, vanished, failed save)."""
+    import jspace_service as js
+    base = TEST_DIR / "jspace_unit"
+    base.mkdir(parents=True, exist_ok=True)
+    template = json.loads((bp.CONFIG / "jspace.json").read_text(encoding="utf-8"))
+
+    def make_store(name, file_count, cap, idle=0.0):
+        data = base / name
+        data.mkdir(parents=True, exist_ok=True)
+        cfg = json.loads(json.dumps(template))
+        cfg["service"]["port"] = 8097
+        cfg["service"]["data_dir"] = data.relative_to(bp.ROOT).as_posix()
+        cfg["service"]["max_workspaces"] = cap
+        cfg["service"]["workspace_idle_seconds"] = idle
+        cfg_path = base / f"{name}.json"
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+        for i in range(file_count):
+            ws = f"ws-20200101-00000{i}-old{i}"
+            (data / f"{ws}.json").write_text(json.dumps({
+                "workspace": ws, "task": f"old {i}",
+                "created": "2020-01-01T00:00:00", "updated": "2020-01-01T00:00:00",
+                "steps": []}), encoding="utf-8")
+        store = js.JSpaceStore(cfg_path, log_file=str(data / "service.log"))
+        return store, data
+
+    def leftover(data):
+        trash = data / ".trash"
+        return sorted(p.name for p in trash.glob("*.json")) if trash.exists() else []
+
+    # 1. Locked second victim: the first victim is moved, the second is locked, so
+    # the first must come back and the reply is 409 with nothing pruned.
+    store, data = make_store("locked", 2, 1)
+    before = {p.name: p.read_bytes() for p in data.glob("*.json")}
+    victims = store._sorted_workspaces()
+    handle = open(victims[-1], "rb")
+    busy = None
+    try:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                store.open_workspace({"task": "unit locked"})
+        except js.WorkspaceCapBusy as e:
+            busy = e
+    finally:
+        handle.close()
+    after = {p.name: p.read_bytes() for p in data.glob("*.json")}
+    checks["jspace_prune_locked_file_409"] = bool(
+        busy is not None and "nothing was pruned" in str(busy).lower())
+    checks["jspace_prune_locked_file_restores_all"] = bool(
+        after == before and not leftover(data) and store.pruned_total == 0)
+
+    # 2. Oldest planned file vanishes after the listing: no spurious 409 (idle
+    # grace 300 s would turn a 0.0 age into a 409); the other victim is pruned.
+    store, data = make_store("vanished", 2, 1, idle=300.0)
+    listed = store._sorted_workspaces()
+    first_stem, second_stem = listed[0].stem, listed[1].stem
+    real_sorted = store._sorted_workspaces
+    state = {"done": False}
+
+    def sorted_then_vanish():
+        files = real_sorted()
+        if not state["done"]:
+            state["done"] = True
+            files[0].unlink()
+        return files
+
+    store._sorted_workspaces = sorted_then_vanish
+    opened, open_err = None, None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            opened = store.open_workspace({"task": "unit vanished"})
+    except Exception as e:
+        open_err = e
+    checks["jspace_prune_vanished_file_no_409"] = bool(
+        open_err is None and isinstance(opened, dict) and opened.get("ok") is True
+        and opened.get("pruned_workspaces") == [second_stem]
+        and (data / f"{opened.get('workspace')}.json").exists()
+        and not (data / f"{first_stem}.json").exists()
+        and not leftover(data))
+
+    # 3. Failed save after the victims moved: every victim is restored.
+    store, data = make_store("failsave", 2, 1)
+    before = {p.name: p.read_bytes() for p in data.glob("*.json")}
+
+    def boom(rec, path):
+        raise OSError("deliberate save failure")
+
+    store._save = boom
+    save_err = None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            store.open_workspace({"task": "unit failed save"})
+    except OSError as e:
+        save_err = e
+    after = {p.name: p.read_bytes() for p in data.glob("*.json")}
+    checks["jspace_prune_failed_save_restores"] = bool(
+        save_err is not None and "deliberate save failure" in str(save_err)
+        and after == before and not leftover(data) and store.pruned_total == 0)
+
+
+def guarded_unit_checks(checks):
+    """Fix pass 9: run_guarded covers SystemExit, locked targets, plain text and unique names."""
+    out_dir = TEST_DIR / "guarded_unit"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    summary = sg.check_failure_summary({"checks": {"alpha": False, "beta": True}})
+    checks["guard_failure_summary_label"] = bool(
+        summary.startswith("Check failure summary (no Python exception was raised):")
+        and "alpha: FAILED" in summary and 'File "' not in summary
+        and sg.fail_traceback({"checks": {"alpha": False}}) == summary)
+
+    # SystemExit from test_port_base through run_guarded: .json and .txt outputs
+    # both keep a .fail copy; the .json copy has exit_code and a real traceback.
+    log_json = out_dir / "systemexit.json"
+    log_txt = out_dir / "systemexit.txt"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = sg.run_guarded(
+            lambda: sg.test_port_base(os.getpid(), (0, 2, 4, 6), start=65000),
+            [log_txt, log_json])
+    printed = buf.getvalue()
+    json_copies = sorted(out_dir.glob("systemexit.fail-*.json"))
+    txt_copies = sorted(out_dir.glob("systemexit.fail-*.txt"))
+    data = json.loads(json_copies[-1].read_text(encoding="utf-8")) if json_copies else {}
+    txt = txt_copies[-1].read_text(encoding="utf-8") if txt_copies else ""
+    main_log = json.loads(log_json.read_text(encoding="utf-8")) if log_json.exists() else {}
+    checks["run_guarded_system_exit_fail_copy"] = bool(
+        rc == 1 and len(json_copies) == 1 and len(txt_copies) == 1
+        and data.get("pass") is False and data.get("exit_code") == 1
+        and str(data.get("error", "")).startswith("SystemExit: [FAIL] no free test port base")
+        and "SystemExit" in str(data.get("traceback", ""))
+        and main_log.get("exit_code") == 1
+        and printed.count("FAILED_RUN_LOG:") == 2 and "EXIT_CODE: 1" in printed)
+    checks["run_guarded_txt_is_plain_text"] = bool(
+        txt.startswith("started:") and "RESULT: FAIL" in txt
+        and "ERROR: SystemExit:" in txt and not txt.lstrip().startswith("{"))
+
+    # Two failed writes in the same process and second keep two distinct copies.
+    uniq = out_dir / "unique.json"
+    c1 = sg.write_log(uniq, "first failure", failed=True)
+    c2 = sg.write_log(uniq, "second failure", failed=True)
+    checks["write_log_fail_copy_names_unique"] = bool(
+        c1 is not None and c2 is not None and c1 != c2
+        and Path(c1).exists() and Path(c2).exists()
+        and Path(c1).read_text(encoding="utf-8") == "first failure"
+        and Path(c2).read_text(encoding="utf-8") == "second failure")
+
+    # Persistent locked target: write_log returns the pre-written .fail copy and
+    # run_guarded still writes the other output path and returns 1.
+    locked = out_dir / "locked.json"
+    locked.write_text('{"old": true}', encoding="utf-8")
+
+    def locked_raiser():
+        raise RuntimeError("deliberate locked-target failure")
+
+    handle = open(locked, "rb")
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc_locked = sg.run_guarded(locked_raiser, [out_dir / "locked.txt", locked])
+    finally:
+        handle.close()
+    locked_copies = sorted(out_dir.glob("locked.fail-*.json"))
+    locked_txt = sorted(out_dir.glob("locked.fail-*.txt"))
+    ldata = json.loads(locked_copies[-1].read_text(encoding="utf-8")) if locked_copies else {}
+    checks["run_guarded_locked_target_keeps_fail_copy"] = bool(
+        rc_locked == 1 and len(locked_copies) == 1 and len(locked_txt) == 1
+        and ldata.get("pass") is False
+        and "deliberate locked-target failure" in str(ldata.get("error", ""))
+        and "Traceback (most recent call last)" in str(ldata.get("traceback", ""))
+        and locked.read_text(encoding="utf-8") == '{"old": true}'
+        and "FAILED_RUN_LOG_ERROR:" not in buf.getvalue()
+        and buf.getvalue().count("FAILED_RUN_LOG:") == 2)
+
+
 def main():
+    global PORT_BASE, MEM_PORT, GRAPH_PORT, JSPACE_PORT, JSPACE_BUSY_PORT
+    PORT_BASE = sg.test_port_base(os.getpid(), (0, 2, 4, 6))
+    MEM_PORT = PORT_BASE
+    GRAPH_PORT = PORT_BASE + 2
+    JSPACE_PORT = PORT_BASE + 4
+    JSPACE_BUSY_PORT = PORT_BASE + 6
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     checks = res["checks"]
     atexit.register(shutil.rmtree, TEST_DIR, ignore_errors=True)
@@ -114,6 +321,10 @@ def main():
     live_graph = db_state(bp.GRAPH / "graph.db")
     res["live_memory_db_hashes"] = live_mem
     res["live_graph_db_hashes"] = live_graph
+
+    # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
+    jspace_atomic_unit_checks(checks)
+    guarded_unit_checks(checks)
 
     # shared helper unit checks
     checks["guard_host_ok"] = sg.host_allowed("127.0.0.1:8084", 8084) and sg.host_allowed("localhost:8084", 8084)
@@ -277,6 +488,27 @@ def main():
             st == 409 and isinstance(over, dict) and "still in use" in str(over.get("error", "")).lower()
             and f"{idle_ws}.json" in files_after and f"{busy_ws}.json" in files_after
             and len(files_after) == 2)
+        # Fix pass 9: a rejected POST with a body over 64 KB or chunked, and a 413
+        # body over the 2,000,000 byte cap, are drained up to 1 MB and the
+        # connection closes cleanly, so the client reads the 403/413 reply.
+        try:
+            st, _ = request(JSPACE_PORT, "POST", "/tools/jspace_list", "x" * 70_000,
+                            origin="http://evil.example")
+            checks["drain_reject_70kb_no_abort"] = st == 403
+            st, _ = request(JSPACE_PORT, "POST", "/tools/jspace_list", "x" * 1_048_576,
+                            origin="http://evil.example")
+            checks["drain_reject_1mb_no_abort"] = st == 403
+            chunks = [b"x" * 16384 for _ in range(70)]  # ~1.12 MB, over the cap
+            st, _raw = request_chunked(JSPACE_PORT, "/tools/jspace_list", chunks,
+                                       origin="http://evil.example")
+            checks["drain_reject_chunked_no_abort"] = st == 403
+            big_json = json.dumps({"x": "a" * 2_100_000})
+            st, parsed = request(JSPACE_PORT, "POST", "/tools/jspace_open", big_json, origin=ws_origin)
+            checks["drain_reject_over_2mb_413_no_abort"] = bool(
+                st == 413 and isinstance(parsed, dict)
+                and "too large" in str(parsed.get("error", "")).lower())
+        except Exception as e:
+            checks["drain_probe_error"] = f"{type(e).__name__}: {e}"
         # Fix pass 7: rejected POST with an 8 KB unread body must not abort the
         # connection; the service drains the body before the 403/415 reply.
         big_body = "x" * 8192
@@ -355,13 +587,16 @@ def main():
     res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     if not res["pass"] and not res.get("traceback"):
-        res["traceback"] = sg.fail_traceback(res)
+        res["failure_summary"] = sg.check_failure_summary(res)
     failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
     if res.get("error"):
         print("ERROR:", res["error"])
-        print(res.get("traceback", ""))
+    if res.get("traceback"):
+        print(res["traceback"])
+    if res.get("failure_summary"):
+        print(res["failure_summary"])
     if failed_copy:
         print("FAILED_RUN_LOG:", failed_copy)
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

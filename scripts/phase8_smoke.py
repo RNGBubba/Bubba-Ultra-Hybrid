@@ -91,6 +91,10 @@ def main():
         svc = p.website_service(f"phase8-smoke-website-{os.getpid()}.stdout.log",
                                 config=tmp_cfg, url=p.SERVICE_URL)
         res["start"] = svc.start()
+        # Fix pass 9: check liveness again after a short pause, so a process that
+        # dies right after start() cannot pass on a single poll.
+        if svc.proc is not None and svc.proc.poll() is None:
+            time.sleep(0.1)
         checks["website_owned_process_alive"] = svc.proc is not None and svc.proc.poll() is None
         log(f"website start: {res['start']['start_s']}s health={json.dumps(res['start']['health'])}")
         if not checks["website_owned_process_alive"]:
@@ -295,7 +299,8 @@ def main():
         res["pass"] = bool(res.get("checks")) and not res.get("error") and all(
             v is True for v in (res.get("checks") or {}).values())
         if not res["pass"] and not res.get("traceback"):
-            res["traceback"] = sg.fail_traceback(res)
+            res["failure_summary"] = sg.check_failure_summary(res)
+            log("SMOKE FAILURE SUMMARY:\n" + res["failure_summary"])
         log(f"after: {json.dumps(res['after'])}")
         log(f"=== Phase 8 website smoke test done {res['finished']} ===")
         failed = not res.get("pass")

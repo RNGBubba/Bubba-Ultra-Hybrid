@@ -32,7 +32,9 @@ OUT_JSON = bp.LOGS / "phase9-memory-tools-test.json"
 TEST_DIR = bp.TEMP / f"_phase9_memory_tools_test_{os.getpid()}"
 TEST_REL = TEST_DIR.relative_to(bp.ROOT).as_posix()
 # Fix pass 7: step the port base until the port is free.
-PORT = sg.test_port_base(os.getpid(), (0, 2, 4, 6))
+# Fix pass 9: the port is picked at the start of main() so a SystemExit from
+# test_port_base still runs through run_guarded and keeps a .fail copy.
+PORT = None
 
 
 def write_out(path, text, failed=False):
@@ -98,6 +100,8 @@ def insert_fact(conn, text, with_graph=True):
 
 
 def main():
+    global PORT
+    PORT = sg.test_port_base(os.getpid(), (0, 2, 4, 6))
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}}
     checks = res["checks"]
     if TEST_DIR.exists():
@@ -411,13 +415,16 @@ def main():
     res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
     res["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
     if not res["pass"] and not res.get("traceback"):
-        res["traceback"] = sg.fail_traceback(res)
+        res["failure_summary"] = sg.check_failure_summary(res)
     failed_copy = write_out(OUT_JSON, json.dumps(res, indent=2), failed=not res["pass"])
     for k, v in checks.items():
         print(f"{k}: {v}")
     if res.get("error"):
         print("ERROR:", res["error"])
-        print(res.get("traceback", ""))
+    if res.get("traceback"):
+        print(res["traceback"])
+    if res.get("failure_summary"):
+        print(res["failure_summary"])
     if failed_copy:
         print("FAILED_RUN_LOG:", failed_copy)
     print("RESULT:", "PASS" if res["pass"] else "FAIL")

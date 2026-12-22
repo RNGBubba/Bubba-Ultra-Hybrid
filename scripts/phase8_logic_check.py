@@ -36,14 +36,17 @@ def main():
     res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
     res["finished"] = p.now()
     if not res["pass"] and not res.get("traceback"):
-        res["traceback"] = sg.fail_traceback(res)
+        res["failure_summary"] = sg.check_failure_summary(res)
     lines = [f"=== Phase 8 logic check {res['started']} ==="]
     for k, v in checks.items():
         lines.append(f"  {k}: {v}")
     lines.append("graph path display: " + json.dumps((res.get("graph_path") or {}).get("display")))
     if res.get("error"):
         lines.append("ERROR: " + res["error"])
-        lines.append(res.get("traceback", ""))
+    if res.get("traceback"):
+        lines.append(res["traceback"])
+    if res.get("failure_summary"):
+        lines.append(res["failure_summary"])
     lines.append(f"RESULT: {'PASS' if res['pass'] else 'FAIL'}")
     failed = not res["pass"]
     copies = [write_out(OUT_TXT, "\n".join(lines) + "\n", failed=failed),

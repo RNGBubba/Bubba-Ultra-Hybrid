@@ -176,7 +176,15 @@ Log times 16:41:50–16:45:19 (valid reruns; failed attempts kept, see [[Phase 9
 
 ## Fix pass 7 (2026-12-21): rejected POST body drain and read-only helper opens
 
-No model was loaded. The graph service drains up to 64 KB of a POST body before replying 403 (bad Host or Origin) or 415 (wrong Content-Type), so an unread body cannot make Windows abort the client connection. The guard test repeats that POST shape 400 times across J-Space, graph and memory (`reject_post_large_body_no_abort`, 48/48 at fix pass 7; 49/49 at fix pass 8 PASS). The clean-stop helpers now read the live graph and memory DBs with `mode=ro&immutable=1` (no `-wal`/`-shm` sidecars); the stop suite adds `clean_stop_helpers_immutable_read_only` (28/28 PASS). Graph tools suite count is unchanged at 20/20. See [[Phase 9 - Log]] section 26.
+No model was loaded. The graph service drains up to 64 KB of a POST body before replying 403 (bad Host or Origin) or 415 (wrong Content-Type), so an unread body cannot make Windows abort the client connection. The guard test repeats that POST shape 400 times across J-Space, graph and memory (`reject_post_large_body_no_abort`, 48/48 at fix pass 7). The clean-stop helpers now read the live graph and memory DBs with `mode=ro&immutable=1` (no `-wal`/`-shm` sidecars); the stop suite adds `clean_stop_helpers_immutable_read_only` (28/28 at fix pass 7). Graph tools suite count is unchanged at 20/20. See [[Phase 9 - Log]] section 26.
+
+## Fix pass 8 (2026-12-21): all-or-nothing prune and failed-run copies
+
+No model was loaded. The guard suite is 49/49 at fix pass 8 with `jspace_overcap_refusal_deletes_nothing`; the graph tools suite stays 20/20 and the stop suite stays 28/28. Every failed suite run keeps a `.fail` copy and a traceback (a real Python traceback for an exception, a failed-check summary otherwise); the vault check gets drift floors and a 10% drop limit. See [[Phase 9 - Log]] section 27.
+
+## Fix pass 9 (2026-12-21): 1 MB drain, clean close and atomic J-Space prune
+
+No model was loaded. The graph service now drains up to 1 MB (1,048,576 bytes) of a rejected POST body before replying 403/413/415, including `Transfer-Encoding: chunked` bodies, and then closes the connection cleanly (`sg.close_after_reply`); the 413 body-over-cap path drains first too. The guard suite adds checks at 70 KB, 1 MB, chunked (~1.12 MB) and a 2.1 MB body that gets 413 (guard 62/62, 2026-12-21). A check-only failure now stores `failure_summary` (not a fake `traceback`); `run_guarded` catches `SystemExit` with its exit code and a real traceback; `.fail` copies get a counter; `.txt` logs get plain text. Graph tools suite stays 20/20. See [[Phase 9 - Log]] section 28.
 
 ## Fix pass 1 (2026-12-21): paths, guard and update/delete tools
 

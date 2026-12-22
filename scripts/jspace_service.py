@@ -12,13 +12,18 @@ Tools (OpenAI function schemas at GET /tools):
   POST /tools/jspace_list       {}
 Aliases: /jspace/open, /jspace/write_step, /jspace/read, /jspace/list.
 Limits: step text must be at most max_text_chars (8000); longer text is refused
-with HTTP 400. When max_workspaces (200) files exist, jspace_open deletes the
-oldest workspace file (least recently updated) only when that workspace has
-been idle for workspace_idle_seconds (300 by default). If the oldest workspace
-is still in use (updated less than that grace time ago), jspace_open refuses
-with HTTP 409 and deletes nothing, so a caller holding that id keeps its steps.
-The reply lists the removed ids in pruned_workspaces and says whether the
-requested label existed before the call and whether it was pruned.
+with HTTP 400. When max_workspaces (200) files exist (or the folder is over the
+cap), jspace_open plans every workspace it must remove, oldest first, enough to
+get below the cap. The prune is all or nothing: each planned workspace must
+have been idle for workspace_idle_seconds (300 by default), and each must move
+into a trash folder inside the data folder first (proof that it can be
+removed). If any planned workspace is still in use or cannot be moved, nothing
+is deleted, files already moved are restored, and jspace_open refuses with
+HTTP 409. A planned file that vanished is treated as already gone (no 409). If
+saving the new workspace fails, the moved files are restored. Moved files are
+deleted only after the new workspace saves cleanly. The reply lists the removed
+ids in pruned_workspaces and says whether the requested label existed before
+the call and whether it was pruned.
 
 Phase 9 fix (2026-12-20): jspace_open always creates a NEW workspace and never
 reopens an existing one. The model-facing schema does not offer a workspace
@@ -234,8 +239,15 @@ class JSpaceStore:
     def _save(self, rec, path):
         rec["updated"] = iso_now()
         tmp = path.with_suffix(".json.tmp-" + secrets.token_hex(3))
-        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        try:
+            tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
 
     def _files(self):
         return sorted([p for p in self.data_dir.glob("*.json") if p.is_file()])
@@ -260,18 +272,19 @@ class JSpaceStore:
 
         return sorted(files, key=key)
 
-    def _oldest_workspace(self):
-        """Oldest workspace file by updated time (falls back to created, then mtime)."""
-        files = self._sorted_workspaces()
-        return files[0] if files else None
-
     def _workspace_age_seconds(self, path):
-        """Age of a workspace in seconds since its last update (falls back to mtime)."""
+        """Age in seconds since the last update, or None when the file is gone."""
+        try:
+            st = path.stat()
+        except OSError:
+            return None
         stamp = ""
         try:
             rec = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(rec, dict):
                 stamp = str(rec.get("updated") or rec.get("created") or "")
+        except FileNotFoundError:
+            return None
         except Exception:
             pass
         if stamp:
@@ -280,10 +293,7 @@ class JSpaceStore:
                 return max(0.0, (datetime.now() - then).total_seconds())
             except Exception:
                 pass
-        try:
-            return max(0.0, time.time() - path.stat().st_mtime)
-        except OSError:
-            return 0.0
+        return max(0.0, time.time() - st.st_mtime)
 
     def _new_id(self):
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -314,37 +324,77 @@ class JSpaceStore:
             # Plan the whole prune first; if any workspace that must be removed
             # is still in use (also when the folder is already over the cap),
             # refuse with 409 and delete nothing.
-            pruned = []
+            # Fix pass 9: the prune is atomic. Each planned workspace is moved to
+            # a trash folder first (proof that it can be removed) and restored on
+            # any failure; moved workspaces are deleted only after the new
+            # workspace file saves cleanly. A file that vanished is already gone.
             keep = max(1, self.max_workspaces)
             files = self._sorted_workspaces()
             need = len(files) - keep + 1 if len(files) >= keep else 0
             victims = []
             for victim in files[:need]:
                 age = self._workspace_age_seconds(victim)
+                if age is None:
+                    continue  # vanished since the listing: already gone
                 if age < self.workspace_idle_seconds:
                     raise WorkspaceCapBusy(
                         f"workspace limit reached ({keep}) and workspace {victim.stem!r} is still in use "
                         f"(idle {int(age)} s < {int(self.workspace_idle_seconds)} s grace); "
                         "nothing was pruned; retry later")
                 victims.append((victim, age))
-            for victim, age in victims:
-                try:
-                    victim.unlink()
-                except FileNotFoundError:
-                    continue
+            trash = self.data_dir / ".trash"
+            moved = []  # (trash path, original path, age)
+            current_stem = None
+            try:
+                if victims:
+                    trash.mkdir(exist_ok=True)
+                for victim, age in victims:
+                    current_stem = victim.stem
+                    trash_path = trash / f"{victim.stem}.{secrets.token_hex(3)}.json"
+                    try:
+                        os.replace(victim, trash_path)
+                    except FileNotFoundError:
+                        continue  # vanished since the age check: already gone
+                    moved.append((trash_path, victim, age))
+            except OSError as e:
+                for trash_path, victim_path, _age in reversed(moved):
+                    try:
+                        os.replace(trash_path, victim_path)
+                    except OSError as restore_error:
+                        self.log(f"prune restore failed workspace={victim_path.stem} "
+                                 f"error={type(restore_error).__name__}")
+                raise WorkspaceCapBusy(
+                    f"workspace limit reached ({keep}) and workspace {current_stem!r} could not be removed "
+                    f"({type(e).__name__}: {e}); nothing was pruned; retry later")
+            requested_pruned = bool(requested_label) and any(
+                victim.stem == requested_label for _t, victim, _a in moved)
+            # Phase 9 fix: jspace_open always creates a fresh workspace. A requested
+            # label is only used when free; an existing or just-pruned label is never
+            # reused in this call.
+            try:
+                ws = requested_label if (requested_label and not requested_existed_before and not requested_pruned) \
+                    else self._new_id()
+                path = self.data_dir / f"{ws}.json"
+                rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(), "steps": []}
+                self._save(rec, path)
+            except Exception:
+                for trash_path, victim_path, _age in reversed(moved):
+                    try:
+                        os.replace(trash_path, victim_path)
+                    except OSError as restore_error:
+                        self.log(f"prune restore failed workspace={victim_path.stem} "
+                                 f"error={type(restore_error).__name__}")
+                raise
+            pruned = []
+            for trash_path, victim, age in moved:
                 pruned.append(victim.stem)
                 self.pruned_total += 1
                 self.log(f"prune workspace={victim.stem} reason=workspace_limit max={keep} "
                          f"idle_s={int(age)} grace_s={int(self.workspace_idle_seconds)}")
-            requested_pruned = bool(requested_label) and requested_label in pruned
-            # Phase 9 fix: jspace_open always creates a fresh workspace. A requested
-            # label is only used when free; an existing or just-pruned label is never
-            # reused in this call.
-            ws = requested_label if (requested_label and not requested_existed_before and not requested_pruned) \
-                else self._new_id()
-            path = self.data_dir / f"{ws}.json"
-            rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(), "steps": []}
-            self._save(rec, path)
+                try:
+                    trash_path.unlink()
+                except OSError:
+                    pass
             note = None
             if requested_existed_before:
                 note = (f"workspace label {requested_label!r} existed before this call; "
@@ -487,6 +537,8 @@ def make_handler(store):
                 "ok": bool(obj.get("ok", status == 200)) if isinstance(obj, dict) else None,
             }
             store._session_log(self._log_entry)
+            if self.command == "POST" and status in (403, 413, 415):
+                sg.close_after_reply(self)
 
         def _host_ok(self):
             return sg.host_allowed(self.headers.get("Host"), store.port)
@@ -576,6 +628,7 @@ def make_handler(store):
                     return
                 self._send(200, res, action=action, workspace=ws)
             except sg.BodyTooLarge as e:
+                sg.drain_body(self)
                 self._send(413, {"ok": False, "error": str(e)}, action=action, workspace=ws)
             except ValueError as e:
                 self._send(400, {"ok": False, "error": str(e)}, action=action, workspace=ws)
