@@ -1,6 +1,6 @@
 # Phase 9 - Log
 
-Status: **Parts 1, 2A, 2B and 3 complete (2026-12-20); Phase 9 is complete; fix passes 1 to 8 done (2026-12-21; no-GPU fixes and docs, current counts in section 27; section 26 holds fix pass 7 counts, section 25 fix pass 6 counts).** (History: the pass began with Parts 1, 2A and 2B complete on 2026-12-20.) Phase 9 of GamePlan draft 4: Tests and benchmarks. This note records the final-build measurement pass (llama.cpp b13435, final config). Rows measured come only from the final files. The pass was paused by mrbubba on 2026-12-18 15:24, resumed on 2026-12-19 17:04, and the four Ornith 128k/256k rows ran in a second session from 18:02. Part 2A (memory rerun) ran on 2026-12-20 15:45–16:01 on a quiet desktop. Part 2B (J-Space full test set, graph plan/router, tool precedence, model-driven tool pick, clean stop) ran on 2026-12-20 16:32–16:47; its J-Space saved-value and workspace-reuse bug was fixed and first retested on 2026-12-20 17:10:56–17:19:12 (direct service check 11/11 PASS, pick saved-value 3/3 PASS, matrix 12/12 PASS, Modes B/C/D 9/9 PASS); the audit then replaced a write-schema example that used the test's numbers with neutral wording, and the final retest (fix2) ran 2026-12-20 17:42:50–17:48:19 (direct service check 12/12 PASS, 12-tool pick saved-value 3/3 PASS, Mode A matrix 12/12 PASS with 12 fresh workspaces, Modes B/C/D 9/9 PASS with 9 fresh workspaces, clean stop PASS at 18:15:19 (section 11.23)); Part 3 ran on 2026-12-20 18:25–18:58: Modes A–D budgets in one pass (A, C, D PASS; B FAIL on the 11250 MiB whole-GPU mark by 106 MiB, RAM PASS), website live tests 25/25 PASS, live browser checks on the five-tab UI PASS, near-capacity J-Space PASS 6/6, full 261k prompt with memory pair and J-Space live in Mode D PASS, one audit and clean stop (section 12). **Phase 9 is complete.**
+Status: **Parts 1, 2A, 2B and 3 complete (2026-12-20); Phase 9 is complete; fix passes 1 to 9 done (2026-12-21; no-GPU fixes and docs, current counts in section 28; section 27 holds fix pass 8 counts, section 26 fix pass 7 counts, section 25 fix pass 6 counts).** (History: the pass began with Parts 1, 2A and 2B complete on 2026-12-20.) Phase 9 of GamePlan draft 4: Tests and benchmarks. This note records the final-build measurement pass (llama.cpp b13435, final config). Rows measured come only from the final files. The pass was paused by mrbubba on 2026-12-18 15:24, resumed on 2026-12-19 17:04, and the four Ornith 128k/256k rows ran in a second session from 18:02. Part 2A (memory rerun) ran on 2026-12-20 15:45–16:01 on a quiet desktop. Part 2B (J-Space full test set, graph plan/router, tool precedence, model-driven tool pick, clean stop) ran on 2026-12-20 16:32–16:47; its J-Space saved-value and workspace-reuse bug was fixed and first retested on 2026-12-20 17:10:56–17:19:12 (direct service check 11/11 PASS, pick saved-value 3/3 PASS, matrix 12/12 PASS, Modes B/C/D 9/9 PASS); the audit then replaced a write-schema example that used the test's numbers with neutral wording, and the final retest (fix2) ran 2026-12-20 17:42:50–17:48:19 (direct service check 12/12 PASS, 12-tool pick saved-value 3/3 PASS, Mode A matrix 12/12 PASS with 12 fresh workspaces, Modes B/C/D 9/9 PASS with 9 fresh workspaces, clean stop PASS at 18:15:19 (section 11.23)); Part 3 ran on 2026-12-20 18:25–18:58: Modes A–D budgets in one pass (A, C, D PASS; B FAIL on the 11250 MiB whole-GPU mark by 106 MiB, RAM PASS), website live tests 25/25 PASS, live browser checks on the five-tab UI PASS, near-capacity J-Space PASS 6/6, full 261k prompt with memory pair and J-Space live in Mode D PASS, one audit and clean stop (section 12). **Phase 9 is complete.**
 Folder: `80 Work on the project\Logs\`. Phase note: [[Phase 9 - Tests and Benchmarks]]. Rows: [[Benchmarks]]. Bug checks: [[Llama.cpp Pre-flight]].
 
 ## 1. What Part 1 asks, in plain words
@@ -809,7 +809,7 @@ Status: **done** — no GPU work, no model loaded, no llama-swap or model server
 | Public set | Forbidden personal name removed from all public files (GamePlan audits, vault, scripts, configs, snapshots); drive-restriction wording removed from public docs, vault, GamePlan, config and scripts; owner rules now only in `private/machine-rules.md`; `private/` and `BaseResearch/` added to root `.gitignore`; `BaseResearch/` not edited and kept out of the repo. | `logs/phase2-vault-check.json` forbidden name 0, restriction 0; `private_and_baseresearch_excluded` |
 | Start guide | `START.md`: root = local project folder holding `scripts/bubba_paths.py` and `config/paths.json` (update `root` if the folder moves); Windows 10/11 64-bit (tested Windows 10 Home), Python 3.11+ (tested 3.15.2), NVIDIA driver 621.40 / CUDA 13.5 (tested RTX 3060 12 GB), 32 GB RAM, about 15 GB free disk, model files not included with exact names and how to get them, one line on the Folders tab. | `START.md` |
 
-Note (fix pass 5): the counts in this paragraph are the pass-2 record; the same log files were rewritten by fix pass 4A and fix pass 5, and current counts are in section 27 (fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24).
+Note (fix pass 5): the counts in this paragraph are the pass-2 record; the same log files were rewritten by fix pass 4A and fix pass 5, and current counts are in section 28 (fix pass 8 counts in section 27; fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24).
 
 All no-model tests rerun after the fixes, on the final files (2026-12-21 logs): `phase9_service_guard_test.py` **PASS 39/39**; `phase9_graph_tools_test.py` **PASS 16/16**; `phase9_memory_tools_test.py` **PASS 52/52**; `phase9_config_validate_test.py` **PASS 61/61**; `phase9_paths_web_test.py` **PASS 30/30**; `phase8_logic_check.py` **PASS 20/20**; `phase8_smoke.py` **PASS 34/34**; `phase9_stop_ownership_test.py` **PASS 16/16**; `phase2_vault_check.py` **PASS 7/7**. Logs: `logs/phase9-*.json`, `logs/phase8-logic-check.json`, `logs/phase8-smoke.json`, `logs/phase9-stop-ownership-test.json`, `logs/phase2-vault-check.json`. Full explanation: [[Decision - Paths and Setup]].
 
@@ -911,7 +911,7 @@ Plain words: [[Words List]]. Owner wants all tools in the one repo. No model loa
 
 ## 19. Doc sync after fix pass 3A (2026-12-21): true counts from the logs
 
-Note (fix pass 5): the counts below are the pass-3A record. The same log files were rewritten by fix pass 4A and fix pass 5; current counts are in section 27 (fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24).
+Note (fix pass 5): the counts below are the pass-3A record. The same log files were rewritten by fix pass 4A and fix pass 5; current counts are in section 28 (fix pass 8 counts in section 27; fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24).
 
 Plain words: [[Words List]]. The code chat fixed the code and tests; this pass brings the vault notes to the true counts and wording. No model load, no GPU, no stack start. Pre-edit backup: `backups/slot1/2026-12-20` (all rotation slots held `2026-12-21`, so the oldest slot rotated to the machine date; log `logs/backup-20261220-214951.txt`; backups 26,216,167 bytes).
 
@@ -1098,7 +1098,7 @@ Plain words: [[Words List]]. Scope: review and commit the uncommitted code fix p
 | Phase 8 smoke | **PASS 34/34** | `logs/phase8-smoke.txt` / `.json` |
 | Vault check | **PASS 7/7** | `logs/phase2-vault-check.json` |
 
-- Later rerun note: these counts are the pass-dated section 21 record. The logs were later rerun by fix pass 4A, fix pass 5, fix pass 6 and fix pass 7; current counts are in section 27 (fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24).
+- Later rerun note: these counts are the pass-dated section 21 record. The logs were later rerun by fix pass 4A, fix pass 5, fix pass 6 and fix pass 7; current counts are in section 28 (fix pass 8 counts in section 27; fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24).
 - All nine commands exited 0. No left-over `.part` files; `tmp\` held only the existing `phase9-image-red-square.png`.
 
 **Vault check**
@@ -1200,7 +1200,7 @@ Fix pass 4A answers the code audit and the tests audit from round 4 (`GamePlan\1
 | Phase 8 smoke | **PASS 34/34** | `logs\phase8-smoke.json` |
 | Vault check | **PASS 7/7** (42 notes; 0 unresolved links; 0 missing log refs; 0 forbidden name hits; 0 drive-restriction hits; mutable totals in `logs\phase2-vault-check.json`) | `logs\phase2-vault-check.json` |
 
-- Note (fix pass 5, updated in fix pass 6 and fix pass 7): these logs were rerun again in fix pass 5, fix pass 6 and fix pass 7; current counts are in section 27 (fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24). The dummy-parent check described above was self-referential in this run; fix pass 5 made it call the real helper code.
+- Note (fix pass 5, updated in fix pass 6 and fix pass 7): these logs were rerun again in fix pass 5, fix pass 6 and fix pass 7; current counts are in section 28 (fix pass 8 counts in section 27; fix pass 7 counts in section 26; fix pass 6 counts in section 25; fix pass 5 counts in section 24). The dummy-parent check described above was self-referential in this run; fix pass 5 made it call the real helper code.
 - Download harness: **PASS**, 12 synthetic cases, 55 assertions, 0 failures (`logs\phase9-download-test.txt`).
 - Broken copies: all nine suites exit 1 and name the failing check (vault copy: forbidden personal name hits 2657).
 - Details and every round-4 item (CLOSED / PARTLY / OPEN): `GamePlan\13-fix-pass4-a-code-tests.md`.
@@ -1242,7 +1242,7 @@ Fix pass 5 answers the three round-5 audit reports: `GamePlan\14-swarm-round5-a-
 - Download harness: **PASS**, 12 synthetic cases, 55 assertions, 0 failures (`logs\phase9-download-test.txt`).
 - Broken copies and negative checks: all nine suites exit 1 on a broken copy and name the failing check; the collapsed-vault copy (1 note, 0 log refs) fails the drift floors; a backup bad date exits 1; log `logs\fix-pass5-negative-checks.txt`.
 - Post-audit fixes (one auditor run): slot rotation in `scripts\backup.py` now clears every child of the rotated slot, so a manual folder inside a slot is removed on rotation and the reported total matches the folder; `split_facts` inner breaks removed; the unreachable `res.running === null` branch removed in `website\app.js`; `Start Here.md:54` now says backups follow `scripts\backup.py`; `backups\README.md` slot-count wording removed; report line and time references corrected (`logs\fix-pass5-audit-fixes.txt`, PASS).
-- Later rerun note: the logs were rerun again in fix pass 6 and fix pass 7; current counts are in section 27 (fix pass 7 counts in section 26; fix pass 6 counts in section 25).
+- Later rerun note: the logs were rerun again in fix pass 6 and fix pass 7; current counts are in section 28 (fix pass 8 counts in section 27; fix pass 7 counts in section 26; fix pass 6 counts in section 25).
 - Details and every round-5 item: `GamePlan\15-fix-pass5.md`. Git: pass commit `19dece1` (code, tests, docs, vault and round-5 reports), record commit `ec72a66`, then a post-audit fix commit; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 
 ## 25. Fix pass 6 (2026-12-21): round-6 audit fixes (code, tests, docs)
@@ -1382,18 +1382,18 @@ Backup before edits: `scripts\backup.py --label "fix pass 9 before edits"` exite
 - **Vault drift guard (round-9 code WARN 3):** floors (the minimum counts that always fail the check) are now 20 vault notes, 120 public files and 500 log references; the 10% drop limit against the previous recorded run stays as the real guard. A new documented command, `python -B scripts/phase2_vault_check.py --reset-baseline "short reason"`, skips the 10% drop check for that run only, still enforces the floors, records `baseline_reset` in the run JSON (`previous_totals`, `new_totals`, `reason`, `time`), prints `BASELINE RESET:` and appends one JSON line to `logs\phase2-vault-baseline-resets.jsonl` so the drop cannot hide. The empty reset log file was created; no real reset was run (the real baseline is unchanged). A missing reason is a `SystemExit` caught by `run_guarded`.
 - **Docs and reports (round-9 docs WARN 1 to 3, NOTE 1 to 3 and 5; tests NOTE 2 to 5):** `Start Here.md` now says current smoke 35/35 (line 3), lists pass 8 and pass 9 and "sections 13 to 28" in the reading list (line 26), uses single backslashes for `GamePlan\21-fix-pass8.md` and `GamePlan\19-fix-pass7.md`, and labels the pass-8 and pass-6 count bullets as dated (lines 49 to 52); `Phase 8 - Log.md:120` says current smoke 35/35 PASS; `19-fix-pass7.md` softens the 14:31:17 correction claim (line 63), labels 211 as history (line 87) and fixes the `phase6_common.py:21-23` reference (line 20); `21-fix-pass8.md` item 3 points at the real drift and fail-copy lines; `Graph and Graph RAG.md` and `Memory Overview.md` have their own `## Fix pass 8` and `## Fix pass 9` sections; `GamePlan\README.md` lists `22-swarm-round9-*.md` and `23-fix-pass9.md`.
 
-**Fresh counts (one at a time, `python -B` from `E:\Bubba`, machine clock 17:58:24-17:59:41 for the first eight; console copies `logs\fix-pass9-*.out`)**
+**Fresh counts (one at a time, `python -B` from `E:\Bubba`, machine clock 18:17:35-18:18:58 after all edits including the auditor follow-up; console copies `logs\fix-pass9-*.out`)**
 
 | Suite | Result | Time | Log |
 | --- | --- | --- | --- |
-| Service guard | **PASS 62/62** (was 49) | 17:58:24-17:58:41 | `logs\phase9-service-guard-test.json` |
-| Graph tools | **PASS 20/20** | 17:58:43-17:58:45 | `logs\phase9-graph-tools-test.json` |
-| Memory tools | **PASS 68/68** | 17:58:47-17:58:50 | `logs\phase9-memory-tools-test.json` |
-| Config validate | **PASS 79/79** | 17:58:50 | `logs\phase9-config-validate-test.json` |
-| Paths web | **PASS 40/40** | 17:58:52-17:58:57 | `logs\phase9-paths-web-test.json` |
-| Stop ownership | **PASS 28/28** | 17:58:57-17:59:21 | `logs\phase9-stop-ownership-test.json` |
-| Phase 8 logic | **PASS 20/20** | 17:59:21 | `logs\phase8-logic-check.json` |
-| Phase 8 smoke | **PASS 35/35** | 17:59:21-17:59:41 | `logs\phase8-smoke.json` |
+| Service guard | **PASS 62/62** (was 49) | 18:17:35-18:17:56 | `logs\phase9-service-guard-test.json` |
+| Graph tools | **PASS 20/20** | 18:17:58-18:18:01 | `logs\phase9-graph-tools-test.json` |
+| Memory tools | **PASS 68/68** | 18:18:03-18:18:06 | `logs\phase9-memory-tools-test.json` |
+| Config validate | **PASS 79/79** | 18:18:06 | `logs\phase9-config-validate-test.json` |
+| Paths web | **PASS 40/40** | 18:18:08-18:18:13 | `logs\phase9-paths-web-test.json` |
+| Stop ownership | **PASS 28/28** | 18:18:13-18:18:37 | `logs\phase9-stop-ownership-test.json` |
+| Phase 8 logic | **PASS 20/20** | 18:18:37 | `logs\phase8-logic-check.json` |
+| Phase 8 smoke | **PASS 35/35** | 18:18:37-18:18:57 | `logs\phase8-smoke.json` |
 | Vault check | **PASS 7/7** (42 notes) | see the final vault line below | `logs\phase2-vault-check.json` |
 
 - Guard detail: `reject_stress` = `{requests: 400, ok: true, errors: []}`; the 13 new checks (J-Space atomic 4, guarded runner 5, drain 4) are all true; 359 true checks in total.
@@ -1403,8 +1403,8 @@ Backup before edits: `scripts\backup.py --label "fix pass 9 before edits"` exite
 - `llama-swap -validate`: `tools\llama-swap\v284\llama-swap.exe -config config\llama-swap.yaml -validate` exit 0: `config is valid: 7 model(s), 0 peer(s)`.
 - Live state: memory and graph DB hashes unchanged with no `-wal`/`-shm` sidecars (the extra files SQLite makes beside a database); live memory logs unchanged at 14:05:46 / 14:05:51; no listener on 8080-8089; no Python or llama process left; `tmp\` holds only `phase9-image-red-square.png`.
 
-**Left open:** the test-port probe/start window (reason above); round-4 N1, N7, N8, N18, N14 PARTLY, N17 PARTLY; round-2 W3; round-8 tests NOTE 3 history; the live/GPU/browser list; the owner decisions (revenue cap, two model-licence TODOs, CUDA EULA terms, upstream copyright string, publish target, fresh-start proof and licence sign-off). Details in `GamePlan\23-fix-pass9.md` section 3.
+**Left open:** the test-port probe/start window (reason above); round-4 N1, N7, N8, N18, N14 PARTLY, N17 PARTLY; round-2 W3; round-8 tests NOTE 3 history; the live/GPU/browser list; the owner decisions (revenue cap, two model-licence TODOs, CUDA EULA terms, upstream copyright string, publish target, fresh-start proof and licence sign-off). Also open from the auditor pass (NOTE 3): J-Space `.trash` files left by a hard process kill have no startup sweep, and `--reset-baseline` is covered by scratch proof only (no standing suite check). Details in `GamePlan\23-fix-pass9.md` section 3.
 
-**Git:** pass commit `17dcb366792a7ab81fe0fe5be3f3bb14f16f5e98` (code, tests, docs, vault and round-9 reports plus `GamePlan\23-fix-pass9.md`); a follow-up record commit adds this hash to the log and report; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
+**Git:** pass commit `17dcb366792a7ab81fe0fe5be3f3bb14f16f5e98` (code, tests, docs, vault and round-9 reports plus `GamePlan\23-fix-pass9.md`); record commit `d7c34cc7ce30c4c6279663a52761201b21a41c67` adds this hash to the log and report; one read-only auditor pass reported 0 FAIL / 1 WARN / 3 NOTE, and the stale vault pointers (WARN 1) plus the report line refs and small wording notes (NOTE 1 and 2) were fixed in the auditor follow-up commit `AUDIT_COMMIT_PENDING` (the NOTE 3 residuals are listed in the report); a second record commit adds that hash and the final vault check line; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 
 Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 42,921,316; 219 public files scanned; 0 unresolved wikilinks; 1,542 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.

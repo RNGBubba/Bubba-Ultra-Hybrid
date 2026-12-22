@@ -80,7 +80,7 @@ Design notes left for a future refactor (not faults): `website_service.py` and `
 
 No GPU work, no model loaded, no stack started. The other chat fixed the code and tests; this pass brings the vault notes to the true counts from the logs (machine log times 2026-12-20 21:40–21:41; vault date 2026-12-21). Backup: `backups/slot1/2026-12-20` (oldest slot rotated; log `logs/backup-20261220-214951.txt`).
 
-Note: the table below is the pass-3A record (2026-12-21). The same log files were later rewritten by fix pass 4A and fix pass 5; current counts are in [[Phase 9 - Log]] section 26 (section 25 for fix pass 6, section 24 for fix pass 5).
+Note: the table below is the pass-3A record (2026-12-21). The same log files were later rewritten by fix pass 4A and fix pass 5; current counts are in [[Phase 9 - Log]] section 28 (section 27 for fix pass 8, section 26 for fix pass 7, section 25 for fix pass 6, section 24 for fix pass 5).
 
 | Suite | True count | Log |
 | --- | --- | --- |

@@ -148,7 +148,7 @@ class WorkspaceNotFound(Exception):
 
 
 class WorkspaceCapBusy(Exception):
-    """The workspace folder is full and the oldest workspace is still in use."""
+    """The workspace limit is reached and a planned prune cannot run: a planned workspace is still in use or could not be moved to the trash folder."""
     pass
 
 
