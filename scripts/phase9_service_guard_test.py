@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -127,6 +128,61 @@ def request_chunked(port, path, chunks, origin=None, ctype="application/json"):
         return resp.status, raw
     finally:
         conn.close()
+
+
+def read_raw_response(sock, timeout=6.0):
+    """Read one HTTP response from a raw socket; never raises on a timeout."""
+    t0 = time.perf_counter()
+    sock.settimeout(timeout)
+    data = b""
+    try:
+        while b"\r\n\r\n" not in data and len(data) < 65536:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        head, _, rest = data.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1", errors="replace").split("\r\n")
+        status = None
+        if len(lines[0].split()) > 1 and lines[0].split()[1].isdigit():
+            status = int(lines[0].split()[1])
+        headers = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                key, val = ln.split(":", 1)
+                headers[key.strip().lower()] = val.strip()
+        try:
+            length = int(headers.get("content-length") or 0)
+        except ValueError:
+            length = 0
+        while len(rest) < length:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            rest += chunk
+        body = rest[:length] if length else rest
+        return status, headers, body, time.perf_counter() - t0
+    except (socket.timeout, OSError):
+        return None, {}, b"", time.perf_counter() - t0
+
+
+def send_raw_chunked_post(port, body, half_close=False, timeout=6.0):
+    """Send a raw chunked POST and return (status, headers, body, elapsed)."""
+    sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    try:
+        req = (f"POST /tools/jspace_open HTTP/1.1\r\n"
+               f"Host: 127.0.0.1:{port}\r\n"
+               f"Origin: http://127.0.0.1:8089\r\n"
+               f"Content-Type: application/json\r\n"
+               f"Transfer-Encoding: chunked\r\n\r\n").encode("latin-1")
+        sock.sendall(req + body)
+        if half_close:
+            sock.shutdown(socket.SHUT_WR)
+        return read_raw_response(sock, timeout=timeout)
+    except (socket.timeout, OSError):
+        return None, {}, b"", 0.0
+    finally:
+        sock.close()
 
 
 def jspace_atomic_unit_checks(checks):
@@ -303,6 +359,24 @@ def jspace_atomic_unit_checks(checks):
         busy_trash is not None and "trash folder" in str(busy_trash).lower()
         and "workspace none" not in str(busy_trash).lower())
 
+    # 7. Fix pass 11: two workspaces created back to back keep real creation
+    # order (a monotonic seq counter in the record), so oldest-first prune and
+    # list order do not depend on the random part of the id.
+    store, data = make_store("tieorder", 0, 5)
+    first = store.open_workspace({"task": "tie first"})
+    second = store.open_workspace({"task": "tie second"})
+    rec_first = json.loads((data / f"{first['workspace']}.json").read_text(encoding="utf-8"))
+    rec_second = json.loads((data / f"{second['workspace']}.json").read_text(encoding="utf-8"))
+    ordered = [p.stem for p in store._sorted_workspaces()]
+    listed = store.list_workspaces({})
+    listed_ids = [w.get("workspace") for w in (listed.get("workspaces") or [])]
+    checks["jspace_tie_order_uses_seq"] = bool(
+        ordered == [first["workspace"], second["workspace"]]
+        and isinstance(rec_first.get("seq"), int) and not isinstance(rec_first.get("seq"), bool)
+        and isinstance(rec_second.get("seq"), int) and not isinstance(rec_second.get("seq"), bool)
+        and rec_second["seq"] > rec_first["seq"]
+        and listed_ids == [second["workspace"], first["workspace"]])
+
 
 def guarded_unit_checks(checks):
     """Fix pass 9: run_guarded covers SystemExit, locked targets, plain text and unique names."""
@@ -413,6 +487,81 @@ def guarded_unit_checks(checks):
         and kept["details"].get("public_files_scanned") == 222
         and kept["details"].get("log_refs_checked") == 1542)
 
+    # Fix pass 11: test bases are collision-free across processes: an
+    # OS-assigned seed plus an exclusive claim. The old PID-modulo base gave
+    # PIDs 1488 and 8488 the same block 23520.
+    b1 = sg.test_port_base(1488, (0, 2, 4, 6))
+    b2 = sg.test_port_base(8488, (0, 2, 4, 6))
+    b3 = sg.test_port_base(8488, (0, 2, 4, 6))
+    fp1 = sg.pick_free_port(1488)
+    fp2 = sg.pick_free_port(8488)
+    blocks = [{base + off for off in (0, 2, 4, 6)} for base in (b1, b2, b3)]
+    checks["test_port_base_collision_free"] = bool(
+        len({b1, b2, b3}) == 3
+        and not (blocks[0] & blocks[1]) and not (blocks[0] & blocks[2])
+        and not (blocks[1] & blocks[2])
+        and fp1 != fp2 and fp1 not in {b1, b2, b3} and fp2 not in {b1, b2, b3, fp1}
+        and b1 % 40 == 0 and b2 % 40 == 0 and b3 % 40 == 0 and fp1 % 40 == 0 and fp2 % 40 == 0)
+
+    # Fix pass 11: an error whose text cannot be printed, or a traceback that
+    # cannot be formatted, still writes the .fail copy; Ctrl+C still exits 130.
+    class Unprintable:
+        def __str__(self):
+            raise RuntimeError("str exploded")
+
+    un_dir = out_dir / "unformattable"
+    un_dir.mkdir(parents=True, exist_ok=True)
+
+    def kbd_unprintable():
+        raise KeyboardInterrupt(Unprintable())
+
+    def value_unprintable():
+        raise ValueError(Unprintable())
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc_ku = sg.run_guarded(kbd_unprintable, [un_dir / "kbd.json"])
+        rc_vu = sg.run_guarded(value_unprintable, [un_dir / "val.json"])
+    ku_copies = sorted(un_dir.glob("kbd.fail-*.json"))
+    vu_copies = sorted(un_dir.glob("val.fail-*.json"))
+    ku_data = json.loads(ku_copies[-1].read_text(encoding="utf-8")) if ku_copies else {}
+    vu_data = json.loads(vu_copies[-1].read_text(encoding="utf-8")) if vu_copies else {}
+    sentinel = object()
+    old_limit = getattr(sys, "tracebacklimit", sentinel)
+    sys.tracebacklimit = "not-an-int"
+    try:
+        def kbd_plain():
+            raise KeyboardInterrupt("round11 ctrl-c with bad traceback limit")
+
+        def value_plain():
+            raise ValueError("round11 error with bad traceback limit")
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc_kb = sg.run_guarded(kbd_plain, [un_dir / "kbd2.json"])
+            rc_vb = sg.run_guarded(value_plain, [un_dir / "val2.json"])
+    finally:
+        if old_limit is sentinel:
+            delattr(sys, "tracebacklimit")
+        else:
+            sys.tracebacklimit = old_limit
+    kb_copies = sorted(un_dir.glob("kbd2.fail-*.json"))
+    vb_copies = sorted(un_dir.glob("val2.fail-*.json"))
+    kb_data = json.loads(kb_copies[-1].read_text(encoding="utf-8")) if kb_copies else {}
+    vb_data = json.loads(vb_copies[-1].read_text(encoding="utf-8")) if vb_copies else {}
+    checks["run_guarded_unformattable_error_fail_copy"] = bool(
+        rc_ku == 130 and len(ku_copies) == 1 and ku_data.get("pass") is False
+        and ku_data.get("exit_code") == 130
+        and (ku_data.get("checks") or {}).get("interrupted") is False
+        and "could not be printed" in str(ku_data.get("error", ""))
+        and isinstance(ku_data.get("traceback"), str) and ku_data.get("traceback")
+        and rc_vu == 1 and len(vu_copies) == 1 and vu_data.get("pass") is False
+        and "ValueError" in str(vu_data.get("error", ""))
+        and "could not be printed" in str(vu_data.get("error", ""))
+        and rc_kb == 130 and len(kb_copies) == 1 and kb_data.get("pass") is False
+        and kb_data.get("exit_code") == 130
+        and "traceback formatting failed" in str(kb_data.get("traceback", ""))
+        and rc_vb == 1 and len(vb_copies) == 1 and vb_data.get("pass") is False
+        and "traceback formatting failed" in str(vb_data.get("traceback", "")))
+
 
 def post_reject_connection(port, path, body, origin):
     """POST and return (status, Connection header) for a rejected reply."""
@@ -456,6 +605,7 @@ def post_slow_overflow(port, origin, total=2_600_000, pieces=26, delay=0.08):
 
 def vault_reset_unit_checks(checks):
     """Fix pass 10: standing checks for --reset-baseline and the kept baseline."""
+    live_notes = len(list(bp.VAULT.rglob("*.md")))
     base = TEST_DIR / "vault_reset_unit"
     if base.exists():
         shutil.rmtree(base)
@@ -493,7 +643,8 @@ def vault_reset_unit_checks(checks):
         and isinstance(ok_data.get("baseline_reset"), dict)
         and ok_data["baseline_reset"].get("reason") == "round10 unit reset"
         and ok_data.get("details", {}).get("baseline_updated") is True
-        and ok_data.get("details", {}).get("vault_notes") == 42
+        and ok_data.get("details", {}).get("vault_notes") == live_notes
+        and (ok_data.get("details", {}).get("current_totals") or {}).get("vault_notes") == live_notes
         and len(ok_lines) == 1 and "round10 unit reset" in ok_lines[0]
         and "BASELINE RESET:" in r_ok.stdout)
 
@@ -513,7 +664,7 @@ def vault_reset_unit_checks(checks):
         and (fail_data.get("details", {}).get("baseline_reset") is None)
         and fail_data.get("details", {}).get("vault_notes") == 100
         and fail_data.get("details", {}).get("baseline_updated") is False
-        and (fail_data.get("details", {}).get("current_totals") or {}).get("vault_notes") == 42
+        and (fail_data.get("details", {}).get("current_totals") or {}).get("vault_notes") == live_notes
         and not fail_lines and len(fail_copies) == 1
         and "not recorded" in r_fail.stdout and "DRIFT FAIL:" in r_fail.stdout)
 
@@ -535,6 +686,69 @@ def vault_reset_unit_checks(checks):
         and r_drop.returncode == 1 and "DRIFT FAIL:" in r_drop.stdout
         and "below the previous run (100)" in r_drop.stdout
         and not log_nr.exists())
+
+    # 4. Fix pass 11: a reset-log append failure fails the run loudly, keeps the
+    # old baseline, writes a .fail copy and the next normal run still trips the
+    # 10% drop check.
+    out_lf = base / "reset_log_fail.json"
+    log_lf = base / "reset_log_blocked"
+    log_lf.mkdir(parents=True, exist_ok=True)
+    out_lf.write_text(json.dumps(fake), encoding="utf-8")
+    lf_py = make_copy("vault_logfail", out_lf, log_lf)
+    r_lf = run(lf_py, ("--reset-baseline", "round11 log append blocked"))
+    lf_data = json.loads(out_lf.read_text(encoding="utf-8")) if out_lf.exists() else {}
+    lf_copies = sorted(base.glob("reset_log_fail.fail-*.json"))
+    r_lf_next = run(lf_py)
+    checks["vault_reset_log_failure_fails_loud"] = bool(
+        r_lf.returncode == 1 and lf_data.get("pass") is False
+        and not lf_data.get("baseline_reset")
+        and (lf_data.get("details", {}).get("baseline_reset") is None)
+        and lf_data.get("details", {}).get("baseline_updated") is False
+        and lf_data.get("details", {}).get("vault_notes") == 100
+        and lf_data.get("details", {}).get("public_files_scanned") == 400
+        and lf_data.get("details", {}).get("log_refs_checked") == 3000
+        and bool(lf_data.get("baseline_reset_log_error"))
+        and "baseline reset log append failed" in str(lf_data.get("error", "")).lower()
+        and len(lf_copies) == 1
+        and "BASELINE RESET: not recorded" in r_lf.stdout
+        and "BASELINE RESET LOG ERROR:" in r_lf.stdout
+        and "RESULT: FAIL" in r_lf.stdout
+        and not [p for p in log_lf.iterdir() if p.is_file()]
+        and r_lf_next.returncode == 1 and "DRIFT FAIL:" in r_lf_next.stdout
+        and "below the previous run (100)" in r_lf_next.stdout)
+
+    # 5. Fix pass 11: an unreadable previous-run JSON fails loudly (no silent
+    # skip of the drop check, no baseline move); --reset-baseline REASON is the
+    # explicit recovery.
+    out_cp = base / "corrupt_prev.json"
+    log_cp = base / "corrupt_prev.jsonl"
+    out_cp.write_text("{ this is not json", encoding="utf-8")
+    cp_py = make_copy("vault_corrupt", out_cp, log_cp)
+    r_cp = run(cp_py)
+    cp_copies = sorted(base.glob("corrupt_prev.fail-*.json"))
+    cp_data = json.loads(out_cp.read_text(encoding="utf-8")) if out_cp.exists() else {}
+    log_existed_after_fail = log_cp.exists()
+    r_cp_reset = run(cp_py, ("--reset-baseline", "round11 recover corrupt baseline"))
+    cp_reset_data = json.loads(out_cp.read_text(encoding="utf-8")) if out_cp.exists() else {}
+    cp_reset_lines = log_cp.read_text(encoding="utf-8").splitlines() if log_cp.exists() else []
+    checks["vault_corrupt_previous_fails_loud_and_reset_recovers"] = bool(
+        r_cp.returncode == 1 and cp_data.get("pass") is False
+        and "previous run JSON is not usable" in str(cp_data.get("error", ""))
+        and cp_data.get("details", {}).get("baseline_updated") is not True
+        and cp_data.get("details", {}).get("vault_notes") is None
+        and bool(cp_data.get("details", {}).get("previous_run_error"))
+        and len(cp_copies) == 1
+        and "PREVIOUS RUN ERROR:" in r_cp.stdout and "RESULT: FAIL" in r_cp.stdout
+        and not log_existed_after_fail
+        and r_cp_reset.returncode == 0 and cp_reset_data.get("pass") is True
+        and isinstance(cp_reset_data.get("baseline_reset"), dict)
+        and cp_reset_data["baseline_reset"].get("reason") == "round11 recover corrupt baseline"
+        and cp_reset_data.get("details", {}).get("baseline_updated") is True
+        and cp_reset_data.get("details", {}).get("vault_notes") == live_notes
+        and "previous_totals" in cp_reset_data.get("baseline_reset", {})
+        and len(cp_reset_lines) == 1 and "round11 recover corrupt baseline" in cp_reset_lines[0]
+        and "PREVIOUS RUN WARNING:" in r_cp_reset.stdout
+        and "BASELINE RESET:" in r_cp_reset.stdout)
 
 
 def main():
@@ -770,6 +984,63 @@ def main():
             st_slow, hdr_slow, err_slow = post_slow_overflow(JSPACE_PORT, ws_origin)
             checks["drain_slow_overflow_413_no_abort"] = bool(
                 err_slow is None and st_slow == 413 and (hdr_slow or "").lower() == "close")
+            # Fix pass 11: an oversized chunk size is refused before its data is
+            # read, so a header-only over-cap POST gets 413 at once with close.
+            st_fast, h_fast, b_fast, el_fast = send_raw_chunked_post(
+                JSPACE_PORT, b"300000\r\n")  # 0x300000 = 3,145,728 bytes, no payload sent
+            try:
+                fast_json = json.loads(b_fast.decode("utf-8"))
+            except Exception:
+                fast_json = {}
+            # Fix pass 11: a negative chunk size is malformed (400, close), not
+            # an end chunk; a truncated chunked body is 400 with close; a read
+            # timeout inside a chunked read is a plain ValueError (400), not 500.
+            payload = json.dumps({"task": "round11 negative chunk"}).encode("utf-8")
+            chunk = f"{len(payload):X}\r\n".encode("ascii") + payload + b"\r\n"
+            st_neg, h_neg, b_neg, _el_neg = send_raw_chunked_post(
+                JSPACE_PORT, chunk + b"-1\r\n\r\n")
+            st_tr, h_tr, b_tr, _el_tr = send_raw_chunked_post(
+                JSPACE_PORT, chunk, half_close=True)
+            try:
+                neg_json = json.loads(b_neg.decode("utf-8"))
+            except Exception:
+                neg_json = {}
+            try:
+                tr_json = json.loads(b_tr.decode("utf-8"))
+            except Exception:
+                tr_json = {}
+
+            class FakeRfile:
+                def readline(self, limit=-1):
+                    raise TimeoutError("round11 fake read timeout")
+
+                def read(self, n=-1):
+                    raise TimeoutError("round11 fake read timeout")
+
+            class FakeHandler:
+                headers = {"Transfer-Encoding": "chunked"}
+
+            fake_handler = FakeHandler()
+            fake_handler.rfile = FakeRfile()
+            try:
+                sg.read_json_object(fake_handler)
+                fake_err = ""
+            except ValueError as e:
+                fake_err = str(e)
+            except Exception as e:
+                fake_err = f"WRONG {type(e).__name__}: {e}"
+            checks["chunked_oversize_header_fast_413"] = bool(
+                st_fast == 413 and (h_fast.get("connection") or "").lower() == "close"
+                and el_fast < 4.0 and isinstance(fast_json, dict)
+                and "too large" in str(fast_json.get("error", "")).lower())
+            checks["chunked_malformed_body_400_close"] = bool(
+                st_neg == 400 and (h_neg.get("connection") or "").lower() == "close"
+                and "invalid chunk size" in str(neg_json.get("error", "")).lower()
+                and st_tr == 400 and (h_tr.get("connection") or "").lower() == "close"
+                and "ended early" in str(tr_json.get("error", "")).lower()
+                and "ended early" in fake_err.lower() and "timed out" in fake_err.lower()
+                and "WRONG" not in fake_err
+                and getattr(fake_handler, "_body_incomplete", False) is True)
         except Exception as e:
             checks["drain_probe_error"] = f"{type(e).__name__}: {e}"
         # Fix pass 7: rejected POST with an 8 KB unread body must not abort the

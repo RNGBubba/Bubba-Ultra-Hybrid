@@ -15,6 +15,8 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Architecture | The main parts of the system and how they connect. |
 | Backup | A saved copy made before a change, so the old state can be restored. |
 | Baseline (VRAM baseline) | The VRAM that other programs use when no project model is loaded. Here about 497 MiB on 2026-12-17. |
+| Baseline reset | The documented vault-check option `--reset-baseline "short reason"` that starts a new baseline (the totals the next vault check compares against) after an intended shrink. That run skips the 10% drop check only, still enforces the drift floors, prints `BASELINE RESET:`, records `baseline_reset` in `logs\phase2-vault-check.json`, and appends one JSON line to `logs\phase2-vault-baseline-resets.jsonl`. From fix pass 11, a failed log append fails the run and keeps the old baseline, and an unreadable previous-run JSON fails the run instead of skipping the drop check. See [[Decision - Paths and Setup]]. |
+| Drift floor | The lowest count the vault check accepts: 20 vault notes, 120 public files and 500 log references. A count below its floor fails the check. The floors only catch a collapsed or empty tree; the 10% drop limit against the previous recorded run is the real guard. See [[Decision - Paths and Setup]] section "Why the vault floors are low". |
 | Benchmark | A fixed test that gives a number to compare. Here: speed tests on this PC. |
 | Build (build number) | One compiled version of llama.cpp, named by a number. Here build 13435, commit 0c93da0d7, built 2026-12-17 with Clang 22.1.8. |
 | Client-side tools | Tools that the calling program runs. The caller sends the tool list in its request, runs the tool, and sends the result back to the model. |

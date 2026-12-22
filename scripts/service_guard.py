@@ -19,11 +19,14 @@ Request rules:
 - POST bodies are capped at 2,000,000 bytes and must be a JSON object (400/413).
   A Content-Length body or a Transfer-Encoding: chunked body (a body sent in
   size-labelled pieces) is decoded on accepted POSTs; an over-cap body gets 413.
+  A malformed or incomplete chunked body is a 400 with Connection: close (fix
+  pass 11), and an over-cap body of either kind is refused before it is read.
 - A rejected POST reply (403/413/415) first drains up to 1,048,576 bytes of the
   body (Content-Length or Transfer-Encoding: chunked), sends Connection: close,
   then closes cleanly: it discards the rest for up to 5 s (16 MB cap) so the
   client reads the reply on Windows and a worker cannot hang.
 """
+import atexit
 import json
 import os
 import socket
@@ -241,9 +244,14 @@ def drain_body(handler, cap=DRAIN_CAP):
     close_after_reply() handles anything left after the cap.
     A body that read_json_object already consumed (for example an accepted
     chunked POST that was too large) sets _body_fully_drained, so this returns
-    at once and leaves the flag set.
+    at once and leaves the flag set. Fix pass 11: a body refused as too large
+    (over-cap Content-Length or an oversized chunk size) was not read at all;
+    this returns at once instead of waiting on a body the client may never
+    send, and close_after_reply discards what does arrive within its bounds.
     """
     if getattr(handler, "_body_fully_drained", False):
+        return 0
+    if getattr(handler, "_body_too_large", False):
         return 0
     handler._body_fully_drained = False
     try:
@@ -338,39 +346,162 @@ def close_after_reply(handler):
     handler.close_connection = True
 
 
-def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
-    """Return a free test-port base for this process.
+_TEST_CLAIM_DIR = Path(__file__).resolve().parent.parent / "tmp" / "_test_port_claims"
 
-    The base starts at 20000 + (pid % 700) * 40 (plus the given offsets) and
-    steps by 40 until the ports are free, so a busy port cannot cause a false
-    FAIL. Different processes usually get different bases because their PIDs
-    differ.
+
+def _os_free_port():
+    """Ask the operating system for one free loopback port (bind port 0)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _pid_alive(pid):
+    """True when a process with this PID exists (best effort)."""
+    try:
+        pid = int(pid)
+    except Exception:
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return True
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
+
+def _claim_test_base(cand, pid):
+    """Hold one test-port block for this process with an exclusive claim file.
+
+    The file holds the owner's real PID (for a liveness check) and the caller's
+    pid argument (a label only; tests may pass made-up PIDs). A claim whose owner
+    process is gone is stale and is reclaimed at once; an unreadable claim gets
+    60 s to finish being written before it is treated as stale.
+    """
+    claim = _TEST_CLAIM_DIR / f"base-{int(cand)}.claim"
+    for _ in range(3):
+        try:
+            _TEST_CLAIM_DIR.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(claim), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            owner = 0
+            try:
+                owner = int(claim.read_text(encoding="utf-8").split()[0])
+            except Exception:
+                owner = 0
+            if owner > 0 and _pid_alive(owner):
+                return False
+            if owner <= 0:
+                try:
+                    if time.time() - claim.stat().st_mtime <= 60:
+                        return False
+                except OSError:
+                    continue
+            try:
+                claim.unlink()
+            except OSError:
+                return False
+            continue
+        except OSError:
+            return False
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(f"{os.getpid()} {pid}")
+        except OSError:
+            try:
+                claim.unlink()
+            except OSError:
+                pass
+            return False
+        atexit.register(lambda p=claim: p.unlink(missing_ok=True))
+        return True
+    return False
+
+
+def _release_test_base(cand):
+    try:
+        (_TEST_CLAIM_DIR / f"base-{int(cand)}.claim").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
+    """Return a free test-port base for this process that no other copy holds.
+
+    Fix pass 11: the base no longer comes from the PID alone (PIDs 1488 and 8488
+    used to give the same base). It comes from a port that the operating system
+    assigns as free (bind port 0, read the number, close), rounded down to a
+    multiple of 40 inside the 20000..65000 test range. The block is claimed with
+    an exclusive claim file under `tmp/_test_port_claims` (whose owner process is
+    checked for liveness, so a crashed run cannot hold it), the whole block (base
+    + every offset) is checked free, and the claim is released at exit, so two
+    copies of a suite cannot get the same block even when they start together. A
+    busy port or a held claim steps to the next block of 40. An explicit `start`
+    skips the OS seed and the claim (the unit check uses it to force a
+    SystemExit).
 
     The probe-then-start window (a free port is checked, then a child service
     binds it a moment later) is deliberate and stays for every test helper:
-    pick_free_port, test_port_base, smoke, stop ownership, paths web, guard
-    and the manual J-Space check all use this one helper. The suites run locally
-    with no other service on the 20000+ test range, and a port stolen in that
-    short window makes the service fail to start or the health check fail, so
-    it gives a loud FAIL and never a false PASS. A cross-process lock would add
-    shared state and cleanup risk for a very low-probability local case.
+    pick_free_port, test_port_base, smoke, stop ownership, paths web, guard and
+    the manual J-Space check all use this one helper. The suites run locally with
+    no other service on the 20000+ test range, and a port stolen in that short
+    window makes the service fail to start or the health check fail, so it gives
+    a loud FAIL and never a false PASS. The claim is shared state only in the
+    ignored `tmp` folder and is removed on exit.
     """
-    base = int(start) if start is not None else 20000 + (int(pid) % 700) * 40
-    for i in range(int(tries)):
-        cand = base + i * 40
-        if cand + max(offsets) > 65000:
+    lo, hi = 20000, 65000 - max(offsets)
+    if start is not None:
+        base = int(start)
+        for i in range(int(tries)):
+            cand = base + i * 40
+            if cand > hi:
+                break
+            if all(not port_open(cand + off) for off in offsets):
+                return cand
+        raise SystemExit(f"[FAIL] no free test port base found near {base}")
+    seed_base = None
+    for _ in range(20):
+        seed = _os_free_port()
+        cand_base = max(lo, (seed // 40) * 40)
+        if lo <= cand_base <= hi:
+            seed_base = cand_base
             break
-        if all(not port_open(cand + off) for off in offsets):
-            return cand
-    raise SystemExit(f"[FAIL] no free test port base found near {base}")
+    if seed_base is None:
+        seed_base = 20000 + (int(pid) % 700) * 40
+    span = ((hi - lo) // 40 + 1) * 40
+    for i in range(int(tries)):
+        cand = lo + ((seed_base - lo) + i * 40) % span
+        if cand > hi:
+            continue
+        if not _claim_test_base(cand, pid):
+            continue
+        if any(port_open(cand + off) for off in offsets):
+            _release_test_base(cand)
+            continue
+        return cand
+    raise SystemExit(f"[FAIL] no free test port base found near {seed_base}")
 
 
 def pick_free_port(pid=None, start=None):
     """Return one free loopback test port; see test_port_base for the shared rule.
 
     Used by the smoke test, the stop ownership suite and the manual J-Space fix
-    check so every bind-then-start helper shares one PID-derived port pick and
-    one explanation of the probe/start window (in test_port_base above).
+    check so every bind-then-start helper shares one port pick (OS-assigned seed
+    plus an exclusive claim, fix pass 11) and one explanation of the probe/start
+    window (in test_port_base above).
     """
     return test_port_base(os.getpid() if pid is None else pid, (0,), start=start)
 
@@ -452,6 +583,31 @@ def fail_traceback(res):
     return check_failure_summary(res)
 
 
+def _safe_text(value):
+    """str(value) that never raises; falls back to the value's type name."""
+    try:
+        return str(value)
+    except BaseException as e:
+        try:
+            return f"<{type(value).__name__} could not be printed: {type(e).__name__}>"
+        except BaseException:
+            return "<unprintable value>"
+
+
+def _safe_format_exc():
+    """traceback.format_exc() that never raises; returns a plain fallback."""
+    try:
+        text = traceback.format_exc()
+        if isinstance(text, str) and text.strip():
+            return text
+        return "traceback unavailable"
+    except BaseException as e:
+        try:
+            return f"{type(e).__name__}: traceback formatting failed"
+        except BaseException:
+            return "traceback formatting failed"
+
+
 def _guarded_plain_text(res):
     """Plain-text form of a guarded failure, for outputs that are not .json files."""
     lines = [f"started: {res.get('started')}", f"finished: {res.get('finished')}"]
@@ -482,8 +638,10 @@ def _finish_guarded_fail(res, out_paths, exit_code):
                 if isinstance(old, dict) and isinstance(old.get("details"), dict) and old["details"]:
                     res["details"] = old["details"]
                     res["details_note"] = "previous run details kept (this failed run has no new totals)"
-            except Exception:
-                pass
+            except Exception as e:
+                res["details_note"] = ("previous run details not merged: "
+                                       f"{type(e).__name__}: {_safe_text(e)}")
+                print("DETAILS_KEEP_ERROR:", res["details_note"])
             break
     copies = []
     for path in paths:
@@ -512,37 +670,47 @@ def run_guarded(suite_main, out_paths):
     .json outputs get the JSON result; other outputs (for example .txt) get
     plain text. A failing log write is reported but does not escape this
     function, so every output path is tried and the exit code stays non-zero.
+    Fix pass 11: the error text and the traceback are built through helpers that
+    cannot raise, so an exception whose text cannot be printed, or a traceback
+    that cannot be formatted, still writes the .fail copy and Ctrl+C still
+    returns 130.
     """
     try:
         return int(suite_main())
     except SystemExit as e:
         code = e.code
-        if code is None or code == 0:
-            return 0
-        exit_code = code if isinstance(code, int) else 1
+        exit_code = 1
+        try:
+            if code is None or code == 0:
+                return 0
+            if isinstance(code, int):
+                exit_code = code
+        except BaseException:
+            exit_code = 1
         res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                "checks": {"uncaught_system_exit": False},
-               "error": f"SystemExit: {code}",
+               "error": "SystemExit: " + _safe_text(code),
                "exit_code": exit_code,
-               "traceback": traceback.format_exc(),
+               "traceback": _safe_format_exc(),
                "pass": False}
         return _finish_guarded_fail(res, out_paths, exit_code)
     except KeyboardInterrupt as e:
+        text = _safe_text(e)
         res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                "checks": {"interrupted": False},
-               "error": (f"KeyboardInterrupt: {e}" if str(e) else "KeyboardInterrupt"),
+               "error": (f"KeyboardInterrupt: {text}" if text else "KeyboardInterrupt"),
                "exit_code": 130,
-               "traceback": traceback.format_exc(),
+               "traceback": _safe_format_exc(),
                "pass": False}
         return _finish_guarded_fail(res, out_paths, 130)
     except Exception as e:
         res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
                "checks": {"uncaught_exception": False},
-               "error": f"{type(e).__name__}: {e}",
-               "traceback": traceback.format_exc(),
+               "error": f"{type(e).__name__}: {_safe_text(e)}",
+               "traceback": _safe_format_exc(),
                "pass": False}
         return _finish_guarded_fail(res, out_paths, 1)
 
@@ -550,36 +718,65 @@ def run_guarded(suite_main, out_paths):
 def _read_chunked_json(handler):
     """Read a Transfer-Encoding: chunked JSON object body up to MAX_BODY_BYTES.
 
-    Fix pass 10: an accepted POST with a chunked body used to return {} without
-    reading the body, and a large body was left in the socket (a client abort).
-    Now the chunks are decoded under the same 2,000,000 byte cap as a
-    Content-Length body. When the next chunk would pass the cap the stream is
-    left at that chunk header and BodyTooLarge is raised, so the caller's
-    drain_body and close_after_reply discard the rest cleanly.
+    Fix pass 10: the chunks are decoded under the same 2,000,000 byte cap as a
+    Content-Length body. Fix pass 11: an oversized chunk size is refused before
+    its data is read (the caller sends 413 at once; the stream stays unread and
+    close_after_reply discards it within its 5 s / 16 MB bound), a negative or
+    malformed chunk size and a missing final zero chunk are a 400 with
+    Connection: close, each chunk must end with CRLF, and a read timeout becomes
+    a plain "chunked body ended early" error instead of a 500.
     """
+    handler._body_incomplete = True
     raw = bytearray()
+    read_timeout = (TimeoutError, socket.timeout)
+
+    def fail(message):
+        handler._body_incomplete = True
+        raise ValueError(message)
+
     while True:
-        line = handler.rfile.readline(1024)
+        try:
+            line = handler.rfile.readline(1024)
+        except read_timeout:
+            fail("chunked body ended early (timed out before the final zero chunk)")
         if not line:
-            raise ValueError("chunked body ended early")
+            fail("chunked body ended early")
+        if not line.endswith(b"\n"):
+            fail("chunked body has an invalid chunk size")
         try:
             size = int(line.split(b";", 1)[0].strip(), 16)
         except Exception:
-            raise ValueError("chunked body has an invalid chunk size")
-        if size <= 0:
+            fail("chunked body has an invalid chunk size")
+        if size < 0:
+            fail("chunked body has an invalid chunk size")
+        if size == 0:
             for _ in range(64):
-                trailer = handler.rfile.readline(1024)
+                try:
+                    trailer = handler.rfile.readline(1024)
+                except read_timeout:
+                    fail("chunked body ended early (timed out before the trailer ended)")
                 if not trailer or trailer in (b"\r\n", b"\n"):
                     break
+            handler._body_incomplete = False
             handler._body_fully_drained = True
             break
         if len(raw) + size > MAX_BODY_BYTES:
+            handler._body_chunked_too_large = True
+            handler._body_too_large = True
             raise BodyTooLarge(f"request body is too large (max {MAX_BODY_BYTES} bytes)")
-        chunk = handler.rfile.read(size)
+        try:
+            chunk = handler.rfile.read(size)
+        except read_timeout:
+            fail("chunked body ended early (timed out inside a chunk)")
         if len(chunk) < size:
-            raise ValueError("chunked body ended early")
+            fail("chunked body ended early")
         raw.extend(chunk)
-        handler.rfile.read(2)  # chunk terminator CRLF
+        try:
+            term = handler.rfile.read(2)
+        except read_timeout:
+            fail("chunked body ended early (timed out after a chunk)")
+        if term != b"\r\n":
+            fail("chunked body has an invalid chunk terminator")
     try:
         body = json.loads(bytes(raw).decode("utf-8"))
     except Exception:
@@ -610,9 +807,16 @@ def read_json_object(handler):
         handler._body_fully_drained = True
         return {}
     if n > MAX_BODY_BYTES:
+        handler._body_too_large = True
+        handler._body_bytes_left = n
         raise BodyTooLarge(f"request body is too large (max {MAX_BODY_BYTES} bytes)")
-    raw = handler.rfile.read(n)
+    try:
+        raw = handler.rfile.read(n)
+    except (TimeoutError, socket.timeout):
+        handler._body_incomplete = True
+        raise ValueError("request body ended early (timed out)")
     if len(raw) < n:
+        handler._body_incomplete = True
         raise ValueError("request body ended early")
     handler._body_fully_drained = True
     try:

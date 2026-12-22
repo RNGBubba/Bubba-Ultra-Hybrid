@@ -1048,8 +1048,13 @@ def make_handler(service):
             self.send_response(status)
             self._headers("application/json; charset=utf-8", len(raw))
             # Fix pass 10: tell a client with an unread body that the connection closes.
-            if self.command == "POST" and status in (403, 413, 415):
+            # Fix pass 11: a 400 for an incomplete chunked body also closes.
+            close_reply = self.command == "POST" and (
+                status in (403, 413, 415)
+                or (status == 400 and getattr(self, "_body_incomplete", False)))
+            if close_reply:
                 self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
             self.wfile.write(raw)
             entry = {"ts": iso_now(), "method": self.command, "path": self.path, "action": action,

@@ -15,7 +15,7 @@ No model loaded, no stack started, no GPU work. Decisions come from the code, th
 8. **FIXED** - `vault\80 Work on the project\Logs\Phase 9 - Log.md:1337` no longer says "test fixed at 14:31"; it now says the test was corrected after that run, no log exists for the correction itself, and it happened before the isolation copies at 14:32:39-14:34:52 that passed.
 9. **FIXED** - `vault\50 Graph\Graph and Graph RAG.md` headings are now in order: Fix pass 1 (`:177`), Fix pass 7 (`:181`), Fix pass 8 (`:185`), Fix pass 9 (`:189`), Fix pass 10 (`:193`).
 10. **FIXED** - `GamePlan\README.md:21` now lists `24-swarm-round10-*.md` and `25-fix-pass10.md`; the loop row (`:70`) says fix passes 1 to 10 done.
-11. **FIXED** - `GamePlan\23-fix-pass9.md`: `:14` guard range `phase9_service_guard_test.py:232-304`; `:15` and `:58` console file `logs\fix-pass9-neg-vault-reset-no-reason.out`; item 8 row (`:20`) no longer cites `scripts\phase9_service_guard_test.py:309` (the port-pick line already belongs to item 2).
+11. **FIXED (wrong ref claim corrected in fix pass 11)** - `GamePlan\23-fix-pass9.md`: `:15` and `:58` console file `logs\fix-pass9-neg-vault-reset-no-reason.out`; item 8 row (`:20`) no longer cites `scripts\phase9_service_guard_test.py:309` (the port-pick line already belongs to item 2). The pass-10 claim that it fixed the `:14` guard range was wrong: it wrote `phase9_service_guard_test.py:232-304` and `service_guard.py:336-520`, which had already drifted. Fix pass 11 sets the true current lines: `guarded_unit_checks` at `scripts\phase9_service_guard_test.py:381-605`, calls at `:773-775`, port call at `:756`, `service_guard.py:509-716`, vault write `scripts\phase2_vault_check.py:383-390,431` (see `27-fix-pass11.md` item 8).
 
 ## Files changed
 
@@ -46,9 +46,14 @@ No model loaded, no stack started, no GPU work. Decisions come from the code, th
 
 Broken copy: a scratch copy of the guard suite with `chunked_accepted_4kb_200` forced false exited 1, printed `RESULT: FAIL`, and kept `logs\phase9-service-guard-test.fail-20261221-185921-5104.json` with `failure_summary` (no `traceback` key); console `logs\fix-pass10-neg-guard.out`. The scratch copy was deleted.
 
+## Round-11 notes (added in fix pass 11)
+
+- Intermediate failed guard run: the fresh pass-10 guard run failed 2 of 74 checks (`jspace_requested_existed_before_prune`, `jspace_requested_pruned_not_reused`) and kept `logs\phase9-service-guard-test.fail-20261221-190046-10640.json`; the passing run tabled above replaced it. Cause: same-second J-Space workspaces were ordered by a random id suffix. Fix pass 11 adds a monotonic `seq` counter to each workspace record (see `27-fix-pass11.md` item 2).
+- Port-collision risk left open: `test_port_base` chose its base as `20000 + (pid % 700) * 40`, so two suite copies whose PIDs differed by a multiple of 700 (for example 1488 and 8488 both gave 23520) could share ports and talk to each other's services (two-copy proof 16/18, `logs\round11-b-iso-phase9_service-guard_test-a.out` and `logs\round11-b-iso-phase9_service-guard_test-b.out`). Fix pass 11 replaces this with an OS-assigned seed and an exclusive claim file; the two-copy proof is 18/18 (see `27-fix-pass11.md` item 1).
+
 ## Left open
 
-- Test-port probe/start window kept by design; reason written once in `service_guard.test_port_base`.
+- Test-port probe/start window kept by design; reason written once in `service_guard.test_port_base`. The PID-collision part of this risk is closed in fix pass 11 (see above).
 - A hard kill between the J-Space move to `.trash` and the save still has no startup sweep.
 - Round 4: N1, N7, N8, N18, "N14 PARTLY", "N17 PARTLY". Round 2: W3. Round 8 tests NOTE 3 history.
 - Live/GPU/browser checks (not run in this pass by rule) and owner decisions (revenue cap, two model-licence TODOs, CUDA EULA terms, upstream copyright string, publish target, fresh-start proof and licence sign-off).

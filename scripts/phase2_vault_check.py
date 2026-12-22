@@ -33,6 +33,10 @@ passing run. A failed run (including a reset run that fails a floor or another
 check) keeps the previous totals in the run JSON, and a reset record or
 reset-log line is written only after the run passed; a missing reason keeps
 the previous totals too, so the next run still enforces the 10% drop check.
+Fix pass 11: a reset-log append failure fails the run and keeps the baseline,
+and an unreadable or incomplete previous run JSON fails the run loudly (it
+never silently skips the 10% drop check); --reset-baseline REASON is the
+explicit way to start a new baseline from an unreadable previous file.
 
 Always writes logs/phase2-vault-check.json (also when an error happens) and exits
 1 when any check fails.
@@ -149,15 +153,28 @@ def main(argv=None):
     checks = res["checks"]
     details = res["details"]
     prev_details = {}
+    prev_error = None
     failed_copy = None
     reset_record = None
     reset_candidate = None
     reset_reason = None
-    try:
-        if OUT_JSON.is_file():
-            prev_details = json.loads(OUT_JSON.read_text(encoding="utf-8")).get("details") or {}
-    except Exception:
-        prev_details = {}
+    if OUT_JSON.is_file():
+        try:
+            prev_raw = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+            if not isinstance(prev_raw, dict):
+                raise ValueError("previous run JSON is not an object")
+            pd = prev_raw.get("details")
+            if not isinstance(pd, dict):
+                raise ValueError("previous run JSON has no details object")
+            missing_prev = [k for k in ("vault_notes", "public_files_scanned", "log_refs_checked")
+                            if not isinstance(pd.get(k), int) or isinstance(pd.get(k), bool) or pd.get(k) <= 0]
+            if missing_prev:
+                raise ValueError("previous totals missing or not positive whole numbers: "
+                                 + ", ".join(missing_prev))
+            prev_details = pd
+        except Exception as e:
+            prev_error = f"{type(e).__name__}: {e}"
+            prev_details = {}
     # Fix pass 10: seed details with the previous totals before anything can
     # fail, so an error result (for example a missing --reset-baseline reason)
     # or a failed run never wipes the stored baseline the 10% drop check reads.
@@ -168,6 +185,7 @@ def main(argv=None):
                     "public_files_scanned": seed_previous["public_files"],
                     "log_refs_checked": seed_previous["log_refs"],
                     "previous_totals": seed_previous,
+                    "previous_run_error": prev_error,
                     "baseline_reset": None})
     if "--reset-baseline" in args:
         idx = args.index("--reset-baseline")
@@ -176,6 +194,11 @@ def main(argv=None):
         reset_reason = args[idx + 1].strip()
         details["baseline_reset_requested"] = reset_reason
     try:
+        if prev_error and reset_reason is None:
+            raise RuntimeError(
+                f"previous run JSON is not usable ({prev_error}); the 10% drop check cannot "
+                f"run, so this run fails and the baseline is not moved; fix the file or run "
+                f"with --reset-baseline REASON")
         notes = sorted(glob.glob(os.path.join(str(VAULT), "**", "*.md"), recursive=True))
         names = set()
         for p in notes:
@@ -300,6 +323,35 @@ def main(argv=None):
     finally:
         res["pass"] = bool(checks) and all(v is True for v in checks.values()) and not res.get("error")
         res["finished"] = now()
+        # Fix pass 11: a reset-log append failure fails the run and keeps the
+        # baseline. The log line is written (and flushed) before the reset is
+        # recorded or the baseline moves; a failed append is rolled back.
+        if res["pass"] and reset_candidate is not None:
+            try:
+                RESET_LOG.parent.mkdir(parents=True, exist_ok=True)
+                log_line = json.dumps(reset_candidate, ensure_ascii=False) + "\n"
+                start_size = RESET_LOG.stat().st_size if RESET_LOG.exists() else 0
+                try:
+                    with open(RESET_LOG, "a", encoding="utf-8") as f:
+                        f.write(log_line)
+                        f.flush()
+                        os.fsync(f.fileno())
+                except Exception:
+                    try:
+                        if RESET_LOG.exists() and RESET_LOG.stat().st_size > start_size:
+                            with open(RESET_LOG, "r+b") as f:
+                                f.truncate(start_size)
+                    except Exception:
+                        pass
+                    raise
+            except Exception as e:
+                res["baseline_reset_log_error"] = f"{type(e).__name__}: {e}"
+                res["error"] = ("baseline reset log append failed: "
+                                + res["baseline_reset_log_error"] + "; baseline kept")
+                res["pass"] = False
+            else:
+                reset_record = reset_candidate
+                res["baseline_reset"] = reset_record
         if not res["pass"] and not res.get("traceback"):
             res["failure_summary"] = sg.check_failure_summary(res)
         # Fix pass 10: the baseline (the totals the next run reads) moves only
@@ -312,21 +364,17 @@ def main(argv=None):
                                ("public_files", "public_files_scanned"),
                                ("log_refs", "log_refs_checked")):
                 prev_val = seed_previous.get(key)
-                kept[field] = cur[key] if res["pass"] else (prev_val if isinstance(prev_val, int) else cur[key])
+                if res["pass"]:
+                    kept[field] = cur[key]
+                elif isinstance(prev_val, int) and not isinstance(prev_val, bool):
+                    kept[field] = prev_val
+                elif prev_error:
+                    kept[field] = None
+                else:
+                    kept[field] = cur[key]
             details.update(kept)
             details["baseline_updated"] = bool(res["pass"])
-            if res["pass"] and reset_candidate is not None:
-                reset_record = reset_candidate
-                res["baseline_reset"] = reset_record
-                details["baseline_reset"] = reset_record
-                try:
-                    RESET_LOG.parent.mkdir(parents=True, exist_ok=True)
-                    with open(RESET_LOG, "a", encoding="utf-8") as f:
-                        f.write(json.dumps(reset_record, ensure_ascii=False) + "\n")
-                except Exception as e:
-                    res["baseline_reset_log_error"] = f"{type(e).__name__}: {e}"
-            else:
-                details["baseline_reset"] = None
+            details["baseline_reset"] = reset_record if res["pass"] and reset_record is not None else None
         try:
             OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
             # Fix pass 9: shared sg.write_log writes the .fail copy before the replace,
@@ -348,6 +396,11 @@ def main(argv=None):
               f"new={br['new_totals']} reason={br['reason']}")
     elif details.get("baseline_reset_requested"):
         print("BASELINE RESET: not recorded (run failed; baseline kept)")
+    if res.get("baseline_reset_log_error"):
+        print("BASELINE RESET LOG ERROR:", res["baseline_reset_log_error"], "- baseline kept")
+    if details.get("previous_run_error"):
+        label = "PREVIOUS RUN WARNING" if res["pass"] else "PREVIOUS RUN ERROR"
+        print(label + ":", details["previous_run_error"])
     print("drift floors:", details.get("drift_floors"),
           "max drop share:", details.get("max_drop_share"))
     for m in details.get("drift_messages", []):

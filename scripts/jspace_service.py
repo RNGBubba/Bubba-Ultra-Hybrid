@@ -40,6 +40,9 @@ Admin: GET /health, GET /stats, POST /admin/shutdown.
 Each workspace is one JSON file: <workspace-id>.json with task, created/updated
 timestamps and an ordered list of numbered steps. Writes use a temp file in the
 same folder and os.replace, so a crash cannot leave a half-written workspace.
+Fix pass 11: each new record also stores a monotonic `seq` counter, so workspaces
+created in the same clock tick sort and prune in real creation order instead of
+by the random part of their id.
 
 Run: python -B scripts/jspace_service.py [--config PATH] [--port N] [--data-dir PATH]
 """
@@ -202,6 +205,15 @@ class JSpaceStore:
         self.started = now_str()
         self.request_count = 0
         self.pruned_total = 0
+        self.seq_counter = 0
+        for p in sorted(self.data_dir.glob("*.json")):
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            seq_val = rec.get("seq") if isinstance(rec, dict) else None
+            if isinstance(seq_val, int) and not isinstance(seq_val, bool) and seq_val > self.seq_counter:
+                self.seq_counter = seq_val
 
     def log(self, msg):
         line = f"{now_str()} {msg}"
@@ -257,22 +269,32 @@ class JSpaceStore:
         return sorted([p for p in self.data_dir.glob("*.json") if p.is_file()])
 
     def _sorted_workspaces(self):
-        """Workspace files ordered oldest first (updated time, fallback mtime, name)."""
+        """Workspace files ordered oldest first (stamp, seq counter, mtime, name).
+
+        Fix pass 11: a new record stores a monotonic `seq` counter, so two
+        workspaces created in the same clock tick sort in real creation order
+        instead of by the random part of their id. Older records without `seq`
+        use -1 and keep the mtime and name order.
+        """
         files = self._files()
 
         def key(p):
             stamp = ""
+            seq_val = -1
             try:
                 rec = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(rec, dict):
                     stamp = str(rec.get("updated") or rec.get("created") or "")
+                    raw_seq = rec.get("seq")
+                    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
+                        seq_val = raw_seq
             except Exception:
                 pass
             try:
                 mtime = p.stat().st_mtime
             except OSError:
                 mtime = 0.0
-            return (stamp == "", stamp, mtime, p.name)
+            return (stamp == "", stamp, seq_val, mtime, p.name)
 
         return sorted(files, key=key)
 
@@ -397,7 +419,9 @@ class JSpaceStore:
                 ws = requested_label if (requested_label and not requested_existed_before and not requested_pruned) \
                     else self._new_id()
                 path = self.data_dir / f"{ws}.json"
-                rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(), "steps": []}
+                self.seq_counter += 1
+                rec = {"workspace": ws, "task": task, "created": iso_now(), "updated": iso_now(),
+                       "seq": self.seq_counter, "steps": []}
                 self._save(rec, path)
             except Exception as save_error:
                 stranded = restore_moved()
@@ -502,13 +526,18 @@ class JSpaceStore:
                     rec = json.loads(p.read_text(encoding="utf-8"))
                 except Exception:
                     continue
+                raw_seq = rec.get("seq")
                 items.append({
                     "workspace": rec.get("workspace", p.stem),
                     "task": clip(rec.get("task", ""), 240),
                     "step_count": len(rec.get("steps") or []),
                     "updated_at": rec.get("updated"),
+                    "_seq": raw_seq if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) else -1,
                 })
-            items.sort(key=lambda x: (x.get("updated_at") or "", x.get("workspace") or ""), reverse=True)
+            items.sort(key=lambda x: (x.get("updated_at") or "", x.get("_seq", -1),
+                                      x.get("workspace") or ""), reverse=True)
+            for item in items:
+                item.pop("_seq", None)
             return {"ok": True, "count": len(items), "workspaces": items}
 
     def stats(self):
@@ -558,8 +587,13 @@ def make_handler(store):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             # Fix pass 10: tell a client with an unread body that the connection closes.
-            if self.command == "POST" and status in (403, 413, 415):
+            # Fix pass 11: a 400 for an incomplete chunked body also closes.
+            close_reply = self.command == "POST" and (
+                status in (403, 413, 415)
+                or (status == 400 and getattr(self, "_body_incomplete", False)))
+            if close_reply:
                 self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
             self.wfile.write(raw)
             self._log_entry = {

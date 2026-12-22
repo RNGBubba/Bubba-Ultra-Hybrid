@@ -194,6 +194,10 @@ No model was loaded. The graph service now drains up to 1 MB (1,048,576 bytes) o
 
 No model was loaded. The graph service now decodes a `Transfer-Encoding: chunked` POST body on an accepted request under the same 2,000,000 byte cap (a small chunked body is parsed; an over-cap chunked body gets 413). Rejected 403/413/415 replies send `Connection: close`, and `sg.close_after_reply` discards the rest of the body for up to 5 s and at most 16 MB, so a slow overflow client still reads the reply and no worker can hang. `run_guarded` catches `KeyboardInterrupt` with a real traceback, a `.fail` copy and exit code 130, and a failure result without details keeps the previous run's details. The graph tools suite stays 20/20; the guard suite is 74/74. See [[Phase 9 - Log]] section 29.
 
+## Fix pass 11 (2026-12-21): shared guard hardening
+
+No model was loaded. The graph service uses the shared request guard, so it picks up the fix pass 11 changes: an over-cap `Content-Length` or chunk size is refused before the body is read (a header-only over-cap POST gets 413 at once), an incomplete or malformed chunked body gets 400 with `Connection: close`, and `run_guarded` always keeps the `.fail` copy and exits 130 on Ctrl+C even when error text or traceback formatting fails. Test ports now come from an OS-assigned seed held by an exclusive claim file, so two suite copies cannot collide. The graph tools suite stays 20/20 and the guard suite is 81/81. See [[Phase 9 - Log]] section 30.
+
 ## Links
 
 - [[Phase 7 - Log]]

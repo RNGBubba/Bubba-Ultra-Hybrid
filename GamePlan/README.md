@@ -18,7 +18,7 @@ Phases 0–9 are complete (Phase 9 complete 2026-12-20); Phase 10 publishing is 
 | `06-audit-2.md` | Audit 2 of draft 2: 1 FAIL item and 3 required fixes, all fixed in draft 3. |
 | `07-audit-3.md` | Audit 3 of draft 3: CLEAN, 0 FAIL items. |
 | `08-audit-4.md` | Audit 4 of draft 4: CLEAN, 0 FAIL items. |
-| `09-swarm-audit-*.md`, `10-swarm-round2-*.md`, `11-swarm-round3-*.md`, `12-swarm-round4-*.md`, `14-swarm-round5-*.md`, `16-swarm-round6-*.md`, `18-swarm-round7-*.md`, `20-swarm-round8-*.md`, `22-swarm-round9-*.md`, `24-swarm-round10-*.md` | Swarm audits of code, tests and docs after fix passes 1 to 9 (rounds 1 to 10, three files each); `13-fix-pass4-a-code-tests.md` and `13-fix-pass4-b-docs.md` are the fix pass 4 reports; `15-fix-pass5.md` is the fix pass 5 report; `17-fix-pass6.md` is the fix pass 6 report; `19-fix-pass7.md` is the fix pass 7 report; `21-fix-pass8.md` is the fix pass 8 report; `23-fix-pass9.md` is the fix pass 9 report; `25-fix-pass10.md` is the fix pass 10 report. |
+| `09-swarm-audit-*.md`, `10-swarm-round2-*.md`, `11-swarm-round3-*.md`, `12-swarm-round4-*.md`, `14-swarm-round5-*.md`, `16-swarm-round6-*.md`, `18-swarm-round7-*.md`, `20-swarm-round8-*.md`, `22-swarm-round9-*.md`, `24-swarm-round10-*.md`, `26-swarm-round11-*.md` | Swarm audits of code, tests and docs after fix passes 1 to 10 (rounds 1 to 11, three files each); `13-fix-pass4-a-code-tests.md` and `13-fix-pass4-b-docs.md` are the fix pass 4 reports; `15-fix-pass5.md` is the fix pass 5 report; `17-fix-pass6.md` is the fix pass 6 report; `19-fix-pass7.md` is the fix pass 7 report; `21-fix-pass8.md` is the fix pass 8 report; `23-fix-pass9.md` is the fix pass 9 report; `25-fix-pass10.md` is the fix pass 10 report; `27-fix-pass11.md` is the fix pass 11 report. |
 | [[Benchmarks]] | Real measured numbers only. Rows exist in the vault note `vault/70 Tests and benchmarks/Benchmarks.md` through Phase 9. |
 
 ## Read order for a new reader
@@ -67,4 +67,4 @@ All app folders come from `config\paths.json`; the default layout keeps everythi
 | draft 2 | 2026-12-17 | Fixed all 8 FAIL items from audit 1; applied mrbubba decisions (system name, drafter slot, 256k load state) and research pass 1. |
 | draft 3 + audit 3 | 2026-12-17 | [[06-audit-2]] fixes applied in draft 3; [[07-audit-3]]: CLEAN, 0 FAIL items. |
 | draft 4 + audit 4 | 2026-12-17 | New-build decision; phases renumbered 0–10; all folders from `config\paths.json`. [[08-audit-4]]: CLEAN, 0 FAIL items. |
-| build 0–9 + fixes | 2026-12-18 to 2026-12-21 | Phases 0–9 built and tested (Phase 9 complete 2026-12-20); fix passes 1 to 10 done. Phase 10 publishing next. |
+| build 0–9 + fixes | 2026-12-18 to 2026-12-21 | Phases 0–9 built and tested (Phase 9 complete 2026-12-20); fix passes 1 to 11 done. Phase 10 publishing next. |
