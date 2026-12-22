@@ -1405,6 +1405,6 @@ Backup before edits: `scripts\backup.py --label "fix pass 9 before edits"` exite
 
 **Left open:** the test-port probe/start window (reason above); round-4 N1, N7, N8, N18, N14 PARTLY, N17 PARTLY; round-2 W3; round-8 tests NOTE 3 history; the live/GPU/browser list; the owner decisions (revenue cap, two model-licence TODOs, CUDA EULA terms, upstream copyright string, publish target, fresh-start proof and licence sign-off). Details in `GamePlan\23-fix-pass9.md` section 3.
 
-**Git:** pass commit `PASS_COMMIT_PENDING` (code, tests, docs, vault and round-9 reports plus `GamePlan\23-fix-pass9.md`); a follow-up record commit adds this hash to the log and report; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
+**Git:** pass commit `17dcb366792a7ab81fe0fe5be3f3bb14f16f5e98` (code, tests, docs, vault and round-9 reports plus `GamePlan\23-fix-pass9.md`); a follow-up record commit adds this hash to the log and report; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 
 Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 42,921,316; 219 public files scanned; 0 unresolved wikilinks; 1,542 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
