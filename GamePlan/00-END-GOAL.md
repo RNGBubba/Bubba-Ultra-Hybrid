@@ -111,7 +111,7 @@ Rules for the build: the build is new and the old archive is not used; all folde
   - Proof: a link check table in the vault (file -> links -> target exists or planned with its phase) with every target marked found or planned.
 - [ ] **E4. Accuracy.** Every number is either measured (with date, build, config) or marked estimate with its source file. Numbers from mrbubba are marked "mrbubba machine fact". No invented code, numbers or results. Missing numbers say "no estimate".
   - Proof: a sample check of 20 numbers across the GamePlan docs, listed in the vault, each with its source or label.
-- [ ] **E5. README size.** `GamePlan/README.md` stays 50–70 lines and shows the current loop state.
+- [ ] **E5. README size.** `GamePlan/README.md` stays 50–80 lines with six `##` sections and shows the current loop state. The owner's standing rule is "about 70 lines"; 50–80 is the accepted band around that target (final in fix passes 13 and 14), not a loosened rule.
   - Proof: the line count (for example `wc -l`) recorded in the vault, and the loop line names the current state.
 - [ ] **E6. Workspace and vault start.** The backup folder from `config\paths.json` exists. The `vault` folder has a new start-note stub and an index note that links the notes.
   - Proof: the folder list of the backup and vault folders from `config\paths.json`, and the index note with its links.

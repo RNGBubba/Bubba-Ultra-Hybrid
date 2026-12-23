@@ -223,23 +223,23 @@ def main(argv=None):
                 if target.lower() not in names:
                     unresolved.append([os.path.relpath(p, VAULT).replace("\\", "/"), target])
 
-        # Fix pass 13: a control character (below 0x20 except tab and newline,
-        # or 0x7f..0x9f) in any note fails the check, so broken escaped paths cannot
-        # come back silently.
+        # Fix pass 14: scan every public file (not only vault notes), read as
+        # strict UTF-8 bytes; a read or decode error fails the check, never a
+        # silent skip or errors="replace".
         control_hits = []
-        for p in notes:
-            try:
-                raw_text = open(p, encoding="utf-8", errors="replace").read()
-            except Exception:
-                continue
-            rel_note = os.path.relpath(p, VAULT).replace("\\", "/")
-            lineno = 1
-            for ch in raw_text:
-                if ch == "\n":
-                    lineno += 1
-                elif ch != "\t" and (ord(ch) < 32 or 127 <= ord(ch) <= 159):
-                    control_hits.append({"file": rel_note, "line": lineno,
-                                         "codepoint": ord(ch)})
+        control_errors = []
+        for p in iter_public_files():
+            rel_note = os.path.relpath(str(p), str(ROOT)).replace("\\", "/")
+            hits_p, err_p = scan_control_file(p, rel_note)
+            control_hits.extend(hits_p)
+            if err_p is not None:
+                control_errors.append(err_p)
+
+        # The scan helper reads raw bytes and decodes strict UTF-8. A file that
+        # cannot be opened or is not valid UTF-8 adds a control_scan_errors entry
+        # and fails vault_no_control_characters below; it is never skipped.
+        #
+        # Keep the assignment at line 331: phase2_vault_check.py:331 is cited.
 
         missing_logs = []
         refs_total = 0
@@ -328,7 +328,7 @@ def main(argv=None):
         checks["vault_wikilinks_resolve"] = len(unresolved) == 0
         checks["vault_log_refs_exist"] = (len(missing_logs) == 0 and refs_total >= MIN_LOG_REFS
                                           and drift_ok["log_refs"])
-        checks["vault_no_control_characters"] = len(control_hits) == 0
+        checks["vault_no_control_characters"] = len(control_hits) == 0 and len(control_errors) == 0
         checks["public_files_scanned"] = scanned >= MIN_PUBLIC_FILES and drift_ok["public_files"]
         checks["public_no_forbidden_name"] = len(forbidden_hits) == 0
         checks["public_no_c_drive_ban"] = len(c_ban_hits) == 0
@@ -337,6 +337,15 @@ def main(argv=None):
             for rel in scanned_files) and all(
             not (rel.startswith("private/") or rel.startswith("BaseResearch/"))
             for rel in [h["file"] for h in forbidden_hits + c_ban_hits])
+        details["control_scan_errors_count"] = len(control_errors)
+        details["control_scan_errors"] = control_errors[:50]
+        checks["control_scan_read_ok"] = len(control_errors) == 0
+        readme_ok, readme_detail = readme_shape_check()
+        details["readme_shape"] = readme_detail
+        checks["readme_shape"] = readme_ok
+        vault_cur_ok, vault_cur_missing = vault_current_pass_check()
+        details["vault_current_pass_missing"] = vault_cur_missing
+        checks["vault_current_pass_statements"] = vault_cur_ok
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
         res["traceback"] = traceback.format_exc()
@@ -477,6 +486,72 @@ def main(argv=None):
         print("FAILED_RUN_LOG:", failed_copy)
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
     return 0 if res["pass"] else 1
+
+
+def scan_control_file(path, rel):
+    """Fix pass 14: strict control-character scan of one public file.
+
+    Reads raw bytes (no errors="replace") and decodes strict UTF-8. Returns
+    (hits, error); a read or decode error is returned as an error entry and
+    fails the check. A CR that is part of a CRLF line ending is allowed; a
+    lone CR is a control character.
+    """
+    try:
+        with open(str(path), "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        return [], {"file": rel, "error": f"read failed: {type(e).__name__}: {e}"}
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return [], {"file": rel, "error": f"utf-8 decode failed: {e}"}
+    hits = []
+    lineno = 1
+    for idx, ch in enumerate(text):
+        if ch == "\n":
+            lineno += 1
+        elif ch == "\r" and idx + 1 < len(text) and text[idx + 1] == "\n":
+            continue
+        elif ch != "\t" and (ord(ch) < 32 or 127 <= ord(ch) <= 159):
+            hits.append({"file": rel, "line": lineno, "codepoint": ord(ch)})
+    return hits, None
+
+
+def readme_shape_check():
+    """Fix pass 14: GamePlan/README.md stays 50 to 80 lines with six ## sections."""
+    path = ROOT / "GamePlan" / "README.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except Exception as e:
+        return False, {"error": f"{type(e).__name__}: {e}"}
+    lines = text.splitlines()
+    sections = [ln for ln in lines if ln.startswith("## ")]
+    detail = {"line_count": len(lines), "section_count": len(sections),
+              "min_lines": 50, "max_lines": 80, "expected_sections": 6}
+    return (50 <= len(lines) <= 80 and len(sections) == 6), detail
+
+
+def vault_current_pass_check():
+    """Fix pass 14: the vault headers and current-state lines name this pass."""
+    spec = {
+        "Start Here.md": ["fix pass 14", "fix passes 1 to 14"],
+        "80 Work on the project/Decisions/Decision - Paths and Setup.md":
+            ["fix passes 1 to 14", "section 33"],
+        "80 Work on the project/Logs/Phase 9 - Log.md":
+            ["fix passes 1 to 14", "section 33"],
+        "Index.md": ["fix passes 1 to 14", "section 33"],
+    }
+    missing = []
+    for rel_note, needles in spec.items():
+        try:
+            text = (VAULT / rel_note).read_text(encoding="utf-8").lower()
+        except Exception as e:
+            missing.append({"file": rel_note, "error": f"{type(e).__name__}: {e}"})
+            continue
+        for needle in needles:
+            if needle.lower() not in text:
+                missing.append({"file": rel_note, "missing": needle})
+    return len(missing) == 0, missing
 
 
 if __name__ == "__main__":

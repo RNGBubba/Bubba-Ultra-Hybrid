@@ -165,6 +165,13 @@ class WorkspaceCapBusy(Exception):
 
 
 class JSpaceStore:
+    # Fix pass 14: the seq lock is mandatory. A process that cannot take the lock
+    # retries for this bounded wait, then fails loudly instead of handing out a
+    # duplicate seq. A lock older than the stale limit is treated as left behind
+    # by a crashed process and removed.
+    _SEQ_LOCK_WAIT_SECONDS = 5.0
+    _SEQ_LOCK_STALE_SECONDS = 30.0
+
     def __init__(self, config_path, host=None, port=None, data_dir=None, log_file=None):
         self.config_path = Path(config_path)
         self.cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
@@ -245,26 +252,39 @@ class JSpaceStore:
         Fix pass 13: a lock file makes read-increment-persist one step, so two
         JSpaceStore instances (same process or two processes) never issue the
         same seq value.
+        Fix pass 14: the lock is mandatory. Lock creation and lock waiting are
+        retried up to _SEQ_LOCK_WAIT_SECONDS; after that the call raises
+        RuntimeError (loud failure) instead of continuing unlocked and writing
+        a duplicate seq value. A lock older than _SEQ_LOCK_STALE_SECONDS is
+        treated as left behind by a crashed process and removed.
         """
         lock = self.seq_counter_file.with_name(".seq_counter.lock")
         fd = None
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + self._SEQ_LOCK_WAIT_SECONDS
+        last_error = None
         while True:
             try:
                 fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 break
             except FileExistsError:
                 try:
-                    if time.time() - lock.stat().st_mtime > 30:
+                    if time.time() - lock.stat().st_mtime > self._SEQ_LOCK_STALE_SECONDS:
                         lock.unlink(missing_ok=True)
                         continue
                 except OSError:
                     pass
-                if time.monotonic() > deadline:
-                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"seq counter lock busy: {lock.name} was not released within "
+                        f"{self._SEQ_LOCK_WAIT_SECONDS:.1f} s; refusing to issue an unlocked seq")
                 time.sleep(0.01)
-            except OSError:
-                break
+            except OSError as e:
+                last_error = e
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"seq counter lock cannot be created: {type(e).__name__}: {e}; "
+                        "refusing to issue an unlocked seq") from e
+                time.sleep(0.01)
         try:
             cur = self.seq_counter
             try:

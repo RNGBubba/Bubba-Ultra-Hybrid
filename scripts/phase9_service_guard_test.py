@@ -199,6 +199,95 @@ def send_raw_http(port, head, body=b"", timeout=6.0):
         sock.close()
 
 
+def _trickled_header_probe(port, path, stop_after=4.0):
+    """Send request headers slowly; return (closed, elapsed, response_bytes).
+
+    A working whole-request deadline closes the connection at about the
+    service timeout (1 s in the live check); broken wiring waits until stop_after.
+    """
+    sock = socket.create_connection(("127.0.0.1", port), timeout=5.0)
+    sock.settimeout(0.05)
+    t0 = time.perf_counter()
+    closed = False
+    got = b""
+    try:
+        sock.sendall((f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n").encode("latin-1"))
+        i = 0
+        while time.perf_counter() - t0 < stop_after:
+            try:
+                chunk = sock.recv(1024)
+                if chunk == b"":
+                    closed = True
+                    break
+                got += chunk
+            except socket.timeout:
+                pass
+            except OSError:
+                closed = True
+                break
+            try:
+                sock.sendall(f"X-Slow-{i}: value-{i}\r\n".encode("latin-1"))
+            except OSError:
+                closed = True
+                break
+            i += 1
+            time.sleep(0.1)
+    finally:
+        sock.close()
+    return closed or bool(got), time.perf_counter() - t0, got
+
+
+def _send_slow_body(port, path, body, origin, ctype="application/json", delay=1.2):
+    """Send an accepted POST body in two parts with a pause; return response + total elapsed."""
+    sock = socket.create_connection(("127.0.0.1", port), timeout=8.0)
+    t0 = time.perf_counter()
+    try:
+        head = (f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                f"Origin: {origin}\r\nContent-Type: {ctype}\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n").encode("latin-1")
+        sock.sendall(head)
+        half = max(1, len(body) // 2)
+        sock.sendall(body[:half])
+        time.sleep(delay)
+        sock.sendall(body[half:])
+        st, hdrs, resp_body, _el = read_raw_response(sock, timeout=8.0)
+        return st, hdrs, resp_body, time.perf_counter() - t0
+    except (socket.timeout, OSError):
+        return None, {}, b"", time.perf_counter() - t0
+    finally:
+        sock.close()
+
+
+def _deadline_live_probe(port1, path, origin_bad, slow_port, slow_path, slow_body, slow_origin):
+    """Fix pass 14: run the four runtime deadline probes against one service.
+
+    port1 is a 1 s timeout copy; slow_port is a 30 s timeout copy. Returns
+    (ok, details): trickled headers closed 0.7..2.5 s, 70 KB header 431 under
+    0.5 s, rejected stalled POST 403 close 0.5..3.0 s, accepted slow body 200
+    after 1..4 s.
+    """
+    closed, el_close, _got = _trickled_header_probe(port1, path)
+    big_head = (f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port1}\r\n"
+                f"Origin: http://127.0.0.1:8089\r\nContent-Type: application/json\r\n"
+                f"X-Big: {'a' * 70000}\r\nContent-Length: 2\r\n\r\n").encode("latin-1")
+    st_big, _hb, _bb, el_big = send_raw_http(port1, big_head, b"{}", timeout=5.0)
+    stall_head = (f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port1}\r\n"
+                  f"Origin: {origin_bad}\r\nContent-Type: application/json\r\n"
+                  f"Content-Length: 1000\r\n\r\n").encode("latin-1")
+    st_st, h_st, _bs, el_st = send_raw_http(port1, stall_head, b"", timeout=8.0)
+    st_slow, _hsl, _bsl, el_slow = _send_slow_body(slow_port, slow_path, slow_body, slow_origin)
+    ok = bool(
+        closed and 0.7 <= el_close <= 2.5
+        and st_big == 431 and el_big < 0.5
+        and st_st == 403 and (h_st.get("connection") or "").lower() == "close"
+        and 0.5 <= el_st <= 3.0
+        and st_slow == 200 and 1.0 <= el_slow <= 4.0)
+    return ok, {"trickle_closed": closed, "trickle_elapsed": round(el_close, 3),
+                "big_status": st_big, "big_elapsed": round(el_big, 3),
+                "stalled_status": st_st, "stalled_elapsed": round(el_st, 3),
+                "slow_status": st_slow, "slow_elapsed": round(el_slow, 3)}
+
+
 def jspace_atomic_unit_checks(checks):
     """Fix pass 9: J-Space prune is all or nothing (locked, vanished, failed save)."""
     import jspace_service as js
@@ -731,6 +820,88 @@ def guarded_unit_checks(checks):
         s_a1 == 1 and s_b1 == 2 and s_a2 == 3 and len({s_a1, s_b1, s_a2}) == 3
         and int((data_a / ".seq_counter").read_text(encoding="utf-8").strip()) == 3)
 
+    # Fix pass 14 (round-14 W1): lock creation failure and a fresh foreign lock
+    # must fail loudly after the bounded wait, never write a workspace or a
+    # duplicate seq. Two real processes still issue 24 unique seqs (1 to 24).
+    store_lk, data_lk, _cfg_lk = _mk_jstore("lockdeny")
+    orig_os_open = js.os.open
+    deny_calls = {"n": 0}
+
+    def _deny_lock(path, flags, *args, **kwargs):
+        if str(path).replace("\\", "/").endswith(".seq_counter.lock"):
+            deny_calls["n"] += 1
+            raise PermissionError(13, "lock denied by test")
+        return orig_os_open(path, flags, *args, **kwargs)
+
+    old_lock_wait = js.JSpaceStore._SEQ_LOCK_WAIT_SECONDS
+    js.JSpaceStore._SEQ_LOCK_WAIT_SECONDS = 0.2
+    err_deny = err_busy = None
+    busy_lock_kept = False
+    try:
+        js.os.open = _deny_lock
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                store_lk.open_workspace({"task": "lock deny"})
+            except Exception as e:
+                err_deny = e
+        js.os.open = orig_os_open
+        lock_path = data_lk / ".seq_counter.lock"
+        lock_path.write_text("foreign process lock", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                store_lk.open_workspace({"task": "lock busy"})
+            except Exception as e:
+                err_busy = e
+        busy_lock_kept = lock_path.exists()
+        lock_path.unlink(missing_ok=True)
+    finally:
+        js.os.open = orig_os_open
+        js.JSpaceStore._SEQ_LOCK_WAIT_SECONDS = old_lock_wait
+    lock_ws = [p.name for p in data_lk.glob("*.json")]
+    checks["jspace_seq_lock_failure_raises"] = bool(
+        isinstance(err_deny, RuntimeError) and "lock" in str(err_deny).lower()
+        and deny_calls["n"] >= 2
+        and isinstance(err_busy, RuntimeError) and "busy" in str(err_busy).lower()
+        and busy_lock_kept and not lock_ws
+        and not (data_lk / ".seq_counter.lock").exists())
+
+    _proc_store, proc_data, proc_cfg = _mk_jstore("seqproc", cap=50)
+    worker_code = (
+        "import json, sys\n"
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+        "import jspace_service as js\n"
+        f"s = js.JSpaceStore({str(proc_cfg)!r}, log_file={str(proc_data / 'worker.log')!r})\n"
+        "vals = []\n"
+        "for i in range(12):\n"
+        "    w = s.open_workspace({'task': f'proc {i}'})\n"
+        "    vals.append(json.loads((s.data_dir / (w['workspace'] + '.json')).read_text(encoding='utf-8'))['seq'])\n"
+        "print('SEQS:' + json.dumps(vals))\n")
+    proc_handles = [subprocess.Popen(
+        [sys.executable, "-B", "-c", worker_code], cwd=str(bp.ROOT),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    proc_seqs = []
+    proc_rcs = []
+    proc_errs = []
+    for handle in proc_handles:
+        try:
+            out_p, err_p = handle.communicate(timeout=40)
+        except subprocess.TimeoutExpired:
+            handle.kill()
+            out_p, err_p = handle.communicate()
+        proc_rcs.append(handle.returncode)
+        seq_lines = [ln[5:] for ln in out_p.splitlines() if ln.startswith("SEQS:")]
+        if seq_lines:
+            proc_seqs.extend(json.loads(seq_lines[-1]))
+        else:
+            proc_errs.append(err_p[-300:])
+    proc_ws = [p.name for p in proc_data.glob("*.json")]
+    checks["jspace_two_processes_seq_unique"] = bool(
+        proc_rcs == [0, 0] and not proc_errs and len(proc_seqs) == 24
+        and sorted(proc_seqs) == list(range(1, 25)) and len(set(proc_seqs)) == 24
+        and len(proc_ws) == 24
+        and int((proc_data / ".seq_counter").read_text(encoding="utf-8").strip()) == 24
+        and not (proc_data / ".seq_counter.lock").exists())
+
     # Fix pass 13 (round-12 N3): a non-object JSON workspace file is skipped by
     # list_workspaces and stats instead of raising AttributeError.
     store_nj, data_nj, _cfg_nj = _mk_jstore("nonobj")
@@ -797,8 +968,7 @@ def guarded_unit_checks(checks):
     finally:
         sg.write_log = original_write
     sig_copies = sorted(sig_dir.glob("sig.fail-*.json"))
-    sig_newest = max(sig_copies, key=lambda p: p.stat().st_mtime_ns) if sig_copies else None
-    sig_data = json.loads(sig_newest.read_text(encoding="utf-8")) if sig_newest else {}
+    sig_datas = [json.loads(p.read_text(encoding="utf-8")) for p in sig_copies]
     buf6 = io.StringIO()
     with contextlib.redirect_stdout(buf6):
         rc_clean = sg._finish_guarded_fail(
@@ -809,12 +979,42 @@ def guarded_unit_checks(checks):
     clean_data = json.loads(clean_copies[-1].read_text(encoding="utf-8")) if clean_copies else {}
     checks["sigint_during_fail_write_recorded_per_run"] = bool(
         rc_sig == 130 and sig_calls["n"] >= 2 and len(sig_copies) >= 1
-        and sig_data.get("interrupts_during_fail_write", 0) >= 1
-        and sig_data.get("exit_code") == 130
+        and all(d.get("interrupts_during_fail_write", 0) >= 1 for d in sig_datas)
+        and all(d.get("exit_code") == 130 for d in sig_datas)
         and "INTERRUPTS_DURING_FAIL_WRITE:" in buf5.getvalue()
         and rc_clean == 1 and len(clean_copies) == 1
         and "interrupts_during_fail_write" not in clean_data
         and clean_data.get("exit_code") == 1)
+
+    # Fix pass 14: two Ctrl+C keys during the failure write count as 2, and
+    # every kept .fail copy carries the final count (no stale copy without it).
+    two_dir = out_dir / "sigint_two"
+    two_dir.mkdir(parents=True, exist_ok=True)
+    two_calls = {"n": 0}
+
+    def write_with_two_sigints(path, text, failed=False):
+        two_calls["n"] += 1
+        if two_calls["n"] <= 2:
+            signal.raise_signal(signal.SIGINT)
+        return original_write(path, text, failed=failed)
+
+    buf7 = io.StringIO()
+    sg.write_log = write_with_two_sigints
+    try:
+        with contextlib.redirect_stdout(buf7):
+            rc_two = sg._finish_guarded_fail(
+                {"started": "a", "finished": "b", "checks": {"two": False},
+                 "error": "two sigint probe", "traceback": "Traceback",
+                 "pass": False}, [two_dir / "two.json"], 130)
+    finally:
+        sg.write_log = original_write
+    two_copies = sorted(two_dir.glob("two.fail-*.json"))
+    two_datas = [json.loads(p.read_text(encoding="utf-8")) for p in two_copies]
+    checks["sigint_two_interrupts_recorded_as_two"] = bool(
+        rc_two == 130 and two_calls["n"] >= 3 and len(two_copies) == 1
+        and all(d.get("interrupts_during_fail_write") == 2 for d in two_datas)
+        and all(d.get("exit_code") == 130 for d in two_datas)
+        and "INTERRUPTS_DURING_FAIL_WRITE: 2" in buf7.getvalue())
 
     # Fix pass 13: header reads share the whole-request deadline.
     wh = DeadlineHandler()
@@ -871,31 +1071,54 @@ def guarded_unit_checks(checks):
     checks["atexit_claim_release_keeps_later_and_removes_own"] = bool(
         bool(own_text) and removed_own and kept_later)
 
-    # Fix pass 13: the OS port seed is mapped into 20000..48000, so it is usable
-    # on Windows (the dynamic range starts at 49152) instead of always falling back.
+    # Fix pass 13, strengthened in fix pass 14: the OS seed maps to an exact
+    # block, not just any multiple of 40 (a broken seed that falls back to 20000
+    # stays in the same modulo class and used to pass). The PID fallback is also
+    # proven to run after 20 failed binds (the bind error is caught in the loop).
     offsets6 = (0, 2, 4, 6)
     lo_seed, hi_seed = 20000, 48000 - max(offsets6)
     span_seed = ((hi_seed - lo_seed) // 40 + 1) * 40
-    real_seed_port = sg._os_free_port()
     old_os_port = sg._os_free_port
-    seeded_base = real_base = None
-    fp_seed = None
+    real_seed_port = old_os_port()
+    seed_cases = {12345: 32320, 49840: 41840, 61202: 25200}
+    seeded_values = {}
+    real_base = fp_seed = fallback_base = None
+    fallback_pid = 2001
+    fallback_expected = 20000 + (fallback_pid % 700) * 40
+    fallback_calls = {"n": 0}
     try:
-        sg._os_free_port = lambda: 12345
-        seeded_base = sg.test_port_base(1488, offsets6)
+        for seed_value in seed_cases:
+            sg._os_free_port = (lambda v=seed_value: v)
+            got = sg.test_port_base(1488, offsets6)
+            seeded_values[seed_value] = got
+            sg._release_test_base(got)
         sg._os_free_port = lambda: real_seed_port
         real_base = sg.test_port_base(8488, offsets6)
         fp_seed = sg.pick_free_port(1488)
+
+        def failing_os_port():
+            fallback_calls["n"] += 1
+            raise OSError(10048, "simulated bind failure: no free port")
+
+        sg._os_free_port = failing_os_port
+        fallback_base = sg.test_port_base(fallback_pid, offsets6)
     finally:
         sg._os_free_port = old_os_port
-        for bb in (seeded_base, real_base, fp_seed):
+        for bb in (real_base, fp_seed, fallback_base):
             if bb is not None:
                 sg._release_test_base(bb)
     expected_seed_base = lo_seed + ((12345 % span_seed) // 40) * 40
     checks["test_port_base_seed_in_range"] = bool(
-        lo_seed <= expected_seed_base <= hi_seed and expected_seed_base % 40 == 0 and lo_seed <= seeded_base <= hi_seed
-        and (seeded_base - expected_seed_base) % 40 == 0 and lo_seed <= real_base <= hi_seed
-        and lo_seed <= fp_seed <= 48000 and 20000 <= real_seed_port <= 65535)
+        expected_seed_base == 32320
+        and seeded_values.get(12345) == expected_seed_base
+        and seeded_values.get(49840) == 41840
+        and seeded_values.get(61202) == 25200
+        and all(lo_seed <= v <= hi_seed and v % 40 == 0 for v in seeded_values.values())
+        and lo_seed <= real_base <= hi_seed and real_base % 40 == 0
+        and lo_seed <= fp_seed <= 48000 and fp_seed % 40 == 0
+        and 20000 <= real_seed_port <= 65535
+        and fallback_calls["n"] == 20 and fallback_base == fallback_expected
+        and lo_seed <= fallback_base <= hi_seed and fallback_base % 40 == 0)
 
     # Fix pass 13: a terminated PID is not alive while this process still holds
     # the Popen handle (OpenProcess still succeeds on Windows then).
@@ -1504,8 +1727,11 @@ def main():
                               f"Origin: http://evil.example\r\nContent-Type: application/json\r\n"
                               f"Transfer-Encoding: chunked\r\n\r\n").encode("latin-1")
             st_dh, h_dh, _bdh, _eldh = send_raw_http(JSPACE_PORT, drain_hex_head, b"+1F\r\n")
+            # Fix pass 14: a broken drain strict-hex regex (0x prefix accepted)
+            # waits at the 1 s drain cap, so the reply must be fast (< 0.6 s).
             checks["drain_rejected_chunked_strict_hex"] = bool(
-                st_dh == 403 and (h_dh.get("connection") or "").lower() == "close")
+                st_dh == 403 and (h_dh.get("connection") or "").lower() == "close"
+                and _eldh < 0.6)
             # Fix pass 13: a rejected POST whose body stalls gets its 403 within the
             # 1 s pre-reply drain cap, not the full 30 s request timeout.
             stall_head = (f"POST /tools/jspace_list HTTP/1.1\r\nHost: 127.0.0.1:{JSPACE_PORT}\r\n"
@@ -1551,6 +1777,82 @@ def main():
                     break
         res["reject_stress"] = {"requests": 400, "ok": stress_ok, "errors": stress_errors[:5]}
         checks["reject_post_large_body_no_abort"] = stress_ok
+
+        # Fix pass 14 (round-14 N3): runtime header-deadline checks on graph,
+        # memory and website through real 1 s and 30 s timeout service copies.
+        extra_base = sg.test_port_base(os.getpid(), (0, 2, 4, 6))
+        extra_graph_port = extra_base
+        extra_mem_port = extra_base + 2
+        extra_web1_port = extra_base + 4
+        extra_web30_port = extra_base + 6
+        live_dir = TEST_DIR / "deadline_live"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        for sub_name in ("graph", "memory", "web1_data", "web30_data"):
+            (live_dir / sub_name).mkdir(parents=True, exist_ok=True)
+
+        graph1_cfg = json.loads(json.dumps(graph_cfg))
+        graph1_cfg["service"].update({
+            "request_timeout_s": 1,
+            "database": f"{TEST_REL}/deadline_live/graph/graph.db",
+            "data_dir": f"{TEST_REL}/deadline_live/graph",
+            "log_file": f"{TEST_REL}/deadline_live/graph/service.log",
+            "request_log": f"{TEST_REL}/deadline_live/graph/requests.jsonl",
+        })
+        graph1_cfg_path = TEST_DIR / "graph_1s.json"
+        graph1_cfg_path.write_text(json.dumps(graph1_cfg, indent=2), encoding="utf-8")
+
+        mem1_cfg = json.loads(json.dumps(mem_cfg))
+        mem1_cfg["service"].update({
+            "request_timeout_s": 1,
+            "database": f"{TEST_REL}/deadline_live/memory/memory.db",
+            "data_dir": f"{TEST_REL}/deadline_live/memory",
+            "log_file": f"{TEST_REL}/deadline_live/memory/service.log",
+            "request_log": f"{TEST_REL}/deadline_live/memory/requests.jsonl",
+        })
+        mem1_cfg_path = TEST_DIR / "memory_1s.json"
+        mem1_cfg_path.write_text(json.dumps(mem1_cfg, indent=2), encoding="utf-8")
+
+        web_base_cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
+        web_cfg_paths = {}
+        for web_label, web_timeout in (("web1", 1), ("web30", 30)):
+            web_cfg = json.loads(json.dumps(web_base_cfg))
+            web_cfg["service"].update({
+                "request_timeout_s": web_timeout,
+                "data_dir": f"{TEST_REL}/deadline_live/{web_label}_data",
+                "log_file": f"{TEST_REL}/deadline_live/{web_label}.log",
+                "request_log": f"{TEST_REL}/deadline_live/{web_label}_requests.jsonl",
+            })
+            web_cfg_path = TEST_DIR / f"{web_label}.json"
+            web_cfg_path.write_text(json.dumps(web_cfg, indent=2), encoding="utf-8")
+            web_cfg_paths[web_label] = web_cfg_path
+
+        eg_proc, eg_log = start(bp.ROOT / "scripts/graph_service.py", graph1_cfg_path,
+                                 extra_graph_port, extra_graph_port)
+        procs.append((eg_proc, eg_log, extra_graph_port))
+        em_proc, em_log = start(bp.ROOT / "scripts/memory_service.py", mem1_cfg_path,
+                                 extra_mem_port, extra_mem_port)
+        procs.append((em_proc, em_log, extra_mem_port))
+        w1_proc, w1_log = start(bp.ROOT / "scripts/website_service.py", web_cfg_paths["web1"],
+                                 extra_web1_port, extra_web1_port)
+        procs.append((w1_proc, w1_log, extra_web1_port))
+        w30_proc, w30_log = start(bp.ROOT / "scripts/website_service.py", web_cfg_paths["web30"],
+                                   extra_web30_port, extra_web30_port)
+        procs.append((w30_proc, w30_log, extra_web30_port))
+
+        ok_dg, det_dg = _deadline_live_probe(
+            extra_graph_port, "/tools/graph_search", "http://evil.example",
+            GRAPH_PORT, "/tools/graph_search", b'{"query":"x"}', "http://127.0.0.1:8089")
+        checks["live_header_deadline_graph"] = ok_dg
+        ok_dm, det_dm = _deadline_live_probe(
+            extra_mem_port, "/admin/unload", "http://evil.example",
+            MEM_PORT, "/admin/unload", b"{}", "http://127.0.0.1:8089")
+        checks["live_header_deadline_memory"] = ok_dm
+        ok_dw, det_dw = _deadline_live_probe(
+            extra_web1_port, "/admin/shutdown", "http://evil.example",
+            extra_web30_port, "/admin/shutdown", b"{}",
+            f"http://127.0.0.1:{extra_web30_port}")
+        checks["live_header_deadline_website"] = ok_dw
+        res["deadline_live"] = {"graph": det_dg, "memory": det_dm, "website": det_dw}
         # live models/db untouched by guard probes
         checks["live_memory_db_unchanged"] = sha(bp.MEMORY / "memory.db") == live_mem_main
         checks["live_graph_db_unchanged"] = sha(bp.GRAPH / "graph.db") == live_graph_main

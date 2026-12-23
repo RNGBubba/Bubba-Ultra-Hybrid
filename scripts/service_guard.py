@@ -752,7 +752,13 @@ def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
     span = ((hi - lo) // 40 + 1) * 40
     seed_base = None
     for _ in range(20):
-        seed = _os_free_port()
+        # Fix pass 14: a failed bind (OSError, for example 10048) is caught
+        # inside the retry loop, so the documented PID fallback below really
+        # can run after 20 failed binds instead of escaping from test_port_base.
+        try:
+            seed = _os_free_port()
+        except OSError:
+            continue
         # Fix pass 13: map the OS seed into the test range. The old rounding
         # max(lo, seed // 40 * 40) was always above 48000 on Windows because the
         # OS dynamic range starts at 49152, so every base came from the PID
@@ -993,12 +999,32 @@ def _finish_guarded_fail(res, out_paths, exit_code):
         return got
 
     try:
-        if interrupts[0]:
-            res["interrupts_during_fail_write"] = interrupts[0]
-        copies = _write_outputs()
-        if interrupts[0] != res.get("interrupts_during_fail_write", 0):
-            res["interrupts_during_fail_write"] = max(1, interrupts[0])
+        # Fix pass 14: keep writing until the interrupt count is stable, and
+        # remove the intermediate .fail copies from earlier attempts, so every
+        # kept .fail copy carries the final count (two Ctrl+C keys count as 2).
+        stale_copies = []
+        copies = []
+        for _write_round in range(8):
+            before_write = interrupts[0]
+            if before_write:
+                res["interrupts_during_fail_write"] = before_write
+            else:
+                res.pop("interrupts_during_fail_write", None)
+            fresh_copies = _write_outputs()
+            copies = fresh_copies
+            if interrupts[0] == before_write:
+                break
+            stale_copies.extend(fresh_copies)
+        else:
+            before_write = interrupts[0]
+            if before_write:
+                res["interrupts_during_fail_write"] = before_write
             copies = _write_outputs()
+        for old_copy in stale_copies:
+            try:
+                Path(old_copy).unlink(missing_ok=True)
+            except OSError:
+                pass
         print("ERROR:", res["error"])
         if res.get("exit_code") is not None:
             print("EXIT_CODE:", res["exit_code"])
