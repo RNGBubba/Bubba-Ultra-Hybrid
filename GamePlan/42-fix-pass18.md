@@ -24,7 +24,7 @@ Date: 2026-12-23. Project: Bubba at `E:\Bubba`. This report closes the two round
 
 ## B. Pooled findings: what it was, what changed, proof command, exit code
 
-Every command runs from `E:\Bubba` with `python -B`. The proof harness is `logs\fix-pass18-proofs.py`; its summary is `logs\fixpass18-proofs\summary.json`, and each expected-failure run has a saved `.fail` JSON in `logs\fixpass18-proofs\`. Harness exit code is 0 when every case matches its expected outcome. Each probe runs on the scratch copy `E:\Bubba_r18fix_scratch` outside the repository.
+Every command runs from `E:\Bubba` with `python -B`. The proof harness is `logs\fix-pass18-proofs.py`; old-state probes read the pass-17 commit `340cec9b3066e7c07b9936ddeca128f5ace37daa`, so the harness stays reproducible after later commits. Its summary is `logs\fixpass18-proofs\summary.json`, and each expected-failure run has a saved `.fail` JSON in `logs\fixpass18-proofs\`. Harness exit code is 0 when every case matches its expected outcome. Each probe runs on the scratch copy `E:\Bubba_r18fix_scratch` outside the repository.
 
 | Item | What it was | What changed | Proof command | Exit code |
 | --- | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ The scratch copy `E:\Bubba_r18fix_scratch` is made fresh from the live tree (pub
 | 8 | 18/18 | 0 | 151.2 |
 | 9 | 18/18 | 0 | 144.8 |
 | 10 | 18/18 | 0 | 149.1 |
-| **Total** | **180/180** | **0 every round** | **1421.9** |
+| **Total** | **180/180** | **0 every round** | **1424.1** |
 
 ## F. Fresh solo suites (nine suites, one at a time)
 
@@ -136,7 +136,7 @@ Final live vault check (check 13 of 13): 269 public files, 42 vault notes, 68 ch
 
 ## I. Backup, state and commit
 
-- **Backup:** two PASS runs. Before edits: `logs\fix-pass18-backup.txt`, slot2 / 2026-12-23, 195 files / 4,208,121 bytes. Before report edits: `logs\fix-pass18b-backup.txt`, slot3 / 2026-12-23, 195 files / 4,266,472 bytes; backups total after 33,933,200 bytes, cap 400 GB.
+- **Backup:** two PASS runs. Before edits: `logs\fix-pass18-backup.txt`, slot2 / 2026-12-23, 195 files / 4,208,121 bytes. Before report edits: `logs\fix-pass18b-backup.txt`, slot3 / 2026-12-23, 195 files / 4,266,472 bytes (backup log total after 33,933,200 bytes; live backups folder total 33,933,340 bytes), cap 400 GB.
 - **State:** proof harness `logs\fix-pass18-proofs.py` exited 0 with ALL_OK=True (26/26 cases; log `logs\fix-pass18-proofs-run.out`, summary `logs\fixpass18-proofs\summary.json`); fresh suite total 425/425; ten two-copy rounds 180/180 with an empty claim folder after every round; `llama-swap -validate` exited 0 (no model start); DB hashes unchanged; ports 8080 to 8089 closed; no Python or llama process left; test claim folder empty; working tree clean after commit.
 - **Git:** pass-17 HEAD was `340cec9b3066e7c07b9936ddeca128f5ace37daa`; the pass-18 commit is the HEAD that adds this report (author MrBubba <mrbubba@localhost>, not pushed; its hash is in the final reply).
 
