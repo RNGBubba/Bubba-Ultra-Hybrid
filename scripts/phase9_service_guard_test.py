@@ -4,6 +4,10 @@
 Starts the three small services on temporary ports with temporary data/config
 copies under tmp/ and checks 403/415 responses. No model is loaded. The live
 memory.db and graph.db are only read (hash check at start and end).
+
+Failure-record rule (fix pass 15): a check-only failure must exit 1 and write a
+.fail JSON with failure_summary and exit_code 1 (no fake traceback); a crash-type
+failure (unexpected exception) must carry a real Python traceback.
 """
 import hashlib
 import atexit
@@ -14,6 +18,7 @@ import os
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -865,12 +870,26 @@ def guarded_unit_checks(checks):
         and busy_lock_kept and not lock_ws
         and not (data_lk / ".seq_counter.lock").exists())
 
+    # Fix pass 15 (round-15 W2): deterministic two-process contention. Both
+    # workers wait on a file barrier, then the parent holds a fresh foreign lock
+    # for 0.4 s: a healthy lock keeps both workers blocked (no workspace written
+    # while the lock is held), and after the lock is removed the 24 seqs are
+    # unique 1..24. A lock that is ignored writes workspaces during the hold, so
+    # the check fails every time.
     _proc_store, proc_data, proc_cfg = _mk_jstore("seqproc", cap=50)
+    ready_dir = TEST_DIR / "guarded_unit" / "seqproc_ready"
+    shutil.rmtree(ready_dir, ignore_errors=True)
+    ready_dir.mkdir(parents=True, exist_ok=True)
+    go_file = ready_dir / "go"
     worker_code = (
-        "import json, sys\n"
+        "import json, os, sys, time\n"
+        "from pathlib import Path\n"
         f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
         "import jspace_service as js\n"
         f"s = js.JSpaceStore({str(proc_cfg)!r}, log_file={str(proc_data / 'worker.log')!r})\n"
+        f"Path({str(ready_dir / 'ready')!r} + str(os.getpid())).write_text('1', encoding='utf-8')\n"
+        f"while not Path({str(go_file)!r}).exists():\n"
+        "    time.sleep(0.01)\n"
         "vals = []\n"
         "for i in range(12):\n"
         "    w = s.open_workspace({'task': f'proc {i}'})\n"
@@ -879,28 +898,94 @@ def guarded_unit_checks(checks):
     proc_handles = [subprocess.Popen(
         [sys.executable, "-B", "-c", worker_code], cwd=str(bp.ROOT),
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
-    proc_seqs = []
-    proc_rcs = []
-    proc_errs = []
-    for handle in proc_handles:
-        try:
-            out_p, err_p = handle.communicate(timeout=40)
-        except subprocess.TimeoutExpired:
-            handle.kill()
-            out_p, err_p = handle.communicate()
-        proc_rcs.append(handle.returncode)
-        seq_lines = [ln[5:] for ln in out_p.splitlines() if ln.startswith("SEQS:")]
-        if seq_lines:
-            proc_seqs.extend(json.loads(seq_lines[-1]))
-        else:
-            proc_errs.append(err_p[-300:])
+    proc_ready = set()
+    try:
+        deadline_ready = time.monotonic() + 20
+        while len(proc_ready) < 2 and time.monotonic() < deadline_ready:
+            for rp in ready_dir.glob("ready*"):
+                proc_ready.add(rp.name)
+            if len(proc_ready) < 2:
+                time.sleep(0.02)
+        held_lock = proc_data / ".seq_counter.lock"
+        held_lock.write_text("parent held lock for contention", encoding="utf-8")
+        go_file.write_text("go", encoding="utf-8")
+        time.sleep(0.4)
+        ws_during_hold = len(list(proc_data.glob("*.json")))
+        held_lock.unlink(missing_ok=True)
+        proc_seqs = []
+        proc_rcs = []
+        proc_errs = []
+        for handle in proc_handles:
+            try:
+                out_p, err_p = handle.communicate(timeout=40)
+            except subprocess.TimeoutExpired:
+                handle.kill()
+                out_p, err_p = handle.communicate()
+            proc_rcs.append(handle.returncode)
+            seq_lines = [ln[5:] for ln in out_p.splitlines() if ln.startswith("SEQS:")]
+            if seq_lines:
+                proc_seqs.extend(json.loads(seq_lines[-1]))
+            else:
+                proc_errs.append(err_p[-300:])
+    finally:
+        for handle in proc_handles:
+            if handle.poll() is None:
+                handle.kill()
+                handle.communicate()
+        go_file.unlink(missing_ok=True)
+        (proc_data / ".seq_counter.lock").unlink(missing_ok=True)
     proc_ws = [p.name for p in proc_data.glob("*.json")]
+    # Read the counter before the bool: a broken impl that never persists it
+    # fails here with a real exception (crash-type failure record).
+    proc_counter = int((proc_data / ".seq_counter").read_text(encoding="utf-8").strip())
     checks["jspace_two_processes_seq_unique"] = bool(
-        proc_rcs == [0, 0] and not proc_errs and len(proc_seqs) == 24
+        len(proc_ready) == 2 and ws_during_hold == 0
+        and proc_rcs == [0, 0] and not proc_errs and len(proc_seqs) == 24
         and sorted(proc_seqs) == list(range(1, 25)) and len(set(proc_seqs)) == 24
-        and len(proc_ws) == 24
-        and int((proc_data / ".seq_counter").read_text(encoding="utf-8").strip()) == 24
+        and len(proc_ws) == 24 and proc_counter == 24
         and not (proc_data / ".seq_counter.lock").exists())
+
+    # Fix pass 15 (round-15 W1): a failed seq counter save issues no seq, writes
+    # no workspace, leaves no temp file and raises a clear error (two stores on
+    # one data folder with a read-only .seq_counter).
+    store_sv_a, data_sv, cfg_sv = _mk_jstore("seqsavefail")
+    store_sv_b = js.JSpaceStore(cfg_sv, log_file=str(data_sv / "service.log"))
+    counter_sv = data_sv / ".seq_counter"
+    counter_sv.write_text("0", encoding="utf-8")
+    os.chmod(counter_sv, stat.S_IREAD)
+    errs_sv = []
+    try:
+        for st in (store_sv_a, store_sv_b):
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    st.open_workspace({"task": "save fail"})
+                except Exception as e:
+                    errs_sv.append(e)
+    finally:
+        os.chmod(counter_sv, stat.S_IREAD | stat.S_IWRITE)
+    leftover_tmp = [p.name for p in data_sv.glob(".seq_counter.tmp-*")]
+    leftover_ws = [p.name for p in data_sv.glob("*.json")]
+    checks["jspace_seq_save_failure_no_duplicate"] = bool(
+        len(errs_sv) == 2
+        and all(isinstance(e, RuntimeError) and "seq counter save failed" in str(e)
+                and "refusing to issue an unpersisted seq" in str(e) for e in errs_sv)
+        and not leftover_ws and not leftover_tmp
+        and not (data_sv / ".seq_counter.lock").exists()
+        and int(counter_sv.read_text(encoding="utf-8").strip()) == 0)
+
+    # Fix pass 15 (round-15 W3): a lock older than _SEQ_LOCK_STALE_SECONDS is
+    # reclaimed, while a fresh lock is not (checked above).
+    store_st, data_st, _cfg_st = _mk_jstore("stalelock")
+    stale_lock = data_st / ".seq_counter.lock"
+    stale_lock.write_text("crashed process lock", encoding="utf-8")
+    old_time = time.time() - (js.JSpaceStore._SEQ_LOCK_STALE_SECONDS + 90)
+    os.utime(stale_lock, (old_time, old_time))
+    with contextlib.redirect_stdout(io.StringIO()):
+        ws_st = store_st.open_workspace({"task": "stale lock reclaim"})
+    seq_st = _seq_of(data_st, ws_st["workspace"])
+    checks["jspace_stale_lock_reclaimed"] = bool(
+        seq_st == 1 and not stale_lock.exists()
+        and int((data_st / ".seq_counter").read_text(encoding="utf-8").strip()) == 1)
 
     # Fix pass 13 (round-12 N3): a non-object JSON workspace file is skipped by
     # list_workspaces and stats instead of raising AttributeError.
@@ -1015,6 +1100,36 @@ def guarded_unit_checks(checks):
         and all(d.get("interrupts_during_fail_write") == 2 for d in two_datas)
         and all(d.get("exit_code") == 130 for d in two_datas)
         and "INTERRUPTS_DURING_FAIL_WRITE: 2" in buf7.getvalue())
+
+    # Fix pass 15 (round-15 N1): 9 Ctrl+C keys, one on each of 9 write calls,
+    # are recorded as 9 in the one kept copy and in the printed line.
+    nine_dir = out_dir / "sigint_nine"
+    nine_dir.mkdir(parents=True, exist_ok=True)
+    nine_calls = {"n": 0}
+
+    def write_with_nine_sigints(path, text, failed=False):
+        nine_calls["n"] += 1
+        if nine_calls["n"] <= 9:
+            signal.raise_signal(signal.SIGINT)
+        return original_write(path, text, failed=failed)
+
+    buf9 = io.StringIO()
+    sg.write_log = write_with_nine_sigints
+    try:
+        with contextlib.redirect_stdout(buf9):
+            rc_nine = sg._finish_guarded_fail(
+                {"started": "a", "finished": "b", "checks": {"nine": False},
+                 "error": "nine sigint probe", "traceback": "Traceback",
+                 "pass": False}, [nine_dir / "nine.json"], 130)
+    finally:
+        sg.write_log = original_write
+    nine_copies = sorted(nine_dir.glob("nine.fail-*.json"))
+    nine_datas = [json.loads(p.read_text(encoding="utf-8")) for p in nine_copies]
+    checks["sigint_nine_interrupts_recorded_as_nine"] = bool(
+        rc_nine == 130 and nine_calls["n"] >= 10 and len(nine_copies) == 1
+        and all(d.get("interrupts_during_fail_write") == 9 for d in nine_datas)
+        and all(d.get("exit_code") == 130 for d in nine_datas)
+        and "INTERRUPTS_DURING_FAIL_WRITE: 9" in buf9.getvalue())
 
     # Fix pass 13: header reads share the whole-request deadline.
     wh = DeadlineHandler()

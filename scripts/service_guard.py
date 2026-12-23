@@ -853,6 +853,10 @@ def check_failure_summary(res):
     This is not a traceback: an exception stores the real Python traceback,
     while a check-only failure stores this summary under the key
     failure_summary, so a .fail copy always says why the run failed.
+    Fix pass 15 failure-record rule: a check-only failure is a complete record
+    when it exits 1 and writes a .fail JSON with failure_summary and
+    exit_code 1; a real traceback is required for crash-type failures
+    (unexpected exception).
     """
     failed = [k for k, v in (res.get("checks") or {}).items() if v is not True]
     lines = ["Check failure summary (no Python exception was raised):"]
@@ -1002,9 +1006,11 @@ def _finish_guarded_fail(res, out_paths, exit_code):
         # Fix pass 14: keep writing until the interrupt count is stable, and
         # remove the intermediate .fail copies from earlier attempts, so every
         # kept .fail copy carries the final count (two Ctrl+C keys count as 2).
+        # Fix pass 15: the round bound is 64, so many interrupts (9 tested) still
+        # end with the exact count in the kept copy.
         stale_copies = []
         copies = []
-        for _write_round in range(8):
+        for _write_round in range(64):
             before_write = interrupts[0]
             if before_write:
                 res["interrupts_during_fail_write"] = before_write

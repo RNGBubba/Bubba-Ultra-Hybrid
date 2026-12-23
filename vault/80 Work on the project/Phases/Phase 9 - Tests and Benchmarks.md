@@ -71,6 +71,15 @@ Full tables: [[Benchmarks]] sections 24–27; [[Phase 9 - Log]] section 12; brow
 - **Optional items PASS:** near-capacity J-Space 6/6 (200 workspaces; 200 steps; 8000-char text cap; temp dir removed; two script-shape attempts kept). Full 261k prompt with memory pair + J-Space live in Mode D: see [[Benchmarks]] section 27 and [[Phase 9 - Log]] section 12.5.
 - **Audit and clean stop:** one audit of the Part 3 results ran; findings and fixes are in [[Phase 9 - Log]] section 12.6–12.7. Clean stop PASS at 18:50:23 (section 12.7: 0 llama/python processes, ports 8080–8089 free, live DBs match, GPU 541 MiB held by desktop apps with no llama/python compute app, RAM 6.19 GB, generated config equals final; helper's own self-kill and leftover-check bugs fixed and kept as `logs\phase9-clean-stop-part3-attempt1-selfkill-note.txt` and `...-attempt2-leftovercheckbug.txt`). All failed attempts kept: `logs\phase9-part3-website-attempt1-checkbug.txt` / `.json` and `logs\phase9-part3-website-attempt2-checkbug.txt` / `.json`, `logs\phase9-part3-opt-jspace-cap-attempt1-attrbug.*` and `logs\phase9-part3-opt-jspace-cap-attempt2-statshape.*`.
 
+## Failure record rule (fix pass 15, decision B)
+
+This is the one rule for failed test runs. Audits must use these words.
+
+- **Check-only failure:** the run ran to the end, some checks are false, and no Python exception was raised. It must exit 1 and write a `.fail` JSON with `pass: false`, `exit_code: 1` and `failure_summary` that names the failed checks. That is a complete failure record. No fake traceback is added.
+- **Crash-type failure:** the run hit an unexpected exception (or a non-zero `SystemExit` or `BaseException`). It must exit non-zero and write a `.fail` JSON with `exit_code` and a real Python traceback (`Traceback (most recent call last)`).
+- **Audit wording:** "exit 1 + `.fail` JSON + real traceback" applies to crash-type failures. For check-only failures the required record is "exit 1 + `.fail` JSON with `failure_summary` and `exit_code: 1`".
+- **Line references:** the vault check `report_line_refs` checks claimed `file:line` refs (with a nearby backticked symbol name) in the latest three fix reports and all vault notes, and fails when the cited line does not hold the claimed text. `readme_shape` checks `GamePlan\README.md` for 50 to 80 lines, the six `##` headings in order, non-empty sections, the line-ref rule and the latest fix pass row.
+
 ## Links
 
 - [[Phase 9 - Log]]

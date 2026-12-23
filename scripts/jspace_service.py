@@ -237,14 +237,26 @@ class JSpaceStore:
             if isinstance(seq_val, int) and not isinstance(seq_val, bool) and seq_val > self.seq_counter:
                 self.seq_counter = seq_val
 
-    def _persist_seq_counter(self):
-        """Save the seq counter atomically so a restart cannot reuse a value."""
+    def _persist_seq_counter(self, value):
+        """Save the seq counter atomically; a failed save raises loudly.
+
+        Fix pass 15: a failed counter save must not issue a duplicate seq. The
+        temporary file is removed and RuntimeError is raised, so the caller gives
+        no seq value and writes no workspace.
+        """
+        tmp = self.seq_counter_file.with_name(".seq_counter.tmp-" + secrets.token_hex(3))
         try:
-            tmp = self.seq_counter_file.with_name(".seq_counter.tmp-" + secrets.token_hex(3))
-            tmp.write_text(str(self.seq_counter), encoding="utf-8")
+            tmp.write_text(str(value), encoding="utf-8")
             os.replace(tmp, self.seq_counter_file)
         except Exception as e:
-            self.log(f"seq counter save failed: {type(e).__name__}: {e}")
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            msg = (f"seq counter save failed: {type(e).__name__}: {e}; "
+                   "refusing to issue an unpersisted seq")
+            self.log(msg)
+            raise RuntimeError(msg) from e
 
     def _next_seq(self):
         """Return the next seq value; safe across stores on one data folder.
@@ -261,7 +273,6 @@ class JSpaceStore:
         lock = self.seq_counter_file.with_name(".seq_counter.lock")
         fd = None
         deadline = time.monotonic() + self._SEQ_LOCK_WAIT_SECONDS
-        last_error = None
         while True:
             try:
                 fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -279,7 +290,6 @@ class JSpaceStore:
                         f"{self._SEQ_LOCK_WAIT_SECONDS:.1f} s; refusing to issue an unlocked seq")
                 time.sleep(0.01)
             except OSError as e:
-                last_error = e
                 if time.monotonic() >= deadline:
                     raise RuntimeError(
                         f"seq counter lock cannot be created: {type(e).__name__}: {e}; "
@@ -301,9 +311,10 @@ class JSpaceStore:
                 val = rec.get("seq") if isinstance(rec, dict) else None
                 if isinstance(val, int) and not isinstance(val, bool) and val > cur:
                     cur = val
-            self.seq_counter = cur + 1
-            self._persist_seq_counter()
-            return self.seq_counter
+            new_seq = cur + 1
+            self._persist_seq_counter(new_seq)
+            self.seq_counter = new_seq
+            return new_seq
         finally:
             if fd is not None:
                 try:

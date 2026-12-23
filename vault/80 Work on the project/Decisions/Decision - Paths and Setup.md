@@ -1,6 +1,6 @@
-# Paths and Setup (Fix Passes 1 to 14)
+# Paths and Setup (Fix Passes 1 to 15)
 
-Status: **done 2026-12-22** (fix passes 1 to 14: code, paths, launcher, evidence, public set, start guide, licences, round-4 to round-14 fixes). Current counts are in [[Phase 9 - Log]] section 33 (section 32 holds fix pass 13; section 31 holds fix pass 12; section 30 holds fix pass 11; section 29 holds fix pass 10; section 28 holds fix pass 9; section 27 holds fix pass 8; section 26 holds fix pass 7; section 25 holds fix pass 6). No model was loaded and no llama-swap or model server was started. The audit FAIL items, the listed code faults, the public-set cleanup and the start guide fixes are covered by no-model logs. Details: [[Phase 9 - Log]], [[Trainer Website]], [[Memory Overview]], [[J-Space]], [[Graph and Graph RAG]], [[Words List]].
+Status: **done 2026-12-22** (fix passes 1 to 15: code, paths, launcher, evidence, public set, start guide, licences, round-4 to round-15 fixes). Current counts are in [[Phase 9 - Log]] section 34 (section 33 holds fix pass 14; section 32 holds fix pass 13; section 31 holds fix pass 12; section 30 holds fix pass 11; section 29 holds fix pass 10; section 28 holds fix pass 9; section 27 holds fix pass 8; section 26 holds fix pass 7; section 25 holds fix pass 6). No model was loaded and no llama-swap or model server was started. The audit FAIL items, the listed code faults, the public-set cleanup and the start guide fixes are covered by no-model logs. Details: [[Phase 9 - Log]], [[Trainer Website]], [[Memory Overview]], [[J-Space]], [[Graph and Graph RAG]], [[Words List]].
 
 ## Pass 1 (2026-12-21): code, paths and launcher
 
@@ -180,4 +180,15 @@ No model was loaded and no stack was started. The README size rule is now one ru
 - [[Graph and Graph RAG]]
 - [[Ornith - Bubba 9B]]
 - [[Fresh Project - Stack]]
+## Fix pass 15 (2026-12-22, no GPU)
+
+Round-15 audit fixes (docs 3 FAIL / 2 WARN / 3 NOTE, code 0 FAIL / 2 WARN / 2 NOTE, tests 3 FAIL / 3 WARN / 3 NOTE: total 6 FAIL / 7 WARN / 8 NOTE). All FAIL and WARN closed; NOTES answered in `GamePlan\35-fix-pass15.md`.
+
+- **Code:** `scripts\jspace_service.py` `_persist_seq_counter` now raises `RuntimeError` on a failed counter save and removes its temp file (no seq issued, no workspace written); the dead `last_error` local is removed. `scripts\service_guard.py` `_finish_guarded_fail` rewrites until the Ctrl+C count is stable with a 64-round bound, so 9 interrupts report 9.
+- **Tests:** 3 new guard checks (`jspace_seq_save_failure_no_duplicate`, `jspace_stale_lock_reclaimed`, `sigint_nine_interrupts_recorded_as_nine`; guard 111 -> 114); `jspace_two_processes_seq_unique` now holds a foreign lock while both child processes wait and proves no workspace is written during the hold. 1 new vault check `report_line_refs` (vault 11 -> 12); `readme_shape` now checks the six headings in order, non-empty sections, the line-ref rule and the latest pass row; public-file scans include root `LICENSE`, `NOTICE` and all 12 files under `LICENSES\`.
+- **Restore attempt and removal notes:** `logs\fix-pass15-restore-attempt.json` shows 0 of the 49 removed `.fail` copies in any backup slot; `scripts\backup.py` copies only vault, scripts, config and website, not logs. The copies cannot be restored. Every GamePlan report line that still cited a removed file now carries a removal note (65 lines in 21 reports; 49 `.fail` copies, 90 smoke stdout logs, 3 development fail copies and the two round-11 files lost in pass 13). Zero uncited-without-note references remain.
+- **Failure-record rule:** written in [[Phase 9 - Tests and Benchmarks]] and in the guard test and `check_failure_summary` docstrings: a check-only failure exits 1 with a `.fail` JSON holding `failure_summary` and `exit_code: 1`; a real traceback is required for crash-type failures.
+- **Docs:** `Start Here.md` defines `seq` at first use; `31-fix-pass13.md`, `27-fix-pass11.md`, `25-fix-pass10.md` and `33-fix-pass14.md` line refs are re-pointed after the pass-15 edits; `33-fix-pass14.md` line 8 claim corrected, line 50 marks the pass-14 broken-proof logs as hollow (real logs: `logs\fix-pass15-broken-*.out`), line 58 public-file count corrected to 239. Headers now say fix passes 1 to 15 and section 34.
+- **Backup and fresh checks:** backup `logs\fix-pass15-backup.txt` used slot4, date folder 2026-12-22, 195 files / 4,132,268 bytes, PASS; main backup untouched. Fresh suites and vault check ran in this pass; see `GamePlan\35-fix-pass15.md` and [[Phase 9 - Log]] section 34.
+
 - [[Words List]]
