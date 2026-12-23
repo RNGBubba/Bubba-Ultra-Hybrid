@@ -1,7 +1,7 @@
 # Fix pass 16: round-16 audit fixes (code, tests, docs)
 
 Date: 2026-12-22. Branch: `main` (no remote, nothing pushed). Author: MrBubba <mrbubba@localhost>.
-No model loaded, no stack started, no GPU work. Inputs: the three round-16 reports `GamePlan\\36-swarm-round16-a-code.md` (2 FAIL / 2 WARN / 4 NOTE), `GamePlan\\36-swarm-round16-b-tests.md` (5 FAIL / 2 WARN / 3 NOTE) and `GamePlan\\36-swarm-round16-c-docs.md` (6 FAIL / 3 WARN / 3 NOTE), total 13 FAIL / 7 WARN / 10 NOTE. Every FAIL and WARN is closed; each NOTE is closed or answered in section 5. Vault record: [[Phase 9 - Log]] section 35, [[Decision - Paths and Setup]] fix pass 16 section, [[Phase 9 - Tests and Benchmarks]] updated notes. Pass commit: COMMIT_PENDING.
+No model loaded, no stack started, no GPU work. Inputs: the three round-16 reports `GamePlan\\36-swarm-round16-a-code.md` (2 FAIL / 2 WARN / 4 NOTE), `GamePlan\\36-swarm-round16-b-tests.md` (5 FAIL / 2 WARN / 3 NOTE) and `GamePlan\\36-swarm-round16-c-docs.md` (6 FAIL / 3 WARN / 3 NOTE), total 13 FAIL / 7 WARN / 10 NOTE. Every FAIL and WARN is closed; each NOTE is closed or answered in section 5. Vault record: [[Phase 9 - Log]] section 35, [[Decision - Paths and Setup]] fix pass 16 section, [[Phase 9 - Tests and Benchmarks]] updated notes. Pass commit: `dd96067dbdbdc5a90179dc84676a52e2b554367b`.
 
 ## 1. Items (every named item marked)
 
@@ -92,4 +92,4 @@ Evidence under `logs\\` (not tracked, kept): `logs\\fix-pass16-*` and `logs\\fix
 - Backup before edits: `logs\\fix-pass16-backup.txt` PASS; slot `backups\\slot5\\2026-12-22` (old 2026-12-21 rotated), 195 files / 4,154,625 bytes; log total after 33,442,835 bytes; live walk after edits 3,935 files / 33,442,981 bytes (146 bytes more); main backup untouched; cap 429,496,729,600 bytes (400 GB), 429,463,286,765 bytes left at backup time.
 - Start state: `logs\\fix-pass16-start-state.json`; live DB hashes unchanged: `memory\\memory.db` 434,176 bytes sha256 `6356f90ec758a688c2517d890c98c5faeead7e5a677e60c8c5d04613f1451eac`; `graph\\graph.db` 40,960 bytes sha256 `03143c7154ba9a0fa6210d63bd706bcedb0fe2a8f14fab453d6662215347fdc3`.
 - Live state check: ports 8080 to 8089 closed and no Python or llama process left; live DB hashes unchanged (see `logs\\fix-pass16-end-state.json`).
-- Branch `main`, no remote, nothing pushed. Pass commit: COMMIT_PENDING. Record commit follows with this hash written into the report and vault.
+- Branch `main`, no remote, nothing pushed. Pass commit: `dd96067dbdbdc5a90179dc84676a52e2b554367b` (author MrBubba <mrbubba@localhost>, branch main, no push). Record commit follows with this hash written into the report and vault.
