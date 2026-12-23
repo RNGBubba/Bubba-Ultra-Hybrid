@@ -1193,7 +1193,8 @@ def guarded_unit_checks(checks):
     offsets6 = (0, 2, 4, 6)
     lo_seed, hi_seed = 20000, 48000 - max(offsets6)
     span_seed = ((hi_seed - lo_seed) // 40 + 1) * 40
-    old_os_port = sg._os_free_port
+    old_os_port, old_port_open, old_claim_dir = sg._os_free_port, sg.port_open, sg._TEST_CLAIM_DIR
+    iso_claims = TEST_DIR / "seed_iso"
     real_seed_port = old_os_port()
     seed_cases = {12345: 32320, 49840: 41840, 61202: 25200}
     seeded_values = {}
@@ -1202,6 +1203,7 @@ def guarded_unit_checks(checks):
     fallback_expected = 20000 + (fallback_pid % 700) * 40
     fallback_calls = {"n": 0}
     try:
+        sg._TEST_CLAIM_DIR, sg.port_open = iso_claims, lambda _p: False
         for seed_value in seed_cases:
             sg._os_free_port = (lambda v=seed_value: v)
             got = sg.test_port_base(1488, offsets6)
@@ -1210,11 +1212,10 @@ def guarded_unit_checks(checks):
         sg._os_free_port = lambda: real_seed_port
         real_base = sg.test_port_base(8488, offsets6)
         fp_seed = sg.pick_free_port(1488)
-
+        sg._release_test_base(real_base); sg._release_test_base(fp_seed)
         def failing_os_port():
             fallback_calls["n"] += 1
             raise OSError(10048, "simulated bind failure: no free port")
-
         sg._os_free_port = failing_os_port
         fallback_base = sg.test_port_base(fallback_pid, offsets6)
     finally:
@@ -1222,17 +1223,16 @@ def guarded_unit_checks(checks):
         for bb in (real_base, fp_seed, fallback_base):
             if bb is not None:
                 sg._release_test_base(bb)
+        sg._TEST_CLAIM_DIR, sg.port_open = old_claim_dir, old_port_open
+        shutil.rmtree(iso_claims, ignore_errors=True)
     expected_seed_base = lo_seed + ((12345 % span_seed) // 40) * 40
     checks["test_port_base_seed_in_range"] = bool(
         expected_seed_base == 32320
         and seeded_values.get(12345) == expected_seed_base
-        and seeded_values.get(49840) == 41840
-        and seeded_values.get(61202) == 25200
+        and seeded_values.get(49840) == 41840 and seeded_values.get(61202) == 25200
         and all(lo_seed <= v <= hi_seed and v % 40 == 0 for v in seeded_values.values())
-        and lo_seed <= real_base <= hi_seed and real_base % 40 == 0
-        and lo_seed <= fp_seed <= 48000 and fp_seed % 40 == 0
-        and 20000 <= real_seed_port <= 65535
-        and fallback_calls["n"] == 20 and fallback_base == fallback_expected
+        and lo_seed <= real_base <= hi_seed and real_base % 40 == 0 and lo_seed <= fp_seed <= 48000 and fp_seed % 40 == 0
+        and 20000 <= real_seed_port <= 65535 and fallback_calls["n"] == 20 and fallback_base == fallback_expected
         and lo_seed <= fallback_base <= hi_seed and fallback_base % 40 == 0)
 
     # Fix pass 13: a terminated PID is not alive while this process still holds

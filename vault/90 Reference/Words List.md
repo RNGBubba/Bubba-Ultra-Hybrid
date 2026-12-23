@@ -137,6 +137,11 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Triple (subject, relation, object) | Three words that make one graph edge, for example ("RTX 3060", "connected_to", "monitoring station"). |
 | Unified graph | One graph of nodes and edges shared by all six memory tiers (`graph_nodes`, `graph_edges` in `memory.db`). |
 
+| Line reference | A pointer in a note to a file and line, written as `file:line` or as a backticked shorthand `:line`. The vault check `report_line_refs` checks that the file and line exist and, when a code name is beside the ref, that the line holds that name. |
+| Dotted symbol | A code name with a dot, such as `sg.run_guarded` (the `run_guarded` function of the `service_guard` module). The line-reference check looks for dotted names beside a ref too. |
+| Unpaired reference | A `file:line` reference with no code name directly beside it. The vault check still checks that the file exists and the line or range is inside it. |
+| Closed-port stub | A stand-in test function that always says no listener is open, so a live port or another test copy cannot change the test result; the real check is restored afterward. |
+
 ## Related notes
 
 - [[Start Here]]
