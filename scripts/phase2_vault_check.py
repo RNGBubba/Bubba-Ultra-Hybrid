@@ -6,8 +6,8 @@ Checks:
 - no vault note holds a control character (fix pass 13);
 - every logs/... reference in the vault exists;
 - vault notes and backup byte counts;
-- public files (root text files, .gitignore, scripts/, GamePlan/, vault/, config/,
-  website/) hold no forbidden personal name and no drive-letter restriction rule;
+- public files (root text files, .gitignore, LICENSE, NOTICE, scripts/, GamePlan/,
+  vault/, config/, website/, LICENSES/ including LICENSES/models/) hold no forbidden personal name and no drive-letter restriction rule;
 - private/ and BaseResearch/ are out of the public set and are not scanned.
 
 Text inside backticks, single/double quotes or curly quotes is treated as a quote
@@ -132,7 +132,9 @@ def iter_public_files():
         for dirpath, dirnames, filenames in os.walk(base):
             keep = []
             for d in dirnames:
-                if d in SKIP_DIRS or d == "__pycache__":
+                # Fix pass 16: "models" is skipped for weight folders elsewhere
+                # but not inside LICENSES, so every licence text is scanned.
+                if (d in SKIP_DIRS and not (base.name == "LICENSES" and d == "models")) or d == "__pycache__":
                     continue
                 if base.name == "website" and d == "data":
                     continue
@@ -538,6 +540,9 @@ def readme_shape_check():
     Fix pass 15: it also checks the six section headings in their order, a
     non-empty body under each heading, the rule row that asks for line refs to
     be re-checked, and that the loop log has a row for the latest fix pass.
+    Fix pass 16: the line-ref rule must sit in the Rules section and the Loop
+    log section must hold a row for every one of the latest three fix passes,
+    so removing a recent loop row fails.
     """
     path = ROOT / "GamePlan" / "README.md"
     try:
@@ -549,22 +554,35 @@ def readme_shape_check():
     missing_sections = [s for s in README_SECTIONS if s not in sections]
     order_ok = sections == list(README_SECTIONS)
     empty_sections = []
+    section_bodies = {}
     for idx, head in enumerate(sections):
         start = lines.index(head) + 1
         end = lines.index(sections[idx + 1]) if idx + 1 < len(sections) else len(lines)
+        section_bodies[head] = lines[start:end]
         if not any(ln.strip() for ln in lines[start:end]):
             empty_sections.append(head)
-    latest_pass = 0
+    passes = []
     for p in (ROOT / "GamePlan").glob("*-fix-pass*.md"):
         m = re.match(r"\d+-fix-pass(\d+)\.md$", p.name)
         if m:
-            latest_pass = max(latest_pass, int(m.group(1)))
-    loop_has_latest = any(f"fix pass {latest_pass}" in ln.lower() for ln in lines)
-    ref_rule_ok = any("re-check every line reference" in ln.lower() for ln in lines)
+            passes.append(int(m.group(1)))
+    latest_pass = max(passes) if passes else 0
+    required_passes = sorted(passes)[-3:]
+    loop_rows = set()
+    for ln in section_bodies.get("## Loop log", []):
+        m = re.match(r"\|\s*fix pass (\d+)\s*\|", ln, re.I)
+        if m:
+            loop_rows.add(int(m.group(1)))
+    loop_rows_missing = [n for n in required_passes if n not in loop_rows]
+    loop_has_latest = bool(required_passes) and not loop_rows_missing
+    rules_body = section_bodies.get("## Rules for this folder", [])
+    ref_rule_ok = any("re-check every line reference" in ln.lower() for ln in rules_body)
     detail = {"line_count": len(lines), "section_count": len(sections),
               "min_lines": 50, "max_lines": 80, "expected_sections": 6,
               "missing_sections": missing_sections, "order_ok": order_ok,
               "empty_sections": empty_sections, "latest_pass": latest_pass,
+              "loop_rows_required": required_passes,
+              "loop_rows_missing": loop_rows_missing,
               "loop_has_latest_pass": loop_has_latest, "ref_rule_present": ref_rule_ok}
     ok = (50 <= len(lines) <= 80 and len(sections) == 6 and not missing_sections
           and order_ok and not empty_sections and loop_has_latest and ref_rule_ok)
@@ -574,12 +592,12 @@ def readme_shape_check():
 def vault_current_pass_check():
     """Fix pass 14: the vault headers and current-state lines name this pass."""
     spec = {
-        "Start Here.md": ["fix pass 15", "fix passes 1 to 15"],
+        "Start Here.md": ["fix pass 16", "fix passes 1 to 16"],
         "80 Work on the project/Decisions/Decision - Paths and Setup.md":
-            ["fix passes 1 to 15", "section 34"],
+            ["fix passes 1 to 16", "section 35"],
         "80 Work on the project/Logs/Phase 9 - Log.md":
-            ["fix passes 1 to 15", "section 34"],
-        "Index.md": ["fix passes 1 to 15", "section 34"],
+            ["fix passes 1 to 16", "section 35"],
+        "Index.md": ["fix passes 1 to 16", "section 35"],
     }
     missing = []
     for rel_note, needles in spec.items():
@@ -595,12 +613,14 @@ def vault_current_pass_check():
 
 
 REF_LINE_RE = re.compile(
-    r"`?([A-Za-z0-9_][A-Za-z0-9_./\\-]*\.(?:md|py|json|yaml|yml|txt)):(\d+)(?:-(\d+))?`?")
+    r"`?([A-Za-z0-9_][A-Za-z0-9_./\\-]*\.(?:md|py|json|yaml|yml|txt))"
+    r":(\d+(?:-\d+)?(?:,(?::)?\d+(?:-\d+)?)*)`?")
+REF_SHORT_RE = re.compile(r"`:(\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)`")
+REF_FILE_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./\\-]*\.(?:md|py|json|yaml|yml|txt)")
 REF_TOK_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]{2,})`")
 REF_HISTORY_WORDS = ("pass-11 code lines", "pass-12 lines", "pass-10 lines",
                      "pass-13 lines", "moved", "historical", "before this pass",
-                     "removed", "lost", "re-checked", "fix pass 14 correction",
-                     "at pass 13", "at pass 14", "at pass 12")
+                     "removed", "lost", "fix pass 14 correction")
 
 
 def _resolve_ref_path(rel):
@@ -614,17 +634,51 @@ def _resolve_ref_path(rel):
     return None
 
 
+def _parse_ref_ranges(spec):
+    ranges = []
+    for part in spec.split(","):
+        part = part.strip().lstrip(":")
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            ranges.append((int(a), int(b)))
+        else:
+            ranges.append((int(part), int(part)))
+    return ranges
+
+
+def _near_symbols(line, start, end, toks):
+    near = []
+    for t0, t1, tname in toks:
+        if -2 <= t0 - end <= 14:
+            gap = line[end:t0]
+        elif -2 <= start - t1 <= 14:
+            gap = line[t1:start]
+        else:
+            continue
+        # The symbol must sit directly beside the ref (only punctuation or
+        # spaces between), not across another ref.
+        if re.fullmatch(r"[`\s(),;:=\-]*", gap):
+            near.append(tname)
+    return near
+
+
 def report_line_refs_check():
     """Fix pass 15: line refs in the latest three fix reports and vault notes
     point at the file and line that hold the text they claim.
 
+    Fix pass 16: a file:line ref may list several lines (`:439,446`) and a
+    backticked shorthand ref (`:879`, `:1509-1511`) takes the file named last
+    on the same line, so shorthand and continuation refs are checked too.
+
     A ref is checked when a backticked symbol (function, check or constant name)
     sits next to it on the same report line. Lines that carry a history word
-    (moved, historical, removed, re-checked, ...) are old line refs kept as
-    history and are skipped. Every checked ref must resolve, have a line in
-    range, and have the claimed symbol inside the cited line or line range
-    itself (one line after a single-line ref for a block header is not allowed;
-    stale refs fail).
+    (moved, historical, removed, lost, ...) are old line refs kept as history
+    and are skipped. Every checked ref must resolve, have a line in range, and
+    have the claimed symbol inside the cited line or line range itself (one
+    line after a single-line ref for a block header is not allowed; stale refs
+    fail).
     """
     gp = ROOT / "GamePlan"
     fix_reports = []
@@ -649,44 +703,71 @@ def report_line_refs_check():
             if any(w in low for w in REF_HISTORY_WORDS):
                 continue
             toks = [(t.start(), t.end(), t.group(1)) for t in REF_TOK_RE.finditer(line)]
-            for m in REF_LINE_RE.finditer(line):
-                near = []
-                for t0, t1, tname in toks:
-                    if -2 <= t0 - m.end() <= 14:
-                        gap = line[m.end():t0]
-                    elif -2 <= m.start() - t1 <= 14:
-                        gap = line[t1:m.start()]
+            file_refs = list(REF_LINE_RE.finditer(line))
+            refs = []
+            for m in file_refs:
+                refs.append((m.start(), m.end(), m.group(1), m.group(2)))
+            for m in REF_SHORT_RE.finditer(line):
+                if any(fr.start() <= m.start() and m.end() <= fr.end() for fr in file_refs):
+                    continue
+                ctx = None
+                for fm in REF_FILE_RE.finditer(line):
+                    if fm.end() <= m.start():
+                        ctx = fm.group(0)
+                refs.append((m.start(), m.end(), ctx, m.group(1)))
+            refs.sort()
+            # A ref just after "was" is an old value kept as history.
+            refs = [r for r in refs if line[max(0, r[0] - 4):r[0]].lower() != "was "]
+            near_map = [set() for _ in refs]
+            for t0, t1, tname in toks:
+                best = None
+                for ridx, (start, end, _rel, _spec) in enumerate(refs):
+                    if -2 <= t0 - end <= 14:
+                        gap = line[end:t0]
+                        dist = t0 - end
+                    elif -2 <= start - t1 <= 14:
+                        gap = line[t1:start]
+                        dist = start - t1
                     else:
                         continue
-                    # The symbol must sit directly beside the ref (only
-                    # punctuation or spaces between), not across another ref.
                     if re.fullmatch(r"[`\s(),;:=\-]*", gap):
-                        near.append(tname)
+                        key = (len(gap), dist)
+                        if best is None or key < best[0]:
+                            best = (key, ridx)
+                if best is not None:
+                    near_map[best[1]].add(tname)
+            for (start, end, rel, spec), near_set in zip(refs, near_map):
+                near = sorted(near_set)
                 if not near:
                     continue
-                rel = m.group(1)
-                ln = int(m.group(2))
-                end = int(m.group(3) or ln)
-                checked += 1
+                if rel is None:
+                    checked += 1
+                    misses.append({"file": rel_f, "line": i, "ref": f":{spec}",
+                                   "claimed": near[:4],
+                                   "reason": "shorthand ref has no file name before it on the line"})
+                    continue
                 target = _resolve_ref_path(rel)
-                if target is None:
-                    misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
-                                   "reason": "file not found"})
-                    continue
-                try:
-                    target_lines = target.read_text(encoding="utf-8").splitlines()
-                except Exception as e:
-                    misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
-                                   "reason": f"read failed: {type(e).__name__}: {e}"})
-                    continue
-                if ln < 1 or ln > len(target_lines):
-                    misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
-                                   "reason": f"line out of range (file has {len(target_lines)} lines)"})
-                    continue
-                chunk = "\n".join(target_lines[ln - 1:min(end, len(target_lines))])
-                if not any(sym in chunk for sym in near):
-                    misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
-                                   "claimed": near[:4], "reason": "claimed text not at line"})
+                ranges = _parse_ref_ranges(spec)
+                for ln, end_ln in ranges:
+                    checked += 1
+                    if target is None:
+                        misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
+                                       "reason": "file not found"})
+                        continue
+                    try:
+                        target_lines = target.read_text(encoding="utf-8").splitlines()
+                    except Exception as e:
+                        misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
+                                       "reason": f"read failed: {type(e).__name__}: {e}"})
+                        continue
+                    if ln < 1 or ln > len(target_lines):
+                        misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
+                                       "reason": f"line out of range (file has {len(target_lines)} lines)"})
+                        continue
+                    chunk = "\n".join(target_lines[ln - 1:min(end_ln, len(target_lines))])
+                    if not any(sym in chunk for sym in near):
+                        misses.append({"file": rel_f, "line": i, "ref": f"{rel}:{ln}",
+                                       "claimed": near[:4], "reason": "claimed text not at line"})
     detail = {"docs_checked": [os.path.relpath(str(d), str(ROOT)).replace("\\", "/") for d in docs],
               "refs_checked": checked, "misses": misses[:50], "miss_count": len(misses)}
     return len(misses) == 0 and checked > 0, detail

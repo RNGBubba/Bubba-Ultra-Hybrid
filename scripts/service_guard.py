@@ -924,7 +924,7 @@ def _finish_guarded_fail(res, out_paths, exit_code):
     Fix pass 12: a second Ctrl+C while the failure copy is being written is
     counted (not raised) by a temporary SIGINT handler, and each output write is
     retried with a direct fallback, so a .fail copy is still written and the
-    exit code stays 130 for an interrupted run.
+    exit code stays 130; the 64-round loop is exact up to 64 interrupts (pass 16).
     """
     paths = list(out_paths) if isinstance(out_paths, (list, tuple)) else [out_paths]
     # Fix pass 10: a failure result without details (for example a SystemExit
@@ -1006,8 +1006,8 @@ def _finish_guarded_fail(res, out_paths, exit_code):
         # Fix pass 14: keep writing until the interrupt count is stable, and
         # remove the intermediate .fail copies from earlier attempts, so every
         # kept .fail copy carries the final count (two Ctrl+C keys count as 2).
-        # Fix pass 15: the round bound is 64, so many interrupts (9 tested) still
-        # end with the exact count in the kept copy.
+        # Fix pass 15/16: the bound is 64 rewrite rounds. The recorded count is
+        # exact up to 64 interrupts; 65 or more can record 64 (stated honestly).
         stale_copies = []
         copies = []
         for _write_round in range(64):

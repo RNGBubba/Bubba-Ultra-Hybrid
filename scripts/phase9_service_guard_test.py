@@ -1101,8 +1101,8 @@ def guarded_unit_checks(checks):
         and all(d.get("exit_code") == 130 for d in two_datas)
         and "INTERRUPTS_DURING_FAIL_WRITE: 2" in buf7.getvalue())
 
-    # Fix pass 15 (round-15 N1): 9 Ctrl+C keys, one on each of 9 write calls,
-    # are recorded as 9 in the one kept copy and in the printed line.
+    # Fix pass 15/16 (round-15 N1): 9 Ctrl+C keys on 9 write calls record 9;
+    # the 64-round loop bound is exact only up to 64 interrupts (stated honestly).
     nine_dir = out_dir / "sigint_nine"
     nine_dir.mkdir(parents=True, exist_ok=True)
     nine_calls = {"n": 0}
