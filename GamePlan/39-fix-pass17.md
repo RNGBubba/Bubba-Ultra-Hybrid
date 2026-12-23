@@ -101,7 +101,7 @@ Evidence kept under `logs\`: `logs\fix-pass17-*` (backup, state check, suite log
 - Backup before edits: `logs\fix-pass17-backup.txt` PASS; slot `backups\slot1\2026-12-23` (old slot1 2026-12-22 rotated), 195 files / 4,191,765 bytes; backups total 33,621,643 bytes after backup (cap 429,496,729,600 bytes, under the 400 GB cap by 429,463,107,957 bytes); main backup untouched.
 - Live DB hashes before and after: `memory\memory.db` 434,176 bytes sha256 `6356f90ec758a688c2517d890c98c5faeead7e5a677e60c8c5d04613f1451eac`; `graph\graph.db` 40,960 bytes sha256 `03143c7154ba9a0fa6210d63bd706bcedb0fe2a8f14fab453d6662215347fdc3`.
 - No model was loaded, no llama-server or llama-swap process was started, no training run, no speed or benchmark run; `llama-swap -validate` only checks the config.
-- Branch `main`, no remote, nothing pushed. Pass commit: `c889ef3471720626b3dff9669d5d622dc70092e1` (author MrBubba <mrbubba@localhost>, branch main, no push). Record commit follows with this hash written into the report and vault.
+- Branch `main`, no remote, nothing pushed. Pass commit: `c889ef3471720626b3dff9669d5d622dc70092e1` (author MrBubba <mrbubba@localhost>, branch main, no push). Record commit: `dd0e7f9799bd96c7836c9c50bad05968e47f0974` writes this hash into the report and vault. Audit follow-up commit: `9210196fbee1ba80118e0bba2c303d7c7586648d`.
 
 ## 7. Not verified without the GPU or a model load
 
@@ -109,7 +109,7 @@ No model was loaded and no GPU run was made in this pass. Model load time, VRAM 
 
 ## 8. Auditor follow-up (2026-12-23)
 
-One read-only auditor pass ran after the record commit and found stale refs left by the README trim and the Start Here pass bullets, a path-resolution fallback, and a port-range shorthand edge. The audit follow-up commit fixes them:
+One read-only auditor pass ran after the record commit and found stale refs left by the README trim and the Start Here pass bullets, a path-resolution fallback, and a port-range shorthand edge. The audit follow-up commit `9210196fbee1ba80118e0bba2c303d7c7586648d` fixes them:
 
 - Stale refs: old `GamePlan\README.md` line 21/71 refs in `13-fix-pass4-b-docs.md`, `15-fix-pass5.md`, `17-fix-pass6.md`, `19-fix-pass7.md`, `23-fix-pass9.md`, `27-fix-pass11.md`, `25-fix-pass10.md` and `33-fix-pass14.md` now point at `GamePlan\README.md:18` (audits row) and `GamePlan\README.md:65` (build row), with notes that the file was trimmed to 72 lines. `Start Here.md` refs in `31-fix-pass13.md` and `33-fix-pass14.md` now point at `vault\Start Here.md:67` (current-counts line) and `vault\Start Here.md:53-54` (definition bullets). Short helper names in `15-fix-pass5.md` and `19-fix-pass7.md` now use the full `scripts\phase9_clean_stop_*.py` names and current lines; the `40 J-Space\J-Space.md:284` ref in the Phase 9 log is now `vault\40 J-Space\J-Space.md:284`.
 - Checker: `_resolve_ref_path` has no suffix or basename fallback for paths with a directory; such a path must exist exactly from the project root (or from the vault for a vault-relative note path). Bare names must match one file; bare `README.md` resolves to the root README. Port-like (8000 to 8999) and ratio-like (24 or less) shorthand numbers, lists and ranges are skipped, so `:8080-8089` and `:12-13` are not line refs. Line numbers of the checker and its anchors did not change.
