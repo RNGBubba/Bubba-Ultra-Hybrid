@@ -21,6 +21,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import http.client
@@ -760,6 +761,83 @@ def guarded_unit_checks(checks):
             pass
     checks["test_port_claim_release_keeps_later_owner"] = bool(
         old_text and released_empty and kept and kept_after_release and blocked)
+
+    # Fix pass 18: Windows refuses unlink while another process reads the claim
+    # file. Release must retry that sharing violation and only report success
+    # when the file is gone.
+    b_retry = sg.test_port_base(1488, (0, 2, 4, 6))
+    claim_retry = sg._TEST_CLAIM_DIR / f"base-{b_retry}.claim"
+    retry_handle = None
+    retry_removed = False
+    timer = None
+    try:
+        retry_handle = open(claim_retry, "r", encoding="utf-8")
+
+        def _close_retry_handle():
+            try:
+                retry_handle.close()
+            except Exception:
+                pass
+
+        timer = threading.Timer(0.12, _close_retry_handle)
+        timer.start()
+        retry_removed = sg._release_test_base(b_retry)
+        timer.join(timeout=5)
+    finally:
+        try:
+            if timer is not None:
+                timer.cancel()
+            if retry_handle is not None:
+                retry_handle.close()
+        except Exception:
+            pass
+        if claim_retry.exists():
+            try:
+                claim_retry.unlink()
+            except OSError:
+                pass
+    checks["test_port_claim_unlink_retries_sharing_violation"] = bool(
+        retry_removed and not claim_retry.exists())
+
+    # Fix pass 18: a claim that stays locked must fail the guarded run, not pass.
+    claim_state = {}
+    fail_dir = TEST_DIR / "claim_cleanup_fail"
+    fail_dir.mkdir(parents=True, exist_ok=True)
+    fail_json = fail_dir / "cleanup.json"
+    fail_rc = None
+    buf_claim = io.StringIO()
+
+    def _claim_cleanup_suite():
+        got = sg.test_port_base(1488, (0, 2, 4, 6))
+        c = sg._TEST_CLAIM_DIR / f"base-{got}.claim"
+        claim_state["base"] = got
+        claim_state["claim"] = c
+        claim_state["handle"] = open(c, "r", encoding="utf-8")
+        return 0
+
+    try:
+        with contextlib.redirect_stdout(buf_claim):
+            fail_rc = sg.run_guarded(_claim_cleanup_suite, [fail_json])
+        fail_data = json.loads(fail_json.read_text(encoding="utf-8")) if fail_json.exists() else {}
+        fail_copies = sorted(fail_dir.glob("cleanup.fail-*.json"))
+    finally:
+        try:
+            claim_state.get("handle") and claim_state["handle"].close()
+        except Exception:
+            pass
+    still_locked_failed = bool(
+        fail_rc == 1 and fail_data.get("pass") is False and fail_data.get("exit_code") == 1
+        and fail_data.get("checks", {}).get("test_port_claims_clean") is False
+        and bool(fail_data.get("failure_summary")) and "traceback" not in fail_data
+        and claim_state.get("claim") is not None and claim_state["claim"].exists()
+        and len(fail_copies) == 1
+        and "RESULT: FAIL" in buf_claim.getvalue())
+    try:
+        if claim_state.get("claim") is not None and claim_state["claim"].exists():
+            claim_state["claim"].unlink()
+    except OSError:
+        pass
+    checks["test_port_claim_cleanup_failure_fails_run"] = still_locked_failed
 
     # Fix pass 12: the whole-request deadline is checked on every read, so a body
     # that arrives piece by piece cannot outlive the request timeout.

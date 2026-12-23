@@ -127,7 +127,7 @@ def _run_checks(res, checks):
         "    def do_GET(self):\n"
         "        self._send(200 if self.path == '/health' else 404, {'status': 'ok'} if self.path == '/health' else {'ok': False})\n"
         "    def do_POST(self):\n"
-        "        if self.path == '/admin/shutdown':\n"
+        "        if self.path == '/admin/shutdown':\n            _body_len = int(self.headers.get('Content-Length') or 0)\n            if _body_len > 0:\n                self.rfile.read(_body_len)\n"
         "            with open(marker, 'a', encoding='utf-8') as f:\n"
         "                f.write('shutdown\\n')\n"
         "            self._send(200, {'ok': True, 'shutting_down': True})\n"

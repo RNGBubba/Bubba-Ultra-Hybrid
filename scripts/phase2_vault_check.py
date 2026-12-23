@@ -350,6 +350,9 @@ def main(argv=None):
         vault_cur_ok, vault_cur_missing = vault_current_pass_check()
         details["vault_current_pass_missing"] = vault_cur_missing
         checks["vault_current_pass_statements"] = vault_cur_ok
+        vault_stmt_ok, vault_stmt_detail = vault_current_statements_check()
+        details["vault_current_statements"] = vault_stmt_detail
+        checks["vault_current_statement_lines"] = vault_stmt_ok
         refs_ok, refs_detail = report_line_refs_check()
         details["report_line_refs"] = refs_detail
         checks["report_line_refs"] = refs_ok
@@ -478,6 +481,8 @@ def main(argv=None):
     for h in details.get("forbidden_name_hits", []):
         print("  FORBIDDEN NAME", h)
     print("drive-letter restriction hits:", details.get("c_ban_hit_count"))
+    for h in details.get("vault_current_statements", {}).get("issues", []):
+        print("  VAULT STATEMENT FAIL", h)
     print("control character hits:", details.get("control_char_hit_count"))
     for h in details.get("control_char_hits", []):
         print("  CONTROL CHAR", h)
@@ -589,15 +594,48 @@ def readme_shape_check():
     return ok, detail
 
 
+def _latest_fix_pass():
+    passes = []
+    for p in (ROOT / "GamePlan").glob("*-fix-pass*.md"):
+        m = re.match(r"\d+-fix-pass(\d+)\.md$", p.name)
+        if m:
+            passes.append(int(m.group(1)))
+    return max(passes) if passes else 0
+
+
+def _phase9_log_pass_sections():
+    """Map a fix-pass number to its section number in Phase 9 - Log.md."""
+    path = VAULT / "80 Work on the project" / "Logs" / "Phase 9 - Log.md"
+    out = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except Exception:
+        return out
+    for line in lines:
+        m = re.match(r"^##\s+(\d+)\.\s+Fix pass (\d+)\b", line)
+        if m:
+            out[int(m.group(2))] = int(m.group(1))
+    return out
+
+
+def _vault_current_expected():
+    latest = _latest_fix_pass()
+    sections = _phase9_log_pass_sections()
+    return latest, sections.get(latest), sections
+
+
 def vault_current_pass_check():
-    """Fix pass 14: the vault headers and current-state lines name this pass."""
+    """Fix pass 14/18: the four summary notes name the latest pass and its log section."""
+    latest, section, _sections = _vault_current_expected()
+    if latest <= 0 or section is None:
+        return False, [{"error": f"latest fix pass {latest} has no Phase 9 - Log section heading"}]
     spec = {
-        "Start Here.md": ["fix pass 17", "fix passes 1 to 17"],
+        "Start Here.md": [f"fix pass {latest}", f"fix passes 1 to {latest}"],
         "80 Work on the project/Decisions/Decision - Paths and Setup.md":
-            ["fix passes 1 to 17", "section 36"],
+            [f"fix passes 1 to {latest}", f"section {section}"],
         "80 Work on the project/Logs/Phase 9 - Log.md":
-            ["fix passes 1 to 17", "section 36"],
-        "Index.md": ["fix passes 1 to 17", "section 36"],
+            [f"fix passes 1 to {latest}", f"section {section}"],
+        "Index.md": [f"fix passes 1 to {latest}", f"section {section}"],
     }
     missing = []
     for rel_note, needles in spec.items():
@@ -612,6 +650,187 @@ def vault_current_pass_check():
     return len(missing) == 0, missing
 
 
+def vault_current_statements_check():
+    """Fix pass 18: statement-level check for current pass and section lines.
+
+    The substring check above only requires the current words somewhere in a
+    file. This check reads the current-summary statement lines themselves:
+    status lines, reading-path entries, the Index Phase 9 table row, headings,
+    and 'current counts' pointers. Older Start Here bullets are kept as history
+    only when the bullet's own pass number matches the count it states.
+    """
+    latest, section, sections = _vault_current_expected()
+    issues = []
+    if latest <= 0 or section is None:
+        return False, [{"error": f"latest fix pass {latest} has no Phase 9 - Log section heading"}]
+
+    def read_note(rel):
+        try:
+            return (VAULT / rel).read_text(encoding="utf-8").splitlines()
+        except Exception as e:
+            issues.append({"file": rel, "error": f"{type(e).__name__}: {e}"})
+            return []
+
+    def fail(rel, i, line, reason):
+        issues.append({"file": rel, "line": i, "reason": reason, "text": line.strip()[:220]})
+
+    def old_bullet(line):
+        m = re.match(r"\s*-\s*Fix pass\s+(\d+)\b", line)
+        return int(m.group(1)) if m else None
+
+    def check_pass_claim(rel, i, line):
+        for m in re.finditer(r"fix passes\s+([0-9A-Za-z]+(?:\s*(?:,|and|to)\s*[0-9A-Za-z]+)*)\s+done\b", line, re.I):
+            nums = re.findall(r"\d+", m.group(1))
+            if not nums:
+                continue
+            claim = int(nums[-1])
+            bullet = old_bullet(line)
+            if bullet is not None and claim == bullet and claim < latest:
+                continue
+            if claim != latest:
+                fail(rel, i, line, f"stale pass claim {claim} (latest is {latest})")
+                return
+        for m in re.finditer(r"fix passes 1 to (\d+)\b", line, re.I):
+            claim = int(m.group(1))
+            bullet = old_bullet(line)
+            if bullet is not None and claim == bullet and claim < latest:
+                continue
+            if claim != latest:
+                fail(rel, i, line, f"stale pass claim 1 to {claim} (latest is {latest})")
+                return
+
+    def check_section_claims(rel, i, line):
+        for m in re.finditer(r"section\s+(\d+)\s+holds\s+fix pass\s+(\d+)", line, re.I):
+            sec, p = int(m.group(1)), int(m.group(2))
+            if sections.get(p) != sec:
+                fail(rel, i, line, f"section {sec} does not hold fix pass {p} (log section {sections.get(p)})")
+        for m in re.finditer(r"fix pass\s+(\d+)\s+(?:record\s+)?is\s+section\s+(\d+)", line, re.I):
+            p, sec = int(m.group(1)), int(m.group(2))
+            if sections.get(p) != sec:
+                fail(rel, i, line, f"fix pass {p} is not in section {sec} (log section {sections.get(p)})")
+        for m in re.finditer(r"section\s+(\d+)\s+(?:for|holds)\s+fix pass\s+(\d+)", line, re.I):
+            sec, p = int(m.group(1)), int(m.group(2))
+            if sections.get(p) != sec:
+                fail(rel, i, line, f"section {sec} is not the log section for fix pass {p}")
+        for m in re.finditer(r"current counts (?:are|is)?\s*(?:in|at)?[^.\n]{0,140}?section\s+(\d+)", line, re.I):
+            sec = int(m.group(1))
+            if sec != section:
+                fail(rel, i, line, f"current counts point at section {sec} (latest is section {section})")
+
+    # Index: reading-path item 14, Phase 9 work-status row, Decision summary bullet.
+    rel = "Index.md"
+    lines = read_note(rel)
+    idx_read = idx_row = idx_dec = None
+    for i, line in enumerate(lines, 1):
+        check_pass_claim(rel, i, line)
+        check_section_claims(rel, i, line)
+        if line.startswith("14. [[Phase 9 - Log]]"):
+            idx_read = (i, line)
+        if line.startswith("| Phase 9:"):
+            idx_row = (i, line)
+        if line.startswith("- [[Decision - Paths and Setup]]:"):
+            idx_dec = (i, line)
+    if idx_read is None:
+        issues.append({"file": rel, "reason": "missing reading-path item 14 for Phase 9 - Log"})
+    else:
+        i, line = idx_read
+        if f"section {section}" not in line.lower() or f"fix pass {latest}" not in line.lower():
+            fail(rel, i, line, f"reading-path item 14 does not name fix pass {latest} and section {section}")
+    if idx_row is None:
+        issues.append({"file": rel, "reason": "missing Phase 9 work-status table row"})
+    elif f"fix passes 1 to {latest} done" not in idx_row[1].lower():
+        fail(rel, idx_row[0], idx_row[1], f"Phase 9 row does not say fix passes 1 to {latest} done")
+    if idx_dec is None:
+        issues.append({"file": rel, "reason": "missing Decision - Paths and Setup summary bullet"})
+    elif f"fix passes 1 to {latest}" not in idx_dec[1].lower():
+        fail(rel, idx_dec[0], idx_dec[1], f"Decision bullet does not say fix passes 1 to {latest}")
+
+    # Start Here: date/status header, reading-path item 14, latest bullet, Phase 9 bullet.
+    rel = "Start Here.md"
+    lines = read_note(rel)
+    sh_read = sh_status = sh_phase = None
+    sh_latest = False
+    for i, line in enumerate(lines, 1):
+        check_pass_claim(rel, i, line)
+        check_section_claims(rel, i, line)
+        if line.startswith("Date:"):
+            sh_status = (i, line)
+        if line.startswith("14. [[Phase 9 - Log]]"):
+            sh_read = (i, line)
+        if line.startswith(f"- Fix pass {latest} "):
+            sh_latest = True
+        if line.startswith("- Phase 9 (Tests and benchmarks):"):
+            sh_phase = (i, line)
+    if sh_status is None or f"and {latest} done" not in sh_status[1].lower():
+        issues.append({"file": rel, "reason": f"header date line does not say fix passes ... and {latest} done"})
+    if sh_read is None:
+        issues.append({"file": rel, "reason": "missing reading-path item 14 for Phase 9 - Log"})
+    else:
+        i, line = sh_read
+        if f"section {section}" not in line.lower() or f"fix pass {latest}" not in line.lower():
+            fail(rel, i, line, f"reading-path item 14 does not name fix pass {latest} and section {section}")
+    if not sh_latest:
+        issues.append({"file": rel, "reason": f"missing current-state bullet '- Fix pass {latest} '"})
+    if sh_phase is None or f"fix passes 1 to {latest} done" not in sh_phase[1].lower():
+        issues.append({"file": rel, "reason": f"Phase 9 bullet does not say fix passes 1 to {latest} done"})
+
+    # Decision note: heading, status line, all current-count pointers, new section heading.
+    rel = "80 Work on the project/Decisions/Decision - Paths and Setup.md"
+    lines = read_note(rel)
+    dec_title = dec_status = None
+    dec_section = False
+    in_history = False
+    for i, line in enumerate(lines, 1):
+        if line.startswith("## "):
+            in_history = not line.startswith(f"## Fix pass {latest} ")
+        if in_history:
+            # Historical pass sections keep their own pass-dated statements;
+            # only the current-counts pointers in them are still checked.
+            for m in re.finditer(r"current counts (?:are|is)?\s*(?:in|at)?[^.\n]{0,140}?section\s+(\d+)", line, re.I):
+                if int(m.group(1)) != section:
+                    fail(rel, i, line, f"current counts point at section {m.group(1)} (latest is section {section})")
+            continue
+        check_pass_claim(rel, i, line)
+        check_section_claims(rel, i, line)
+        if i == 1:
+            dec_title = (i, line)
+        if line.startswith("Status:") and dec_status is None:
+            dec_status = (i, line)
+        if line.startswith(f"## Fix pass {latest} "):
+            dec_section = True
+    if dec_title is None or f"fix passes 1 to {latest}" not in dec_title[1].lower():
+        issues.append({"file": rel, "reason": f"title does not say Fix Passes 1 to {latest}"})
+    if dec_status is None or f"section {section}" not in dec_status[1].lower():
+        issues.append({"file": rel, "reason": f"status line does not name section {section}"})
+    if not dec_section:
+        issues.append({"file": rel, "reason": f"missing heading '## Fix pass {latest} '"})
+
+    # Phase 9 - Log: status line and latest section heading; historical sections are history.
+    rel = "80 Work on the project/Logs/Phase 9 - Log.md"
+    lines = read_note(rel)
+    log_status = None
+    log_section = False
+    for i, line in enumerate(lines, 1):
+        if line.startswith("Status:") and log_status is None:
+            log_status = (i, line)
+        if re.match(rf"^##\s+{section}\.\s+Fix pass {latest}\b", line):
+            log_section = True
+    if log_status is None:
+        issues.append({"file": rel, "reason": "missing Status line"})
+    else:
+        i, line = log_status
+        check_pass_claim(rel, i, line)
+        check_section_claims(rel, i, line)
+        if f"fix passes 1 to {latest} done" not in line.lower() or f"section {section}" not in line.lower():
+            fail(rel, i, line, f"status line does not name fix passes 1 to {latest} done and section {section}")
+    if not log_section:
+        issues.append({"file": rel, "reason": f"missing heading '## {section}. Fix pass {latest}'"})
+
+    detail = {"latest_pass": latest, "latest_section": section,
+              "issues": issues[:50], "issue_count": len(issues)}
+    return len(issues) == 0, detail
+
+
 REF_LINE_BT_RE = re.compile(r"`((?:[A-Za-z]:)?[^`\n:]+?\.(?:md|py|json|yaml|yml|txt)):(\d+(?:-\d+)?(?:,(?::)?\d+(?:-\d+)?)*)`")
 REF_LINE_RE = re.compile(
     r"`?([A-Za-z0-9_][A-Za-z0-9_./\\-]*\.(?:md|py|json|yaml|yml|txt))"
@@ -619,6 +838,8 @@ REF_LINE_RE = re.compile(
 REF_SHORT_RE = re.compile(r"`:(\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*)`")
 REF_BT_FILE_RE = re.compile(r"`((?:[A-Za-z]:)?[^`\n:]+?\.(?:md|py|json|yaml|yml|txt))`")
 REF_TOK_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)`")
+REF_CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
+REF_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 REF_URL_RE = re.compile(r"https?://[^\s`)\]]+")
 REF_EXTS = (".md", ".py", ".json", ".yaml", ".yml", ".txt")
 REF_INDEX = None
@@ -632,7 +853,7 @@ def _ref_file_index():
         REF_INDEX += [p for p in ROOT.iterdir() if p.is_file()]
     return REF_INDEX
 
-def _resolve_ref_path(rel):
+def _resolve_ref_path(rel, allow_last=True):
     rel = rel.replace("\\", "/").strip()
     parts = rel.split("/")
     if len(parts) >= 2 and len(parts[0]) == 1 and parts[0].isalpha():
@@ -641,7 +862,7 @@ def _resolve_ref_path(rel):
         rel = "/".join(parts[1:])
     # Exact project path first, then vault-relative; bare names need one match.
     tries = [rel]
-    if "/" in rel and " " in rel and rel.split()[-1].endswith(REF_EXTS):
+    if allow_last and "/" in rel and " " in rel and rel.split()[-1].endswith(REF_EXTS):
         tries.append(rel.split()[-1])
     for r in tries:
         c = ROOT / r
@@ -665,24 +886,41 @@ def _parse_ref_ranges(spec):
 # Fix pass 17: check every fix report and vault note; dotted and bare refs count.
 # Exact paths (project or vault); bare names need one match; ports and ratios are skipped.
 def report_line_refs_check():
-    """Fix pass 15: line refs in fix reports and vault notes point at the file and line that hold
-    the text they claim. Fix pass 16: shorthand refs take the file named last on the same line.
-    Fix pass 17: every non-audit GamePlan doc (all fix reports, not only the latest three) and
-    every vault note is checked. A ref next to a symbol (simple or dotted, like `sg.run_guarded`)
-    must hold that symbol; any other ref must still resolve to a real line or range. Port-like
-    (8000 to 8999) or ratio-like (24 or less) shorthand numbers, lists and ranges are skipped, and only a ref right after "was "
-    is skipped for history; a whole line is never skipped. Times, ratios, ports, URLs and Windows
-    paths do not count as refs; swarm audit snapshots are not re-checked."""
+    """Fix pass 15/16/17/18 line refs; mixed code spans split before resolve."""
+    def fix_bt_refs(refs):
+        out = []
+        for s, e, rel, spec in refs:
+            if " " in rel and _resolve_ref_path(rel, False) is None:
+                cand = [m.end() for m in re.finditer(r"\s+", rel)
+                        if m.end() < len(rel) and _resolve_ref_path(rel[m.end():], False) is not None]
+                if cand:
+                    p = cand[0]; rel, s = rel[p:], s + 1 + p
+            out.append((s, e, rel, spec))
+        return out
     gp = ROOT / "GamePlan"
     docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name]
     docs += sorted(VAULT.rglob("*.md"))
     checked = unpaired = 0
     misses = []
+
     def overlap(s, e, spans):
         return any(s < x1 and x0 < e for x0, x1 in spans)
 
     def miss(rel_f, i, ref, **kw):
         misses.append(dict({"file": rel_f, "line": i, "ref": ref}, **kw))
+
+    def port_or_ratio_context(line, start, end, spec):
+        nums = [int(x) for x in re.findall(r"\d+", spec)]
+        if not nums:
+            return False
+        around = (line[max(0, start - 120):start] + " " + line[end:min(len(line), end + 120)]).lower()
+        port_words = bool(re.search(r"\bports?\b|\blisten\w*\b|\bloopback\b|127\.0\.0\.1|localhost", around))
+        ratio_words = bool(re.search(r"\b(?:ratios?|aspect)\b", around))
+        if any(8000 <= n <= 8999 for n in nums) and port_words:
+            return True
+        if all(n <= 24 for n in nums) and ratio_words:
+            return True
+        return False
 
     for f in docs:
         rel_f = os.path.relpath(str(f), str(ROOT)).replace("\\", "/")
@@ -693,8 +931,8 @@ def report_line_refs_check():
             continue
         for i, line in enumerate(lines, 1):
             urls = [(m.start(), m.end()) for m in REF_URL_RE.finditer(line)]
-            bt_refs = [(m.start(), m.end(), m.group(1), m.group(2)) for m in REF_LINE_BT_RE.finditer(line)
-                       if not overlap(m.start(), m.end(), urls)]
+            bt_refs = fix_bt_refs([(m.start(), m.end(), m.group(1), m.group(2)) for m in REF_LINE_BT_RE.finditer(line)
+                                   if not overlap(m.start(), m.end(), urls)])
             bt_spans = [(r[0], r[1]) for r in bt_refs]
             plain = [(m.start(), m.end(), m.group(1), m.group(2)) for m in REF_LINE_RE.finditer(line)
                      if not overlap(m.start(), m.end(), urls) and not overlap(m.start(), m.end(), bt_spans)]
@@ -709,28 +947,62 @@ def report_line_refs_check():
                 if overlap(m.start(), m.end(), urls + ref_spans):
                     continue
                 ctx = next((rel for s, e, rel in reversed(mentions) if e <= m.start()), None)
-                if ctx is None: continue
+                if ctx is None:
+                    continue
                 spec = m.group(1)
-                nums = [int(x) for x in re.findall(r"\d+", spec)]
-                if all(n <= 24 or 8000 <= n <= 8999 for n in nums): continue
+                if port_or_ratio_context(line, m.start(), m.end(), spec):
+                    continue
                 refs.append((m.start(), m.end(), ctx, spec, True))
             refs.sort(key=lambda r: r[0])
             # A ref just after "was" is an old value kept as history.
             refs = [r for r in refs if line[max(0, r[0] - 4):r[0]].lower() != "was "]
-            toks = [(t.start(), t.end(), t.group(1)) for t in REF_TOK_RE.finditer(line)
-                    if len(t.group(1)) >= 3 and not t.group(1).lower().endswith(REF_EXTS)
-                    and not re.fullmatch(r"[0-9a-f]{7,40}", t.group(1))]
+            tokens = []
+            for cm in REF_CODE_SPAN_RE.finditer(line):
+                content = line[cm.start() + 1:cm.end() - 1].strip()
+                span_has_ref = overlap(cm.start(), cm.end(), ref_spans)
+                for im in REF_IDENT_RE.finditer(line, cm.start() + 1, cm.end() - 1):
+                    ts, te = im.span()
+                    tname = im.group(0)
+                    if overlap(ts, te, urls + ref_spans):
+                        continue
+                    if len(tname) < 3 or tname.lower().endswith(REF_EXTS):
+                        continue
+                    if re.fullmatch(r"[0-9a-f]{7,40}", tname):
+                        continue
+                    before = line[ts - 1] if ts > 0 else ""
+                    after = line[te] if te < len(line) else ""
+                    if before.isalnum() or before in "_./\\:-" or after.isalnum() or after in "_./\\:-":
+                        continue
+                    dotted = "." in tname
+                    isolated = content == tname or content.startswith(tname + "(")
+                    mixed_symbol = span_has_ref and tname.lower() not in {
+                        "and", "the", "for", "from", "with", "that", "this", "not", "but",
+                        "line", "scan", "file", "files", "note", "see", "per", "via", "are",
+                    }
+                    if not (dotted or isolated or mixed_symbol):
+                        continue
+                    tokens.append((ts, te, tname))
+            toks = []
+            seen_tok = set()
+            for tok in tokens:
+                if tok not in seen_tok:
+                    seen_tok.add(tok)
+                    toks.append(tok)
             near_map = [set() for _ in refs]
             for t0, t1, tname in toks:
                 best = None
                 for ridx, (start, end, _rel, _spec, _pr) in enumerate(refs):
                     if -2 <= t0 - end <= 14:
                         gap, dist = line[end:t0], t0 - end
+                        gap_ok = bool(re.fullmatch(r"[`\s(),:|\-]*", gap))
                     elif -2 <= start - t1 <= 14:
                         gap, dist = line[t1:start], start - t1
+                        gap_ok = bool(re.fullmatch(r"[`\s(),:\-]*", gap))
                     else:
                         continue
-                    if re.fullmatch(r"[`\s(,:\-]*", gap):
+                    if gap_ok and ")" in gap and "," in gap:
+                        gap_ok = False
+                    if gap_ok:
                         key = (len(gap), dist)
                         if best is None or key < best[0]:
                             best = (key, ridx)

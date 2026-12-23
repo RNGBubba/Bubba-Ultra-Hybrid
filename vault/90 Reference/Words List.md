@@ -148,3 +148,17 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 - [[Index]]
 - [[Vault Rules - HARD]]
 - [[Fresh Project - Stack]]
+| Statement-level check | A check that reads the actual summary line (for example the line that says which fix pass is current) and fails when that line is stale, even if the right words appear somewhere else in the note. |
+| Sharing violation | A Windows file error (WinError 32) that happens when one process tries to delete or replace a file that another process still has open. |
+| Retry | To try the same action again a short time later, a limited number of times, before reporting failure. |
+| CRLF | Carriage return plus line feed: the two bytes (13 and 10) that Windows text files normally put at the end of each line. |
+| LF | Line feed: the single byte (10) that Unix-style text files use at the end of each line. |
+| Git blob | The stored content of one file version inside Git; Git tracks a blob's content hash, not its filename. |
+| Dangling blob | A Git blob that no commit or branch points to any more; it is unreferenced stored content, not corruption. |
+| Git LFS | Git Large File Storage: a Git extension that keeps large files outside the normal Git store and puts a small pointer text file in their place. |
+| Smudge | The Git LFS step that replaces a pointer file with the full large file in the working tree when files are checked out. |
+| PRAGMA | A command in SQLite (the local single-file database engine) that asks the database engine for information or runs a maintenance check. |
+| SHA-256 | A one-way fingerprint hash: a fixed 64-character hexadecimal value computed from file bytes; equal hashes mean the bytes match. |
+| Traceback | The printed Python error report that shows the chain of function calls where an exception was raised. |
+| HTTP POST, HTTP 200 | POST is the HTTP request method that asks a server to do an action. HTTP 200 is the success reply code. |
+| Content-Length | The HTTP header that gives the byte count of a request body. |

@@ -599,6 +599,7 @@ def _reclaim_stale_claim(claim, expected_text):
         return False
     except OSError:
         return False
+    removed = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(f"{os.getpid()} {time.time()}")
@@ -607,16 +608,15 @@ def _reclaim_stale_claim(claim, expected_text):
         except OSError:
             current = None
         if current == expected_text:
-            try:
-                claim.unlink()
-            except OSError:
-                pass
+            removed = _unlink_claim_if_mine(claim, expected_text)
+        else:
+            removed = True
     finally:
         try:
             lock.unlink()
         except OSError:
             pass
-    return True
+    return removed
 
 
 def _claim_test_base(cand, pid):
@@ -684,18 +684,25 @@ _OWNED_CLAIMS = {}
 
 
 def _unlink_claim_if_mine(claim, expected_text):
-    """Unlink a claim file only when it still holds this owner's exact text."""
+    """Unlink a claim file only when it still holds this owner's exact text.
+
+    Fix pass 18: retry a temporary Windows sharing violation briefly and return
+    False if the file still holds this owner's text. It never reports a claim
+    gone while the file remains.
+    """
     try:
         current = claim.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return True
     except OSError:
+        current = None
+    if not expected_text:
         return False
-    if not expected_text or current != expected_text:
+    if current is not None and current != expected_text:
         return False
-    try:
-        claim.unlink()
-    except OSError:
-        return False
-    return True
+    if current is None and not claim.exists():
+        return True
+    return _unlink_claim_if_mine_retry(claim, expected_text)
 
 
 def _atexit_release_claim(claim, expected_text):
@@ -707,8 +714,8 @@ def _release_test_base(cand):
     claim = _TEST_CLAIM_DIR / f"base-{int(cand)}.claim"
     expected_text = _OWNED_CLAIMS.pop(claim, None)
     if expected_text is None:
-        return
-    _unlink_claim_if_mine(claim, expected_text)
+        return True
+    return _unlink_claim_if_mine(claim, expected_text)
 
 
 def test_port_base(pid, offsets=(0, 2, 4, 6), start=None, tries=300):
@@ -1061,8 +1068,14 @@ def run_guarded(suite_main, out_paths):
     that cannot be formatted, still writes the .fail copy and Ctrl+C still
     returns 130.
     """
+    owned_before = set(_OWNED_CLAIMS)
     try:
-        return int(suite_main())
+        rc = int(suite_main())
+        created = [claim for claim in list(_OWNED_CLAIMS) if claim not in owned_before]
+        failures = _release_claim_list(created)
+        if failures:
+            return _finish_claim_cleanup_failure(out_paths, failures)
+        return rc
     except SystemExit as e:
         code = e.code
         exit_code = 1
@@ -1244,3 +1257,81 @@ def read_json_object(handler):
     if not isinstance(body, dict):
         raise ValueError("request body must be a JSON object")
     return body
+
+def _unlink_claim_if_mine_retry(claim, expected_text, attempts=30, delay=0.02):
+    """Fix pass 18: retry a Windows sharing violation on one owned claim.
+
+    A reader in another process can hold the claim file open for a moment, which
+    makes unlink fail with PermissionError (sharing violation). Try again for a
+    bounded time; True means the file is gone. False means it is still ours or
+    another owner's text replaced it.
+    """
+    if not expected_text:
+        return False
+    for n in range(max(1, int(attempts))):
+        try:
+            claim.unlink()
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            try:
+                current = claim.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return True
+            except OSError:
+                current = None
+            if current is not None and current != expected_text:
+                return False
+            if n + 1 < attempts:
+                time.sleep(delay)
+    return False
+
+
+def _release_claim_list(claims):
+    """Fix pass 18: release claims created by one run and return the failures.
+
+    A failure is a claim file that still holds this owner's text after the retry
+    window, so a sharing violation or locked file cannot vanish silently.
+    """
+    failures = []
+    for claim in list(claims):
+        expected_text = _OWNED_CLAIMS.pop(claim, None)
+        if expected_text is None:
+            continue
+        if _unlink_claim_if_mine(claim, expected_text):
+            continue
+        try:
+            still_ours = claim.exists() and claim.read_text(encoding="utf-8") == expected_text
+        except OSError:
+            still_ours = True
+        if still_ours:
+            failures.append(str(claim))
+    return failures
+
+
+def _finish_claim_cleanup_failure(out_paths, failures):
+    """Fix pass 18: a claim cleanup failure is a check-only failure, exit 1."""
+    paths = list(out_paths) if isinstance(out_paths, (list, tuple)) else [out_paths]
+    message = "test-port claim cleanup failed (file still holds this owner's text): " + ", ".join(failures)
+    res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "checks": {"test_port_claims_clean": False},
+           "error": message, "pass": False, "exit_code": 1}
+    res["failure_summary"] = check_failure_summary(res)
+    copies = []
+    for path in paths:
+        try:
+            text = (json.dumps(res, indent=2, ensure_ascii=False)
+                    if Path(path).suffix.lower() == ".json" else _guarded_plain_text(res))
+            written = write_log(path, text, failed=True)
+            if written:
+                copies.append(str(written))
+        except BaseException as e:
+            print("FAILED_RUN_LOG_ERROR:", type(e).__name__, _safe_text(e))
+    print("ERROR:", message)
+    print(res["failure_summary"])
+    for copy in copies:
+        print("FAILED_RUN_LOG:", copy)
+    print("RESULT: FAIL")
+    return 1

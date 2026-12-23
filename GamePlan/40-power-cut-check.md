@@ -4,13 +4,13 @@ Read-only check after the reported power cut during fix pass 17. No model was lo
 
 ## 1. Result
 
-**CLEAN: no real damage was found.** At the check start the repository was intact at HEAD `a2fd0c230f57ec782ba33f85be12ca36ba01b499`; every tracked file matches HEAD under Git filters; both SQLite databases pass `integrity_check` and keep their pre-outage hashes; all backups are readable; all nine suites pass 422/422; the config validates with 7 models; the ports are closed and no Python or llama process is left. No repair or deletion was done.
+**CLEAN: no real damage was found.** At the check start the repository was intact at HEAD `a2fd0c230f57ec782ba33f85be12ca36ba01b499`; every tracked file matches HEAD under Git filters; both SQLite databases (SQLite is the local single-file database engine) pass `integrity_check` (SQLite's built-in consistency check) and keep their pre-outage hashes; all backups are readable; all nine suites pass 422/422; the config validates with 7 models; the ports are closed and no Python or llama process is left. No repair or deletion was done.
 
 Timeline note: in the requested window (2026-12-22 22:20 to 2026-12-23 12:05), file mtimes run from 22:24:06 to 23:12:52; the last pre-resume writes are later than the stated 22:26 cut. All tracked files in that window match HEAD under Git filters, so the exact cut minute does not change the result.
 
 ## 2. Repository integrity
 
-- `git fsck --full`: exit code 0. Exact output:
+- `git fsck --full` (Git's object checker; a blob is Git's stored copy of one file version): exit code 0. Exact output:
 
 ```text
 dangling blob 1d5180a42f1c3383ba7c7bd0a50f0837ef0168df
@@ -19,7 +19,7 @@ dangling blob b777d2d8319c2e79d00d5e35cddef736e91d03cd
 dangling blob d829c93f3c204ce6aeaf2500eefe4da9c0041d4b
 ```
 
-- The four dangling blobs are unreferenced old blobs from 2026-12-20 and 2026-12-21 (an old licence text, old audit and log copies); they are not commit objects and are not corruption. No repair is needed.
+- The four dangling blobs (a dangling blob is an unreferenced stored blob that no commit points to) are old blobs from 2026-12-20 and 2026-12-21 (an old licence text, old audit and log copies); they are not commit objects and are not corruption. No repair is needed.
 - `git status --porcelain`: empty. `git diff HEAD`: empty. `git diff --stat HEAD`: empty. `git diff HEAD --name-only`: empty. `git diff --cached HEAD`: empty. `git diff` (index to working tree): empty.
 - At the start of this check, before this report commit, HEAD was `a2fd0c230f57ec782ba33f85be12ca36ba01b499`. There were 44 commits reachable from HEAD and 44 from `--all`; this report commit is the next one. The four pass-17 commits `c889ef3`, `dd0e7f9`, `9210196` and `a2fd0c2` are commit objects and ancestors of the check-start HEAD (full IDs and checks are in `logs\powercut-git.json`). `git cat-file` reads them and fsck checked every object.
 - No `index.lock`, `shallow.lock` or `*.lock` file exists in `.git`. Four old `next-index-*.lock` files exist only inside the untouched snapshot `backups\git-before-rebuild-2026-12-21\.git` and are dated 2026-12-15; they are not active repo locks.
@@ -27,9 +27,9 @@ dangling blob d829c93f3c204ce6aeaf2500eefe4da9c0041d4b
 ## 3. Tracked files against HEAD
 
 - 398 tracked files, 0 missing. Git normal filters (`git hash-object`) match the HEAD blob for all 398 files; index and working tree are equal.
-- Raw byte compare: 317 files are byte-identical to the HEAD blob. 81 files differ in checkout form only:
-  - 48 text files have CRLF line endings in the working tree and LF in the blob (Windows `core.autocrlf=true`). Replacing CRLF with LF makes each one byte-equal to HEAD; `git diff` is empty. This is normal checkout form, not pass-17 content work.
-  - 33 DLL files under `tools\llama.cpp\b13435\` have a Git LFS pointer blob in HEAD (about 132 bytes) and the full binary in the working tree (for example `cublasLt64_13.dll`, 499,102,832 bytes). This is normal Git LFS smudge, not damage.
+- Raw byte compare: 317 files are byte-identical to the HEAD blob. 81 files differed in checkout form only at check time (80 now after `.gitattributes` was normalized to LF in fix pass 18):
+  - 48 text files had CRLF line endings in the working tree and LF in the HEAD blob at check time. CRLF means a carriage return byte (13) followed by a line feed byte (10), the normal Windows line ending; LF means a line feed byte (10); Windows `core.autocrlf=true` checks such files out with CRLF. Replacing CRLF with LF makes each one byte-equal to HEAD; `git diff` is empty. This is normal checkout form, not pass-17 content work. One of the 48, `.gitattributes`, had mixed line endings (one CRLF line and one LF line); fix pass 18 normalized it to LF, so it now equals HEAD byte for byte and the live list has 47 text files (80 files with the 33 DLLs).
+  - 33 DLL files under `tools\llama.cpp\b13435\` have a Git LFS pointer blob in HEAD (about 132 bytes) and the full binary in the working tree (for example `cublasLt64_13.dll`, 499,102,832 bytes). Git LFS (Large File Storage) is a Git extension that keeps large files outside the normal Git store; the pointer is a small text file that names the stored large file. Smudge means Git replaces that pointer with the full large file when it checks out the working tree. This is normal Git LFS smudge, not damage.
 - No file differs from HEAD by Git content. No pass-17 edit is missing or extra. The full list of the 81 checkout-form files is in Appendix A.
 
 ## 4. Partial-write scan
@@ -55,11 +55,13 @@ All are readable; the JSON files among them parse; the plain-text logs are reada
 | `logs/fix-pass17-proto2.txt` | Pass-17 checker working or analysis text log from the interrupted session; readable text; no JSON parse applies | None | Keep (history; no live effect) |
 | `logs/fix-pass17-findlines.txt` | Pass-17 checker working or analysis text log from the interrupted session; readable text; no JSON parse applies | None | Keep (history; no live effect) |
 | `logs/fix-pass17-proto-nofb.txt` | Pass-17 checker working or analysis text log from the interrupted session; readable text; no JSON parse applies | None | Keep (history; no live effect) |
-| `tmp/_ref_block.txt` | Scratch copy of a checker function block; plain text; complete ending | None | **Remove** (temporary scratch; not cited) |
+| `tmp/_ref_block.txt` | Scratch copy of a checker function block; plain text; complete ending | None | **Remove** (cut-window temporary scratch; not cited; scope note below) |
 | `logs/fix-pass17-misses.txt` | Pass-17 checker working or analysis text log from the interrupted session; readable text; no JSON parse applies | None | Keep (history; no live effect) |
 | `logs/fix-pass17-misses-full.txt` | Pass-17 checker working or analysis text log from the interrupted session; readable text; no JSON parse applies | None | Keep (history; no live effect) |
 | `logs/fix-pass17-misses-full2.txt` | Pass-17 checker working or analysis text log from the interrupted session; readable text; no JSON parse applies | None | Keep (history; no live effect) |
 | `logs/fix-pass17-misses-full3.txt` | Pass-17 checker working or analysis text log from the interrupted session; readable text; no JSON parse applies | None | Keep (history; no live effect) |
+
+This removal advice covers the cut-window files in this table only. `tmp\` also holds 19 older uncited scratch items outside the cut window; fix pass 18 lists them here and leaves them in place (do not delete them as part of this report): `_phase9_stop_ownership_test_5436\`, `probe13.py`, `probe13_headers\`, `probe13_headers.py`, `probe13_sig\`, `probe13b\`, `probe13b.py`, `probe13c.py`, `probe13d.py`, `probe13e.py`, `probe13f.py`, `probe13g.py`, `round13_iso.py`, `round13_neg.py`, `round16_audit_docs.py`, `round16_audit_guard.py`, `round16_audit_vault.py`, `round16_fresh.py` and `round16_stale2.py`. `tmp\phase9-image-red-square.png` is cited evidence and must stay.
 
 ### 4.2 Zero-byte files (13)
 
@@ -67,7 +69,7 @@ None is tracked or live state. All are old logs; empty stderr or output is norma
 
 | Path | What it is | Live references | Keep or remove |
 | --- | --- | --- | --- |
-| `logs/phase2-vault-baseline-resets.jsonl` | Baseline reset log; empty because no reset was recorded | Yes: vault notes and reports read it | Keep (empty log is valid) |
+| `logs/phase2-vault-baseline-resets.jsonl` | Baseline reset log; empty because no reset was recorded | Yes: the vault Decision note names it, and `scripts\phase2_vault_check.py` appends to it and reads it only in the rollback path; the empty file is a valid live log | Keep (empty log is valid) |
 | `logs/round11-probe-edges.err` | Round-11 probe stderr; empty on success | None | Keep (old log) |
 | `logs/round11-probe-guarded.err` | Round-11 probe stderr; empty on success | None | Keep (old log) |
 | `logs/round11-probe-vault.err` | Round-11 probe stderr; empty on success | None | Keep (old log) |
@@ -105,9 +107,11 @@ JSON: 1842 files outside `.git`, `backups`, `tools` and `models`; 1829 parse and
 | `logs/round15-scratch/neg_sig/guarded_unit/unique.fail-20261222-184735-4032.json` | Round-15 scratch test file with plain text `first failure` or `second failure` (intentional bad JSON for a fail-copy name test) | GamePlan\34-swarm-round15-b-tests.md; 34-swarm-round15-c-docs.md | Keep (round-15 scratch) |
 | `logs/round15-scratch/neg_sig/guarded_unit/unique.json` | Round-15 scratch test file with plain text `first failure` or `second failure` (intentional bad JSON for a fail-copy name test) | GamePlan\34-swarm-round15-b-tests.md; 34-swarm-round15-c-docs.md | Keep (round-15 scratch) |
 
-Markdown: 268 files outside `.git`, `backups`, `tools` and `models`; 267 are clean and one old scratch note fails the control-character check: `logs\round14-scratch\vault_bad\80 Work on the project\Logs\Phase 9 - Log.md` (1 control character, planted as a bad-vault test copy; referenced by `GamePlan\32-swarm-round14-b-tests.md`; keep as old scratch). Under `backups`, 109 JSON files all parse; 238 Markdown copies were read and one historical copy (`backups\slot2\2026-12-22\vault\80 Work on the project\Logs\Phase 9 - Log.md`) holds 10 control characters from before the pass-13 repair; it is readable and untouched, not live.
+Markdown: 268 files outside `.git`, `backups`, `tools` and `models`; 267 are clean and one old scratch note fails the control-character check: `logs\round14-scratch\vault_bad\80 Work on the project\Logs\Phase 9 - Log.md` (1 control character, planted as a bad-vault test copy; referenced by `GamePlan\32-swarm-round14-b-tests.md`; keep as old scratch). Under `backups`, 109 JSON files all parse; 238 Markdown copies were read and one historical copy (`backups\slot2\2026-12-22\vault\80 Work on the project\Logs\Phase 9 - Log.md`) holds 12 control characters from before the pass-13 repair (fix pass 18 rerun of the vault scanner `scan_control_file` on the matching git blob: 12 hits — line 1501 two 0x02, line 1505 one 0x82 and one 0x0c, line 1507 one lone 0x0d and two 0x0c, line 1509 four 0x0c, line 1511 one 0x02. Method counts: the vault scanner gives 12; a count that ignores every carriage return gives 11; a C0-only count that ignores carriage return gives 10. The true count is 12 because a lone CR and bytes 0x7f to 0x9f are control characters, while a CR that is part of CRLF is allowed); it is readable and untouched, not live.
 
 ## 5. Databases and state files
+
+`SHA-256` is a one-way fingerprint hash: a fixed 64-character hexadecimal value computed from file bytes; equal hashes mean the bytes match. `PRAGMA integrity_check` is SQLite's built-in consistency command; `ok` means the database passed.
 
 | Database | Bytes | SHA-256 | PRAGMA integrity_check | Sidecars | Matches pre-outage recorded hash |
 | --- | --- | --- | --- | --- | --- |
@@ -152,7 +156,7 @@ Only those two SQLite databases exist outside `.git`. Both pass `PRAGMA integrit
 | vault check | `scripts/phase2_vault_check.py` | 12 | 12 | 0 | `logs\powercut-vault.out` / `.json` |
 | **Total** | 9 suites, solo and fresh | **422** | **422** | **0** | `logs\powercut-suites-summary.json` |
 
-- All nine suites ran one at a time with no GPU and no model load: 422/422 true checks, all exit code 0, no traceback. The vault row ran before this report existed (265 public files, 66 docs, 1091 refs, 640 unpaired, 0 misses). A final live vault check after this report was added also passes 12/12 with 0 misses (`logs\powercut-vault-final.out` / `.json`).
+- All nine suites ran one at a time with no GPU and no model load: 422/422 true checks, all exit code 0, no traceback. The vault row ran before this report existed (265 public files and 66 docs at that run; 266 public files and 67 docs after this report was added; both numbers are historical). A final live vault check after this report was added also passed 12/12 with 0 misses (`logs\powercut-vault-final.out` / `.json`); fix pass 18 adds check 13 (`vault_current_statement_lines`) for a 13-check vault suite and updates the live counts to 269 public files and 68 docs (see `GamePlan\42-fix-pass18.md`).
 - `llama-swap -validate`: exit code 0, `config is valid: 7 model(s), 0 peer(s)` (`logs\powercut-llama-swap-validate.out`). Config only; no server or model started.
 - After the suites: ports 8080 to 8089 are all closed; no Python process other than the check script and no llama process is left; the test claim folder is empty (`logs\powercut-post-suite-state.json`).
 
@@ -165,14 +169,13 @@ Only those two SQLite databases exist outside `.git`. Both pass `PRAGMA integrit
 
 ## 9. Conclusion and recommendations
 
-- No real damage was found, so there is nothing to repair. The only recommendation is to remove the temporary scratch file `tmp\_ref_block.txt` when convenient; keep the logs and the untouched backup snapshot locks. Nothing was deleted in this check.
+- No real damage was found, so there is nothing to repair. The only recommendation for the files inside the cut window is to remove the temporary cut-window scratch file `tmp\_ref_block.txt` when convenient; the 19 older uncited `tmp\` items outside the cut window (listed in section 4.1) are left in place and are not part of this recommendation. Keep the logs and the untouched backup snapshot locks. Nothing was deleted in this check.
 - Not checked: the content of the huge model files was not hashed (they are untracked and unchanged by this check), no model was loaded or run on the GPU, and no live chat or service was started. The two SQLite databases, all tracked files, configs, state JSON, backups, suites, config validation and disk health were checked.
 
-## Appendix A: 81 files whose raw bytes differ from the HEAD blob (checkout form only)
+## Appendix A: 81 files at check time whose raw bytes differ from the HEAD blob (80 now; checkout form only)
 
-All 48 CRLF text files: replacing CRLF with LF equals the HEAD blob; `git hash-object` equals HEAD for every file. Not pass-17 content work.
+All 47 CRLF text files still listed after fix pass 18: replacing CRLF with LF equals the HEAD blob; `git hash-object` equals HEAD for every file. Not pass-17 content work. `.gitattributes` was the 48th at check time; its mixed line endings were normalized to LF in fix pass 18, so it is no longer listed here and now matches HEAD byte for byte.
 
-- `.gitattributes`
 - `.gitignore`
 - `GamePlan/20-swarm-round8-b-tests.md`
 - `GamePlan/21-fix-pass8.md`
