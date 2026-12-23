@@ -1,6 +1,6 @@
 # Fix pass 17 (2026-12-23, no GPU)
 
-No model loaded, no stack started, no GPU work, no training run, no push. Inputs: `GamePlan\37-fix-pass16.md` and the three round-17 audit reports `GamePlan\38-swarm-round17-a-code.md`, `GamePlan\38-swarm-round17-b-tests.md` and `GamePlan\38-swarm-round17-c-docs.md`. Round-17 totals: 5 FAIL / 9 WARN / 25 NOTE. Every FAIL is a documentation or test-harness item; the real code checked out (all 12 licence files scanned, 261 public files at audit start, 64-interrupt bound, lock-broken proof, 422/422 on a solo fresh run, `llama-swap -validate` exit 0, HEAD `62b02ac` clean). Vault record: [[Phase 9 - Log]] section 36 and [[Decision - Paths and Setup]] fix pass 17 section. Pass commit: `PASS_COMMIT_HASH`.
+No model loaded, no stack started, no GPU work, no training run, no push. Inputs: `GamePlan\37-fix-pass16.md` and the three round-17 audit reports `GamePlan\38-swarm-round17-a-code.md`, `GamePlan\38-swarm-round17-b-tests.md` and `GamePlan\38-swarm-round17-c-docs.md`. Round-17 totals: 5 FAIL / 9 WARN / 25 NOTE. Every FAIL is a documentation or test-harness item; the real code checked out (all 12 licence files scanned, 261 public files at audit start, 64-interrupt bound, lock-broken proof, 422/422 on a solo fresh run, `llama-swap -validate` exit 0, HEAD `62b02ac` clean). Vault record: [[Phase 9 - Log]] section 36 and [[Decision - Paths and Setup]] fix pass 17 section. Pass commit: `c889ef3471720626b3dff9669d5d622dc70092e1`.
 
 ## 1. Fixes A to I
 
@@ -101,7 +101,7 @@ Evidence kept under `logs\`: `logs\fix-pass17-*` (backup, state check, suite log
 - Backup before edits: `logs\fix-pass17-backup.txt` PASS; slot `backups\slot1\2026-12-23` (old slot1 2026-12-22 rotated), 195 files / 4,191,765 bytes; backups total 33,621,643 bytes after backup (cap 429,496,729,600 bytes, under the 400 GB cap by 429,463,107,957 bytes); main backup untouched.
 - Live DB hashes before and after: `memory\memory.db` 434,176 bytes sha256 `6356f90ec758a688c2517d890c98c5faeead7e5a677e60c8c5d04613f1451eac`; `graph\graph.db` 40,960 bytes sha256 `03143c7154ba9a0fa6210d63bd706bcedb0fe2a8f14fab453d6662215347fdc3`.
 - No model was loaded, no llama-server or llama-swap process was started, no training run, no speed or benchmark run; `llama-swap -validate` only checks the config.
-- Branch `main`, no remote, nothing pushed. Pass commit: `PASS_COMMIT_HASH` (author MrBubba <mrbubba@localhost>, branch main, no push). Record commit follows with this hash written into the report and vault.
+- Branch `main`, no remote, nothing pushed. Pass commit: `c889ef3471720626b3dff9669d5d622dc70092e1` (author MrBubba <mrbubba@localhost>, branch main, no push). Record commit follows with this hash written into the report and vault.
 
 ## 7. Not verified without the GPU or a model load
 
