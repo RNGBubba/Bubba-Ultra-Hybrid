@@ -23,7 +23,7 @@ Git: one docs commit, author `MrBubba <mrbubba@localhost>`, no remote, nothing p
 | W7 Git LFS prerequisite missing | **CLOSED** | `START.md:28` ("Git LFS first": install with `git lfs install` before cloning; a clone without it gets pointer files; release-archive fallback with size check) and `README.md:23` (`git lfs install`). |
 | N1 README LFS wording | **CLOSED** | `README.md:23`: all 148 tool files are in `tools/`; the 33 DLLs use Git LFS. `START.md:39` keeps the accurate split. |
 | N2 START Words List link, Git LFS glossary | **CLOSED** | `START.md:4` has the Words List link; `vault/90 Reference/Words List.md:45` adds the Git LFS row. README stays 70 lines, six sections. |
-| N3 `GamePlan/README.md` round-4 rows | **CLOSED** | `GamePlan/README.md:21` covers `12-swarm-round4-*.md` and `13-fix-pass4-b-docs.md`; file is 70 lines. |
+| N3 `GamePlan/README.md` round-4 rows | **CLOSED** | `GamePlan/README.md:18` covers `12-swarm-round4-*.md` and `13-fix-pass4-b-docs.md` (row re-pointed from line 21 after the fix pass 17 trim); the file was 70 lines then and is 72 after that trim. |
 | N4 Words List measured rows | **OPEN** (optional) | `Words List.md:12-13` still holds the two measured budget rows; not moved to `Benchmarks.md`. |
 | N5 Historical closure pointers | **OPEN** (optional) | No closure lines added to old "What Phase 9 still needs" lists or `Phase 1 - Log.md:76`. |
 | N6 6-step fresh-start proof | **OPEN** | Not run: needs a clean clone with the 8 real model files and a stack start, which this pass forbids. No proof log exists; F3 stays unticked. The guide and config are fixed on paper (FAIL 3). |
@@ -42,7 +42,7 @@ Git: one docs commit, author `MrBubba <mrbubba@localhost>`, no remote, nothing p
 | 6 START fixes | CLOSED | `START.md:4` (Words List), `:9-13` (dated test-PC sources), `:28` (Git LFS), `:45` (8-file source) |
 | 7 Words List Git LFS row | CLOSED | `vault/90 Reference/Words List.md:45` |
 | 8 Benchmarks source block | CLOSED | `vault/70 Tests and benchmarks/Benchmarks.md:7-25` |
-| 9 GamePlan README row | CLOSED | `GamePlan/README.md:21`; 70 lines |
+| 9 GamePlan README row | CLOSED | `GamePlan/README.md:18` (was 21 before the fix pass 17 trim); 70 lines then, 72 after trim |
 | 10 Do not tick F2 or F3 | DONE | `GamePlan/00-END-GOAL.md:125` and `:127` remain `[ ]` |
 | 11 `Stop-Bubba.cmd` optional tidy | OPEN (optional, code chat) | Not edited (code file); see section 3 |
 

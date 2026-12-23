@@ -639,18 +639,18 @@ def _resolve_ref_path(rel):
         rel = "/".join(parts[1:])
     elif parts and parts[0] == ROOT.name:
         rel = "/".join(parts[1:])
-    cands = [ROOT / rel] if "/" in rel else [ROOT / "scripts" / rel, ROOT / "GamePlan" / rel,
-                                             ROOT / "vault" / rel, ROOT / rel]
-    for c in cands:
+    # Exact project path first, then vault-relative; bare names need one match.
+    tries = [rel]
+    if "/" in rel and " " in rel and rel.split()[-1].endswith(REF_EXTS):
+        tries.append(rel.split()[-1])
+    for r in tries:
+        c = ROOT / r
         if c.is_file():
             return c
-    low = rel.lower()
-    base = low.split("/")[-1]
-    hits = [p for p in _ref_file_index() if p.name.lower() == base]
-    if not hits:
-        hits = [p for p in _ref_file_index()
-                if p.relative_to(ROOT).as_posix().lower().endswith(low)
-                or p.name.lower().endswith(base)]
+    if "/" in rel:
+        alt = VAULT / rel
+        return alt if alt.is_file() else None
+    hits = [p for p in _ref_file_index() if p.name.lower() == rel.lower()]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -663,14 +663,14 @@ def _parse_ref_ranges(spec):
 
 
 # Fix pass 17: check every fix report and vault note; dotted and bare refs count.
-# Shorthands take the last file named on the line; ports and ratios are skipped.
+# Exact paths (project or vault); bare names need one match; ports and ratios are skipped.
 def report_line_refs_check():
     """Fix pass 15: line refs in fix reports and vault notes point at the file and line that hold
     the text they claim. Fix pass 16: shorthand refs take the file named last on the same line.
     Fix pass 17: every non-audit GamePlan doc (all fix reports, not only the latest three) and
     every vault note is checked. A ref next to a symbol (simple or dotted, like `sg.run_guarded`)
-    must hold that symbol; any other ref must still resolve to a real line or range. Single
-    `:NNNN` port-like or `:N` ratio-like shorthands are skipped, and only a ref right after "was "
+    must hold that symbol; any other ref must still resolve to a real line or range. Port-like
+    (8000 to 8999) or ratio-like (24 or less) shorthand numbers, lists and ranges are skipped, and only a ref right after "was "
     is skipped for history; a whole line is never skipped. Times, ratios, ports, URLs and Windows
     paths do not count as refs; swarm audit snapshots are not re-checked."""
     gp = ROOT / "GamePlan"
@@ -711,8 +711,8 @@ def report_line_refs_check():
                 ctx = next((rel for s, e, rel in reversed(mentions) if e <= m.start()), None)
                 if ctx is None: continue
                 spec = m.group(1)
-                if "," not in spec and "-" not in spec and (int(spec) <= 24 or 8000 <= int(spec) <= 8999):
-                    continue
+                nums = [int(x) for x in re.findall(r"\d+", spec)]
+                if all(n <= 24 or 8000 <= n <= 8999 for n in nums): continue
                 refs.append((m.start(), m.end(), ctx, spec, True))
             refs.sort(key=lambda r: r[0])
             # A ref just after "was" is an old value kept as history.
