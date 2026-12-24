@@ -11,12 +11,15 @@ Run this script with the training Python (E:/venvs/bubba/Scripts/python.exe),
 which has torch, transformers and peft. The merge step loads the 9.3 GB bf16
 base on the CPU; close other apps first (about 20 GB RAM at peak).
 
-The converter scripts are not in tools/ (that folder has release binaries only).
-Copy convert_hf_to_gguf.py and its helpers for the same llama.cpp build into
-training/llama.cpp/ first, for example from the llama.cpp b13435 source tree.
-Only the text model is converted (llama.cpp --no-mtp); the vision tower and
-MTP head of the base model are not part of the fine-tune, so the existing
-mmproj and MTP files of the base model stay valid for chat.
+The converter scripts for llama.cpp b13435 are in training/llama.cpp/ (pass 56:
+convert_hf_to_gguf.py plus the conversion package, manifest in
+logs/pass56-llamacpp-scripts.json). The quantizer is the llama.cpp b13435
+binary in tools/. Only the text model is converted (llama.cpp --no-mtp); the
+vision tower and MTP head of the base model are not part of the fine-tune, so
+the existing mmproj and MTP files of the base model stay valid for chat.
+
+`--plan-only` prints the exact commands and exits without importing torch or
+reading any model; `--dry-run` checks the real inputs and exits the same way.
 
 After this script: add a model entry in scripts/phase3_slot_config.py, add the
 model ID to chat_models in config/website.json, run
@@ -60,6 +63,8 @@ def parse_args(argv=None):
     ap.add_argument("--skip-quantize", action="store_true", help="skip llama-quantize (copy the bf16 GGUF)")
     ap.add_argument("--skip-copy", action="store_true", help="do not copy the result into models/")
     ap.add_argument("--dry-run", action="store_true", help="check inputs and paths only; do no work")
+    ap.add_argument("--plan-only", action="store_true",
+                    help="print the exact commands (merge, convert, quantize, copy) and exit; no torch, no model")
     return ap.parse_args(argv)
 
 
@@ -118,6 +123,23 @@ def main(argv=None):
     quant_gguf = gguf_dir / f"{quant_name}.gguf"
     log_path = gguf_dir / f"export-{args.name}.log"
 
+    convert_cmd = [str(args.python), "-B", str(converter), str(merged_dir), "--outtype", "bf16",
+                   "--outfile", str(bf16_gguf), "--no-mtp"]
+    quantize_cmd = [str(quantize_exe), str(bf16_gguf), str(quant_gguf), args.quant]
+    copy_target = unique_target(models_dir, quant_gguf.name) if args.skip_quantize is False else unique_target(models_dir, bf16_gguf.name)
+    if args.plan_only:
+        plan = {"plan_only": True, "name": args.name, "base": str(base), "adapter": str(adapter),
+                "merged_dir": str(merged_dir), "converter": str(converter),
+                "converter_present": converter.is_file(), "quantize_exe": str(quantize_exe),
+                "quantize_present": quantize_exe.is_file(), "quant": args.quant,
+                "bf16_gguf": str(bf16_gguf), "quant_gguf": str(quant_gguf),
+                "copy_target": str(copy_target), "python": str(args.python),
+                "steps": ["merge", "convert", "quantize", "copy"],
+                "commands": [convert_cmd, quantize_cmd],
+                "note": "Plan only: no torch import, no model read."}
+        print(json.dumps(plan, indent=2))
+        return 0
+
     checks = []
     def need(cond, msg):
         checks.append({"check": msg, "ok": bool(cond)})
@@ -127,22 +149,24 @@ def main(argv=None):
     need(base.is_dir() and (base / "config.json").is_file(), f"base safetensors folder with config.json: {base}")
     need(adapter.is_dir() and (adapter / "adapter_config.json").is_file()
          and (adapter / "adapter_model.safetensors").is_file(), f"adapter folder (adapter_config.json + adapter_model.safetensors): {adapter}")
-    if not args.skip_merge:
-        try:
-            import torch, transformers, peft  # noqa: F401
-        except Exception as e:
-            raise SystemExit(f"merge needs torch, transformers and peft in this Python ({args.python}): {e}")
     if not args.skip_convert:
-        need(converter.is_file(), f"converter script: {converter} (copy convert_hf_to_gguf.py for the llama.cpp build there)")
+        need(converter.is_file(), f"converter script: {converter} (training/llama.cpp for llama.cpp b13435)")
     if not args.skip_quantize:
         need(quantize_exe.is_file(), f"quantize binary: {quantize_exe}")
     summary = {"name": args.name, "base": str(base), "adapter": str(adapter), "merged_dir": str(merged_dir),
+               "converter": str(converter), "quantize_exe": str(quantize_exe),
                "bf16_gguf": str(bf16_gguf), "quant_gguf": str(quant_gguf), "quant": args.quant,
+               "commands": [convert_cmd, quantize_cmd],
                "checked": now_iso(), "dry_run": bool(args.dry_run), "steps": []}
     if args.dry_run:
         summary["checks"] = checks
         print(json.dumps(summary, indent=2))
         return 0
+    if not args.skip_merge:
+        try:
+            import torch, transformers, peft  # noqa: F401
+        except Exception as e:
+            raise SystemExit(f"merge needs torch, transformers and peft in this Python ({args.python}): {e}")
     gguf_dir.mkdir(parents=True, exist_ok=True)
 
     if not args.skip_merge:
@@ -152,16 +176,13 @@ def main(argv=None):
         need(merged_dir.is_dir() and (merged_dir / "config.json").is_file(), f"merged folder: {merged_dir}")
 
     if not args.skip_convert:
-        cmd = [args.python, "-B", str(converter), str(merged_dir), "--outtype", "bf16",
-               "--outfile", str(bf16_gguf), "--no-mtp"]
-        run_step("convert", cmd, log_path)
+        run_step("convert", convert_cmd, log_path)
         summary["steps"].append("convert")
     else:
         need(bf16_gguf.is_file(), f"bf16 GGUF: {bf16_gguf}")
 
     if not args.skip_quantize:
-        cmd = [str(quantize_exe), str(bf16_gguf), str(quant_gguf), args.quant]
-        run_step("quantize", cmd, log_path)
+        run_step("quantize", quantize_cmd, log_path)
         summary["steps"].append("quantize")
         result = quant_gguf
     else:

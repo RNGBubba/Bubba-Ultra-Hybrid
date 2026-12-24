@@ -74,6 +74,8 @@ def unique_target(folder, name):
 def name_prefix(target_id):
     return {
         "main_4b": "Bubba-4B-FT",
+        "mtp_4b": "Qwen3.5-4B",
+        "vision_4b": "Qwen3.5-4B",
         "drafter_08b": "Qwen3.5-0.8B-FT",
         "drafter_2b": "Qwen3.5-2B-FT",
         "sidecar_9b": "Ornith-1.5-9B-FT",
@@ -82,19 +84,53 @@ def name_prefix(target_id):
     }.get(target_id, target_id + "-FT")
 
 
-def tool_paths(root):
+def default_python(cfg):
+    """Training Python from config (holds torch, gguf, transformers, peft)."""
+    cmd0 = (cfg or {}).get("local_trainer_command")
+    if isinstance(cmd0, list) and cmd0:
+        return str(cmd0[0])
+    if isinstance(cmd0, str) and cmd0.strip():
+        return cmd0.strip().split()[0].strip('"')
+    return "python"
+
+
+def tool_version(exe, timeout=6):
+    """Version line of a llama.cpp binary (--version only, no model)."""
+    try:
+        proc = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=timeout)
+        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip().splitlines()
+        return out[0].strip() if out else ""
+    except Exception:
+        return ""
+
+
+def tool_paths(root, cfg=None):
     root = Path(root)
     conv = root / "training" / "llama.cpp"
+    bdir = root / "tools" / "llama.cpp" / "b13435"
+    q = bdir / "llama-quantize.exe"
+    srv = bdir / "llama-server.exe"
+    mtmd = bdir / "llama-mtmd-cli.exe"
+    py = default_python(cfg)
+    dump_exe = Path(py).parent / "gguf-dump.exe" if py != "python" else None
+    if dump_exe is not None and dump_exe.is_file():
+        dump = {"name": "gguf-dump.exe", "path": str(dump_exe), "present": True, "via": "pip gguf"}
+    else:
+        dump = {"name": "gguf_dump.py", "path": str(conv / "gguf_dump.py"),
+                "present": (conv / "gguf_dump.py").is_file(), "via": "training/llama.cpp"}
     return {
         "converter": {"name": "convert_hf_to_gguf.py", "path": str(conv / "convert_hf_to_gguf.py"),
-                      "present": (conv / "convert_hf_to_gguf.py").is_file()},
+                      "present": (conv / "convert_hf_to_gguf.py").is_file(), "llama_cpp_tag": "b13435"},
+        "conversion_package": {"name": "conversion/", "path": str(conv / "conversion"),
+                               "present": (conv / "conversion" / "__init__.py").is_file()},
         "lora_converter": {"name": "convert_lora_to_gguf.py", "path": str(conv / "convert_lora_to_gguf.py"),
-                           "present": (conv / "convert_lora_to_gguf.py").is_file()},
-        "gguf_dump": {"name": "gguf_dump.py", "path": str(conv / "gguf_dump.py"),
-                      "present": (conv / "gguf_dump.py").is_file()},
-        "quantize": {"name": "llama-quantize.exe",
-                     "path": str(root / "tools" / "llama.cpp" / "b13435" / "llama-quantize.exe"),
-                     "present": (root / "tools" / "llama.cpp" / "b13435" / "llama-quantize.exe").is_file()},
+                           "present": (conv / "convert_lora_to_gguf.py").is_file(), "llama_cpp_tag": "b13435"},
+        "gguf_dump": dump,
+        "quantize": {"name": "llama-quantize.exe", "path": str(q), "present": q.is_file()},
+        "llama_server": {"name": "llama-server.exe", "path": str(srv), "present": srv.is_file(),
+                         "version": tool_version(srv) if srv.is_file() else ""},
+        "llama_mtmd_cli": {"name": "llama-mtmd-cli.exe", "path": str(mtmd), "present": mtmd.is_file(),
+                           "version": tool_version(mtmd) if mtmd.is_file() else ""},
     }
 
 
@@ -120,7 +156,8 @@ def memory_loader(root, kind):
 def build_plan(run_dir, cfg, name=None, root=None):
     root = Path(root or ROOT)
     run_dir = Path(run_dir)
-    tools = tool_paths(root)
+    python = default_python(cfg)
+    tools = tool_paths(root, cfg)
     run = read_json(run_dir / "run.json", {}) or {}
     target_id = str(run.get("target") or "main_4b")
     targets = cfg.get("targets") if isinstance(cfg.get("targets"), dict) else {}
@@ -133,6 +170,9 @@ def build_plan(run_dir, cfg, name=None, root=None):
     base_hf = run.get("base_hf") or (str(root / str(tcfg.get("base_hf") or "")) if tcfg.get("base_hf") else "")
     quant = str(export.get("quant") or ("Q8_0" if etype in ("embedding_gguf", "reranking_gguf") else "Q4_K_M"))
     merged_dir = root / "training" / "merged" / new_name
+    if target_id == "reranker_06b" or etype == "reranking_gguf":
+        # The llama.cpp converter detects the Qwen3 reranker from the folder name or README.
+        merged_dir = root / "training" / "merged" / f"Qwen3-Reranker-{new_name}"
     gguf_dir = root / "training" / "gguf"
     bf16_gguf = gguf_dir / f"{new_name}-BF16.gguf"
     quant_name = f"{new_name}-{quant}"
@@ -159,8 +199,10 @@ def build_plan(run_dir, cfg, name=None, root=None):
         "needs_reembed": bool(export.get("needs_reembed")),
         "note": export.get("note") or "",
         "command": None,
+        "commands": [],
         "steps": [],
         "tools": tools,
+        "python": python,
         "tools_ready": False,
         "waiting": [],
         "made": now_iso(),
@@ -168,92 +210,112 @@ def build_plan(run_dir, cfg, name=None, root=None):
 
     if target_id == "sidecar_9b" or etype == "lora_gguf":
         adapter_gguf = gguf_dir / f"{new_name}-lora.gguf"
+        models_lora = models_dir / f"{new_name}-lora.gguf"
         shard_dir = root / "training" / "merged" / f"{new_name}-shards"
+        quant_fb = quant if " " not in quant else "Q4_K_M"
+        fb_quant_gguf = gguf_dir / f"{new_name}-sharded-{quant_fb}.gguf"
+        fb_models_file = models_dir / f"{new_name}-sharded-{quant_fb}.gguf"
+        lora_convert_cmd = [python, "-B", tools["lora_converter"]["path"], str(adapter),
+                            "--base", base_hf, "--outtype", "f16", "--outfile", str(adapter_gguf)]
+        lora_serve_cmd = [python, "-B", str(root / "scripts" / "phase3_slot_config.py"),
+                          "--ornith-lora", f"models/{models_lora.name}"]
+        shard_merge_cmd = [python, "-B", str(root / "scripts" / "merge_lora_sharded.py"),
+                           "--base", base_hf, "--adapter", str(adapter), "--out", str(shard_dir)]
+        shard_convert_cmd = [python, "-B", tools["converter"]["path"], str(shard_dir),
+                             "--outtype", "bf16", "--outfile", str(bf16_gguf), "--no-mtp"]
+        shard_quant_cmd = [tools["quantize"]["path"], str(bf16_gguf), str(fb_quant_gguf), quant_fb]
+        lora_ok = bool(tools["lora_converter"]["present"])
+        shard_ok = bool(tools["converter"]["present"] and tools["quantize"]["present"]
+                        and (root / "scripts" / "merge_lora_sharded.py").is_file())
+        primary_steps = [
+            {"title": "convert the LoRA adapter to a GGUF adapter",
+             "kind": "command", "needs": "lora_converter", "command": lora_convert_cmd,
+             "output": str(adapter_gguf)},
+            {"title": "copy the adapter into models/ under a new name",
+             "kind": "copy", "source": str(adapter_gguf), "target": str(models_lora)},
+            {"title": "serve it with llama-server --lora",
+             "kind": "command", "needs": "generator", "command": lora_serve_cmd,
+             "detail": ("Sets the Ornith lora key through scripts/phase3_slot_config.py --ornith-lora "
+                        "(saved into config/ornith.json and llama-swap.yaml); restart llama-swap. The site "
+                        "then loads bubba-9b (Mode B) and bubba-9b-long (Mode C) as the Ornith base GGUF "
+                        "plus this adapter.")},
+            {"title": "evaluate before keeping",
+             "kind": "verify",
+             "detail": ("Run the coding task, the Code benchmark checks and the Mode B/C memory "
+                        "budgets. Mode C is already tight (about 949 MiB free on the 12 GB card).")},
+            {"title": "switch back",
+             "kind": "switch_back",
+             "detail": ("Run python -B scripts/phase3_slot_config.py --ornith-lora off (or restore the old "
+                        "config/ornith.json) and restart llama-swap.")},
+        ]
+        shard_steps = [
+            {"title": "merge the adapter into the base in shards",
+             "kind": "command", "needs": "sharded_merge_script", "command": shard_merge_cmd,
+             "output": str(shard_dir),
+             "detail": ("scripts/merge_lora_sharded.py merges one block group at a time in a temp copy so "
+                        "RAM stays under the 32 GB limit; the merged shards are saved to disk.")},
+            {"title": "convert and quantize",
+             "kind": "command", "needs": "converter", "command": shard_convert_cmd,
+             "output": str(bf16_gguf)},
+            {"title": "quantize to " + quant_fb,
+             "kind": "command", "needs": "quantize", "command": shard_quant_cmd,
+             "output": str(fb_quant_gguf)},
+            {"title": "copy the new Ornith GGUF into models/",
+             "kind": "copy", "source": str(fb_quant_gguf), "target": str(fb_models_file)},
+            {"title": "install as a new Ornith entry",
+             "kind": "config",
+             "detail": ("Point a new or existing Ornith entry in config/ornith.json at the new GGUF, run "
+                        "python -B scripts/phase3_slot_config.py and restart llama-swap. Switch back by "
+                        "restoring the old path and config/ornith.json.")},
+        ]
         plan.update({
             "route": "lora_gguf_adapter",
             "title": export.get("title") or "LoRA GGUF adapter (llama-server --lora) or sharded merge",
-            "implemented": False,
-            "produces": (f"primary: {adapter_gguf} (LoRA GGUF adapter, about 50 to 100 MB) served by "
-                         f"llama-server --lora on the Ornith base; fallback: a new Ornith GGUF after a "
-                         f"sharded merge ({quant}, current Ornith file is 5.78 GB)"),
+            "implemented": True,
+            "produces": (f"models/{models_lora.name} (LoRA GGUF adapter, about 50 to 100 MB) served by "
+                         f"llama-server --lora on the Ornith base; fallback: models/{fb_models_file.name} "
+                         f"after a sharded merge"),
             "files_planned": [
                 {"path": str(adapter_gguf), "kind": "lora_gguf_adapter",
-                 "what": "LoRA GGUF adapter for llama-server --lora (f16)"},
+                 "what": "LoRA GGUF adapter for llama-server --lora (f16) in training/gguf"},
+                {"path": str(models_lora), "kind": "model_file",
+                 "what": "the adapter file llama-server --lora loads after the config step"},
                 {"path": str(shard_dir), "kind": "sharded_merge_folder",
                  "what": "fallback only: merged base in shards on disk, never a full bf16 merge in RAM"},
+                {"path": str(fb_models_file), "kind": "model_file_fallback",
+                 "what": f"fallback only: a new Ornith {quant_fb} GGUF after a sharded merge"},
             ],
             "note": ("Never a normal bf16 merge on this PC (about 38.6 GB RAM needed for base + merged copy). "
                      "Use the LoRA GGUF adapter with llama-server --lora, or the sharded merge fallback."),
             "routes": [
                 {"id": "lora_gguf_adapter", "title": "LoRA GGUF adapter (primary route)",
-                 "produces": str(adapter_gguf),
-                 "steps": [
-                     {"title": "convert the LoRA adapter to a GGUF adapter",
-                      "kind": "command", "needs": "lora_converter",
-                      "command": ["python", "-B", tools["lora_converter"]["path"], "--base", base_hf,
-                                  "--outtype", "f16", "--outfile", str(adapter_gguf)],
-                      "output": str(adapter_gguf)},
-                     {"title": "serve it with llama-server --lora",
-                      "kind": "config", "needs": "generator_lora_option",
-                      "detail": ("Add a lora key for the Ornith entry in config/ornith.json and --lora support "
-                                 "in scripts/phase3_slot_config.py (not built yet), run "
-                                 "python -B scripts/phase3_slot_config.py, restart llama-swap. The site then "
-                                 "loads bubba-9b (Mode B) and bubba-9b-long (Mode C) as the Ornith base GGUF "
-                                 "plus this adapter.")},
-                     {"title": "evaluate before keeping",
-                      "kind": "verify",
-                      "detail": ("Run the coding task, the Code benchmark checks and the Mode B/C memory "
-                                 "budgets. Mode C is already tight (about 949 MiB free on the 12 GB card).")},
-                     {"title": "switch back",
-                      "kind": "switch_back",
-                      "detail": "Remove the lora key (or restore the old config/ornith.json) and regenerate llama-swap.yaml."},
-                 ],
-                 "waiting": ["lora_converter (training/llama.cpp/convert_lora_to_gguf.py)",
-                             "generator_lora_option (--lora in scripts/phase3_slot_config.py and config/ornith.json)"]},
+                 "produces": str(models_lora), "steps": primary_steps,
+                 "commands": [lora_convert_cmd, lora_serve_cmd],
+                 "waiting": ([] if lora_ok else
+                             [f"convert_lora_to_gguf.py is not in training/llama.cpp ({tools['lora_converter']['path']})"])},
                 {"id": "sharded_merge", "title": "Sharded merge (fallback route)",
-                 "produces": str(shard_dir),
-                 "steps": [
-                     {"title": "merge the adapter into the base in shards",
-                      "kind": "script", "needs": "sharded_merge_script",
-                      "detail": ("Merge one block group at a time in a script (for example "
-                                 "scripts/merge_lora_sharded.py, not built) so RAM stays under the 32 GB "
-                                 "limit; save the merged shards to disk."),
-                      "output": str(shard_dir)},
-                     {"title": "convert and quantize",
-                      "kind": "command", "needs": "converter",
-                      "command": ["python", "-B", tools["converter"]["path"], str(shard_dir),
-                                  "--outtype", "bf16", "--outfile", str(bf16_gguf), "--no-mtp"],
-                      "output": str(bf16_gguf)},
-                     {"title": "quantize to " + quant,
-                      "kind": "command", "needs": "quantize",
-                      "command": [tools["quantize"]["path"], str(bf16_gguf), str(quant_gguf), quant],
-                      "output": str(quant_gguf)},
-                     {"title": "install as a new Ornith entry",
-                      "kind": "config",
-                      "detail": ("Copy the new GGUF into models/ under a new name, point a new or existing "
-                                 "Ornith entry in config/ornith.json at it, regenerate llama-swap.yaml and "
-                                 "restart. Switch back by restoring the old path.")},
-                 ],
-                 "waiting": ["sharded_merge_script", "converter"]},
+                 "produces": str(fb_models_file), "steps": shard_steps,
+                 "commands": [shard_merge_cmd, shard_convert_cmd, shard_quant_cmd],
+                 "waiting": ([] if shard_ok else ["converter, quantize or scripts/merge_lora_sharded.py is missing"])},
             ],
-            "install": ("Primary: copy the adapter path into config/ornith.json (lora key, after --lora support "
-                        "is added to scripts/phase3_slot_config.py), run python -B scripts/phase3_slot_config.py "
-                        "and restart llama-swap; the site loads bubba-9b / bubba-9b-long as base plus adapter. "
-                        "Fallback: sharded merge, convert, quantize, then a new Ornith entry."),
-            "switch_back": ("Remove the lora key from config/ornith.json (or restore the old entry) and "
-                            "regenerate llama-swap.yaml."),
+            "install": ("Copy the adapter into models/, then run: python -B scripts/phase3_slot_config.py "
+                        f"--ornith-lora models/{models_lora.name} and restart llama-swap; the site loads "
+                        "bubba-9b / bubba-9b-long as base plus adapter. Fallback: sharded merge, convert, "
+                        "quantize, then a new Ornith entry."),
+            "switch_back": ("Run python -B scripts/phase3_slot_config.py --ornith-lora off (or restore the old "
+                            "config/ornith.json) and regenerate llama-swap.yaml."),
         })
-        waiting = ["lora_converter", "generator_lora_option"]
-        if not tools["lora_converter"]["present"]:
-            plan["waiting"].append(f"convert_lora_to_gguf.py is not in training/llama.cpp ({tools['lora_converter']['path']})")
-        plan["waiting"].append("--lora option in scripts/phase3_slot_config.py and config/ornith.json (not built yet)")
-        plan["waiting"].append("sharded merge script (fallback, not built yet)")
-        plan["tools_ready"] = False
-        plan["steps"] = plan["routes"][0]["steps"]
+        plan["command"] = lora_convert_cmd
+        plan["commands"] = [lora_convert_cmd, lora_serve_cmd]
+        plan["waiting"] = list(plan["routes"][0]["waiting"])
+        plan["tools_ready"] = lora_ok
+        plan["steps"] = primary_steps
+        plan["adapter_file"] = str(adapter / "adapter_model.safetensors")
         return run, plan
 
     if etype in ("embedding_gguf", "reranking_gguf"):
         kind = "embedder" if etype == "embedding_gguf" else "reranker"
+        bf16_gguf = gguf_dir / f"{new_name}-F16.gguf"
         loader = memory_loader(root, kind)
         new_models_file = models_dir / f"{quant_name}.gguf"
         tools_ok = bool(tools["converter"]["present"] and tools["quantize"]["present"])
@@ -261,7 +323,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
         convert_step = {
             "title": "convert the merged folder to GGUF",
             "kind": "command", "needs": "converter",
-            "command": ["python", "-B", tools["converter"]["path"], str(merged_dir),
+            "command": [python, "-B", tools["converter"]["path"], str(merged_dir),
                         "--outtype", "f16", "--outfile", str(bf16_gguf)],
             "output": str(bf16_gguf),
         }
@@ -275,7 +337,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
                           "known relevant and one irrelevant pair (near-zero scores mean the head is missing)")),
         }
         if tools["gguf_dump"]["present"]:
-            verify["command"] = ["python", "-B", tools["gguf_dump"]["path"], str(quant_gguf)]
+            verify["command"] = [tools["gguf_dump"]["path"], str(quant_gguf)]
         config_step = {
             "title": f"point the memory service at the new file",
             "kind": "config",
@@ -288,7 +350,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
             {"title": "merge the LoRA adapter into the bf16 base on the CPU",
              "kind": "merge", "needs": "torch", "function": merge_fn,
              "base": base_hf, "adapter": str(adapter), "output": str(merged_dir),
-             "detail": "Loads the 1.2 GB base in bf16 on the CPU, merges the adapter, saves safe tensors."},
+             "detail": "Loads the base in bf16 on the CPU, merges the adapter, saves safe tensors and copies the base README.md (the reranker converter reads it)."},
             convert_step,
             {"title": "quantize to " + quant,
              "kind": "command", "needs": "quantize",
@@ -337,11 +399,15 @@ def build_plan(run_dir, cfg, name=None, root=None):
                             f"service" + ("; for the embedder also restore the memory database backup." if kind == "embedder"
                                          else ".")),
             "needs_reembed": kind == "embedder",
-            "note": ("Needs the llama.cpp converter scripts in training/llama.cpp and the merge step in the "
-                     "training Python (torch). " + ("The Qwen3 embedding converter support must be in the "
-                     "converter build you copy there." if kind == "embedder" else
-                     "The Qwen3 reranker converter support must be in the converter build you copy there.")),
+            "note": ("Needs the llama.cpp converter scripts in training/llama.cpp (llama.cpp b13435, pass 56) and "
+                     "the merge step in the training Python (torch). " + ("The Qwen3 embedding converter "
+                     "support is in those scripts; the GGUF must keep pooling LAST and 1024 numbers." if kind == "embedder" else
+                     "The Qwen3 reranker converter detects the model from the folder name "
+                     "'Qwen3-Reranker-...' or its README (merge_auto copies the base README) and writes the "
+                     "RANK pooling and yes/no labels.")),
         })
+        plan["commands"] = [s["command"] for s in steps if s.get("command")]
+        plan["command"] = steps[1]["command"]
         if not tools["converter"]["present"]:
             plan["waiting"].append(f"converter: {tools['converter']['name']} is not in training/llama.cpp "
                                    f"({tools['converter']['path']})")
@@ -390,7 +456,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
                  "detail": "Copies the base safetensors shards and replaces the 15 mtp.* tensors; the base and the 44-token/site model stay unchanged."},
                 {"title": "convert the MTP head to GGUF",
                  "kind": "command", "needs": "converter",
-                 "command": ["python", "-B", tools["converter"]["path"], str(patched_base),
+                 "command": [python, "-B", tools["converter"]["path"], str(patched_base),
                              "--mtp", "--outtype", "bf16", "--outfile", str(bf16_gguf)],
                  "output": str(bf16_gguf)},
                 {"title": f"quantize the head to {quant}",
@@ -418,9 +484,10 @@ def build_plan(run_dir, cfg, name=None, root=None):
             "needs_reembed": False,
             "note": ("MTP head only: the trained head becomes the GGUF that --spec-draft-model loads on bubba-4b; "
                      "the 4B model file itself does not change. Needs convert_hf_to_gguf.py with --mtp in "
-                     "training/llama.cpp (waiting)."),
+                     "training/llama.cpp (llama.cpp b13435 scripts, pass 56)."),
             "waiting": [],
         })
+        plan["commands"] = [s["command"] for s in plan["steps"] if s.get("command")]
         if not tools["converter"]["present"]:
             plan["waiting"].append(f"converter: convert_hf_to_gguf.py (--mtp) is not in training/llama.cpp "
                                    f"({tools['converter']['path']})")
@@ -458,7 +525,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
                  "detail": "Copies the base safetensors shards and replaces the 6 projector tensors; the base and vision tower stay unchanged."},
                 {"title": "convert the vision projector to GGUF",
                  "kind": "command", "needs": "converter",
-                 "command": ["python", "-B", tools["converter"]["path"], str(patched_base),
+                 "command": [python, "-B", tools["converter"]["path"], str(patched_base),
                              "--mmproj", "--outtype", "f16", "--outfile", str(f16_gguf)],
                  "output": str(f16_gguf)},
                 {"title": f"quantize the projector to {quant} (optional if llama-quantize refuses mmproj files)",
@@ -489,6 +556,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
                      "convert_hf_to_gguf.py with --mmproj in training/llama.cpp (waiting)."),
             "waiting": [],
         })
+        plan["commands"] = [s["command"] for s in plan["steps"] if s.get("command")]
         if not tools["converter"]["present"]:
             plan["waiting"].append(f"converter: convert_hf_to_gguf.py (--mmproj) is not in training/llama.cpp "
                                    f"({tools['converter']['path']})")
@@ -500,15 +568,44 @@ def build_plan(run_dir, cfg, name=None, root=None):
         plan["route"] = "export_finetune_model"
         plan["implemented"] = bool(export.get("implemented"))
         script = root / "scripts" / "export_finetune_model.py"
-        plan["command"] = [str(script), "--base", base_hf, "--adapter", str(adapter),
-                           "--name", new_name, "--quant", quant]
-        plan["produces"] = (f"models/{new_name}-{quant}.gguf (new name; the base file is never overwritten)")
+        new_models_file = models_dir / f"{new_name}-{quant}.gguf"
+        conv_cmd = [python, "-B", tools["converter"]["path"], str(merged_dir),
+                    "--outtype", "bf16", "--outfile", str(bf16_gguf), "--no-mtp"]
+        quant_cmd = [tools["quantize"]["path"], str(bf16_gguf), str(quant_gguf), quant]
+        plan["command"] = [python, "-B", str(script), "--base", base_hf, "--adapter", str(adapter),
+                           "--name", new_name, "--quant", quant,
+                           "--converter-dir", str(root / "training" / "llama.cpp"),
+                           "--quantize-exe", tools["quantize"]["path"], "--python", python]
+        plan["commands"] = [conv_cmd, quant_cmd]
+        plan["produces"] = (f"models/{new_models_file.name} (new name; the base file is never overwritten)")
         plan["files_planned"] = [
             {"path": str(merged_dir), "kind": "merged_bf16_folder", "what": "merged bf16 safetensors folder"},
             {"path": str(bf16_gguf), "kind": "bf16_gguf", "what": "intermediate GGUF"},
             {"path": str(quant_gguf), "kind": "quantized_gguf", "what": f"{quant} GGUF in training/gguf"},
-            {"path": str(models_dir / f"{new_name}-{quant}.gguf"), "kind": "model_file",
+            {"path": str(new_models_file), "kind": "model_file",
              "what": "the new model file the site loads after it is added to the model list"},
+        ]
+        plan["steps"] = [
+            {"title": "merge the LoRA adapter into the bf16 base on the CPU",
+             "kind": "merge", "needs": "torch", "function": "merge_adapter",
+             "base": base_hf, "adapter": str(adapter), "output": str(merged_dir),
+             "command": ["python", "-B", str(script)] + plan["command"][3:],
+             "detail": ("Loads the base in bf16 on the CPU, merges the adapter (PEFT merge_and_unload), saves "
+                        "safe tensors and the tokenizer.")},
+            {"title": "convert the merged folder to bf16 GGUF (text only, --no-mtp)",
+             "kind": "command", "needs": "converter", "command": conv_cmd, "output": str(bf16_gguf),
+             "detail": "Keeps the existing MTP head and vision projector files of the base valid for chat."},
+            {"title": f"quantize to {quant}",
+             "kind": "command", "needs": "quantize", "command": quant_cmd, "output": str(quant_gguf)},
+            {"title": "copy the new GGUF into models/ under a new name",
+             "kind": "copy", "source": str(quant_gguf), "target": str(new_models_file),
+             "detail": "Never overwrites an existing model file; a name clash adds -2, -3, ..."},
+            {"title": "add the model entry and regenerate llama-swap.yaml",
+             "kind": "config",
+             "detail": ("Add a model entry in scripts/phase3_slot_config.py and its ID in "
+                        "config/website.json chat_models, then run: python -B scripts/phase3_slot_config.py "
+                        "and restart llama-swap. The site loads the new model when you pick its ID in the "
+                        "Chat model list.")},
         ]
         plan["tools_ready"] = bool(tools["converter"]["present"] and tools["quantize"]["present"])
         if not tools["converter"]["present"]:
@@ -547,6 +644,9 @@ def merge_auto(base, adapter, merged_dir, kind):
         AutoTokenizer.from_pretrained(str(adapter), local_files_only=True).save_pretrained(str(merged_dir))
     except Exception:
         AutoTokenizer.from_pretrained(str(base), local_files_only=True).save_pretrained(str(merged_dir))
+    readme = Path(base) / "README.md"
+    if readme.is_file():
+        shutil.copy2(readme, merged_dir / "README.md")
     print(f"merge: saved merged model to {merged_dir}", flush=True)
 
 
@@ -702,6 +802,42 @@ def run_patch_convert_export(run_dir, plan, python):
     return record, (0 if copied else 1)
 
 
+def run_lora_export(run_dir, plan, python):
+    """Real sidecar 9B LoRA export: convert_lora_to_gguf.py then copy into models/. Owner's run only."""
+    if not plan.get("adapter_present"):
+        return {"ok": False, "status": "no_adapter", "time": now_iso(), "plan": plan,
+                "message": f"No finished adapter folder at {plan['adapter_dir']}. Finish the run first."}, 2
+    missing = list(plan.get("waiting", []))
+    if missing or not plan.get("tools_ready"):
+        return {"ok": False, "status": "waiting", "time": now_iso(), "plan": plan,
+                "message": "Export waits for: " + ("; ".join(missing) or "convert_lora_to_gguf.py")}, 3
+    steps = plan.get("steps", [])
+    convert = next((s for s in steps if s.get("kind") == "command" and "convert" in str(s.get("title", "")).lower()),
+                   steps[0])
+    copy_step = next((s for s in steps if s.get("kind") == "copy"), None)
+    out_file = Path(convert["output"])
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    log_path = out_file.parent / f"export-{plan['run_id']}-{plan['target']}.log"
+    try:
+        run_step(convert["title"], [python, "-B"] + list(convert["command"][1:]), log_path)
+    except Exception as e:
+        return {"ok": False, "status": "failed", "time": now_iso(), "plan": plan,
+                "message": str(e), "log": str(log_path)}, 1
+    copied = None
+    if copy_step and Path(copy_step["source"]).is_file():
+        want = Path(copy_step["target"])
+        target = unique_target(want.parent, want.name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(copy_step["source"], target)
+        copied = str(target)
+    record = {"ok": bool(copied), "status": "ran" if copied else "failed", "time": now_iso(),
+              "plan": plan, "copied_to": copied, "log": str(log_path),
+              "message": None if copied else "the LoRA GGUF adapter was not produced; see the log."}
+    if copied:
+        record["next"] = plan["install"]
+    return record, (0 if copied else 1)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Export plan and export for one fine-tune run target")
     ap.add_argument("--run-dir", required=True)
@@ -743,6 +879,15 @@ def main(argv=None):
 
     if plan["export_type"] in ("embedding_gguf", "reranking_gguf"):
         record, code = run_embed_rerank_export(run_dir, plan, python)
+        record["time"] = now_iso()
+        atomic_json(run_dir / "export_record.json", record)
+        print(json.dumps(record, indent=2, ensure_ascii=False))
+        if record.get("ok"):
+            print(f"Next: {plan['install']}")
+        return code
+
+    if plan.get("route") == "lora_gguf_adapter":
+        record, code = run_lora_export(run_dir, plan, python)
         record["time"] = now_iso()
         atomic_json(run_dir / "export_record.json", record)
         print(json.dumps(record, indent=2, ensure_ascii=False))

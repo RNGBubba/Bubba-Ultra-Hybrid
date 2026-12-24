@@ -130,7 +130,7 @@
         "install": "Merge the adapter into the bf16 base on the CPU, convert to GGUF with the Qwen3 embedding converter, quantize Q8_0, copy into models/ under a new name, set config/memory.json models.embed.path to the new file, restart the memory service (embed child, port 8085, alias bubba-embed, 1024 numbers), then back up memory/memory.db and re-embed every chunk.",
         "switch_back": "Set config/memory.json models.embed.path back to the old file, restart the memory service and restore the memory database backup.",
         "needs_reembed": true,
-        "note": "Export path is wired in scripts/export_trainer_target.py (plan, steps, tool checks, install and switch-back). The converter scripts in training/llama.cpp and the training Python are still needed and listed as waiting; nothing is built or installed by the website."
+        "note": "Export path is wired in scripts/export_trainer_target.py (plan, steps, tool checks, install and switch-back). The converter scripts in training/llama.cpp (llama.cpp b13435 scripts, pass 56), gguf 0.19.0 and the training Python are in place; the website never builds, downloads or installs anything."
       }
     },
     "reranker_06b": {
@@ -168,7 +168,7 @@
         "install": "Merge the adapter into the bf16 base on the CPU, convert to GGUF with the Qwen3 reranker converter (the GGUF must keep the classifier head; check cls.output.weight, rank pooling and yes/no labels), quantize Q8_0, copy into models/ under a new name, set config/memory.json models.rerank.path to the new file, restart the memory service (rerank child, port 8086, alias bubba-rerank). No re-embed needed.",
         "switch_back": "Set config/memory.json models.rerank.path back to the old file and restart the memory service.",
         "needs_reembed": false,
-        "note": "Export path is wired in scripts/export_trainer_target.py (plan, steps, tool checks, install and switch-back). The converter scripts in training/llama.cpp and the training Python are still needed and listed as waiting; nothing is built or installed by the website."
+        "note": "Export path is wired in scripts/export_trainer_target.py (plan, steps, tool checks, install and switch-back). The converter scripts in training/llama.cpp (llama.cpp b13435 scripts, pass 56), gguf 0.19.0 and the training Python are in place; the website never builds, downloads or installs anything."
       }
     },
     "drafter_08b": {
@@ -276,16 +276,16 @@
         "title": "LoRA GGUF adapter (llama-server --lora) or sharded merge",
         "tool": "export_trainer_target.py",
         "quant": "f16 adapter (about 50 to 100 MB) or Q4_K_M after a sharded merge",
-        "implemented": false,
+        "implemented": true,
         "routes": [
-          "lora_gguf_adapter: convert the adapter with convert_lora_to_gguf.py --base <base> --outtype f16 to training/gguf/ornith-<tag>-lora.gguf, then llama-server --lora loads it beside the Ornith base GGUF (add a lora key in config/ornith.json and --lora support in scripts/phase3_slot_config.py; the site then loads bubba-9b and bubba-9b-long as base plus adapter)",
-          "sharded_merge: fallback only; merge the adapter into the base one block group at a time so RAM stays under 32 GB, then convert, quantize Q4_K_M and add a new Ornith entry"
+          "lora_gguf_adapter: convert the adapter with training/llama.cpp/convert_lora_to_gguf.py <adapter_final> --base <base> --outtype f16 --outfile training/gguf/<tag>-lora.gguf, copy it into models/, then set the Ornith lora key with python -B scripts/phase3_slot_config.py --ornith-lora models/<file> and restart llama-swap; the site then loads bubba-9b and bubba-9b-long as Ornith base GGUF plus adapter (llama-server --lora)",
+          "sharded_merge: fallback only; scripts/merge_lora_sharded.py merges the adapter into the base one block group at a time so RAM stays under 32 GB, then convert_hf_to_gguf.py, quantize Q4_K_M and add a new Ornith entry"
         ],
         "files": "training/gguf/ornith-<tag>-lora.gguf adapter for llama-server --lora, or a new Ornith GGUF only after a sharded merge",
-        "install": "Never a normal bf16 merge on this PC (about 38.6 GB RAM needed). Primary route: convert the LoRA adapter to a GGUF adapter (convert_lora_to_gguf.py, about 50 to 100 MB) and serve it with llama-server --lora; add --lora support to scripts/phase3_slot_config.py and a lora key in config/ornith.json, then regenerate llama-swap.yaml and restart. Fallback route: sharded merge script, then convert and quantize Q4_K_M and add a new Ornith entry.",
-        "switch_back": "Remove the lora key from config/ornith.json (or restore the old Ornith entry) and regenerate llama-swap.yaml.",
+        "install": "Run the export (convert_lora_to_gguf.py -> adapter in models/), then python -B scripts/phase3_slot_config.py --ornith-lora models/<adapter>.gguf and restart llama-swap; the site loads bubba-9b / bubba-9b-long as base plus adapter. Fallback: sharded merge script, convert, quantize, then a new Ornith entry.",
+        "switch_back": "Run python -B scripts/phase3_slot_config.py --ornith-lora off (or restore the old config/ornith.json) and regenerate llama-swap.yaml.",
         "needs_reembed": false,
-        "note": "Plan code is wired in scripts/export_trainer_target.py with both routes (LoRA GGUF adapter primary, sharded merge fallback). Waiting: convert_lora_to_gguf.py in training/llama.cpp, the --lora option in scripts/phase3_slot_config.py and config/ornith.json, and the sharded merge script. No merge runs on this PC."
+        "note": "Never a normal bf16 merge on this PC (about 38.6 GB RAM needed for base plus merged copy). Primary route: convert_lora_to_gguf.py (training/llama.cpp, llama.cpp b13435 scripts, pass 56) -> LoRA GGUF adapter in models/ -> python -B scripts/phase3_slot_config.py --ornith-lora models/<adapter>.gguf (llama-server --lora). Fallback: scripts/merge_lora_sharded.py, convert, quantize Q4_K_M, new Ornith entry."
       }
     },
     "mtp_4b": {
@@ -324,7 +324,7 @@
         "install": "Patch the 15 trained mtp.* tensors into a copy of the 4B safetensors folder, convert with convert_hf_to_gguf.py --mtp, quantize the head to Q4_0, copy to models/ under a new name, set config/drafter.json drafting.mtp_head to the new file, run python -B scripts/phase3_slot_config.py and restart. llama-server loads the head on bubba-4b with --spec-type draft-mtp --spec-draft-model <head> --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0. The 4B model file itself does not change.",
         "switch_back": "Set drafting.mtp_head back to the old file (or drafting.mode to off) in config/drafter.json and run python -B scripts/phase3_slot_config.py again.",
         "needs_reembed": false,
-        "note": "Export plan and code are wired in scripts/export_trainer_target.py; the converter convert_hf_to_gguf.py in training/llama.cpp is still needed (listed as waiting). A draft-acceptance check comes before keeping the new head."
+        "note": "Export plan and code are wired in scripts/export_trainer_target.py; convert_hf_to_gguf.py (training/llama.cpp, llama.cpp b13435 scripts) is in place since pass 56. A draft-acceptance check comes before keeping the new head."
       }
     },
     "vision_4b": {
@@ -364,7 +364,7 @@
         "install": "Patch the 6 trained model.visual.merger.* tensors into a copy of the 4B safetensors folder, convert with convert_hf_to_gguf.py --mmproj, copy to models/ under a new name, then add --mmproj models/<new file> to the model entry that should accept images (no live entry passes --mmproj now), regenerate llama-swap.yaml and restart. The site then loads that model with the new projector and accepts image questions. Test one image question first.",
         "switch_back": "Remove the --mmproj flag from the model entry (or point it at the old mmproj file), regenerate llama-swap.yaml and restart.",
         "needs_reembed": false,
-        "note": "Export plan and code are wired in scripts/export_trainer_target.py; the converter convert_hf_to_gguf.py in training/llama.cpp is still needed (listed as waiting). Keep the old mmproj: a wrong conversion can break image input."
+        "note": "Export plan and code are wired in scripts/export_trainer_target.py; convert_hf_to_gguf.py (training/llama.cpp, llama.cpp b13435 scripts) is in place since pass 56. Keep the old mmproj: a wrong conversion can break image input."
       },
       "requires": [
         {

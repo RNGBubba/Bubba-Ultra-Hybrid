@@ -486,7 +486,12 @@ def main():
            and str((e_plan.get("memory") or {}).get("current_path", "")).endswith(".gguf")
            and "models" in str(e_files.get("model_file", "")).replace("\\", "/")
            and "Q8_0" in str(e_files.get("model_file", ""))
-           and any("convert_hf_to_gguf" in str(w) or "converter" in str(w) for w in e_plan.get("waiting", [])),
+           and e_plan.get("implemented") is True and e_plan.get("tools_ready") is True
+           and e_plan.get("waiting") == [] and len(e_plan.get("commands", [])) >= 3
+           and Path(e_plan["commands"][0][2]).is_file() and e_plan["commands"][0][2].endswith("convert_hf_to_gguf.py")
+           and "--outtype" in e_plan["commands"][0] and "f16" in e_plan["commands"][0]
+           and Path(e_plan["commands"][1][0]).is_file() and "Q8_0" in e_plan["commands"][1]
+           and Path(e_plan["commands"][2][0]).is_file() and e_plan["commands"][2][0].endswith("gguf-dump.exe"),
            {"rc": e_proc.returncode, "steps": e_steps, "memory": e_plan.get("memory"),
             "waiting": e_plan.get("waiting"), "err": e_proc.stderr[-200:]})
         r_proc, r_plan = plan_for("reranker_06b", str(ROOT / "training" / "base" / "Qwen3-Reranker-0.6B"))
@@ -496,17 +501,33 @@ def main():
         ck("ft_export_rerank_plan_wired", r_proc.returncode == 0 and r_plan.get("export_type") == "reranking_gguf"
            and r_plan.get("route") == "embed_rerank_gguf" and r_plan.get("needs_reembed") is False
            and "reembed" not in r_steps and (r_plan.get("memory") or {}).get("key") == "models.rerank.path"
-           and ("cls.output" in r_verify or "classifier" in r_verify),
+           and ("cls.output" in r_verify or "classifier" in r_verify)
+           and r_plan.get("tools_ready") is True and r_plan.get("waiting") == []
+           and "qwen3-reranker" in str(next((f.get("path") for f in r_plan.get("files_planned", [])
+                                                if f.get("kind") == "merged_bf16_folder"), "")).lower()
+           and len(r_plan.get("commands", [])) >= 3 and Path(r_plan["commands"][0][2]).is_file()
+           and Path(r_plan["commands"][1][0]).is_file() and "Q8_0" in r_plan["commands"][1],
            {"rc": r_proc.returncode, "steps": r_steps, "memory": r_plan.get("memory"),
             "err": r_proc.stderr[-200:]})
         n_proc, n_plan = plan_for("sidecar_9b", str(ROOT / "training" / "base" / "Ornith-1.5-9B"))
         n_routes = [r.get("id") for r in n_plan.get("routes", [])]
         n_text = json.dumps(n_plan).lower()
+        n_primary_commands = (n_plan.get("routes") or [{}])[0].get("commands") or []
+        n_shard_commands = (n_plan.get("routes") or [{}, {}])[1].get("commands") or []
         ck("ft_export_9b_lora_and_sharded_routes", n_proc.returncode == 0 and n_plan.get("export_type") == "lora_gguf"
            and n_plan.get("route") == "lora_gguf_adapter" and n_routes == ["lora_gguf_adapter", "sharded_merge"]
            and "never a normal bf16 merge" in n_text and "--lora" in n_text
            and "convert_lora_to_gguf" in n_text and "sharded" in n_text
-           and any("lora" in str(w) for w in n_plan.get("waiting", [])),
+           and n_plan.get("implemented") is True and n_plan.get("tools_ready") is True
+           and n_plan.get("waiting") == [] and all(not r.get("waiting") for r in n_plan.get("routes", []))
+           and len(n_primary_commands) == 2
+           and Path(n_primary_commands[0][2]).is_file() and n_primary_commands[0][2].endswith("convert_lora_to_gguf.py")
+           and "--base" in n_primary_commands[0] and "--outfile" in n_primary_commands[0]
+           and "--ornith-lora" in n_primary_commands[1] and Path(n_primary_commands[1][2]).is_file()
+           and Path(n_primary_commands[1][2]).name == "phase3_slot_config.py"
+           and len(n_shard_commands) == 3 and Path(n_shard_commands[0][2]).is_file()
+           and n_shard_commands[0][2].endswith("merge_lora_sharded.py")
+           and Path(n_shard_commands[1][2]).is_file() and Path(n_shard_commands[2][0]).is_file(),
            {"rc": n_proc.returncode, "routes": n_routes, "waiting": n_plan.get("waiting"),
             "err": n_proc.stderr[-200:]})
 
@@ -578,7 +599,10 @@ def main():
            and m_plan.get("adapter_present") is True and "patch" in m_kinds and "copy" in m_kinds
            and "config" in m_kinds and "--mtp" in m_cmd and "q4_0" in m_text
            and "--spec-draft-model" in m_text and "drafting.mtp_head" in m_text
-           and any("convert_hf_to_gguf" in str(w) or "converter" in str(w) for w in m_plan.get("waiting", [])),
+           and m_plan.get("tools_ready") is True and m_plan.get("waiting") == []
+           and len(m_plan.get("commands", [])) == 2 and "--mtp" in m_plan["commands"][0]
+           and Path(m_plan["commands"][0][2]).is_file() and Path(m_plan["commands"][1][0]).is_file()
+           and "Q4_0" in m_plan["commands"][1],
            {"rc": m_proc.returncode, "kinds": m_kinds, "waiting": m_plan.get("waiting"), "err": m_proc.stderr[-200:]})
         v_proc, v_plan = plan_for("vision_4b", str(ROOT / "training" / "base" / "Qwen3.5-4B"), "projector.safetensors")
         v_kinds = [s.get("kind") for s in v_plan.get("steps", [])]
@@ -588,7 +612,10 @@ def main():
            and v_plan.get("route") == "mmproj_gguf" and v_plan.get("implemented") is True
            and v_plan.get("adapter_present") is True and v_plan.get("needs_reembed") is False
            and "patch" in v_kinds and "--mmproj" in v_cmd and "--mmproj" in v_text and "image" in v_text
-           and any("convert_hf_to_gguf" in str(w) or "converter" in str(w) for w in v_plan.get("waiting", [])),
+           and v_plan.get("tools_ready") is True and v_plan.get("waiting") == []
+           and len(v_plan.get("commands", [])) == 2 and "--mmproj" in v_plan["commands"][0]
+           and Path(v_plan["commands"][0][2]).is_file() and Path(v_plan["commands"][1][0]).is_file()
+           and "Q8_0" in v_plan["commands"][1],
            {"rc": v_proc.returncode, "kinds": v_kinds, "waiting": v_plan.get("waiting"), "err": v_proc.stderr[-200:]})
         # 9B --lora config: optional adapter path in ornith.json, --lora flag on every Ornith entry, reject bad paths
         lora_file = TEST_DIR / "fake-lora-adapter.gguf"
@@ -746,6 +773,104 @@ def main():
            {"rc": vk_proc.returncode, "json": vk_json or vk_proc.stderr[-200:],
             "bad_rc": vk_bad.returncode, "bad": (vk_bad.stdout + vk_bad.stderr)[-160:],
             "sample_ok": sample_ok, "sample_rc": smp_proc.returncode, "sample_json": smp_json})
+
+
+        # 2g. Pass 56: every target export is a complete real command with existing tools; plan-only imports no torch
+        b56 = {"main_4b": ("Qwen3.5-4B", "adapter_model.safetensors"),
+               "embedder_06b": ("Qwen3-Embedding-0.6B", "adapter_model.safetensors"),
+               "reranker_06b": ("Qwen3-Reranker-0.6B", "adapter_model.safetensors"),
+               "drafter_08b": ("Qwen3.5-0.8B", "adapter_model.safetensors"),
+               "drafter_2b": ("Qwen3.5-2B", "adapter_model.safetensors"),
+               "sidecar_9b": ("Ornith-1.5-9B", "adapter_model.safetensors"),
+               "mtp_4b": ("Qwen3.5-4B", "mtp_head.safetensors"),
+               "vision_4b": ("Qwen3.5-4B", "projector.safetensors")}
+        p56 = {}
+        for tid56, (folder56, af56) in b56.items():
+            pr56, pl56 = plan_for(tid56, str(ROOT / "training" / "base" / folder56), af56)
+            p56[tid56] = (pr56, pl56)
+
+        def cmd_tokens_exist(pl):
+            cmds = list(pl.get("commands") or [])
+            if pl.get("command"):
+                cmds.append(pl["command"])
+            if not cmds:
+                return False
+            for c in cmds:
+                if not c or not Path(str(c[0])).is_file():
+                    return False
+                exe = c[2] if (len(c) > 2 and str(c[0]).lower().endswith("python.exe") and c[1] == "-B") else c[0]
+                if not Path(str(exe)).is_file():
+                    return False
+            return True
+
+        def plan_text(pl):
+            return json.dumps(pl).lower()
+
+        p56_bad = {}
+        for tid56, (pr56, pl56) in p56.items():
+            if not (pr56.returncode == 0 and pl56.get("implemented") is True and pl56.get("tools_ready") is True
+                    and not pl56.get("waiting") and pl56.get("adapter_present") is True and cmd_tokens_exist(pl56)
+                    and "torch must not be imported" not in pr56.stderr):
+                p56_bad[tid56] = {"rc": pr56.returncode, "ready": pl56.get("tools_ready"),
+                                  "waiting": pl56.get("waiting"), "err": pr56.stderr[-160:]}
+        ck("ft_export_all_targets_complete_commands", not p56_bad, p56_bad)
+        flags56 = {
+            "main_4b": ("convert_hf_to_gguf.py", "--no-mtp", "--outtype", "bf16", "llama-quantize.exe", "q4_k_m",
+                        "export_finetune_model.py", "--converter-dir", "--quantize-exe"),
+            "drafter_08b": ("convert_hf_to_gguf.py", "--no-mtp", "llama-quantize.exe", "q4_k_m"),
+            "drafter_2b": ("convert_hf_to_gguf.py", "--no-mtp", "llama-quantize.exe", "q4_k_m"),
+            "embedder_06b": ("convert_hf_to_gguf.py", "--outtype", "f16", "llama-quantize.exe", "q8_0", "gguf-dump.exe"),
+            "reranker_06b": ("convert_hf_to_gguf.py", "llama-quantize.exe", "q8_0", "gguf-dump.exe", "qwen3-reranker"),
+            "sidecar_9b": ("convert_lora_to_gguf.py", "--base", "--outtype", "f16", "--ornith-lora",
+                           "phase3_slot_config.py", "merge_lora_sharded.py"),
+            "mtp_4b": ("convert_hf_to_gguf.py", "--mtp", "llama-quantize.exe", "q4_0", "drafter.json"),
+            "vision_4b": ("convert_hf_to_gguf.py", "--mmproj", "--outtype", "f16", "llama-quantize.exe", "q8_0", "mmproj-"),
+        }
+        missing56 = {tid56: [s for s in subs if s not in plan_text(p56[tid56][1])]
+                     for tid56, subs in flags56.items()}
+        missing56 = {k: v for k, v in missing56.items() if v}
+        tools_txt = plan_text(p56["main_4b"][1].get("tools") or {})
+        ck("ft_export_all_targets_command_flags", not missing56
+           and "llama-quantize.exe" in tools_txt and "llama-server.exe" in tools_txt
+           and "llama-mtmd-cli.exe" in tools_txt and "13435" in tools_txt
+           and "convert_lora_to_gguf.py" in plan_text(p56["sidecar_9b"][1].get("tools") or {}),
+           {"missing": missing56, "tools": tools_txt[:300]})
+        e56 = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "export_finetune_model.py"), "--plan-only",
+                              "--base", str(ROOT / "training" / "base" / "Qwen3.5-4B"),
+                              "--adapter", str(TEST_DIR / "planrun_main_4b" / "checkpoints" / "adapter_final"),
+                              "--name", "PlanOnly56", "--quant", "Q4_K_M",
+                              "--converter-dir", str(ROOT / "training" / "llama.cpp"),
+                              "--quantize-exe", str(ROOT / "tools" / "llama.cpp" / "b13435" / "llama-quantize.exe"),
+                              "--python", str((ft_cfg.get("local_trainer_command") or [sys.executable])[0])],
+                             capture_output=True, text=True, timeout=30, env=plan_env)
+        try:
+            e56_json = json.loads(e56.stdout) if e56.returncode == 0 else {}
+        except Exception:
+            e56_json = {}
+        e56_cmds = e56_json.get("commands") or []
+        man56_path = ROOT / "logs" / "pass56-llamacpp-scripts.json"
+        man56 = {}
+        if man56_path.is_file():
+            try:
+                man56 = json.loads(man56_path.read_text(encoding="utf-8"))
+            except Exception:
+                man56 = {}
+        man56_files = man56.get("files") or []
+        man56_ok = (bool(man56_files) and len(man56_files) >= 100
+                    and all((ROOT / "training" / "llama.cpp" / f["path"]).is_file() for f in man56_files)
+                    and all(f.get("sha256") and len(f["sha256"]) == 64 for f in man56_files)
+                    and man56.get("llama_cpp_tag") == "b13435" and bool(man56.get("commit")))
+        ck("ft_export_scripts_plan_only_no_torch", e56.returncode == 0 and "torch must not be imported" not in e56.stderr
+           and e56_json.get("plan_only") is True and e56_json.get("converter_present") is True
+           and e56_json.get("quantize_present") is True and len(e56_cmds) == 2
+           and "--no-mtp" in e56_cmds[0] and Path(e56_cmds[0][2]).is_file()
+           and e56_cmds[1][0].endswith("llama-quantize.exe") and "Q4_K_M" in e56_cmds[1]
+           and Path(e56_cmds[0][2]).name == "convert_hf_to_gguf.py"
+           and (ROOT / "training" / "llama.cpp" / "conversion" / "__init__.py").is_file()
+           and (ROOT / "training" / "llama.cpp" / "convert_lora_to_gguf.py").is_file()
+           and man56_ok,
+           {"rc": e56.returncode, "cmds": [c[:3] for c in e56_cmds], "stderr": e56.stderr[-160:],
+            "manifest_files": len(man56_files), "commit": man56.get("commit"), "man_ok": man56_ok})
 
         # 3. Dataset load/save (tiny text, no overwrite)
         tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"
