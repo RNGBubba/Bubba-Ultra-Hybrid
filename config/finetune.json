@@ -109,14 +109,14 @@
       "export": {
         "type": "embedding_gguf",
         "title": "Embedder GGUF (Q8_0) plus re-embed",
-        "tool": "export_trainer_target.py (plan only for now)",
+        "tool": "export_trainer_target.py",
         "quant": "Q8_0",
-        "implemented": false,
-        "files": "models/embed-<tag>-Q8_0.gguf (new name) after merge and convert; current embed file is 639 MB",
-        "install": "Merge the adapter, convert to GGUF with the Qwen3 embedding converter, quantize Q8_0, point config/memory.json models.embed.path at the new file, restart the memory service, then back up memory/memory.db and re-embed every chunk.",
-        "switch_back": "Restore the old embed path and the old memory database backup.",
+        "implemented": true,
+        "files": "models/embed-<tag>-Q8_0.gguf (new name) after merge, convert and quantize; current embed file is 639 MB",
+        "install": "Merge the adapter into the bf16 base on the CPU, convert to GGUF with the Qwen3 embedding converter, quantize Q8_0, copy into models/ under a new name, set config/memory.json models.embed.path to the new file, restart the memory service (embed child, port 8085, alias bubba-embed, 1024 numbers), then back up memory/memory.db and re-embed every chunk.",
+        "switch_back": "Set config/memory.json models.embed.path back to the old file, restart the memory service and restore the memory database backup.",
         "needs_reembed": true,
-        "note": "Placeholder export: the trainer saves the adapter; the merge/convert step waits for the Qwen3 embedding converter path."
+        "note": "Export path is wired in scripts/export_trainer_target.py (plan, steps, tool checks, install and switch-back). The converter scripts in training/llama.cpp and the training Python are still needed and listed as waiting; nothing is built or installed by the website."
       }
     },
     "reranker_06b": {
@@ -140,14 +140,14 @@
       "export": {
         "type": "reranking_gguf",
         "title": "Reranker GGUF (Q8_0)",
-        "tool": "export_trainer_target.py (plan only for now)",
+        "tool": "export_trainer_target.py",
         "quant": "Q8_0",
-        "implemented": false,
-        "files": "models/rerank-<tag>-Q8_0.gguf (new name); current rerank file is 639 MB",
-        "install": "Merge, convert with the reranker classifier head (check cls.output.weight, rank pooling and yes/no labels), quantize Q8_0, point config/memory.json models.rerank.path at the new file, restart the memory service. No re-embed needed.",
-        "switch_back": "Restore the old rerank path and restart the memory service.",
+        "implemented": true,
+        "files": "models/rerank-<tag>-Q8_0.gguf (new name) after merge, convert and quantize; current rerank file is 639 MB",
+        "install": "Merge the adapter into the bf16 base on the CPU, convert to GGUF with the Qwen3 reranker converter (the GGUF must keep the classifier head; check cls.output.weight, rank pooling and yes/no labels), quantize Q8_0, copy into models/ under a new name, set config/memory.json models.rerank.path to the new file, restart the memory service (rerank child, port 8086, alias bubba-rerank). No re-embed needed.",
+        "switch_back": "Set config/memory.json models.rerank.path back to the old file and restart the memory service.",
         "needs_reembed": false,
-        "note": "Placeholder export: the trainer saves the adapter; the merge/convert step waits for the Qwen3 reranker converter path."
+        "note": "Export path is wired in scripts/export_trainer_target.py (plan, steps, tool checks, install and switch-back). The converter scripts in training/llama.cpp and the training Python are still needed and listed as waiting; nothing is built or installed by the website."
       }
     },
     "drafter_08b": {
@@ -232,14 +232,18 @@
       "export": {
         "type": "lora_gguf",
         "title": "LoRA GGUF adapter (llama-server --lora) or sharded merge",
-        "tool": "export_trainer_target.py (plan only for now)",
+        "tool": "export_trainer_target.py",
         "quant": "f16 adapter (about 50 to 100 MB) or Q4_K_M after a sharded merge",
         "implemented": false,
-        "files": "training/gguf/ornith-<tag>-lora.gguf adapter, or a new Ornith GGUF only after a sharded merge",
-        "install": "Never a normal bf16 merge on this PC (about 38.6 GB RAM needed). Add --lora support to scripts/phase3_slot_config.py and config/ornith.json, or run a sharded merge script; then regenerate llama-swap.yaml and restart.",
-        "switch_back": "Remove the adapter path or restore the old Ornith entry in config/ornith.json and regenerate llama-swap.yaml.",
+        "routes": [
+          "lora_gguf_adapter: convert the adapter with convert_lora_to_gguf.py --base <base> --outtype f16 to training/gguf/ornith-<tag>-lora.gguf, then llama-server --lora loads it beside the Ornith base GGUF (add a lora key in config/ornith.json and --lora support in scripts/phase3_slot_config.py; the site then loads bubba-9b and bubba-9b-long as base plus adapter)",
+          "sharded_merge: fallback only; merge the adapter into the base one block group at a time so RAM stays under 32 GB, then convert, quantize Q4_K_M and add a new Ornith entry"
+        ],
+        "files": "training/gguf/ornith-<tag>-lora.gguf adapter for llama-server --lora, or a new Ornith GGUF only after a sharded merge",
+        "install": "Never a normal bf16 merge on this PC (about 38.6 GB RAM needed). Primary route: convert the LoRA adapter to a GGUF adapter (convert_lora_to_gguf.py, about 50 to 100 MB) and serve it with llama-server --lora; add --lora support to scripts/phase3_slot_config.py and a lora key in config/ornith.json, then regenerate llama-swap.yaml and restart. Fallback route: sharded merge script, then convert and quantize Q4_K_M and add a new Ornith entry.",
+        "switch_back": "Remove the lora key from config/ornith.json (or restore the old Ornith entry) and regenerate llama-swap.yaml.",
         "needs_reembed": false,
-        "note": "Placeholder export: the trainer saves the adapter; the --lora option in the config generator and the adapter conversion are not built yet."
+        "note": "Plan code is wired in scripts/export_trainer_target.py with both routes (LoRA GGUF adapter primary, sharded merge fallback). Waiting: convert_lora_to_gguf.py in training/llama.cpp, the --lora option in scripts/phase3_slot_config.py and config/ornith.json, and the sharded merge script. No merge runs on this PC."
       }
     },
     "mtp_4b": {

@@ -402,6 +402,81 @@ def main():
            {"embed": emb_json or emb_chk.stderr[-160:], "rerank": rer_json or rer_chk.stderr[-160:],
             "rc": [emb_chk.returncode, rer_chk.returncode]})
 
+        # 2d. Picker base status matches disk; export plans for embed/rerank/9B load no torch
+        def disk_present(t):
+            p = Path(t.get("base_hf") or "")
+            if not p.is_dir() or not (p / "config.json").is_file():
+                return False
+            w = sum(f.stat().st_size for f in p.iterdir() if f.is_file() and f.suffix.lower() == ".safetensors")
+            exp = int(t.get("base_download_bytes") or 0)
+            return w > 0 and (exp <= 0 or w >= int(exp * 0.98))
+        ck("ft_target_base_present_matches_disk_all", bool(targets) and all(
+            t.get("base_present") == disk_present(t) for t in targets.values()),
+           {k: (v.get("base_present"), disk_present(v)) for k, v in targets.items()})
+        ready3 = [targets.get(k, {}) for k in ("embedder_06b", "reranker_06b", "drafter_08b")]
+        ck("ft_target_small_bases_trainer_ready", all(t.get("trainer_ready") is True for t in ready3)
+           and all((t.get("status") == "ready") == bool(t.get("base_present")) for t in ready3),
+           {t.get("id"): (t.get("base_present"), t.get("status")) for t in ready3})
+        s9_export_text = json.dumps((targets.get("sidecar_9b", {}) or {}).get("export", {})).lower()
+        ck("ft_target_9b_export_names_both_routes", "convert_lora_to_gguf" in s9_export_text
+           and "sharded" in s9_export_text and "llama-server --lora" in s9_export_text
+           and "never a normal bf16 merge" in s9_export_text)
+        fake_torch_dir = TEST_DIR / "faketorch"
+        fake_torch_dir.mkdir(parents=True, exist_ok=True)
+        (fake_torch_dir / "torch.py").write_text("raise SystemExit('torch must not be imported for plan-only')\n",
+                                                 encoding="utf-8")
+        plan_env = dict(os.environ, PYTHONPATH=str(fake_torch_dir))
+
+        def plan_for(target_id, base_hf):
+            rd = TEST_DIR / ("planrun_" + target_id)
+            (rd / "checkpoints" / "adapter_final").mkdir(parents=True, exist_ok=True)
+            (rd / "checkpoints" / "adapter_final" / "adapter_config.json").write_text("{}", encoding="utf-8")
+            (rd / "checkpoints" / "adapter_final" / "adapter_model.safetensors").write_bytes(b"0" * 64)
+            (rd / "run.json").write_text(json.dumps({"target": target_id, "target_title": target_id,
+                                                     "base_hf": base_hf,
+                                                     "checkpoints_dir": str(rd / "checkpoints")}), encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "export_trainer_target.py"),
+                                   "--run-dir", str(rd), "--plan-only", "--config", str(ROOT / "config" / "finetune.json")],
+                                  capture_output=True, text=True, timeout=30, env=plan_env)
+            try:
+                parsed = json.loads(proc.stdout) if proc.returncode == 0 else {}
+            except Exception:
+                parsed = {}
+            return proc, parsed.get("plan") or {}
+        e_proc, e_plan = plan_for("embedder_06b", str(ROOT / "training" / "base" / "Qwen3-Embedding-0.6B"))
+        e_steps = [s.get("kind") for s in e_plan.get("steps", [])]
+        e_files = {f.get("kind"): f.get("path") for f in e_plan.get("files_planned", [])}
+        ck("ft_export_embed_plan_wired", e_proc.returncode == 0 and e_plan.get("export_type") == "embedding_gguf"
+           and e_plan.get("route") == "embed_rerank_gguf" and e_plan.get("needs_reembed") is True
+           and "merge" in e_steps and "reembed" in e_steps and "config" in e_steps
+           and (e_plan.get("memory") or {}).get("key") == "models.embed.path"
+           and str((e_plan.get("memory") or {}).get("current_path", "")).endswith(".gguf")
+           and "models" in str(e_files.get("model_file", "")).replace("\\", "/")
+           and "Q8_0" in str(e_files.get("model_file", ""))
+           and any("convert_hf_to_gguf" in str(w) or "converter" in str(w) for w in e_plan.get("waiting", [])),
+           {"rc": e_proc.returncode, "steps": e_steps, "memory": e_plan.get("memory"),
+            "waiting": e_plan.get("waiting"), "err": e_proc.stderr[-200:]})
+        r_proc, r_plan = plan_for("reranker_06b", str(ROOT / "training" / "base" / "Qwen3-Reranker-0.6B"))
+        r_steps = [s.get("kind") for s in r_plan.get("steps", [])]
+        r_verify = " ".join(str(s.get("detail", "")) for s in r_plan.get("steps", [])
+                            if s.get("kind") == "verify").lower()
+        ck("ft_export_rerank_plan_wired", r_proc.returncode == 0 and r_plan.get("export_type") == "reranking_gguf"
+           and r_plan.get("route") == "embed_rerank_gguf" and r_plan.get("needs_reembed") is False
+           and "reembed" not in r_steps and (r_plan.get("memory") or {}).get("key") == "models.rerank.path"
+           and ("cls.output" in r_verify or "classifier" in r_verify),
+           {"rc": r_proc.returncode, "steps": r_steps, "memory": r_plan.get("memory"),
+            "err": r_proc.stderr[-200:]})
+        n_proc, n_plan = plan_for("sidecar_9b", str(ROOT / "training" / "base" / "Ornith-1.5-9B"))
+        n_routes = [r.get("id") for r in n_plan.get("routes", [])]
+        n_text = json.dumps(n_plan).lower()
+        ck("ft_export_9b_lora_and_sharded_routes", n_proc.returncode == 0 and n_plan.get("export_type") == "lora_gguf"
+           and n_plan.get("route") == "lora_gguf_adapter" and n_routes == ["lora_gguf_adapter", "sharded_merge"]
+           and "never a normal bf16 merge" in n_text and "--lora" in n_text
+           and "convert_lora_to_gguf" in n_text and "sharded" in n_text
+           and any("lora" in str(w) for w in n_plan.get("waiting", [])),
+           {"rc": n_proc.returncode, "routes": n_routes, "waiting": n_plan.get("waiting"),
+            "err": n_proc.stderr[-200:]})
+
         # 3. Dataset load/save (tiny text, no overwrite)
         tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"
                      "The library keeps maps and ledgers in boxes on the upper floor.\n\n"
