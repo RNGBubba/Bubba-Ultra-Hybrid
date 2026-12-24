@@ -266,7 +266,9 @@ class BenchmarkService:
         self.runs_dir = self.data_dir / str(cfg.get("runs_subdir") or "benchmarks/runs")
         self._active_lock = threading.Lock()
         self._active_cond = threading.Condition(self._active_lock)
-        self._active = {}
+        self._active = set()
+        self._shutdown_event = threading.Event()
+        self._stop_reason = None
         self.closing = False
         self._mark_stale_running()
 
@@ -395,14 +397,13 @@ class BenchmarkService:
         return fixed
 
     def cancel_active(self, reason="Stopped when the website closed; partial results kept."):
-        """Ask every active benchmark run to stop at the next check and save its partial record."""
+        """Ask active benchmark runs to stop and reject new runs from now on."""
         with self._active_cond:
             self.closing = True
-            for entry in self._active.values():
-                entry["event"].set()
-                if not entry.get("reason"):
-                    entry["reason"] = reason
-            ids = [entry.get("run_id") for entry in self._active.values()]
+            if not self._stop_reason:
+                self._stop_reason = reason
+            self._shutdown_event.set()
+            ids = sorted(self._active)
             self._active_cond.notify_all()
             return ids
 
@@ -417,12 +418,10 @@ class BenchmarkService:
                 self._active_cond.wait(min(0.1, left))
             return True
 
-    def _cancel_reason(self, run_id):
-        with self._active_lock:
-            entry = self._active.get(run_id) or {}
-            return entry.get("reason") or "Stopped when the website closed; partial results kept."
+    def _cancel_reason(self):
+        return self._stop_reason or "Stopped when the website closed; partial results kept."
 
-    def _post_chat_with_cancel(self, payload, timeout, cancel_event):
+    def _post_chat_with_cancel(self, payload, timeout):
         """Run one llama-swap request in a helper thread so a stop cancels promptly."""
         url = self.upstreams["llama_swap"] + "/v1/chat/completions"
         box = {}
@@ -436,21 +435,14 @@ class BenchmarkService:
         t = threading.Thread(target=work, daemon=True)
         t.start()
         while t.is_alive():
-            if cancel_event.is_set():
-                raise BenchmarkCancelled(self._cancel_reason_for_event(cancel_event))
+            if self._shutdown_event.is_set():
+                raise BenchmarkCancelled(self._cancel_reason())
             t.join(0.05)
-        if cancel_event.is_set():
-            raise BenchmarkCancelled(self._cancel_reason_for_event(cancel_event))
+        if self._shutdown_event.is_set():
+            raise BenchmarkCancelled(self._cancel_reason())
         if "err" in box:
             raise box["err"]
         return box["res"]
-
-    def _cancel_reason_for_event(self, cancel_event):
-        with self._active_lock:
-            for entry in self._active.values():
-                if entry.get("event") is cancel_event and entry.get("reason"):
-                    return entry["reason"]
-        return "Stopped when the website closed; partial results kept."
 
     def _save_run(self, run_dir, record):
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -484,8 +476,6 @@ class BenchmarkService:
     def start_run(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
-        if self.closing:
-            raise ValueError("The website is shutting down; no benchmark run started.")
         try:
             dry_run = bool(body.get("dry_run")) if isinstance(body.get("dry_run"), bool) else \
                 str(body.get("dry_run") or "false").strip().lower() in ("1", "true", "yes", "on")
@@ -506,6 +496,7 @@ class BenchmarkService:
         tests = self._selected_tests(body)
         gpu_tests = [test_public_def(t) for t in tests if t.get("requires_gpu", True)]
 
+        wait = None
         if not dry_run:
             wait = self.gpu_wait_state()
             if not wait["ready"]:
@@ -520,10 +511,12 @@ class BenchmarkService:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         run_id = self._new_run_id()
         run_dir = self.runs_dir / run_id
-        run_dir.mkdir(parents=True, exist_ok=False)  # each run gets its own new folder
+        with self._active_cond:
+            if self.closing:
+                raise ValueError("The website is shutting down; no benchmark run started.")
+            self._active.add(run_id)
         created = now_iso()
         t0 = time.perf_counter()
-        wait = self.gpu_wait_state()
         record = {
             "format": "bubba-benchmark-run-v1",
             "run_id": run_id, "created": created, "updated": created,
@@ -532,20 +525,17 @@ class BenchmarkService:
             "dry_run": bool(dry_run), "engine": "dry_run" if dry_run else "gpu",
             "label": label, "fine_tune_run_id": fine_tune_run_id,
             "requires_gpu": True,
-            "gpu": wait.get("gpu") if not dry_run else None,
+            "gpu": wait.get("gpu") if wait else None,
             "tests": [], "scores": {}, "average_score": None,
             "state": "running" if not dry_run else "complete",
             "note": DRY_NOTE if dry_run else REAL_NOTE,
             "catalog": str(self.config_path),
         }
-        cancel_event = threading.Event()
-        with self._active_cond:
-            self._active[run_id] = {"run_id": run_id, "event": cancel_event, "reason": None}
         try:
             if dry_run:
                 for t in tests:
-                    if cancel_event.is_set():
-                        raise BenchmarkCancelled(self._cancel_reason(run_id))
+                    if self._shutdown_event.is_set():
+                        raise BenchmarkCancelled(self._cancel_reason())
                     checks_total = len(t["checks"])
                     score, passed, checks = dry_score(model, variant, t, checks_total)
                     item = test_public_def(t)
@@ -566,14 +556,14 @@ class BenchmarkService:
                 try:
                     with open(responses_path, "a", encoding="utf-8") as resp_f:
                         for t in tests:
-                            if cancel_event.is_set():
-                                raise BenchmarkCancelled(self._cancel_reason(run_id))
+                            if self._shutdown_event.is_set():
+                                raise BenchmarkCancelled(self._cancel_reason())
                             item = test_public_def(t)
                             checks = []
                             passed = 0
                             for i, check in enumerate(t["checks"], 1):
-                                if cancel_event.is_set():
-                                    raise BenchmarkCancelled(self._cancel_reason(run_id))
+                                if self._shutdown_event.is_set():
+                                    raise BenchmarkCancelled(self._cancel_reason())
                                 payload = {
                                     "model": model,
                                     "messages": [
@@ -585,9 +575,9 @@ class BenchmarkService:
                                     "cache_prompt": False,
                                     "chat_template_kwargs": {"enable_thinking": False},
                                 }
-                                res = self._post_chat_with_cancel(payload, 300, cancel_event)
-                                if cancel_event.is_set():
-                                    raise BenchmarkCancelled(self._cancel_reason(run_id))
+                                res = self._post_chat_with_cancel(payload, 300)
+                                if self._shutdown_event.is_set():
+                                    raise BenchmarkCancelled(self._cancel_reason())
                                 if res["status"] != 200 or not isinstance(res["body"], dict):
                                     raise RuntimeError(f"llama-swap returned HTTP {res['status']} for {t['id']} "
                                                        f"check {i}: {str(res.get('error') or res['body'])[:200]}")
@@ -631,7 +621,7 @@ class BenchmarkService:
             self._save_run(run_dir, record)
         finally:
             with self._active_cond:
-                self._active.pop(run_id, None)
+                self._active.discard(run_id)
                 self._active_cond.notify_all()
         out = {"ok": record["state"] == "complete", "run": record,
                "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md")}

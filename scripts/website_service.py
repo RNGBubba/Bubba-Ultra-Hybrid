@@ -1016,6 +1016,36 @@ class WebsiteService:
         self.log(f"unload_models post_status={post_status} confirmed={confirmed} unload_s={out['unload_s']} running={running_txt}")
         return out
 
+    def shutdown(self, server=None, delay=0.0):
+        """Cancel active work, stop fine-tune workers and close the HTTP server."""
+        if delay:
+            time.sleep(delay)
+        result = {"benchmarks_cancelled": [], "benchmarks_idle": True, "finetune_stopped": []}
+        try:
+            cancelled = self.benchmarks.cancel_active("Stopped when the website closed; partial results kept.")
+            result["benchmarks_cancelled"] = cancelled
+            if cancelled:
+                idle = self.benchmarks.wait_idle(timeout=5.0)
+                result["benchmarks_idle"] = idle
+                self.log(f"benchmark shutdown: cancelled={cancelled} idle={idle}")
+        except Exception as e:
+            result["benchmark_error"] = f"{type(e).__name__}: {e}"
+            self.log(f"benchmark shutdown error: {type(e).__name__}: {e}")
+        try:
+            stopped = self.finetune.shutdown()
+            result["finetune_stopped"] = stopped
+            if stopped:
+                self.log(f"finetune shutdown: stopped={stopped}")
+        except Exception as e:
+            result["finetune_error"] = f"{type(e).__name__}: {e}"
+            self.log(f"finetune shutdown error: {type(e).__name__}: {e}")
+        if server is not None:
+            try:
+                server.shutdown()
+            except Exception:
+                pass
+        return result
+
 
 SAFE_CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -1320,24 +1350,7 @@ def make_handler(service):
                 self._elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
 
         def _do_shutdown(self):
-            time.sleep(0.1)
-            try:
-                cancelled = service.benchmarks.cancel_active("Stopped when the website closed; partial results kept.")
-                if cancelled:
-                    idle = service.benchmarks.wait_idle(timeout=5.0)
-                    service.log(f"benchmark shutdown: cancelled={cancelled} idle={idle}")
-            except Exception as e:
-                service.log(f"benchmark shutdown error: {type(e).__name__}: {e}")
-            try:
-                stopped = service.finetune.shutdown()
-                if stopped:
-                    service.log(f"finetune shutdown: stopped={stopped}")
-            except Exception as e:
-                service.log(f"finetune shutdown error: {type(e).__name__}: {e}")
-            try:
-                self.server.shutdown()
-            except Exception:
-                pass
+            service.shutdown(server=self.server, delay=0.1)
 
     return Handler
 

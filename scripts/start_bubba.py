@@ -53,6 +53,24 @@ def should_open_website(website_ok, no_browser=False, env=None):
     return bool(website_ok and not no_browser and not env.get("BUBBA_NO_BROWSER"))
 
 
+def announce_website(no_browser=False, website_port=None, check_health=None, opener=None):
+    """Open the website in the default browser when healthy and print the address."""
+    website_port = website_port or sg.SERVICE_PORTS["website"]
+    url = f"http://127.0.0.1:{website_port}"
+    if check_health is None:
+        check_health = lambda: healthy(
+            website_port, configured_name(bp.CONFIG / "website.json", sg.SERVICE_NAMES["website"]))
+    website_ok = bool(check_health())
+    if should_open_website(website_ok, no_browser):
+        if (opener or open_website)(url):
+            print(f"[ok]   opened the website in your default browser: {url}")
+        else:
+            print(f"[note] could not open a browser automatically. Open {url} yourself.")
+    print(f"Open the website: {url}")
+    print("Stop everything with: Stop-Bubba.cmd")
+    return website_ok
+
+
 def configured_name(cfg_path, default):
     try:
         data = json.loads(Path(cfg_path).read_text(encoding="utf-8"))
@@ -269,16 +287,7 @@ def main(argv=None):
                 print(f"[FAIL] llama-swap did not answer /health and /running on 127.0.0.1:{SWAP_PORT}; see {log_path}")
                 failed = True
             write_pids(pids)
-    website_port = sg.SERVICE_PORTS["website"]
-    url = f"http://127.0.0.1:{website_port}"
-    website_ok = healthy(website_port, configured_name(bp.CONFIG / "website.json", sg.SERVICE_NAMES["website"]))
-    if should_open_website(website_ok, args.no_browser):
-        if open_website(url):
-            print(f"[ok]   opened the website in your default browser: {url}")
-        else:
-            print(f"[note] could not open a browser automatically. Open {url} yourself.")
-    print(f"Open the website: {url}")
-    print("Stop everything with: Stop-Bubba.cmd")
+    announce_website(args.no_browser)
     return 1 if failed else 0
 
 

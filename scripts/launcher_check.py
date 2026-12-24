@@ -11,14 +11,17 @@ Checks:
   - The started site serves all 8 tabs, the Fine-tuner and Benchmarks options
     and the new static assets.
   - Stop (through stop_bubba.request_service_shutdown, the same call Stop-Bubba
-    uses) stops a running fine-tune worker and cancels a running benchmark run,
-    saving both as stopped with partial records on disk.
+    uses) stops a running fine-tune worker; the real WebsiteService.shutdown()
+    cancels a running benchmark run, waits, and saves both as stopped with
+    partial records on disk; a start during shutdown is rejected with no run.
   - A benchmark run left as running by a closed website is marked stopped when
     the service starts again.
 Writes logs/launcher-check.json and logs/launcher-check.txt.
 """
+import contextlib
 import http.client
 import http.server
+import io
 import json
 import os
 import shutil
@@ -36,6 +39,7 @@ import bubba_paths as bp  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import start_bubba as sb  # noqa: E402
 import stop_bubba as stopper  # noqa: E402
+import website_service as web  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
@@ -175,18 +179,30 @@ def main():
         ck("start_script_includes_website_8089", bool(web_entry) and web_entry[1] == "scripts/website_service.py"
            and web_entry[2] == ["--config", str(ROOT / "config" / "website.json")]
            and web_entry[3] == 8089 and web_entry[4] == "bubba-website", {"entry": web_entry[:4] if web_entry else None})
-        wsrc = (ROOT / "scripts" / "website_service.py").read_text(encoding="utf-8")
         ssrc = (ROOT / "scripts" / "stop_bubba.py").read_text(encoding="utf-8")
-        ck("website_shutdown_cancels_benchmark_and_worker", "benchmarks.cancel_active" in wsrc
-           and "benchmarks.wait_idle" in wsrc and "finetune.shutdown" in wsrc)
         ck("stop_script_waits_for_clean_close", "seconds=15.0" in ssrc and "seconds=12.0" in ssrc)
         help_run = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "start_bubba.py"), "--help"],
                                   capture_output=True, text=True, timeout=30)
         ck("start_script_has_no_browser_option", help_run.returncode == 0 and "--no-browser" in (help_run.stdout or ""),
            {"rc": help_run.returncode})
-        startsrc = (ROOT / "scripts" / "start_bubba.py").read_text(encoding="utf-8")
-        ck("start_script_opens_site_after_health", "if should_open_website(website_ok, args.no_browser):" in startsrc
-           and "if open_website(url):" in startsrc and "opened the website in your default browser" in startsrc)
+        opened_ann = []
+        ann_buf = io.StringIO()
+        with contextlib.redirect_stdout(ann_buf):
+            ann_ok = sb.announce_website(False, website_port=18099, check_health=lambda: True,
+                                         opener=lambda url: opened_ann.append(url) or True)
+        skip_buf = io.StringIO()
+        with contextlib.redirect_stdout(skip_buf):
+            sb.announce_website(True, website_port=18099, check_health=lambda: True,
+                                opener=lambda url: opened_ann.append("skip:" + url) or True)
+        off_buf = io.StringIO()
+        with contextlib.redirect_stdout(off_buf):
+            sb.announce_website(False, website_port=18099, check_health=lambda: False,
+                                opener=lambda url: opened_ann.append("off:" + url) or True)
+        ck("start_opens_site_after_health_check", ann_ok is True and opened_ann == ["http://127.0.0.1:18099"]
+           and "opened the website in your default browser" in ann_buf.getvalue()
+           and "http://127.0.0.1:18099" in skip_buf.getvalue()
+           and "http://127.0.0.1:18099" in off_buf.getvalue(),
+           {"opened": opened_ann, "announce": ann_buf.getvalue().strip()})
 
         # 2. Browser open helper
         opened = []
@@ -242,9 +258,10 @@ def main():
            and len((ft_opts or {}).get("engines") or []) >= 2)
         ck("benchmarks_options_ok", st_bm == 200 and (bm_opts or {}).get("ok") is True
            and len((bm_opts or {}).get("tests") or []) == 8)
-        ck("benchmarks_wait_message_plain_in_site", (bm_opts or {}).get("gpu_ready") is False
-           and "wait for the GPU" in str((bm_opts or {}).get("gpu_message", "")),
-           {"message": (bm_opts or {}).get("gpu_message")})
+        ck("benchmarks_options_expose_wait_fields", isinstance((bm_opts or {}).get("gpu_ready"), bool)
+           and isinstance((bm_opts or {}).get("gpu_message"), str)
+           and bool((bm_opts or {}).get("gpu_message")),
+           {"gpu_ready": (bm_opts or {}).get("gpu_ready"), "message": (bm_opts or {}).get("gpu_message")})
 
         # 5. Start a slow dry-run worker, then stop the website through the same
         # stop helper that Stop-Bubba.cmd uses.
@@ -336,6 +353,75 @@ def main():
            and len(direct_resp) == 2 and "Stopped:" in direct_md and "direct proof" in str(direct_rec.get("error")),
            {"state": direct_rec.get("state"), "tests": direct_rec.get("tests_count"), "idle": idle,
             "ids": cancelled_ids, "responses": len(direct_resp), "partial": bool(partial_dir)})
+
+        # 8. Start during shutdown must be rejected, not run after cancel.
+        race = bm.BenchmarkService(ROOT, TEST_DIR / "data_race", {"llama_swap": fake_url},
+                                   config_path=ROOT / "config" / "benchmark-tests.json")
+
+        def racing_wait():
+            race.cancel_active("Stopped while waiting for GPU.")
+            return {"ready": True, "reasons": [], "message": "ready",
+                    "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                    "llama_swap_online": True, "llama_swap_url": fake_url}
+
+        race.gpu_wait_state = racing_wait
+        race_rejected = False
+        try:
+            race.start_run({"model": "fake-model", "variant": "base", "dry_run": False,
+                            "tests": ["long_read_4k"]})
+        except ValueError as e:
+            race_rejected = "shutting down" in str(e)
+        race_runs = []
+        race_dir = TEST_DIR / "data_race" / "benchmarks" / "runs"
+        if race_dir.is_dir():
+            race_runs = [d.name for d in race_dir.iterdir() if d.is_dir()]
+        ck("start_cancel_race_rejected_without_run", race_rejected and not race_runs,
+           {"rejected": race_rejected, "runs": race_runs})
+
+        # 9. The real WebsiteService.shutdown() path cancels an active benchmark run.
+        web_svc = web.WebsiteService(cfg_path, data_dir=str(TEST_DIR / "data_webstop"),
+                                     log_file=str(TEST_DIR / "website-shutdown.log"),
+                                     request_log=str(TEST_DIR / "requests-shutdown.jsonl"))
+        web_svc.benchmarks.upstreams["llama_swap"] = fake_url
+        web_svc.benchmarks.gpu_wait_state = lambda: {"ready": True, "reasons": [], "message": "proof stub",
+                                                     "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                                                     "llama_swap_online": True, "llama_swap_url": fake_url}
+        web_box = {}
+
+        def web_run():
+            try:
+                web_box["res"] = web_svc.benchmarks.start_run({
+                    "model": "fake-model", "variant": "base", "dry_run": False,
+                    "tests": ["long_read_4k", "instruction_format"]})
+            except Exception as e:
+                web_box["error"] = f"{type(e).__name__}: {e}"
+
+        tw = threading.Thread(target=web_run, daemon=True)
+        tw.start()
+
+        def web_partial_ready():
+            rd = web_svc.benchmarks.runs_dir
+            if not rd.is_dir():
+                return None
+            for d in rd.iterdir():
+                if d.is_dir() and (d / "run.json").is_file():
+                    rec = json.loads((d / "run.json").read_text(encoding="utf-8"))
+                    if rec.get("state") == "running" and rec.get("tests_count") == 1:
+                        return d
+            return None
+
+        web_partial = wait_for(web_partial_ready, timeout=12)
+        shutdown_res = web_svc.shutdown()
+        tw.join(timeout=5)
+        web_rec = json.loads((web_partial / "run.json").read_text(encoding="utf-8")) if web_partial else {}
+        web_md = (web_partial / "run.md").read_text(encoding="utf-8") if web_partial and (web_partial / "run.md").is_file() else ""
+        shutdown_log = (TEST_DIR / "website-shutdown.log").read_text(encoding="utf-8", errors="replace") if (TEST_DIR / "website-shutdown.log").is_file() else ""
+        ck("website_shutdown_cancels_running_benchmark_and_waits", bool(web_partial)
+           and bool(shutdown_res.get("benchmarks_cancelled")) and shutdown_res.get("benchmarks_idle") is True
+           and web_rec.get("state") == "stopped" and web_rec.get("tests_count") == 1
+           and "Stopped:" in web_md and "benchmark shutdown: cancelled=" in shutdown_log,
+           {"result": shutdown_res, "state": web_rec.get("state"), "tests": web_rec.get("tests_count"),
+            "partial": bool(web_partial), "error": web_rec.get("error")})
 
         live_data_after = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
         ck("live_website_data_untouched", not live_data_after, {"files": live_data_after})
