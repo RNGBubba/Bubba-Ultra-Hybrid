@@ -141,6 +141,24 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Dotted symbol | A code name with a dot, such as `sg.run_guarded` (the `run_guarded` function of the `service_guard` module). The line-reference check looks for dotted names beside a ref too. |
 | Unpaired reference | A `file:line` reference with no code name directly beside it. The vault check still checks that the file exists and the line or range is inside it. |
 | Closed-port stub | A stand-in test function that always says no listener is open, so a live port or another test copy cannot change the test result; the real check is restored afterward. |
+| Base model | The model file you start from before training. In the website fine-tuner it is a `.gguf` file from the `models` folder or any local `.gguf` path. |
+| Fine-tuning | More training on top of a base model so it learns your own text. The result is a fine-tuned model. |
+| Fine-tuned model | The model that comes out of fine-tuning. In the Benchmarks tab a fine-tuned run is marked as fine-tuned so it can be compared with the base run. |
+| LoRA adapter | A small set of extra weights added by fine-tuning instead of changing the whole base model. |
+| LoRA rank | The size setting of a LoRA adapter; a larger rank learns more detail and uses more memory. The default here is 16. |
+| Learning rate | The size of each training update step. The website fine-tuner suggests a safe starting value (about 0.0002) for the chosen model. |
+| Checkpoint | A saved copy of a training run at one step, so the run can stop and resume later. Dry-run checkpoints are small text files (`checkpoint_sNN_SSSSS.json`). |
+| Step, target steps | One step is one training update. Target steps is how many updates a run plans to do. |
+| Loss | The training error number shown during a run; it should fall as the run learns. |
+| Dataset | The text file a fine-tuner trains on; here `.txt`, `.md`, `.jsonl` or `.json`. Pasted text is saved as a new `.txt` dataset and never overwrites an old one. |
+| Fine-tune dry run | A fine-tune run that loads no model and does no GPU work but writes real run records, progress, events and text checkpoints so the pause, stop and resume flow can be checked. |
+| Local trainer | The fine-tuner engine that runs a real training command (`local_trainer_command` in `config\finetune.json`) on the GPU. It is not set up in this build. |
+| RAM budget | The share of system memory a local trainer may use. The slider appears only when RAM use is needed (model does not fit free GPU memory or no GPU reading); default 60%, top 60%. |
+| GPU wait state | The benchmark rule that a test needing the GPU waits until the GPU and llama-swap are free and ready. The tab says so plainly and does not run now. |
+| Benchmark test (website) | One fixed task in the Benchmarks tab with 2 plain checks; its score is the percent of checks passed (0 to 100). The 8 tests live in `config\benchmark-tests.json`. |
+| Benchmark dry run | A benchmark run that loads no model and writes hash-made sample scores marked `dry_run: true`; these are not measurements. |
+| Run record | The saved folder for one fine-tune or benchmark run (`run.json`, `run.md`, progress or events, checkpoints or responses), kept forever and never overwritten. |
+| Session (fine-tune run) | One stretch of a run from start or resume to pause, stop or completion. A resumed run adds a new session. |
 
 ## Related notes
 

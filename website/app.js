@@ -949,7 +949,7 @@ async function refreshFtSuggest(useDefaults) {
     if (useDefaults && data.settings) {
       const s = data.settings;
       $('#ft-rank').value = s.lora_rank;
-      $('#ft-lr').value = s.learning_rate;
+      $('#ft-lr').value = String(Number(Number(s.learning_rate).toPrecision(3)));
       $('#ft-batch').value = s.batch_size;
       $('#ft-grad').value = s.grad_accum;
       $('#ft-steps').value = s.target_steps;

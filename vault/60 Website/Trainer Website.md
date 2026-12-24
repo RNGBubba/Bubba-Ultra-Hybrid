@@ -166,12 +166,23 @@ No model was loaded. New tab **06 Folders** (`#folders`, "06 / Folders and setup
 
 Current site after fix pass 5: six tabs, 4 files / **94,830 bytes** (index 16,710 + CSS 40,164 + JS 37,451 + favicon 505); the fix pass 1 files stay at 94,022 bytes as history. `logs\phase8-smoke.json` passes 35/35 on these files (2026-12-21; 34/34 before the fix pass 7 smoke check). The fix pass 5 edits changed the unload labels to "Unload llama-swap models" and "Unload llama-swap" and the unload confirmation text; fix pass 6 reran the logic and smoke checks on the same files (logic 20/20, smoke 34/34) and changed no website file.
 
+## Fine-tuner and Benchmarks tabs (2026-12-24)
+
+Current site after this work: **eight tabs** (01 Overview, 02 Chat, 03 Models, 04 Services, 05 Graph, 06 Folders, 07 Fine-tuner, 08 Benchmarks), 4 files / **157,455 bytes** (index 29,594 + CSS 52,213 + JS 75,143 + favicon 505); fix pass 5's 94,830 bytes and all earlier sizes stay as history. Tab 07 Fine-tuner and tab 08 Benchmarks are documented in [[Fine-tuner and Benchmarks]].
+
+- **07 Fine-tuner**: pick a base `.gguf` model (scanned `models` folder or any local `.gguf` path on any drive), pick or save a dataset, use model-appropriate settings (context 4k to 256k, LoRA rank, learning rate, batch, grad accum, steps, checkpoint interval), choose any writable checkpoint folder (each run gets its own run-id subfolder), start, watch live progress, pause, stop and resume; saved runs, sessions, events and checkpoints stay on disk. The RAM budget slider is shown only for the local trainer when the model does not fit the free GPU reading or there is no GPU reading; default 60%, top 60%. Dry run is the default and loads no model; the local trainer adapter needs `local_trainer_command` in `config\finetune.json` and a GPU and is not set up yet.
+- **08 Benchmarks**: one list of the 8 project benchmark tests (`config\benchmark-tests.json`), base or fine-tuned model runs saved in their own folders (`run.json` + readable `run.md`, never overwritten), dry run with clearly marked sample scores, real runs wait for the GPU (plain banner, HTTP 409 `waiting_for_gpu` when not ready), and a base-vs-fine-tuned compare view with difference per test and average difference.
+- **Server and files**: `scripts\finetune_service.py`, `scripts\finetune_worker.py`, `scripts\benchmark_service.py`, `config\finetune.json`, `config\benchmark-tests.json`; `scripts\website_service.py` adds the routes, calls `self.finetune.shutdown()` on shutdown and lists the routes in `/docs`. No new port and no new upstream. Website data folders are created lazily on first use; live `website\data\` stayed empty.
+- **Proof without a real train or model load**: `scripts\finetune_bench_test.py` PASS 58/58 on the real website service with temp port, temp config and temp data (`logs\finetune-bench-test.json`, `.txt`, evidence in `logs\finetune-bench-test-evidence\`); logic 20/20 (`logs\phase8-logic-check.json`); smoke 36/36 (`logs\phase8-smoke.json`, rerun on the final bytes); browser preview on temp port 18089 with sample dry-run data showed both tabs, zero console errors, and led to a small fix of the learning-rate input `step` and rounded display value; vault check 14/14; backup before edits in slot1 `backups\slot1\2026-12-24` (`logs\finetune-benchmarks-backup.txt`). Full report: `GamePlan\46-website-finetuner-benchmarks.md`; record: [[Phase 9 - Log]] section 43.
+- **Still needs the owner's GPU**: real training with a local trainer (no ML runtime installed; `local_trainer_command` is `null`; not started) and real GPU benchmark runs (llama-swap was offline; the GPU runner refuses now with a plain message).
+
 ## Links
 
 - [[Phase 8 - Log]]
 - [[Phase 8 - Website]]
 - [[Server and Ports]]
 - [[Benchmarks]]
+- [[Fine-tuner and Benchmarks]]
 - [[Graph and Graph RAG]]
 - [[Memory Overview]]
 - [[J-Space]]

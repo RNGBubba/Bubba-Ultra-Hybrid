@@ -264,8 +264,17 @@ Recorded on 2026-12-17 18:37 (machine clock) before the first model load: **497 
 - Left open after Phase 9 Part 3: real phones and other browsers for the website; a clean 4/4 mode pass needs a quieter desktop GPU baseline (or a decision on the 11250 mark) because Mode B peaked 106 MiB over it on 2026-12-20; optional 4B 128k MTP row; optional 4B embed upgrade pair; optional saved chat history. Graph extras not tested: model-driven add/link calls; graph tool chats in Modes B/C/D; larger graph scale; note update/delete; semantic Graph RAG.
 - Phase 9: Parts 1, 2A, 2B and 3 complete (2026-12-20); results are in [[Phase 9 - Log]] sections 11 and 12. Phase 10 (publishing) not started.
 
+## Fine-tuner and Benchmarks endpoints (2026-12-24)
+
+No new port and no new upstream were added. The website service on **8089** now also serves the **07 Fine-tuner** and **08 Benchmarks** tabs and their local API routes: `/api/finetune/options`, `/api/finetune/suggest`, `/api/finetune/datasets`, `/api/finetune/runs`, `/api/finetune/runs/<id>`, `/api/finetune/runs/<id>/control`, `/api/finetune/runs/<id>/resume`, `/api/benchmarks/options`, `/api/benchmarks/run`, `/api/benchmarks/runs` and `/api/benchmarks/compare`. All stay on the same loopback host guard and JSON content-type rule as the rest of the site.
+
+- **No GPU work now**: the fine-tuner dry run loads no model; a real fine-tune run uses the `local` engine (worker command from `config\finetune.json`, not set up, returns a plain 400 error) and needs the GPU. The benchmark tab checks the GPU and llama-swap `/health` before a real run; while llama-swap is offline or the GPU is not ready it returns HTTP 409 with `waiting_for_gpu: true` and creates no run. A real benchmark run also needs the chosen model ID in llama-swap's `/v1/models`.
+- **GPU and RAM readings**: `scripts\finetune_service.py` reads the GPU with `nvidia-smi` and system RAM with the operating system tools on Windows and Linux, and lists local drives/folders without forcing a drive letter; the website reuses those helpers.
+- **Run folders**: `<website data>\finetune\runs\<run-id>\` and `<website data>\benchmarks\runs\<run-id>\`; created on first use, so the live `website\data\` folder stays empty until the owner starts a run. Files and proof: [[Fine-tuner and Benchmarks]], `GamePlan\46-website-finetuner-benchmarks.md`, `logs\finetune-bench-test.json`.
+
 ## Links
 
+- [[Fine-tuner and Benchmarks]]
 - [[Engine]]
 - [[Drafter Slot]]
 - [[Phase 1 - Build and Server]]

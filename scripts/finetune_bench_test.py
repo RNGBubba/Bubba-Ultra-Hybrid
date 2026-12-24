@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""End-to-end proof for the website Fine-tuner (07) and Benchmarks (08) tabs.
+
+Runs the real website service on a per-run loopback test port with a temp
+config and temp data folder under tmp/. No GPU work, no model load, no real
+training: the fine-tuner run is a dry run on a tiny text dataset, and the
+benchmark runs are dry runs with marked sample scores. Checks pause, stop,
+resume, saved checkpoints, disk persistence across a restart, refusal of GPU
+tests while waiting for the GPU, readable saved records, and base-vs-fine-tuned
+comparison. Writes logs/finetune-bench-test.json/.txt and a copy of the saved
+run files in logs/finetune-bench-test-evidence/.
+"""
+import hashlib
+import http.client
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import finetune_service as ft  # noqa: E402
+
+ROOT = bp.ROOT
+LOGS = bp.LOGS
+OUT_TXT = LOGS / "finetune-bench-test.txt"
+OUT_JSON = LOGS / "finetune-bench-test.json"
+EVIDENCE = LOGS / "finetune-bench-test-evidence"
+TEST_DIR = bp.TEMP / f"_finetune_bench_test_{os.getpid()}"
+
+
+def now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def sha_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pick_port():
+    for _ in range(30):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        if not (8080 <= port <= 8089):
+            return port
+    raise RuntimeError("could not pick a free test port outside 8080-8089")
+
+
+def wait_for(fn, timeout=15.0, interval=0.05):
+    t0 = time.perf_counter()
+    last = None
+    while time.perf_counter() - t0 < timeout:
+        try:
+            last = fn()
+            if last:
+                return last
+        except Exception:
+            pass
+        time.sleep(interval)
+    return None
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+
+    def req(self, method, path, body=None, timeout=20):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        headers = {}
+        raw = None
+        if body is not None:
+            raw = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=raw, headers=headers)
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        try:
+            parsed = json.loads(data.decode("utf-8"))
+        except Exception:
+            parsed = data.decode("utf-8", errors="replace")
+        return resp.status, parsed
+
+
+def start_site(cfg_path, port, log_path):
+    logf = open(log_path, "ab")
+    proc = subprocess.Popen([sys.executable, "-B", str(ROOT / "scripts" / "website_service.py"),
+                             "--config", str(cfg_path)], cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT)
+    logf.close()
+    client = Client(port)
+    t0 = time.perf_counter()
+    ok = False
+    while time.perf_counter() - t0 < 15:
+        try:
+            st, body = client.req("GET", "/health", timeout=2)
+            if st == 200 and isinstance(body, dict) and body.get("status") == "ok":
+                ok = True
+                break
+        except Exception:
+            pass
+        if proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    if not ok:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise RuntimeError(f"website test service did not start on port {port}")
+    return proc, client
+
+
+def stop_site(proc, client):
+    try:
+        client.req("POST", "/admin/shutdown", {}, timeout=8)
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=12)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def main():
+    res = {"started": now(), "checks": {}, "details": {}}
+    checks = res["checks"]
+    evidence_files = {}
+
+    def ck(name, cond, detail=None):
+        checks[name] = bool(cond)
+        if detail is not None:
+            res["details"][name] = detail
+        return bool(cond)
+
+    proc = None
+    client = None
+    try:
+        if TEST_DIR.exists():
+            shutil.rmtree(TEST_DIR, ignore_errors=True)
+        (TEST_DIR / "data").mkdir(parents=True, exist_ok=True)
+        (TEST_DIR / "chosen_drive").mkdir(parents=True, exist_ok=True)
+        fake_model = TEST_DIR / "base-model.gguf"
+        fake_model.write_bytes(b"GGUF" + b"0" * 4096)
+        live_data_before = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
+        port = pick_port()
+        cfg = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+        cfg["service"]["port"] = port
+        cfg["service"]["data_dir"] = str(TEST_DIR / "data")
+        cfg["service"]["log_file"] = str(TEST_DIR / "website-service.log")
+        cfg["service"]["request_log"] = str(TEST_DIR / "website-requests.jsonl")
+        cfg_path = TEST_DIR / "website.json"
+        cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        res["test_port"] = port
+        proc, client = start_site(cfg_path, port, TEST_DIR / "stdout.log")
+
+        # 1. Static site and new tabs
+        st, html = client.req("GET", "/")
+        ck("page_200", st == 200)
+        st_css, css = client.req("GET", "/styles.css")
+        st_js, js = client.req("GET", "/app.js")
+        ck("assets_200", st_css == 200 and st_js == 200)
+        ck("tabs_07_08_present", all(x in html for x in ('id="tab-finetune"', 'id="tab-benchmarks"', 'id="finetune"', 'id="benchmarks"', "Fine-tuner", "Benchmarks")))
+        ck("js_has_new_endpoints", all(x in js for x in ("/api/finetune/runs", "/api/benchmarks/run", "/api/benchmarks/compare", "bm-compare")))
+        ck("no_external_urls_in_site", not any(u in (html + css + js).lower() for u in ("http://", "https://", "//cdn")))
+        ids = __import__("re").findall(r'id="([^"]+)"', html)
+        ck("no_duplicate_html_ids", len(ids) == len(set(ids)), {"ids": len(ids)})
+
+        # 2. Fine-tuner options
+        st, opts = client.req("GET", "/api/finetune/options")
+        ck("ft_options_200", st == 200 and isinstance(opts, dict) and opts.get("ok") is True)
+        ctx = (opts or {}).get("context") or {}
+        eng = {e.get("id"): e for e in ((opts or {}).get("engines") or [])}
+        rb = (opts or {}).get("ram_budget") or {}
+        ck("ft_context_range_4k_256k", ctx.get("min") == 4096 and ctx.get("max") == 262144 and 262144 in (ctx.get("presets") or []), ctx)
+        ck("ft_ram_budget_default_and_top_60", rb.get("default_pct") == 60 and rb.get("max_pct") == 60, rb)
+        ck("ft_dry_run_available_local_not_set_up", bool(eng.get("dry_run", {}).get("available")) and bool(eng.get("dry_run", {}).get("uses_ram")) is False and eng.get("local", {}).get("available") is False, {k: v.get("available") for k, v in eng.items()})
+        ck("ft_system_detection_present", isinstance((opts or {}).get("system"), dict) and "gpu" in opts["system"] and "ram" in opts["system"], {"gpu_ok": opts["system"]["gpu"].get("ok"), "ram_ok": opts["system"]["ram"].get("ok")})
+
+        # 3. Dataset load/save (tiny text, no overwrite)
+        tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"
+                     "The library keeps maps and ledgers in boxes on the upper floor.\n\n"
+                     "The harbor master records the tide beside the wooden gate.")
+        st, ds = client.req("POST", "/api/finetune/datasets", {"name": "tiny-proof.txt", "content": tiny_text})
+        dataset = (ds or {}).get("dataset") or {}
+        ck("ft_dataset_saved", st == 200 and ds.get("ok") is True and dataset.get("examples_count") == 3 and Path(dataset.get("path", "")).is_file(), {"path": dataset.get("path"), "examples": dataset.get("examples_count")})
+        st, ds2 = client.req("POST", "/api/finetune/datasets", {"name": "tiny-proof.txt", "content": tiny_text + "\n\nFourth note."})
+        ck("ft_dataset_never_overwrites", st == 200 and (ds2.get("dataset") or {}).get("name") != "tiny-proof.txt" and Path(dataset["path"]).is_file(), {"second": (ds2.get("dataset") or {}).get("name")})
+
+        # 4. Settings suggestion and validation
+        st, sug = client.req("POST", "/api/finetune/suggest", {"model": str(fake_model), "context": 4096})
+        s = (sug or {}).get("settings") or {}
+        ck("ft_suggest_200_settings", st == 200 and all(k in s for k in ("lora_rank", "learning_rate", "batch_size", "grad_accum", "target_steps", "checkpoint_every")), s)
+        st_hi, sug_hi = client.req("POST", "/api/finetune/suggest", {"model": str(fake_model), "context": 262144})
+        ck("ft_suggest_256k_ok", st_hi == 200 and (sug_hi or {}).get("context") == 262144)
+        bad = {}
+        for label, body in (
+            ("context_low", {"model": str(fake_model), "dataset": dataset["path"], "context": 2048}),
+            ("context_high", {"model": str(fake_model), "dataset": dataset["path"], "context": 524288}),
+            ("ram_61", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "settings": {"ram_budget_pct": 61}}),
+            ("local_not_set_up", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "engine": "local"}),
+            ("unc_output", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "output_dir": r"\\server\share"}),
+            ("missing_model", {"model": str(TEST_DIR / "nope.gguf"), "dataset": dataset["path"], "context": 4096}),
+            ("missing_dataset", {"model": str(fake_model), "dataset": str(TEST_DIR / "nope.txt"), "context": 4096}),
+        ):
+            st_b, body_b = client.req("POST", "/api/finetune/runs", body)
+            bad[label] = {"status": st_b, "error": (body_b or {}).get("error") if isinstance(body_b, dict) else None}
+        ck("ft_validation_rejects_bad_inputs", all(v["status"] == 400 for v in bad.values()), bad)
+
+        # 5. Dry run: start, pause, resume, stop, resume with more steps
+        start_body = {
+            "name": "Proof dry run", "model": str(fake_model), "dataset": dataset["path"],
+            "context": 8192, "engine": "dry_run", "output_dir": str(TEST_DIR / "chosen_drive"),
+            "settings": {"target_steps": 36, "checkpoint_every": 6, "dry_run_step_delay_ms": 25,
+                         "lora_rank": 16, "learning_rate": 0.0002, "batch_size": 1,
+                         "grad_accum": 8, "seed": 42, "ram_budget_pct": 60},
+        }
+        st, started = client.req("POST", "/api/finetune/runs", start_body)
+        run = (started or {}).get("run") or {}
+        rid = run.get("run_id")
+        res["details"]["run_id"] = rid
+        ck("ft_run_started", st == 200 and bool(rid) and run.get("state") == "running" and run.get("engine") == "dry_run" and run.get("dry_run") is True, {"run_id": rid, "checkpoints_dir": run.get("checkpoints_dir")})
+        run_dir = Path(run.get("run_dir", ""))
+        cp_dir = Path(run.get("checkpoints_dir", ""))
+        ck("ft_run_files_on_disk", (run_dir / "run.json").is_file() and (run_dir / "dataset_plan.json").is_file() and (run_dir / "progress.json").is_file() and (run_dir / "events.jsonl").is_file())
+        ck("ft_output_drive_choice_used", str(TEST_DIR / "chosen_drive") in str(cp_dir) and cp_dir.is_dir(), {"checkpoints_dir": str(cp_dir)})
+
+        def get_run():
+            st_g, body_g = client.req("GET", f"/api/finetune/runs/{rid}")
+            return (body_g or {}).get("run") if st_g == 200 and isinstance(body_g, dict) else None
+
+        gate = wait_for(lambda: (get_run() or {}).get("progress", {}).get("step", 0) >= 5 and get_run(), timeout=8)
+        cur = gate or get_run() or {}
+        ck("ft_run_progress_live", gate is not None and cur.get("state") == "running", {"step": cur.get("progress", {}).get("step")})
+        st, paused = client.req("POST", f"/api/finetune/runs/{rid}/pause", {})
+        pr = (paused or {}).get("run") or {}
+        paused_step = pr.get("progress", {}).get("step", 0)
+        paused_cps = pr.get("checkpoint_count", 0)
+        ck("ft_pause_clean_with_checkpoint", st == 200 and paused.get("ok") is True and pr.get("state") == "paused" and 0 < paused_step < 36 and paused_cps >= 1, {"step": paused_step, "checkpoints": paused_cps})
+        cp_files = sorted(p.name for p in cp_dir.glob("*.json")) if cp_dir.is_dir() else []
+        ck("ft_checkpoint_files_present", len(cp_files) == paused_cps and len(cp_files) >= 1, {"files": cp_files[:4]})
+        first_cp = json.loads((cp_dir / cp_files[0]).read_text(encoding="utf-8")) if cp_files else {}
+        ck("ft_checkpoint_readable_dry_run", first_cp.get("format") == "bubba-finetune-checkpoint-v1" and first_cp.get("dry_run") is True and "no trained weights" in str(first_cp.get("note", "")).lower(), {"first": cp_files[0] if cp_files else None, "step": first_cp.get("step")})
+
+        st, resumed = client.req("POST", f"/api/finetune/runs/{rid}/resume", {})
+        rr = (resumed or {}).get("run") or {}
+        ck("ft_resume_from_saved_step", st == 200 and resumed.get("ok") is True and rr.get("state") == "running" and rr.get("current_session") == 2, {"session": rr.get("current_session")})
+        step_before_stop = paused_step
+        gate2 = wait_for(lambda: ((get_run() or {}).get("progress", {}).get("step", 0) >= step_before_stop + 3) and get_run(), timeout=8)
+        cur2 = gate2 or get_run() or {}
+        st, stopped = client.req("POST", f"/api/finetune/runs/{rid}/stop", {})
+        sr = (stopped or {}).get("run") or {}
+        stop_step = sr.get("progress", {}).get("step", 0)
+        stop_cps = sr.get("checkpoint_count", 0)
+        ck("ft_stop_clean_with_checkpoint", st == 200 and stopped.get("ok") is True and sr.get("state") == "stopped" and stop_step > step_before_stop and stop_cps >= paused_cps and stop_step < 36, {"step": stop_step, "checkpoints": stop_cps})
+        st, resumed2 = client.req("POST", f"/api/finetune/runs/{rid}/resume", {"target_steps": 40})
+        r2 = (resumed2 or {}).get("run") or {}
+        ck("ft_resume_extended_target", st == 200 and resumed2.get("ok") is True and r2.get("target_steps") == 40 and r2.get("current_session") == 3)
+        done = wait_for(lambda: (lambda r: r if r and r.get("state") == "completed" else None)(get_run()), timeout=12)
+        final = done or get_run() or {}
+        fp = final.get("progress", {})
+        ck("ft_run_completes_to_target", final.get("state") == "completed" and fp.get("step") == 40 and fp.get("percent") == 100.0, {"step": fp.get("step"), "percent": fp.get("percent")})
+        ck("ft_sessions_recorded", len(final.get("sessions") or []) == 3 and [s.get("state") for s in final["sessions"]] == ["paused", "stopped", "completed"], {"sessions": [s.get("state") for s in final.get("sessions") or []]})
+        all_cps = sorted(p.name for p in cp_dir.glob("*.json")) if cp_dir.is_dir() else []
+        ck("ft_checkpoints_never_overwritten", len(all_cps) == final.get("checkpoint_count", 0) and len(all_cps) == len(set(all_cps)) and len(all_cps) > paused_cps, {"count": len(all_cps), "names": all_cps})
+        events = [json.loads(x) for x in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        etypes = [e.get("event") for e in events]
+        ck("ft_events_readable", all(e in etypes for e in ("run_created", "session_start", "checkpoint", "session_end")) and len(etypes) >= 6, {"events": len(etypes)})
+        rec = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        ck("ft_record_fields", rec.get("format") == "bubba-finetune-run-v1" and rec.get("model", {}).get("path") == str(fake_model.resolve()) and rec.get("dataset", {}).get("examples_count") == 3 and rec.get("context") == 8192 and rec.get("settings", {}).get("target_steps") == 36)
+        worker_pid = rec.get("worker_pid")
+        ck("ft_worker_exited", worker_pid is not None and not ft.pid_alive(worker_pid), {"worker_pid": worker_pid})
+        st_bad, _ = client.req("POST", f"/api/finetune/runs/{rid}/pause", {})
+        ck("ft_control_completed_rejected", st_bad == 400)
+
+        # second run: new folder, old run untouched
+        rec_before = sha_file(run_dir / "run.json")
+        st2, started2 = client.req("POST", "/api/finetune/runs", {
+            "name": "Second dry run", "model": str(fake_model), "dataset": dataset["path"], "context": 4096,
+            "engine": "dry_run", "settings": {"target_steps": 3, "checkpoint_every": 2, "dry_run_step_delay_ms": 5}})
+        rid2 = ((started2 or {}).get("run") or {}).get("run_id")
+        wait_for(lambda: (lambda r: r if r and r.get("state") == "completed" else None)(
+            (client.req("GET", f"/api/finetune/runs/{rid2}")[1] or {}).get("run")), timeout=8)
+        ck("ft_new_run_new_folder_old_kept", bool(rid2) and rid2 != rid and rec_before == sha_file(run_dir / "run.json") and (TEST_DIR / "data" / "finetune" / "runs" / rid2 / "run.json").is_file(), {"second": rid2})
+        st_l, list1 = client.req("GET", "/api/finetune/runs")
+        ck("ft_list_runs_from_disk", st_l == 200 and list1.get("count") == 2 and {rid, rid2}.issubset({r.get("run_id") for r in list1.get("runs", [])}))
+
+        # 6. Benchmarks: options and GPU wait state
+        st, bopts = client.req("GET", "/api/benchmarks/options")
+        bo = bopts or {}
+        tests = bo.get("tests") or []
+        ck("bm_options_200", st == 200 and bo.get("ok") is True)
+        ck("bm_catalog_lists_all_tests", len(tests) == 8 and all(t.get("requires_gpu") is True for t in tests) and bo.get("all_tests_need_gpu") is True, {"tests": [t.get("id") for t in tests]})
+        ck("bm_gpu_wait_message_plain", bo.get("gpu_ready") is False and "wait for the GPU" in str(bo.get("gpu_message", "")) and "will not run now" in str(bo.get("gpu_message", "")), {"gpu_message": bo.get("gpu_message")})
+        ck("bm_catalog_file_readable", Path(bo.get("catalog_path", "")).is_file() and Path(bo.get("catalog_path", "")).name == "benchmark-tests.json")
+        res["details"]["bm_gpu_ready"] = bo.get("gpu_ready")
+
+        # 7. Real GPU run must wait (when the stack is offline as on this proof PC)
+        st_wait, wait_body = client.req("POST", "/api/benchmarks/run",
+                                       {"model": "bubba-4b", "variant": "base", "tests": ["long_read_4k"], "dry_run": False})
+        if bo.get("gpu_ready") is False:
+            ck("bm_gpu_run_waits_and_does_not_run", st_wait == 409 and (wait_body or {}).get("waiting_for_gpu") is True and "wait for the GPU" in str((wait_body or {}).get("error", "")) and (wait_body or {}).get("ok") is False, {"status": st_wait, "error": (wait_body or {}).get("error")})
+        else:
+            ck("bm_gpu_run_waits_and_does_not_run", False, {"note": "GPU stack was reported ready; waiting behavior could not be forced without a model load"})
+        st_lr, lr0 = client.req("GET", "/api/benchmarks/runs")
+        ck("bm_wait_creates_no_run", st_lr == 200 and lr0.get("count") == 0)
+
+        # 8. Dry-run benchmark runs: base, fine-tuned, and a third subset run
+        all_ids = [t["id"] for t in tests]
+        st_b, base_res = client.req("POST", "/api/benchmarks/run",
+                                    {"model": "bubba-4b", "variant": "base", "tests": all_ids, "label": "before fine-tune",
+                                     "fine_tune_run_id": rid, "dry_run": True})
+        base_run = (base_res or {}).get("run") or {}
+        st_f, fine_res = client.req("POST", "/api/benchmarks/run",
+                                    {"model": "bubba-4b", "variant": "fine_tuned", "tests": all_ids, "label": "after fine-tune",
+                                     "dry_run": True})
+        fine_run = (fine_res or {}).get("run") or {}
+        base_id, fine_id = base_run.get("run_id"), fine_run.get("run_id")
+        res["details"]["base_run_id"] = base_id
+        res["details"]["fine_run_id"] = fine_id
+        ck("bm_dry_base_saved", st_b == 200 and base_res.get("ok") is True and bool(base_id) and base_run.get("dry_run") is True and base_run.get("variant") == "base" and len(base_run.get("scores") or {}) == 8, {"avg": base_run.get("average_score")})
+        ck("bm_dry_fine_saved", st_f == 200 and fine_res.get("ok") is True and bool(fine_id) and fine_id != base_id and fine_run.get("variant") == "fine_tuned" and len(fine_run.get("scores") or {}) == 8, {"avg": fine_run.get("average_score")})
+        ck("bm_record_has_model_date_variant_scores", all(k in base_run for k in ("model", "date", "variant", "scores", "average_score", "tests")) and bool(base_run.get("date")))
+        bm_dir = TEST_DIR / "data" / "benchmarks" / "runs"
+        base_json = bm_dir / base_id / "run.json"
+        base_md = bm_dir / base_id / "run.md"
+        fine_json = bm_dir / fine_id / "run.json"
+        fine_md = bm_dir / fine_id / "run.md"
+        ck("bm_saved_files_exist", all(p.is_file() for p in (base_json, base_md, fine_json, fine_md)))
+        base_md_text = base_md.read_text(encoding="utf-8")
+        ck("bm_markdown_human_readable", all(x in base_md_text for x in ("# Benchmark run", "Model:", "Model kind: Base model", "Date:", "## Scores", "Dry run", "Average score")))
+        base_saved = json.loads(base_json.read_text(encoding="utf-8"))
+        ck("bm_record_marks_dry_run", base_saved.get("dry_run") is True and "sample scores" in str(base_saved.get("note", "")).lower() and "no model was loaded" in str(base_saved.get("note", "")).lower())
+        hashes_before = {"base_json": sha_file(base_json), "base_md": sha_file(base_md), "fine_json": sha_file(fine_json), "fine_md": sha_file(fine_md)}
+
+        st3, third = client.req("POST", "/api/benchmarks/run",
+                                {"model": "bubba-4b", "variant": "base", "tests": ["code_fix"], "dry_run": True})
+        third_run = (third or {}).get("run") or {}
+        ck("bm_third_run_saved_subset", st3 == 200 and bool(third_run.get("run_id")) and third_run.get("run_id") not in (base_id, fine_id) and len(third_run.get("tests") or []) == 1, {"third": third_run.get("run_id")})
+        ck("bm_old_runs_never_overwritten", all(sha_file(p) == h for p, h in ((base_json, hashes_before["base_json"]), (base_md, hashes_before["base_md"]), (fine_json, hashes_before["fine_json"]), (fine_md, hashes_before["fine_md"]))))
+
+        # 9. Compare base vs fine-tuned
+        st_c, cmp_res = client.req("GET", f"/api/benchmarks/compare?base={base_id}&fine={fine_id}")
+        rows = (cmp_res or {}).get("rows") or []
+        deltas_ok = bool(rows) and all(
+            isinstance(r.get("base_score"), (int, float)) and isinstance(r.get("fine_tuned_score"), (int, float))
+            and r.get("delta") == round(r["fine_tuned_score"] - r["base_score"], 1) for r in rows)
+        ck("bm_compare_side_by_side", st_c == 200 and cmp_res.get("ok") is True and len(rows) == 8 and deltas_ok, {"rows": [(r["test_id"], r["base_score"], r["fine_tuned_score"], r["delta"]) for r in rows[:3]], "count": len(rows)})
+        ck("bm_compare_shows_gain", cmp_res.get("average_delta", 0) > 0 and all((r.get("delta") or 0) > 0 for r in rows), {"average_delta": cmp_res.get("average_delta")})
+        ck("bm_compare_marks_dry_run", cmp_res.get("any_dry_run") is True and "sample scores only" in str(cmp_res.get("note", "")).lower())
+        exp_avg_delta = round(fine_run["average_score"] - base_run["average_score"], 2)
+        ck("bm_compare_average_matches", cmp_res.get("average_delta") == exp_avg_delta, {"average_delta": cmp_res.get("average_delta"), "expected": exp_avg_delta})
+
+        # 10. Bad benchmark input
+        bm_bad = {}
+        for label, path, body in (
+            ("unknown_test", "/api/benchmarks/run", {"model": "bubba-4b", "variant": "base", "dry_run": True, "tests": ["nope"]}),
+            ("bad_variant", "/api/benchmarks/run", {"model": "bubba-4b", "variant": "bogus", "dry_run": True}),
+            ("missing_model", "/api/benchmarks/run", {"model": "", "variant": "base", "dry_run": True}),
+            ("missing_compare_ids", "/api/benchmarks/compare", None),
+            ("same_compare_ids", f"/api/benchmarks/compare?base={base_id}&fine={base_id}", None),
+        ):
+            if body is None:
+                st_bad, body_bad = client.req("GET", path)
+            else:
+                st_bad, body_bad = client.req("POST", path, body)
+            bm_bad[label] = st_bad
+        st_nf, _ = client.req("GET", "/api/benchmarks/runs/bm-20260101-000000-abcdef")
+        bm_bad["missing_run"] = st_nf
+        ck("bm_bad_input_400_or_404", all(s in (400, 404) for s in bm_bad.values()), bm_bad)
+
+        # 11. Restart proves records live on disk
+        st_l2, lr = client.req("GET", "/api/benchmarks/runs")
+        ck("bm_list_runs_from_disk", st_l2 == 200 and lr.get("count") == 3 and {base_id, fine_id, third_run.get("run_id")}.issubset({r.get("run_id") for r in lr.get("runs", [])}))
+        stop_site(proc, client)
+        proc = None
+        time.sleep(0.3)
+        proc, client = start_site(cfg_path, port, TEST_DIR / "stdout2.log")
+        st_r1, fr_after = client.req("GET", "/api/finetune/runs")
+        st_r2, br_after = client.req("GET", "/api/benchmarks/runs")
+        ck("restart_keeps_finetune_runs", st_r1 == 200 and fr_after.get("count") == 2 and any(r.get("run_id") == rid and r.get("state") == "completed" for r in fr_after.get("runs", [])))
+        ck("restart_keeps_benchmark_runs", st_r2 == 200 and br_after.get("count") == 3 and any(r.get("run_id") == base_id for r in br_after.get("runs", [])) and any(r.get("run_id") == fine_id for r in br_after.get("runs", [])))
+        live_data_after = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
+        ck("test_uses_temp_data_only", live_data_before == live_data_after, {"before": live_data_before, "after": live_data_after})
+
+        # 12. Evidence copies (saved files, readable)
+        if EVIDENCE.exists():
+            shutil.rmtree(EVIDENCE, ignore_errors=True)
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
+        copies = [
+            (run_dir / "run.json", "finetune-run.json"), (run_dir / "progress.json", "finetune-progress.json"),
+            (run_dir / "dataset_plan.json", "finetune-dataset-plan.json"),
+            (cp_dir / all_cps[0], "finetune-checkpoint-first.json"), (cp_dir / all_cps[-1], "finetune-checkpoint-last.json"),
+            (base_json, "benchmark-base-run.json"), (base_md, "benchmark-base-run.md"),
+            (fine_json, "benchmark-fine-run.json"), (fine_md, "benchmark-fine-run.md"),
+        ]
+        for src, name in copies:
+            if Path(src).is_file():
+                shutil.copy2(src, EVIDENCE / name)
+                evidence_files[name] = (EVIDENCE / name).stat().st_size
+        res["evidence"] = evidence_files
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
+        checks["no_exception"] = False
+    finally:
+        if proc is not None and client is not None:
+            stop_site(proc, client)
+        shutil.rmtree(TEST_DIR, ignore_errors=True)
+
+    res["finished"] = now()
+    bool_checks = {k: v for k, v in checks.items() if isinstance(v, bool)}
+    res["pass"] = bool(checks) and all(v is True for v in bool_checks.values()) and not res.get("error")
+    res["checks_passed"] = sum(1 for v in bool_checks.values() if v is True)
+    res["checks_total"] = len(bool_checks)
+    res["exit_code"] = 0 if res["pass"] else 1
+    lines = [f"=== Fine-tuner and Benchmarks proof {res['started']} ==="]
+    for k, v in checks.items():
+        lines.append(f"  {k}: {v}")
+    if res.get("error"):
+        lines.append("ERROR: " + res["error"])
+        lines.append(res.get("traceback", ""))
+    lines.append(f"RESULT: {'PASS' if res['pass'] else 'FAIL'} ({res['checks_passed']}/{res['checks_total']})")
+    OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    OUT_JSON.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print("\n".join(lines))
+    return res["exit_code"]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
