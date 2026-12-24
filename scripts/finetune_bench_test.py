@@ -417,7 +417,8 @@ def main():
                                                              'id="bm-full-run-gpu"', 'id="bm-full-run-dry"', 'id="bm-full-notice"',
                                                              'id="bm-full-compare"', 'id="bm-full-base-run"', 'id="bm-full-fine-run"',
                                                              'Full system', 'takes much longer', 'sample data'))
-           and all(x in js for x in ('bmFullStart', 'full_system', 'bm-full-mode', 'runKind', 'bmResourceLine'))
+           and all(x in js for x in ('bmFullStart', 'full_system', 'bm-full-mode', 'runKind', 'bmResourceLine',
+                                      'picked.ready', 'state.bmStarting = true', 'updateBmFullModeNote'))
            and 'bm-kind' in css and 'bm-full-notice' in css, {"html_ids": len(ids)})
 
         # 2. Fine-tuner options
@@ -1830,6 +1831,8 @@ def main():
         fo = opts_f.get("full_system") or {}
         fo_modes = [m.get("id") for m in (fo.get("modes") or [])]
         mode_a = next((m for m in fo.get("modes") or [] if m.get("id") == "A"), {})
+        fo_by_id = {m.get("id"): m for m in fo.get("modes") or []}
+        router_spec = next((s for s in fo.get("checks_per_mode") or [] if s.get("id") == "router_picks"), {})
         ck("bm_full_options_modes_and_stack", opts_f.get("ok") is True and fo.get("available") is True
            and fo_modes == ["all", "A", "B", "C", "D"] and fo.get("ready") is True
            and [s.get("id") for s in (fo.get("checks_per_mode") or [])] == ["memory_recall_tool", "jspace_tool_task",
@@ -1838,7 +1841,13 @@ def main():
            and sum(s.get("checks_total") or 0 for s in fo.get("checks_per_mode") or []) == 39
            and mode_a.get("checks_total") == 39 and mode_a.get("group") == "main-4k"
            and {p.get("id") for p in (mode_a.get("parts") or [])} == {"bubba-4b", "bubba-slot"}
-           and (fo.get("modes") or [{}])[0].get("checks_total") == 156,
+           and fo_by_id.get("A", {}).get("checks_total") == 39 and fo_by_id.get("B", {}).get("checks_total") == 32
+           and fo_by_id.get("C", {}).get("checks_total") == 32 and fo_by_id.get("D", {}).get("checks_total") == 39
+           and fo_by_id.get("all", {}).get("checks_total") == 142
+           and all(m.get("ready") is True and m.get("reasons") == [] for m in fo.get("modes") or [])
+           and fo_by_id.get("A", {}).get("slot_model") is True and fo_by_id.get("D", {}).get("slot_model") is True
+           and fo_by_id.get("B", {}).get("slot_model") is False and fo_by_id.get("C", {}).get("slot_model") is False
+           and router_spec.get("checks_total_per_mode") == {"A": 14, "B": 7, "C": 7, "D": 14},
            {"modes": fo_modes, "ready": fo.get("ready"), "reasons": fo.get("reasons")})
         st_fo, fo_body = client.req("GET", "/api/benchmarks/options")
         full_opt = (fo_body or {}).get("full_system") or {}
@@ -1876,8 +1885,8 @@ def main():
            and dry_json.get("kind") == "full_system" and dry_json.get("mode") == "all"
            and dry_json.get("modes") == ["A", "B", "C", "D"] and dry_json.get("dry_run") is True
            and dry_json.get("tests_count") == 28 and len(dry_json.get("scores") or {}) == 28
-           and len(dry_items) == 28 and len(dry_lines) == 156 and len(dry_modes) == 4 and dry_files_ok
-           and sum(it.get("checks_total") or 0 for it in dry_items) == 156
+           and len(dry_items) == 28 and len(dry_lines) == 142 and len(dry_modes) == 4 and dry_files_ok
+           and sum(it.get("checks_total") or 0 for it in dry_items) == 142
            and all(it.get("dry_run") is True for it in dry_items)
            and all(it.get("score") == round(100.0 * (it.get("checks_passed") or 0) / max(1, it.get("checks_total") or 0), 1)
                    and len(it.get("checks") or []) == it.get("checks_total") for it in dry_items)
@@ -1885,6 +1894,7 @@ def main():
                    and (m.get("swap") or {}).get("cold_load_seconds") is None for m in dry_modes)
            and all("sample" in str(x.get("note", "")).lower() and x.get("dry_run") is True for x in dry_lines)
            and "sample" in str(dry_json.get("note", "")).lower() and "no model was loaded" in str(dry_json.get("note", "")).lower()
+           and "Checks: 142 across 4 mode(s) (28 test groups)" in dry_md
            and all(x in dry_md for x in ("# Full-system benchmark run", "Mode: All four modes (A, B, C, D)",
                                           "Dry run (sample data", "## Scores by mode", "## Mode resources",
                                           "## Router picks", "dry run sample data; no router was called",
@@ -1917,6 +1927,13 @@ def main():
         except ValueError as e:
             mixed_err = str(e)
         ck("bm_full_compare_refuses_mixed_kinds", "same kind" in mixed_err.lower(), {"error": mixed_err})
+        same_mode_err = ""
+        try:
+            full_svc.compare(dry_a_base_run.get("run_id"), dry_all_run.get("run_id"))
+        except ValueError as e:
+            same_mode_err = str(e)
+        ck("bm_full_compare_refuses_different_modes", "same mode" in same_mode_err.lower()
+           and "mode a" in same_mode_err.lower() and "all four" in same_mode_err.lower(), {"error": same_mode_err})
         unknown_err = ""
         try:
             full_svc.start_full_run({"mode": "Q", "dry_run": True})
@@ -1924,6 +1941,29 @@ def main():
             unknown_err = str(e)
         ck("bm_full_unknown_mode_refused", "unknown full-system mode" in unknown_err.lower()
            and all(x in unknown_err for x in ("all", "A", "B", "C", "D")), {"error": unknown_err})
+        rr_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_rr", full_up, chat_models=[],
+                                     finetune_service=None, config_path=ROOT / "config" / "benchmark-tests.json")
+        rr_defs = rr_svc.mode_defs()
+        rr_router = next(s for s in rr_svc.full_check_specs() if s.get("id") == "router_picks")
+        rr_needs = {r.get("name"): bool(r.get("needs_slot_model")) for r in rr_router.get("rules") or []}
+        b_checks, b_det = rr_svc._check_full_router("B", rr_defs, rr_router)
+        c_checks, c_det = rr_svc._check_full_router("C", rr_defs, rr_router)
+        expect_split = {"r01": False, "r02": False, "r03": False, "r04": True, "r05": True, "r06": True,
+                        "r07": True, "r08": True, "r09": False, "r10": False, "x01": False, "x02": True,
+                        "x03": False, "x04": True}
+        ck("bm_full_router_real_rules_and_no_slot_modes", rr_needs == expect_split
+           and [(x["name"], x["passed"]) for x in b_checks] == [(t, True) for t in
+                                                                 ("r01", "r02", "r03", "r09", "r10", "x01", "x03")]
+           and b_det.get("ask_model") is False and b_det.get("slot_mode") is False
+           and b_det.get("not_scored") == ["r04", "r05", "r06", "r07", "r08", "x02", "x04"]
+           and all(x.get("scored") is False and x.get("pass") is None and x.get("needs_slot_model") is True
+                   and x.get("actual", {}).get("mode") for x in b_det.get("prompts") or []
+                   if x.get("tag") in ("r04", "r05", "r06", "r07", "r08", "x02", "x04"))
+           and len(c_checks) == 7 and all(x["passed"] for x in c_checks) and c_det.get("ask_model") is False
+           and rr_svc._mode_has_slot("A", rr_defs) is True and rr_svc._mode_has_slot("D", rr_defs) is True
+           and rr_svc._mode_has_slot("B", rr_defs) is False and rr_svc._mode_has_slot("C", rr_defs) is False,
+           {"B": [x["name"] for x in b_checks], "not_scored": b_det.get("not_scored"),
+            "needs": [k for k, v in rr_needs.items() if v]})
         down_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_down",
                                        {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
                                         "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
@@ -1938,6 +1978,86 @@ def main():
            and down_res.get("busy") is False
            and all(k in down_reasons for k in ("llama-swap", "memory", "J-Space", "graph"))
            and not down_svc.runs_dir.exists(), {"reasons": down_reasons[:240]})
+        part_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_part", full_up, chat_models=[],
+                                       finetune_service=None, config_path=ROOT / "config" / "benchmark-tests.json",
+                                       ram_limit_gb=19.2)
+        part_svc.gpu_wait_state = ready_stub
+        part_svc.known_models = lambda: [m for m in FakeSwapHandler.extra_models if m != "bubba-9b"]
+        part_opts = part_svc.options().get("full_system") or {}
+        pm = {m.get("id"): m for m in part_opts.get("modes") or []}
+        ck("bm_full_options_per_mode_readiness", part_opts.get("ready") is False
+           and pm.get("A", {}).get("ready") is True and pm.get("D", {}).get("ready") is True
+           and pm.get("B", {}).get("ready") is False and pm.get("C", {}).get("ready") is True
+           and pm.get("all", {}).get("ready") is False
+           and any("bubba-9b" in str(x) for x in (pm.get("B", {}).get("reasons") or []))
+           and len(pm.get("B", {}).get("reasons") or []) == 1
+           and pm.get("A", {}).get("checks_total") == 39 and pm.get("B", {}).get("checks_total") == 32
+           and pm.get("all", {}).get("checks_total") == 142,
+           {"B": pm.get("B", {}).get("reasons"), "A": pm.get("A", {}).get("ready")})
+
+        class BusyFinetune:
+            def list_runs(self):
+                return {"runs": [{"run_id": "ft-busy-1", "state": "running"}]}
+
+            def get_run(self, rid):
+                return {"run": {"run_id": rid}}
+
+        ft_busy_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_ftbusy", full_up, chat_models=[],
+                                          finetune_service=BusyFinetune(),
+                                          config_path=ROOT / "config" / "benchmark-tests.json")
+        ft_busy_svc.gpu_wait_state = ready_stub
+        ft_busy_svc.known_models = lambda: list(FakeSwapHandler.extra_models)
+        ft_full_res = ft_busy_svc.start_full_run({"mode": "A", "dry_run": False})
+        ft_part_res = ft_busy_svc.start_run({"model": "bubba-4b", "tests": ["code_fix"], "dry_run": False})
+        ft_full_msg = str(ft_full_res.get("error", "")) + " | " + " | ".join(str(x) for x in ft_full_res.get("reasons") or [])
+        ck("bm_full_finetune_busy_refused", (ft_full_res or {}).get("ok") is False
+           and ft_full_res.get("stack_not_ready") is True and ft_full_res.get("busy") is True
+           and "ft-busy-1" in ft_full_msg and "fine-tune" in ft_full_msg.lower()
+           and (ft_part_res or {}).get("ok") is False and ft_part_res.get("busy") is True
+           and "ft-busy-1" in str(ft_part_res.get("error", "")) and not ft_busy_svc.runs_dir.exists(),
+           {"full": ft_full_msg[:200], "part": str(ft_part_res.get("error", ""))[:120]})
+
+        cancel_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_cancel", full_up, chat_models=[],
+                                         finetune_service=None, config_path=ROOT / "config" / "benchmark-tests.json")
+        cancel_svc.gpu_wait_state = ready_stub
+        cancel_svc._read_gpu = read_gpu_stub
+        cancel_svc._read_ram = read_ram_stub
+
+        def fake_decide_cancel(p, ask_model=True):
+            return {"mode": p.get("expected_mode"), "rule": p.get("expected_rule"),
+                    "targets": list(p.get("expected_targets") or []), "available": True,
+                    "slot": {"error": None}, "slot_label": None}
+
+        cancel_svc._router_decide = fake_decide_cancel
+        FakeSwapHandler.running_models = []
+        FakeSwapHandler.pause_warmup_s = 1.0
+        c_holder = {}
+
+        def run_cancel():
+            c_holder["res"] = cancel_svc.start_full_run({"mode": "all", "variant": "base", "dry_run": False,
+                                                         "label": "cancel proof"})
+
+        cth = threading.Thread(target=run_cancel, daemon=True)
+        cth.start()
+        c_active = wait_for(lambda: bool(cancel_svc._active_gpu), timeout=6)
+        stopped_ids = cancel_svc.cancel_active("Stopped by test") if c_active else []
+        cth.join(timeout=30)
+        cancel_svc.wait_idle(timeout=5)
+        FakeSwapHandler.pause_warmup_s = 0.0
+        FakeSwapHandler.running_models = []
+        c_res = c_holder.get("res") or {}
+        c_run = c_res.get("run") or {}
+        c_dir = cancel_svc.runs_dir / str(c_run.get("run_id"))
+        c_saved = json.loads((c_dir / "run.json").read_text(encoding="utf-8")) if (c_dir / "run.json").is_file() else {}
+        ck("bm_full_cancel_saves_partial_stopped", bool(c_active) and len(stopped_ids) == 1
+           and c_res.get("ok") is False and c_res.get("stopped") is True
+           and c_run.get("state") == "stopped" and c_saved.get("state") == "stopped"
+           and "Stopped by test" in str(c_saved.get("error", ""))
+           and (c_dir / "run.json").is_file() and (c_dir / "run.md").is_file()
+           and (c_dir / "responses.jsonl").is_file()
+           and not any(x.get("state") == "complete" for x in ((c_saved.get("full_run") or {}).get("modes") or [])),
+           {"active": bool(c_active), "ids": stopped_ids, "state": c_saved.get("state"),
+            "error": str(c_saved.get("error"))[:120]})
 
         # Real full-system path through the fake stack: all four modes, then one mode, plus a busy refusal.
         FakeSwapHandler.running_models = []
@@ -1974,13 +2094,25 @@ def main():
         ck("bm_full_real_fake_stack_all_modes", (all_real or {}).get("ok") is True and all_json.get("state") == "complete"
            and all_json.get("kind") == "full_system" and all_json.get("dry_run") is False
            and all_json.get("modes") == ["A", "B", "C", "D"] and all_json.get("tests_count") == 28
-           and sum(it.get("checks_total") or 0 for it in all_json.get("tests") or []) == 156
-           and all_json.get("average_score") == 100.0 and len(all_lines) == 156
+           and sum(it.get("checks_total") or 0 for it in all_json.get("tests") or []) == 142
+           and all_json.get("average_score") == 100.0 and len(all_lines) == 142
            and len(all_modes) == 4 and router_calls_at_all == 56
+           and all(m.get("router", {}).get("ask_model") is True and m.get("router", {}).get("checks_total") == 14
+                   for m in all_modes if m.get("mode") in ("A", "D"))
+           and all(m.get("router", {}).get("ask_model") is False and m.get("router", {}).get("checks_total") == 7
+                   and len(m.get("router", {}).get("not_scored") or []) == 7
+                   for m in all_modes if m.get("mode") in ("B", "C"))
+           and all((t.get("checks_total") == (7 if t.get("mode") in ("B", "C") else 14)
+                    and [r.get("name") for r in t.get("rules") or []] == ["r01", "r02", "r03", "r09", "r10", "x01", "x03"]
+                    for t in all_json.get("tests") or [] if t.get("test_id") == "router_picks"
+                    and t.get("mode") in ("B", "C")))
            and not bad_items and all(m.get("state") == "complete" for m in all_modes)
            and all(sw.get("loaded_parts") for sw in [m.get("swap") or {} for m in all_modes])
            and (all_dir / "responses.jsonl").is_file() and (all_dir / "run.md").is_file()
-           and "## Router picks" in all_md and "Mode A router picks (14/14)" in all_md,
+           and "## Router picks" in all_md and "Mode A router picks (14/14)" in all_md
+           and "Mode B router picks (7/7)" in all_md and "Mode D router picks (14/14)" in all_md
+           and "Not scored in Mode B: r04, r05, r06, r07, r08, x02, x04" in all_md
+           and "Checks: 142 across 4 mode(s) (28 test groups)" in all_md,
            {"state": all_json.get("state"), "avg": all_json.get("average_score"), "lines": len(all_lines),
             "calls": router_calls_at_all, "bad": bad_items[:5]})
 

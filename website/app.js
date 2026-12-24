@@ -53,9 +53,13 @@ const state = {
   ftBrowsePath: null,
   ftExport: null,
   bmOptions: null,
+  bmFull: null,
   bmRuns: [],
   bmLoaded: false,
-  bmChecked: {}
+  bmChecked: {},
+  bmStarting: false,
+  bmOptsBusy: false,
+  bmOptsAt: 0
 };
 
 function el(tag, props = {}, ...kids) {
@@ -1545,6 +1549,7 @@ function syncBmKind() {
   const fullBox = $('#bm-full-fields');
   if (fullBox) fullBox.hidden = !full;
   if (full && state.bmOptions) renderBmFullSystem(state.bmOptions);
+  if (full && state.bmLoaded && !state.bmStarting && !state.bmOptsBusy) loadBenchmarksOptions();
 }
 
 function runKind(run) {
@@ -1553,12 +1558,17 @@ function runKind(run) {
 
 async function loadBenchmarksOptions() {
   const summary = $('#bm-summary');
+  if (state.bmOptsBusy) return;
+  state.bmOptsBusy = true;
   try {
     const data = await fetchJson('/api/benchmarks/options');
     state.bmOptions = data;
+    state.bmOptsAt = Date.now();
     renderBenchmarksOptions(data);
   } catch (e) {
     if (summary) summary.textContent = 'Could not read benchmark options: ' + (e.message || 'request failed');
+  } finally {
+    state.bmOptsBusy = false;
   }
 }
 
@@ -1675,40 +1685,49 @@ function renderBmFullSystem(data) {
     noticeText.textContent = full.real_note || 'A real full-system run uses the real stack on the GPU and takes much longer than a per-part dry run. A dry run of the full system is available and writes sample data only; no model or service is called.';
   }
   updateBmFullModeNote();
-  const stackNote = $('#bm-full-stack-note');
-  if (stackNote) {
-    stackNote.textContent = full.available === false
-      ? 'Full-system option is not available: ' + (full.error || 'mode definitions are missing')
-      : (full.ready ? (full.message || 'Stack ready.') : (full.message || 'The full stack is not ready.'));
-  }
-  const ready = Boolean(full.available && full.ready);
-  const btn = $('#bm-full-run-gpu');
-  if (btn) {
-    btn.disabled = !ready;
-    btn.textContent = ready ? 'Start full-system run on GPU' : 'Full system not ready — cannot start';
-    btn.title = ready ? 'Runs every part together on the real stack, one mode at a time; takes much longer than a dry run.' : (full.message || 'The full stack is not ready.');
-  }
-  const note = $('#bm-full-note');
-  if (note) {
-    note.textContent = ready
-      ? 'Real run uses the real stack and takes much longer than a per-part dry run.'
-      : 'Nothing real can start now. Dry run full system writes sample data only.';
-  }
 }
 
 function updateBmFullModeNote() {
   const full = state.bmFull || {};
   const sel = $('#bm-full-mode');
   const note = $('#bm-full-mode-note');
-  if (!sel || !note) return;
-  const m = (full.modes || []).find(x => x.id === sel.value);
-  if (!m) { note.textContent = ''; return; }
-  const bits = [];
-  if (m.parts_label) bits.push(m.parts_label);
-  bits.push(`${m.checks_total} checks`);
-  if (m.group) bits.push('llama-swap group ' + m.group);
-  if (m.gpu_mark_mib) bits.push('VRAM mark ' + m.gpu_mark_mib + ' MiB');
-  note.textContent = m.note ? bits.join(' · ') + '. ' + m.note : bits.join(' · ');
+  const m = sel ? (full.modes || []).find(x => x.id === sel.value) : null;
+  if (note) {
+    if (!m) {
+      note.textContent = '';
+    } else {
+      const bits = [];
+      if (m.parts_label) bits.push(m.parts_label);
+      bits.push(`${m.checks_total} checks`);
+      if (m.group) bits.push('llama-swap group ' + m.group);
+      if (m.gpu_mark_mib) bits.push('VRAM mark ' + m.gpu_mark_mib + ' MiB');
+      note.textContent = m.note ? bits.join(' · ') + '. ' + m.note : bits.join(' · ');
+    }
+  }
+  const ready = Boolean(full.available && m && m.ready);
+  const msg = full.available === false
+    ? 'Full-system option is not available: ' + (full.error || 'mode definitions are missing')
+    : (m ? (m.ready ? (m.message || 'Stack ready.') : (m.message || 'The full stack is not ready.'))
+         : (full.message || 'Pick a mode to see whether the full stack is ready.'));
+  const stackNote = $('#bm-full-stack-note');
+  if (stackNote) {
+    const reasons = (m && !m.ready && Array.isArray(m.reasons) && m.reasons.length)
+      ? ' Missing or busy: ' + m.reasons.join('; ') : '';
+    stackNote.textContent = msg + (state.bmStarting ? ' Starting the full-system run...' : reasons);
+  }
+  const btn = $('#bm-full-run-gpu');
+  if (btn) {
+    const busy = Boolean(state.bmStarting);
+    btn.disabled = !ready || busy;
+    btn.textContent = busy ? 'Full-system run in progress...' : (ready ? 'Start full-system run on GPU' : 'Full system not ready — cannot start');
+    btn.title = ready ? 'Runs every part together on the real stack, one mode at a time; takes much longer than a dry run.' : (msg || 'The full stack is not ready.');
+  }
+  const bottom = $('#bm-full-note');
+  if (bottom) {
+    bottom.textContent = ready
+      ? 'Real run uses the real stack and takes much longer than a per-part dry run.'
+      : 'Nothing real can start now. Dry run full system writes sample data only.';
+  }
 }
 
 async function bmFullStart(dryRun) {
@@ -1716,11 +1735,15 @@ async function bmFullStart(dryRun) {
   const mode = sel ? sel.value : '';
   if (!mode) { showToast('Pick a full-system mode first.', true); return; }
   const full = state.bmFull || {};
-  if (!dryRun && !(full.available && full.ready)) {
-    const msg = full.message || 'The full stack is not ready; nothing ran.';
+  const picked = (full.modes || []).find(x => x.id === mode);
+  if (!dryRun && !(full.available && picked && picked.ready)) {
+    const msg = (picked && picked.message) || full.message || 'The full stack is not ready; nothing ran.';
+    const missing = (picked && Array.isArray(picked.reasons) && picked.reasons.length)
+      ? ' Missing or busy: ' + picked.reasons.join('; ') : '';
     const sn = $('#bm-full-stack-note');
-    if (sn) sn.textContent = msg;
+    if (sn) sn.textContent = msg + missing;
     showToast(msg, true);
+    loadBenchmarksOptions();
     return;
   }
   const body = {
@@ -1732,6 +1755,8 @@ async function bmFullStart(dryRun) {
   };
   const gpuBtn = $('#bm-full-run-gpu');
   const dryBtn = $('#bm-full-run-dry');
+  state.bmStarting = true;
+  updateBmFullModeNote();
   if (gpuBtn) gpuBtn.disabled = true;
   if (dryBtn) dryBtn.disabled = true;
   try {
@@ -1752,6 +1777,7 @@ async function bmFullStart(dryRun) {
     }
     showToast(reason, true);
   } finally {
+    state.bmStarting = false;
     if (dryBtn) dryBtn.disabled = false;
     try { await loadBenchmarksOptions(); } catch (err) { /* options refresh is best effort */ }
   }
@@ -2174,7 +2200,11 @@ async function init() {
   initBenchmarks();
   await refreshAll(false);
   setInterval(() => {
-    if (!document.hidden) loadStatus();
+    if (document.hidden) return;
+    loadStatus();
+    if (state.activeTab === 'benchmarks' && bmKind() === 'full' && state.bmLoaded && !state.bmStarting && !state.bmOptsBusy) {
+      loadBenchmarksOptions();
+    }
   }, 5000);
   setInterval(() => {
     if (!document.hidden) loadGraph();

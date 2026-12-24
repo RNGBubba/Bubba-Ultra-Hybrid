@@ -477,7 +477,8 @@ def render_full_markdown(record):
         f"- Date: {record.get('date')}",
         f"- Engine: {'Dry run (sample data; no model or service was used)' if record.get('dry_run') else 'GPU through llama-swap + memory, J-Space, graph and the router'}",
         f"- Average score: {record.get('average_score')} / 100",
-        f"- Checks: {record.get('tests_count')} across {len(record.get('modes') or [])} mode(s)",
+        f"- Checks: {sum(int(x.get('checks_total') or 0) for x in record.get('tests') or [])} across "
+        f"{len(record.get('modes') or [])} mode(s) ({record.get('tests_count')} test groups)",
         f"- State: {record.get('state')}", "",
         "## Scores by mode", "",
         "| Mode | Check | Group | Score (0-100) | Checks passed |",
@@ -518,9 +519,15 @@ def render_full_markdown(record):
             act = pr.get("actual") or {}
             et = ", ".join(exp.get("targets") or []) or "—"
             at = ", ".join(act.get("targets") or []) or "—"
+            verdict = ("not scored" if pr.get("pass") is None else ("pass" if pr.get("pass") else "fail"))
             lines.append(f"| {pr.get('tag')} | mode {exp.get('mode')} rule {exp.get('rule')} targets {et} | "
-                         f"mode {act.get('mode')} rule {act.get('rule')} targets {at} | {'pass' if pr.get('pass') else 'fail'} |")
+                         f"mode {act.get('mode')} rule {act.get('rule')} targets {at} | {verdict} |")
         lines.append("")
+        not_scored = [pr.get("tag") for pr in prompts if pr.get("scored") is False]
+        if not_scored:
+            lines.append(f"- Not scored in Mode {t.get('mode')}: {', '.join(str(x) for x in not_scored)} "
+                         "(need the slot model; this mode loads no slot model).")
+            lines.append("")
     if not any_router:
         lines.append("- No router check saved for this run.")
         lines.append("")
@@ -916,11 +923,21 @@ class BenchmarkService:
                 prompts = self.router_prompts()
                 names = [str(p.get("tag")) for p in prompts]
                 rules = []
+                import router as router_mod
                 for i, p in enumerate(prompts, 1):
                     exp = p.get("expected_targets") or []
+                    try:
+                        fb = router_mod.decide(dict(p), ask_model=False, log=False)
+                        fb_ok = (fb.get("mode") == p.get("expected_mode") and fb.get("rule") == p.get("expected_rule")
+                                 and list(fb.get("targets") or []) == list(exp))
+                        if p.get("tag") in ("r07", "r08"):
+                            fb_ok = fb_ok and fb.get("available") is True
+                    except Exception:
+                        fb_ok = False
                     rules.append({"check": i, "name": str(p.get("tag")), "prompt": str(p.get("text") or ""),
                                   "pass_rule": (f"actual mode {p.get('expected_mode')}, rule {p.get('expected_rule')}, "
-                                                f"targets {', '.join(str(x) for x in exp) or 'none'}")})
+                                                f"targets {', '.join(str(x) for x in exp) or 'none'}"),
+                                  "needs_slot_model": not bool(fb_ok)})
                 specs.append({"id": base["id"], "title": base["title"], "group": base["group"],
                               "description": base["description"], "based_on": base["based_on"],
                               "checks_total": len(prompts), "check_names": names, "rules": rules})
@@ -1009,53 +1026,122 @@ class BenchmarkService:
                     ids.append(str(mid))
         return ids
 
+    def _slot_port(self):
+        data = read_json(self.root / "config" / "drafter.json") or {}
+        models = data.get("models") or {}
+        if isinstance(models, dict):
+            key = (data.get("drafter") or {}).get("model")
+            slot = models.get(key) if key in models else None
+            if isinstance(slot, dict) and slot.get("port"):
+                try:
+                    return int(slot["port"])
+                except Exception:
+                    pass
+            for m in models.values():
+                if isinstance(m, dict) and m.get("port"):
+                    try:
+                        return int(m["port"])
+                    except Exception:
+                        pass
+        return None
+
+    def _mode_has_slot(self, mode_id, defs):
+        slot_port = self._slot_port()
+        mode = (defs.get("modes") or {}).get(mode_id) or {}
+        parts = mode.get("parts") or []
+        if slot_port is None:
+            return any("slot" in str(p.get("id", "")).lower() for p in parts)
+        return any(p.get("port") == slot_port for p in parts)
+
+    def _spec_rules_for_mode(self, spec, mode_id, defs):
+        rules = list(spec.get("rules") or [])
+        if spec.get("id") != "router_picks":
+            return rules
+        if self._mode_has_slot(mode_id, defs):
+            return rules
+        return [r for r in rules if not r.get("needs_slot_model")]
+
+    def _mode_checks_total(self, mode_id, defs, specs):
+        total = 0
+        for spec in specs:
+            if spec.get("id") == "router_picks":
+                total += len(self._spec_rules_for_mode(spec, mode_id, defs))
+            else:
+                total += int(spec.get("checks_total") or 0)
+        return total
+
     def full_stack_state(self, mode_ids=None):
         defs = self.mode_defs()
-        reasons = []
+        base_reasons = []
         if not defs.get("ok"):
-            reasons.append(defs.get("error") or "mode definitions are missing")
+            base_reasons.append(defs.get("error") or "mode definitions are missing")
         wait = self.gpu_wait_state()
         for r in wait.get("reasons") or []:
-            if r not in reasons:
-                reasons.append(r)
+            if r not in base_reasons:
+                base_reasons.append(r)
         services = {}
         for key in ("memory", "jspace", "graph"):
             st = self.service_health(key)
             services[key] = st
             if not st["online"]:
-                reasons.append(f"{FULL_SERVICE_LABELS[key]} is not running at {st.get('url') or '(no URL)'}")
+                base_reasons.append(f"{FULL_SERVICE_LABELS[key]} is not running at {st.get('url') or '(no URL)'}")
+        model_reasons = {}
         if wait.get("llama_swap_online") and defs.get("ok"):
             try:
                 known = set(self.known_models())
             except Exception:
                 known = set(self.chat_models)
-            mids = list(FULL_MODE_ORDER) if not mode_ids else [m for m in mode_ids if m in defs["modes"]]
-            for letter in mids:
+            for letter in FULL_MODE_ORDER:
                 m = defs["modes"][letter]
-                for mid in m["members"]:
-                    if mid not in known:
-                        reasons.append(f"model {mid} (Mode {letter}) is not in llama-swap's model list")
+                missing = [mid for mid in m["members"] if mid not in known]
+                if missing:
+                    model_reasons[letter] = [f"model {mid} (Mode {letter}) is not in llama-swap's model list"
+                                             for mid in missing]
         ft_busy = self._finetune_busy()
         if ft_busy:
-            reasons.append(ft_busy)
+            base_reasons.append(ft_busy)
         with self._active_cond:
             active = sorted(self._active_gpu)
         for rid in active:
-            reasons.append(f"benchmark run {rid} is already using the GPU")
-        seen = set()
-        uniq = []
-        for r in reasons:
-            if r and r not in seen:
-                seen.add(r)
-                uniq.append(r)
-        ready = not uniq
-        message = ("Full stack is ready: llama-swap, memory, J-Space, graph, the router and the GPU." if ready else
-                   "Full-system run needs the full stack and the GPU; not ready now: " + "; ".join(uniq) + ".")
-        return {"ready": ready, "reasons": uniq, "message": message, "gpu": wait.get("gpu"),
+            base_reasons.append(f"benchmark run {rid} is already using the GPU")
+
+        def dedupe(items):
+            seen = set()
+            uniq = []
+            for r in items:
+                if r and r not in seen:
+                    seen.add(r)
+                    uniq.append(r)
+            return uniq
+
+        base = dedupe(base_reasons)
+        per_mode = {}
+        if defs.get("ok"):
+            for letter in FULL_MODE_ORDER:
+                rs = dedupe(base + model_reasons.get(letter, []))
+                ok = not rs
+                per_mode[letter] = {
+                    "ready": ok, "reasons": rs,
+                    "message": (f"Full stack is ready for Mode {letter}: llama-swap, memory, J-Space, graph, "
+                                "the router and the GPU." if ok else
+                                f"Mode {letter} full-system run needs the full stack and the GPU; not ready now: "
+                                + "; ".join(rs) + "."),
+                }
+        mids = list(FULL_MODE_ORDER) if not mode_ids else [m for m in mode_ids if m in per_mode]
+        if per_mode and mids:
+            reasons = dedupe([r for l in mids for r in per_mode[l]["reasons"]])
+        else:
+            reasons = base
+        ready = not reasons
+        message = (("Full stack is ready: llama-swap, memory, J-Space, graph, the router and the GPU." if not mode_ids
+                    else "Full stack is ready for the selected mode.") if ready else
+                   "Full-system run needs the full stack and the GPU; not ready now: " + "; ".join(reasons) + ".")
+        return {"ready": ready, "reasons": reasons, "message": message, "gpu": wait.get("gpu"),
                 "llama_swap_online": wait.get("llama_swap_online"),
                 "services": {k: {"online": v["online"], "url": v["url"], "error": v["error"]}
                              for k, v in services.items()},
-                "busy": bool(active or ft_busy), "active_runs": active, "finetune_busy": ft_busy}
+                "busy": bool(active or ft_busy), "active_runs": active, "finetune_busy": ft_busy,
+                "per_mode": per_mode}
 
     def full_system_options(self):
         out = {"available": False, "modes": [], "checks_per_mode": [], "ready": False, "reasons": [],
@@ -1073,23 +1159,45 @@ class BenchmarkService:
             out["reasons"] = [str(e)]
             out["message"] = str(e)
             return out
-        per_mode = sum(s["checks_total"] for s in specs)
+        per_mode_checks = {letter: self._mode_checks_total(letter, defs, specs) for letter in FULL_MODE_ORDER}
+        total_all = sum(per_mode_checks.values())
+        stack = self.full_stack_state(list(FULL_MODE_ORDER))
+        pm = stack.get("per_mode") or {}
+        all_reasons = []
+        for letter in FULL_MODE_ORDER:
+            for r in (pm.get(letter) or {}).get("reasons") or []:
+                if r not in all_reasons:
+                    all_reasons.append(r)
+        all_ready = bool(pm) and all(bool((pm.get(l) or {}).get("ready")) for l in FULL_MODE_ORDER)
         modes = [{"id": "all", "label": "All four modes (A, B, C, D)", "name": "All four modes",
-                  "parts_label": "Modes A, B, C and D one after the other", "parts": [], "checks_total": per_mode * len(FULL_MODE_ORDER),
-                  "note": "Longest run: loads and swaps through every serving mode one at a time."}]
+                  "parts_label": "Modes A, B, C and D one after the other", "parts": [],
+                  "checks_total": total_all, "ready": all_ready, "reasons": all_reasons,
+                  "message": ("Full stack is ready for all four modes." if all_ready else
+                              "All four modes need the full stack and the GPU; not ready now: " + "; ".join(all_reasons) + "."),
+                  "note": (f"Longest run: loads and swaps through every serving mode one at a time ({total_all} checks).")}]
         for letter in FULL_MODE_ORDER:
             m = defs["modes"][letter]
+            info = pm.get(letter) or {}
+            has_slot = self._mode_has_slot(letter, defs)
             modes.append({"id": letter, "label": f"Mode {letter}: {m['parts_label']}", "name": m["name"],
                           "group": m["group"], "primary": m["primary"], "parts_label": m["parts_label"],
                           "parts": [{"id": p["id"], "name": p["name"], "ctx_size": p["ctx_size"], "mtp": p["mtp"],
                                      "port": p["port"], "model_file": p["model_file"]} for p in m["parts"]],
-                          "checks_total": per_mode, "gpu_mark_mib": m["gpu_mark_mib"],
-                          "note": ("One mode on the GPU through llama-swap, memory, J-Space, graph and the router.")})
-        stack = self.full_stack_state(list(FULL_MODE_ORDER))
+                          "checks_total": per_mode_checks[letter], "gpu_mark_mib": m["gpu_mark_mib"],
+                          "slot_model": has_slot, "ready": bool(info.get("ready")),
+                          "reasons": list(info.get("reasons") or []),
+                          "message": info.get("message") or stack.get("message"),
+                          "note": ("One mode on the GPU through llama-swap, memory, J-Space, graph and the router."
+                                   + ("" if has_slot else
+                                      " This mode loads no slot model, so the 7 router prompts that need the slot model are recorded and not scored."))})
         out.update({"available": True, "modes": modes,
                     "checks_per_mode": [{"id": s["id"], "title": s["title"], "group": s["group"],
-                                         "checks_total": s["checks_total"], "based_on": s["based_on"]} for s in specs],
-                    "ready": bool(stack.get("ready")), "reasons": stack.get("reasons") or [],
+                                         "checks_total": s["checks_total"], "based_on": s["based_on"],
+                                         "checks_total_per_mode": ({l: len(self._spec_rules_for_mode(s, l, defs))
+                                                                    for l in FULL_MODE_ORDER}
+                                                                   if s["id"] == "router_picks" else None)}
+                                        for s in specs],
+                    "ready": all_ready, "reasons": all_reasons,
                     "message": stack.get("message"), "gpu": stack.get("gpu"),
                     "services": stack.get("services"),
                     "mode_definitions": {k: {"name": v["name"], "group": v["group"], "members": v["members"],
@@ -1370,15 +1478,25 @@ class BenchmarkService:
                            "prompt": prompt, "answer": clip_text(answer, 1000)})
         return checks, {"test_id": cid, "prompt_count": len(t["checks"])}
 
-    def _check_full_router(self, mode_id, timings, defs):
+    def _check_full_router(self, mode_id, defs, spec=None):
         prompts = self.router_prompts()
+        has_slot = self._mode_has_slot(mode_id, defs)
+        if spec is None:
+            spec = next((s for s in self.full_check_specs() if s.get("id") == "router_picks"), {})
+        needs_map = {}
+        for r in spec.get("rules") or []:
+            if r.get("name"):
+                needs_map[str(r["name"])] = bool(r.get("needs_slot_model"))
         results = []
         checks = []
         for p in prompts:
             self._check_cancel()
+            tag = str(p.get("tag"))
+            needs_slot = bool(needs_map.get(tag, False))
+            scored = has_slot or not needs_slot
             t0 = time.perf_counter()
             try:
-                actual = self._router_decide(dict(p), ask_model=True)
+                actual = self._router_decide(dict(p), ask_model=has_slot)
             except Exception as e:
                 actual = {"error": f"{type(e).__name__}: {e}", "mode": None, "rule": None,
                           "targets": None, "available": None}
@@ -1387,26 +1505,38 @@ class BenchmarkService:
                         "targets": list(p.get("expected_targets") or [])}
             ok = (actual.get("mode") == expected["mode"] and actual.get("rule") == expected["rule"]
                   and list(actual.get("targets") or []) == expected["targets"])
-            if p.get("tag") in ("r07", "r08"):
+            if tag in ("r07", "r08"):
                 ok = ok and actual.get("available") is True
             slot = actual.get("slot") if isinstance(actual.get("slot"), dict) else {}
-            entry = {"tag": p.get("tag"), "text": p.get("text"), "expected": expected,
+            entry = {"tag": tag, "text": p.get("text"), "expected": expected,
                      "actual": {"mode": actual.get("mode"), "rule": actual.get("rule"),
                                 "targets": actual.get("targets"), "available": actual.get("available"),
                                 "slot_label": actual.get("slot_label"), "slot_error": slot.get("error"),
                                 "slot_model_ms": slot.get("model_ms"), "error": actual.get("error")},
-                     "pass": bool(ok), "elapsed_ms": elapsed_ms}
+                     "needs_slot_model": needs_slot, "scored": scored,
+                     "pass": (bool(ok) if scored else None), "elapsed_ms": elapsed_ms}
+            if not scored:
+                entry["note"] = ("needs the slot model; this mode loads no slot model, so this pick is recorded "
+                                 "but not scored")
             results.append(entry)
-            summary = json.dumps({"mode": actual.get("mode"), "rule": actual.get("rule"),
-                                  "targets": actual.get("targets"), "slot_label": actual.get("slot_label"),
-                                  "slot_error": slot.get("error")}, ensure_ascii=False)
-            checks.append({"name": str(p.get("tag")), "passed": bool(ok),
-                           "detail": f"expected mode {expected['mode']} rule {expected['rule']}",
-                           "prompt": p.get("text") or "", "answer": clip_text(summary, 1000),
-                           "elapsed_s": round(elapsed_ms / 1000, 3)})
-        details = {"prompts": results, "ask_model": True,
-                   "slot_note": ("Mode A and Mode D load a slot model. Mode B and Mode C do not load a slot model, "
-                                 "so scripts/router.py falls back to its server rules when the slot server is not running.")}
+            if scored:
+                summary = json.dumps({"mode": actual.get("mode"), "rule": actual.get("rule"),
+                                      "targets": actual.get("targets"), "slot_label": actual.get("slot_label"),
+                                      "slot_error": slot.get("error")}, ensure_ascii=False)
+                checks.append({"name": tag, "passed": bool(ok),
+                               "detail": f"expected mode {expected['mode']} rule {expected['rule']}",
+                               "prompt": p.get("text") or "", "answer": clip_text(summary, 1000),
+                               "elapsed_s": round(elapsed_ms / 1000, 3)})
+        not_scored = [r["tag"] for r in results if not r["scored"]]
+        if has_slot:
+            slot_note = (f"Mode {mode_id} loads a slot model; all {len(results)} router prompts are scored against "
+                         "the fixed router expectations with ask_model=True.")
+        else:
+            slot_note = (f"Mode {mode_id} loads no slot model; {len(checks)} server-rule router prompts are scored "
+                         f"with ask_model=False, and {len(not_scored)} prompts that need the slot model are recorded "
+                         "with their fallback pick but not scored.")
+        details = {"prompts": results, "ask_model": has_slot, "slot_mode": has_slot,
+                   "scored_count": len(checks), "not_scored": not_scored, "slot_note": slot_note}
         return checks, details
 
     def _full_speed_probe(self, primary, timings, n=2):
@@ -1429,8 +1559,10 @@ class BenchmarkService:
                 "prompt_tok_s": round(statistics.median(pvals), 1) if pvals else None,
                 "note": "Short-chat probe from scripts/phase9_moded.py (64 forced output tokens, thinking off)."}
 
-    def _full_item(self, mode_id, spec, checks, passed, total, score, dry_run, details):
-        names = spec.get("check_names") or []
+    def _full_item(self, mode_id, spec, checks, passed, total, score, dry_run, details, rules=None):
+        rule_list = rules if rules is not None else (spec.get("rules") or [])
+        rule_names = [str(r.get("name")) for r in rule_list if r.get("name")]
+        names = rule_names if len(rule_names) >= len(checks) and rule_names else (spec.get("check_names") or [])
         out_checks = []
         for i, c in enumerate(checks, 1):
             name = c.get("name") or (names[i - 1] if i - 1 < len(names) else f"check_{i}")
@@ -1442,7 +1574,7 @@ class BenchmarkService:
                 "based_on": spec.get("based_on") or "", "requires_gpu": True,
                 "gpu_reason": "Uses the full stack on the GPU through llama-swap, memory, J-Space, graph and the router.",
                 "score": score, "checks_passed": passed, "checks_total": total,
-                "checks": out_checks, "rules": spec.get("rules") or [],
+                "checks": out_checks, "rules": rule_list,
                 "details": details or {}, "dry_run": bool(dry_run)}
 
     def _full_mode_avg(self, record, mode_id):
@@ -1515,7 +1647,7 @@ class BenchmarkService:
             for spec in specs:
                 self._check_cancel()
                 if spec["id"] == "router_picks":
-                    checks, details = self._check_full_router(letter, timings, defs)
+                    checks, details = self._check_full_router(letter, defs, spec)
                 elif spec["id"] == "memory_recall_tool":
                     checks, details = self._check_full_memory(letter, primary, timings, session)
                 elif spec["id"] == "jspace_tool_task":
@@ -1527,14 +1659,17 @@ class BenchmarkService:
                 total = len(checks)
                 passed = sum(1 for c in checks if c["passed"])
                 score = round(100.0 * passed / max(1, total), 1)
-                item = self._full_item(letter, spec, checks, passed, total, score, False, details)
+                item = self._full_item(letter, spec, checks, passed, total, score, False, details,
+                                       rules=self._spec_rules_for_mode(spec, letter, defs))
                 record["tests"].append(item)
                 record["scores"][item["id"]] = score
                 detail["tests"].append(item["id"])
                 if spec["id"] == "router_picks":
+                    dd = details if isinstance(details, dict) else {}
                     detail["router"] = {"checks_passed": passed, "checks_total": total, "score": score,
-                                        "ask_model": True,
-                                        "slot_note": details.get("slot_note") if isinstance(details, dict) else None}
+                                        "ask_model": dd.get("ask_model"), "slot_mode": dd.get("slot_mode"),
+                                        "not_scored": dd.get("not_scored") or [],
+                                        "slot_note": dd.get("slot_note")}
                 for i, ch in enumerate(checks, 1):
                     emit({"mode": letter, "test_id": item["id"], "spec": spec["id"], "check_no": i,
                           "name": ch["name"], "prompt": clip_text(str(ch.get("prompt") or ""), 1000),
@@ -1699,18 +1834,23 @@ class BenchmarkService:
                               "router": {"sample_data": True}, "tests": [], "average_score": None,
                               "state": "complete"}
                     for spec in specs:
-                        total = spec["checks_total"]
+                        rules = self._spec_rules_for_mode(spec, letter, defs)
+                        total = len(rules) if spec["id"] == "router_picks" else int(spec["checks_total"])
                         score, passed, checks = dry_score(mode_def["primary"], variant,
                                                           {"id": f"{letter}_{spec['id']}"}, total)
                         item = self._full_item(letter, spec, checks, passed, total, score, True,
-                                               {"sample_data": True})
+                                               {"sample_data": True}, rules=rules)
                         record["tests"].append(item)
                         record["scores"][item["id"]] = score
                         detail["tests"].append(item["id"])
                         if spec["id"] == "router_picks":
+                            kept = {r.get("name") for r in rules}
+                            excluded = [r.get("name") for r in spec.get("rules") or []
+                                        if r.get("name") not in kept]
                             detail["router"] = {"checks_passed": passed, "checks_total": total,
-                                                "score": score, "sample_data": True}
-                        rules = spec.get("rules") or []
+                                                "score": score, "sample_data": True,
+                                                "slot_mode": self._mode_has_slot(letter, defs),
+                                                "not_scored": excluded}
                         for i in range(1, total + 1):
                             rr = rules[i - 1] if i - 1 < len(rules) else {}
                             responses.append({"dry_run": True, "sample": True, "mode": letter,
@@ -1973,6 +2113,13 @@ class BenchmarkService:
             raise ValueError("pick two different runs to compare")
         if self.run_kind(base) != self.run_kind(fine):
             raise ValueError("pick two runs of the same kind: both full-system runs or both per-part runs")
+        if self.run_kind(base) == FULL_KIND:
+            bm = (base.get("mode"), list(base.get("modes") or []))
+            fm = (fine.get("mode"), list(fine.get("modes") or []))
+            if bm != fm:
+                raise ValueError("pick two full-system runs of the same mode: "
+                                 f"{base.get('mode_label') or base.get('mode')} and "
+                                 f"{fine.get('mode_label') or fine.get('mode')} cannot be compared")
         rows = []
         order = [t["id"] for t in self.tests]
         for rec in (base, fine):
