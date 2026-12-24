@@ -95,6 +95,7 @@ Tab 08 is the place to benchmark a base model, fine-tune it, then benchmark the 
 - **Real benchmark runs**: the GPU runner path and mid-run failure handling are proved over a fake local llama-swap server, but no real model run was executed. Real runs wait for the GPU and need llama-swap serving the chosen model.
 - **Benchmark catalog scope**: the tab's 8 tests are readable 2-check chat tests covering the project's test areas (reading, coding, tools, memory, instructions, reasoning, chat). The older raw benchmark scripts and speed rows in the vault (tok/s timing rows, the 18-fact and 120-fact sets, the J-Space matrix and graph plan) are not run from this tab.
 - **GPU tests on the live site**: the preview was checked on a temporary port with dry-run data only. The live port 8089 and `website\data\` hold no test runs after this pass.
+- **Not a measurement**: the proof's base vs fine-tuned compare (base average 62.5 with `memory_recall` 50.0; fine-tuned average 100.0 with `memory_recall` 100.0) is dry-run sample data only (`dry_run: true`, scores from a hash, no model loaded). Do not read it as a base-vs-Bubba recall result; see [[Benchmarks]] and `GamePlan\47-memory-recall-vs-base.md` (2026-12-24).
 
 ## Links
 

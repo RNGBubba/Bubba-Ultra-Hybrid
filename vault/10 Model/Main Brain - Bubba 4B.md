@@ -148,6 +148,11 @@ Final-build rows (llama.cpp build 13435, final config unchanged, long-read promp
 - Final rerun of all rows and pre-flight: **Phase 9 complete (Parts 1, 2A, 2B and 3, 2026-12-20)**; see [[Phase 9 - Log]] sections 11 and 12 and [[Benchmarks]] sections 24–27.
 - Plan wording fixes from Phase 3 and Phase 4 are collected in [[Open Decision - 32k MTP Trade-off and Plan Fixes]] (separate MTP head file for 4B, Mode A 32k context, two IDs per shared-port model, 2B/0.8B default thinking, Mode B at 32k, Ornith in-file MTP layer).
 
+## Base model and fine-tuning status (2026-12-24)
+
+- The file is stock Qwen3.5-4B Q4_K_M (32 layers, Qwen3.5 hybrid attention), not a donor-layer merge; no fine-tuning has been done. The "Bubba 4B Ultra Hybrid" name in `config\llama-swap.yaml` is an alias label.
+- No head-to-head test of Bubba 4B vs base Qwen3.5-4B on memory recall or answer quality is recorded. Recorded memory tests pass (18/18 top-1 on 6 facts and on the 120-fact set; correct 4B tool answer `cedar-42`). The Benchmarks tab base/fine-tuned compare is dry-run sample data only. Differences before fine-tuning come from the serving setup (system prompt, thinking off, temperature 0 / seed 42, q8_0 KV, MTP on `bubba-4b`, memory tool path). See [[Benchmarks]] and `GamePlan\47-memory-recall-vs-base.md`.
+
 ## Related notes
 
 - [[Fresh Project - Stack]]
