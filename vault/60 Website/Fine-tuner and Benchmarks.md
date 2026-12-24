@@ -1,6 +1,6 @@
 # Fine-tuner and Benchmarks
 
-Status: **built and proved with dry runs on 2026-12-24** (no model load, no GPU work). Two new website tabs: **07 Fine-tuner** and **08 Benchmarks**. Source: `logs\finetune-bench-test.json` (PASS 68/68), `logs\finetune-bench-test.txt` and the backup logs `logs\finetune-benchmarks-backup.txt` and `logs\finetune-benchmarks-audit-backup.txt`.
+Status: **built and proved with dry runs on 2026-12-24** (no model load, no GPU work). Two new website tabs: **07 Fine-tuner** and **08 Benchmarks**. Launcher pass (same day): `Start-Bubba.cmd` opens the site in the default browser and `Stop-Bubba.cmd` stops workers and cancels benchmark runs (`logs\launcher-check.json`, PASS 24/24). Source: `logs\finetune-bench-test.json` (PASS 68/68), `logs\finetune-bench-test.txt`, `logs\launcher-check.json`, `logs\launcher-check.txt` and the backup logs `logs\finetune-benchmarks-backup.txt`, `logs\finetune-benchmarks-audit-backup.txt` and `logs\launcher-before-backup.txt`.
 
 Part: Website. Folder: `60 Website\`.
 
@@ -40,7 +40,7 @@ Tab 07 is the website front for training runs. The flow is:
 
 Each fine-tune run lives in its own folder under `<data_dir>\finetune\runs\<run-id>\` (`website\data\` in the live site, but the test proof uses a temp data folder). The folder holds `run.json` (the full record: model, dataset, settings, state, sessions, checkpoints), `progress.json` (latest step and loss), `events.jsonl` (one JSON line per event), and the checkpoints. Run IDs look like `ft-YYYYMMDD-HHMMSS-hex6`.
 
-When the website stops, `FinetuneService.shutdown()` stops active workers from its own process table and also scans saved runs for a worker left running by an earlier website process, so no worker is orphaned.
+When the website stops, `FinetuneService.shutdown()` stops active workers from its own process table and also scans saved runs for a worker left running by an earlier website process, so no worker is orphaned. The website shutdown handler now cancels active benchmark runs and waits for their saved stopped records before it calls `FinetuneService.shutdown()`.
 
 ## What the Benchmarks tab does
 
@@ -62,7 +62,8 @@ Tab 08 is the place to benchmark a base model, fine-tune it, then benchmark the 
 | `config\finetune.json` | Settings: runs and datasets subfolders, models folder, context range and presets, RAM budget range and default 60, checkpoint and step defaults, dry-run step delay, `local_trainer_command: null`. |
 | `scripts\benchmark_service.py` | Benchmark service: catalog load, GPU wait check, real and dry run, saved run files with rule snapshots, compare. |
 | `config\benchmark-tests.json` | The 8 human-readable benchmark tests with prompts, pass rules and sources. |
-| `scripts\website_service.py` | Serves the two new tabs and adds their GET and POST routes; calls `self.finetune.shutdown()` on site shutdown; lists the routes in `/docs`. |
+| `scripts\website_service.py` | Serves the two new tabs and adds their GET and POST routes; on site shutdown cancels active benchmark runs, waits for them, calls `self.finetune.shutdown()`, then closes; lists the routes in `/docs`. |
+| `scripts\launcher_check.py` | Launcher proof (24 checks): browser open helper, temp-port site with 8 tabs, slow dry-run worker stop through the stop helper, direct benchmark cancel save, stale-running recovery; no model or GPU. |
 | `website\index.html`, `website\styles.css`, `website\app.js` | Tab bars 07 Fine-tuner and 08 Benchmarks, panels, form and list logic, ledger-style cards and the 4-column phone tab grid. Current site: 8 tabs, 4 files / 157,493 bytes (index 29,594 + CSS 52,213 + JS 75,181 + favicon 505). No external URLs. |
 | `scripts\finetune_bench_test.py` | End-to-end proof harness (68 checks) over a real website service on a temp port with temp config and temp data, plus a direct benchmark-runner proof over a fake local llama-swap server. |
 
@@ -89,6 +90,13 @@ Tab 08 is the place to benchmark a base model, fine-tune it, then benchmark the 
 - **Review fixes**: after the one read-only review, the real runner bug (run folder made after `responses.jsonl` opened), missing partial records, strict pass rules, dry-score/check mismatch, invalid dataset leftovers, orphan worker shutdown, quoted local command parsing, context config limits, per-run Resume steps and the GPU notice overwrite were fixed and re-proved in the 68 checks.
 - **Backups**: `scripts\backup.py` before edits (slot1, `backups\slot1\2026-12-24`, 195 files / 4,376,421 bytes; log `logs\finetune-benchmarks-backup.txt`) and during the review pass (slot2, `backups\slot2\2026-12-24`, 205 files / 4,741,652 bytes; log `logs\finetune-benchmarks-audit-backup.txt`).
 
+## Launcher and clean stop (2026-12-24)
+
+- **Start:** double-click `Start-Bubba.cmd`. `scripts\start_bubba.py` already started memory (8084), J-Space (8087), graph (8088), website (8089) and llama-swap (8080); it now also opens `http://127.0.0.1:8089` in the default browser after the website health check passes. `Start-Bubba.cmd --no-browser` or `BUBBA_NO_BROWSER=1` skips the browser. `Start-Bubba.cmd` itself did not need a change: it already passes `%*` to `scripts\start_bubba.py`.
+- **Stop:** `Stop-Bubba.cmd` calls `scripts\stop_bubba.py`. The website shutdown now cancels active benchmark runs (`BenchmarkService.cancel_active` then `wait_idle`), stops fine-tune workers (`FinetuneService.shutdown`, including workers left by an earlier website process), and only then closes. A stopped benchmark run keeps the tests finished so far and is saved with `state: "stopped"`, a plain Stopped line in `run.md`, and the replies so far in `responses.jsonl`. `stop_bubba.py` now waits up to 15 s for the website and 12 s for children before a force stop.
+- **Stale runs:** when the benchmark service starts, any saved run still marked `running` (left by a closed website) is marked `stopped` with a plain note, so old runs never look active forever.
+- **Proof:** `python -B scripts\launcher_check.py` → **PASS 24/24** (`logs\launcher-check.json`, `logs\launcher-check.txt`). It checks launcher wiring, the browser helper with a fake opener (no real browser window opened), the real website service on a temp port with temp data, all 8 tabs and both options APIs, stopping a slow dry-run fine-tune worker through the same stop helper `Stop-Bubba.cmd` uses, direct benchmark cancel saving a stopped partial run over a fake local llama-swap server, stale-running recovery, and live `website\data\` untouched. No GPU, no model load, no real training run; backup before edits: slot3 `backups\slot3\2026-12-24` (205 files / 4,748,503 bytes; `logs\launcher-before-backup.txt`); report `GamePlan\49-launcher-browser-clean-stop.md` and log section 44.
+
 ## What is not done and needs the owner's GPU
 
 - **Real training** with the local trainer: no ML runtime (torch, transformers, peft, datasets) is installed, `local_trainer_command` is `null`, and no real training run was started. The local adapter's command parsing and checkpoint argument are tested, but it was not run against a real trainer and pause/stop ends the trainer process rather than calling a trainer-side checkpoint hook. The owner sets `local_trainer_command` and starts the run himself; that needs the GPU.
@@ -96,6 +104,7 @@ Tab 08 is the place to benchmark a base model, fine-tune it, then benchmark the 
 - **Benchmark catalog scope**: the tab's 8 tests are readable 2-check chat tests covering the project's test areas (reading, coding, tools, memory, instructions, reasoning, chat). The older raw benchmark scripts and speed rows in the vault (tok/s timing rows, the 18-fact and 120-fact sets, the J-Space matrix and graph plan) are not run from this tab.
 - **GPU tests on the live site**: the preview was checked on a temporary port with dry-run data only. The live port 8089 and `website\data\` hold no test runs after this pass.
 - **Not a measurement**: the proof's base vs fine-tuned compare (base average 62.5 with `memory_recall` 50.0; fine-tuned average 100.0 with `memory_recall` 100.0) is dry-run sample data only (`dry_run: true`, scores from a hash, no model loaded). Do not read it as a base-vs-Bubba recall result; see [[Benchmarks]] and `GamePlan\47-memory-recall-vs-base.md` (2026-12-24).
+- **Actual browser window**: the browser helper was proved with a fake opener; the real default browser is called by Python's standard `webbrowser` module when the owner double-clicks `Start-Bubba.cmd`, which was not run in this pass (no real stack start, no GPU work).
 
 ## Links
 

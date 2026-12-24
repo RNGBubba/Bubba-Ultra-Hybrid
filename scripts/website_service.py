@@ -1322,7 +1322,16 @@ def make_handler(service):
         def _do_shutdown(self):
             time.sleep(0.1)
             try:
-                service.finetune.shutdown()
+                cancelled = service.benchmarks.cancel_active("Stopped when the website closed; partial results kept.")
+                if cancelled:
+                    idle = service.benchmarks.wait_idle(timeout=5.0)
+                    service.log(f"benchmark shutdown: cancelled={cancelled} idle={idle}")
+            except Exception as e:
+                service.log(f"benchmark shutdown error: {type(e).__name__}: {e}")
+            try:
+                stopped = service.finetune.shutdown()
+                if stopped:
+                    service.log(f"finetune shutdown: stopped={stopped}")
             except Exception as e:
                 service.log(f"finetune shutdown error: {type(e).__name__}: {e}")
             try:

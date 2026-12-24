@@ -25,16 +25,16 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 
 ## 4. Run
 - Double-click `Start-Bubba.cmd`: it starts memory (8084), J-Space (8087), graph (8088), website (8089), then llama-swap (8080).
-- Open `http://127.0.0.1:8089` in your browser.
+- When the website answers, the launcher opens `http://127.0.0.1:8089` in your default browser; if no browser opens, open that address yourself.
 - To change a setting, edit the config files and run `python -B scripts/phase3_slot_config.py`.
 
 ## 5. Check it works
-1. Start it with `Start-Bubba.cmd`.
+1. Start it with `Start-Bubba.cmd`; the site opens at `http://127.0.0.1:8089`.
 2. Open `http://127.0.0.1:8080/health`; it returns `{"status":"ok"}`.
 3. Ask for model `bubba-4b` (in the website Chat tab or through `http://127.0.0.1:8080`); it loads on demand.
 4. Ask one chat question and get a reply.
 5. Run one memory recall check: save a fact and search for it (see `START.md` section 7, step 5).
-6. Double-click `Stop-Bubba.cmd`; it stops the services and checks the ports.
+6. Double-click `Stop-Bubba.cmd`; it stops the services and jobs, saves a running benchmark as stopped, and checks the ports.
 
 ## 6. Results, licence and links
 Bubba 4B measured on the author's test PC (RTX 3060 12 GB, llama.cpp b13435, Q4_K_M, `q8_0` KV cache, 3-run mean, long-read prompt; source `logs/phase2-benchmarks.txt`, machine log 2026-12-17, vault date 2026-12-18; source log lines are copied into [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md) because `logs/` is not in the public clone):

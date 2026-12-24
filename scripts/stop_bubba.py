@@ -340,7 +340,9 @@ def stop_recorded_processes(log=print):
             rec_ports.append(port)
         status = request_service_shutdown(name, port, entry, log=log)
         summary["shutdown"].append({"name": name, "port": port, "status": status})
-    wait_ports_closed(rec_ports or SERVICE_PORTS, seconds=6.0)
+    # Give the website time to cancel a running benchmark, stop its fine-tune
+    # worker(s) and save a stopped record before any force kill.
+    wait_ports_closed(rec_ports or SERVICE_PORTS, seconds=15.0)
     for name in ("website", "graph", "jspace", "memory"):
         info = pids.get(name)
         if not isinstance(info, dict):
@@ -378,7 +380,7 @@ def stop_recorded_processes(log=print):
                 taskkill_pid(pid, tree=True)
                 log(f"[stop] llama-swap pid {pid} and its child tree stopped")
                 summary["stopped"].append({"name": "llama_swap", "pid": pid})
-    wait_ports_closed(rec_ports + [sg.PORTS["memory_embed"], sg.PORTS["memory_rerank"]], seconds=8.0)
+    wait_ports_closed(rec_ports + [sg.PORTS["memory_embed"], sg.PORTS["memory_rerank"]], seconds=12.0)
     return summary
 
 

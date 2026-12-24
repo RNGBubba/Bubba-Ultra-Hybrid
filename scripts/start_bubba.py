@@ -9,11 +9,18 @@ loudly (exit 1); the launcher never starts a second server on a busy port.
 PIDs are written to logs/bubba-pids.json after each start, with the image path
 and script (or llama-swap config) so stop_bubba.py can check ownership before
 any kill.
+
+After the services answer /health, the normal start opens the website
+http://127.0.0.1:8089 in the default browser. Pass --no-browser (or set
+BUBBA_NO_BROWSER=1) to skip that; the address is always printed.
 """
+import argparse
 import json
+import os
 import subprocess
 import sys
 import time
+import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,6 +36,21 @@ CONFIG = bp.CONFIG / "llama-swap.yaml"
 MODEL_4B = DIRS["models"] / bp.MODEL_4B_FILENAME
 SWAP_PORT = sg.PORTS["llama_swap"]
 SWAP_BIN = DIRS["tools"] / "llama-swap/v284/llama-swap.exe"
+
+
+def open_website(url, opener=None):
+    """Open the local website in the default browser. Returns True on success."""
+    opener = opener or webbrowser.open
+    try:
+        return opener(url, new=2) is not False
+    except Exception:
+        return False
+
+
+def should_open_website(website_ok, no_browser=False, env=None):
+    """True when the website is up and the user did not ask to skip the browser."""
+    env = os.environ if env is None else env
+    return bool(website_ok and not no_browser and not env.get("BUBBA_NO_BROWSER"))
 
 
 def configured_name(cfg_path, default):
@@ -153,7 +175,11 @@ def missing_files():
     return missing
 
 
-def main():
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Start the BubbaAI local stack and open the website.")
+    ap.add_argument("--no-browser", action="store_true",
+                    help="do not open the website in the default browser (the address is still printed)")
+    args = ap.parse_args(argv)
     missing = missing_files()
     if missing:
         print("[FAIL] required files are missing. Put the model files in the models folder (see START.md):")
@@ -243,7 +269,15 @@ def main():
                 print(f"[FAIL] llama-swap did not answer /health and /running on 127.0.0.1:{SWAP_PORT}; see {log_path}")
                 failed = True
             write_pids(pids)
-    print("Open the website: http://127.0.0.1:8089")
+    website_port = sg.SERVICE_PORTS["website"]
+    url = f"http://127.0.0.1:{website_port}"
+    website_ok = healthy(website_port, configured_name(bp.CONFIG / "website.json", sg.SERVICE_NAMES["website"]))
+    if should_open_website(website_ok, args.no_browser):
+        if open_website(url):
+            print(f"[ok]   opened the website in your default browser: {url}")
+        else:
+            print(f"[note] could not open a browser automatically. Open {url} yourself.")
+    print(f"Open the website: {url}")
     print("Stop everything with: Stop-Bubba.cmd")
     return 1 if failed else 0
 

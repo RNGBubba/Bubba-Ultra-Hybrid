@@ -112,14 +112,14 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
    - graph on `127.0.0.1:8088`
    - website on `127.0.0.1:8089`
    - llama-swap on `127.0.0.1:8080` (it loads a model only when a request asks for one)
-2. Open the site in your browser: **http://127.0.0.1:8089**
-3. To stop everything, double-click **`Stop-Bubba.cmd`**.
+2. After the website answers, `Start-Bubba.cmd` opens **http://127.0.0.1:8089** in your default browser. If no browser opens, open that address yourself. To skip the browser, run `Start-Bubba.cmd --no-browser` or set `BUBBA_NO_BROWSER=1`.
+3. To stop everything, double-click **`Stop-Bubba.cmd`**. It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
 
 Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 
 ## 7. Check it works
 
-1. Start the stack with `Start-Bubba.cmd`; wait for `[ok]` for memory, J-Space, graph, website and llama-swap.
+1. Start the stack with `Start-Bubba.cmd`; wait for `[ok]` for memory, J-Space, graph, website and llama-swap. The site opens at `http://127.0.0.1:8089`.
 2. Open `http://127.0.0.1:8080/health` in a browser (or run `curl.exe http://127.0.0.1:8080/health`); it must return `{"status":"ok"}`.
 3. Load Bubba 4B: open `http://127.0.0.1:8089`, go to the **Chat** tab and choose model `bubba-4b` (or send a request with `"model": "bubba-4b"` to `http://127.0.0.1:8080/v1/chat/completions`). llama-swap loads the model on demand; the first load takes a few seconds.
 4. Ask one chat question (for example "Reply with OK.") and check that a reply appears.
@@ -127,7 +127,13 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_save -H "Content-Type: application/json" -d "{\"text\":\"The launch code is cedar-42.\",\"facts\":[\"The launch code is cedar-42.\"]}"`
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_search -H "Content-Type: application/json" -d "{\"query\":\"launch code\",\"k\":1}"`
    - The search reply must contain `cedar-42`.
-6. Double-click **`Stop-Bubba.cmd`**; it stops the saved service processes and checks that ports 8080, 8084, 8087, 8088 and 8089 are closed.
+6. Double-click **`Stop-Bubba.cmd`**; it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8087, 8088 and 8089 are closed.
+
+### Try the 07 Fine-tuner and 08 Benchmarks tabs
+
+1. In the site, click **07 Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `website\data\finetune\runs\`.
+2. Click **08 Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.
+3. Double-click **`Stop-Bubba.cmd`** when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. Real training needs a local trainer set in `config\finetune.json`; the dry run needs no model or GPU.
 
 ## 8. Change a setting and rebuild the llama-swap config
 

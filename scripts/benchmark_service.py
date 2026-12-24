@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +37,10 @@ VARIANTS = {"base": "Base model", "fine_tuned": "Fine-tuned model"}
 DRY_NOTE = ("Dry run: sample scores from sample check passes made by a hash to check the flow. "
             "Each test score is the percent of sample checks passed. No model was loaded and no score is a real measurement.")
 REAL_NOTE = "Scores from live replies through llama-swap on this PC. Each test score is the percent of checks that passed."
+
+
+class BenchmarkCancelled(Exception):
+    """Raised inside a run when the website is shutting down."""
 
 
 def now_iso():
@@ -216,7 +221,9 @@ def render_markdown(record):
         lines.append(f"- Label: {record['label']}")
     if record.get("fine_tune_run_id"):
         lines.append(f"- Linked fine-tune run: `{record['fine_tune_run_id']}`")
-    if record.get("error"):
+    if record.get("state") == "stopped":
+        lines.append(f"- Stopped: {record.get('error') or 'Stopped before the run finished; partial results kept.'}")
+    elif record.get("error"):
         lines.append(f"- Error: {record['error']}")
     lines.append(f"- {record.get('note', '')}")
     lines.append("- Test prompts and pass rules are in this `run.md`, in `run.json` and in `config/benchmark-tests.json`.")
@@ -257,6 +264,11 @@ class BenchmarkService:
             self.tests.append(t)
         self.tests_by_id = {t["id"]: t for t in self.tests}
         self.runs_dir = self.data_dir / str(cfg.get("runs_subdir") or "benchmarks/runs")
+        self._active_lock = threading.Lock()
+        self._active_cond = threading.Condition(self._active_lock)
+        self._active = {}
+        self.closing = False
+        self._mark_stale_running()
 
     # ---------- GPU / model state ----------
 
@@ -362,6 +374,84 @@ class BenchmarkService:
                 return rid
         raise RuntimeError("could not make a unique benchmark run id")
 
+    def _mark_stale_running(self):
+        """Mark runs left as running by an earlier closed website as stopped."""
+        fixed = []
+        if not self.runs_dir.is_dir():
+            return fixed
+        for d in sorted(self.runs_dir.iterdir(), key=lambda x: x.name):
+            if not d.is_dir() or not RUN_ID_RE.match(d.name):
+                continue
+            rec = read_json(d / "run.json")
+            if isinstance(rec, dict) and rec.get("state") == "running":
+                rec["state"] = "stopped"
+                rec["error"] = "Stopped: the website closed before this benchmark run finished. Partial results kept."
+                rec["updated"] = now_iso()
+                try:
+                    self._save_run(d, rec)
+                    fixed.append(rec.get("run_id") or d.name)
+                except Exception:
+                    pass
+        return fixed
+
+    def cancel_active(self, reason="Stopped when the website closed; partial results kept."):
+        """Ask every active benchmark run to stop at the next check and save its partial record."""
+        with self._active_cond:
+            self.closing = True
+            for entry in self._active.values():
+                entry["event"].set()
+                if not entry.get("reason"):
+                    entry["reason"] = reason
+            ids = [entry.get("run_id") for entry in self._active.values()]
+            self._active_cond.notify_all()
+            return ids
+
+    def wait_idle(self, timeout=5.0):
+        """Wait until active benchmark runs have saved their last record."""
+        end = time.perf_counter() + timeout
+        with self._active_cond:
+            while self._active:
+                left = end - time.perf_counter()
+                if left <= 0:
+                    return False
+                self._active_cond.wait(min(0.1, left))
+            return True
+
+    def _cancel_reason(self, run_id):
+        with self._active_lock:
+            entry = self._active.get(run_id) or {}
+            return entry.get("reason") or "Stopped when the website closed; partial results kept."
+
+    def _post_chat_with_cancel(self, payload, timeout, cancel_event):
+        """Run one llama-swap request in a helper thread so a stop cancels promptly."""
+        url = self.upstreams["llama_swap"] + "/v1/chat/completions"
+        box = {}
+
+        def work():
+            try:
+                box["res"] = http_json("POST", url, payload, timeout=timeout)
+            except Exception as e:
+                box["err"] = e
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        while t.is_alive():
+            if cancel_event.is_set():
+                raise BenchmarkCancelled(self._cancel_reason_for_event(cancel_event))
+            t.join(0.05)
+        if cancel_event.is_set():
+            raise BenchmarkCancelled(self._cancel_reason_for_event(cancel_event))
+        if "err" in box:
+            raise box["err"]
+        return box["res"]
+
+    def _cancel_reason_for_event(self, cancel_event):
+        with self._active_lock:
+            for entry in self._active.values():
+                if entry.get("event") is cancel_event and entry.get("reason"):
+                    return entry["reason"]
+        return "Stopped when the website closed; partial results kept."
+
     def _save_run(self, run_dir, record):
         run_dir.mkdir(parents=True, exist_ok=True)
         atomic_json(run_dir / "run.json", record)
@@ -394,6 +484,8 @@ class BenchmarkService:
     def start_run(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
+        if self.closing:
+            raise ValueError("The website is shutting down; no benchmark run started.")
         try:
             dry_run = bool(body.get("dry_run")) if isinstance(body.get("dry_run"), bool) else \
                 str(body.get("dry_run") or "false").strip().lower() in ("1", "true", "yes", "on")
@@ -446,84 +538,110 @@ class BenchmarkService:
             "note": DRY_NOTE if dry_run else REAL_NOTE,
             "catalog": str(self.config_path),
         }
-        if dry_run:
-            for t in tests:
-                checks_total = len(t["checks"])
-                score, passed, checks = dry_score(model, variant, t, checks_total)
-                item = test_public_def(t)
-                item.update({"score": score, "checks_passed": passed, "checks_total": checks_total,
-                             "checks": checks, "rules": test_rules(t), "dry_run": True})
-                record["tests"].append(item)
-                record["scores"][t["id"]] = score
-            record["state"] = "complete"
-            self._update_totals(record)
-            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
-            record["updated"] = now_iso()
-            self._save_run(run_dir, record)
-        else:
-            # Save the starting record in the new run folder before any request,
-            # so a crash or abort mid-run still leaves a readable partial run.
-            self._save_run(run_dir, record)
-            responses_path = run_dir / "responses.jsonl"
-            try:
-                with open(responses_path, "a", encoding="utf-8") as resp_f:
-                    for t in tests:
-                        item = test_public_def(t)
-                        checks = []
-                        passed = 0
-                        for i, check in enumerate(t["checks"], 1):
-                            payload = {
-                                "model": model,
-                                "messages": [
-                                    {"role": "system", "content": "You are a careful assistant. Follow the user's instructions exactly."},
-                                    {"role": "user", "content": check.get("prompt") or ""},
-                                ],
-                                "temperature": 0, "seed": 42,
-                                "max_tokens": int(check.get("max_tokens", 128)),
-                                "cache_prompt": False,
-                                "chat_template_kwargs": {"enable_thinking": False},
-                            }
-                            res = http_json("POST", self.upstreams["llama_swap"] + "/v1/chat/completions",
-                                            payload, timeout=300)
-                            if res["status"] != 200 or not isinstance(res["body"], dict):
-                                raise RuntimeError(f"llama-swap returned HTTP {res['status']} for {t['id']} "
-                                                   f"check {i}: {str(res.get('error') or res['body'])[:200]}")
-                            choices = res["body"].get("choices") or [{}]
-                            answer = ((choices[0].get("message") or {}).get("content") or "")
-                            ok = evaluate_answer(answer, check)
-                            passed += 1 if ok else 0
-                            checks.append({"check": i, "passed": bool(ok), "elapsed_s": round(res["elapsed_ms"] / 1000, 2),
-                                           "answer_preview": answer[:200]})
-                            resp_f.write(json.dumps({"test_id": t["id"], "check": i, "prompt": check.get("prompt"),
-                                                     "answer": answer, "passed": bool(ok),
-                                                     "elapsed_s": round(res["elapsed_ms"] / 1000, 2)},
-                                                    ensure_ascii=False) + "\n")
-                            resp_f.flush()
-                        total = len(t["checks"])
-                        score = round(100.0 * passed / max(1, total), 1)
-                        item.update({"score": score, "checks_passed": passed, "checks_total": total,
-                                     "checks": checks, "rules": test_rules(t)})
-                        record["tests"].append(item)
-                        record["scores"][t["id"]] = score
-                        self._update_totals(record)
-                        record["updated"] = now_iso()
-                        self._save_run(run_dir, record)
+        cancel_event = threading.Event()
+        with self._active_cond:
+            self._active[run_id] = {"run_id": run_id, "event": cancel_event, "reason": None}
+        try:
+            if dry_run:
+                for t in tests:
+                    if cancel_event.is_set():
+                        raise BenchmarkCancelled(self._cancel_reason(run_id))
+                    checks_total = len(t["checks"])
+                    score, passed, checks = dry_score(model, variant, t, checks_total)
+                    item = test_public_def(t)
+                    item.update({"score": score, "checks_passed": passed, "checks_total": checks_total,
+                                 "checks": checks, "rules": test_rules(t), "dry_run": True})
+                    record["tests"].append(item)
+                    record["scores"][t["id"]] = score
                 record["state"] = "complete"
-            except Exception as e:
-                record["state"] = "failed"
-                record["error"] = f"{type(e).__name__}: {e}"
-                record["tests"] = record["tests"] or []
+                self._update_totals(record)
+                record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+                record["updated"] = now_iso()
+                self._save_run(run_dir, record)
+            else:
+                # Save the starting record in the new run folder before any request,
+                # so a crash, stop or abort mid-run still leaves a readable partial run.
+                self._save_run(run_dir, record)
+                responses_path = run_dir / "responses.jsonl"
+                try:
+                    with open(responses_path, "a", encoding="utf-8") as resp_f:
+                        for t in tests:
+                            if cancel_event.is_set():
+                                raise BenchmarkCancelled(self._cancel_reason(run_id))
+                            item = test_public_def(t)
+                            checks = []
+                            passed = 0
+                            for i, check in enumerate(t["checks"], 1):
+                                if cancel_event.is_set():
+                                    raise BenchmarkCancelled(self._cancel_reason(run_id))
+                                payload = {
+                                    "model": model,
+                                    "messages": [
+                                        {"role": "system", "content": "You are a careful assistant. Follow the user's instructions exactly."},
+                                        {"role": "user", "content": check.get("prompt") or ""},
+                                    ],
+                                    "temperature": 0, "seed": 42,
+                                    "max_tokens": int(check.get("max_tokens", 128)),
+                                    "cache_prompt": False,
+                                    "chat_template_kwargs": {"enable_thinking": False},
+                                }
+                                res = self._post_chat_with_cancel(payload, 300, cancel_event)
+                                if cancel_event.is_set():
+                                    raise BenchmarkCancelled(self._cancel_reason(run_id))
+                                if res["status"] != 200 or not isinstance(res["body"], dict):
+                                    raise RuntimeError(f"llama-swap returned HTTP {res['status']} for {t['id']} "
+                                                       f"check {i}: {str(res.get('error') or res['body'])[:200]}")
+                                choices = res["body"].get("choices") or [{}]
+                                answer = ((choices[0].get("message") or {}).get("content") or "")
+                                ok = evaluate_answer(answer, check)
+                                passed += 1 if ok else 0
+                                checks.append({"check": i, "passed": bool(ok), "elapsed_s": round(res["elapsed_ms"] / 1000, 2),
+                                               "answer_preview": answer[:200]})
+                                resp_f.write(json.dumps({"test_id": t["id"], "check": i, "prompt": check.get("prompt"),
+                                                         "answer": answer, "passed": bool(ok),
+                                                         "elapsed_s": round(res["elapsed_ms"] / 1000, 2)},
+                                                        ensure_ascii=False) + "\n")
+                                resp_f.flush()
+                            total = len(t["checks"])
+                            score = round(100.0 * passed / max(1, total), 1)
+                            item.update({"score": score, "checks_passed": passed, "checks_total": total,
+                                         "checks": checks, "rules": test_rules(t)})
+                            record["tests"].append(item)
+                            record["scores"][t["id"]] = score
+                            self._update_totals(record)
+                            record["updated"] = now_iso()
+                            self._save_run(run_dir, record)
+                    record["state"] = "complete"
+                except BenchmarkCancelled:
+                    raise
+                except Exception as e:
+                    record["state"] = "failed"
+                    record["error"] = f"{type(e).__name__}: {e}"
+                    record["tests"] = record["tests"] or []
+                self._update_totals(record)
+                record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+                record["updated"] = now_iso()
+                self._save_run(run_dir, record)
+        except BenchmarkCancelled as e:
+            record["state"] = "stopped"
+            record["error"] = str(e) or "Stopped when the website closed; partial results kept."
             self._update_totals(record)
             record["elapsed_s"] = round(time.perf_counter() - t0, 3)
             record["updated"] = now_iso()
             self._save_run(run_dir, record)
+        finally:
+            with self._active_cond:
+                self._active.pop(run_id, None)
+                self._active_cond.notify_all()
         out = {"ok": record["state"] == "complete", "run": record,
                "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md")}
         if record["state"] != "complete":
-            out["run_file"] = str(run_dir / "run.json")
-            out["markdown_file"] = str(run_dir / "run.md")
-            out["upstream_error"] = True
-            out["error"] = f"Benchmark run failed and was saved as failed: {record.get('error')}"
+            out["stopped"] = record["state"] == "stopped"
+            out["upstream_error"] = record["state"] == "failed"
+            if record["state"] == "stopped":
+                out["error"] = f"Benchmark run stopped and saved: {record.get('error')}"
+            else:
+                out["error"] = f"Benchmark run failed and was saved as failed: {record.get('error')}"
         return out
 
     # ---------- comparison ----------

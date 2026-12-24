@@ -272,6 +272,12 @@ No new port and no new upstream were added. The website service on **8089** now 
 - **GPU and RAM readings**: `scripts\finetune_service.py` reads the GPU with `nvidia-smi` and system RAM with the operating system tools on Windows and Linux, and lists local drives/folders without forcing a drive letter; the website reuses those helpers.
 - **Run folders**: `<website data>\finetune\runs\<run-id>\` and `<website data>\benchmarks\runs\<run-id>\`; created on first use, so the live `website\data\` folder stays empty until the owner starts a run. Files and proof: [[Fine-tuner and Benchmarks]], `GamePlan\46-website-finetuner-benchmarks.md`, `logs\finetune-bench-test.json`.
 
+## Launcher browser open and clean stop (2026-12-24)
+
+- **Start:** `Start-Bubba.cmd` calls `scripts\start_bubba.py`; the stack order is memory 8084, J-Space 8087, graph 8088, website 8089 (with tabs 07 Fine-tuner and 08 Benchmarks), then llama-swap 8080. After the website health check, `start_bubba.py` opens `http://127.0.0.1:8089` in the default browser; `--no-browser` or `BUBBA_NO_BROWSER=1` skips it. The `.cmd` launcher was already correct and is unchanged.
+- **Stop:** `Stop-Bubba.cmd` calls `scripts\stop_bubba.py`; website `/admin/shutdown` now cancels active benchmark runs (`BenchmarkService.cancel_active`, `wait_idle`), stops fine-tune workers, then closes the HTTP server. Stopped benchmark runs keep partial tests and are saved `state: "stopped"`; saved runs left as `running` by a closed website are marked `stopped` when benchmark service starts. `stop_bubba.py` waits 15 s for the website and 12 s for children before a force kill.
+- **Proof:** `scripts\launcher_check.py` PASS 24/24 (`logs\launcher-check.json`, `logs\launcher-check.txt`) on a temp port and temp data with the launcher website command, fake browser opener, slow dry-run fine-tune worker, and a fake local llama-swap server for benchmark cancel; live `website\data\` empty. Report: `GamePlan\49-launcher-browser-clean-stop.md`; backup slot3 `backups\slot3\2026-12-24` (`logs\launcher-before-backup.txt`); no GPU or model load.
+
 ## Links
 
 - [[Fine-tuner and Benchmarks]]
