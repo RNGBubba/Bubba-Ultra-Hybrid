@@ -1,6 +1,6 @@
 # Trainer Sidecars Build
 
-Status: **built 2026-12-24**; pass 53 added the three small base downloads and the embed/rerank and 9B export routes; pass 54 added the MTP head trainer, the vision projector trainer, the 9B `--lora` config option and the sharded merge plan (still no training run, no GPU test, no model load, no install, no server). Build record: `GamePlan\52-trainer-sidecars-build.md`; pass 53 record: `GamePlan\53-trainer-bases-and-export-routes.md`; pass 54 record: `GamePlan\54-mtp-vision-lora-and-sharded-merge.md`. Design: [[Trainer Sidecars Design]] (`GamePlan\49-trainer-sidecars-design.md`). Pre-edit backup: `backups\slot2\2026-12-25` (log `logs\pass52-backup.txt`, 214 files / 5,031,089 bytes, 2026-12-24 16:01:28).
+Status: **built 2026-12-24**; pass 53 added the three small base downloads and the embed/rerank and 9B export routes; pass 54 added the MTP head trainer, the vision projector trainer, the 9B `--lora` config option and the sharded merge plan; pass 55 downloaded the last two bases (drafter 2B, Ornith 9B), installed Pillow 13.0.0 into the training Python and added the `--kind vision` image + caption data path with a 2-image sample set, so all eight parts now show weights present and can start (still no training run, no GPU test, no model load, no server). Build record: `GamePlan\52-trainer-sidecars-build.md`; pass 53 record: `GamePlan\53-trainer-bases-and-export-routes.md`; pass 54 record: `GamePlan\54-mtp-vision-lora-and-sharded-merge.md`; pass 55 record: `GamePlan\55-all-bases-pillow-vision-data.md`. Design: [[Trainer Sidecars Design]] (`GamePlan\49-trainer-sidecars-design.md`). Pre-edit backup: `backups\slot2\2026-12-25` (log `logs\pass52-backup.txt`, 214 files / 5,031,089 bytes, 2026-12-24 16:01:28).
 
 Part: Website. Folder: `60 Website\`. The owner starts every run himself from the website 07 Fine-tuner; nothing in this build starts training, exports or downloads by itself.
 
@@ -19,7 +19,7 @@ Under the picker a card shows for the chosen part:
 - the context range;
 - what export produces, how to install it, how to switch back, and whether export is built or a placeholder.
 
-A part whose base weights are missing shows **"weights not downloaded yet"** and cannot start (button disabled, service refuses too). After pass 53 the embedder 0.6B (`Qwen3-Embedding-0.6B`, 1.21 GB), reranker 0.6B (`Qwen3-Reranker-0.6B`, 1.21 GB) and drafter 0.8B (`Qwen3.5-0.8B`, 1.77 GB) bases are on disk beside `Qwen3.5-4B`, each with a manifest and SHA-256 log under `logs\`; the picker shows those three as weights present and ready. Drafter 2B and Ornith 9B still show "weights not downloaded yet"; the MTP head and vision projector share the 4B base but are disabled because their trainer is not built yet.
+A part whose base weights are missing shows **"weights not downloaded yet"** and cannot start (button disabled, service refuses too). After pass 55 all six base folders are on disk beside `Qwen3.5-4B`: embedder 0.6B (`Qwen3-Embedding-0.6B`, 1.21 GB), reranker 0.6B (`Qwen3-Reranker-0.6B`, 1.21 GB), drafter 0.8B (`Qwen3.5-0.8B`, 1.77 GB), drafter 2B (`Qwen3.5-2B`, 4.55 GB) and Ornith 9B (`Ornith-1.5-9B`, 19.31 GB), each with a manifest and SHA-256 log under `logs\`; the MTP head and vision projector live inside the 4B base. The picker shows all eight parts as weights present and ready to start. Pillow 13.0.0 is installed in the training Python.
 
 The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 LoRA does not fit, and that export must use a **LoRA GGUF adapter (`llama-server --lora`)** or a sharded merge, never a normal bf16 merge on this PC.
 
@@ -41,7 +41,7 @@ The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 L
 | Drafter 0.8B and 2B | `scripts\bubba_trainer.py` | shared through the config command; the service formats classifier rows into prompt + label text |
 | Ornith 9B sidecar | `scripts\bubba_trainer.py` | command set (QLoRA, 1,024 tokens); base missing; export: LoRA GGUF adapter (`--lora` now in `config\ornith.json` and the generator) or sharded merge plan |
 | MTP head (4B) | `scripts\bubba_mtp_trainer.py` | new (pass 54): trains only the 15 `mtp.*` tensors of the frozen 4-bit base with the native MTP loss; base present, ready; export uses `convert_hf_to_gguf.py --mtp` |
-| Vision projector | `scripts\bubba_vision_trainer.py` | new (pass 54): trains only the 6 `model.visual.merger.*` projector tensors of the frozen base on image + caption rows; base has the projector weights, but the target is **off** until Pillow is in the training Python and an image dataset exists |
+| Vision projector | `scripts\bubba_vision_trainer.py` | new (pass 54): trains only the 6 `model.visual.merger.*` projector tensors of the frozen base on image + caption rows; base has the projector weights; Pillow 13.0.0 was installed in pass 55 and `scripts\trainer_data.py --kind vision` builds rows from a folder of images plus a captions file, with a 2-image sample set in `training\data\vision-sample`; target now **ready** |
 
 `scripts\trainer_common.py` holds the shared helpers for the new trainers (cache folders, progress file, control file, checkpoints, triples loader). `scripts\trainer_data.py` builds datasets from local data (memory triples read-only from `memory\memory.db`, router labels from the decisions log and fixed prompts, classification formatting). Both are light and import no torch in their check paths.
 
@@ -62,7 +62,7 @@ The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 L
 ## Checks run (light only)
 
 - `python -B -m py_compile` on the new and changed scripts: pass.
-- `python -B scripts/finetune_bench_test.py`: pass 52 **PASS 88/88**; pass 53 **PASS 94/94**; after pass 54 **PASS 102/102** (new checks: MTP and vision real methods and export text, MTP ready and vision blocked with the Pillow reason, `requires` blocker, image rows validation and blocked-start refusal, MTP/vision `--check` with no torch, MTP and vision export plans, 9B `--lora` config and flags, sharded merge plan-only with no torch).
+- `python -B scripts/finetune_bench_test.py`: pass 52 **PASS 88/88**; pass 53 **PASS 94/94**; pass 54 **PASS 102/102**; after pass 55 **PASS 105/105** (new checks: all eight targets report weights present, all eight can start with status ready and no blockers, `--kind vision` builds rows with Pillow checks and rejects a broken image, the 2-image sample set builds 2 rows).
 - `python -B scripts/fetch_trainer_bases.py --check-only`: `ok: true`, all sizes and large-file hashes match the manifests.
 - `scripts\trainer_data.py` light runs on the live data (read-only): 5 memory triples, 28 router rows, 1 formatted classifier row.
 - `python -B scripts/phase2_vault_check.py`: pass after the docs commit.
@@ -70,9 +70,9 @@ The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 L
 
 ## What waits for the owner's go
 
-- Download the two remaining bases into `training\base\...`: drafter 2B (`Qwen3.5-2B`, 4.55 GB) and Ornith 9B (`Ornith-1.5-9B`, 19.31 GB). The three small bases are on disk after pass 53. The owner does the downloads (`python -B scripts\fetch_trainer_bases.py --targets drafter_2b sidecar_9b`).
-- Start the first real GPU run per trainer from the website (2-step smoke for main 4B, embedder, reranker, drafter 0.8B, MTP head, vision projector after Pillow and images). Only the owner starts runs.
-- Install Pillow into `E:\venvs\bubba` and build an image + caption dataset for the vision projector trainer (none in the repo yet; `scripts\trainer_data.py --kind images` validates and cleans the rows).
+- All six bases are on disk (pass 55 finished drafter 2B and Ornith 9B); nothing is left to download for training.
+- Start the first real GPU run per trainer from the website (2-step smoke for main 4B, embedder, reranker, drafter 0.8B, drafter 2B, Ornith 9B, MTP head, vision projector). Only the owner starts runs.
+- Replace the 2-image sample (`training\data\vision-sample`) with real images and captions for a real vision run (`scripts\trainer_data.py --kind vision`); Pillow is installed in the training Python.
 - Converter scripts in `training\llama.cpp` for chat, embed/rerank, `--mtp` and `--mmproj` exports; run the config generator with a real `--ornith-lora` adapter; the adapter conversion and any real sharded merge; the embedder database backup and re-embed at switch time.
 - Build the MTP-head and vision-projector trainers later (placeholders now).
 
