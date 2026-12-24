@@ -668,6 +668,85 @@ def main():
             "base_gb": sm_plan.get("base_total_gb"), "err": sm_proc.stderr[-200:],
             "stdout": (sm_proc.stdout or "")[:200]})
 
+        # 2f. Pass 55: all eight parts report weights present and can start; vision --kind vision dataset path
+        all8 = [targets.get(tid, {}) or {} for tid in ("main_4b", "embedder_06b", "reranker_06b", "drafter_08b",
+                                                       "drafter_2b", "sidecar_9b", "mtp_4b", "vision_4b")]
+        ck("ft_targets_all_eight_bases_present", all(t.get("base_present") is True and int(t.get("base_bytes") or 0) > 0
+                                                     for t in all8),
+           {t.get("id"): (t.get("base_present"), t.get("base_bytes")) for t in all8})
+        ck("ft_targets_all_eight_can_start", all(t.get("can_start") is True and t.get("status") == "ready"
+                                                 and not (t.get("blockers") or []) for t in all8),
+           {t.get("id"): (t.get("can_start"), t.get("status")) for t in all8})
+        import struct as _s55
+        import zlib as _z55
+
+        def write_tiny_png(path, w, h, rgb):
+            raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+            def chunk(t, data):
+                c = _s55.pack(">I", len(data)) + t + data
+                return c + _s55.pack(">I", _z55.crc32(t + data) & 0xffffffff)
+
+            ihdr = _s55.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+                             + chunk(b"IDAT", _z55.compress(raw, 9)) + chunk(b"IEND", b""))
+
+        vis_dir = TEST_DIR / "vision-kind-sample"
+        vis_dir.mkdir(parents=True, exist_ok=True)
+        write_tiny_png(vis_dir / "one.png", 32, 24, (180, 40, 40))
+        write_tiny_png(vis_dir / "two.png", 24, 32, (40, 80, 180))
+        write_tiny_png(vis_dir / "extra.png", 16, 16, (10, 160, 60))
+        (vis_dir / "bad.png").write_bytes(b"not a real png file")
+        caps_file = vis_dir / "captions.txt"
+        caps_file.write_text("# one line per image: file name, then caption\n"
+                             "one.png, A red test shape.\n"
+                             "two.png A blue test shape.\n", encoding="utf-8")
+        train_py = str((ft_cfg.get("local_trainer_command") or [sys.executable])[0])
+        vis_out_dir = TEST_DIR / "vision-kind-out"
+        vk_proc = subprocess.run([train_py, "-B", str(ROOT / "scripts" / "trainer_data.py"),
+                                  "--kind", "vision", "--images-dir", str(vis_dir),
+                                  "--captions", str(caps_file), "--out", "vkind.jsonl",
+                                  "--datasets-dir", str(vis_out_dir)],
+                                 capture_output=True, text=True, timeout=60)
+        try:
+            vk_json = json.loads(vk_proc.stdout) if vk_proc.returncode == 0 else {}
+        except Exception:
+            vk_json = {}
+        vk_rows = []
+        vk_out = vis_out_dir / "vkind.jsonl"
+        if vk_out.is_file():
+            vk_rows = [json.loads(x) for x in vk_out.read_text(encoding="utf-8").splitlines() if x.strip()]
+        vk_rows_ok = tdata.load_image_rows(vk_out) if vk_out.is_file() else []
+        (vis_dir / "captions-bad.txt").write_text("bad.png, Broken image.\n", encoding="utf-8")
+        vk_bad = subprocess.run([train_py, "-B", str(ROOT / "scripts" / "trainer_data.py"),
+                                 "--kind", "vision", "--images-dir", str(vis_dir),
+                                 "--captions", str(vis_dir / "captions-bad.txt"),
+                                 "--out", "vkind-bad.jsonl", "--datasets-dir", str(vis_out_dir)],
+                                capture_output=True, text=True, timeout=60)
+        sample_dir = ROOT / "training" / "data" / "vision-sample"
+        sample_ok = ((sample_dir / "captions.txt").is_file() and (sample_dir / "README.md").is_file()
+                     and len(list(sample_dir.glob("*.png"))) >= 2)
+        sample_out = TEST_DIR / "vision-sample-out"
+        smp_proc = subprocess.run([train_py, "-B", str(ROOT / "scripts" / "trainer_data.py"),
+                                   "--kind", "vision", "--images-dir", str(sample_dir),
+                                   "--captions", str(sample_dir / "captions.txt"), "--out", "sample.jsonl",
+                                   "--datasets-dir", str(sample_out)],
+                                  capture_output=True, text=True, timeout=60)
+        try:
+            smp_json = json.loads(smp_proc.stdout) if smp_proc.returncode == 0 else {}
+        except Exception:
+            smp_json = {}
+        ck("ft_vision_kind_dataset_rows", vk_proc.returncode == 0 and vk_json.get("count") == 2
+           and len(vk_rows_ok) == 2 and Path(vk_rows[0]["image"]).is_absolute()
+           and vk_rows[0]["answer"] == "A red test shape." and vk_rows[1]["answer"] == "A blue test shape."
+           and vk_rows[0].get("size") == [32, 24] and vk_rows[0].get("prompt")
+           and "uncaptioned images in folder: 2" in str(vk_json.get("note", ""))
+           and vk_bad.returncode != 0 and "does not open with Pillow" in (vk_bad.stdout + vk_bad.stderr)
+           and sample_ok and smp_proc.returncode == 0 and smp_json.get("count") == 2,
+           {"rc": vk_proc.returncode, "json": vk_json or vk_proc.stderr[-200:],
+            "bad_rc": vk_bad.returncode, "bad": (vk_bad.stdout + vk_bad.stderr)[-160:],
+            "sample_ok": sample_ok, "sample_rc": smp_proc.returncode, "sample_json": smp_json})
+
         # 3. Dataset load/save (tiny text, no overwrite)
         tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"
                      "The library keeps maps and ledgers in boxes on the upper floor.\n\n"

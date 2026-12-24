@@ -14,6 +14,10 @@ Kinds:
                      {"image": "local PNG/JPEG path", "prompt": "...", "answer": "..."};
                      checks every image file, resolves paths to absolute, writes a
                      clean copy for scripts/bubba_vision_trainer.py.
+  vision             build vision projector rows from a folder of images plus a
+                     captions file (one line per image: file name, then caption);
+                     every image is opened with Pillow, and the output JSONL has
+                     image, prompt and answer rows for scripts/bubba_vision_trainer.py.
 
 Output: JSONL in the datasets folder (never overwrites: adds -2, -3, ...).
 Light: stdlib only; no torch, no GPU, no model load.
@@ -22,6 +26,7 @@ CLI:
   python -B scripts/trainer_data.py --kind memory --out memory-triples.jsonl [--max-examples 2000]
   python -B scripts/trainer_data.py --kind router --out router-labels.jsonl
   python -B scripts/trainer_data.py --kind format-classification --in rows.jsonl --out fmt.jsonl
+  python -B scripts/trainer_data.py --kind vision --images-dir training/data/vision-sample --captions training/data/vision-sample/captions.txt --out vision-sample.jsonl
 Design: GamePlan/49-trainer-sidecars-design.md, GamePlan/52-trainer-sidecars-build.md,
 GamePlan/54-mtp-vision-lora-and-sharded-merge.md.
 """
@@ -140,6 +145,74 @@ def load_image_rows(path):
     return rows
 
 
+def parse_caption_line(line):
+    """Split one captions line into (file name, caption): 'name.png, caption' or 'name.png caption'."""
+    import re
+    text = line.strip()
+    m = re.match(r"^(\S.*?\.(?:png|jpe?g|webp|bmp))[\s,;]+(.+)$", text, re.I)
+    if not m:
+        raise ValueError(f"caption line must be 'file name, caption': {line[:80]!r}")
+    name = m.group(1).strip().strip('"')
+    caption = m.group(2).strip()
+    if not caption:
+        raise ValueError(f"caption line has no caption text: {line[:80]!r}")
+    return name, caption
+
+
+def build_vision_rows(images_dir, captions_path, prompt="Describe this image."):
+    """Build image + caption rows from a folder of images and a captions file.
+
+    Captions file: one line per image, file name then caption (for example
+    'red-square.png, A red square on a light background.'). Every image must
+    exist in the folder and open with Pillow (needs Pillow in the Python that
+    runs this command). Returns (rows, info); rows have image (absolute path),
+    prompt, answer and size.
+    """
+    try:
+        from PIL import Image
+    except Exception as e:
+        raise ValueError("Pillow is not installed in this Python; --kind vision needs Pillow to check every "
+                         f"image ({type(e).__name__}: {e})")
+    folder = Path(images_dir).expanduser()
+    caps = Path(captions_path).expanduser()
+    if not folder.is_dir():
+        raise ValueError(f"images folder not found: {folder}")
+    if not caps.is_file():
+        raise ValueError(f"captions file not found: {caps}")
+    rows = []
+    used = set()
+    for i, line in enumerate(caps.read_text(encoding="utf-8-sig").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        try:
+            name, caption = parse_caption_line(line)
+        except ValueError as e:
+            raise ValueError(f"captions line {i}: {e}")
+        img = (folder / name).resolve()
+        if img.suffix.lower() not in IMAGE_SUFFIXES:
+            raise ValueError(f"captions line {i}: image must be one of {', '.join(IMAGE_SUFFIXES)}: {name}")
+        if not img.is_file():
+            raise ValueError(f"captions line {i}: image file not found: {img}")
+        try:
+            with Image.open(img) as im:
+                im.verify()
+            with Image.open(img) as im:
+                size = list(im.size)
+        except Exception as e:
+            raise ValueError(f"captions line {i}: image does not open with Pillow ({type(e).__name__}: {e}): {img}")
+        if size[0] <= 0 or size[1] <= 0:
+            raise ValueError(f"captions line {i}: image has no size: {img}")
+        rows.append({"image": str(img), "prompt": str(prompt or "Describe this image.").strip(),
+                     "answer": caption, "size": size})
+        used.add(img.name.lower())
+    if not rows:
+        raise ValueError("captions file has no caption rows")
+    uncaptioned = sorted(p.name for p in folder.iterdir()
+                         if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES
+                         and p.name.lower() not in used)
+    return rows, {"rows": len(rows), "uncaptioned": uncaptioned}
+
+
 def build_memory_triples(db_path, max_examples=2000, holdout_texts=None):
     """Read-only query -> positive -> negatives triples from the memory database."""
     holdout = {t.strip().lower() for t in (holdout_texts or []) if t and t.strip()}
@@ -233,9 +306,12 @@ def build_router_rows(decisions_log, fixed_prompts, max_examples=5000):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build fine-tuner datasets from local BubbaAI data")
-    ap.add_argument("--kind", required=True, choices=("memory", "router", "format-classification", "images"))
+    ap.add_argument("--kind", required=True, choices=("memory", "router", "format-classification", "images", "vision"))
     ap.add_argument("--out", required=True, help="output JSONL file or name inside the datasets folder")
     ap.add_argument("--in", dest="inp", default="", help="input JSONL for format-classification or images")
+    ap.add_argument("--images-dir", default="", help="folder of images for --kind vision")
+    ap.add_argument("--captions", default="", help="captions file for --kind vision (one line per image: file name, caption)")
+    ap.add_argument("--prompt", default="Describe this image.", help="prompt text for --kind vision rows")
     ap.add_argument("--db", default=str(ROOT / "memory" / "memory.db"))
     ap.add_argument("--logs", default=str(ROOT / "logs" / "router-decisions.jsonl"))
     ap.add_argument("--fixed", default=str(ROOT / "config" / "router-fixed-prompts.json"))
@@ -260,6 +336,13 @@ def main(argv=None):
             raise SystemExit("no router label rows found in the decisions log or fixed prompts")
         lines = [json.dumps(r, ensure_ascii=False) for r in rows]
         note = f"{len(rows)} classification rows from {args.logs} and {args.fixed}"
+    elif args.kind == "vision":
+        if not args.images_dir or not args.captions:
+            raise SystemExit("--images-dir and --captions are required for --kind vision")
+        v_rows, v_info = build_vision_rows(args.images_dir, args.captions, prompt=args.prompt)
+        lines = [json.dumps(r, ensure_ascii=False) for r in v_rows]
+        note = (f"{v_info['rows']} vision rows from {args.images_dir} and {args.captions}; every image opened "
+                f"with Pillow; uncaptioned images in folder: {len(v_info['uncaptioned'])}")
     elif args.kind == "images":
         if not args.inp:
             raise SystemExit("--in is required for images")
