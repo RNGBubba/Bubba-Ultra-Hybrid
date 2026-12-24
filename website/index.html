@@ -34,6 +34,7 @@
       <a class="tab" id="tab-services" role="tab" href="#services" aria-controls="services" aria-selected="false" tabindex="-1"><i>04</i><span>Services</span></a>
       <a class="tab" id="tab-graph" role="tab" href="#graph" aria-controls="graph" aria-selected="false" tabindex="-1"><i>05</i><span>Graph</span></a>
       <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>06</i><span>Folders</span></a>
+      <a class="tab" id="tab-finetune" role="tab" href="#finetune" aria-controls="finetune" aria-selected="false" tabindex="-1"><i>07</i><span>Fine-tuner</span></a>
     </div>
     <div class="topbar-status">
       <span class="pill pill-local" title="All traffic stays on this PC">LOCAL ONLY</span>
@@ -266,6 +267,98 @@
       <div id="folders-list" class="folders-list"></div>
       <div id="folder-browser" class="folder-browser" hidden></div>
       <p class="footnote">Saved in <code>config/paths.json</code>. The main folder is the base for the other folders when they hold a folder name. Restart the services after a change.</p>
+    </section>
+
+    <section id="finetune" class="section tab-panel" role="tabpanel" aria-labelledby="tab-finetune" tabindex="0" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>07 / Fine-tuner</p>
+          <h2>Shape a model on your own desk.</h2>
+          <p class="section-lede">Pick a base model and a dataset, set the steps and train in nightly sessions. The dry run loads no model and does no GPU work: it writes real run records, progress and text checkpoints so the whole flow can be checked first.</p>
+        </div>
+      </div>
+      <div id="ft-summary" class="summary-strip">Reading trainer options...</div>
+      <div class="studio-layout">
+        <div class="ledger-card ft-setup">
+          <div class="card-head"><span class="card-no">A</span><h3>Run setup</h3><span class="card-note">Saved on disk</span></div>
+          <form id="ft-form" class="ft-form" autocomplete="off">
+            <div class="ft-field">
+              <label for="ft-name">Run name <small>optional</small></label>
+              <input id="ft-name" type="text" maxlength="120" placeholder="Night one: support notes">
+            </div>
+            <div class="ft-field">
+              <label for="ft-model">Base model <small>.gguf file</small></label>
+              <select id="ft-model"><option value="">Reading models...</option></select>
+              <input id="ft-model-custom" type="text" spellcheck="false" placeholder="Or type any local .gguf path on any drive">
+              <p class="ft-hint" id="ft-model-note">Any GGUF model works. A custom path accepts a file on any local drive.</p>
+            </div>
+            <div class="ft-field">
+              <label for="ft-dataset">Dataset <small>saved in the data folder</small></label>
+              <select id="ft-dataset"><option value="">No datasets yet</option></select>
+              <input id="ft-dataset-path" type="text" spellcheck="false" placeholder="Or type any local .txt, .md, .jsonl or .json file">
+              <div class="ft-dataset-load">
+                <input id="ft-dataset-file" type="file" accept=".txt,.md,.jsonl,.json" aria-label="Load a dataset text file">
+                <span class="ft-hint">Loads the file into the text box below.</span>
+              </div>
+              <textarea id="ft-dataset-text" rows="3" placeholder="Paste plain text here to make a dataset. One example per line, or blocks split by blank lines."></textarea>
+              <div class="ft-inline">
+                <input id="ft-dataset-name" type="text" placeholder="Dataset name (optional)" aria-label="Dataset name">
+                <button id="ft-dataset-save" class="btn btn-ghost btn-xs" type="button">Save text as dataset</button>
+              </div>
+            </div>
+            <div class="ft-grid-2">
+              <div class="ft-field">
+                <label for="ft-context">Context <small>4k to 256k</small></label>
+                <select id="ft-context"></select>
+              </div>
+              <div class="ft-field">
+                <label for="ft-engine">Engine</label>
+                <select id="ft-engine"></select>
+                <p class="ft-hint" id="ft-engine-note"></p>
+              </div>
+            </div>
+            <div class="ft-grid-3">
+              <div class="ft-field"><label for="ft-rank">LoRA rank</label><input id="ft-rank" type="number" min="4" max="256" step="1" value="16"></div>
+              <div class="ft-field"><label for="ft-lr">Learning rate</label><input id="ft-lr" type="number" min="0.000001" max="0.01" step="0.00001" value="0.0002"></div>
+              <div class="ft-field"><label for="ft-batch">Batch size</label><input id="ft-batch" type="number" min="1" max="32" step="1" value="1"></div>
+              <div class="ft-field"><label for="ft-grad">Grad accum</label><input id="ft-grad" type="number" min="1" max="64" step="1" value="8"></div>
+              <div class="ft-field"><label for="ft-steps">Target steps</label><input id="ft-steps" type="number" min="1" max="100000" step="1" value="80"></div>
+              <div class="ft-field"><label for="ft-every">Checkpoint every</label><input id="ft-every" type="number" min="1" max="10000" step="1" value="10"></div>
+            </div>
+            <p class="ft-hint" id="ft-suggest-notes">Settings come from the chosen model size, context and the live GPU and RAM readings.</p>
+            <div class="ft-field ft-ram-row" id="ft-ram-row" hidden>
+              <label for="ft-ram">System RAM budget <strong id="ft-ram-val">60%</strong></label>
+              <input id="ft-ram" type="range" min="10" max="60" step="1" value="60">
+              <p class="ft-hint">Shown only when the local trainer needs system RAM. Default and top value is 60%.</p>
+            </div>
+            <div class="ft-field">
+              <label for="ft-output">Checkpoint folder <small>any local drive</small></label>
+              <div class="ft-inline">
+                <input id="ft-output" type="text" spellcheck="false" placeholder="Leave blank: checkpoints stay in the run folder">
+                <button id="ft-output-browse" class="btn btn-ghost btn-xs" type="button">Browse</button>
+              </div>
+              <div id="ft-browser" class="folder-browser" hidden></div>
+              <p class="ft-hint">Leave blank to keep checkpoints in the run folder. A picked folder gets a new subfolder for each run, so old checkpoints are never overwritten.</p>
+            </div>
+            <div class="ft-form-actions">
+              <button id="ft-start" class="btn btn-primary btn-sm" type="submit">Start run</button>
+              <span id="ft-start-note" class="ft-hint">Dry run: no model load, no GPU work.</span>
+            </div>
+          </form>
+        </div>
+        <div class="ft-side">
+          <div class="ledger-card">
+            <div class="card-head"><span class="card-no">B</span><h3>Saved runs</h3><span id="ft-runs-count" class="card-note">0 on disk</span></div>
+            <p class="ft-hint" id="ft-runs-dir">Runs are saved as folders with <code>run.json</code>, <code>progress.json</code> and <code>checkpoints/</code>.</p>
+            <div id="ft-runs" class="ft-runs"><p class="ft-empty">No runs yet. Pick a dataset and press Start run.</p></div>
+          </div>
+          <div class="ledger-card" id="ft-detail-card" hidden>
+            <div class="card-head"><span class="card-no">C</span><h3 id="ft-detail-title">Run detail</h3><span id="ft-detail-state" class="ft-state"></span></div>
+            <div id="ft-detail"></div>
+          </div>
+        </div>
+      </div>
+      <p class="footnote">Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and <code>local_trainer_command</code> in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session.</p>
     </section>
   </main>
 

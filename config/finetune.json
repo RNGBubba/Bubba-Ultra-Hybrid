@@ -1,0 +1,15 @@
+{
+  "_comment": "Settings for the website Fine-tuner tab (scripts/finetune_service.py, scripts/finetune_worker.py). All folder values are relative to the install root from config/paths.json or to the website data folder; no drive letter is hardcoded. A run records its job on disk under the website data folder (runs_subdir). Any local folder on any drive can be chosen for checkpoints. The built-in engine is a dry run: it loads no model and does no GPU work. The local engine needs local_trainer_command (a list of program arguments or a command line) and a GPU; placeholders: {model} {dataset} {context} {rank} {lr} {batch} {grad_accum} {steps} {step} {checkpoint_dir} {resume_checkpoint} {run_dir} {ram_pct}.",
+  "runs_subdir": "finetune/runs",
+  "datasets_subdir": "finetune/datasets",
+  "models_dir": "models",
+  "context_min": 4096,
+  "context_max": 262144,
+  "context_presets": [4096, 8192, 16384, 32768, 65536, 131072, 262144],
+  "default_context": 4096,
+  "ram_budget_default_pct": 60,
+  "ram_budget_max_pct": 60,
+  "dry_run_step_delay_ms": 45,
+  "max_dataset_bytes": 52428800,
+  "local_trainer_command": null
+}

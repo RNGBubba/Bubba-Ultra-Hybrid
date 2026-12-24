@@ -13,6 +13,13 @@ It serves the local static website from the website folder set in config/paths.j
   GET  /api/paths            folder settings from config/paths.json with exists/writable checks
   POST /api/paths            validate a folder path and save it to config/paths.json
   GET  /api/paths/browse     list folders under a path for the folder picker
+  GET  /api/finetune/options fine-tuner choices: models, datasets, context, engines, GPU/RAM
+  GET  /api/finetune/runs    saved fine-tune runs from disk
+  GET  /api/finetune/runs/<id> one run with progress and checkpoints
+  POST /api/finetune/datasets save pasted dataset text to the datasets folder
+  POST /api/finetune/suggest settings that suit the chosen model and context
+  POST /api/finetune/runs    start a dry-run (or configured local) training run
+  POST /api/finetune/runs/<id>/pause|stop|resume  control a saved run
   POST /api/chat             chat through llama-swap 8080 with client-side tools
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
@@ -50,6 +57,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
+import finetune_service as ft  # noqa: E402
 import service_guard as sg  # noqa: E402
 from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
 
@@ -171,16 +179,9 @@ def gpu_mem(timeout=4):
 
 
 def ram_status():
-    try:
-        ms = MEMORYSTATUSEX()
-        ms.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
-        gb = 1024 ** 3
-        return {"ok": True, "total_gb": round(ms.ullTotalPhys / gb, 2),
-                "avail_gb": round(ms.ullAvailPhys / gb, 2),
-                "used_gb": round((ms.ullTotalPhys - ms.ullAvailPhys) / gb, 2)}
-    except Exception as e:
-        return {"ok": False, "total_gb": None, "avail_gb": None, "used_gb": None, "error": str(e)}
+    out = ft.ram_status()
+    return {"ok": out["ok"], "total_gb": out["total_gb"], "avail_gb": out["avail_gb"],
+            "used_gb": out["used_gb"], "error": out.get("error")}
 
 
 def http_json(method, url, body=None, timeout=30):
@@ -299,6 +300,7 @@ class WebsiteService:
         if not self.static_dir.exists() or not (self.static_dir / "index.html").exists():
             raise SystemExit(f"website static_dir must exist and hold index.html: {self.static_dir}")
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.request_log.parent.mkdir(parents=True, exist_ok=True)
 
@@ -441,7 +443,7 @@ class WebsiteService:
             raise ValueError(f"cannot read folder {p}: {type(e).__name__}")
 
         def scan_drives():
-            return [f"{letter}:/" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if Path(letter + ":/").exists()]
+            return ft.browse_drives()
 
         try:
             drives = run_with_timeout(scan_drives, timeout=2.0)
@@ -1137,12 +1139,28 @@ def make_handler(service):
                     q = parse_qs(query)
                     wanted = (q.get("path") or [None])[0]
                     self._send_json(200, service.browse_path(wanted), action="paths_browse")
+                elif path == "/api/finetune/options":
+                    self._send_json(200, service.finetune.options(), action="finetune_options")
+                elif path == "/api/finetune/runs":
+                    self._send_json(200, service.finetune.list_runs(), action="finetune_runs")
+                elif path.startswith("/api/finetune/runs/"):
+                    run_id = path[len("/api/finetune/runs/"):].strip("/")
+                    if "/" in run_id:
+                        raise ValueError("run id is not valid")
+                    self._send_json(200, service.finetune.get_run(run_id), action="finetune_run")
+                elif path == "/api/finetune/browse":
+                    q = parse_qs(query)
+                    wanted = (q.get("path") or [None])[0]
+                    self._send_json(200, service.browse_path(wanted), action="finetune_browse")
                 elif path in ("/docs", "/api"):
                     self._send_json(200, {
                         "service": service.name, "port": service.port, "local_only": True,
                         "endpoints": ["/", "/health", "/api/status", "/api/models", "/api/services",
                                       "/api/graph", "/api/config", "/api/paths", "/api/paths/browse",
-                                      "/api/chat", "/api/models/unload", "/admin/shutdown"],
+                                      "/api/finetune/options", "/api/finetune/runs",
+                                      "/api/finetune/datasets", "/api/finetune/suggest",
+                                      "/api/finetune/browse", "/api/chat", "/api/models/unload",
+                                      "/admin/shutdown"],
                         "note": "Static site and API are loopback-only. No external assets or CDNs.",
                     }, action="docs")
                 else:
@@ -1153,6 +1171,11 @@ def make_handler(service):
                         self._send_json(404, {"ok": False, "error": "not found"})
             except BrokenPipeError:
                 pass
+            except FileNotFoundError as e:
+                try:
+                    self._send_json(404, {"ok": False, "error": str(e)}, action="blocked")
+                except Exception:
+                    pass
             except ValueError as e:
                 try:
                     self._send_json(400, {"ok": False, "error": str(e)}, action="blocked")
@@ -1201,6 +1224,34 @@ def make_handler(service):
                 elif path == "/api/paths":
                     action = "paths_save"
                     self._send_json(200, service.save_folder(body), action=action)
+                elif path == "/api/finetune/datasets":
+                    action = "finetune_dataset"
+                    res = service.finetune.save_dataset(body)
+                    self._send_json(200, res, action=action)
+                elif path == "/api/finetune/suggest":
+                    action = "finetune_suggest"
+                    self._send_json(200, service.finetune.suggest(body), action=action)
+                elif path == "/api/finetune/runs":
+                    action = "finetune_start"
+                    res = service.finetune.start_run(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"run_id": res.get("run", {}).get("run_id")})
+                elif path.startswith("/api/finetune/runs/"):
+                    rest = path[len("/api/finetune/runs/"):].strip("/")
+                    parts = rest.split("/")
+                    if len(parts) != 2 or parts[1] not in ("pause", "stop", "resume"):
+                        raise ValueError("use /api/finetune/runs/<run_id>/pause, /stop or /resume")
+                    run_id, verb = parts
+                    action = "finetune_" + verb
+                    if verb in ("pause", "stop"):
+                        res = service.finetune.control(run_id, verb)
+                    else:
+                        res = service.finetune.resume(run_id, body)
+                    self._send_json(200, res, action=action, extra={"run_id": run_id})
+                    try:
+                        service.log(f"finetune {verb} run={run_id} state={res.get('run', {}).get('state')}")
+                    except Exception:
+                        pass
                 elif path == "/admin/shutdown":
                     self._send_json(200, {"ok": True, "service": service.name, "shutting_down": True},
                                     action="shutdown")
@@ -1212,6 +1263,8 @@ def make_handler(service):
                 self._send_json(413, {"ok": False, "error": str(e)}, action=action)
             except ValueError as e:
                 self._send_json(400, {"ok": False, "error": str(e)}, action=action)
+            except FileNotFoundError as e:
+                self._send_json(404, {"ok": False, "error": str(e)}, action=action)
             except UpstreamDown as e:
                 self._send_json(503, {"ok": False, "error": str(e)}, action=action)
             except UpstreamError as e:
@@ -1229,6 +1282,10 @@ def make_handler(service):
 
         def _do_shutdown(self):
             time.sleep(0.1)
+            try:
+                service.finetune.shutdown()
+            except Exception as e:
+                service.log(f"finetune shutdown error: {type(e).__name__}: {e}")
             try:
                 self.server.shutdown()
             except Exception:

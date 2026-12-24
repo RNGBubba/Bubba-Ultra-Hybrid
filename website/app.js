@@ -31,7 +31,7 @@ const SERVICE_META = {
   }
 };
 
-const TABS = ['overview', 'chat', 'models', 'services', 'graph', 'folders'];
+const TABS = ['overview', 'chat', 'models', 'services', 'graph', 'folders', 'finetune'];
 const DEFAULT_TAB = 'overview';
 
 const state = {
@@ -43,7 +43,14 @@ const state = {
   toastTimer: null,
   activeTab: null,
   folders: null,
-  browserKey: null
+  browserKey: null,
+  ftOptions: null,
+  ftRuns: [],
+  ftSelected: null,
+  ftDetail: null,
+  ftSuggest: null,
+  ftLoaded: false,
+  ftBrowsePath: null
 };
 
 function el(tag, props = {}, ...kids) {
@@ -794,6 +801,471 @@ function clearChat() {
   setChatStatus('Ready. No conversation yet.', '');
 }
 
+/* ---------------- Fine-tuner ---------------- */
+
+const FT_STATE_LABEL = { running: 'Running', paused: 'Paused', stopped: 'Stopped', completed: 'Completed', failed: 'Failed', starting: 'Starting' };
+const FT_ENGINE_LABEL = { dry_run: 'Dry run', local: 'Local trainer' };
+
+function fmtWhen(iso) {
+  if (!iso) return '—';
+  return String(iso).replace('T', ' ').slice(0, 19);
+}
+
+function ftModelValue() {
+  const custom = $('#ft-model-custom') ? $('#ft-model-custom').value.trim() : '';
+  return custom || ($('#ft-model') ? $('#ft-model').value : '');
+}
+
+function ftDatasetValue() {
+  const typed = $('#ft-dataset-path') ? $('#ft-dataset-path').value.trim() : '';
+  return typed || ($('#ft-dataset') ? $('#ft-dataset').value : '');
+}
+
+async function initFinetune() {
+  if (state.ftLoaded) return;
+  state.ftLoaded = true;
+  await loadFinetuneOptions();
+  await loadFtRuns();
+}
+
+async function loadFinetuneOptions() {
+  const summary = $('#ft-summary');
+  try {
+    const data = await fetchJson('/api/finetune/options');
+    state.ftOptions = data;
+    renderFinetuneOptions(data);
+  } catch (e) {
+    if (summary) summary.textContent = 'Could not read trainer options: ' + (e.message || 'request failed');
+  }
+}
+
+function populateFtDatasets(data) {
+  const sel = $('#ft-dataset');
+  const prev = sel.value;
+  sel.textContent = '';
+  const list = data.datasets || [];
+  if (!list.length) sel.append(el('option', { value: '' }, 'No saved datasets yet — paste text below or type a path'));
+  else sel.append(el('option', { value: '' }, 'Pick a saved dataset...'));
+  for (const d of list) sel.append(el('option', { value: d.path }, `${d.name} · ${fmtBytes(d.bytes)}`));
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+
+function renderFinetuneOptions(data) {
+  const sum = $('#ft-summary');
+  sum.textContent = '';
+  const gpu = (data.system && data.system.gpu) || {};
+  const ram = (data.system && data.system.ram) || {};
+  sum.append(
+    el('span', { class: 'summary-tag' }, el('i', { class: 'dot ' + (gpu.ok ? 'online' : 'offline') }),
+      gpu.ok ? `GPU ${gpu.name || ''} · ${fmtNum(gpu.free_mib)} MiB free` : 'GPU not found'),
+    el('span', { class: 'summary-tag' }, el('i', { class: 'dot ' + (ram.ok ? 'online' : 'offline') }),
+      ram.ok ? `RAM ${ram.used_gb} / ${ram.total_gb} GB` : 'RAM unknown'),
+    el('span', { class: 'summary-tag' }, `${(data.models || []).length} base model file(s)`),
+    el('span', { class: 'summary-tag' }, `${(data.datasets || []).length} dataset(s)`),
+    el('span', { class: 'summary-tag' }, 'runs: ' + data.runs_dir)
+  );
+  const modelSel = $('#ft-model');
+  const prevModel = modelSel.value;
+  modelSel.textContent = '';
+  const models = data.models || [];
+  modelSel.append(el('option', { value: '' }, models.length ? 'Pick a .gguf base model...' : 'No .gguf files found — type a path below'));
+  for (const m of models) modelSel.append(el('option', { value: m.path }, `${m.name} · ${fmtBytes(m.bytes)}`));
+  if (prevModel && [...modelSel.options].some(o => o.value === prevModel)) modelSel.value = prevModel;
+  if ($('#ft-model-note')) {
+    $('#ft-model-note').textContent = models.length
+      ? `Scanned ${data.models_dir}. Any other local .gguf path also works.`
+      : `No .gguf files under ${data.models_dir}. Type any local .gguf path on any drive.`;
+  }
+  populateFtDatasets(data);
+  const ctxSel = $('#ft-context');
+  const prevCtx = ctxSel.value;
+  ctxSel.textContent = '';
+  const ctxInfo = data.context || {};
+  for (const v of (ctxInfo.presets || [])) {
+    ctxSel.append(el('option', { value: String(v) }, `${v % 1024 === 0 ? (v / 1024) + 'k' : v} (${fmtNum(v)} tokens)`));
+  }
+  if (prevCtx && [...ctxSel.options].some(o => o.value === prevCtx)) ctxSel.value = prevCtx;
+  else if (ctxInfo.default) ctxSel.value = String(ctxInfo.default);
+  const engSel = $('#ft-engine');
+  const prevEng = engSel.value;
+  engSel.textContent = '';
+  for (const e of (data.engines || [])) {
+    engSel.append(el('option', { value: e.id, disabled: !e.available }, e.name + (e.available ? '' : ' (not set up)')));
+  }
+  if (prevEng && [...engSel.options].some(o => o.value === prevEng && !o.disabled)) engSel.value = prevEng;
+  else engSel.value = 'dry_run';
+  const rb = data.ram_budget || {};
+  const ramInput = $('#ft-ram');
+  if (ramInput) {
+    ramInput.min = 10;
+    ramInput.max = rb.max_pct || 60;
+    ramInput.value = rb.default_pct || 60;
+  }
+  if ($('#ft-ram-val')) $('#ft-ram-val').textContent = (ramInput ? ramInput.value : 60) + '%';
+  if ($('#ft-runs-dir')) {
+    $('#ft-runs-dir').textContent = 'Runs are saved under ' + data.runs_dir + '. Each run folder holds run.json, progress.json and checkpoints.';
+  }
+  updateFtEngineNote();
+  refreshFtSuggest(true);
+}
+
+function updateFtEngineNote() {
+  const engId = $('#ft-engine') ? $('#ft-engine').value : 'dry_run';
+  const engine = ((state.ftOptions && state.ftOptions.engines) || []).find(e => e.id === engId) || {};
+  const note = $('#ft-engine-note');
+  if (note) note.textContent = engine.note || '';
+  const startNote = $('#ft-start-note');
+  if (startNote) {
+    startNote.textContent = engId === 'local'
+      ? 'Local trainer: needs the GPU. The command comes from config/finetune.json.'
+      : 'Dry run: no model load, no GPU work. Text checkpoints only.';
+  }
+  ftToggleRam();
+}
+
+function ftToggleRam() {
+  const row = $('#ft-ram-row');
+  if (!row) return;
+  const engId = $('#ft-engine') ? $('#ft-engine').value : 'dry_run';
+  const gpuOk = Boolean(state.ftSuggest && state.ftSuggest.gpu && state.ftSuggest.gpu.ok);
+  const needs = Boolean(state.ftSuggest && state.ftSuggest.settings && state.ftSuggest.settings.needs_ram);
+  row.hidden = !(engId === 'local' && (needs || !gpuOk));
+}
+
+async function refreshFtSuggest(useDefaults) {
+  const model = ftModelValue();
+  const ctx = Number($('#ft-context') ? $('#ft-context').value : 4096) || 4096;
+  const notes = $('#ft-suggest-notes');
+  try {
+    const data = await fetchJson('/api/finetune/suggest', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, context: ctx })
+    });
+    state.ftSuggest = data;
+    if (useDefaults && data.settings) {
+      const s = data.settings;
+      $('#ft-rank').value = s.lora_rank;
+      $('#ft-lr').value = s.learning_rate;
+      $('#ft-batch').value = s.batch_size;
+      $('#ft-grad').value = s.grad_accum;
+      $('#ft-steps').value = s.target_steps;
+      $('#ft-every').value = s.checkpoint_every;
+    }
+    if (notes) notes.textContent = (data.notes || []).join(' ');
+  } catch (e) {
+    if (notes) notes.textContent = e.message || 'Could not suggest settings.';
+  }
+  ftToggleRam();
+}
+
+async function saveFtDataset() {
+  const content = $('#ft-dataset-text') ? $('#ft-dataset-text').value : '';
+  const name = $('#ft-dataset-name') ? $('#ft-dataset-name').value.trim() : '';
+  if (!content.trim()) { showToast('Paste or load some text first.', true); return; }
+  try {
+    const res = await fetchJson('/api/finetune/datasets', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, content })
+    });
+    if (state.ftOptions) {
+      state.ftOptions.datasets = res.datasets || [];
+      populateFtDatasets(state.ftOptions);
+      const sel = $('#ft-dataset');
+      if (sel && res.dataset && res.dataset.path) sel.value = res.dataset.path;
+    }
+    if ($('#ft-dataset-text')) $('#ft-dataset-text').value = '';
+    if ($('#ft-dataset-name')) $('#ft-dataset-name').value = '';
+    const d = res.dataset || {};
+    showToast(`Saved ${d.name || 'dataset'} (${fmtNum(d.examples_count)} example(s)).`);
+  } catch (e) {
+    showToast(e.message || 'Could not save dataset', true);
+  }
+}
+
+async function loadFtDatasetFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    $('#ft-dataset-text').value = text;
+    $('#ft-dataset-name').value = file.name;
+    showToast(`Loaded ${file.name} into the text box. Press Save text as dataset.`);
+  } catch (e) {
+    showToast('Could not read that file: ' + (e.message || 'read error'), true);
+  }
+}
+
+async function startFtRun(ev) {
+  if (ev) ev.preventDefault();
+  const model = ftModelValue();
+  const dataset = ftDatasetValue();
+  if (!model) { showToast('Pick a base model or type a .gguf path first.', true); return; }
+  if (!dataset) { showToast('Pick a dataset or type a dataset path first.', true); return; }
+  const body = {
+    name: $('#ft-name') ? $('#ft-name').value.trim() : '',
+    model, dataset,
+    engine: $('#ft-engine') ? $('#ft-engine').value : 'dry_run',
+    context: Number($('#ft-context') ? $('#ft-context').value : 4096),
+    output_dir: $('#ft-output') ? $('#ft-output').value.trim() : '',
+    settings: {
+      lora_rank: Number($('#ft-rank').value),
+      learning_rate: Number($('#ft-lr').value),
+      batch_size: Number($('#ft-batch').value),
+      grad_accum: Number($('#ft-grad').value),
+      target_steps: Number($('#ft-steps').value),
+      checkpoint_every: Number($('#ft-every').value),
+      seed: 42,
+      ram_budget_pct: Number($('#ft-ram') ? $('#ft-ram').value : 60)
+    }
+  };
+  const btn = $('#ft-start');
+  btn.disabled = true;
+  btn.textContent = 'Starting...';
+  try {
+    const res = await fetchJson('/api/finetune/runs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const run = res.run || {};
+    state.ftSelected = run.run_id;
+    showToast(`Run started: ${run.run_id || 'saved'}.`);
+    await loadFtRuns();
+    await loadFtRunDetail(run.run_id);
+  } catch (e) {
+    showToast(e.message || 'Could not start the run', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Start run';
+  }
+}
+
+async function loadFtRuns() {
+  try {
+    const data = await fetchJson('/api/finetune/runs');
+    state.ftRuns = data.runs || [];
+    if (state.ftSelected && !state.ftRuns.some(r => r.run_id === state.ftSelected)) state.ftSelected = null;
+    renderFtRuns();
+  } catch (e) {
+    const box = $('#ft-runs');
+    if (box) { box.textContent = ''; box.append(el('p', { class: 'ft-empty' }, 'Could not read saved runs: ' + (e.message || 'request failed'))); }
+  }
+}
+
+function ftStatePill(stateName) {
+  const s = String(stateName || 'stopped');
+  return el('span', { class: 'ft-state ' + s }, FT_STATE_LABEL[s] || s);
+}
+
+function renderFtRuns() {
+  const box = $('#ft-runs');
+  const count = $('#ft-runs-count');
+  if (!box) return;
+  box.textContent = '';
+  if (count) count.textContent = `${state.ftRuns.length} on disk`;
+  if (!state.ftRuns.length) {
+    box.append(el('p', { class: 'ft-empty' }, 'No runs yet. Pick a dataset and press Start run. A dry run takes seconds and saves everything on disk.'));
+    return;
+  }
+  for (const run of state.ftRuns) {
+    const p = run.progress || {};
+    const stateName = run.state || p.state || 'stopped';
+    const pct = Math.max(0, Math.min(100, Number(p.percent || (stateName === 'completed' ? 100 : 0))));
+    const card = el('article', {
+      class: 'ft-run-card' + (state.ftSelected === run.run_id ? ' selected' : ''),
+      dataset: { runId: run.run_id },
+      onclick: () => { state.ftSelected = run.run_id; renderFtRuns(); loadFtRunDetail(run.run_id); }
+    });
+    const top = el('div', { class: 'ft-run-top' },
+      el('div', {}, el('strong', {}, run.name || run.run_id), el('small', {}, run.run_id)),
+      ftStatePill(stateName)
+    );
+    const meta = el('div', { class: 'ft-run-meta' },
+      el('span', { class: 'ft-tag ' + (run.engine === 'dry_run' ? 'dry' : 'local') }, FT_ENGINE_LABEL[run.engine] || run.engine),
+      el('span', { class: 'ft-tag' }, `ctx ${run.context >= 1024 ? (run.context / 1024) + 'k' : run.context}`),
+      el('span', { class: 'ft-tag' }, (run.model && run.model.name) || 'model'),
+      el('span', { class: 'ft-tag' }, (run.dataset && run.dataset.name) || 'dataset')
+    );
+    const bar = el('div', { class: 'ft-bar-row' },
+      el('div', { class: 'ft-bar' }, el('span', { style: `width:${pct.toFixed(1)}%` })),
+      el('b', {}, pct.toFixed(0) + '%')
+    );
+    const line = el('div', { class: 'ft-run-line' },
+      el('span', {}, `step ${fmtNum(p.step || 0)} / ${fmtNum(run.target_steps || p.target_steps || 0)}`),
+      el('span', {}, `loss ${p.loss != null ? p.loss : '—'}`),
+      el('span', {}, `${run.checkpoint_count || 0} checkpoint(s)`),
+      el('span', {}, fmtWhen(run.created))
+    );
+    const actions = el('div', { class: 'ft-run-actions' });
+    if (stateName === 'running') {
+      actions.append(
+        el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: (ev) => { ev.stopPropagation(); ftControl(run.run_id, 'pause'); } }, 'Pause'),
+        el('button', { class: 'btn btn-danger btn-xs', type: 'button', onclick: (ev) => { ev.stopPropagation(); ftControl(run.run_id, 'stop'); } }, 'Stop')
+      );
+    } else if (['paused', 'stopped', 'failed'].includes(stateName)) {
+      actions.append(
+        el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: (ev) => { ev.stopPropagation(); ftControl(run.run_id, 'resume'); } }, 'Resume')
+      );
+    }
+    actions.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: (ev) => { ev.stopPropagation(); state.ftSelected = run.run_id; renderFtRuns(); loadFtRunDetail(run.run_id); } }, 'Open'));
+    card.append(top, meta, bar, line, actions);
+    box.append(card);
+  }
+}
+
+async function loadFtRunDetail(runId, silent = false) {
+  if (!runId) return;
+  try {
+    const data = await fetchJson('/api/finetune/runs/' + encodeURIComponent(runId));
+    state.ftDetail = data.run;
+    renderFtDetail(data.run);
+  } catch (e) {
+    if (!silent) showToast(e.message || 'Could not read run detail', true);
+  }
+}
+
+function renderFtDetail(run) {
+  const card = $('#ft-detail-card');
+  const box = $('#ft-detail');
+  if (!card || !box) return;
+  card.hidden = false;
+  const p = run.progress || {};
+  const stateName = run.state || p.state || 'stopped';
+  $('#ft-detail-title').textContent = run.name || run.run_id;
+  const st = $('#ft-detail-state');
+  st.textContent = FT_STATE_LABEL[stateName] || stateName;
+  st.className = 'ft-state ' + stateName;
+  box.textContent = '';
+  const pct = Math.max(0, Math.min(100, Number(p.percent || (stateName === 'completed' ? 100 : 0))));
+  const meta = el('div', { class: 'ft-detail-meta' },
+    el('div', {}, el('span', {}, 'Run id'), el('strong', {}, run.run_id)),
+    el('div', {}, el('span', {}, 'Engine'), el('strong', {}, FT_ENGINE_LABEL[run.engine] || run.engine)),
+    el('div', {}, el('span', {}, 'Base model'), el('strong', {}, (run.model && run.model.path) || '—')),
+    el('div', {}, el('span', {}, 'Dataset'), el('strong', {}, `${(run.dataset && run.dataset.name) || '—'} · ${fmtNum((run.dataset || {}).examples_count)} example(s) · ~${fmtNum((run.dataset || {}).estimated_tokens)} tokens`)),
+    el('div', {}, el('span', {}, 'Context'), el('strong', {}, `${fmtNum(run.context)} tokens`)),
+    el('div', {}, el('span', {}, 'Checkpoints folder'), el('strong', {}, run.checkpoints_dir || '—')),
+    el('div', {}, el('span', {}, 'Created'), el('strong', {}, fmtWhen(run.created))),
+    el('div', {}, el('span', {}, 'Sessions'), el('strong', {}, String((run.sessions || []).length)))
+  );
+  box.append(meta);
+  const bar = el('div', { class: 'ft-bar-row' },
+    el('div', { class: 'ft-bar' }, el('span', { style: `width:${pct.toFixed(1)}%` })),
+    el('b', {}, pct.toFixed(0) + '%')
+  );
+  const line = el('div', { class: 'ft-run-line' },
+    el('span', {}, `step ${fmtNum(p.step || 0)} / ${fmtNum(run.target_steps || p.target_steps || 0)}`),
+    el('span', {}, `loss ${p.loss != null ? p.loss : '—'}`),
+    el('span', {}, `elapsed ${p.elapsed_s != null ? p.elapsed_s + ' s' : '—'}`),
+    el('span', {}, `session ${p.session || run.current_session || 1}`)
+  );
+  box.append(bar, line);
+  if (p.message) box.append(el('p', { class: 'ft-hint' }, p.message));
+  const actions = el('div', { class: 'ft-run-actions' });
+  if (stateName === 'running') {
+    actions.append(
+      el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => ftControl(run.run_id, 'pause') }, 'Pause'),
+      el('button', { class: 'btn btn-danger btn-xs', type: 'button', onclick: () => ftControl(run.run_id, 'stop') }, 'Stop')
+    );
+  } else if (['paused', 'stopped', 'failed'].includes(stateName)) {
+    actions.append(el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => ftControl(run.run_id, 'resume') }, 'Resume saved run'));
+  }
+  if (actions.childNodes.length) box.append(actions);
+  if (['paused', 'stopped', 'failed'].includes(stateName)) {
+    const more = el('input', { id: 'ft-more-steps', type: 'number', min: Number(p.step || 0) + 1, max: 100000, step: 1, placeholder: 'more steps (optional)', 'aria-label': 'New target steps for resume' });
+    box.append(el('div', { class: 'ft-resume-row' },
+      el('span', { class: 'ft-hint' }, `Saved at step ${fmtNum(p.step || 0)}. Resume continues from there in a new session.`), more
+    ));
+  }
+  const cpBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, `Checkpoints (${(run.checkpoints || []).length})`));
+  if ((run.checkpoints || []).length) {
+    const list = el('div', { class: 'ft-checkpoints' });
+    for (const c of run.checkpoints) {
+      list.append(el('div', { class: 'ft-checkpoint' },
+        el('span', {}, c.name + (c.step != null ? ` · step ${c.step}` : '')),
+        el('span', {}, `${fmtBytes(c.bytes)} · ${fmtWhen(c.modified)}`)));
+    }
+    cpBlock.append(list);
+  } else {
+    cpBlock.append(el('p', { class: 'ft-hint' }, 'No checkpoints yet. One is written every few steps and on pause or stop.'));
+  }
+  box.append(cpBlock);
+  const evBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, 'Recent events'));
+  const evList = el('div', { class: 'ft-events' });
+  const events = run.events_tail || [];
+  if (!events.length) evList.append(el('span', { class: 'ft-hint' }, 'No events recorded yet.'));
+  for (const ev of events.slice().reverse()) {
+    const bits = Object.entries(ev).filter(([k]) => k !== 'time').map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ');
+    evList.append(el('div', { class: 'ft-event' }, `${fmtWhen(ev.time)} · ${bits}`));
+  }
+  evBlock.append(evList);
+  box.append(evBlock);
+}
+
+async function ftControl(runId, action) {
+  const body = {};
+  if (action === 'resume') {
+    const more = $('#ft-more-steps');
+    if (more && more.value.trim()) body.target_steps = Number(more.value);
+  }
+  try {
+    const res = await fetchJson(`/api/finetune/runs/${encodeURIComponent(runId)}/${action}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (res.warning) showToast(res.warning, true);
+    else if (action === 'resume') showToast('Run resumed from its saved step.');
+    else showToast(action === 'pause' ? 'Run paused and checkpoint saved.' : 'Run stopped cleanly and checkpoint saved.');
+    state.ftSelected = runId;
+    await loadFtRuns();
+    await loadFtRunDetail(runId);
+  } catch (e) {
+    showToast(e.message || `Could not ${action} the run`, true);
+    await loadFtRuns();
+    await loadFtRunDetail(runId, true);
+  }
+}
+
+function openFtBrowser() {
+  const box = $('#ft-browser');
+  if (!box) return;
+  box.hidden = false;
+  browseFtTo($('#ft-output') ? $('#ft-output').value.trim() : '');
+}
+
+async function browseFtTo(path) {
+  const box = $('#ft-browser');
+  if (!box) return;
+  const url = '/api/finetune/browse' + (path ? '?path=' + encodeURIComponent(path) : '');
+  try {
+    const data = await fetchJson(url);
+    state.ftBrowsePath = data.path;
+    renderFtBrowser(data);
+  } catch (e) {
+    box.textContent = '';
+    box.append(el('p', { class: 'ft-hint' }, e.message || 'Could not open that folder.'));
+  }
+}
+
+function renderFtBrowser(data) {
+  const box = $('#ft-browser');
+  box.textContent = '';
+  const input = el('input', { type: 'text', value: data.path || '', spellcheck: false, 'aria-label': 'Checkpoint folder path' });
+  const head = el('div', { class: 'folder-browser-head' },
+    el('strong', {}, 'Pick a folder for checkpoints'),
+    input,
+    el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => browseFtTo(input.value.trim()) }, 'Open'),
+    data.parent ? el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => browseFtTo(data.parent) }, 'Up one level') : null,
+    el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => {
+      if ($('#ft-output')) $('#ft-output').value = data.path || '';
+      box.hidden = true;
+      showToast('Folder picked. Each run gets its own subfolder there.');
+    } }, 'Use this folder'),
+    el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => { box.hidden = true; } }, 'Close')
+  );
+  box.append(head);
+  const list = el('div', { class: 'folder-browser-list' });
+  for (const d of (data.drives || [])) list.append(el('button', { type: 'button', onclick: () => browseFtTo(d) }, 'Drive ' + d));
+  for (const f of (data.folders || [])) list.append(el('button', { type: 'button', onclick: () => browseFtTo(f.path) }, f.name + '/'));
+  if (!(data.folders || []).length) list.append(el('span', { class: 'ft-hint' }, 'No subfolders here.'));
+  box.append(list);
+}
+
 /* ---------------- Actions ---------------- */
 
 function armUnloadButton() {
@@ -878,11 +1350,33 @@ function bindEvents() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refreshAll(false);
   });
+
+  const ftForm = $('#ft-form');
+  if (ftForm) ftForm.addEventListener('submit', startFtRun);
+  const ftModelSel = $('#ft-model');
+  if (ftModelSel) ftModelSel.addEventListener('change', () => { if ($('#ft-model-custom')) $('#ft-model-custom').value = ''; refreshFtSuggest(true); });
+  const ftModelCustom = $('#ft-model-custom');
+  if (ftModelCustom) ftModelCustom.addEventListener('change', () => refreshFtSuggest(true));
+  const ftCtx = $('#ft-context');
+  if (ftCtx) ftCtx.addEventListener('change', () => refreshFtSuggest(true));
+  const ftEng = $('#ft-engine');
+  if (ftEng) ftEng.addEventListener('change', updateFtEngineNote);
+  const ftDsSel = $('#ft-dataset');
+  if (ftDsSel) ftDsSel.addEventListener('change', () => { if ($('#ft-dataset-path')) $('#ft-dataset-path').value = ''; });
+  const ftDsSave = $('#ft-dataset-save');
+  if (ftDsSave) ftDsSave.addEventListener('click', saveFtDataset);
+  const ftDsFile = $('#ft-dataset-file');
+  if (ftDsFile) ftDsFile.addEventListener('change', () => loadFtDatasetFile(ftDsFile.files && ftDsFile.files[0]));
+  const ftRam = $('#ft-ram');
+  if (ftRam) ftRam.addEventListener('input', () => { if ($('#ft-ram-val')) $('#ft-ram-val').textContent = ftRam.value + '%'; });
+  const ftBrowseBtn = $('#ft-output-browse');
+  if (ftBrowseBtn) ftBrowseBtn.addEventListener('click', openFtBrowser);
 }
 
 async function init() {
   initTabs();
   bindEvents();
+  initFinetune();
   await refreshAll(false);
   setInterval(() => {
     if (!document.hidden) loadStatus();
@@ -890,6 +1384,11 @@ async function init() {
   setInterval(() => {
     if (!document.hidden) loadGraph();
   }, 30000);
+  setInterval(() => {
+    if (document.hidden || state.activeTab !== 'finetune') return;
+    loadFtRuns();
+    if (state.ftSelected) loadFtRunDetail(state.ftSelected, true);
+  }, 1400);
 }
 
 document.addEventListener('DOMContentLoaded', init);
