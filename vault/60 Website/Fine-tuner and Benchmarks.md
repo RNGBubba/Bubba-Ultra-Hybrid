@@ -116,3 +116,13 @@ Tab 08 is the place to benchmark a base model, fine-tune it, then benchmark the 
 - [[Phase 9 - Log]]
 - [[Words List]]
 - [[Index]]
+
+## Auto-merge, snapshots and rollback (pass 57)
+
+- **Switch**: a checkbox **Auto-merge after a completed run** (default on) in the run form and `auto_merge` in `config\finetune.json`. A run keeps the value it started with.
+- **After a real run completes**: the service runs the target's export chain by itself, verifies the new GGUF (size, magic, `gguf-dump` header read), snapshots the old active file and config lines into `backups\auto-merge\<target>\<snapshot-id>`, copies the new file under a temp name and swaps the name in one step, updates the config keys and regenerates `llama-swap.yaml`. One active file per part. Failed/stopped runs and dry runs never auto-export. A failed export keeps the old model and marks the run **Trained, export failed** with the exact error.
+- **Tab card 'Current merged models, snapshots and rollback'**: current active file per part, what auto does, where it stops for the owner, and the snapshot list with a **Rollback** button that puts the previous file and config lines back. `backups\main` is never deleted; snapshots count under the 400 GB cap; newest 5 per part are kept.
+- **Per target**: chat 4B and drafter 0.8B/2B swap into their active files; MTP head swap sets `drafting.mtp_head` and leaves the draft-acceptance check for the owner; 9B sidecar converts the LoRA adapter (no merge on this PC) and sets `lora` in `config\ornith.json`; embedder export is auto but the `memory.db` backup, re-embed and recall check stay behind **Switch memory embedder** (a failed recall rolls back); reranker and vision take effect at the next server start.
+- **New routes**: `GET /api/finetune/models`, `POST /api/finetune/auto-merge`, `POST /api/finetune/rollback`, `POST /api/finetune/embedder/switch`.
+- **Not yet run for real**: every real training run and auto-merge, and the live embedder switch (the re-embed and recall commands are `embedder_reembed_command` / `embedder_recall_command` in `config\finetune.json`).
+- Full record: `GamePlan\57-auto-merge-snapshots-rollback.md`. Links: [[Trainer Sidecars Build]].
