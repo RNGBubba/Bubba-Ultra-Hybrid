@@ -689,7 +689,7 @@ def vault_current_statements_check():
         # "through 18", "18 fix passes" and "fix passes up to 17".
         claims = []
         for m in re.finditer(
-                r"fix\s+passes\s+((?:\d+[A-Za-z]?(?:\s*(?:,|and|to|through|up\s+to\s+pass|up\s+to|\u2013|-)\s*)?)+)",
+                r"(?:fix\s+)?passes\s*[:(\[]?\s*((?:\d+[A-Za-z]?(?:\s*(?:,|and|to|through|up\s+to(?:\s+pass)?|up\s+through(?:\s+pass)?|\.\.\.|\u2026|\u2013|-)\s*)?)+)",
                 line, re.I):
             nums = re.findall(r"\d+", m.group(1))
             if not nums:
@@ -697,13 +697,14 @@ def vault_current_statements_check():
             # A list counts as a total only when it starts at pass 1 or is
             # followed by "done"; a historical mention such as "fix passes 3A
             # and 3B" in a phase story is not a current total.
-            if nums[0] == "1" or re.match(r"\s+done\b", line[m.end():], re.I):
+            if nums[0] == "1" or re.match(r"\s*[)\]]?\s*,?\s*done\b", line[m.end():], re.I):
                 claims.append(int(nums[-1]))
-        for pat in (r"fix\s+passes\s+up\s+to\s+(?:pass\s+)?(\d+)\b",
-                    r"\bup\s+to\s+pass\s+(\d+)\b",
-                    r"\b(\d+)\s+fix\s+passes\b"):
+        for pat, grp in ((r"fix\s+pass\s+(\d+)\s*(?:to|through|up\s+to|up\s+through|\u2013|-)\s*(?:pass\s+)?(\d+)", 2), (r"fix\s+pass\s+(\d+)\s+done\b", 1),
+                         (r"\bup\s+(?:to|through)\s+pass\s+(\d+)\b", 1), (r"fix\s+passes\s+up\s+(?:to|through)\s+(?:pass\s+)?(\d+)\b", 1),
+                         (r"\bthrough\s+pass\s+(\d+)\b", 1), (r"\b(\d+)\s+fix\s+passes\b", 1), (r"\b(?:fix\s+)?pass\s+count\s*(?:is|of|=|:)?\s*(\d+)\b", 1),
+                         (r"\bnumber\s+of\s+(?:fix\s+)?passes\s*(?:is|of|=|:)?\s*(\d+)\b", 1), (r"fix\s+passes\s+done\s*[:=]?\s*(\d+)\b", 1)):
             for m in re.finditer(pat, line, re.I):
-                claims.append(int(m.group(1)))
+                claims.append(int(m.group(grp)))
         bullet = old_bullet(line)
         for claim in claims:
             if bullet is not None and claim == bullet and claim < latest:
@@ -711,7 +712,6 @@ def vault_current_statements_check():
             if claim != latest:
                 fail(rel, i, line, f"stale pass claim {claim} (latest is {latest})")
                 return
-
     def check_current_count_pointers(rel, i, line):
         # Fix pass 19: every "current counts" pointer in the summary notes is
         # read, including pointers inside historical bullets and sections.
@@ -909,15 +909,15 @@ def _parse_ref_ranges(spec):
 def _symbol_like_token(tname, line, end):
     """Fix pass 19: True when a backticked name looks like a code symbol.
 
-    A plain word such as `hello` is prose. A dotted name, a name with an
-    underscore or digit, a mixed-case or all-caps name, or a name followed by
-    an open parenthesis is a code symbol.
+    A plain all-lowercase word such as `hello` is prose. A dotted name, a
+    name with an underscore or digit, a name with any uppercase letter, or a
+    name followed by an open parenthesis is a code symbol.
     """
     if "." in tname or "_" in tname:
         return True
     if any(ch.isdigit() for ch in tname):
         return True
-    if any(ch.isupper() for ch in tname[1:]) or (len(tname) > 1 and tname.isupper()):
+    if any(ch.isupper() for ch in tname):
         return True
     if end < len(line) and line[end] == "(":
         return True
@@ -1093,7 +1093,7 @@ def report_line_refs_check():
 
 BACKUP_PATH_RE = re.compile(r"`((?:[A-Za-z]:)?backups[\\/][^`\n]+)`")
 BACKUP_HISTORY_RE = re.compile(
-    r"rotat|reus|delet|remov|no longer|oldest|older|was |gone|replaced|already exists",
+    r"\b(?:rotat\w*|reus\w*|delet\w*|remov\w*|replaced|oldest|older|gone|no longer)\b",
     re.I)
 
 

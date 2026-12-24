@@ -33,10 +33,10 @@ Every command runs from `E:\Bubba` with `python -B`. The pass-18 proof harness i
 
 | Item | What it was | What changed | Proof command | Exit code |
 | --- | --- | --- | --- | --- |
-| A FAIL 1 + B FAIL 2: statement wording gap | "fix passes up to pass 17 done" on `vault\Index.md:23` passed check 13 while the section sentence stayed current. | `check_pass_claim` in `vault_current_statements_check` now reads any pass list, pass count or upper bound (comma, "and", "to", "through", dash, "up to pass", "up to", "N fix passes") and fails when the stated pass is not the latest pass 19. Historical bullets keep the old-bullet exception. | `python -B logs\fix-pass19-proofs.py p19_up_to_pass17 p19_up_to_pass17_free p19_pass_count` | 1 per probe (expected); only `vault_current_statement_lines` false, `.fail` JSON `exit_code: 1`, `failure_summary`, no traceback; positive controls `p19_stale_index_old`, `p19_stale_section`, `p19_pass18_index_line` still fail |
+| A FAIL 1 + B FAIL 2: statement wording gap | "fix passes up to pass 17 done" on `vault\Index.md:23` passed check 13 while the section sentence stayed current. | `check_pass_claim` in `vault_current_statements_check` now reads any pass list, pass count or upper bound (comma, "and", "to", "through", dash, ellipsis, colon or parentheses, "passes 1 to 17", "fix passes up to/through 17", "fix pass 1 to 17 done", "up to/through pass 17", "N fix passes", pass count and number of passes) and fails when the stated pass is not the latest pass 19. Historical bullets keep the old-bullet exception. | `python -B logs\fix-pass19-proofs.py p19_up_to_pass17 p19_up_to_pass17_free p19_pass_count p19_passes_1_to_17 p19_colon_1_to_17 p19_singular_range p19_paren_range p19_up_through p19_index_passes_1_to_17` | 1 per probe (expected); only `vault_current_statement_lines` false, `.fail` JSON `exit_code: 1`, `failure_summary`, no traceback; positive controls `p19_stale_index_old`, `p19_stale_section`, `p19_pass18_index_line` still fail |
 | B FAIL 1: stale current counts pointers | `vault\Start Here.md:67` pointed at pass 15 and `vault\80 Work on the project\Logs\Phase 9 - Log.md:812,914,1101,1203,1245` pointed at section 31; check 13 did not read them. | Check 13 now calls `check_current_count_pointers` on every line of Index, Start Here, Decision and Phase 9 - Log, including historical bullets and log sections. The Start Here pointer now names fix pass 19 and the five log pointers name section 42 with current pass sections; the historical doc-sync sentence at log line 1468 now says "counts then in section 30". | `python -B logs\fix-pass19-proofs.py p19_stale_counts_start_here p19_stale_counts_log` | 1 per probe (expected); only `vault_current_statement_lines` false; message names the stale pointer |
 | B FAIL 3: report 40 cited a rotated-away backup | `GamePlan\40-power-cut-check.md:110` cited `backups\slot2\2026-12-22\...` which pass 18's rotation deleted. | Report 40 now says the slot was rotated away, cites `logs\fix-pass18-backup.txt` for the rotation, `GamePlan\42-fix-pass18.md` section G for pass-18 state, and live evidence `logs\fix-pass18-control-scan.txt` / `.json` on the Git blob from commit `4c7a0b6`; it defines hex byte codes and C0-only. New check 14 `report_backup_paths` fails a report that cites a missing backup path without a rotation/deletion note (swarm audit reports stay out of scope by design). | `python -B logs\fix-pass19-proofs.py p19_missing_backup_path p19_rotated_backup_ok` | 1 for the dead citation (expected), 0 for the rotated note; only `report_backup_paths` false |
-| B FAIL 4: backticked prose claimed not a symbol | `GamePlan\42-fix-pass18.md:31` said ordinary prose words in backticks are not symbols, but a probe with `` `hello` `` beside a valid ref failed. | `report_line_refs_check` now uses `_symbol_like_token`: a plain backticked word (letters only, no dot, underscore, digit, internal capital or call parenthesis) is prose and is not treated as a symbol; dotted names, names with an underscore or digit, mixed-case/all-caps names and names followed by `(` still pair. Report 42's sentence now says exactly that. | `python -B logs\fix-pass19-proofs.py p19_prose_word_ok p19_real_symbol_stale_fail p19_real_symbol_mixed_span_fail` | 0 for `` `hello` `` beside a valid ref (both separate and mixed span, expected); 1 for a real symbol with a stale ref (expected), only `report_line_refs` false |
+| B FAIL 4: backticked prose claimed not a symbol | `GamePlan\42-fix-pass18.md:31` said ordinary prose words in backticks are not symbols, but a probe with `` `hello` `` beside a valid ref failed. | `report_line_refs_check` now uses `_symbol_like_token`: a plain all-lowercase backticked word (letters only, no uppercase letter, dot, underscore, digit or call parenthesis) is prose and is not treated as a symbol; names with any uppercase letter, a dot, an underscore or a digit, or a name followed by `(` still pair. Report 42's sentence now says exactly that. | `python -B logs\fix-pass19-proofs.py p19_prose_word_ok p19_real_symbol_stale_fail p19_real_symbol_mixed_span_fail` | 0 for `` `hello` `` beside a valid ref (both separate and mixed span, expected); 1 for a real symbol with a stale ref (expected), only `report_line_refs` false |
 | A WARN 1 + B WARN 1 + B NOTE 2: scratch copy description | Report 42 section C said the harness copies no `logs`/`backups`, but it copies both; the harness docstring said it removes the scratch tree and `main()` did not. | Report 42 section C now describes the real copy (only `.git`, `models`, `tools`, `private`, `BaseResearch`, `tmp`, `__pycache__` skipped, so live `logs` and `backups` are copied; empty `logs`/`tmp` created only when absent; a copy without them fails the clean baseline with 2 misses). The pass-18 harness `main()` now removes the scratch tree in a `finally` wrapper. Audit proof of the old wrong copy: `logs\round19-b-upto-probe.json` (`method_42C_scratch`, 2 misses). | `python -B logs\fix-pass18-proofs.py clean_baseline` | 0; 14/14 checks true, 0 misses, scratch tree absent after the run |
 | B WARN 2: undefined terms | Report 42 used C0-only, hex byte codes, cut window and uncited without definitions; probe and harness had no Words List row. | Report 42 section A defines all of them; `vault\90 Reference\Words List.md` adds C0-only count, hexadecimal (hex), cut window, uncited, probe, harness, crash path and backup rotation; Start Here and Decision add short plain definitions at first use. | `python -B logs\fix-pass19-proofs.py p19_docs_facts` | 0 |
 | B WARN 3: pass-18 auditor record missing | The `freebuff_auditor` audit that pass 18 reported had no file record. | Section D records what it is, the three fixes taken with their verification commands and exit codes, and the two cleanups skipped with reasons; report 42 section I points to it. | `python -B logs\fix-pass19-audit-record-check.py` | 0; evidence `logs\fix-pass19-audit-record-check.json` |
@@ -55,18 +55,27 @@ Harness `logs\fix-pass19-proofs.py` rebuilds `E:\Bubba_r19fix_scratch` from the 
 | p19_up_to_pass17 | Index line 23: current pass list replaced by "fix passes up to pass 17 done", section sentence stays current | fail | 1 | OK: only vault_current_statement_lines false; issue "stale pass claim 17 (latest is 19)" |
 | p19_up_to_pass17_free | free-text line "probe note: fix passes up to pass 17 done" in the Decision current section | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
 | p19_pass_count | free-text line "probe note: 17 fix passes done" in the Decision current section | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
+| p19_passes_1_to_17 | free-text line "probe note: passes 1 to 17 done" in the Decision current section | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
+| p19_colon_1_to_17 | free-text line "probe note: fix passes: 1 to 17 done" | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
+| p19_singular_range | free-text line "probe note: fix pass 1 to 17 done" | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
+| p19_paren_range | free-text line "probe note: fix passes (1-17) done" | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
+| p19_up_through | free-text line "probe note: up through pass 17 done" | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
+| p19_index_passes_1_to_17 | Index line 23 pass list replaced with "passes 1 to 17 done" | fail | 1 | OK: only vault_current_statement_lines false; stale pass claim 17 |
 | p19_stale_index_old | restore the exact old `Index.md:23` line from commit `340cec9` (pass 16, section 35) | fail | 1 | OK: vault_current_statement_lines and vault_current_pass_statements false; stale pass claim 16 |
 | p19_pass18_index_line | restore the pass-18 `Index.md:23` line from commit `9eef892` (pass 18 done, section 41) | fail | 1 | OK: vault_current_statement_lines and vault_current_pass_statements false; stale pass claim 18 |
 | p19_stale_section | Decision status current counts section 42 changed to section 35 | fail | 1 | OK: only vault_current_statement_lines false; current counts point at section 35 |
 | p19_stale_counts_start_here | Start Here line 67 "fix pass 19 line above" changed to "fix pass 15 line above" | fail | 1 | OK: only vault_current_statement_lines false; current counts point at fix pass 15 |
 | p19_stale_counts_log | one historical log line "current counts are in section 42" changed to "section 31" | fail | 1 | OK: only vault_current_statement_lines false; current counts point at section 31 |
 | p19_missing_backup_path | append a report 40 line citing the dead `backups\slot2\2026-12-22\...\Phase 9 - Log.md` path with no rotation note | fail | 1 | OK: only report_backup_paths false; 1 missing entry in report 40 |
+| p19_missing_backup_folder | append a report 40 line citing the dead slot path and the word "folder" (old regex passed on "older" inside "folder") | fail | 1 | OK: only report_backup_paths false; 1 missing entry in report 40 |
 | p19_rotated_backup_ok | append a report 40 line citing the same dead path and saying it was rotated away | pass | 0 | OK: 14/14 true, 0 misses |
 | p19_prose_word_ok | append a report line with a valid ref and `` `hello` `` as a separate word and in a mixed span | pass | 0 | OK: 14/14 true, 0 misses |
 | p19_real_symbol_stale_fail | stale ref (line 757) beside `` `sg.run_guarded` `` | fail | 1 | OK: only report_line_refs false; 1 miss in report 31 |
 | p19_real_symbol_mixed_span_fail | one code span holding `` `sg.run_guarded` `` and stale ref line 757 | fail | 1 | OK: only report_line_refs false; 1 miss in report 31 |
+| p19_real_symbol_path_stale_fail | stale ref (line 757) beside `` `Path` `` | fail | 1 | OK: only report_line_refs false; 1 miss in report 31 |
+| p19_real_symbol_none_stale_fail | stale ref (line 757) beside `` `None` `` | fail | 1 | OK: only report_line_refs false; 1 miss in report 31 |
 | p19_crash_broken_copy | scratch `service_guard.py` drops crash-path claim release; scratch guard suite runs | fail | 1 | OK: 116/118 true, both crash checks false, guard exit 1 |
-| p19_docs_facts | report 40/42 corrections, Words List rows, README shape, current vault statements | pass | 0 | OK: all 11 fact checks true |
+| p19_docs_facts | report 40/42 corrections, Words List rows, README shape, current vault statements | pass | 0 | OK: all 13 fact checks true |
 
 ## D. Pass-18 `freebuff_auditor` audit record
 
@@ -87,17 +96,17 @@ Harness `logs\fix-pass19-proofs.py` rebuilds `E:\Bubba_r19fix_scratch` from the 
 
 | Round | Passed | Claim files after | Duration (s) |
 | --- | --- | --- | --- |
-| 1 | 18/18 | 0 | 161.7 |
-| 2 | 18/18 | 0 | 160.7 |
-| 3 | 18/18 | 0 | 166.6 |
-| 4 | 18/18 | 0 | 149.1 |
-| 5 | 18/18 | 0 | 137.3 |
-| 6 | 18/18 | 0 | 132.8 |
-| 7 | 18/18 | 0 | 140.2 |
-| 8 | 18/18 | 0 | 145.7 |
-| 9 | 18/18 | 0 | 148.1 |
-| 10 | 18/18 | 0 | 138.3 |
-| **Total** | **180/180** | **0 every round** | **1480.5** |
+| 1 | 18/18 | 0 | 132.9 |
+| 2 | 18/18 | 0 | 129.6 |
+| 3 | 18/18 | 0 | 127.5 |
+| 4 | 18/18 | 0 | 130.3 |
+| 5 | 18/18 | 0 | 131.2 |
+| 6 | 18/18 | 0 | 133.1 |
+| 7 | 18/18 | 0 | 132.6 |
+| 8 | 18/18 | 0 | 134.5 |
+| 9 | 18/18 | 0 | 150.6 |
+| 10 | 18/18 | 0 | 215.3 |
+| **Total** | **180/180** | **0 every round** | **1417.6** |
 
 ## F. Fresh solo suites, proof harness rerun and state
 
@@ -118,8 +127,8 @@ Harness `logs\fix-pass19-proofs.py` rebuilds `E:\Bubba_r19fix_scratch` from the 
 
   Vault details: 272 public files scanned, 42 vault notes, 69 docs checked by the line-ref check, 1135 line refs, 693 unpaired refs, 0 misses, 0 statement issues, 0 missing backup paths, 0 control/forbidden/drive hits, 0 unresolved wikilinks; README 74 lines, 6 sections, loop rows 17, 18 and 19 present.
 
-- **Pass-19 proof harness:** command `python -B logs\fix-pass19-proofs.py` exits 0; `ALL_OK=True`, 16/16 cases true (`logs\fix-pass19-proofs-run.out`, `logs\fix-pass19-proofs-run.rc` = 0, summary `logs\fixpass19-proofs\summary.json`); scratch `E:\Bubba_r19fix_scratch` removed at the end.
-- **Pass-18 proof harness rerun:** command `python -B logs\fix-pass18-proofs.py` exits 0; `ALL_OK=True`, 26/26 cases true (`logs\fix-pass19-proofs18-run.out`, `logs\fix-pass19-proofs18-run.rc` = 0, summary `logs\fixpass18-proofs\summary.json`); scratch `E:\Bubba_r18fix_scratch` removed at the end. Only live-state expectations were updated for pass 19 (vault check 13 -> 14, pass-19 vault text, crash-test anchor).
+- **Pass-19 proof harness:** command `python -B logs\fix-pass19-proofs.py` exits 0; `ALL_OK=True`, 25/25 cases true (`logs\fix-pass19-proofs-run.out`, `logs\fix-pass19-proofs-run.rc` = 0, summary `logs\fixpass19-proofs\summary.json`); scratch `E:\Bubba_r19fix_scratch` removed at the end.
+- **Pass-18 proof harness rerun:** command `python -B logs\fix-pass18-proofs.py` exits 0; `ALL_OK=True`, 26/26 cases true (`logs\fix-pass19-proofs18-run.out`, `logs\fix-pass19-proofs18-run.rc` = 0, summary `logs\fixpass18-proofs\summary.json`); scratch `E:\Bubba_r18fix_scratch` removed at the end. The pass-18 harness needed these pass-19 updates: clean baseline 13 -> 14 checks, stale section-pointer anchor 41 -> 42, stale-ref GOOD line 1049 -> 1138, claim-cleanup patch anchor now includes the release call, report-40 rotated-citation checks, historical docs checks pinned to commit `47bacd6`, and a false-check allowance for the extra `vault_current_pass_statements` failure on stale Index probes.
 - **Audit record check:** command `python -B logs\fix-pass19-audit-record-check.py` exits 0, all four checks true (`logs\fix-pass19-audit-record-check.json`).
 - **Running state:** `llama-swap -validate` exits 0 with `config is valid: 7 model(s), 0 peer(s)` (`logs\fix-pass19-llama-validate.out`; no server or model started); memory DB SHA-256 `6356f90e...` and graph DB SHA-256 `03143c71...` match the pass-18 fresh guard result, with no WAL or SHM files; `tmp\_test_port_claims` is empty; the 19 older `tmp\` items are present untouched; ports 8080 to 8089 closed; no Python or llama process left; both scratch trees absent; working tree clean after the pass-19 commit.
 
@@ -133,8 +142,8 @@ Harness `logs\fix-pass19-proofs.py` rebuilds `E:\Bubba_r19fix_scratch` from the 
 ## H. Backup, state and commit
 
 - **Backup:** `logs\fix-pass19-backup-run.out` PASS, slot4 / 2026-12-23, 195 files / 4,266,824 bytes; backups total 33,933,340 -> 34,067,896 bytes, cap 400 GB; main backup untouched.
-- **State:** fresh solo suites 428/428 checks true (guard 118/118, graph 20/20, memory 68/68, config 79/79, paths 40/40, stop 33/33, logic 20/20, smoke 36/36, vault 14/14); ten two-copy rounds 180/180 with an empty claim folder after every round; `logs\fix-pass19-proofs.py` ALL_OK=True 16/16; `logs\fix-pass18-proofs.py` ALL_OK=True 26/26; `logs\fix-pass19-audit-record-check.py` exit 0; `llama-swap -validate` exit 0; DB hashes match pass 18 (memory `6356f90e...`, graph `03143c71...`, no WAL/SHM); `tmp\_test_port_claims` empty; 19 old `tmp\` items present; ports 8080 to 8089 closed; no Python or llama process left; scratch trees absent; working tree clean after commit.
-- **Git:** pass-18 HEAD was `9eef892f28f8a74e90f1dc8e5a3eeb3b4d6119d0`; the pass-19 commit is the HEAD that adds this report (author MrBubba <mrbubba@localhost>, not pushed; its hash is in the final reply).
+- **State:** fresh solo suites 428/428 checks true (guard 118/118, graph 20/20, memory 68/68, config 79/79, paths 40/40, stop 33/33, logic 20/20, smoke 36/36, vault 14/14); ten two-copy rounds 180/180 with an empty claim folder after every round; `logs\fix-pass19-proofs.py` ALL_OK=True 25/25; `logs\fix-pass18-proofs.py` ALL_OK=True 26/26; `logs\fix-pass19-audit-record-check.py` exit 0; `llama-swap -validate` exit 0; DB hashes match pass 18 (memory `6356f90e...`, graph `03143c71...`, no WAL/SHM); `tmp\_test_port_claims` empty; 19 old `tmp\` items present; ports 8080 to 8089 closed; no Python or llama process left; scratch trees absent; working tree clean after commit.
+- **Git:** pass-18 HEAD was `9eef892f28f8a74e90f1dc8e5a3eeb3b4d6119d0`; pass-19 commit `d891a4df6f045bd02a8aba83da919c4706679c43` adds this report and the pass-19 fixes; the section J audit follow-up commit is the final HEAD (author MrBubba <mrbubba@localhost>, not pushed; both hashes are in the final reply).
 
 ## I. Limits and what was not proved
 
@@ -144,3 +153,15 @@ Harness `logs\fix-pass19-proofs.py` rebuilds `E:\Bubba_r19fix_scratch` from the 
 - The pass-18 `freebuff_auditor` run was chat-only; its record rests on the pass-18 session report and the saved verification logs named in section D.
 - Swarm audit reports remain out of the backup-path and line-ref scope by design, because audit snapshots quote old paths and refs as findings.
 - `llama-swap -validate` validates the config only; it does not start a server or load a model.
+
+## J. Audit follow-up (post-commit `freebuff_auditor` run)
+
+One read-only `freebuff_auditor` run ran alone after commit `d891a4d`; it scored spec 6, design 5, correctness 6 and quality 5 and named four worthwhile gaps. All four are fixed before the follow-up commit:
+
+- **Pass-claim wordings:** the checker now reads plural and singular ranges and counts: "passes 1 to 17 done", "fix passes: 1 to 17 done", "fix pass 1 to 17 done", "fix passes (1-17) done", "up through pass 17 done", "fix passes up to 17", pass count and number-of-passes forms; ellipsis lists are read too. New proof cases: p19_passes_1_to_17, p19_colon_1_to_17, p19_singular_range, p19_paren_range, p19_up_through, p19_index_passes_1_to_17.
+- **Real single-word symbols:** `_symbol_like_token` now pairs any name with an uppercase letter, so `Path` and `None` are symbols; `hello` stays prose. Report 42, the log section 42 bullet, the Phase 9 tests note, the README rule and section B row now state the lowercase-only rule. New proof cases: p19_real_symbol_path_stale_fail, p19_real_symbol_none_stale_fail.
+- **Backup history words:** `BACKUP_HISTORY_RE` now uses word boundaries (rotation, reuse, deletion, removal, replaced, oldest, older, gone, no longer); "older" inside "folder", broad "was " and "already exists" no longer pass. Reports 13 line 5 and 31 line 8 now say their missing slot copies were rotated away. New proof case: p19_missing_backup_folder.
+- **Report and harness accuracy:** section F now lists the actual pass-18 harness changes for pass 19 (including the false-check allowance); the unused helper in the pass-19 proof harness is removed. Proof cases grew from 16 to 25; final rerun totals are in section F and the final reply.
+- **Skipped design cleanups:** splitting the 1138-line vault checker, deduplicating the three claim-release blocks in `run_guarded`, and extracting the inline crash checks from the 2194-line guard test were skipped for the same reason as section D (line-reference churn across all reports and notes, behavior already covered by checks and proofs); they remain follow-up work.
+- **Backup before these edits:** `logs\fix-pass19-audit-followup-backup-run.out` PASS, slot5 / 2026-12-23, 195 files / 4,375,451 bytes; backups total 34,288,862 bytes; main backup untouched. Log: `logs\fix-pass19-audit-followup-backup.txt`.
+- **Follow-up rerun:** fresh solo suites 428/428 with all nine exit 0; ten two-copy rounds 180/180 with an empty claim folder after every round (round durations in section E, table updated after these edits); pass-19 proof harness 25/25 ALL_OK; pass-18 proof harness 26/26 ALL_OK; live vault check 14/14; claim folder empty; ports 8080 to 8089 closed; no Python or llama process left; scratch trees absent; working tree clean after the follow-up commit.

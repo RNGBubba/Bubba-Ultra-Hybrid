@@ -2,7 +2,7 @@
 
 Date: 2026-12-21. Author: fix pass 4B (docs chat). Source audit: `12-swarm-round4-c-docs.md` (FAIL 4, WARN 7, NOTE 8). Code and test inputs: `12-swarm-round4-a-code.md`, `12-swarm-round4-b-tests.md`.
 
-Scope: docs, root files, `LICENSES/`, vault notes and two config files (`config/paths.json`, `config/llama-swap.yaml`) only. No GPU work, no model load, no stack start. `scripts/`, website and test files belong to the code chat and were not edited. Backup: `backups/slot3/2026-12-21-pass4b/` (24 files copied before edits; `scripts/backup.py` reported that the dated slot folder already exists).
+Scope: docs, root files, `LICENSES/`, vault notes and two config files (`config/paths.json`, `config/llama-swap.yaml`) only. No GPU work, no model load, no stack start. `scripts/`, website and test files belong to the code chat and were not edited. Backup: `backups/slot3/2026-12-21-pass4b/` (24 files copied before edits; `scripts/backup.py` reported that the dated slot folder already exists; that manual slot copy has since been rotated away by later backup runs).
 
 Git: one docs commit, author `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. The commit hash is in the final chat message (a file cannot contain its own hash).
 
