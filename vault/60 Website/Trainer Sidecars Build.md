@@ -110,3 +110,5 @@ When a real run completes and auto-merge is on, the Fine-tuner runs that target'
 - [[Words List]]
 - [[Index]]
 - [[Start Here]]
+
+Pass 58 sets the real embedder switch commands in `config\finetune.json`: `embedder_reembed_command` (`scripts\reembed_memory.py`, one transaction over all chunks, backup gate, `--plan-only`, `--check`) and `embedder_recall_command` (`scripts\recall_check.py`, the existing 18-check recall set with the 120-fact option, non-zero below the 18/18 baseline). Record: `GamePlan\58-reembed-recall-commands.md`.
