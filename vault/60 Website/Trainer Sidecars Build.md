@@ -1,6 +1,6 @@
 # Trainer Sidecars Build
 
-Status: **built 2026-12-24**; pass 53 added the three small base downloads and the embed/rerank and 9B export routes; pass 54 added the MTP head trainer, the vision projector trainer, the 9B `--lora` config option and the sharded merge plan; pass 55 downloaded the last two bases (drafter 2B, Ornith 9B), installed Pillow 13.0.0 into the training Python and added the `--kind vision` image + caption data path with a 2-image sample set, so all eight parts now show weights present and can start (still no training run, no GPU test, no model load, no server). Build record: `GamePlan\52-trainer-sidecars-build.md`; pass 53 record: `GamePlan\53-trainer-bases-and-export-routes.md`; pass 54 record: `GamePlan\54-mtp-vision-lora-and-sharded-merge.md`; pass 55 record: `GamePlan\55-all-bases-pillow-vision-data.md`. Design: [[Trainer Sidecars Design]] (`GamePlan\49-trainer-sidecars-design.md`). Pre-edit backup: `backups\slot2\2026-12-25` (log `logs\pass52-backup.txt`, 214 files / 5,031,089 bytes, 2026-12-24 16:01:28).
+Status: **built 2026-12-24**; pass 53 added the three small base downloads and the embed/rerank and 9B export routes; pass 54 added the MTP head trainer, the vision projector trainer, the 9B `--lora` config option and the sharded merge plan; pass 55 downloaded the last two bases (drafter 2B, Ornith 9B), installed Pillow 13.0.0 into the training Python and added the `--kind vision` image + caption data path with a 2-image sample set, so all eight parts now show weights present and can start; pass 56 put the real llama.cpp b13435 conversion scripts into `training\llama.cpp` (142 files, manifest under `logs\`), installed `gguf` 0.19.0 into the training Python and rewired every target's export plan to real commands with real tool paths (still no training run, no GPU test, no model load, no build, no server). Build record: `GamePlan\52-trainer-sidecars-build.md`; pass 53 record: `GamePlan\53-trainer-bases-and-export-routes.md`; pass 54 record: `GamePlan\54-mtp-vision-lora-and-sharded-merge.md`; pass 55 record: `GamePlan\55-all-bases-pillow-vision-data.md`; pass 56 record: `GamePlan\56-real-export-commands.md`. Design: [[Trainer Sidecars Design]] (`GamePlan\49-trainer-sidecars-design.md`). Pre-edit backup: `backups\slot2\2026-12-25` (rotated away later; history only) (log `logs\pass52-backup.txt`, 214 files / 5,031,089 bytes, 2026-12-24 16:01:28).
 
 Part: Website. Folder: `60 Website\`. The owner starts every run himself from the website 07 Fine-tuner; nothing in this build starts training, exports or downloads by itself.
 
@@ -62,7 +62,7 @@ The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 L
 ## Checks run (light only)
 
 - `python -B -m py_compile` on the new and changed scripts: pass.
-- `python -B scripts/finetune_bench_test.py`: pass 52 **PASS 88/88**; pass 53 **PASS 94/94**; pass 54 **PASS 102/102**; after pass 55 **PASS 105/105** (new checks: all eight targets report weights present, all eight can start with status ready and no blockers, `--kind vision` builds rows with Pillow checks and rejects a broken image, the 2-image sample set builds 2 rows).
+- `python -B scripts/finetune_bench_test.py`: pass 52 **PASS 88/88**; pass 53 **PASS 94/94**; pass 54 **PASS 102/102**; pass 55 **PASS 105/105**; after pass 56 **PASS 108/108** (new checks: every target export plan is a complete command with existing tool paths and the right flags; `--plan-only` on both export scripts imports no torch; the conversion-script manifest lists every file with SHA-256).
 - `python -B scripts/fetch_trainer_bases.py --check-only`: `ok: true`, all sizes and large-file hashes match the manifests.
 - `scripts\trainer_data.py` light runs on the live data (read-only): 5 memory triples, 28 router rows, 1 formatted classifier row.
 - `python -B scripts/phase2_vault_check.py`: pass after the docs commit.
@@ -70,11 +70,28 @@ The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 L
 
 ## What waits for the owner's go
 
-- All six bases are on disk (pass 55 finished drafter 2B and Ornith 9B); nothing is left to download for training.
+- All six bases are on disk (pass 55 finished drafter 2B and Ornith 9B); nothing is left to download for training. The conversion scripts (llama.cpp b13435), `gguf` 0.19.0, `llama-quantize.exe` and `gguf-dump.exe` are in place since pass 56, so every export plan is a complete command; the first real export run per target still waits for the owner.
 - Start the first real GPU run per trainer from the website (2-step smoke for main 4B, embedder, reranker, drafter 0.8B, drafter 2B, Ornith 9B, MTP head, vision projector). Only the owner starts runs.
 - Replace the 2-image sample (`training\data\vision-sample`) with real images and captions for a real vision run (`scripts\trainer_data.py --kind vision`); Pillow is installed in the training Python.
 - Converter scripts in `training\llama.cpp` for chat, embed/rerank, `--mtp` and `--mmproj` exports; run the config generator with a real `--ornith-lora` adapter; the adapter conversion and any real sharded merge; the embedder database backup and re-embed at switch time.
 - Build the MTP-head and vision-projector trainers later (placeholders now).
+
+## Export commands now on disk (pass 56)
+
+Real tools: `training\llama.cpp\convert_hf_to_gguf.py` and `convert_lora_to_gguf.py` (llama.cpp b13435, commit `0c93da0d7`, 142 files, manifest `logs\pass56-llamacpp-scripts.json`), `gguf` 0.19.0 (+ `gguf-dump.exe` in `E:\venvs\bubba\Scripts`), `tools\llama.cpp\b13435\llama-quantize.exe`, `llama-server.exe` and `llama-mtmd-cli.exe` (version `1.2.0-dev (build 13435, commit 0c93da0d7)`). `export_trainer_target.py --plan-only` prints the exact commands and imports no torch.
+
+| Target | Export steps | New file in `models\` | Then (owner) |
+| --- | --- | --- | --- |
+| `main_4b` | merge -> convert `--outtype bf16 --no-mtp` -> `llama-quantize Q4_K_M` -> copy | `Bubba-4B-FT-<name>-Q4_K_M.gguf` | add entry in `phase3_slot_config.py` + `chat_models` in `config\website.json`; regenerate; restart |
+| `drafter_08b` | same with `Qwen3.5-0.8B` base | `Qwen3.5-0.8B-FT-<name>-Q4_K_M.gguf` | add entry; regenerate; restart |
+| `drafter_2b` | same with `Qwen3.5-2B` base | `Qwen3.5-2B-FT-<name>-Q4_K_M.gguf` | add entry; regenerate; restart |
+| `embedder_06b` | merge -> convert f16 -> `llama-quantize Q8_0` -> `gguf-dump` verify -> copy | `embed-<name>-Q8_0.gguf` | set `models.embed.path`; restart memory service; back up `memory\memory.db`; re-embed; 1024-number and recall check |
+| `reranker_06b` | merge (folder `Qwen3-Reranker-<name>`) -> convert f16 -> Q8_0 -> `gguf-dump` verify -> copy | `rerank-<name>-Q8_0.gguf` | set `models.rerank.path`; restart; test one relevant/irrelevant pair (no re-embed) |
+| `sidecar_9b` | `convert_lora_to_gguf.py <adapter> --base ... --outtype f16` -> copy (fallback: `merge_lora_sharded.py` -> convert -> Q4_K_M) | `Ornith-1.5-9B-FT-<name>-lora.gguf` | `phase3_slot_config.py --ornith-lora models/<file>`; restart; check Mode B/C memory and Code benchmark |
+| `mtp_4b` | patch `mtp.*` -> convert `--mtp --outtype bf16` -> `llama-quantize Q4_0` -> copy | `mtp-Qwen3.5-4B-FT-<name>-Q4_0.gguf` | set `drafting.mtp_head` in `config\drafter.json`; regenerate; restart; check draft acceptance |
+| `vision_4b` | patch `merger.*` -> convert `--mmproj --outtype f16` -> Q8_0 (or keep f16) -> copy | `mmproj-Qwen3.5-4B-FT-<name>-Q8_0.gguf` | add `--mmproj models/<file>` to the entry; regenerate; restart; ask one image question |
+
+Full details and logs: `GamePlan\56-real-export-commands.md`.
 
 ## Links
 

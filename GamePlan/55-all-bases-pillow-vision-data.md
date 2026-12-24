@@ -2,7 +2,7 @@
 
 Date: 2026-12-24. Owner request (after commit `1beb731`): every one of the eight parts can be started from the site. Four jobs: (1) download `Qwen3.5-2B` (drafter 2B) and `Ornith-1.5-9B` (sidecar 9B) with `scripts\fetch_trainer_bases.py` into their recorded `training\base\...` folders, resume-safe, sizes and SHA-256 verified, manifest per base, stop on one if a repo or revision does not resolve; then `--check-only` on all bases and a picker re-check; (2) install Pillow into `E:\venvs\bubba` (one small pip install, `--no-cache-dir`, cache under `training\cache`, record version and wheel hash); (3) add `--kind vision` to `scripts\trainer_data.py` (folder of images plus captions file, every image opened with Pillow) and a tiny 2-image sample set under `training\data\vision-sample\`; (4) picker and docs so all targets without a real blocker can start, with exact reasons for any refusal. Before: `GamePlan\54-mtp-vision-lora-and-sharded-merge.md`. Matching vault note: [[Trainer Sidecars Build]].
 
-Hard rules kept: no training run, no GPU test, no model load, no torch import in checks, no server started, no build or compile. Downloads and the Pillow install were allowed and are the only new things on disk. Pre-commit backup: `backups\slot1\2026-12-26` (log `logs\pass55-backup.txt`). `training\` and `logs\` stay out of git.
+Hard rules kept: no training run, no GPU test, no model load, no torch import in checks, no server started, no build or compile. Downloads and the Pillow install were allowed and are the only new things on disk. Pre-commit backup: `backups\slot1\2026-12-26` (rotated away later; history only; log `logs\pass55-backup.txt`). `training\` and `logs\` stay out of git.
 
 ## 1. Bases on disk now
 
