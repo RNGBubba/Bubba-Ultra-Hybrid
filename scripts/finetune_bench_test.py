@@ -244,7 +244,7 @@ def main():
         rb = (opts or {}).get("ram_budget") or {}
         ck("ft_context_range_4k_256k", ctx.get("min") == 4096 and ctx.get("max") == 262144 and 262144 in (ctx.get("presets") or []), ctx)
         ck("ft_ram_budget_default_and_top_60", rb.get("default_pct") == 60 and rb.get("max_pct") == 60, rb)
-        ck("ft_dry_run_available_local_not_set_up", bool(eng.get("dry_run", {}).get("available")) and bool(eng.get("dry_run", {}).get("uses_ram")) is False and eng.get("local", {}).get("available") is False, {k: v.get("available") for k, v in eng.items()})
+        ck("ft_dry_run_available_local_ready", bool(eng.get("dry_run", {}).get("available")) and bool(eng.get("dry_run", {}).get("uses_ram")) is False and eng.get("local", {}).get("available") is True and bool(eng.get("local", {}).get("uses_ram")), {k: v.get("available") for k, v in eng.items()})
         ck("ft_system_detection_present", isinstance((opts or {}).get("system"), dict) and "gpu" in opts["system"] and "ram" in opts["system"], {"gpu_ok": opts["system"]["gpu"].get("ok"), "ram_ok": opts["system"]["ram"].get("ok")})
         cfg_test = TEST_DIR / "finetune-cfg-test.json"
         cfg_test.write_text(json.dumps({"context_min": 8192, "context_max": 65536,
@@ -283,7 +283,6 @@ def main():
             ("context_low", {"model": str(fake_model), "dataset": dataset["path"], "context": 2048}),
             ("context_high", {"model": str(fake_model), "dataset": dataset["path"], "context": 524288}),
             ("ram_61", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "settings": {"ram_budget_pct": 61}}),
-            ("local_not_set_up", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "engine": "local"}),
             ("unc_output", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "output_dir": r"\\server\share"}),
             ("missing_model", {"model": str(TEST_DIR / "nope.gguf"), "dataset": dataset["path"], "context": 4096}),
             ("missing_dataset", {"model": str(fake_model), "dataset": str(TEST_DIR / "nope.txt"), "context": 4096}),
@@ -291,6 +290,20 @@ def main():
             st_b, body_b = client.req("POST", "/api/finetune/runs", body)
             bad[label] = {"status": st_b, "error": (body_b or {}).get("error") if isinstance(body_b, dict) else None}
         ck("ft_validation_rejects_bad_inputs", all(v["status"] == 400 for v in bad.values()), bad)
+        # Local engine with no command in the config is still refused (checked on a temp config).
+        cfg_nolocal = TEST_DIR / "finetune-cfg-nolocal.json"
+        cfg_nolocal.write_text(json.dumps({"context_min": 4096, "context_max": 262144,
+                                           "context_presets": [4096, 8192], "models_dir": str(ROOT / "models"),
+                                           "local_trainer_command": []}), encoding="utf-8")
+        nolocal_status, nolocal_err = 0, ""
+        try:
+            ft.FinetuneService(ROOT, TEST_DIR / "data-nolocal", config_path=cfg_nolocal).start_run(
+                {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "engine": "local"})
+            nolocal_status = 200
+        except ValueError as e:
+            nolocal_status, nolocal_err = 400, str(e)
+        ck("ft_local_not_set_up_rejected", nolocal_status == 400 and "not set up" in nolocal_err.lower(),
+           {"status": nolocal_status, "error": nolocal_err[:120]})
 
         # 5. Dry run: start, pause, resume, stop, resume with more steps
         start_body = {

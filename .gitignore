@@ -2,6 +2,7 @@
 private/
 BaseResearch/
 /models/
+/training/
 backups/
 __pycache__/
 *.pyc

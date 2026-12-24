@@ -9,9 +9,11 @@ Runs one saved run folder (written by scripts/finetune_service.py). Two engines:
            files at the next step. This proves the whole flow.
 
   local    Adapter for a real trainer command set in config/finetune.json
-           (local_trainer_command). The trainer writes checkpoints into the run
-           checkpoint folder and prints step=N loss=X lines. Not installed on
-           this PC; see the vault note for the command contract.
+           (local_trainer_command, scripts/bubba_trainer.py). The trainer writes
+           progress.json each step, checkpoints into the run checkpoint folder
+           and prints step=N loss=X lines. On pause/stop the trainer polls
+           control.json, saves its checkpoint and exits; the worker waits up to
+           PAUSE_GRACE_SECONDS before it terminates the process.
 
 The worker never edits run.json. It writes progress.json, events.jsonl and
 checkpoint files. State values: running, paused, stopped, completed, failed.
@@ -26,6 +28,9 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+
+
+PAUSE_GRACE_SECONDS = 30.0  # time the local trainer gets to save its checkpoint on pause/stop
 
 
 def now_iso():
@@ -295,11 +300,18 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
                 action = read_control(run_dir)
                 if action in ("pause", "stop"):
                     stopped = "paused" if action == "pause" else "stopped"
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=10)
-                    except Exception:
-                        proc.kill()
+                    # Save hook: the trainer polls control.json, saves its checkpoint and
+                    # exits on its own. Give it a short grace time before the hard kill
+                    # (terminate on Windows ends the process with no chance to save).
+                    deadline = time.perf_counter() + PAUSE_GRACE_SECONDS
+                    while proc.poll() is None and time.perf_counter() < deadline:
+                        time.sleep(0.1)
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=10)
+                        except Exception:
+                            proc.kill()
                     break
                 time.sleep(0.1)
         finally:
@@ -320,6 +332,11 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
                 loss = round(float(m.group(1)), 4)
             except Exception:
                 pass
+    final_progress = read_json(run_dir / "progress.json", {}) or {}
+    trainer_state = str(final_progress.get("state") or "") if isinstance(final_progress, dict) else ""
+    trainer_step = final_progress.get("step") if isinstance(final_progress, dict) else None
+    if isinstance(trainer_step, int) and step < trainer_step <= target:
+        step = trainer_step
     elapsed = round(elapsed0 + (time.perf_counter() - t0), 2)
     checkpoints = list_checkpoints(cdir)
     last_checkpoint = checkpoints[-1]["name"] if checkpoints else progress.get("last_checkpoint")
@@ -328,16 +345,25 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
         message = ("Paused by control file; trainer stopped." if stopped == "paused"
                    else "Stopped cleanly; trainer stopped.")
     elif proc.returncode == 0:
-        state = "completed"
-        step = max(step, target)
-        message = f"Trainer finished with exit code 0 ({target} target steps)."
+        if trainer_state in ("paused", "stopped"):
+            state = trainer_state
+            message = final_progress.get("message") or f"Trainer ended as {trainer_state} at step {step}."
+        elif trainer_state == "completed" or step >= target:
+            state = "completed"
+            message = f"Trainer finished with exit code 0 ({step} of {target} target steps)."
+        else:
+            state = "failed"
+            message = (f"Trainer exited with code 0 at step {step} of {target} without completing "
+                       f"(progress state {trainer_state or 'missing'}); see {log_path.name}.")
     else:
         state = "failed"
-        message = f"Trainer exited with code {proc.returncode}; see {log_path.name}."
-    progress = {"state": state, "step": step, "target_steps": target,
+        message = (final_progress.get("message") if isinstance(final_progress, dict) else None) \
+            or f"Trainer exited with code {proc.returncode}; see {log_path.name}."
+    progress = dict(final_progress) if isinstance(final_progress, dict) else {}
+    progress.update({"state": state, "step": step, "target_steps": target,
                 "percent": round(100.0 * min(step, target) / max(1, target), 1),
                 "loss": loss, "elapsed_s": elapsed, "session": session,
-                "updated": now_iso(), "message": message, "last_checkpoint": last_checkpoint}
+                "updated": now_iso(), "message": message, "last_checkpoint": last_checkpoint})
     atomic_json(run_dir / "progress.json", progress)
     append_event(run_dir, {"event": "session_end", "session": session, "state": state,
                            "step": step, "returncode": proc.returncode})
