@@ -1,6 +1,6 @@
 # 46 — Website fine-tuner and Benchmarks tab
 
-Date: 2026-12-24. No model was loaded, no GPU work was done, no real training run was started. Backups before edits: `scripts\backup.py --label "website fine-tuner and Benchmarks tab before edits"` → slot1 `backups\slot1\2026-12-24` (195 files / 4,376,421 bytes; log `logs\finetune-benchmarks-backup.txt`), and during the review pass → slot2 `backups\slot2\2026-12-24` (205 files / 4,741,652 bytes; log `logs\finetune-benchmarks-audit-backup.txt`). Vault note: `vault\60 Website\Fine-tuner and Benchmarks.md`; details also in [[Trainer Website]], [[Benchmarks]], [[Server and Ports]], [[Words List]], [[Index]], [[Start Here]] and [[Phase 9 - Log]] section 43.
+Date: 2026-12-24. No model was loaded, no GPU work was done, no real training run was started. Backups before edits: `scripts\backup.py --label "website fine-tuner and Benchmarks tab before edits"` → slot1 `backups\slot1\2026-12-24` (rotated history; the slot was reused for a later backup; 195 files / 4,376,421 bytes; log `logs\finetune-benchmarks-backup.txt`), and during the review pass → slot2 `backups\slot2\2026-12-24` (205 files / 4,741,652 bytes; log `logs\finetune-benchmarks-audit-backup.txt`). Vault note: `vault\60 Website\Fine-tuner and Benchmarks.md`; details also in [[Trainer Website]], [[Benchmarks]], [[Server and Ports]], [[Words List]], [[Index]], [[Start Here]] and [[Phase 9 - Log]] section 43.
 
 ## What was built
 

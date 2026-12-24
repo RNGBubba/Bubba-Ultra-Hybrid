@@ -1,6 +1,6 @@
 # Own Trainer Design
 
-Status: **design only, 2026-12-24** (research and planning; nothing installed, downloaded, loaded or trained). Design record: `GamePlan\48-own-trainer-design.md`. Pre-edit backup: `backups\slot4\2026-12-24` (log `logs\backup-20261224-145657.txt`).
+Status: **built, 2026-12-24; GPU step not yet measured**. Base weights downloaded (SHA-256 match, 9.32 GB), `peft` 0.22.0 and `bitsandbytes` 0.51.0 installed in `E:\venvs\bubba` and importing, `scripts\bubba_trainer.py` and `scripts\export_finetune_model.py` written, `run_local` patched, `local_trainer_command` set. The first 2-step smoke test was cancelled by the owner (PC lag) at the first step and showed 11.98 GB device use; the cause was the full-size logits loss and it is fixed in code (estimated 7-8.5 GB at 2,048 tokens). A real GPU step waits for the owner's go. Design record: `GamePlan\48-own-trainer-design.md`; build record: `GamePlan\51-own-trainer-build.md`. Design backups: `backups\slot4\2026-12-24` (log `logs\backup-20261224-145657.txt`); build backups: `backups\slot5\2026-12-24`, `backups\slot1\2026-12-25`.
 
 Part: Website. Folder: `60 Website\`.
 
@@ -12,16 +12,16 @@ This note explains, in plain words, how the website's 07 Fine-tuner can get its 
 - **GGUF**: the one-file model format that llama.cpp runs (see [[Words List]]). It is made for fast inference, not for training.
 - **Base weights (HF base)**: the original safetensors files from Hugging Face for a model, for example `Qwen/Qwen3.5-4B` (two shards, 9.32 GB). A trainer starts from these, not from a GGUF file.
 - **Shard**: one part of a model split across several files (for example `-00001-of-00002.safetensors`).
-- **LoRA (Low-Rank Adaptation)**: a training method that freezes the base model and trains a small set of extra weights, called the **adapter**, beside it. The adapter for this 4B model is about 21.2 million numbers (0.45% of the model), saved as a file of about 85 MB.
+- **LoRA (Low-Rank Adaptation)**: a training method that freezes the base model and trains a small set of extra weights, called the **adapter**, beside it. With rank 16 on the 12 target modules the adapter for this 4B model is 32,464,896 numbers (0.70% of the model); the trainer stores them in 32-bit floats, about 130 MB.
 - **LoRA rank**: the size setting of the adapter (the website default is 16). Alpha, dropout and **target modules** are the other adapter settings; target modules are the layer names the adapter is attached to.
 - **QLoRA**: LoRA on a base model that is stored in 4 bits to save memory. The 4-bit base stays frozen; the adapter trains in 16-bit floating point (bf16).
 - **NF4 (4-bit NormalFloat)**: the 4-bit number format used for QLoRA. **Double quantization** also compresses the small scaling numbers, which saves a little more memory.
 - **VRAM**: memory on the graphics card (GPU). This PC's RTX 3060 has 12 GB.
 - **Gradient checkpointing**: a memory-saving trick that does not keep every in-between training value, and works them out again during the backward pass. It trades speed for memory.
-- **Optimizer**: the part that updates the trainable weights from the error (loss). AdamW keeps two extra numbers per trainable weight; with a small adapter that is only about 170 MB.
+- **Optimizer**: the part that updates the trainable weights from the error (loss). AdamW keeps two extra numbers per trainable weight; with this adapter that is about 260 MB.
 - **Gradient accumulation**: running several small batches before one optimizer step. Batch 1 with accumulation 8 has the same effect as a batch of 8, with the memory of a batch of 1.
 - **Step (training step)**: one optimizer update. **Sequence length / context** is how many tokens of text the model sees at once.
-- **Checkpoint (real training)**: one saved file with the adapter, the optimizer state, the scheduler state and the step, so a run can stop and pick up later. Here it is one `.pt` file of about 0.3 GB.
+- **Checkpoint (real training)**: one saved file with the adapter, the optimizer state, the scheduler state and the step, so a run can stop and pick up later. Here it is one `.pt` file of about 0.4 GB (adapter in fp32, AdamW state, step, RNG and data position).
 - **Merge (adapter merge)**: adding the trained adapter into the bf16 base weights to make one ordinary model folder. Merging into a 4-bit base is not done (it adds rounding error).
 - **Convert (HF to GGUF)**: turning a merged safetensors folder into a GGUF file with llama.cpp's `convert_hf_to_gguf.py`.
 - **Quantize**: making a GGUF file smaller by storing weights at lower precision, for example Q4_K_M (about 4.85 bits per weight). `llama-quantize.exe` does this and needs a 16-bit input.
@@ -29,7 +29,7 @@ This note explains, in plain words, how the website's 07 Fine-tuner can get its 
 
 ## What the website gives the trainer now
 
-The 07 Fine-tuner tab ([[Fine-tuner and Benchmarks]]) runs a **dry run** by default and has a **local trainer** path that is not set up: `local_trainer_command` in `config\finetune.json` is `null`. When it is set, `scripts\finetune_worker.py` starts that command once for each session and fills in the placeholders:
+The 07 Fine-tuner tab ([[Fine-tuner and Benchmarks]]) runs a **dry run** by default and has a **local trainer** engine that is now set up: `local_trainer_command` in `config\finetune.json` is a list that starts `E:/venvs/bubba/Scripts/python.exe -B E:/Bubba/scripts/bubba_trainer.py`. `scripts\finetune_worker.py` starts that command once for each session and fills in the placeholders:
 
 `{model}` (the `.gguf` file the owner picked), `{dataset}`, `{context}`, `{rank}`, `{lr}`, `{batch}`, `{grad_accum}`, `{steps}`, `{step}`, `{checkpoint_every}`, `{checkpoint_dir}`, `{resume_checkpoint}`, `{run_dir}`, `{ram_pct}`.
 
@@ -73,7 +73,9 @@ Another way is to keep the base GGUF and convert just the adapter with `convert_
 
 Each night is one run or one session of a run. The trainer saves `checkpoint_s<session>_<step>.pt` in `{checkpoint_dir}` every `{checkpoint_every}` steps and on pause/stop: adapter, optimizer, scheduler, step, RNG state and session, about 0.3 GB. It names the file so the website's regex finds the step and the worker picks the last one as `{resume_checkpoint}`. Old checkpoints beyond 2 or 3 are removed after the new one is safely written. In the evening the owner unloads llama-swap models so the 12 GB card is free, starts the run, and lets it run to the target steps or presses Stop. The next evening **Resume** starts a new session on the same run folder and the trainer continues from the saved step. If the trainer exits 0 on its own after a stop, the worker today marks the run completed at the target step, so the stop must go through `control.json`.
 
-**Pause and stop need a save hook.** On Windows `proc.terminate()` is a hard kill. The trainer must check `{run_dir}\control.json` at the end of each step, save its checkpoint, write `progress.json` and exit. The worker's `run_local` must give it a short grace time (for example 30 s) to do that before it terminates, and must not force the step to the target on exit 0. Both are small edits planned in step 6 of the build plan. Without the worker edit a pause loses up to 20 steps (the default interval) and the page does not move until the run ends. The trainer also writes `progress.json` every step (the worker only reads the log at the end), prints `step=N loss=X`, checks free VRAM before loading (and fails with a plain message if a model holds the card), and never edits `run.json`.
+**Pause, stop, progress and the save hook (built).** On Windows `proc.terminate()` is a hard kill. The trainer checks `{run_dir}\control.json` at the end of each step and between the 8 micro-batches of a step, saves its checkpoint at the last finished step (half-step gradients are dropped), writes `progress.json` and exits 0. The worker's `run_local` gives it 30 s to do that before it ends the process (`PAUSE_GRACE_SECONDS`, new in the worker), and it does not force the step to the target on exit 0: the final state and step come from the trainer's `progress.json`. The trainer also writes `progress.json` every step (the worker still reads the log only at the end), prints `step=N loss=X`, checks free VRAM before loading (7,500 MiB free for QLoRA at 2,048 tokens, 9,500 above, 11,000 for bf16 LoRA; plain message if a model holds the card), keeps only 3 `.pt` checkpoints, and never edits `run.json`.
+
+**Memory lesson from the first test (2026-12-24).** At 2,048 tokens the loaded model took 4,313 MiB, but the first step reached 11,979 MiB of the 12,288 MiB card. The cause was the loss: one full logits tensor (2,048 x 248,320 vocabulary) is 1.02 GB in bf16, the float32 copy and softmax need about 4 GB more, and backward keeps the probabilities. The trainer now computes the cross-entropy in sequence slices (`--loss-chunk`, default 256 tokens): about 127 MB logits and one in-place float32 softmax per slice, with one backward pass through the hidden states. Measured on the CPU with random tensors against plain autograd: same loss, gradient diff 0.00049 with bf16 rounding. Estimated peak on the 3060 at 2,048 tokens: **7-8.5 GB** (not yet measured on the GPU).
 
 ## The exact `local_trainer_command`
 
@@ -84,6 +86,7 @@ In `config\finetune.json` (list form, forward slashes):
   "E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_trainer.py",
   "--base", "E:/Bubba/training/base/Qwen3.5-4B",
   "--site-model", "{model}", "--dataset", "{dataset}", "--context", "{context}",
+  "--max-seq", "2048",
   "--rank", "{rank}", "--lr", "{lr}", "--batch", "{batch}", "--grad-accum", "{grad_accum}",
   "--steps", "{steps}", "--step", "{step}", "--checkpoint-every", "{checkpoint_every}",
   "--checkpoint-dir", "{checkpoint_dir}", "--resume", "{resume_checkpoint}",
@@ -91,27 +94,27 @@ In `config\finetune.json` (list form, forward slashes):
 ]
 ```
 
-`{resume_checkpoint}` is an empty string on a fresh run, so `--resume ""` means fresh. The site passes a `.gguf` as `{model}`; the trainer logs it and trains from `--base`.
+`{resume_checkpoint}` is an empty string on a fresh run, so `--resume ""` means fresh. The site passes a `.gguf` as `{model}`; the trainer logs it and trains from `--base`. `--max-seq 2048` caps the website's 4k context to 2,048 training tokens; raise it to 4096 only after a measured 2-step check at 2,048 and then at 4,096 (the guard needs 9,500 MiB free above 2,048). `--loss-chunk` (default 256) is left at its default. `scripts\export_finetune_model.py` turns `adapter_final\` into a new GGUF: merge into the bf16 base on CPU (about 20 GB RAM at peak), convert with `training\llama.cpp\convert_hf_to_gguf.py --outtype bf16 --no-mtp`, quantize with `tools\llama.cpp\b13435\llama-quantize.exe` (Q4_K_M), copy into `models\` under a new name. Run it with `E:\venvs\bubba\Scripts\python.exe`; `--dry-run` checks inputs only.
 
 ## Build plan at a glance
 
-| Step | Work | Size / time |
+| Step | Work | State 2026-12-24 |
 | --- | --- | --- |
-| 1 | Folders and cache variables on E: | none |
-| 2 | `pip install peft==0.22.0 bitsandbytes==0.51.0` in `E:\venvs\bubba`; import and CUDA check | 45 MB; this is the first Windows 10 gate |
-| 3 | Download `Qwen/Qwen3.5-4B` safetensors into `E:\Bubba\training\base\Qwen3.5-4B` | 9.32 GB; 10 to 30 min |
-| 4 | Smoke run on the 3060: 2 steps at 512, 2048 and 4096; measure VRAM and s/step | about 10 min |
-| 5 | Write `scripts\bubba_trainer.py` (own loop, progress, control hook, `.pt` checkpoints, resume, export adapter) | 1 pass |
-| 6 | Patch `run_local` in `scripts\finetune_worker.py`; set `local_trainer_command`; prove dry run 68/68 and a live pause/resume | 1 pass |
-| 7 | Write `scripts\export_finetune_model.py` (merge, convert, quantize, copy to `models\`) | 10 to 30 min CPU; about 22 GB temp disk |
-| 8 | Add the model ID to the generator and `config\website.json`; regenerate; update pinned suites; benchmark | 1 pass |
-| 9 | Docs, backup, commit | 1 pass |
+| 1 | Folders and cache variables on E: | done (`training\cache\`) |
+| 2 | `pip install peft==0.22.0 bitsandbytes==0.51.0` in `E:\venvs\bubba`; import and CUDA check | done; import and CUDA True; real 4-bit step not yet proven on Windows 10 |
+| 3 | Download `Qwen/Qwen3.5-4B` safetensors into `E:\Bubba\training\base\Qwen3.5-4B` | done; 14 files, 9,342,907,469 B, both shard SHA-256 match |
+| 4 | Smoke run on the 3060: 2 steps, measure VRAM and s/step | cancelled by the owner at step 1 (PC lag); first try loaded 4,313 MiB and reached 11,979 MiB device use, cause fixed; rerun waits for the owner's go |
+| 5 | Write `scripts\bubba_trainer.py` (own loop, sliced loss, progress, control hook, `.pt` checkpoints, resume, adapter save) | done (`135f2a1`) |
+| 6 | Patch `run_local` in `scripts\finetune_worker.py`; set `local_trainer_command`; prove dry suite and a live pause/resume | worker, config and suite done (`1c01ec5`; PASS 69/69); live pause/resume not yet run |
+| 7 | Write `scripts\export_finetune_model.py` (merge, convert, quantize, copy to `models\`) | written (`3ffa804`); dry-run only, converter scripts not copied yet, full export untested |
+| 8 | Add the model ID to the generator and `config\website.json`; regenerate; update pinned suites; benchmark | not started (needs a finished adapter) |
+| 9 | Docs, backup, commit | done |
 
 Rough download: **9.4 GB** with the existing 3.12 venv (9.32 GB base + 45 MB packages), about 12 GB with a fresh Python 3.15 stack.
 
 ## What could not be checked
 
-Nothing was installed or run in this pass. The 3060 VRAM and speed numbers are estimates from the measured 3080 Ti run. `E:\BubbaAIv2` is not on this PC. Bitsandbytes on Windows 10 is not in the official support table, so step 2 and the step-4 smoke run are the first checks.
+A real GPU step (forward, backward, optimizer step, checkpoint save, adapter save), the real pause/stop save hook, resume from a real `.pt` checkpoint, seconds per step on the 3060, and the full export path (merge, convert, quantize) have not run yet. The 4-bit load and the `Linear4bit` module check are the only GPU facts so far. Bitsandbytes 0.51.0 is not in the official Windows 10 support table: it imports and sees CUDA here, but the real 4-bit training step is the proof. The 3060 VRAM and speed numbers are estimates from the measured 3080 Ti run; at 2,048 tokens the expected peak is 7-8.5 GB.
 
 ## Links
 

@@ -152,7 +152,11 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Loss | The training error number shown during a run; it should fall as the run learns. |
 | Dataset | The text file a fine-tuner trains on; here `.txt`, `.md`, `.jsonl` or `.json`. Pasted text is saved as a new `.txt` dataset and never overwrites an old one. |
 | Fine-tune dry run | A fine-tune run that loads no model and does no GPU work but writes real run records, progress, events and text checkpoints so the pause, stop and resume flow can be checked. |
-| Local trainer | The fine-tuner engine that runs a real training command (`local_trainer_command` in `config\finetune.json`) on the GPU. It is not set up in this build. |
+| Local trainer | The fine-tuner engine that runs a real training command (`local_trainer_command` in `config\finetune.json`, `scripts\bubba_trainer.py`) on the GPU. It is set up (QLoRA on the Qwen3.5-4B safetensors base, `--max-seq 2048`); the first real GPU step waits for the owner. |
+| Base weights (HF base) | The original safetensors files of a model, for example `Qwen/Qwen3.5-4B` (two shards, 9.32 GB) in `training\base\Qwen3.5-4B`; the trainer starts from these, not from a `.gguf` file. |
+| Double quantization | A QLoRA memory saver that also compresses the small scaling numbers of the 4-bit weights. |
+| Loss chunk (sliced loss) | Computing the training error in slices of the sequence (default 256 tokens) instead of one full-size logits tensor, so a 2,048-token step fits a 12 GB card. |
+| Adapter export | Turning the finished adapter into a model the site can run: merge into the bf16 base, convert to GGUF, quantize (for example Q4_K_M) and copy into `models\` (`scripts\export_finetune_model.py`). |
 | RAM budget | The share of system memory a local trainer may use. The slider appears only when RAM use is needed (model does not fit free GPU memory or no GPU reading); default 60%, top 60%. |
 | GPU wait state | The benchmark rule that a test needing the GPU waits until the GPU and llama-swap are free and ready. The tab says so plainly and does not run now. |
 | Benchmark test (website) | One fixed task in the Benchmarks tab with 2 plain checks; its score is the percent of checks passed (0 to 100). The 8 tests live in `config\benchmark-tests.json`. |
