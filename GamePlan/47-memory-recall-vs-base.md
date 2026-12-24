@@ -4,7 +4,7 @@
 - Scope: read-only diagnosis. No model was loaded, no GPU work, no benchmark run and no training.
 - Question from the owner: "i noticed on the test we some how lost memory recall vs the base and everything is different even tho we have not fine-tuned yet".
 - Brief result: **no recorded test compares Bubba 4B with base Qwen3.5-4B on memory recall or answer quality.** The recorded memory tests all pass (18/18 top-1 retrieval; correct tool-path answers). The only "base vs fine-tuned" numbers on the site are dry-run sample scores and are not a measurement. A new GPU test is needed to settle any real base-vs-Bubba difference.
-- Backup before edits: `backups\slot4\2026-12-24-pass47` (verified copy of vault, scripts, config, website; log `logs\pass47-backup.txt`, 2026-12-24 14:58:35).
+- Backup before edits: `backups\slot4\2026-12-24-pass47` (verified copy of vault, scripts, config, website; log `logs\pass47-backup.txt`, 2026-12-24 14:58:35). That slot was later reused by the 5-slot backup rotation, so this copy was rotated away; kept as history (the figures are repeated in report 53).
 
 ## 1. What test exists, and what the numbers say
 

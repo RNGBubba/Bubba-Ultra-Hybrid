@@ -1,6 +1,6 @@
 # 48 - Own trainer design for the website Fine-tuner
 
-Date: 2026-12-24. Owner request: "we might need to make our own trainer for the website." This is research and design only. Nothing was installed, downloaded, loaded or trained; no GPU job was run; no project source file was changed. Pre-edit backup: `python -B scripts\backup.py --label "own trainer design note before edits"` -> `backups\slot4\2026-12-24` (206 files / 4,775,190 bytes, RESULT: PASS). Vault note: `vault\60 Website\Own Trainer Design.md`.
+Date: 2026-12-24. Owner request: "we might need to make our own trainer for the website." This is research and design only. Nothing was installed, downloaded, loaded or trained; no GPU job was run; no project source file was changed. Pre-edit backup: `python -B scripts\backup.py --label "own trainer design note before edits"` -> `backups\slot4\2026-12-24` (206 files / 4,775,190 bytes, RESULT: PASS; that slot was later reused by the 5-slot backup rotation, so this copy was rotated away and kept as history). Vault note: `vault\60 Website\Own Trainer Design.md`.
 
 ## Answers in one page
 

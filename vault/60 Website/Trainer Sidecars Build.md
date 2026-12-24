@@ -1,6 +1,6 @@
 # Trainer Sidecars Build
 
-Status: **built 2026-12-24, code and docs only** (no training run, no GPU test, no model load, no install, no download). Build record: `GamePlan\52-trainer-sidecars-build.md`. Design: [[Trainer Sidecars Design]] (`GamePlan\49-trainer-sidecars-design.md`). Pre-edit backup: `backups\slot2\2026-12-25` (log `logs\pass52-backup.txt`, 214 files / 5,031,089 bytes, 2026-12-24 16:01:28).
+Status: **built 2026-12-24**; pass 53 added the three small base downloads and the embed/rerank and 9B export routes (still no training run, no GPU test, no model load, no install, no server). Build record: `GamePlan\52-trainer-sidecars-build.md`; pass 53 record: `GamePlan\53-trainer-bases-and-export-routes.md`. Design: [[Trainer Sidecars Design]] (`GamePlan\49-trainer-sidecars-design.md`). Pre-edit backup: `backups\slot2\2026-12-25` (log `logs\pass52-backup.txt`, 214 files / 5,031,089 bytes, 2026-12-24 16:01:28).
 
 Part: Website. Folder: `60 Website\`. The owner starts every run himself from the website 07 Fine-tuner; nothing in this build starts training, exports or downloads by itself.
 
@@ -19,7 +19,7 @@ Under the picker a card shows for the chosen part:
 - the context range;
 - what export produces, how to install it, how to switch back, and whether export is built or a placeholder.
 
-A part whose base weights are missing shows **"weights not downloaded yet"** and cannot start (button disabled, service refuses too). Right now only `training\base\Qwen3.5-4B` is on disk, so the main 4B, MTP head and vision projector show their weights as present (the MTP head and vision projector are disabled because their trainer is not built yet); the embedder, reranker, drafter slots and Ornith 9B show "weights not downloaded yet".
+A part whose base weights are missing shows **"weights not downloaded yet"** and cannot start (button disabled, service refuses too). After pass 53 the embedder 0.6B (`Qwen3-Embedding-0.6B`, 1.21 GB), reranker 0.6B (`Qwen3-Reranker-0.6B`, 1.21 GB) and drafter 0.8B (`Qwen3.5-0.8B`, 1.77 GB) bases are on disk beside `Qwen3.5-4B`, each with a manifest and SHA-256 log under `logs\`; the picker shows those three as weights present and ready. Drafter 2B and Ornith 9B still show "weights not downloaded yet"; the MTP head and vision projector share the 4B base but are disabled because their trainer is not built yet.
 
 The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 LoRA does not fit, and that export must use a **LoRA GGUF adapter (`llama-server --lora`)** or a sharded merge, never a normal bf16 merge on this PC.
 
@@ -52,24 +52,25 @@ The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 L
 | --- | --- | --- |
 | Main 4B | new Q4_K_M chat GGUF in `models\` (existing export script); add the ID in `config\website.json` and the model entry, then regenerate `llama-swap.yaml`; the site loads it from the Chat model list | yes |
 | Drafter 0.8B and 2B | new Q4_K_M slot GGUF; add it in `config\drafter.json`, regenerate; the site loads it as the router slot | yes |
-| Ornith 9B | LoRA GGUF adapter for `llama-server --lora`, or a sharded merge; never a normal bf16 merge here | placeholder plan only |
-| Embedder 0.6B | embedder Q8_0 GGUF, new `config\memory.json` embed path, then back up and re-embed the memory database | placeholder plan only |
-| Reranker 0.6B | reranker Q8_0 GGUF with the classifier-head check, new `config\memory.json` rerank path | placeholder plan only |
+| Ornith 9B | primary: LoRA GGUF adapter (`convert_lora_to_gguf.py`) that `llama-server --lora` loads beside the Ornith base; fallback: sharded merge; never a normal bf16 merge here | both routes wired as plan and text; waiting on the adapter converter, the `--lora` option in the config generator and the sharded merge script |
+| Embedder 0.6B | merge, convert, Q8_0 GGUF in `models\` under a new name, set `config\memory.json` `models.embed.path`, restart the memory service, then back up and re-embed the memory database (1024 numbers stay 1024) | path wired in code and plan; the converter scripts in `training\llama.cpp` are still waiting |
+| Reranker 0.6B | merge, convert with the classifier-head check (`cls.output.weight`, yes/no labels), Q8_0 GGUF under a new name, set `models.rerank.path`, restart; no re-embed | path wired in code and plan; the converter scripts in `training\llama.cpp` are still waiting |
 | MTP head, Vision projector | new head or mmproj file | placeholder plan only |
 
 ## Checks run (light only)
 
 - `python -B -m py_compile` on the new and changed scripts: pass.
-- `python -B scripts/finetune_bench_test.py`: **PASS 88/88** (19 new checks for the picker, target validation, classification formatting, the no-torch trainer checks and the export plan route).
+- `python -B scripts/finetune_bench_test.py`: pass 52 **PASS 88/88**; after pass 53 **PASS 94/94** (6 new checks: picker status matches disk, the three small targets are trainer-ready, the 9B export text names both routes, and the embed/rerank/9B plans build with `--plan-only` while a fake `torch` module on the path would abort any import).
+- `python -B scripts/fetch_trainer_bases.py --check-only`: `ok: true`, all sizes and large-file hashes match the manifests.
 - `scripts\trainer_data.py` light runs on the live data (read-only): 5 memory triples, 28 router rows, 1 formatted classifier row.
 - `python -B scripts/phase2_vault_check.py`: pass after the docs commit.
 - No GPU was used and no training run or model load happened. The site change was not viewed in a browser this pass.
 
 ## What waits for the owner's go
 
-- Download the base weights for the new parts into `training\base\...` (embedder 1.19 GB, reranker 1.19 GB, drafter 0.8B 1.75 GB, drafter 2B 4.55 GB, Ornith 9B 19.31 GB). The owner does the downloads.
+- Download the two remaining bases into `training\base\...`: drafter 2B (`Qwen3.5-2B`, 4.55 GB) and Ornith 9B (`Ornith-1.5-9B`, 19.31 GB). The three small bases are on disk after pass 53. The owner does the downloads (`python -B scripts\fetch_trainer_bases.py --targets drafter_2b sidecar_9b`).
 - Start the first real GPU run per trainer from the website (2-step smoke for main 4B, embedder, reranker, drafter 0.8B). Only the owner starts runs.
-- Converter scripts in `training\llama.cpp` for chat exports; the Qwen3 embed/rerank converter path; the `--lora` option in the config generator (or a sharded merge) for the 9B sidecar.
+- Converter scripts in `training\llama.cpp` for chat and embed/rerank exports; the `--lora` option in the config generator and `config\ornith.json`; the sharded merge script for the 9B sidecar; the embedder database backup and re-embed at switch time.
 - Build the MTP-head and vision-projector trainers later (placeholders now).
 
 ## Links

@@ -1,6 +1,6 @@
 # 50 — Launcher browser open and clean stop
 
-Date: 2026-12-24. No model was loaded, no GPU work was done, no real training run was started, and no real stack start was made. Backup before edits: `scripts\backup.py --label "launcher browser open and clean stop before edits"` → slot3 `backups\slot3\2026-12-24` (205 files / 4,748,503 bytes; log `logs\launcher-before-backup.txt`). Vault notes: `vault\60 Website\Fine-tuner and Benchmarks.md`, [[Trainer Website]], [[Server and Ports]], [[Phase 9 - Log]] section 44.
+Date: 2026-12-24. No model was loaded, no GPU work was done, no real training run was started, and no real stack start was made. Backup before edits: `scripts\backup.py --label "launcher browser open and clean stop before edits"` → slot3 `backups\slot3\2026-12-24` (205 files / 4,748,503 bytes; log `logs\launcher-before-backup.txt`; that slot was later reused by the 5-slot backup rotation, so this copy was rotated away and kept as history). Vault notes: `vault\60 Website\Fine-tuner and Benchmarks.md`, [[Trainer Website]], [[Server and Ports]], [[Phase 9 - Log]] section 44.
 
 ## Did the launcher already work?
 
