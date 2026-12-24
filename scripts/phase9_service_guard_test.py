@@ -839,6 +839,89 @@ def guarded_unit_checks(checks):
         pass
     checks["test_port_claim_cleanup_failure_fails_run"] = still_locked_failed
 
+    # Fix pass 19: a crashed run must still release the claims it created, and a
+    # claim that stays locked on the crash path must fail loudly, not silently.
+    crash_release_state = {}
+    crash_release_dir = TEST_DIR / "claim_crash_release"
+    crash_release_dir.mkdir(parents=True, exist_ok=True)
+    crash_release_json = crash_release_dir / "crash.json"
+    crash_release_rc = None
+    buf_crash_release = io.StringIO()
+
+    def _crash_release_suite():
+        got = sg.test_port_base(1488, (0, 2, 4, 6))
+        c = sg._TEST_CLAIM_DIR / f"base-{got}.claim"
+        crash_release_state["claim"] = c
+        raise RuntimeError("fix19 crash after claim")
+
+    try:
+        with contextlib.redirect_stdout(buf_crash_release):
+            crash_release_rc = sg.run_guarded(_crash_release_suite, [crash_release_json])
+        crash_release_data = (json.loads(crash_release_json.read_text(encoding="utf-8"))
+                              if crash_release_json.exists() else {})
+        crash_release_copies = sorted(crash_release_dir.glob("crash.fail-*.json"))
+    finally:
+        crash_release_claim = crash_release_state.get("claim"); crash_release_left = bool(crash_release_claim is not None and crash_release_claim.exists())
+        if crash_release_claim is not None and crash_release_claim.exists():
+            try:
+                crash_release_claim.unlink()
+            except OSError:
+                pass
+    checks["test_crash_path_releases_claims"] = bool(
+        crash_release_rc == 1 and crash_release_data.get("pass") is False
+        and crash_release_data.get("exit_code") == 1
+        and crash_release_data.get("checks", {}).get("uncaught_exception") is False
+        and "test_port_claims_clean" not in crash_release_data.get("checks", {})
+        and "traceback" in crash_release_data
+        and "RuntimeError: fix19 crash after claim" in (crash_release_data.get("error") or "")
+        and crash_release_claim is not None and crash_release_left is False
+        and len(crash_release_copies) == 1
+        and "RESULT: FAIL" in buf_crash_release.getvalue())
+
+    crash_lock_state = {}
+    crash_lock_dir = TEST_DIR / "claim_crash_locked"
+    crash_lock_dir.mkdir(parents=True, exist_ok=True)
+    crash_lock_json = crash_lock_dir / "crash.json"
+    crash_lock_rc = None
+    buf_crash_lock = io.StringIO()
+
+    def _crash_locked_suite():
+        got = sg.test_port_base(1488, (0, 2, 4, 6))
+        c = sg._TEST_CLAIM_DIR / f"base-{got}.claim"
+        crash_lock_state["claim"] = c
+        crash_lock_state["handle"] = open(c, "r", encoding="utf-8")
+        raise RuntimeError("fix19 crash with locked claim")
+
+    try:
+        with contextlib.redirect_stdout(buf_crash_lock):
+            crash_lock_rc = sg.run_guarded(_crash_locked_suite, [crash_lock_json])
+        crash_lock_data = (json.loads(crash_lock_json.read_text(encoding="utf-8"))
+                           if crash_lock_json.exists() else {})
+        crash_lock_copies = sorted(crash_lock_dir.glob("crash.fail-*.json"))
+    finally:
+        try:
+            if crash_lock_state.get("handle") is not None:
+                crash_lock_state["handle"].close()
+        except Exception:
+            pass
+    crash_lock_claim = crash_lock_state.get("claim")
+    crash_lock_still_there = bool(crash_lock_claim is not None and crash_lock_claim.exists())
+    try:
+        if crash_lock_still_there:
+            crash_lock_claim.unlink()
+    except OSError:
+        pass
+    checks["test_crash_path_claim_cleanup_failure_fails_loud"] = bool(
+        crash_lock_rc == 1 and crash_lock_data.get("pass") is False
+        and crash_lock_data.get("exit_code") == 1
+        and crash_lock_data.get("checks", {}).get("test_port_claims_clean") is False
+        and crash_lock_data.get("checks", {}).get("uncaught_exception") is False
+        and "traceback" in crash_lock_data
+        and "test-port claim cleanup failed" in (crash_lock_data.get("error") or "")
+        and crash_lock_still_there
+        and len(crash_lock_copies) == 1
+        and "RESULT: FAIL" in buf_crash_lock.getvalue())
+
     # Fix pass 12: the whole-request deadline is checked on every read, so a body
     # that arrives piece by piece cannot outlive the request timeout.
     class SlowRfile:

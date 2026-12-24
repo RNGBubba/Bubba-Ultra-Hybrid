@@ -162,3 +162,11 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Traceback | The printed Python error report that shows the chain of function calls where an exception was raised. |
 | HTTP POST, HTTP 200 | POST is the HTTP request method that asks a server to do an action. HTTP 200 is the success reply code. |
 | Content-Length | The HTTP header that gives the byte count of a request body. |
+| C0-only count | A count of only the C0 control byte values 0 to 31; it leaves out byte values 127 to 159. A C0-only count that also ignores carriage return gives 10 in the report 40 control scan. |
+| Hexadecimal (hex) | A number written in base 16, using digits 0-9 and letters A-F; for example 0x0c is the value 12. |
+| Cut window | The short time window just after the power cut whose files are listed in report 40's cut-window table; a file is in the cut window when that table names it. |
+| Uncited | Not named by any report or note as evidence; an uncited item is a leftover file that no document points to. |
+| Probe | A small test script or case that makes one change on a scratch copy and checks the result. |
+| Harness | A script that runs a set of probes or suite cases and writes a summary; the proof harness runs all proof cases on a scratch copy. |
+| Crash path | The code branch that runs when a suite raises an unexpected exception, a non-zero SystemExit or BaseException instead of returning normally. |
+| Backup rotation | The backup rule in scripts/backup.py that keeps the main backup and 5 rotating slots, reusing the oldest slot; old slot copies are deleted. |

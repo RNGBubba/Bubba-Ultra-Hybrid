@@ -1071,8 +1071,7 @@ def run_guarded(suite_main, out_paths):
     owned_before = set(_OWNED_CLAIMS)
     try:
         rc = int(suite_main())
-        created = [claim for claim in list(_OWNED_CLAIMS) if claim not in owned_before]
-        failures = _release_claim_list(created)
+        failures = _release_created_claims(owned_before)
         if failures:
             return _finish_claim_cleanup_failure(out_paths, failures)
         return rc
@@ -1081,6 +1080,9 @@ def run_guarded(suite_main, out_paths):
         exit_code = 1
         try:
             if code is None or code == 0:
+                failures = _release_created_claims(owned_before)
+                if failures:
+                    return _finish_claim_cleanup_failure(out_paths, failures)
                 return 0
             if isinstance(code, int):
                 exit_code = code
@@ -1093,7 +1095,7 @@ def run_guarded(suite_main, out_paths):
                "exit_code": exit_code,
                "traceback": _safe_format_exc(),
                "pass": False}
-        return _finish_guarded_fail(res, out_paths, exit_code)
+        return _finish_crash_with_claims(res, out_paths, exit_code, owned_before)
     except KeyboardInterrupt as e:
         text = _safe_text(e)
         res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1103,7 +1105,7 @@ def run_guarded(suite_main, out_paths):
                "exit_code": 130,
                "traceback": _safe_format_exc(),
                "pass": False}
-        return _finish_guarded_fail(res, out_paths, 130)
+        return _finish_crash_with_claims(res, out_paths, 130, owned_before)
     except Exception as e:
         res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
                "finished": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1112,7 +1114,7 @@ def run_guarded(suite_main, out_paths):
                "exit_code": 1,
                "traceback": _safe_format_exc(),
                "pass": False}
-        return _finish_guarded_fail(res, out_paths, 1)
+        return _finish_crash_with_claims(res, out_paths, 1, owned_before)
     except BaseException as e:
         # Fix pass 13: a custom BaseException (not Exception, SystemExit or
         # KeyboardInterrupt) still keeps a .fail copy, a real traceback, exit 1.
@@ -1123,7 +1125,7 @@ def run_guarded(suite_main, out_paths):
                "exit_code": 1,
                "traceback": _safe_format_exc(),
                "pass": False}
-        return _finish_guarded_fail(res, out_paths, 1)
+        return _finish_crash_with_claims(res, out_paths, 1, owned_before)
 
 
 def _read_chunked_json(handler):
@@ -1335,3 +1337,29 @@ def _finish_claim_cleanup_failure(out_paths, failures):
         print("FAILED_RUN_LOG:", copy)
     print("RESULT: FAIL")
     return 1
+
+
+def _release_created_claims(owned_before):
+    """Fix pass 19: release every claim created since this guarded run began."""
+    created = [claim for claim in list(_OWNED_CLAIMS) if claim not in owned_before]
+    return _release_claim_list(created)
+
+
+def _finish_crash_with_claims(res, out_paths, exit_code, owned_before):
+    """Fix pass 19: a crashed run releases its claims and fails loudly on failure.
+
+    A crash branch used to leave cleanup to the atexit handler, which ignored the
+    result. Now the crash result is written through _finish_guarded_fail and, when
+    a claim still holds this owner's text, the result gains
+    checks.test_port_claims_clean false, names the cleanup failure in error and
+    exits 1; the real traceback stays in the result.
+    """
+    failures = _release_created_claims(owned_before)
+    if failures:
+        res.setdefault("checks", {})["test_port_claims_clean"] = False
+        res["error"] = ((str(res.get("error") or "") +
+                         "; test-port claim cleanup failed (file still holds this owner's text): "
+                         + ", ".join(failures)).lstrip("; "))
+        res["exit_code"] = 1
+        exit_code = 1
+    return _finish_guarded_fail(res, out_paths, exit_code)

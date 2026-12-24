@@ -356,6 +356,9 @@ def main(argv=None):
         refs_ok, refs_detail = report_line_refs_check()
         details["report_line_refs"] = refs_detail
         checks["report_line_refs"] = refs_ok
+        backup_ok, backup_detail = report_backup_paths_check()
+        details["report_backup_paths"] = backup_detail
+        checks["report_backup_paths"] = backup_ok
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
         res["traceback"] = traceback.format_exc()
@@ -483,6 +486,8 @@ def main(argv=None):
     print("drive-letter restriction hits:", details.get("c_ban_hit_count"))
     for h in details.get("vault_current_statements", {}).get("issues", []):
         print("  VAULT STATEMENT FAIL", h)
+    for h in details.get("report_backup_paths", {}).get("missing", []):
+        print("  BACKUP PATH MISS", h)
     print("control character hits:", details.get("control_char_hit_count"))
     for h in details.get("control_char_hits", []):
         print("  CONTROL CHAR", h)
@@ -679,24 +684,46 @@ def vault_current_statements_check():
         return int(m.group(1)) if m else None
 
     def check_pass_claim(rel, i, line):
-        for m in re.finditer(r"fix passes\s+([0-9A-Za-z]+(?:\s*(?:,|and|to)\s*[0-9A-Za-z]+)*)\s+done\b", line, re.I):
+        # Fix pass 19: any pass list, count or upper bound must state the latest
+        # pass. Covers "1, 2, ... 18", "1 to 17", "up to pass 17", "1-17",
+        # "through 18", "18 fix passes" and "fix passes up to 17".
+        claims = []
+        for m in re.finditer(
+                r"fix\s+passes\s+((?:\d+[A-Za-z]?(?:\s*(?:,|and|to|through|up\s+to\s+pass|up\s+to|\u2013|-)\s*)?)+)",
+                line, re.I):
             nums = re.findall(r"\d+", m.group(1))
             if not nums:
                 continue
-            claim = int(nums[-1])
-            bullet = old_bullet(line)
+            # A list counts as a total only when it starts at pass 1 or is
+            # followed by "done"; a historical mention such as "fix passes 3A
+            # and 3B" in a phase story is not a current total.
+            if nums[0] == "1" or re.match(r"\s+done\b", line[m.end():], re.I):
+                claims.append(int(nums[-1]))
+        for pat in (r"fix\s+passes\s+up\s+to\s+(?:pass\s+)?(\d+)\b",
+                    r"\bup\s+to\s+pass\s+(\d+)\b",
+                    r"\b(\d+)\s+fix\s+passes\b"):
+            for m in re.finditer(pat, line, re.I):
+                claims.append(int(m.group(1)))
+        bullet = old_bullet(line)
+        for claim in claims:
             if bullet is not None and claim == bullet and claim < latest:
                 continue
             if claim != latest:
                 fail(rel, i, line, f"stale pass claim {claim} (latest is {latest})")
                 return
-        for m in re.finditer(r"fix passes 1 to (\d+)\b", line, re.I):
-            claim = int(m.group(1))
-            bullet = old_bullet(line)
-            if bullet is not None and claim == bullet and claim < latest:
-                continue
-            if claim != latest:
-                fail(rel, i, line, f"stale pass claim 1 to {claim} (latest is {latest})")
+
+    def check_current_count_pointers(rel, i, line):
+        # Fix pass 19: every "current counts" pointer in the summary notes is
+        # read, including pointers inside historical bullets and sections.
+        for m in re.finditer(r"current counts (?:are|is)?\s*(?:in|at)?[^.\n]{0,140}?section\s+(\d+)", line, re.I):
+            if int(m.group(1)) != section:
+                fail(rel, i, line,
+                     f"current counts point at section {m.group(1)} (latest is section {section})")
+                return
+        for m in re.finditer(r"current counts[^.\n]{0,80}?\bfix pass\s+(\d+)\s+line\b", line, re.I):
+            if int(m.group(1)) != latest:
+                fail(rel, i, line,
+                     f"current counts point at fix pass {m.group(1)} (latest is fix pass {latest})")
                 return
 
     def check_section_claims(rel, i, line):
@@ -712,11 +739,6 @@ def vault_current_statements_check():
             sec, p = int(m.group(1)), int(m.group(2))
             if sections.get(p) != sec:
                 fail(rel, i, line, f"section {sec} is not the log section for fix pass {p}")
-        for m in re.finditer(r"current counts (?:are|is)?\s*(?:in|at)?[^.\n]{0,140}?section\s+(\d+)", line, re.I):
-            sec = int(m.group(1))
-            if sec != section:
-                fail(rel, i, line, f"current counts point at section {sec} (latest is section {section})")
-
     # Index: reading-path item 14, Phase 9 work-status row, Decision summary bullet.
     rel = "Index.md"
     lines = read_note(rel)
@@ -724,6 +746,7 @@ def vault_current_statements_check():
     for i, line in enumerate(lines, 1):
         check_pass_claim(rel, i, line)
         check_section_claims(rel, i, line)
+        check_current_count_pointers(rel, i, line)
         if line.startswith("14. [[Phase 9 - Log]]"):
             idx_read = (i, line)
         if line.startswith("| Phase 9:"):
@@ -753,6 +776,7 @@ def vault_current_statements_check():
     for i, line in enumerate(lines, 1):
         check_pass_claim(rel, i, line)
         check_section_claims(rel, i, line)
+        check_current_count_pointers(rel, i, line)
         if line.startswith("Date:"):
             sh_status = (i, line)
         if line.startswith("14. [[Phase 9 - Log]]"):
@@ -781,14 +805,12 @@ def vault_current_statements_check():
     dec_section = False
     in_history = False
     for i, line in enumerate(lines, 1):
+        check_current_count_pointers(rel, i, line)
         if line.startswith("## "):
             in_history = not line.startswith(f"## Fix pass {latest} ")
         if in_history:
             # Historical pass sections keep their own pass-dated statements;
-            # only the current-counts pointers in them are still checked.
-            for m in re.finditer(r"current counts (?:are|is)?\s*(?:in|at)?[^.\n]{0,140}?section\s+(\d+)", line, re.I):
-                if int(m.group(1)) != section:
-                    fail(rel, i, line, f"current counts point at section {m.group(1)} (latest is section {section})")
+            # every current-counts pointer in them is still checked above.
             continue
         check_pass_claim(rel, i, line)
         check_section_claims(rel, i, line)
@@ -811,6 +833,7 @@ def vault_current_statements_check():
     log_status = None
     log_section = False
     for i, line in enumerate(lines, 1):
+        check_current_count_pointers(rel, i, line)
         if line.startswith("Status:") and log_status is None:
             log_status = (i, line)
         if re.match(rf"^##\s+{section}\.\s+Fix pass {latest}\b", line):
@@ -881,6 +904,24 @@ def _parse_ref_ranges(spec):
         a, _, b = part.partition("-")
         ranges.append((int(a), int(b)) if b else (int(a), int(a)))
     return ranges
+
+
+def _symbol_like_token(tname, line, end):
+    """Fix pass 19: True when a backticked name looks like a code symbol.
+
+    A plain word such as `hello` is prose. A dotted name, a name with an
+    underscore or digit, a mixed-case or all-caps name, or a name followed by
+    an open parenthesis is a code symbol.
+    """
+    if "." in tname or "_" in tname:
+        return True
+    if any(ch.isdigit() for ch in tname):
+        return True
+    if any(ch.isupper() for ch in tname[1:]) or (len(tname) > 1 and tname.isupper()):
+        return True
+    if end < len(line) and line[end] == "(":
+        return True
+    return False
 
 
 # Fix pass 17: check every fix report and vault note; dotted and bare refs count.
@@ -973,6 +1014,11 @@ def report_line_refs_check():
                     after = line[te] if te < len(line) else ""
                     if before.isalnum() or before in "_./\\:-" or after.isalnum() or after in "_./\\:-":
                         continue
+                    # Fix pass 19: a backticked plain word (letters only, no
+                    # dot, underscore, digit or call parentheses) is prose, not
+                    # a symbol; real code names still pair with a ref.
+                    if not _symbol_like_token(tname, line, te):
+                        continue
                     dotted = "." in tname
                     isolated = content == tname or content.startswith(tname + "(")
                     mixed_symbol = span_has_ref and tname.lower() not in {
@@ -1041,8 +1087,51 @@ def report_line_refs_check():
                                  reason="claimed text not at line")
     detail = {"docs_checked": [os.path.relpath(str(d), str(ROOT)).replace("\\", "/") for d in docs],
               "refs_checked": checked, "unpaired_checked": unpaired,
-              "misses": misses[:50], "miss_count": len(misses)}
+              "misses": misses[:200], "miss_count": len(misses)}
     return len(misses) == 0 and checked > 0, detail
+
+
+BACKUP_PATH_RE = re.compile(r"`((?:[A-Za-z]:)?backups[\\/][^`\n]+)`")
+BACKUP_HISTORY_RE = re.compile(
+    r"rotat|reus|delet|remov|no longer|oldest|older|was |gone|replaced|already exists",
+    re.I)
+
+
+def report_backup_paths_check():
+    """Fix pass 19: a cited backup path must exist or be marked as rotated history.
+
+    Scans every non-audit GamePlan report. A missing path is accepted only on a
+    line that says the copy was rotated, reused, deleted or is history; report
+    40's rotated-away slot citation carries such a note. A dead citation with no
+    such note fails loudly.
+    """
+    gp = ROOT / "GamePlan"
+    docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name]
+    checked = 0
+    missing = []
+    for f in docs:
+        rel_f = os.path.relpath(str(f), str(ROOT)).replace("\\", "/")
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except Exception as e:
+            missing.append({"file": rel_f, "line": 0, "path": "",
+                            "error": f"{type(e).__name__}: {e}"})
+            continue
+        for i, line in enumerate(lines, 1):
+            for m in BACKUP_PATH_RE.finditer(line):
+                raw = m.group(1).strip()
+                checked += 1
+                path = re.sub(r":\d+(?:-\d+)?(?:,(?::)?\d+(?:-\d+)?)*$", "", raw)
+                path = path.replace("\\", "/").rstrip("/")
+                if (ROOT / path).exists():
+                    continue
+                if BACKUP_HISTORY_RE.search(line):
+                    continue
+                missing.append({"file": rel_f, "line": i, "path": raw})
+    detail = {"docs_checked": [os.path.relpath(str(d), str(ROOT)).replace("\\", "/") for d in docs],
+              "backup_paths_checked": checked, "missing": missing[:50],
+              "missing_count": len(missing)}
+    return len(missing) == 0 and checked > 0, detail
 
 
 if __name__ == "__main__":
