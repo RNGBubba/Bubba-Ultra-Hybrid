@@ -808,7 +808,7 @@ function clearChat() {
 
 /* ---------------- Fine-tuner ---------------- */
 
-const FT_STATE_LABEL = { running: 'Running', paused: 'Paused', stopped: 'Stopped', completed: 'Completed', failed: 'Failed', starting: 'Starting' };
+const FT_STATE_LABEL = { running: 'Running', paused: 'Paused', stopped: 'Stopped', completed: 'Completed', failed: 'Failed', starting: 'Starting', export_failed: 'Trained, export failed' };
 const FT_ENGINE_LABEL = { dry_run: 'Dry run', local: 'Local trainer' };
 
 function fmtWhen(iso) {
@@ -831,6 +831,112 @@ async function initFinetune() {
   state.ftLoaded = true;
   await loadFinetuneOptions();
   await loadFtRuns();
+  await loadFtModels();
+  const cb = $('#ft-auto-merge');
+  if (cb) cb.addEventListener('change', ftSetAutoMerge);
+}
+
+async function ftSetAutoMerge() {
+  const cb = $('#ft-auto-merge');
+  if (!cb) return;
+  try {
+    const res = await fetchJson('/api/finetune/auto-merge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto_merge: !!cb.checked })
+    });
+    cb.checked = !!res.auto_merge;
+    showToast(res.auto_merge ? 'Auto-merge is on.' : 'Auto-merge is off: completed runs will not export by themselves.');
+  } catch (e) {
+    cb.checked = !cb.checked;
+    showToast(e.message || 'Could not change auto-merge', true);
+  }
+}
+
+async function loadFtModels() {
+  const box = $('#ft-models');
+  if (!box) return;
+  try {
+    const data = await fetchJson('/api/finetune/models');
+    state.ftModels = data;
+    renderFtModels(data);
+  } catch (e) {
+    box.textContent = '';
+    box.append(el('p', { class: 'ft-hint' }, 'Could not read current models: ' + (e.message || 'request failed')));
+  }
+}
+
+function renderFtModels(data) {
+  const box = $('#ft-models');
+  if (!box) return;
+  box.textContent = '';
+  const cb = $('#ft-auto-merge');
+  if (cb && typeof data.auto_merge === 'boolean') cb.checked = data.auto_merge;
+  const targets = data.targets || {};
+  const ids = Object.keys(targets);
+  if (!ids.length) { box.append(el('p', { class: 'ft-hint' }, 'No targets in the config.')); return; }
+  box.append(el('p', { class: 'ft-hint' }, (data.rule || '') + ' Auto-merge is ' + (data.auto_merge ? 'ON' : 'OFF') + '.'));
+  const pending = data.pending_embedder_switch;
+  for (const id of ids) {
+    const t = targets[id];
+    const card = el('article', { class: 'ft-run-card', dataset: { modelTarget: id } });
+    card.append(el('div', { class: 'ft-run-top' },
+      el('div', {}, el('strong', {}, t.title || id), el('small', {}, `${id} · ${t.kind || ''}`)),
+      el('span', { class: 'ft-tag' }, t.active_present ? `${fmtBytes(t.active_bytes)} active` : 'file missing')));
+    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Current merged file'), el('strong', {}, t.active_rel || '—')));
+    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Auto does'), el('strong', {}, t.auto || '—')));
+    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Where it stops'), el('strong', {}, t.owner || '—')));
+    if (t.needs_embedder_switch) {
+      const note = pending
+        ? `Last switch attempt: ${pending.error || 'done'} (${pending.rolled_back ? 'rolled back' : 'ok'})`
+        : 'Press Switch memory embedder to back up memory.db, re-embed every chunk and run the recall check. A failed recall check rolls the embedder and database back.';
+      card.append(el('p', { class: 'ft-hint' }, note));
+      card.append(el('div', { class: 'ft-run-actions' },
+        el('button', { class: 'btn btn-primary btn-xs', type: 'button', id: 'ft-switch-embedder', onclick: () => ftSwitchEmbedder() }, 'Switch memory embedder')));
+    }
+    const snaps = t.snapshots || [];
+    const sBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, `Snapshots (${snaps.length})`));
+    if (!snaps.length) {
+      sBlock.append(el('p', { class: 'ft-hint' }, 'No snapshots yet. One is made before each auto-merge swap.'));
+    } else {
+      for (const s of snaps) {
+        const row = el('div', { class: 'ft-checkpoint' },
+          el('span', {}, `${s.snapshot_id} · run ${s.run_id || '—'} · previous ${s.previously_present ? fmtBytes(s.previous_bytes) : 'none'}${s.rolled_back_at ? ' · rolled back ' + fmtWhen(s.rolled_back_at) : ''}`),
+          el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => ftRollback(id, s.snapshot_id) }, 'Rollback'));
+        sBlock.append(row);
+      }
+    }
+    card.append(sBlock);
+    box.append(card);
+  }
+}
+
+async function ftRollback(target, snapshotId) {
+  if (!window.confirm(`Roll ${target} back to snapshot ${snapshotId}? The previous file and config lines come back.`)) return;
+  try {
+    const res = await fetchJson('/api/finetune/rollback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target, snapshot_id: snapshotId })
+    });
+    showToast(res.ok ? `Rolled back ${target} to ${snapshotId}.` : (res.error || 'Rollback failed'), !res.ok);
+    await loadFtModels();
+    await loadFtRuns();
+    if (state.ftSelected) await loadFtRunDetail(state.ftSelected, true);
+  } catch (e) {
+    showToast(e.message || 'Rollback failed', true);
+  }
+}
+
+async function ftSwitchEmbedder() {
+  if (!window.confirm('Back up memory.db, switch to the current merged embedder, re-embed every chunk and run the recall check? A failed check rolls back.')) return;
+  try {
+    const res = await fetchJson('/api/finetune/embedder/switch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
+    });
+    showToast(res.ok ? 'Memory embedder switched; recall check passed.' : (res.error || 'Embedder switch did not finish'), !res.ok);
+    await loadFtModels();
+  } catch (e) {
+    showToast(e.message || 'Embedder switch failed', true);
+  }
 }
 
 async function loadFinetuneOptions() {
@@ -1094,6 +1200,7 @@ async function startFtRun(ev) {
     name: $('#ft-name') ? $('#ft-name').value.trim() : '',
     model: isMain ? model : (target.base_hf || ''), dataset,
     engine: $('#ft-engine') ? $('#ft-engine').value : 'dry_run',
+    auto_merge: $('#ft-auto-merge') ? !!$('#ft-auto-merge').checked : true,
     context: Number($('#ft-context') ? $('#ft-context').value : 4096),
     output_dir: $('#ft-output') ? $('#ft-output').value.trim() : '',
     settings: {
@@ -1119,6 +1226,7 @@ async function startFtRun(ev) {
     showToast(`Run started: ${run.run_id || 'saved'}.`);
     await loadFtRuns();
     await loadFtRunDetail(run.run_id);
+    await loadFtModels();
   } catch (e) {
     showToast(e.message || 'Could not start the run', true);
   } finally {
@@ -1249,6 +1357,14 @@ function renderFtDetail(run) {
   );
   box.append(bar, line);
   if (p.message) box.append(el('p', { class: 'ft-hint' }, p.message));
+  const auto = run.auto_export || {};
+  if (auto.status) {
+    const autoBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, 'Auto-merge after training'));
+    const label = auto.status === 'done' ? 'Merged and active' : (auto.status === 'failed' ? 'Trained, export failed' : (auto.status === 'running' ? 'Auto-merge running' : auto.status));
+    autoBlock.append(el('p', { class: 'ft-hint' }, `${label}${auto.error ? ' · ' + auto.error : ''}${auto.snapshot_id ? ' · snapshot ' + auto.snapshot_id : ''}`));
+    if (auto.owner_action) autoBlock.append(el('p', { class: 'ft-hint' }, 'Owner step: ' + auto.owner_action));
+    box.append(autoBlock);
+  }
   const actions = el('div', { class: 'ft-run-actions' });
   if (stateName === 'running') {
     actions.append(
@@ -1325,6 +1441,7 @@ async function ftExport(runId, planOnly) {
     showToast(planOnly ? 'Export plan written to the run folder.' : (res.ok ? 'Export finished.' : (res.error || 'Export did not run.')));
     await loadFtRuns();
     await loadFtRunDetail(runId, true);
+    await loadFtModels();
   } catch (e) {
     state.ftExport = { run_id: runId, plan_only: !!planOnly, ok: false, plan: {}, error: e.message || 'export failed' };
     showToast(e.message || 'Export failed', true);
@@ -1414,6 +1531,26 @@ function bmModelValue() {
   return custom || ($('#bm-model') ? $('#bm-model').value : '');
 }
 
+function bmKind() {
+  const full = $('#bm-kind-full');
+  return full && full.checked ? 'full' : 'part';
+}
+
+function syncBmKind() {
+  const full = bmKind() === 'full';
+  for (const id of ['bm-part-model-field', 'bm-part-tests-field', 'bm-part-actions']) {
+    const node = $('#' + id);
+    if (node) node.hidden = full;
+  }
+  const fullBox = $('#bm-full-fields');
+  if (fullBox) fullBox.hidden = !full;
+  if (full && state.bmOptions) renderBmFullSystem(state.bmOptions);
+}
+
+function runKind(run) {
+  return run && run.kind === 'full_system' ? 'full_system' : 'per_part';
+}
+
 async function loadBenchmarksOptions() {
   const summary = $('#bm-summary');
   try {
@@ -1434,6 +1571,7 @@ function renderBenchmarksOptions(data) {
     el('span', { class: 'summary-tag' }, el('i', { class: 'dot ' + (gpuReady ? 'online' : 'offline') }),
       gpuReady ? 'GPU ready' : 'tests wait for the GPU'),
     el('span', { class: 'summary-tag' }, `${(data.tests || []).length} tests listed`),
+    el('span', { class: 'summary-tag' }, `${(data.full_system && data.full_system.modes ? data.full_system.modes.length : 0)} full-system choices`),
     el('span', { class: 'summary-tag' }, `${state.bmRuns.length} run(s) on disk`),
     el('span', { class: 'summary-tag' }, 'runs: ' + data.runs_dir)
   );
@@ -1465,6 +1603,7 @@ function renderBenchmarksOptions(data) {
     if (prevFt && [...ftSel.options].some(o => o.value === prevFt)) ftSel.value = prevFt;
   }
   renderBmTests(data);
+  renderBmFullSystem(data);
   const gpuBtn = $('#bm-run-gpu');
   if (gpuBtn) {
     gpuBtn.disabled = !gpuReady;
@@ -1514,6 +1653,108 @@ function syncBmSelectAll() {
   const all = $('#bm-select-all');
   const boxes = $$('#bm-test-form input[type="checkbox"]');
   if (all) all.checked = boxes.length > 0 && boxes.every(b => b.checked);
+}
+
+function renderBmFullSystem(data) {
+  const full = (data && data.full_system) || {};
+  state.bmFull = full;
+  const sel = $('#bm-full-mode');
+  if (sel) {
+    const prev = sel.value;
+    sel.textContent = '';
+    const modes = full.modes || [];
+    if (!modes.length) sel.append(el('option', { value: '' }, full.available === false ? 'Full-system option not available' : 'Reading modes...'));
+    for (const m of modes) sel.append(el('option', { value: m.id }, m.label || m.id));
+    const ids = modes.map(m => m.id);
+    if (prev && ids.includes(prev)) sel.value = prev;
+    else if (ids.includes('A')) sel.value = 'A';
+    else if (ids.length) sel.value = ids[0];
+  }
+  const noticeText = $('#bm-full-notice-text');
+  if (noticeText) {
+    noticeText.textContent = full.real_note || 'A real full-system run uses the real stack on the GPU and takes much longer than a per-part dry run. A dry run of the full system is available and writes sample data only; no model or service is called.';
+  }
+  updateBmFullModeNote();
+  const stackNote = $('#bm-full-stack-note');
+  if (stackNote) {
+    stackNote.textContent = full.available === false
+      ? 'Full-system option is not available: ' + (full.error || 'mode definitions are missing')
+      : (full.ready ? (full.message || 'Stack ready.') : (full.message || 'The full stack is not ready.'));
+  }
+  const ready = Boolean(full.available && full.ready);
+  const btn = $('#bm-full-run-gpu');
+  if (btn) {
+    btn.disabled = !ready;
+    btn.textContent = ready ? 'Start full-system run on GPU' : 'Full system not ready — cannot start';
+    btn.title = ready ? 'Runs every part together on the real stack, one mode at a time; takes much longer than a dry run.' : (full.message || 'The full stack is not ready.');
+  }
+  const note = $('#bm-full-note');
+  if (note) {
+    note.textContent = ready
+      ? 'Real run uses the real stack and takes much longer than a per-part dry run.'
+      : 'Nothing real can start now. Dry run full system writes sample data only.';
+  }
+}
+
+function updateBmFullModeNote() {
+  const full = state.bmFull || {};
+  const sel = $('#bm-full-mode');
+  const note = $('#bm-full-mode-note');
+  if (!sel || !note) return;
+  const m = (full.modes || []).find(x => x.id === sel.value);
+  if (!m) { note.textContent = ''; return; }
+  const bits = [];
+  if (m.parts_label) bits.push(m.parts_label);
+  bits.push(`${m.checks_total} checks`);
+  if (m.group) bits.push('llama-swap group ' + m.group);
+  if (m.gpu_mark_mib) bits.push('VRAM mark ' + m.gpu_mark_mib + ' MiB');
+  note.textContent = m.note ? bits.join(' · ') + '. ' + m.note : bits.join(' · ');
+}
+
+async function bmFullStart(dryRun) {
+  const sel = $('#bm-full-mode');
+  const mode = sel ? sel.value : '';
+  if (!mode) { showToast('Pick a full-system mode first.', true); return; }
+  const full = state.bmFull || {};
+  if (!dryRun && !(full.available && full.ready)) {
+    const msg = full.message || 'The full stack is not ready; nothing ran.';
+    const sn = $('#bm-full-stack-note');
+    if (sn) sn.textContent = msg;
+    showToast(msg, true);
+    return;
+  }
+  const body = {
+    kind: 'full_system', mode,
+    variant: $('#bm-variant') ? $('#bm-variant').value : 'base',
+    label: $('#bm-label') ? $('#bm-label').value.trim() : '',
+    fine_tune_run_id: $('#bm-finetune-run') ? ($('#bm-finetune-run').value || null) : null,
+    dry_run: Boolean(dryRun)
+  };
+  const gpuBtn = $('#bm-full-run-gpu');
+  const dryBtn = $('#bm-full-run-dry');
+  if (gpuBtn) gpuBtn.disabled = true;
+  if (dryBtn) dryBtn.disabled = true;
+  try {
+    const res = await fetchJson('/api/benchmarks/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const run = res.run || {};
+    showToast(dryRun
+      ? `Full-system dry run saved: ${run.run_id || 'run'} (sample data only, no model was loaded).`
+      : `Full-system benchmark saved: ${run.run_id || 'run'} (${run.mode_label || ('Mode ' + (run.mode || ''))}).`);
+    await loadBenchmarkRuns();
+  } catch (e) {
+    const data = e.data || {};
+    const reason = data.error || e.message || 'Full-system benchmark request failed';
+    const sn = $('#bm-full-stack-note');
+    if (sn) {
+      sn.textContent = reason + (Array.isArray(data.reasons) && data.reasons.length ? ' Missing or busy: ' + data.reasons.join('; ') : '');
+    }
+    showToast(reason, true);
+  } finally {
+    if (dryBtn) dryBtn.disabled = false;
+    try { await loadBenchmarksOptions(); } catch (err) { /* options refresh is best effort */ }
+  }
 }
 
 async function bmStart(dryRun) {
@@ -1582,46 +1823,94 @@ function renderBmRuns() {
     box.append(el('p', { class: 'ft-empty' }, 'No benchmark runs yet. Pick a model and press Dry run, or run on the GPU when it is ready.'));
     return;
   }
-  for (const run of state.bmRuns) {
-    const item = el('article', { class: 'bm-run-item' },
-      el('div', { class: 'bm-run-head' },
-        el('strong', {}, run.model || 'model'),
-        el('span', { class: 'summary-tag' }, `${run.average_score != null ? run.average_score + ' / 100 avg' : '—'}`)
+  const fullRuns = state.bmRuns.filter(r => runKind(r) === 'full_system');
+  const partRuns = state.bmRuns.filter(r => runKind(r) !== 'full_system');
+  if (fullRuns.length) {
+    const group = el('div', { class: 'bm-runs-group' },
+      el('div', { class: 'bm-runs-head' },
+        el('strong', {}, 'Full-system runs'),
+        el('span', {}, `${fullRuns.length} on disk`)
       ),
-      el('div', { class: 'ft-run-meta' },
-        el('span', { class: 'ft-tag ' + (run.variant === 'fine_tuned' ? 'bm-variant-fine' : 'bm-variant-base') }, run.variant === 'fine_tuned' ? 'Fine-tuned' : 'Base'),
-        el('span', { class: 'ft-tag ' + (run.dry_run ? 'dry' : 'local') }, run.dry_run ? 'Dry run · sample scores' : 'GPU run'),
-        el('span', { class: 'ft-tag' }, fmtWhen(run.date)),
-        run.label ? el('span', { class: 'ft-tag' }, run.label) : null,
-        run.fine_tune_run_id ? el('span', { class: 'ft-tag' }, 'fine-tune: ' + run.fine_tune_run_id) : null
-      )
+      el('p', { class: 'ft-hint' }, 'One mode at a time, every part together: tool services, router and resource numbers.')
     );
-    const scores = el('div', { class: 'bm-score-list' });
-    for (const t of (run.tests || [])) {
-      scores.append(el('div', { class: 'bm-score-row' },
-        el('span', {}, t.title || t.id),
-        el('span', {}, el('b', {}, t.score != null ? String(t.score) : '—'), ` / 100 · ${t.checks_passed}/${t.checks_total} checks`)
-      ));
-    }
-    item.append(scores,
-      el('div', { class: 'ft-run-line' }, el('span', {}, run.run_id), el('span', {}, run.state || ''))
+    for (const run of fullRuns) group.append(bmRunItem(run, true));
+    box.append(group);
+  }
+  if (partRuns.length) {
+    const group = el('div', { class: 'bm-runs-group' },
+      el('div', { class: 'bm-runs-head' },
+        el('strong', {}, 'Per-part runs'),
+        el('span', {}, `${partRuns.length} on disk`)
+      ),
+      el('p', { class: 'ft-hint' }, 'One model at a time against the test list.')
     );
-    box.append(item);
+    for (const run of partRuns) group.append(bmRunItem(run, false));
+    box.append(group);
   }
 }
 
-function fillBmRunSelect(sel, variant) {
+function bmResourceLine(mode) {
+  const res = (mode && mode.resources) || {};
+  const bits = [];
+  if (res.peak_vram_mib !== null && res.peak_vram_mib !== undefined) bits.push(`peak VRAM ${Math.round(Number(res.peak_vram_mib))} MiB`);
+  if (res.peak_ram_gb !== null && res.peak_ram_gb !== undefined) bits.push(`peak RAM ${Number(res.peak_ram_gb).toFixed(2)} GB`);
+  if (res.output_tok_s !== null && res.output_tok_s !== undefined) bits.push(`${Number(res.output_tok_s).toFixed(1)} tok/s`);
+  if (res.swap_seconds !== null && res.swap_seconds !== undefined) bits.push(`swap ${Number(res.swap_seconds).toFixed(1)} s`);
+  else if (res.cold_load_seconds !== null && res.cold_load_seconds !== undefined) bits.push(`cold load ${Number(res.cold_load_seconds).toFixed(1)} s`);
+  return bits.join(' · ');
+}
+
+function bmRunItem(run, full) {
+  const item = el('article', { class: 'bm-run-item' },
+    el('div', { class: 'bm-run-head' },
+      el('strong', {}, full ? (run.mode_label || ('Full system · Mode ' + (run.mode || ''))) : (run.model || 'model')),
+      el('span', { class: 'summary-tag' }, `${run.average_score != null ? run.average_score + ' / 100 avg' : '—'}`)
+    ),
+    el('div', { class: 'ft-run-meta' },
+      el('span', { class: 'ft-tag ' + (run.variant === 'fine_tuned' ? 'bm-variant-fine' : 'bm-variant-base') }, run.variant === 'fine_tuned' ? 'Fine-tuned' : 'Base'),
+      el('span', { class: 'ft-tag ' + (run.dry_run ? 'dry' : 'local') }, run.dry_run ? (full ? 'Dry run · sample data' : 'Dry run · sample scores') : 'GPU run'),
+      el('span', { class: 'ft-tag' }, fmtWhen(run.date)),
+      full ? el('span', { class: 'ft-tag' }, run.mode === 'all' ? 'All four modes' : ('Mode ' + (run.mode || ''))) : null,
+      run.label ? el('span', { class: 'ft-tag' }, run.label) : null,
+      run.fine_tune_run_id ? el('span', { class: 'ft-tag' }, 'fine-tune: ' + run.fine_tune_run_id) : null
+    )
+  );
+  if (full) {
+    if (run.model) item.append(el('p', { class: 'bm-run-sub' }, run.model));
+    const resBox = el('div', { class: 'bm-full-res' });
+    for (const m of ((run.full_run || {}).modes || [])) {
+      const line = bmResourceLine(m);
+      resBox.append(el('div', {}, el('b', {}, 'Mode ' + m.mode), ': ' + (line || 'no resource reading')));
+    }
+    if (((run.full_run || {}).modes || []).length) item.append(resBox);
+    if (run.dry_run) item.append(el('p', { class: 'ft-hint' }, 'Dry run: every score and resource number here is sample data. No model or service was called.'));
+  }
+  const scores = el('div', { class: 'bm-score-list' });
+  for (const t of (run.tests || [])) {
+    scores.append(el('div', { class: 'bm-score-row' },
+      el('span', {}, t.title || t.id),
+      el('span', {}, el('b', {}, t.score != null ? String(t.score) : '—'), ` / 100 · ${t.checks_passed}/${t.checks_total} checks`)
+    ));
+  }
+  if (full) item.append(el('details', { class: 'bm-run-details' }, el('summary', {}, `Score per check (${(run.tests || []).length} tests)`), scores));
+  else item.append(scores);
+  item.append(el('div', { class: 'ft-run-line' }, el('span', {}, run.run_id), el('span', {}, run.state || '')));
+  return item;
+}
+
+function fillBmRunSelect(sel, variant, kind) {
   if (!sel) return;
   const prev = sel.value;
   sel.textContent = '';
-  const label = variant === 'base' ? 'Pick a base run' : 'Pick a fine-tuned run';
+  const label = (variant === 'base' ? 'Pick a base ' : 'Pick a fine-tuned ') + (kind === 'full_system' ? 'full-system ' : '') + 'run';
   sel.append(el('option', { value: '' }, label + '...'));
-  const list = state.bmRuns.filter(r => r.variant === variant);
+  const list = state.bmRuns.filter(r => runKind(r) === kind && r.variant === variant);
   for (const r of list) {
-    const bits = [fmtWhen(r.date), r.model];
+    const bits = [fmtWhen(r.date)];
+    bits.push(kind === 'full_system' ? (r.mode_label || ('Mode ' + (r.mode || ''))) : r.model);
     if (r.label) bits.push(r.label);
     bits.push(`avg ${r.average_score != null ? r.average_score : '—'}`);
-    if (r.dry_run) bits.push('dry run');
+    if (r.dry_run) bits.push(kind === 'full_system' ? 'dry run, sample data' : 'dry run');
     sel.append(el('option', { value: r.run_id }, bits.join(' · ')));
   }
   if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
@@ -1630,24 +1919,36 @@ function fillBmRunSelect(sel, variant) {
 }
 
 function renderBmCompareSelects() {
-  fillBmRunSelect($('#bm-base-run'), 'base');
-  fillBmRunSelect($('#bm-fine-run'), 'fine_tuned');
+  fillBmRunSelect($('#bm-base-run'), 'base', 'per_part');
+  fillBmRunSelect($('#bm-fine-run'), 'fine_tuned', 'per_part');
+  fillBmRunSelect($('#bm-full-base-run'), 'base', 'full_system');
+  fillBmRunSelect($('#bm-full-fine-run'), 'fine_tuned', 'full_system');
   loadBenchmarkCompare();
+  loadFullBenchmarkCompare();
 }
 
 async function loadBenchmarkCompare() {
-  const box = $('#bm-compare');
+  await bmLoadCompare($('#bm-compare'), $('#bm-base-run'), $('#bm-fine-run'), 'part');
+}
+
+async function loadFullBenchmarkCompare() {
+  await bmLoadCompare($('#bm-full-compare'), $('#bm-full-base-run'), $('#bm-full-fine-run'), 'full');
+}
+
+async function bmLoadCompare(box, baseSel, fineSel, kind) {
   if (!box) return;
-  const baseId = $('#bm-base-run') ? $('#bm-base-run').value : '';
-  const fineId = $('#bm-fine-run') ? $('#bm-fine-run').value : '';
+  const baseId = baseSel ? baseSel.value : '';
+  const fineId = fineSel ? fineSel.value : '';
   if (!baseId || !fineId) {
     box.textContent = '';
-    box.append(el('p', { class: 'ft-empty' }, 'Pick one base run and one fine-tuned run to see the difference per test.'));
+    box.append(el('p', { class: 'ft-empty' }, kind === 'full'
+      ? 'Pick one base full-system run and one fine-tuned full-system run to see the difference per test. Full-system runs are never compared with per-part runs.'
+      : 'Pick one base run and one fine-tuned run to see the difference per test.'));
     return;
   }
   try {
     const data = await fetchJson(`/api/benchmarks/compare?base=${encodeURIComponent(baseId)}&fine=${encodeURIComponent(fineId)}`);
-    renderBmCompare(data);
+    renderBmCompare(data, box);
   } catch (e) {
     box.textContent = '';
     box.append(el('p', { class: 'ft-empty' }, 'Could not compare runs: ' + (e.message || 'request failed')));
@@ -1658,18 +1959,23 @@ function fmtBmScore(n) {
   return n === null || n === undefined ? '—' : Number(n).toFixed(1);
 }
 
-function renderBmCompare(data) {
-  const box = $('#bm-compare');
+function renderBmCompare(data, box) {
+  box = box || $('#bm-compare');
   if (!box) return;
   box.textContent = '';
   const b = data.base || {};
   const f = data.fine_tuned || {};
+  const full = data.kind === 'full_system';
+  const bName = (full && b.mode_label ? b.mode_label + ' · ' : '') + (b.model || '—');
+  const fName = (full && f.mode_label ? f.mode_label + ' · ' : '') + (f.model || '—');
   box.append(el('p', { class: 'bm-compare-meta' },
-    `Base: ${b.model || '—'} · ${fmtWhen(b.date)} · avg ${fmtBmScore(b.average_score)} · ${b.run_id || ''}`
-    + `  |  Fine-tuned: ${f.model || '—'} · ${fmtWhen(f.date)} · avg ${fmtBmScore(f.average_score)} · ${f.run_id || ''}`
+    `Base: ${bName} · ${fmtWhen(b.date)} · avg ${fmtBmScore(b.average_score)} · ${b.run_id || ''}`
+    + `  |  Fine-tuned: ${fName} · ${fmtWhen(f.date)} · avg ${fmtBmScore(f.average_score)} · ${f.run_id || ''}`
   ));
   if (data.any_dry_run) {
-    box.append(el('p', { class: 'bm-compare-meta bm-delta-neg' }, 'Dry run record in this pair: sample scores only. No model was loaded and these numbers are not measurements.'));
+    box.append(el('p', { class: 'bm-compare-meta bm-delta-neg' }, full
+      ? 'Dry run record in this pair: sample scores and sample resource numbers only. No model was loaded and these numbers are not measurements.'
+      : 'Dry run record in this pair: sample scores only. No model was loaded and these numbers are not measurements.'));
   }
   const table = el('table', { class: 'bm-table' });
   const thead = el('thead', {}, el('tr', {},
@@ -1839,6 +2145,20 @@ function bindEvents() {
   if (bmBaseSel) bmBaseSel.addEventListener('change', loadBenchmarkCompare);
   const bmFineSel = $('#bm-fine-run');
   if (bmFineSel) bmFineSel.addEventListener('change', loadBenchmarkCompare);
+  const bmFullBaseSel = $('#bm-full-base-run');
+  if (bmFullBaseSel) bmFullBaseSel.addEventListener('change', loadFullBenchmarkCompare);
+  const bmFullFineSel = $('#bm-full-fine-run');
+  if (bmFullFineSel) bmFullFineSel.addEventListener('change', loadFullBenchmarkCompare);
+  for (const id of ['bm-kind-part', 'bm-kind-full']) {
+    const radio = $('#' + id);
+    if (radio) radio.addEventListener('change', syncBmKind);
+  }
+  const bmFullMode = $('#bm-full-mode');
+  if (bmFullMode) bmFullMode.addEventListener('change', updateBmFullModeNote);
+  const bmFullGpuBtn = $('#bm-full-run-gpu');
+  if (bmFullGpuBtn) bmFullGpuBtn.addEventListener('click', () => bmFullStart(false));
+  const bmFullDryBtn = $('#bm-full-run-dry');
+  if (bmFullDryBtn) bmFullDryBtn.addEventListener('click', () => bmFullStart(true));
   const bmRefreshBtn = $('#bm-refresh');
   if (bmRefreshBtn) bmRefreshBtn.addEventListener('click', async () => {
     await loadBenchmarkRuns();

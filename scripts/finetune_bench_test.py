@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmark_service as bm  # noqa: E402
 import bubba_paths as bp  # noqa: E402
 import finetune_service as ft  # noqa: E402
+import auto_merge as am  # noqa: E402
 import finetune_worker as fw  # noqa: E402
 
 ROOT = bp.ROOT
@@ -140,9 +141,12 @@ def stop_site(proc, client):
 
 
 class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
-    """Tiny local stand-in for llama-swap used to prove the real runner path."""
+    """Tiny local stand-in for llama-swap used to prove the real runner paths."""
     fail_marker = None
     calls = 0
+    extra_models = []
+    running_models = []
+    pause_warmup_s = 0.0
 
     def log_message(self, *args):
         return
@@ -159,9 +163,50 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/health":
             self._send_json(200, {"status": "ok"})
         elif self.path == "/v1/models":
-            self._send_json(200, {"object": "list", "data": [{"id": "fake-model"}]})
+            data = [{"id": "fake-model"}] + [{"id": m} for m in FakeSwapHandler.extra_models]
+            self._send_json(200, {"object": "list", "data": data})
+        elif self.path == "/running":
+            self._send_json(200, {"running": [{"model": m} for m in FakeSwapHandler.running_models]})
         else:
             self._send_json(404, {"error": "not found"})
+
+    def _tool_reply(self, msgs, tools):
+        names = [((t.get("function") or {}).get("name")) for t in tools if isinstance(t, dict)]
+
+        def tcs(pairs):
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"call_{i}", "type": "function",
+                 "function": {"name": n, "arguments": json.dumps(a)}} for i, (n, a) in enumerate(pairs, 1)]}
+
+        last = msgs[-1] if msgs else {}
+        role = last.get("role")
+        if "memory_search" in names:
+            if role == "user":
+                return tcs([("memory_search", {"query": "What is the launch code?"})])
+            return {"role": "assistant", "content": "The launch code is cedar-42."}
+        if "jspace_open" in names:
+            user_text = str(next((m.get("content") for m in msgs if m.get("role") == "user"), "") or "")
+            tool_count = sum(1 for m in msgs if m.get("role") == "tool")
+            if role == "user":
+                if "Read J-Space workspace" in user_text:
+                    return tcs([("jspace_read", {"workspace": "ws-1"})])
+                return tcs([("jspace_open", {"task": "Plan the workshop room"})])
+            if "Read J-Space workspace" in user_text:
+                if tool_count <= 1:
+                    return {"role": "assistant", "content": "The saved plan is the Oak Room with 36 seats."}
+                return tcs([("jspace_read", {"workspace": "ws-1"})])
+            if tool_count == 1:
+                return tcs([("jspace_write_step", {"workspace": "ws-1", "text": "Oak Room has 30 seats"})])
+            if tool_count == 2:
+                return tcs([("jspace_write_step", {"workspace": "ws-1", "text": "Add 6 seats for 36 seats in total"})])
+            if tool_count == 3:
+                return tcs([("jspace_read", {"workspace": "ws-1"})])
+            return {"role": "assistant", "content": "Saved: the Oak Room has 36 seats."}
+        if "graph_search" in names:
+            if role == "user":
+                return tcs([("graph_search", {"query": "Where is the orchid room?", "hops": 2})])
+            return {"role": "assistant", "content": "The path is Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9, on the west wall."}
+        return None
 
     def do_POST(self):
         if self.path != "/v1/chat/completions":
@@ -170,15 +215,40 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         try:
             body = json.loads(self.rfile.read(n).decode("utf-8"))
-            prompt = (body.get("messages") or [{}])[-1].get("content") or ""
+            msgs = body.get("messages") or [{}]
+            prompt = msgs[-1].get("content") or ""
         except Exception:
             self._send_json(400, {"error": "bad request"})
             return
         FakeSwapHandler.calls += 1
+        model = body.get("model")
+        if model and model not in FakeSwapHandler.running_models:
+            FakeSwapHandler.running_models.append(model)
         if FakeSwapHandler.fail_marker and FakeSwapHandler.fail_marker in prompt:
             self._send_json(500, {"error": "fake failure for test"})
             return
-        if "survey team measured" in prompt:
+        timings = {"predicted_per_second": 55.5, "prompt_per_second": 1200.0, "predicted_n": 64, "prompt_n": 10}
+        tools = body.get("tools") or []
+        if tools:
+            msg = self._tool_reply(msgs, tools)
+            if msg is not None:
+                self._send_json(200, {"choices": [{"message": msg}], "timings": timings})
+                return
+        if FakeSwapHandler.pause_warmup_s and prompt == "Reply with OK.":
+            time.sleep(FakeSwapHandler.pause_warmup_s)
+        if "Call the tool named graph_search" in prompt:
+            answer = '{"name": "graph_search", "arguments": {"query": "Orchid Room"}}'
+        elif "Call the tool named memory_save" in prompt:
+            answer = '{"name": "memory_save", "arguments": {"text": "The launch code is cedar-42"}}'
+        elif "def total(items)" in prompt:
+            answer = "The bug is that sum = n overwrites the total each time. Replace the line inside the loop with: sum += n. Then return sum."
+        elif "is_even(n)" in prompt:
+            answer = "def is_even(n):\n    return n % 2 == 0"
+        elif "3 sessions with 12 seats" in prompt:
+            answer = "3 * 12 = 36 seats in total."
+        elif "Oak Room seats 30" in prompt:
+            answer = "The Oak Room is the smallest room that seats at least 24 people, with 6 spare seats."
+        elif "survey team measured" in prompt:
             answer = "The survey team measured the stream depth in the morning."
         elif "library keeps" in prompt:
             answer = "The boxes are on the upper floor and a researcher should wear gloves."
@@ -188,7 +258,114 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
             answer = "ACORN"
         else:
             answer = "I do not know."
-        self._send_json(200, {"choices": [{"message": {"role": "assistant", "content": answer}}]})
+        self._send_json(200, {"choices": [{"message": {"role": "assistant", "content": answer}}], "timings": timings})
+
+
+class FakeToolHandler(http.server.BaseHTTPRequestHandler):
+    """Base stand-in for the memory, J-Space and graph tool services (no GPU)."""
+    service = "bubba-tool"
+
+    def log_message(self, *args):
+        return
+
+    def _send_json(self, code, obj):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def tool_names(self):
+        return []
+
+    def handle_tool(self, name, body):
+        return {"ok": False, "error": f"unknown tool {name}"}
+
+    def do_GET(self):
+        if self.path == "/health":
+            self._send_json(200, {"status": "ok", "service": self.service, "port": 0})
+        elif self.path == "/tools":
+            tools = [{"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": {}}}}
+                     for n in self.tool_names()]
+            self._send_json(200, {"tools": tools})
+        else:
+            self._send_json(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self):
+        if not self.path.startswith("/tools/"):
+            self._send_json(404, {"ok": False, "error": "not found"})
+            return
+        name = self.path[len("/tools/"):]
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            body = {}
+        self._send_json(200, self.handle_tool(name, body if isinstance(body, dict) else {}))
+
+
+class MemoryHandler(FakeToolHandler):
+    service = "bubba-memory"
+
+    def tool_names(self):
+        return ["memory_save", "memory_search", "memory_get"]
+
+    def handle_tool(self, name, body):
+        if name == "memory_save":
+            return {"ok": True, "fact_ids": ["fake-fact-1"]}
+        if name == "memory_search":
+            return {"ok": True, "results": [{"rank": 1, "fact_id": "fake-fact-1",
+                                                "text": "The launch code is cedar-42."}],
+                    "policy": {"device": "cpu"}}
+        return {"ok": False, "error": f"unknown tool {name}"}
+
+
+class JspaceHandler(FakeToolHandler):
+    service = "bubba-jspace"
+    steps = []
+
+    def tool_names(self):
+        return ["jspace_open", "jspace_write_step", "jspace_read"]
+
+    def handle_tool(self, name, body):
+        ws = body.get("workspace") or "ws-1"
+        if name == "jspace_open":
+            JspaceHandler.steps = []
+            return {"ok": True, "workspace": "ws-1", "step_count": 0, "steps": []}
+        if name == "jspace_write_step":
+            text = str(body.get("text") or "")
+            JspaceHandler.steps.append(text)
+            n = len(JspaceHandler.steps)
+            return {"ok": True, "workspace": ws, "step": {"n": n, "text": text, "ts": "fake"}, "step_count": n}
+        if name == "jspace_read":
+            steps = [{"n": i + 1, "text": t, "ts": "fake"} for i, t in enumerate(JspaceHandler.steps)]
+            return {"ok": True, "workspace": ws, "step_count": len(steps), "steps": steps}
+        return {"ok": False, "error": f"unknown tool {name}"}
+
+
+class GraphHandler(FakeToolHandler):
+    service = "bubba-graph"
+
+    def tool_names(self):
+        return ["graph_add_note", "graph_add_link", "graph_search", "graph_get"]
+
+    def handle_tool(self, name, body):
+        if name == "graph_add_note":
+            return {"ok": True, "note": {"title": body.get("title")}}
+        if name == "graph_add_link":
+            return {"ok": True, "created": True}
+        if name == "graph_search":
+            return {"ok": True, "seeds": [], "notes": [], "paths": [],
+                    "best_path": {"display": "Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9"},
+                    "context": "Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9"}
+        return {"ok": True}
+
+
+def start_fake_server(handler):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
 def main():
@@ -205,6 +382,7 @@ def main():
     proc = None
     client = None
     fake_server = None
+    extra_servers = []
     try:
         if TEST_DIR.exists():
             shutil.rmtree(TEST_DIR, ignore_errors=True)
@@ -235,6 +413,12 @@ def main():
         ck("no_external_urls_in_site", not any(u in (html + css + js).lower() for u in ("http://", "https://", "//cdn")))
         ids = __import__("re").findall(r'id="([^"]+)"', html)
         ck("no_duplicate_html_ids", len(ids) == len(set(ids)), {"ids": len(ids)})
+        ck("bm_full_ui_present", all(x in html for x in ('id="bm-kind-part"', 'id="bm-kind-full"', 'id="bm-full-mode"',
+                                                             'id="bm-full-run-gpu"', 'id="bm-full-run-dry"', 'id="bm-full-notice"',
+                                                             'id="bm-full-compare"', 'id="bm-full-base-run"', 'id="bm-full-fine-run"',
+                                                             'Full system', 'takes much longer', 'sample data'))
+           and all(x in js for x in ('bmFullStart', 'full_system', 'stack_not_ready', 'bm-full-mode', 'runKind', 'bmResourceLine'))
+           and 'bm-kind' in css and 'bm-full-notice' in css, {"html_ids": len(ids)})
 
         # 2. Fine-tuner options
         st, opts = client.req("GET", "/api/finetune/options")
@@ -1010,6 +1194,204 @@ def main():
         st_l, list1 = client.req("GET", "/api/finetune/runs")
         ck("ft_list_runs_from_disk", st_l == 200 and list1.get("count") == 2 and {rid, rid2}.issubset({r.get("run_id") for r in list1.get("runs", [])}))
 
+        # 2h. Pass 57: auto-merge after a completed run, snapshots, rollback, embedder switch gating
+        am_root = TEST_DIR / "auto-merge-root"
+        (am_root / "models").mkdir(parents=True, exist_ok=True)
+        (am_root / "config").mkdir(parents=True, exist_ok=True)
+        (am_root / "backups" / "main" / "2026-12-24").mkdir(parents=True, exist_ok=True)
+        (am_root / "backups" / "main" / "2026-12-24" / "keep.txt").write_text("main never deleted", encoding="utf-8")
+        (am_root / "config" / "drafter.json").write_text(
+            json.dumps({"drafting": {"mode": "draft-mtp", "mtp_head": "models/mtp-Qwen3.5-4B-Q4_0.gguf"}}), encoding="utf-8")
+        (am_root / "config" / "ornith.json").write_text(json.dumps({"lora": ""}), encoding="utf-8")
+        (am_root / "config" / "memory.json").write_text(json.dumps({"models": {"embed": {"path": "models/old-embed.gguf"}}}), encoding="utf-8")
+        am_cfg_path = am_root / "config" / "finetune.json"
+        am_cfg = {"auto_merge": True, "auto_export_no_regenerate": True,
+                  "targets": {"main_4b": {"title": "Main model (Bubba 4B)"}}}
+        am_cfg_path.write_text(json.dumps(am_cfg, indent=2), encoding="utf-8")
+        am_svc = ft.FinetuneService(am_root, TEST_DIR / "am-data", config_path=am_cfg_path)
+        old_main = am_root / "models" / "Qwen3.5-4B-Q4_K_M.gguf"
+        old_main_bytes = b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"OLD-MODEL"
+        old_main.write_bytes(old_main_bytes)
+
+        def am_make_run(rid, state="completed", engine="local", target="main_4b", weight="adapter_model.safetensors", auto=True):
+            rd = am_svc.runs_dir / rid
+            ad = rd / "checkpoints" / "adapter_final"
+            ad.mkdir(parents=True, exist_ok=True)
+            (ad / "adapter_config.json").write_text("{}", encoding="utf-8")
+            (ad / weight).write_bytes(b"trained")
+            run = {"run_id": rid, "name": rid, "engine": engine, "dry_run": engine == "dry_run",
+                   "target": target, "state": state, "base_hf": str(ROOT / "training" / "base" / "Qwen3.5-4B"),
+                   "checkpoints_dir": str(rd / "checkpoints"), "auto_merge": bool(auto)}
+            (rd / "run.json").write_text(json.dumps(run), encoding="utf-8")
+            (rd / "progress.json").write_text(json.dumps({"state": state}), encoding="utf-8")
+            return rd
+
+        def am_gguf(path, tag):
+            Path(path).write_bytes(b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + tag)
+            return str(path)
+
+        exported = []
+
+        def am_fake_exporter(rd):
+            rd = Path(rd)
+            run = json.loads((rd / "run.json").read_text(encoding="utf-8"))
+            exported.append(run.get("run_id"))
+            out = am_root / "models" / f"produced-{run.get('run_id')}.gguf"
+            am_gguf(out, b"NEW-" + str(run.get("run_id")).encode())
+            return {"ok": True, "produced": str(out), "cleanup": str(out)}
+
+        am_svc.auto_exporter = am_fake_exporter
+        ck("ft57_auto_merge_switch_default_on", am_svc.auto_merge_on() is True
+           and bool((ROOT / "config" / "finetune.json").read_text(encoding="utf-8").find('"auto_merge": true') >= 0)
+           and am_svc.set_auto_merge({"auto_merge": False}).get("auto_merge") is False
+           and am_svc.auto_merge_on() is False
+           and am_svc.set_auto_merge({"auto_merge": True}).get("auto_merge") is True,
+           {"on": am_svc.auto_merge_on()})
+        r_off = am_make_run("ft-20261227-000001-aaaaaa", auto=False)
+        rec_off = am_svc.run_auto_export("ft-20261227-000001-aaaaaa")
+        ck("ft57_auto_merge_off_no_export", rec_off.get("status") == "skipped" and "off" in str(rec_off.get("reason", ""))
+           and not exported and old_main.read_bytes() == old_main_bytes, rec_off)
+        r_fail = am_make_run("ft-20261227-000002-aaaaab", state="failed")
+        r_stop = am_make_run("ft-20261227-000003-aaaaac", state="stopped")
+        r_dry = am_make_run("ft-20261227-000004-aaaaad", state="completed", engine="dry_run")
+        rec_fail = am_svc.run_auto_export("ft-20261227-000002-aaaaab")
+        rec_stop = am_svc.run_auto_export("ft-20261227-000003-aaaaac")
+        rec_dry = am_svc.run_auto_export("ft-20261227-000004-aaaaad")
+        ck("ft57_failed_stopped_dry_never_export", rec_fail.get("status") == "skipped"
+           and rec_stop.get("status") == "skipped" and rec_dry.get("status") == "skipped"
+           and "dry run" in str(rec_dry.get("reason", "")) and not exported
+           and old_main.read_bytes() == old_main_bytes, {"fail": rec_fail, "stop": rec_stop, "dry": rec_dry})
+        r_ok = am_make_run("ft-20261227-000005-aaaaae", auto=True)
+        rec_ok = am_svc.run_auto_export("ft-20261227-000005-aaaaae")
+        state_after = am.models_state(am_root, am_cfg)
+        main_st = state_after["targets"]["main_4b"]
+        snaps_after = main_st["snapshots"]
+        main_keep = (am_root / "backups" / "main" / "2026-12-24" / "keep.txt").is_file()
+        ck("ft57_auto_merge_on_swaps_and_snapshots", rec_ok.get("status") == "done"
+           and exported == ["ft-20261227-000005-aaaaae"]
+           and old_main.read_bytes().endswith(b"NEW-ft-20261227-000005-aaaaae")
+           and not (am_root / "models" / "produced-ft-20261227-000005-aaaaae.gguf").exists()
+           and sorted(p.name for p in (am_root / "models").glob("*.gguf")) == ["Qwen3.5-4B-Q4_K_M.gguf"]
+           and len(snaps_after) == 1 and snaps_after[0]["previously_present"] is True
+           and snaps_after[0]["previous_bytes"] == len(old_main_bytes)
+           and (Path(snaps_after[0]["folder"]) / "previous" / "Qwen3.5-4B-Q4_K_M.gguf").read_bytes() == old_main_bytes
+           and main_keep and "size=" in " ".join(rec_ok.get("verified") or []),
+           {"rec": rec_ok, "snaps": len(snaps_after)})
+        rb = am_svc.rollback_model({"target": "main_4b"})
+        snaps_rb = am.models_state(am_root, am_cfg)["targets"]["main_4b"]["snapshots"]
+        ck("ft57_rollback_restores_file_and_history", rb.get("ok") is True and rb.get("restored_file") is True
+           and old_main.read_bytes() == old_main_bytes and snaps_rb[0]["rolled_back_at"] is not None
+           and len(snaps_rb) == 1,
+           {"rb": rb})
+        r_bad = am_make_run("ft-20261227-000006-aaaaaf", auto=True)
+        am_svc.auto_exporter = lambda rd: {"ok": False, "error": "quantize exploded: exit 2"}
+        rec_bad = am_svc.run_auto_export("ft-20261227-000006-aaaaaf")
+        run_bad = json.loads((r_bad / "run.json").read_text(encoding="utf-8"))
+        ck("ft57_failed_export_leaves_old_model", rec_bad.get("status") == "failed"
+           and rec_bad.get("error") == "quantize exploded: exit 2"
+           and run_bad.get("state") == "export_failed"
+           and run_bad.get("export_error") == "quantize exploded: exit 2"
+           and old_main.read_bytes() == old_main_bytes
+           and len(am.models_state(am_root, am_cfg)["targets"]["main_4b"]["snapshots"]) == 1,
+           {"rec": rec_bad, "state": run_bad.get("state"), "err": run_bad.get("export_error")})
+        r_magic = am_make_run("ft-20261227-000007-aaaab0", auto=True)
+
+        def am_bad_magic(rd):
+            p = am_root / "models" / "bad-prod.gguf"
+            p.write_bytes(b"NOTGGUF" + b"\x00" * 40)
+            return {"ok": True, "produced": str(p), "cleanup": str(p)}
+
+        am_svc.auto_exporter = am_bad_magic
+        rec_magic = am_svc.run_auto_export("ft-20261227-000007-aaaab0")
+        ck("ft57_bad_gguf_rejected_old_kept", rec_magic.get("status") == "failed"
+           and "GGUF verify failed" in str(rec_magic.get("error"))
+           and old_main.read_bytes() == old_main_bytes
+           and len(am.models_state(am_root, am_cfg)["targets"]["main_4b"]["snapshots"]) == 1,
+           {"rec": rec_magic})
+        # sidecar 9B: lora adapter swap + config line set, then rollback restores the old lora value
+        r_lora = am_make_run("ft-20261227-000008-aaaab1", target="sidecar_9b", auto=True)
+
+        def am_lora_exporter(rd):
+            out = am_root / "models" / "produced-lora.gguf"
+            am_gguf(out, b"LORA-ADAPTER")
+            return {"ok": True, "produced": str(out), "cleanup": str(out)}
+
+        am_svc.auto_exporter = am_lora_exporter
+        rec_lora = am_svc.run_auto_export("ft-20261227-000008-aaaab1")
+        orn_after = json.loads((am_root / "config" / "ornith.json").read_text(encoding="utf-8"))
+        lora_active = am_root / "models" / "Ornith-1.5-9B-lora.gguf"
+        rb_lora = am_svc.rollback_model({"target": "sidecar_9b"})
+        orn_back = json.loads((am_root / "config" / "ornith.json").read_text(encoding="utf-8"))
+        ck("ft57_lora_swap_sets_config_and_rollback", rec_lora.get("status") == "done"
+           and lora_active.is_file() and lora_active.read_bytes().endswith(b"LORA-ADAPTER")
+           and orn_after.get("lora") == "models/Ornith-1.5-9B-lora.gguf"
+           and rb_lora.get("ok") is True and orn_back.get("lora") == ""
+           and any(c.get("key") == "lora" and c.get("old") == "" for c in (rec_lora.get("config") or [])),
+           {"rec": rec_lora, "orn_after": orn_after, "rb": rb_lora})
+        # embedder switch: backup first, recall failure rolls back config and memory.db
+        mem_db = am_root / "memory" / "memory.db"
+        mem_db.parent.mkdir(parents=True, exist_ok=True)
+        import sqlite3 as _sq57
+        conn = _sq57.connect(str(mem_db))
+        conn.executescript("CREATE TABLE facts (id INTEGER PRIMARY KEY, text TEXT);"
+                           "CREATE TABLE chunks (id INTEGER PRIMARY KEY, fact_id INTEGER, text TEXT, embedding TEXT, dim INTEGER);"
+                           "INSERT INTO facts(text) VALUES ('cedar-42 launch code'), ('second fact');"
+                           "INSERT INTO chunks(fact_id,text,embedding,dim) VALUES (1,'a','[1.0]',1024), (2,'b','[2.0]',1024), (2,'c','[3.0]',1024);")
+        conn.commit()
+        conn.close()
+        (am_root / "memory" / "memory.db-wal").write_bytes(b"")
+        old_db_sha = sha_file(mem_db)
+        am_cfg_with_embed = dict(am_cfg)
+        (am_root / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf").write_bytes(b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"EMB")
+        no_backup = am.switch_embedder(
+            am_root, am_cfg_with_embed, regenerate=False,
+            reembed_fn=lambda r, s, d: {"ok": True, "rows": d["chunks"], "dim": 1024},
+            recall_fn=lambda r, s, d: {"ok": True, "score": "18/18"})
+        memcfg1 = json.loads((am_root / "config" / "memory.json").read_text(encoding="utf-8"))
+        # put the old path back so the failed recall case really rolls a changed path back
+        (am_root / "config" / "memory.json").write_text(json.dumps({"models": {"embed": {"path": "models/old-embed.gguf"}}}), encoding="utf-8")
+        bad_recall = am.switch_embedder(
+            am_root, am_cfg_with_embed, regenerate=False,
+            reembed_fn=lambda r, s, d: {"ok": True, "rows": d["chunks"], "dim": 1024},
+            recall_fn=lambda r, s, d: {"ok": False, "error": "recall 17/18 below 18/18"})
+        memcfg2 = json.loads((am_root / "config" / "memory.json").read_text(encoding="utf-8"))
+        ck("ft57_embedder_switch_backup_and_recall_rollback", no_backup.get("ok") is True
+           and bool(no_backup.get("backup", {}).get("backup_sha256"))
+           and Path(no_backup["backup"]["backup_path"]).is_file()
+           and memcfg1["models"]["embed"]["path"] == "models/Qwen3-Embedding-0.6B-Q8_0.gguf"
+           and bad_recall.get("ok") is False and bad_recall.get("rolled_back") is True
+           and "recall" in str(bad_recall.get("error", "")).lower()
+           and memcfg2["models"]["embed"]["path"] == "models/old-embed.gguf"
+           and sha_file(mem_db) == bad_recall.get("backup", {}).get("backup_sha256")
+           and old_db_sha,
+           {"first": no_backup.get("ok"), "bad": bad_recall, "path2": memcfg2["models"]["embed"]["path"]})
+        # embedder switch refuses when memory.db backup cannot be made (nothing changes)
+        db_missing_root = TEST_DIR / "auto-merge-root-nodb"
+        (db_missing_root / "models").mkdir(parents=True, exist_ok=True)
+        (db_missing_root / "config").mkdir(parents=True, exist_ok=True)
+        (db_missing_root / "config" / "memory.json").write_text(json.dumps({"models": {"embed": {"path": "models/old-embed.gguf"}}}), encoding="utf-8")
+        (db_missing_root / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf").write_bytes(b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"EMB")
+        no_db = am.switch_embedder(db_missing_root, {"auto_merge": True}, regenerate=False,
+                                   reembed_fn=lambda r, s, d: {"ok": True, "rows": 0, "dim": 1024},
+                                   recall_fn=lambda r, s, d: {"ok": True})
+        dbcfg = json.loads((db_missing_root / "config" / "memory.json").read_text(encoding="utf-8"))
+        ck("ft57_embedder_switch_refuses_without_backup", no_db.get("ok") is False
+           and no_db.get("backup_done") is False and "backup failed" in str(no_db.get("error", "")).lower()
+           and dbcfg["models"]["embed"]["path"] == "models/old-embed.gguf"
+           and not am.snapshots_root(db_missing_root).exists(),
+           {"res": no_db})
+        # tab and routes wiring
+        idx57 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+        js57 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+        ws57 = (ROOT / "scripts" / "website_service.py").read_text(encoding="utf-8")
+        ck("ft57_tab_and_routes_wired", 'id="ft-auto-merge"' in idx57 and 'id="ft-models"' in idx57
+           and "Switch memory embedder" in js57 and "Rollback" in js57 and "Trained, export failed" in js57
+           and "/api/finetune/models" in js57 and "/api/finetune/auto-merge" in js57
+           and "/api/finetune/rollback" in js57 and "/api/finetune/embedder/switch" in js57
+           and '"/api/finetune/models"' in ws57 and '"/api/finetune/rollback"' in ws57
+           and '"/api/finetune/embedder/switch"' in ws57 and '"/api/finetune/auto-merge"' in ws57
+           and "auto_merge" in js57 and "ft-auto-merge" in js57)
+
         # 6. Benchmarks: options and GPU wait state
         st, bopts = client.req("GET", "/api/benchmarks/options")
         bo = bopts or {}
@@ -1234,10 +1616,10 @@ def main():
     finally:
         if proc is not None and client is not None:
             stop_site(proc, client)
-        if fake_server is not None:
+        for srv in ([fake_server] if fake_server is not None else []) + extra_servers:
             try:
-                fake_server.shutdown()
-                fake_server.server_close()
+                srv.shutdown()
+                srv.server_close()
             except Exception:
                 pass
         shutil.rmtree(TEST_DIR, ignore_errors=True)

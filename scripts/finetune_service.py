@@ -22,12 +22,14 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
+import auto_merge as am  # noqa: E402
 
 CONTEXT_MIN = 4096
 CONTEXT_MAX = 262144
@@ -313,6 +315,8 @@ class FinetuneService:
             self.default_target = next(iter(self.targets_cfg))
         # Folders are created on first save or run so reading options leaves no files behind.
         self._procs = {}
+        self.auto_exporter = None  # tests may inject a fake exporter; None uses the real pass 56 chain
+        self.auto_export_threads = {}
 
     # ---------- options and system ----------
 
@@ -495,6 +499,8 @@ class FinetuneService:
             "context": {"min": self.context_min, "max": self.context_max,
                         "presets": self.context_presets, "default": self.default_context},
             "ram_budget": {"default_pct": self.ram_default_pct, "max_pct": self.ram_max_pct},
+            "auto_merge": self.auto_merge_on(),
+            "models_state": self.models_state(),
             "default_output_dir": str(self.data_dir),
             "settings_defaults": settings_defaults(4 * 1024 ** 3, self.default_context, sysinfo["gpu"]),
             "notes": [
@@ -904,6 +910,8 @@ class FinetuneService:
             "sessions": [{"session": 1, "started": now_iso(), "start_step": 0,
                           "target_steps": settings["target_steps"], "state": "running"}],
             "trainer_command": trainer_command,
+            "auto_merge": (bool(body["auto_merge"]) if isinstance(body.get("auto_merge"), bool) else self.auto_merge_on())
+                          and engine != "dry_run",
             "note": ("Dry run: no model load, no GPU work, text checkpoints only."
                      if engine == "dry_run" else "Local trainer command from config/finetune.json."),
         }
@@ -1045,7 +1053,101 @@ class FinetuneService:
                 if run.get("sessions"):
                     run["sessions"][-1]["state"] = "stopped"
                 self._update_run(run_dir, run)
+        if run.get("state") == "completed":
+            try:
+                self._maybe_auto_export(run_dir, run)
+            except Exception:
+                pass
         return run
+
+    # ---------- auto-merge, snapshots and rollback (pass 57) ----------
+
+    def auto_merge_on(self):
+        """Current value of the auto-merge switch in config/finetune.json (default on)."""
+        cfg = read_json(self.config_path, {}) or {}
+        return bool(cfg.get("auto_merge", True))
+
+    def set_auto_merge(self, body):
+        val = body.get("auto_merge") if isinstance(body, dict) else None
+        if not isinstance(val, bool):
+            raise ValueError("auto_merge must be true or false")
+        cfg = read_json(self.config_path, {}) or {}
+        cfg["auto_merge"] = val
+        atomic_json(self.config_path, cfg)
+        return {"ok": True, "auto_merge": val}
+
+    def _maybe_auto_export(self, run_dir, run):
+        """Start the auto-export once for a completed local run when the switch is on."""
+        if run.get("state") != "completed" or run.get("engine") == "dry_run":
+            return
+        if run.get("auto_export"):
+            return
+        if not run.get("auto_merge", self.auto_merge_on()):
+            return
+        adapter = Path(str(run.get("checkpoints_dir") or "")) / "adapter_final"
+        weight = ("projector.safetensors" if run.get("target") == "vision_4b"
+                  else ("mtp_head.safetensors" if run.get("target") == "mtp_4b" else "adapter_model.safetensors"))
+        if not ((adapter / "adapter_config.json").is_file() or (adapter / weight).is_file()):
+            return
+        run_id = run.get("run_id") or run_dir.name
+        run["auto_export"] = {"status": "running", "time": now_iso(), "target": run.get("target")}
+        self._update_run(run_dir, run)
+        t = threading.Thread(target=self.run_auto_export, args=(run_id,), daemon=True, name=f"autoexport-{run_id}")
+        self.auto_export_threads[run_id] = t
+        t.start()
+
+    def run_auto_export(self, run_id, exporter=None):
+        """Run the auto-export chain now (blocking) and record the result in run.json."""
+        run_dir = self._run_dir(run_id)
+        cfg = read_json(self.config_path, {}) or {}
+        export_fn = exporter or self.auto_exporter
+        regen = not bool(cfg.get("auto_export_no_regenerate"))
+        if export_fn is not None:
+            rec = am.auto_export(self.root, run_dir, cfg, exporter=export_fn, regenerate=regen)
+        else:
+            rec = am.auto_export(self.root, run_dir, cfg, regenerate=regen)
+        run = read_json(run_dir / RUN_FILE, {}) or {}
+        run["auto_export"] = rec
+        if rec.get("status") == "done":
+            run["state"] = "completed"
+            run.pop("export_error", None)
+        elif rec.get("status") == "failed":
+            run["state"] = "export_failed"
+            run["export_error"] = rec.get("error")
+        self._update_run(run_dir, run)
+        return rec
+
+    def export_status(self, run):
+        auto = run.get("auto_export") if isinstance(run.get("auto_export"), dict) else {}
+        if run.get("state") == "export_failed" or auto.get("status") == "failed":
+            return {"status": "failed", "label": "Trained, export failed",
+                    "error": run.get("export_error") or auto.get("error")}
+        if auto.get("status") == "running":
+            return {"status": "running", "label": "Trained, auto-merge running", "error": None}
+        if auto.get("status") == "done":
+            return {"status": "done", "label": "Merged and active", "error": None}
+        return {"status": "none", "label": "", "error": None}
+
+    def models_state(self):
+        cfg = read_json(self.config_path, {}) or {}
+        st = am.models_state(self.root, cfg)
+        st["auto_merge"] = self.auto_merge_on()
+        return st
+
+    def rollback_model(self, body):
+        if not isinstance(body, dict) or not str(body.get("target") or "").strip():
+            raise ValueError("target is required")
+        target = str(body["target"]).strip()
+        if target not in am.TARGET_SPECS:
+            raise ValueError(f"unknown target: {target}")
+        cfg = read_json(self.config_path, {}) or {}
+        return am.rollback(self.root, target, snapshot_id=(str(body.get("snapshot_id")).strip() or None
+                                                           if body.get("snapshot_id") else None),
+                           regenerate=not bool(cfg.get("auto_export_no_regenerate")))
+
+    def switch_embedder(self, body=None):
+        cfg = read_json(self.config_path, {}) or {}
+        return am.switch_embedder(self.root, cfg, regenerate=not bool(cfg.get("auto_export_no_regenerate")))
 
     def get_run(self, run_id):
         run_dir = self._run_dir(run_id)

@@ -21,6 +21,10 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/finetune/runs    start a dry-run (or configured local) training run
   POST /api/finetune/runs/<id>/pause|stop|resume  control a saved run
   POST /api/finetune/runs/<id>/export  export plan (plan_only) or export for a completed run
+  GET  /api/finetune/models   current merged file per part, snapshots and auto-merge switch
+  POST /api/finetune/auto-merge  set the auto-merge switch in config/finetune.json
+  POST /api/finetune/rollback    put a snapshot's previous file and config back
+  POST /api/finetune/embedder/switch  back up memory.db, re-embed all chunks and run the recall check
   GET  /api/benchmarks/options  benchmark tests, saved runs, GPU wait state
   GET  /api/benchmarks/runs     saved benchmark runs from disk
   GET  /api/benchmarks/runs/<id> one saved benchmark run
@@ -336,7 +340,8 @@ class WebsiteService:
         self.benchmarks = bm.BenchmarkService(
             self.root, self.data_dir, self.upstreams, self.chat_models,
             finetune_service=self.finetune,
-            config_path=self.root / "config" / "benchmark-tests.json")
+            config_path=self.root / "config" / "benchmark-tests.json",
+            ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)))
 
         self.request_timeout_s = int(svc.get("request_timeout_s", 30))
         self.chat_timeout_s = int(svc.get("chat_timeout_s", 300))
@@ -1182,6 +1187,8 @@ def make_handler(service):
                     self._send_json(200, service.browse_path(wanted), action="paths_browse")
                 elif path == "/api/finetune/options":
                     self._send_json(200, service.finetune.options(), action="finetune_options")
+                elif path == "/api/finetune/models":
+                    self._send_json(200, service.finetune.models_state(), action="finetune_models")
                 elif path == "/api/finetune/runs":
                     self._send_json(200, service.finetune.list_runs(), action="finetune_runs")
                 elif path.startswith("/api/finetune/runs/"):
@@ -1214,7 +1221,9 @@ def make_handler(service):
                                       "/api/graph", "/api/config", "/api/paths", "/api/paths/browse",
                                       "/api/finetune/options", "/api/finetune/runs",
                                       "/api/finetune/datasets", "/api/finetune/suggest",
-                                      "/api/finetune/runs/<id>/export",
+                                      "/api/finetune/runs/<id>/export", "/api/finetune/models",
+                                      "/api/finetune/auto-merge", "/api/finetune/rollback",
+                                      "/api/finetune/embedder/switch",
                                       "/api/finetune/browse", "/api/benchmarks/options",
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
                                       "/api/benchmarks/run", "/api/chat", "/api/models/unload",
@@ -1282,6 +1291,18 @@ def make_handler(service):
                 elif path == "/api/paths":
                     action = "paths_save"
                     self._send_json(200, service.save_folder(body), action=action)
+                elif path == "/api/finetune/auto-merge":
+                    action = "finetune_auto_merge"
+                    res = service.finetune.set_auto_merge(body)
+                    self._send_json(200, res, action=action)
+                elif path == "/api/finetune/rollback":
+                    action = "finetune_rollback"
+                    res = service.finetune.rollback_model(body)
+                    self._send_json(200, res, action=action)
+                elif path == "/api/finetune/embedder/switch":
+                    action = "finetune_embedder_switch"
+                    res = service.finetune.switch_embedder(body)
+                    self._send_json(200, res, action=action)
                 elif path == "/api/finetune/datasets":
                     action = "finetune_dataset"
                     res = service.finetune.save_dataset(body)
@@ -1314,10 +1335,10 @@ def make_handler(service):
                         pass
                 elif path == "/api/benchmarks/run":
                     action = "benchmark_run"
-                    res = service.benchmarks.start_run(body)
+                    res = service.benchmarks.start_full_run(body) if body.get("kind") == "full_system" else service.benchmarks.start_run(body)
                     if res.get("ok"):
                         status = 200
-                    elif res.get("waiting_for_gpu"):
+                    elif res.get("waiting_for_gpu") or res.get("busy") or res.get("stack_not_ready"):
                         status = 409
                     elif res.get("upstream_error"):
                         status = 502

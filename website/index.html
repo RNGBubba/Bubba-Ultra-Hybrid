@@ -346,6 +346,10 @@
               <div id="ft-browser" class="folder-browser" hidden></div>
               <p class="ft-hint">Leave blank to keep checkpoints in the run folder. A picked folder gets a new subfolder for each run, so old checkpoints are never overwritten.</p>
             </div>
+            <div class="ft-field">
+              <label for="ft-auto-merge"><input type="checkbox" id="ft-auto-merge" checked> Auto-merge after a completed run <small>default on</small></label>
+              <p class="ft-hint" id="ft-auto-merge-note">When a real run completes, the trainer merges, converts and swaps the new file into the one active model for this part. The old file and config lines are snapshotted into backups/auto-merge for rollback. A failed or stopped run and a dry run never auto-export.</p>
+            </div>
             <div class="ft-form-actions">
               <button id="ft-start" class="btn btn-primary btn-sm" type="submit">Start run</button>
               <span id="ft-start-note" class="ft-hint">Dry run: no model load, no GPU work.</span>
@@ -364,7 +368,13 @@
           </div>
         </div>
       </div>
-      <p class="footnote">Pick the part to train first: the card shows the base weights, whether they are on disk, the download size, the method for this 12 GB card and the export plan. A part whose base weights are missing shows "weights not downloaded yet" and cannot start. Only you start a run, from this button. Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and a trainer command in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session. Export is a separate button after a run completes.</p>
+      <div class="ledger-grid">
+        <div class="ledger-card">
+          <div class="card-head"><span class="card-no">D</span><h3>Current merged models, snapshots and rollback</h3><span class="card-note">backups/auto-merge</span></div>
+          <div id="ft-models"><p class="ft-hint">Reading current models...</p></div>
+        </div>
+      </div>
+      <p class="footnote">Pick the part to train first: the card shows the base weights, whether they are on disk, the download size, the method for this 12 GB card and the export plan. A part whose base weights are missing shows "weights not downloaded yet" and cannot start. Only you start a run, from this button. Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and a trainer command in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session. Auto-merge is on by default: when a real run completes, the trainer exports and swaps the new file into the active model for that part and snapshots the old one for rollback. A failed or stopped run and a dry run never auto-export. The model list card shows each part's current merged file and its snapshots with a Rollback button; the embedder has a separate Switch memory embedder button (backup first, re-embed, recall check, rollback on failure). You can still press Export model files by hand.</p>
     </section>
 
     <section id="benchmarks" class="section tab-panel" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>
@@ -372,7 +382,7 @@
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>08 / Benchmarks</p>
           <h2>Score the model. Then score it again.</h2>
-          <p class="section-lede">All benchmark tests sit in one list. Run them for a base model, fine-tune it, then run the same tests for the fine-tuned model and read the gain test by test. Every run is saved on disk and old runs are never overwritten.</p>
+          <p class="section-lede">All benchmark tests sit in one list. Run them for a base model, fine-tune it, then run the same tests for the fine-tuned model and read the gain test by test. Or pick <strong>Full system</strong> to test every part together through one serving mode (A, B, C, D) or all four. Every run is saved on disk and old runs are never overwritten.</p>
         </div>
         <div class="section-actions">
           <button id="bm-refresh" class="btn btn-ghost btn-sm" type="button">Reload benchmarks</button>
@@ -387,8 +397,18 @@
         <div class="ledger-card bm-run-card">
           <div class="card-head"><span class="card-no">A</span><h3>Run a benchmark</h3><span class="card-note">Saved per run</span></div>
           <form id="bm-form" class="ft-form" autocomplete="off">
+            <div class="bm-kind" role="radiogroup" aria-label="Benchmark kind">
+              <label class="bm-kind-opt">
+                <input type="radio" name="bm-kind" id="bm-kind-part" value="part" checked>
+                <span><strong>Per-part tests</strong><small>One model at a time against the test list below. Dry run gives sample scores.</small></span>
+              </label>
+              <label class="bm-kind-opt">
+                <input type="radio" name="bm-kind" id="bm-kind-full" value="full">
+                <span><strong>Full system — all parts together</strong><small>One serving mode (A, B, C, D) or all four. Uses the real stack and takes much longer than a dry run.</small></span>
+              </label>
+            </div>
             <div class="ft-grid-2">
-              <div class="ft-field">
+              <div class="ft-field" id="bm-part-model-field">
                 <label for="bm-model">Model <small>base or fine-tuned id</small></label>
                 <select id="bm-model"><option value="">Reading models...</option></select>
                 <input id="bm-model-custom" type="text" spellcheck="false" placeholder="Or type a model id, e.g. bubba-4b-ft">
@@ -412,17 +432,34 @@
                 <select id="bm-finetune-run"><option value="">No linked fine-tune run</option></select>
               </div>
             </div>
-            <div class="ft-field">
+            <div class="ft-field" id="bm-part-tests-field">
               <div class="bm-test-head">
                 <label>Tests <small>all tests need the GPU</small></label>
                 <label class="bm-select-all"><input id="bm-select-all" type="checkbox" checked> Select all</label>
               </div>
               <div id="bm-test-form" class="bm-test-form"></div>
             </div>
-            <div class="ft-form-actions bm-actions">
+            <div class="ft-form-actions bm-actions" id="bm-part-actions">
               <button id="bm-run-gpu" class="btn btn-primary btn-sm" type="button" disabled>Waiting for GPU</button>
               <button id="bm-run-dry" class="btn btn-ghost btn-sm" type="button">Dry run (sample scores)</button>
               <span id="bm-run-note" class="ft-hint"></span>
+            </div>
+            <div id="bm-full-fields" hidden>
+              <div class="bm-full-notice" id="bm-full-notice" role="status">
+                <strong>Full system uses the real stack.</strong>
+                <span id="bm-full-notice-text">A real full-system run loads every part of the chosen mode through llama-swap on the GPU and calls memory, J-Space, the graph and the router. It takes much longer than a per-part dry run. A dry run of the full system is available and writes sample data only; no model or service is called.</span>
+              </div>
+              <div class="ft-field">
+                <label for="bm-full-mode">Mode <small>one mode at a time, all parts together</small></label>
+                <select id="bm-full-mode"><option value="">Reading modes...</option></select>
+                <p id="bm-full-mode-note" class="ft-hint"></p>
+              </div>
+              <p id="bm-full-stack-note" class="ft-hint"></p>
+              <div class="ft-form-actions bm-actions">
+                <button id="bm-full-run-gpu" class="btn btn-primary btn-sm" type="button" disabled>Run full system on GPU</button>
+                <button id="bm-full-run-dry" class="btn btn-ghost btn-sm" type="button">Dry run full system (sample data)</button>
+                <span id="bm-full-note" class="ft-hint"></span>
+              </div>
             </div>
           </form>
         </div>
@@ -433,26 +470,43 @@
           </div>
           <div class="ledger-card">
             <div class="card-head"><span class="card-no">C</span><h3>Saved runs</h3><span id="bm-runs-count" class="card-note">0 on disk</span></div>
-            <p class="ft-hint">Each run keeps the model, date, model kind, every test score and the full test rules on disk as <code>run.json</code> and a readable <code>run.md</code>.</p>
+            <p class="ft-hint">Each run keeps the model or mode, date, model kind, every test score and the full test rules on disk as <code>run.json</code>, <code>run.md</code> and <code>responses.jsonl</code> (real runs). Full-system runs are listed apart from per-part runs.</p>
             <div id="bm-runs" class="bm-runs"><p class="ft-empty">No benchmark runs yet.</p></div>
           </div>
         </div>
       </div>
       <div class="ledger-card bm-compare-card">
         <div class="card-head"><span class="card-no">D</span><h3>Base against fine-tuned</h3><span class="card-note">Difference per test</span></div>
-        <div class="bm-compare-pick">
-          <div class="ft-field">
-            <label for="bm-base-run">Base run</label>
-            <select id="bm-base-run"><option value="">Pick a base run</option></select>
+        <div id="bm-part-compare-block">
+          <p class="bm-compare-sub">Per-part runs only</p>
+          <div class="bm-compare-pick">
+            <div class="ft-field">
+              <label for="bm-base-run">Base run</label>
+              <select id="bm-base-run"><option value="">Pick a base run</option></select>
+            </div>
+            <div class="ft-field">
+              <label for="bm-fine-run">Fine-tuned run</label>
+              <select id="bm-fine-run"><option value="">Pick a fine-tuned run</option></select>
+            </div>
           </div>
-          <div class="ft-field">
-            <label for="bm-fine-run">Fine-tuned run</label>
-            <select id="bm-fine-run"><option value="">Pick a fine-tuned run</option></select>
-          </div>
+          <div id="bm-compare"><p class="ft-empty">Run the tests once with model kind Base and again with model kind Fine-tuned, then pick the two runs here.</p></div>
         </div>
-        <div id="bm-compare"><p class="ft-empty">Run the tests once with model kind Base and again with model kind Fine-tuned, then pick the two runs here.</p></div>
+        <div id="bm-full-compare-block">
+          <p class="bm-compare-sub">Full-system runs only</p>
+          <div class="bm-compare-pick">
+            <div class="ft-field">
+              <label for="bm-full-base-run">Base full-system run</label>
+              <select id="bm-full-base-run"><option value="">Pick a base full-system run</option></select>
+            </div>
+            <div class="ft-field">
+              <label for="bm-full-fine-run">Fine-tuned full-system run</label>
+              <select id="bm-full-fine-run"><option value="">Pick a fine-tuned full-system run</option></select>
+            </div>
+          </div>
+          <div id="bm-full-compare"><p class="ft-empty">Run the full system once with model kind Base and again with model kind Fine-tuned, then pick the two full-system runs here. Full-system runs are never compared with per-part runs.</p></div>
+        </div>
       </div>
-      <p class="footnote">Tests and their prompts live in <code>config/benchmark-tests.json</code>. Scores are 0 to 100. A dry run writes sample scores made by a hash and says so in every saved file; it does not measure a model. Real runs wait for the GPU and llama-swap.</p>
+      <p class="footnote">Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services.</p>
     </section>
   </main>
 
