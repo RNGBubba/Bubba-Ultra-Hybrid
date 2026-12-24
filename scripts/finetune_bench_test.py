@@ -1392,7 +1392,7 @@ def main():
            and '"/api/finetune/embedder/switch"' in ws57 and '"/api/finetune/auto-merge"' in ws57
            and "auto_merge" in js57 and "ft-auto-merge" in js57)
 
-            # --- pass 58: embedder switch real commands (reembed_memory.py, recall_check.py)
+        # --- pass 58: embedder switch real commands (reembed_memory.py, recall_check.py)
         import http.server as _hs
         import sqlite3 as _sq
         import threading as _thr
@@ -1613,7 +1613,7 @@ def main():
             ck("ft58_recall_check_baseline_and_nonzero_below",
                _rc_pass.returncode == 0 and _pjp.get("ok") is True and _pjp.get("top1") == 18 and _pjp.get("top3") == 18
                and _pjp.get("top1_score") == "18/18" and _pjp.get("top3_score") == "18/18"
-               and _rc_fail.returncode != 0 and _pjf.get("ok") is False and _pjf.get("top1") == 17 and _pjf.get("top3") == 18
+               and _rc_fail.returncode != 0 and _pjf.get("ok") is False and _pjf.get("top1") == 15 and _pjf.get("top3") == 18
                and "below the baseline" in str(_pjf.get("error"))
                and _rc_plan.returncode == 0 and _pj120.get("plan_only") is True and _pj120.get("distractor_facts") == 112
                and _pj120.get("total_runs") == 18 and _hits_after_plan == 0

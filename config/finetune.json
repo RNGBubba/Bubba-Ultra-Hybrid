@@ -5,6 +5,32 @@
   "models_dir": "models",
   "auto_merge": true,
   "_auto_merge_comment": "Pass 57: when true, a completed real run auto-exports and swaps the new file into the one active model file for its part, snapshotting the old file and config lines into backups/auto-merge. Failed or stopped runs and dry runs never auto-export. The Fine-tuner tab checkbox writes this value.",
+  "embedder_reembed_command": [
+    "E:/venvs/bubba/Scripts/python.exe",
+    "-B",
+    "E:/Bubba/scripts/reembed_memory.py",
+    "--db",
+    "{db}",
+    "--backup",
+    "{backup}",
+    "--model",
+    "{model}",
+    "--batch-size",
+    "8"
+  ],
+  "embedder_recall_command": [
+    "E:/venvs/bubba/Scripts/python.exe",
+    "-B",
+    "E:/Bubba/scripts/recall_check.py",
+    "--url",
+    "http://127.0.0.1:8084",
+    "--set",
+    "18",
+    "--top1-baseline",
+    "18",
+    "--top3-baseline",
+    "18"
+  ],
   "context_min": 4096,
   "context_max": 262144,
   "context_presets": [

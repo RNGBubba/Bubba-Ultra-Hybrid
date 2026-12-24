@@ -53,8 +53,10 @@ TARGET_SPECS = {
         "active": "models/Qwen3-Embedding-0.6B-Q8_0.gguf", "kind": "embedder",
         "config": [("config/memory.json", "models.embed.path")],
         "auto": "merge -> convert f16 -> Q8_0 -> swap into the active embedder file and set models.embed.path.",
-        "owner": ("Press 'Switch memory embedder' to back up memory.db, re-embed every chunk and run the "
-                  "recall check. A failed recall check rolls the embedder and the database back.")},
+        "owner": ("Press 'Switch memory embedder' after the export: it backs up memory.db, swaps the embed path, "
+                  "re-embeds every chunk (scripts/reembed_memory.py), runs the recall check "
+                  "(scripts/recall_check.py) and rolls everything back on any failure. Stop the server and other "
+                  "GPU jobs first; the backup lands in backups/auto-merge/embedder_06b/db-<stamp>/memory.db.")},
     "reranker_06b": {
         "active": "models/qwen3-reranker-0.6b-q8_0.gguf", "kind": "reranker",
         "config": [("config/memory.json", "models.rerank.path")],
@@ -621,6 +623,17 @@ def backup_memory_db(root, snapshot_dir):
             "facts": facts, "chunks": chunks, "created": now_iso()}
 
 
+def format_command(cmd, values):
+    """Expand {db}, {backup}, {model}, {snapshot} placeholders in a configured command."""
+    parts = [str(x) for x in cmd] if isinstance(cmd, list) else str(cmd).split()
+    out = []
+    for token in parts:
+        for key, val in values.items():
+            token = token.replace("{" + key + "}", str(val))
+        out.append(token)
+    return out
+
+
 def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=True):
     """Owner-gated embedder switch: backup memory.db first, set embed path, re-embed, recall check.
 
@@ -694,7 +707,8 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
             if not cmd:
                 raise RuntimeError("memory re-embed command is not configured (add embedder_reembed_command "
                                    "to config/finetune.json)")
-            parts = [str(x) for x in cmd] if isinstance(cmd, list) else str(cmd).split()
+            parts = format_command(cmd, {"db": root / "memory" / "memory.db",
+                                         "backup": db["backup_path"], "model": new_path, "snapshot": snap_dir})
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=6 * 3600)
             if proc.returncode != 0:
                 raise RuntimeError(f"re-embed command exit {proc.returncode}: "
@@ -718,7 +732,8 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
             if not cmd:
                 raise RuntimeError("recall check command is not configured (add embedder_recall_command "
                                    "to config/finetune.json)")
-            parts = [str(x) for x in cmd] if isinstance(cmd, list) else str(cmd).split()
+            parts = format_command(cmd, {"db": root / "memory" / "memory.db",
+                                         "backup": db["backup_path"], "model": new_path, "snapshot": snap_dir})
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=3600)
             if proc.returncode != 0:
                 raise RuntimeError(f"recall command exit {proc.returncode}: "

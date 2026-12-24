@@ -888,7 +888,7 @@ function renderFtModels(data) {
     if (t.needs_embedder_switch) {
       const note = pending
         ? `Last switch attempt: ${pending.error || 'done'} (${pending.rolled_back ? 'rolled back' : 'ok'})`
-        : 'Press Switch memory embedder to back up memory.db, re-embed every chunk and run the recall check. A failed recall check rolls the embedder and database back.';
+        : 'Press Switch memory embedder: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, path and database back. Before you press this: stop llama-swap, the site and any other GPU job. The backup lands in backups\auto-merge\embedder_06b\db-<stamp>\memory.db.';
       card.append(el('p', { class: 'ft-hint' }, note));
       card.append(el('div', { class: 'ft-run-actions' },
         el('button', { class: 'btn btn-primary btn-xs', type: 'button', id: 'ft-switch-embedder', onclick: () => ftSwitchEmbedder() }, 'Switch memory embedder')));
@@ -927,7 +927,7 @@ async function ftRollback(target, snapshotId) {
 }
 
 async function ftSwitchEmbedder() {
-  if (!window.confirm('Back up memory.db, switch to the current merged embedder, re-embed every chunk and run the recall check? A failed check rolls back.')) return;
+  if (!window.confirm('Switch memory embedder? Order: back up memory.db, swap the embed path, re-embed every chunk, run the recall check. Any failure rolls back. Stop llama-swap, the site and any other GPU job before you press OK.')) return;
   try {
     const res = await fetchJson('/api/finetune/embedder/switch', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
