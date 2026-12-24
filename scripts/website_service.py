@@ -20,6 +20,7 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/finetune/suggest settings that suit the chosen model and context
   POST /api/finetune/runs    start a dry-run (or configured local) training run
   POST /api/finetune/runs/<id>/pause|stop|resume  control a saved run
+  POST /api/finetune/runs/<id>/export  export plan (plan_only) or export for a completed run
   GET  /api/benchmarks/options  benchmark tests, saved runs, GPU wait state
   GET  /api/benchmarks/runs     saved benchmark runs from disk
   GET  /api/benchmarks/runs/<id> one saved benchmark run
@@ -1213,6 +1214,7 @@ def make_handler(service):
                                       "/api/graph", "/api/config", "/api/paths", "/api/paths/browse",
                                       "/api/finetune/options", "/api/finetune/runs",
                                       "/api/finetune/datasets", "/api/finetune/suggest",
+                                      "/api/finetune/runs/<id>/export",
                                       "/api/finetune/browse", "/api/benchmarks/options",
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
                                       "/api/benchmarks/run", "/api/chat", "/api/models/unload",
@@ -1295,12 +1297,14 @@ def make_handler(service):
                 elif path.startswith("/api/finetune/runs/"):
                     rest = path[len("/api/finetune/runs/"):].strip("/")
                     parts = rest.split("/")
-                    if len(parts) != 2 or parts[1] not in ("pause", "stop", "resume"):
-                        raise ValueError("use /api/finetune/runs/<run_id>/pause, /stop or /resume")
+                    if len(parts) != 2 or parts[1] not in ("pause", "stop", "resume", "export"):
+                        raise ValueError("use /api/finetune/runs/<run_id>/pause, /stop, /resume or /export")
                     run_id, verb = parts
                     action = "finetune_" + verb
                     if verb in ("pause", "stop"):
                         res = service.finetune.control(run_id, verb)
+                    elif verb == "export":
+                        res = service.finetune.export_run(run_id, body)
                     else:
                         res = service.finetune.resume(run_id, body)
                     self._send_json(200, res, action=action, extra={"run_id": run_id})

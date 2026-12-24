@@ -284,11 +284,16 @@
           <div class="card-head"><span class="card-no">A</span><h3>Run setup</h3><span class="card-note">Saved on disk</span></div>
           <form id="ft-form" class="ft-form" autocomplete="off">
             <div class="ft-field">
+              <label for="ft-target">Part to train <small>one target: base weights, method and export follow the pick</small></label>
+              <select id="ft-target"><option value="main_4b">Main model (Bubba 4B)</option></select>
+              <div id="ft-target-card" class="ft-target-card" hidden></div>
+            </div>
+            <div class="ft-field">
               <label for="ft-name">Run name <small>optional</small></label>
               <input id="ft-name" type="text" maxlength="120" placeholder="Night one: support notes">
             </div>
-            <div class="ft-field">
-              <label for="ft-model">Base model <small>.gguf file</small></label>
+            <div class="ft-field" id="ft-base-field">
+              <label for="ft-model">Base weights <small>main model: .gguf file</small></label>
               <select id="ft-model"><option value="">Reading models...</option></select>
               <input id="ft-model-custom" type="text" spellcheck="false" placeholder="Or type any local .gguf path on any drive">
               <p class="ft-hint" id="ft-model-note">Any GGUF model works. A custom path accepts a file on any local drive.</p>
@@ -359,7 +364,7 @@
           </div>
         </div>
       </div>
-      <p class="footnote">Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and <code>local_trainer_command</code> in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session.</p>
+      <p class="footnote">Pick the part to train first: the card shows the base weights, whether they are on disk, the download size, the method for this 12 GB card and the export plan. A part whose base weights are missing shows "weights not downloaded yet" and cannot start. Only you start a run, from this button. Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and a trainer command in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session. Export is a separate button after a run completes.</p>
     </section>
 
     <section id="benchmarks" class="section tab-panel" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>

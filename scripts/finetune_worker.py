@@ -263,8 +263,11 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
     resume_path = ""
     if checkpoints:
         resume_path = checkpoints[-1]["path"]
+    dataset_path = run["dataset"].get("trainer_path") or run["dataset"]["path"]
     values = {
-        "model": run["model"]["path"], "dataset": run["dataset"]["path"],
+        "model": run["model"]["path"], "dataset": dataset_path,
+        "target": run.get("target") or "main_4b", "base": run.get("base_hf") or "",
+        "method": run.get("method") or "qlora",
         "context": run["context"], "rank": run["settings"]["lora_rank"],
         "lr": run["settings"]["learning_rate"], "batch": run["settings"]["batch_size"],
         "grad_accum": run["settings"]["grad_accum"], "steps": target,
@@ -285,7 +288,7 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
     log_path = run_dir / f"trainer-session-{session}.log"
     append_event(run_dir, {"event": "session_start", "session": session,
                            "step": int(progress.get("step") or 0), "target_steps": target,
-                           "engine": "local", "command": cmd})
+                           "engine": "local", "target": run.get("target") or "main_4b", "command": cmd})
     step = int(progress.get("step") or 0)
     loss = progress.get("loss")
     elapsed0 = float(progress.get("elapsed_s") or 0.0)

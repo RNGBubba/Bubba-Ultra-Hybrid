@@ -51,6 +51,7 @@ const state = {
   ftSuggest: null,
   ftLoaded: false,
   ftBrowsePath: null,
+  ftExport: null,
   bmOptions: null,
   bmRuns: [],
   bmLoaded: false,
@@ -881,15 +882,8 @@ function renderFinetuneOptions(data) {
       : `No .gguf files under ${data.models_dir}. Type any local .gguf path on any drive.`;
   }
   populateFtDatasets(data);
-  const ctxSel = $('#ft-context');
-  const prevCtx = ctxSel.value;
-  ctxSel.textContent = '';
-  const ctxInfo = data.context || {};
-  for (const v of (ctxInfo.presets || [])) {
-    ctxSel.append(el('option', { value: String(v) }, `${v % 1024 === 0 ? (v / 1024) + 'k' : v} (${fmtNum(v)} tokens)`));
-  }
-  if (prevCtx && [...ctxSel.options].some(o => o.value === prevCtx)) ctxSel.value = prevCtx;
-  else if (ctxInfo.default) ctxSel.value = String(ctxInfo.default);
+  populateFtTargets(data);
+  populateFtContext(data);
   const engSel = $('#ft-engine');
   const prevEng = engSel.value;
   engSel.textContent = '';
@@ -910,7 +904,94 @@ function renderFinetuneOptions(data) {
     $('#ft-runs-dir').textContent = 'Runs are saved under ' + data.runs_dir + '. Each run folder holds run.json, progress.json and checkpoints.';
   }
   updateFtEngineNote();
+  renderFtTargetInfo();
   refreshFtSuggest(true);
+}
+
+function ftTargets() {
+  return (state.ftOptions && state.ftOptions.targets) || [];
+}
+
+function ftTarget() {
+  const id = $('#ft-target') ? $('#ft-target').value : 'main_4b';
+  return ftTargets().find(t => t.id === id) || { id: 'main_4b', title: 'Main model (Bubba 4B)', base_present: true, can_start: true, dataset_format: 'text', export: {} };
+}
+
+function populateFtTargets(data) {
+  const sel = $('#ft-target');
+  if (!sel) return;
+  const targets = data.targets || [];
+  const prev = sel.value;
+  sel.textContent = '';
+  if (!targets.length) {
+    sel.append(el('option', { value: 'main_4b' }, 'Main model (Bubba 4B)'));
+    return;
+  }
+  for (const t of targets) {
+    const suffix = !t.base_present ? ' — weights not downloaded yet' : (t.can_start ? '' : ' — ' + t.status);
+    sel.append(el('option', { value: t.id }, t.title + suffix));
+  }
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  else if (data.default_target) sel.value = data.default_target;
+}
+
+function populateFtContext(data) {
+  const sel = $('#ft-context');
+  if (!sel) return;
+  const t = ftTarget();
+  const ctxInfo = data.context || {};
+  const prev = sel.value;
+  sel.textContent = '';
+  let values = [];
+  if (t.id === 'main_4b') {
+    values = ctxInfo.presets || [4096, 8192, 16384, 32768, 65536, 131072, 262144];
+  } else {
+    const lo = Number(t.context_min || 128), hi = Number(t.context_max || 2048);
+    values = [lo, 256, 384, 512, 1024, 2048].filter(v => v >= lo && v <= hi);
+    if (!values.includes(lo)) values.unshift(lo);
+    if (!values.includes(hi)) values.push(hi);
+    values = [...new Set(values)].sort((a, b) => a - b);
+  }
+  for (const v of values) sel.append(el('option', { value: String(v) }, `${v % 1024 === 0 ? (v / 1024) + 'k' : v} (${fmtNum(v)} tokens)`));
+  const want = t.id === 'main_4b' ? (ctxInfo.default || 4096) : (t.default_context || values[0]);
+  const keep = prev && t.id !== 'main_4b' && Number(prev) >= Number(t.context_min) && Number(prev) <= Number(t.context_max);
+  if (keep && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  else sel.value = String(want);
+}
+
+function renderFtTargetInfo() {
+  const t = ftTarget();
+  const card = $('#ft-target-card');
+  const baseField = $('#ft-base-field');
+  const isMain = t.id === 'main_4b';
+  if (baseField) baseField.hidden = !isMain;
+  const btn = $('#ft-start');
+  const note = $('#ft-start-note');
+  if (btn) btn.disabled = !t.can_start;
+  if (note) {
+    if (!t.base_present) note.textContent = `Weights not downloaded yet: ${t.title} cannot start. Download ${t.base_download_gb || '?'} GB into ${t.base_hf || 'training/base'}.`;
+    else if (!t.can_start) note.textContent = `${t.title}: ${t.status}. This target cannot start from the website yet.`;
+    else note.textContent = 'Only you start runs from this button. Dry run loads no model; the local trainer needs the GPU and a trainer command in config/finetune.json.';
+  }
+  if (!card) return;
+  card.hidden = false;
+  card.textContent = '';
+  const exp = t.export || {};
+  const rows = [
+    ['Base weights', `${t.base_hf || '—'} · ${t.base_present ? 'present on disk' : 'weights not downloaded yet (' + (t.base_status || 'missing') + ')'}`],
+    ['Download', t.base_download_gb ? `${t.base_download_gb} GB from ${t.base_url || 'Hugging Face'}` : 'included in the base on disk (0 GB extra)'],
+    ['Method on this PC', `${t.method || '—'} · ${t.method_note || ''}`],
+    ['Runs on this PC', `${t.runs_on_pc ? 'yes' : 'no'} · ${t.runs_on_pc_note || ''}`],
+    ['Data format', `${t.dataset_format || 'text'} · ${t.dataset_hint || ''}`],
+    ['Context', `${fmtNum(t.context_min)} to ${fmtNum(t.context_max)} tokens`],
+    ['Export', `${exp.title || '—'} · ${exp.implemented ? 'built' : 'placeholder plan only'} · ${exp.produces || exp.files || ''}`],
+    ['After export', exp.install || '—'],
+    ['Switch back', exp.switch_back || '—'],
+  ];
+  for (const [k, v] of rows) {
+    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, k), el('strong', {}, String(v))));
+  }
+  if (exp.note) card.append(el('p', { class: 'ft-hint' }, exp.note));
 }
 
 function updateFtEngineNote() {
@@ -943,7 +1024,7 @@ async function refreshFtSuggest(useDefaults) {
   try {
     const data = await fetchJson('/api/finetune/suggest', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, context: ctx })
+      body: JSON.stringify({ target: ftTarget().id, model, context: ctx })
     });
     state.ftSuggest = data;
     if (useDefaults && data.settings) {
@@ -1000,13 +1081,17 @@ async function loadFtDatasetFile(file) {
 
 async function startFtRun(ev) {
   if (ev) ev.preventDefault();
+  const target = ftTarget();
+  const isMain = target.id === 'main_4b';
   const model = ftModelValue();
   const dataset = ftDatasetValue();
-  if (!model) { showToast('Pick a base model or type a .gguf path first.', true); return; }
+  if (!target.can_start) { showToast(`${target.title} cannot start: ${target.status}.`, true); return; }
+  if (isMain && !model) { showToast('Pick a base model or type a .gguf path first.', true); return; }
   if (!dataset) { showToast('Pick a dataset or type a dataset path first.', true); return; }
   const body = {
+    target: target.id,
     name: $('#ft-name') ? $('#ft-name').value.trim() : '',
-    model, dataset,
+    model: isMain ? model : (target.base_hf || ''), dataset,
     engine: $('#ft-engine') ? $('#ft-engine').value : 'dry_run',
     context: Number($('#ft-context') ? $('#ft-context').value : 4096),
     output_dir: $('#ft-output') ? $('#ft-output').value.trim() : '',
@@ -1036,7 +1121,7 @@ async function startFtRun(ev) {
   } catch (e) {
     showToast(e.message || 'Could not start the run', true);
   } finally {
-    btn.disabled = false;
+    btn.disabled = !ftTarget().can_start;
     btn.textContent = 'Start run';
   }
 }
@@ -1082,6 +1167,7 @@ function renderFtRuns() {
       ftStatePill(stateName)
     );
     const meta = el('div', { class: 'ft-run-meta' },
+      el('span', { class: 'ft-tag' }, run.target_title || run.target || 'Main model (Bubba 4B)'),
       el('span', { class: 'ft-tag ' + (run.engine === 'dry_run' ? 'dry' : 'local') }, FT_ENGINE_LABEL[run.engine] || run.engine),
       el('span', { class: 'ft-tag' }, `ctx ${run.context >= 1024 ? (run.context / 1024) + 'k' : run.context}`),
       el('span', { class: 'ft-tag' }, (run.model && run.model.name) || 'model'),
@@ -1140,6 +1226,7 @@ function renderFtDetail(run) {
   const pct = Math.max(0, Math.min(100, Number(p.percent || (stateName === 'completed' ? 100 : 0))));
   const meta = el('div', { class: 'ft-detail-meta' },
     el('div', {}, el('span', {}, 'Run id'), el('strong', {}, run.run_id)),
+    el('div', {}, el('span', {}, 'Target'), el('strong', {}, run.target_title || run.target || 'Main model (Bubba 4B)')),
     el('div', {}, el('span', {}, 'Engine'), el('strong', {}, FT_ENGINE_LABEL[run.engine] || run.engine)),
     el('div', {}, el('span', {}, 'Base model'), el('strong', {}, (run.model && run.model.path) || '—')),
     el('div', {}, el('span', {}, 'Dataset'), el('strong', {}, `${(run.dataset && run.dataset.name) || '—'} · ${fmtNum((run.dataset || {}).examples_count)} example(s) · ~${fmtNum((run.dataset || {}).estimated_tokens)} tokens`)),
@@ -1190,6 +1277,32 @@ function renderFtDetail(run) {
     cpBlock.append(el('p', { class: 'ft-hint' }, 'No checkpoints yet. One is written every few steps and on pause or stop.'));
   }
   box.append(cpBlock);
+  const exp = run.export_plan || {};
+  const expBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, 'Export'));
+  expBlock.append(el('p', { class: 'ft-hint' }, `${exp.title || 'Export'} · ${exp.implemented ? 'built' : 'placeholder plan only'}${exp.needs_reembed ? ' · needs a memory re-embed after export' : ''}. ${exp.produces || exp.files || ''}`));
+  if (exp.install) expBlock.append(el('p', { class: 'ft-hint' }, 'After export: ' + exp.install));
+  if (exp.switch_back) expBlock.append(el('p', { class: 'ft-hint' }, 'Switch back: ' + exp.switch_back));
+  if (exp.note) expBlock.append(el('p', { class: 'ft-hint' }, exp.note));
+  const expActions = el('div', { class: 'ft-run-actions' },
+    el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => ftExport(run.run_id, true) }, 'Export plan'),
+    stateName === 'completed'
+      ? el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => ftExport(run.run_id, false) }, 'Export model files')
+      : null
+  );
+  expBlock.append(expActions);
+  if (state.ftExport && state.ftExport.run_id === run.run_id) {
+    const r = state.ftExport;
+    const p = r.plan || {};
+    const lines = [];
+    if (p.route) lines.push(`route: ${p.route}`);
+    if (p.produces) lines.push(`produces: ${p.produces}`);
+    if (p.install) lines.push(`install: ${p.install}`);
+    if (p.switch_back) lines.push(`switch back: ${p.switch_back}`);
+    if (p.note) lines.push(p.note);
+    if (r.error) lines.push('message: ' + r.error);
+    expBlock.append(el('p', { class: 'ft-hint' }, (r.plan_only ? 'Export plan: ' : (r.ok ? 'Export ran: ' : 'Export not run: ')) + (lines.join(' · ') || 'see the run folder')));
+  }
+  box.append(expBlock);
   const evBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, 'Recent events'));
   const evList = el('div', { class: 'ft-events' });
   const events = run.events_tail || [];
@@ -1200,6 +1313,22 @@ function renderFtDetail(run) {
   }
   evBlock.append(evList);
   box.append(evBlock);
+}
+
+async function ftExport(runId, planOnly) {
+  try {
+    const res = await fetchJson(`/api/finetune/runs/${encodeURIComponent(runId)}/export`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan_only: !!planOnly })
+    });
+    state.ftExport = { run_id: runId, plan_only: !!planOnly, ok: res.ok, plan: res.plan || {}, error: res.error || '' };
+    showToast(planOnly ? 'Export plan written to the run folder.' : (res.ok ? 'Export finished.' : (res.error || 'Export did not run.')));
+    await loadFtRuns();
+    await loadFtRunDetail(runId, true);
+  } catch (e) {
+    state.ftExport = { run_id: runId, plan_only: !!planOnly, ok: false, plan: {}, error: e.message || 'export failed' };
+    showToast(e.message || 'Export failed', true);
+    await loadFtRunDetail(runId, true);
+  }
 }
 
 async function ftControl(runId, action) {
@@ -1671,6 +1800,12 @@ function bindEvents() {
   if (ftModelSel) ftModelSel.addEventListener('change', () => { if ($('#ft-model-custom')) $('#ft-model-custom').value = ''; refreshFtSuggest(true); });
   const ftModelCustom = $('#ft-model-custom');
   if (ftModelCustom) ftModelCustom.addEventListener('change', () => refreshFtSuggest(true));
+  const ftTargetSel = $('#ft-target');
+  if (ftTargetSel) ftTargetSel.addEventListener('change', () => {
+    populateFtContext(state.ftOptions || {});
+    renderFtTargetInfo();
+    refreshFtSuggest(true);
+  });
   const ftCtx = $('#ft-context');
   if (ftCtx) ftCtx.addEventListener('change', () => refreshFtSuggest(true));
   const ftEng = $('#ft-engine');

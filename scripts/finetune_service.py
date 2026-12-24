@@ -304,6 +304,13 @@ class FinetuneService:
         self.step_delay_ms = int(cfg.get("dry_run_step_delay_ms") or 45)
         self.max_dataset_bytes = int(cfg.get("max_dataset_bytes") or MAX_DATASET_BYTES)
         self.local_command = cfg.get("local_trainer_command")
+        targets_cfg = cfg.get("targets")
+        self.targets_cfg = targets_cfg if isinstance(targets_cfg, dict) else {}
+        cmds = cfg.get("target_trainer_commands")
+        self.target_commands = cmds if isinstance(cmds, dict) else {}
+        self.default_target = str(cfg.get("default_target") or "main_4b")
+        if self.targets_cfg and self.default_target not in self.targets_cfg:
+            self.default_target = next(iter(self.targets_cfg))
         # Folders are created on first save or run so reading options leaves no files behind.
         self._procs = {}
 
@@ -336,10 +343,118 @@ class FinetuneService:
                         pass
         return found
 
+    # ---------- targets (one entry per trainable part) ----------
+
+    def _base_folder(self, tcfg):
+        rel = str((tcfg or {}).get("base_hf") or "").strip()
+        if not rel or bp.is_unc_path(rel):
+            return None
+        p = Path(rel)
+        if not p.is_absolute():
+            p = self.root / p
+        return p.resolve()
+
+    def _base_status(self, tcfg):
+        """Check the recorded base folder under training/base without loading anything."""
+        expected = int((tcfg or {}).get("base_download_bytes") or 0)
+        p = self._base_folder(tcfg)
+        if p is None or not p.is_dir():
+            return {"path": str(p) if p else "", "present": False, "bytes": 0,
+                    "expected_bytes": expected, "status": "folder missing"}
+        weights = 0
+        try:
+            for f in p.iterdir():
+                if f.is_file() and f.suffix.lower() == ".safetensors":
+                    weights += f.stat().st_size
+        except OSError:
+            pass
+        if not (p / "config.json").is_file():
+            status, present = "config.json missing", False
+        elif weights <= 0:
+            status, present = "no safetensors files", False
+        elif expected > 0 and weights < int(expected * 0.98):
+            status, present = "weights incomplete", False
+        else:
+            status, present = "present", True
+        return {"path": str(p), "present": present, "bytes": weights,
+                "expected_bytes": expected, "status": status}
+
+    def _target_context(self, tcfg):
+        if not tcfg or tcfg.get("use_global_context"):
+            return self.context_min, self.context_max, self.default_context
+        try:
+            lo = int(tcfg.get("context_min") or 128)
+            hi = int(tcfg.get("context_max") or 2048)
+        except Exception:
+            lo, hi = 128, 2048
+        if lo > hi:
+            lo, hi = hi, lo
+        try:
+            default = int(tcfg.get("default_context") or lo)
+        except Exception:
+            default = lo
+        if not (lo <= default <= hi):
+            default = lo
+        return lo, hi, default
+
+    def resolve_target(self, value):
+        if not self.targets_cfg:
+            tid = str(value).strip() if value not in (None, "") else "main_4b"
+            if tid != "main_4b":
+                raise ValueError("only main_4b is set up in this config (no targets map)")
+            return "main_4b", {}
+        tid = str(value).strip() if value not in (None, "") else self.default_target
+        if tid not in self.targets_cfg or not isinstance(self.targets_cfg[tid], dict):
+            raise ValueError(f"unknown target: {tid}. Choose one of: {', '.join(self.targets_cfg)}")
+        return tid, self.targets_cfg[tid]
+
+    def list_targets(self):
+        out = []
+        for tid, tcfg in self.targets_cfg.items():
+            if not isinstance(tcfg, dict):
+                continue
+            base = self._base_status(tcfg)
+            ctx_min, ctx_max, ctx_default = self._target_context(tcfg)
+            command = self.target_commands.get(tid)
+            trainer_ready = bool(command) or (tid == "main_4b" and bool(self.local_command))
+            placeholder = "not built" in str(tcfg.get("trainer") or "").lower()
+            if not base["present"]:
+                status, can_start = "weights not downloaded yet", False
+            elif placeholder:
+                status, can_start = "trainer not built yet (advanced placeholder)", False
+            elif not trainer_ready:
+                status, can_start = "ready for dry run only (no trainer command set)", True
+            else:
+                status, can_start = "ready", True
+            download_bytes = int(tcfg.get("base_download_bytes") or 0)
+            out.append({
+                "id": tid, "title": tcfg.get("title") or tid, "kind": tcfg.get("kind") or "causal_lm",
+                "base_hf": base["path"], "base_present": base["present"], "base_status": base["status"],
+                "base_bytes": base["bytes"], "base_expected_bytes": base["expected_bytes"],
+                "base_download_bytes": download_bytes,
+                "base_download_gb": round(download_bytes / (1024 ** 3), 2),
+                "missing_bytes": max(0, download_bytes - base["bytes"]),
+                "base_url": tcfg.get("base_url") or "",
+                "method": tcfg.get("method") or "", "method_note": tcfg.get("method_note") or "",
+                "runs_on_pc": bool(tcfg.get("runs_on_pc", True)),
+                "runs_on_pc_note": tcfg.get("runs_on_pc_note") or "",
+                "advanced": bool(tcfg.get("advanced")), "optional": bool(tcfg.get("optional")),
+                "dataset_format": tcfg.get("dataset_format") or "text",
+                "dataset_hint": tcfg.get("dataset_hint") or "",
+                "context_min": ctx_min, "context_max": ctx_max, "default_context": ctx_default,
+                "trainer": tcfg.get("trainer") or "", "trainer_ready": trainer_ready,
+                "can_start": can_start, "status": status,
+                "export": dict(tcfg.get("export") or {}),
+                "defaults": dict(tcfg.get("defaults") or {}),
+            })
+        return out
+
     def options(self):
         sysinfo = {"gpu": gpu_status(), "ram": ram_status()}
         local_ok = bool(self.local_command)
         return {
+            "targets": self.list_targets(),
+            "default_target": self.default_target if self.targets_cfg else "main_4b",
             "ok": True, "time": now_iso(),
             "system": sysinfo,
             "platform": {"os": os.name, "sys_platform": sys.platform, "drives": browse_drives()},
@@ -413,24 +528,41 @@ class FinetuneService:
     def suggest(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
+        target_id, tcfg = self.resolve_target(body.get("target"))
+        is_main = target_id == "main_4b"
         name = body.get("model") or body.get("model_name") or ""
         size = None
-        if isinstance(name, str) and name.strip():
-            try:
-                _, size = self.resolve_model(name)
-            except ValueError:
-                size = body.get("model_bytes") if isinstance(body.get("model_bytes"), (int, float)) else None
-        elif isinstance(body.get("model_bytes"), (int, float)):
-            size = int(body["model_bytes"])
-        ctx = body.get("context", self.default_context)
+        if is_main:
+            if isinstance(name, str) and name.strip():
+                try:
+                    _, size = self.resolve_model(name)
+                except ValueError:
+                    size = body.get("model_bytes") if isinstance(body.get("model_bytes"), (int, float)) else None
+            elif isinstance(body.get("model_bytes"), (int, float)):
+                size = int(body["model_bytes"])
+        else:
+            size = int(tcfg.get("base_download_bytes") or 0) or None
+        lo, hi, default_ctx = self._target_context(tcfg) if not is_main else (self.context_min, self.context_max, self.default_context)
+        ctx = body.get("context", default_ctx)
         try:
             ctx = int(ctx)
         except Exception:
             raise ValueError("context must be a whole number of tokens")
-        if not (self.context_min <= ctx <= self.context_max):
-            raise ValueError(f"context must be between {self.context_min} (4k) and {self.context_max} (256k) tokens")
+        if is_main:
+            if not (self.context_min <= ctx <= self.context_max):
+                raise ValueError(f"context must be between {self.context_min} (4k) and {self.context_max} (256k) tokens")
+        elif not (lo <= ctx <= hi):
+            raise ValueError(f"context for {tcfg.get('title') or target_id} must be between {lo} and {hi} tokens")
         gpu = gpu_status()
         settings = settings_defaults(size, ctx, gpu)
+        if not is_main:
+            d = dict(tcfg.get("defaults") or {})
+            for key, fallback in (("lora_rank", settings["lora_rank"]), ("learning_rate", settings["learning_rate"]),
+                                  ("batch_size", settings["batch_size"]), ("grad_accum", settings["grad_accum"]),
+                                  ("target_steps", settings["target_steps"]),
+                                  ("checkpoint_every", settings["checkpoint_every"])):
+                if key in d:
+                    settings[key] = d[key]
         notes = []
         if ctx >= 65536:
             notes.append("Large contexts need more GPU key/value memory; lower the context if the GPU is short on free memory.")
@@ -442,7 +574,8 @@ class FinetuneService:
             notes.append(f"GPU: {gpu.get('name')} with {gpu.get('free_mib')} MiB free of {gpu.get('total_mib')} MiB.")
         else:
             notes.append("No GPU reading (nvidia-smi not available). Real training needs a GPU; dry run works without one.")
-        return {"ok": True, "model": str(name), "model_bytes": size, "context": ctx,
+        return {"ok": True, "target": target_id, "target_title": tcfg.get("title") if tcfg else None,
+                "model": str(name), "model_bytes": size, "context": ctx,
                 "settings": settings, "gpu": gpu, "ram": ram_status(), "notes": notes}
 
     def save_dataset(self, body):
@@ -501,11 +634,12 @@ class FinetuneService:
             raise FileNotFoundError(f"run not found: {run_id}")
         return d
 
-    def _validate_settings(self, raw, target_default=True):
+    def _validate_settings(self, raw, target_default=True, defaults=None):
         raw = raw if isinstance(raw, dict) else {}
+        defaults = defaults if isinstance(defaults, dict) else {}
         out = {}
         def as_int(key, default, lo, hi):
-            val = raw.get(key, default)
+            val = raw.get(key, defaults.get(key, default))
             try:
                 if isinstance(val, bool):
                     raise ValueError
@@ -518,7 +652,7 @@ class FinetuneService:
                 raise ValueError(f"{key} must be between {lo} and {hi}, got {ival}")
             return ival
         out["lora_rank"] = as_int("lora_rank", 16, 4, 256)
-        lr = raw.get("learning_rate", 0.0002)
+        lr = raw.get("learning_rate", defaults.get("learning_rate", 0.0002))
         try:
             if isinstance(lr, bool):
                 raise ValueError
@@ -602,27 +736,94 @@ class FinetuneService:
         run["updated"] = now_iso()
         atomic_json(run_dir / RUN_FILE, run)
 
+    def _prepare_target_dataset(self, dataset_path, fmt, target_title):
+        """Validate a dataset for one target format. Returns (summary, trainer_texts or None)."""
+        if fmt == "text":
+            return dataset_summary(dataset_path), None
+        if fmt == "triples":
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import trainer_common as tc
+            try:
+                rows = tc.load_triples(dataset_path)
+            except ValueError as e:
+                raise ValueError(f"{target_title} dataset: {e}")
+            s = dataset_summary(dataset_path, examples=[r["query"] for r in rows])
+            s["format"] = "triples"
+            s["triple_groups"] = len(rows)
+            s["positive_pairs"] = sum(len(r["positives"]) for r in rows)
+            s["negatives"] = sum(len(r["negatives"]) for r in rows)
+            return s, None
+        if fmt == "classification":
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import trainer_data as td
+            try:
+                rows = td.load_classification_rows(dataset_path)
+            except ValueError as e:
+                raise ValueError(f"{target_title} dataset: {e}")
+            texts = [td.format_classification_example(t, l) for t, l in rows]
+            s = dataset_summary(dataset_path, examples=[t for t, l in rows])
+            s["format"] = "classification"
+            s["classification_rows"] = len(rows)
+            counts = {}
+            for _t, label in rows:
+                counts[label] = counts.get(label, 0) + 1
+            s["label_counts"] = counts
+            return s, texts
+        raise ValueError(f"{target_title}: dataset format '{fmt}' is not supported yet (placeholder target)")
+
     def start_run(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         engine = str(body.get("engine") or "dry_run").strip().lower()
         if engine not in ("dry_run", "local"):
             raise ValueError("engine must be dry_run or local")
-        if engine == "local" and not self.local_command:
-            raise ValueError("Local trainer is not set up. Add local_trainer_command to config/finetune.json. Use the dry run now, or set the command when a trainer is installed.")
-        model_path, model_bytes = self.resolve_model(body.get("model"))
-        dataset_path = self.resolve_dataset(body.get("dataset"))
-        summary = dataset_summary(dataset_path)
+        target_id, tcfg = self.resolve_target(body.get("target"))
+        is_main = target_id == "main_4b"
+        target_title = str(tcfg.get("title") or "Main model (Bubba 4B)")
+        target_command = None if is_main else self.target_commands.get(target_id)
+        if is_main:
+            if engine == "local" and not self.local_command:
+                raise ValueError("Local trainer is not set up. Add local_trainer_command to config/finetune.json. Use the dry run now, or set the command when a trainer is installed.")
+        elif engine == "local" and not target_command:
+            if "not built" in str(tcfg.get("trainer") or ""):
+                why = f"the trainer for this target is a placeholder ({tcfg.get('trainer')})"
+            else:
+                why = "no trainer command is set for this target in config/finetune.json target_trainer_commands"
+            raise ValueError(f"Local trainer for {target_title} is not set up: {why}. Use the dry run now, or add the command when the trainer is installed.")
+        trainer_texts = None
+        fmt = "text"
+        if is_main:
+            model_path, model_bytes = self.resolve_model(body.get("model"))
+            dataset_path = self.resolve_dataset(body.get("dataset"))
+            summary = dataset_summary(dataset_path)
+        else:
+            base = self._base_status(tcfg)
+            if not base["present"]:
+                gb = round(int(tcfg.get("base_download_bytes") or 0) / (1024 ** 3), 2)
+                raise ValueError(f"{target_title}: weights not downloaded yet. Base folder {base['path']} is {base['status']}. "
+                                 f"Download {gb} GB from {tcfg.get('base_url') or 'Hugging Face'} into {tcfg.get('base_hf')} first.")
+            model_path = Path(base["path"])
+            model_bytes = base["bytes"]
+            dataset_path = self.resolve_dataset(body.get("dataset"))
+            fmt = str(tcfg.get("dataset_format") or "text")
+            summary, trainer_texts = self._prepare_target_dataset(dataset_path, fmt, target_title)
         try:
-            context = int(body.get("context", self.default_context))
+            default_ctx = self.default_context if is_main else self._target_context(tcfg)[2]
+            context = int(body.get("context", default_ctx))
         except Exception:
             raise ValueError("context must be a whole number of tokens")
-        if not (self.context_min <= context <= self.context_max):
-            raise ValueError(f"context must be between {self.context_min} (4k) and {self.context_max} (256k) tokens")
-        settings = self._validate_settings(body.get("settings"))
+        if is_main:
+            if not (self.context_min <= context <= self.context_max):
+                raise ValueError(f"context must be between {self.context_min} (4k) and {self.context_max} (256k) tokens")
+        else:
+            lo, hi, _d = self._target_context(tcfg)
+            if not (lo <= context <= hi):
+                raise ValueError(f"context for {target_title} must be between {lo} and {hi} tokens")
+        settings = self._validate_settings(body.get("settings"), defaults=(None if is_main else tcfg.get("defaults")))
         name = body.get("name")
         if not isinstance(name, str) or not name.strip():
-            name = Path(str(body.get("model"))).stem + " on " + summary["name"]
+            label = Path(str(body.get("model"))).stem if body.get("model") else model_path.name
+            name = label + " on " + summary["name"]
         name = name.strip()[:120]
         output_root = self._resolve_output(body.get("output_dir"))
         self.runs_dir.mkdir(parents=True, exist_ok=True)
@@ -631,28 +832,55 @@ class FinetuneService:
         run_dir.mkdir(parents=True)
         checkpoints_dir = (output_root / run_id / "checkpoints") if output_root else (run_dir / "checkpoints")
         checkpoints_dir.mkdir(parents=True, exist_ok=True)
+        dataset_rec = {k: summary[k] for k in ("name", "path", "bytes", "format", "examples_count",
+                                               "characters", "estimated_tokens", "modified")}
+        for extra_key in ("triple_groups", "positive_pairs", "negatives", "classification_rows", "label_counts"):
+            if extra_key in summary:
+                dataset_rec[extra_key] = summary[extra_key]
+        if trainer_texts is not None:
+            fmt_path = run_dir / "dataset_for_trainer.jsonl"
+            fmt_path.write_text("\n".join(json.dumps({"text": t}, ensure_ascii=False) for t in trainer_texts) + "\n",
+                                encoding="utf-8")
+            dataset_rec["trainer_path"] = str(fmt_path)
+        trainer_command = None
+        if engine == "local":
+            trainer_command = self.local_command if is_main else target_command
+        export_plan = dict(tcfg.get("export") or {})
         run = {
             "format": "bubba-finetune-run-v1",
             "run_id": run_id, "name": name, "created": now_iso(), "updated": now_iso(),
             "engine": engine, "dry_run": engine == "dry_run",
+            "target": target_id, "target_title": target_title,
+            "base_hf": str(self._base_folder(tcfg)) if tcfg else None,
+            "method": str(tcfg.get("method") or ("qlora" if is_main else "")),
+            "dataset_format": fmt, "export_plan": export_plan,
             "model": {"path": str(model_path), "name": model_path.name, "bytes": model_bytes},
-            "dataset": {k: summary[k] for k in ("name", "path", "bytes", "format", "examples_count",
-                                                 "characters", "estimated_tokens", "modified")},
+            "dataset": dataset_rec,
             "context": context, "settings": settings, "target_steps": settings["target_steps"],
             "output_root": str(output_root) if output_root else None,
             "checkpoints_dir": str(checkpoints_dir),
             "state": "running", "current_session": 1, "worker_pid": None,
             "sessions": [{"session": 1, "started": now_iso(), "start_step": 0,
                           "target_steps": settings["target_steps"], "state": "running"}],
-            "trainer_command": self.local_command if engine == "local" else None,
+            "trainer_command": trainer_command,
             "note": ("Dry run: no model load, no GPU work, text checkpoints only."
                      if engine == "dry_run" else "Local trainer command from config/finetune.json."),
         }
+        plan_extra = {k: summary[k] for k in ("triple_groups", "positive_pairs", "negatives",
+                                              "classification_rows", "label_counts") if k in summary}
         atomic_json(run_dir / "dataset_plan.json", {
-            "format": "bubba-finetune-dataset-plan-v1", "dataset": summary,
+            "format": "bubba-finetune-dataset-plan-v1", "target": target_id, "target_title": target_title,
+            "dataset_format": fmt, "dataset": summary,
             "context": context,
             "estimated_chunks_per_epoch": max(1, (summary["estimated_tokens"] + context - 1) // context),
+            **plan_extra,
             "note": "Plan made at run start. Estimated tokens use about 4 characters per token.",
+        })
+        atomic_json(run_dir / "export_plan.json", {
+            "format": "bubba-export-plan-v1", "run_id": run_id, "target": target_id,
+            "target_title": target_title, "export": export_plan, "base": run["base_hf"],
+            "created": now_iso(),
+            "note": "Plan made at run start. Press Export after the run completes to make the files.",
         })
         atomic_json(run_dir / "progress.json", {
             "state": "running", "step": 0, "target_steps": settings["target_steps"],
@@ -661,11 +889,54 @@ class FinetuneService:
         })
         with open(run_dir / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"event": "run_created", "time": now_iso(), "run_id": run_id,
-                                "engine": engine}, ensure_ascii=False) + "\n")
+                                "engine": engine, "target": target_id}, ensure_ascii=False) + "\n")
         proc = self._spawn(run_dir, run)
         run["worker_pid"] = proc.pid
         self._update_run(run_dir, run)
         return {"ok": True, "run": self._build_view(run_dir, run)}
+
+    def export_run(self, run_id, body=None):
+        """Write the export plan (plan_only) or run the export for a finished run.
+
+        Never starts training or a model load; the owner calls this from the tab.
+        """
+        body = body if isinstance(body, dict) else {}
+        plan_only = bool(body.get("plan_only"))
+        run_dir = self._run_dir(run_id)
+        run = read_json(run_dir / RUN_FILE)
+        if not isinstance(run, dict):
+            raise FileNotFoundError(f"run record is missing: {run_id}")
+        run = self._sync_state(run_dir, run)
+        state = run.get("state")
+        if not plan_only and state != "completed":
+            raise ValueError(f"run is {state}; export needs a completed run with adapter_final. "
+                             f"Resume the run to its target steps first, or request a plan only.")
+        script = Path(__file__).resolve().with_name("export_trainer_target.py")
+        cmd = [sys.executable, "-B", str(script), "--run-dir", str(run_dir)]
+        if plan_only:
+            cmd.append("--plan-only")
+        if isinstance(body.get("name"), str) and body["name"].strip():
+            cmd += ["--name", body["name"].strip()[:80]]
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(self.root))
+        out = (proc.stdout or "").strip()
+        parsed = None
+        if out.startswith("{"):
+            try:
+                parsed = json.loads(out)
+            except Exception:
+                parsed = None
+        if not plan_only:
+            atomic_json(run_dir / "export_last.json", {
+                "time": now_iso(), "returncode": proc.returncode, "command": cmd,
+                "output_tail": out[-4000:], "stderr_tail": (proc.stderr or "")[-2000:]})
+        plan = read_json(run_dir / "export_plan.json", {}) or {}
+        msg = None
+        if proc.returncode != 0:
+            if isinstance(parsed, dict):
+                msg = parsed.get("message") or parsed.get("plan", {}).get("note")
+            msg = msg or (proc.stderr or out or "export failed").strip()[-600:]
+        return {"ok": proc.returncode == 0, "plan_only": plan_only, "returncode": proc.returncode,
+                "plan": plan, "result": parsed, "error": msg, "run": self._build_view(run_dir, run)}
 
     def _checkpoint_list(self, run):
         cdir = Path(run.get("checkpoints_dir") or "")
@@ -855,7 +1126,7 @@ class FinetuneService:
                 raise ValueError("target_steps must be between 1 and 100000")
             if target <= step:
                 raise ValueError(f"target_steps must be greater than the saved step {step}")
-        if run.get("engine") == "local" and not self.local_command:
+        if run.get("engine") == "local" and not (run.get("trainer_command") or self.local_command):
             raise ValueError("Local trainer is not set up in config/finetune.json")
         try:
             (run_dir / "control.json").unlink()

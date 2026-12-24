@@ -255,6 +255,153 @@ def main():
         ck("ft_context_bounds_come_from_config", opt_cfg.get("min") == 8192 and opt_cfg.get("max") == 65536
            and opt_cfg.get("presets") == [8192, 16384, 32768, 65536], opt_cfg)
 
+        # 2b. Target picker data: every trainable part with base status, method and export plan
+        ck("ft_target_picker_present", 'id="ft-target"' in html and 'id="ft-target-card"' in html
+           and "/export" in js and "ft-target" in js)
+        targets = {t.get("id"): t for t in ((opts or {}).get("targets") or [])}
+        want_ids = {"main_4b", "embedder_06b", "reranker_06b", "drafter_08b", "drafter_2b",
+                    "sidecar_9b", "mtp_4b", "vision_4b"}
+        ck("ft_targets_all_parts_listed", want_ids.issubset(set(targets)), {"ids": sorted(targets)})
+        ck("ft_target_fields_present", bool(targets) and all(
+            isinstance(t.get("base_present"), bool) and bool(t.get("method"))
+            and isinstance(t.get("runs_on_pc"), bool) and isinstance(t.get("can_start"), bool)
+            and isinstance(t.get("export"), dict) and bool(t.get("export", {}).get("title"))
+            for t in targets.values()),
+           {k: (v.get("base_present"), v.get("method"), v.get("runs_on_pc")) for k, v in targets.items()})
+        main_base_dir = ROOT / "training" / "base" / "Qwen3.5-4B"
+        main_base_disk = bool(main_base_dir.is_dir() and (main_base_dir / "config.json").is_file()
+                              and any(f.suffix.lower() == ".safetensors" and f.stat().st_size > 0
+                                      for f in main_base_dir.glob("*.safetensors")))
+        ck("ft_target_base_present_matches_disk", bool(targets) and (targets.get("main_4b", {}).get("base_present") == main_base_disk),
+           {"main_base_present": targets.get("main_4b", {}).get("base_present"), "disk": main_base_disk})
+        s9 = targets.get("sidecar_9b", {}) or {}
+        s9_text = (str(s9.get("runs_on_pc_note", "")) + " " + str((s9.get("export") or {}).get("note", ""))
+                   + " " + str((s9.get("export") or {}).get("install", ""))).lower()
+        ck("ft_target_sidecar_9b_lora_route", s9.get("runs_on_pc") is False and s9.get("method") == "qlora"
+           and "--lora" in s9_text and "never a normal bf16 merge" in s9_text, {"note": s9.get("runs_on_pc_note")})
+        miss_targets = [t for t in targets.values() if not t.get("base_present")]
+        ck("ft_target_missing_base_cannot_start", all(
+            t.get("can_start") is False and "weights not downloaded yet" in str(t.get("status"))
+            for t in miss_targets), {"missing": [t.get("id") for t in miss_targets]})
+        adv = [targets.get("mtp_4b", {}) or {}, targets.get("vision_4b", {}) or {}]
+        ck("ft_target_placeholders_cannot_start", all(
+            t.get("trainer_ready") is False and t.get("can_start") is False for t in adv))
+
+        # 2c. Per-target config, dataset formats and missing-weight refusal (dry runs only, light)
+        tbase_ok = TEST_DIR / "base_fake_present"
+        tbase_ok.mkdir(parents=True, exist_ok=True)
+        (tbase_ok / "config.json").write_text("{}", encoding="utf-8")
+        (tbase_ok / "model.safetensors").write_bytes(b"0" * 2048)
+        triple_ds = TEST_DIR / "triples.jsonl"
+        triple_ds.write_text(json.dumps({"query": "what is the launch code",
+                                         "positive": "the launch code is cedar-42",
+                                         "negatives": ["my tea is green", "the harbor opens at nine"]}) + "\n",
+                             encoding="utf-8")
+        class_ds = TEST_DIR / "class.jsonl"
+        class_ds.write_text(json.dumps({"text": "Translate this sentence into Spanish", "label": "translation"}) + "\n",
+                            encoding="utf-8")
+        bad_class_ds = TEST_DIR / "class_bad.jsonl"
+        bad_class_ds.write_text(json.dumps({"text": "hello", "label": "not_a_label"}) + "\n", encoding="utf-8")
+        cfg_targets = TEST_DIR / "finetune-cfg-targets.json"
+        cfg_targets.write_text(json.dumps({
+            "context_min": 4096, "context_max": 262144, "context_presets": [4096, 8192],
+            "models_dir": str(ROOT / "models"), "local_trainer_command": [],
+            "default_target": "fake_present",
+            "targets": {
+                "fake_present": {"title": "Fake triples part", "kind": "embedder", "base_hf": str(tbase_ok),
+                                 "base_download_bytes": 1000, "method": "lora", "runs_on_pc": True,
+                                 "context_min": 128, "context_max": 512, "default_context": 256,
+                                 "dataset_format": "triples", "trainer": "bubba_embed_trainer",
+                                 "defaults": {"target_steps": 4, "checkpoint_every": 2},
+                                 "export": {"type": "embedding_gguf", "title": "Embedder GGUF",
+                                            "implemented": False, "note": "placeholder"}},
+                "fake_missing": {"title": "Fake missing part", "kind": "causal_lm",
+                                 "base_hf": str(TEST_DIR / "base_not_there"), "base_download_bytes": 2147483648,
+                                 "method": "qlora", "runs_on_pc": True, "context_min": 512, "context_max": 2048,
+                                 "default_context": 512, "dataset_format": "text", "trainer": "bubba_trainer",
+                                 "export": {"type": "chat_gguf", "title": "GGUF", "implemented": True}},
+                "fake_class": {"title": "Fake classifier", "kind": "causal_lm", "base_hf": str(tbase_ok),
+                               "base_download_bytes": 1000, "method": "qlora", "runs_on_pc": True,
+                               "context_min": 512, "context_max": 2048, "default_context": 512,
+                               "dataset_format": "classification", "trainer": "bubba_trainer",
+                               "export": {"type": "chat_gguf", "title": "GGUF", "implemented": True}},
+            },
+            "target_trainer_commands": {},
+        }), encoding="utf-8")
+        tsvc = ft.FinetuneService(ROOT, TEST_DIR / "target_data", config_path=cfg_targets)
+        tt = {t["id"]: t for t in (tsvc.options().get("targets") or [])}
+        ck("ft_target_temp_present_and_missing", tt.get("fake_present", {}).get("base_present") is True
+           and tt.get("fake_present", {}).get("can_start") is True
+           and tt.get("fake_missing", {}).get("base_present") is False
+           and "weights not downloaded yet" in str(tt.get("fake_missing", {}).get("status"))
+           and tt.get("fake_present", {}).get("base_download_gb") == 0.0,
+           {k: (v.get("base_present"), v.get("status")) for k, v in tt.items()})
+        errs = {}
+        for label, body in (
+            ("missing_base", {"target": "fake_missing", "model": "", "dataset": str(triple_ds), "context": 1024, "engine": "dry_run"}),
+            ("wrong_format", {"target": "fake_present", "dataset": str(class_ds), "context": 256, "engine": "dry_run"}),
+            ("bad_label", {"target": "fake_class", "dataset": str(bad_class_ds), "context": 512, "engine": "dry_run"}),
+            ("context_range", {"target": "fake_present", "dataset": str(triple_ds), "context": 2048, "engine": "dry_run"}),
+            ("local_no_command", {"target": "fake_present", "dataset": str(triple_ds), "context": 256, "engine": "local"}),
+        ):
+            try:
+                tsvc.start_run(body)
+                errs[label] = ""
+            except ValueError as e:
+                errs[label] = str(e)
+        ck("ft_target_missing_base_start_rejected", "weights not downloaded yet" in errs["missing_base"].lower() or "not found" in errs["missing_base"].lower(),
+           {"error": errs["missing_base"][:160]})
+        ck("ft_target_format_checked", any(w in errs["wrong_format"].lower() for w in ("query", "positive", "negative", "triples")),
+           {"error": errs["wrong_format"][:160]})
+        ck("ft_target_classification_label_checked", "label" in errs["bad_label"].lower() and "fake classifier" in errs["bad_label"].lower(),
+           {"error": errs["bad_label"][:160]})
+        ck("ft_target_context_bounds_checked", "between 128 and 512" in errs["context_range"], {"error": errs["context_range"][:160]})
+        ck("ft_target_local_without_command_rejected", "not set up" in errs["local_no_command"].lower(), {"error": errs["local_no_command"][:160]})
+        t_run = (tsvc.start_run({"target": "fake_present", "dataset": str(triple_ds), "context": 256, "engine": "dry_run",
+                                 "settings": {"target_steps": 3, "checkpoint_every": 2, "dry_run_step_delay_ms": 5}})).get("run") or {}
+        t_dir = Path(t_run.get("run_dir", ""))
+        t_rec = json.loads((t_dir / "run.json").read_text(encoding="utf-8")) if (t_dir / "run.json").is_file() else {}
+        t_plan = json.loads((t_dir / "export_plan.json").read_text(encoding="utf-8")) if (t_dir / "export_plan.json").is_file() else {}
+        ck("ft_target_run_records_target_and_plan", t_rec.get("target") == "fake_present" and t_rec.get("dataset_format") == "triples"
+           and (t_rec.get("dataset") or {}).get("triple_groups") == 1 and t_plan.get("target") == "fake_present",
+           {"target": t_rec.get("target"), "plan_target": t_plan.get("target")})
+        c_run = (tsvc.start_run({"target": "fake_class", "dataset": str(class_ds), "context": 512, "engine": "dry_run",
+                                 "settings": {"target_steps": 2, "checkpoint_every": 1, "dry_run_step_delay_ms": 5}})).get("run") or {}
+        c_dir = Path(c_run.get("run_dir", ""))
+        c_rec = json.loads((c_dir / "run.json").read_text(encoding="utf-8")) if (c_dir / "run.json").is_file() else {}
+        fmt_path = Path((c_rec.get("dataset") or {}).get("trainer_path", ""))
+        fmt_lines = fmt_path.read_text(encoding="utf-8").splitlines() if fmt_path.is_file() else []
+        ck("ft_target_classification_dataset_formatted", bool(fmt_lines) and "Label: translation" in fmt_lines[0]
+           and "Classify the user request" in fmt_lines[0], {"trainer_path": str(fmt_path)})
+
+        def t_state(d):
+            p = Path(d) / "progress.json"
+            if not p.is_file():
+                return None
+            try:
+                return json.loads(p.read_text(encoding="utf-8")).get("state")
+            except Exception:
+                return None
+        wait_for(lambda: t_state(t_dir) == "completed" and t_state(c_dir) == "completed", timeout=10)
+        ck("ft_target_dry_runs_complete", t_state(t_dir) == "completed" and t_state(c_dir) == "completed",
+           {"triples": t_state(t_dir), "class": t_state(c_dir)})
+        emb_chk = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "bubba_embed_trainer.py"), "--check",
+                                  "--base", str(tbase_ok), "--dataset", str(triple_ds), "--steps", "2",
+                                  "--checkpoint-dir", str(TEST_DIR / "emb_ck"), "--run-dir", str(TEST_DIR / "emb_run")],
+                                 capture_output=True, text=True, timeout=30)
+        rer_chk = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "bubba_rerank_trainer.py"), "--check",
+                                  "--base", str(tbase_ok), "--dataset", str(triple_ds), "--steps", "2",
+                                  "--checkpoint-dir", str(TEST_DIR / "rer_ck"), "--run-dir", str(TEST_DIR / "rer_run")],
+                                 capture_output=True, text=True, timeout=30)
+        emb_json = json.loads(emb_chk.stdout) if emb_chk.returncode == 0 and emb_chk.stdout.strip().startswith("{") else {}
+        rer_json = json.loads(rer_chk.stdout) if rer_chk.returncode == 0 and rer_chk.stdout.strip().startswith("{") else {}
+        ck("ft_embed_rerank_check_no_torch", emb_chk.returncode == 0 and rer_chk.returncode == 0
+           and emb_json.get("ok") is True and rer_json.get("ok") is True
+           and emb_json.get("query_groups") == 1 and emb_json.get("dimension_expected") == 1024
+           and rer_json.get("query_groups") == 1 and rer_json.get("loss") == "pointwise",
+           {"embed": emb_json or emb_chk.stderr[-160:], "rerank": rer_json or rer_chk.stderr[-160:],
+            "rc": [emb_chk.returncode, rer_chk.returncode]})
+
         # 3. Dataset load/save (tiny text, no overwrite)
         tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"
                      "The library keeps maps and ledgers in boxes on the upper floor.\n\n"
@@ -370,6 +517,16 @@ def main():
         ck("ft_worker_exited", worker_pid is not None and not ft.pid_alive(worker_pid), {"worker_pid": worker_pid})
         st_bad, _ = client.req("POST", f"/api/finetune/runs/{rid}/pause", {})
         ck("ft_control_completed_rejected", st_bad == 400)
+        st_ex, ex_res = client.req("POST", f"/api/finetune/runs/{rid}/export", {"plan_only": True})
+        ex_plan = (ex_res or {}).get("plan") or {}
+        ck("ft_export_plan_api", st_ex == 200 and (ex_res or {}).get("ok") is True and (ex_res or {}).get("plan_only") is True
+           and ex_plan.get("target") == "main_4b" and ex_plan.get("route") == "export_finetune_model"
+           and (run_dir / "export_plan.json").is_file() and "Q4_K_M" in str(ex_plan.get("produces", "")),
+           {"route": ex_plan.get("route"), "produces": ex_plan.get("produces")})
+        st_ex2, ex_res2 = client.req("POST", f"/api/finetune/runs/{rid}/export", {"plan_only": False})
+        ck("ft_export_without_adapter_refused", st_ex2 == 200 and (ex_res2 or {}).get("ok") is False
+           and "adapter" in str((ex_res2 or {}).get("error", "")).lower(),
+           {"status": st_ex2, "error": str((ex_res2 or {}).get("error"))[:160]})
 
         # second run: new folder, old run untouched
         rec_before = sha_file(run_dir / "run.json")
