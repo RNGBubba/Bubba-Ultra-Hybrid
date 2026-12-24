@@ -21,7 +21,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -75,7 +74,7 @@ def list_checkpoints(checkpoints_dir):
         return []
     out = []
     for p in sorted(d.iterdir()):
-        if p.is_file() and p.suffix.lower() in (".json", ".txt", ".bin", ".gguf", ".safetensors", ".pt"):
+        if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in (".json", ".txt", ".bin", ".gguf", ".safetensors", ".pt"):
             try:
                 out.append({"name": p.name, "bytes": p.stat().st_size, "path": str(p)})
             except OSError:
@@ -198,11 +197,48 @@ def run_dry(run_dir, run, progress, checkpoints_dir, target, session):
     return 0
 
 
+def split_command_line(text):
+    """Split a command line into args; quotes group words and are removed.
+
+    Backslashes are kept as written, so a Windows path such as
+    "C:\\Program Files\\python.exe" stays one argument without literal quotes.
+    """
+    parts, cur, quote = [], [], None
+    s = str(text)
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            elif ch == "\\" and quote == '"' and i + 1 < len(s) and s[i + 1] == '"':
+                cur.append('"')
+                i += 1
+            else:
+                cur.append(ch)
+        elif ch in "\"'":
+            quote = ch
+        elif ch.isspace():
+            if cur:
+                parts.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    if quote:
+        raise ValueError("unclosed quote in command")
+    if cur:
+        parts.append("".join(cur))
+    return parts
+
+
 def build_trainer_command(template, values):
     if isinstance(template, list):
         parts = [str(x) for x in template]
     else:
-        parts = shlex.split(str(template), posix=(os.name != "nt"))
+        parts = split_command_line(template)
+    if not parts:
+        raise ValueError("command is empty")
     return [part.format(**values) for part in parts]
 
 
@@ -227,6 +263,7 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
         "context": run["context"], "rank": run["settings"]["lora_rank"],
         "lr": run["settings"]["learning_rate"], "batch": run["settings"]["batch_size"],
         "grad_accum": run["settings"]["grad_accum"], "steps": target,
+        "checkpoint_every": run["settings"].get("checkpoint_every"),
         "step": int(progress.get("step") or 0), "checkpoint_dir": str(cdir),
         "resume_checkpoint": resume_path, "run_dir": str(run_dir),
         "ram_pct": run["settings"].get("ram_budget_pct", 60),

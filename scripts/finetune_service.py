@@ -284,10 +284,17 @@ class FinetuneService:
         models_value = cfg.get("models_dir") or "models"
         mp = Path(str(models_value))
         self.models_dir = mp if mp.is_absolute() else (self.root / mp)
-        self.context_min = CONTEXT_MIN
-        self.context_max = CONTEXT_MAX
+        try:
+            cfg_min = int(cfg.get("context_min") or CONTEXT_MIN)
+            cfg_max = int(cfg.get("context_max") or CONTEXT_MAX)
+        except Exception:
+            cfg_min, cfg_max = CONTEXT_MIN, CONTEXT_MAX
+        self.context_min = max(CONTEXT_MIN, min(CONTEXT_MAX, cfg_min))
+        self.context_max = max(CONTEXT_MIN, min(CONTEXT_MAX, cfg_max))
+        if self.context_min > self.context_max:
+            self.context_min, self.context_max = CONTEXT_MIN, CONTEXT_MAX
         presets = cfg.get("context_presets") or [4096, 8192, 16384, 32768, 65536, 131072, 262144]
-        self.context_presets = sorted({int(x) for x in presets if CONTEXT_MIN <= int(x) <= CONTEXT_MAX})
+        self.context_presets = sorted({int(x) for x in presets if self.context_min <= int(x) <= self.context_max})
         self.default_context = int(cfg.get("default_context") or CONTEXT_MIN)
         if not (self.context_min <= self.default_context <= self.context_max):
             self.default_context = self.context_min
@@ -463,10 +470,20 @@ class FinetuneService:
         while target.exists():
             target = self.datasets_dir / f"{stem}-{n}{ext}"
             n += 1
-        tmp = self.datasets_dir / (target.name + f".tmp{os.getpid()}")
-        tmp.write_text(content, encoding="utf-8")
-        os.replace(tmp, target)
-        summary = dataset_summary(target)
+        # Validate the content on a temp file with the same suffix before the
+        # real name appears, so a bad pasted JSONL/JSON file leaves nothing on disk.
+        tmp = self.datasets_dir / (f".tmp_{os.getpid()}_" + target.name)
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            examples = load_dataset_text(tmp)
+            os.replace(tmp, target)
+        except Exception:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        summary = dataset_summary(target, examples=examples)
         return {"ok": True, "dataset": summary, "datasets": self.list_datasets(),
                 "note": "Dataset saved. Pick it in the dataset list to use it in a run."}
 
@@ -868,10 +885,42 @@ class FinetuneService:
         self._update_run(run_dir, run)
         return {"ok": True, "run": self._build_view(run_dir, run)}
 
+    def _kill_pid(self, pid):
+        try:
+            pid = int(pid)
+        except Exception:
+            return
+        if pid <= 0 or not pid_alive(pid):
+            return
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=8)
+            else:
+                os.kill(pid, 15)
+                time.sleep(0.3)
+                if pid_alive(pid):
+                    os.kill(pid, 9)
+        except Exception:
+            pass
+
     def shutdown(self):
-        """Stop or pause active workers so no child process is left when the site stops."""
+        """Stop active workers so no child process is left when the site stops.
+
+        Scans saved runs too, so a worker that outlived an earlier website
+        process (not in this instance's process table) is stopped as well.
+        """
         stopped = []
-        for run_id in list(self._procs.keys()):
+        run_ids = list(self._procs.keys())
+        if self.runs_dir.is_dir():
+            for d in sorted(self.runs_dir.iterdir(), key=lambda x: x.name):
+                if d.is_dir() and RUN_ID_RE.match(d.name) and d.name not in run_ids:
+                    run = read_json(d / RUN_FILE)
+                    if isinstance(run, dict) and run.get("state") == "running":
+                        run_ids.append(d.name)
+        for run_id in run_ids:
+            run_dir = self.runs_dir / run_id
+            run_before = read_json(run_dir / RUN_FILE, {}) or {}
+            pid_before = run_before.get("worker_pid")
             try:
                 self.control(run_id, "stop", wait_s=3.0)
                 stopped.append(run_id)
@@ -882,4 +931,7 @@ class FinetuneService:
                         proc.terminate()
                 except Exception:
                     pass
+                if pid_before and pid_alive(pid_before):
+                    self._kill_pid(pid_before)
+                    stopped.append(run_id)
         return stopped

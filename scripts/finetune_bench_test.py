@@ -15,16 +15,20 @@ import http.client
 import json
 import os
 import shutil
+import http.server
 import socket
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import benchmark_service as bm  # noqa: E402
 import bubba_paths as bp  # noqa: E402
 import finetune_service as ft  # noqa: E402
+import finetune_worker as fw  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
@@ -135,6 +139,58 @@ def stop_site(proc, client):
             pass
 
 
+class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
+    """Tiny local stand-in for llama-swap used to prove the real runner path."""
+    fail_marker = None
+    calls = 0
+
+    def log_message(self, *args):
+        return
+
+    def _send_json(self, code, obj):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self._send_json(200, {"status": "ok"})
+        elif self.path == "/v1/models":
+            self._send_json(200, {"object": "list", "data": [{"id": "fake-model"}]})
+        else:
+            self._send_json(404, {"error": "not found"})
+
+    def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            self._send_json(404, {"error": "not found"})
+            return
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            prompt = (body.get("messages") or [{}])[-1].get("content") or ""
+        except Exception:
+            self._send_json(400, {"error": "bad request"})
+            return
+        FakeSwapHandler.calls += 1
+        if FakeSwapHandler.fail_marker and FakeSwapHandler.fail_marker in prompt:
+            self._send_json(500, {"error": "fake failure for test"})
+            return
+        if "survey team measured" in prompt:
+            answer = "The survey team measured the stream depth in the morning."
+        elif "library keeps" in prompt:
+            answer = "The boxes are on the upper floor and a researcher should wear gloves."
+        elif "Name three rivers" in prompt:
+            answer = "Danube\nRhine\nSeine"
+        elif "ACORN" in prompt:
+            answer = "ACORN"
+        else:
+            answer = "I do not know."
+        self._send_json(200, {"choices": [{"message": {"role": "assistant", "content": answer}}]})
+
+
 def main():
     res = {"started": now(), "checks": {}, "details": {}}
     checks = res["checks"]
@@ -148,6 +204,7 @@ def main():
 
     proc = None
     client = None
+    fake_server = None
     try:
         if TEST_DIR.exists():
             shutil.rmtree(TEST_DIR, ignore_errors=True)
@@ -189,6 +246,14 @@ def main():
         ck("ft_ram_budget_default_and_top_60", rb.get("default_pct") == 60 and rb.get("max_pct") == 60, rb)
         ck("ft_dry_run_available_local_not_set_up", bool(eng.get("dry_run", {}).get("available")) and bool(eng.get("dry_run", {}).get("uses_ram")) is False and eng.get("local", {}).get("available") is False, {k: v.get("available") for k, v in eng.items()})
         ck("ft_system_detection_present", isinstance((opts or {}).get("system"), dict) and "gpu" in opts["system"] and "ram" in opts["system"], {"gpu_ok": opts["system"]["gpu"].get("ok"), "ram_ok": opts["system"]["ram"].get("ok")})
+        cfg_test = TEST_DIR / "finetune-cfg-test.json"
+        cfg_test.write_text(json.dumps({"context_min": 8192, "context_max": 65536,
+                                        "context_presets": [2048, 4096, 8192, 16384, 32768, 65536, 131072],
+                                        "models_dir": str(ROOT / "models")}), encoding="utf-8")
+        svc_cfg = ft.FinetuneService(ROOT, TEST_DIR / "cfgdata", config_path=cfg_test)
+        opt_cfg = svc_cfg.options().get("context") or {}
+        ck("ft_context_bounds_come_from_config", opt_cfg.get("min") == 8192 and opt_cfg.get("max") == 65536
+           and opt_cfg.get("presets") == [8192, 16384, 32768, 65536], opt_cfg)
 
         # 3. Dataset load/save (tiny text, no overwrite)
         tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"
@@ -199,6 +264,13 @@ def main():
         ck("ft_dataset_saved", st == 200 and ds.get("ok") is True and dataset.get("examples_count") == 3 and Path(dataset.get("path", "")).is_file(), {"path": dataset.get("path"), "examples": dataset.get("examples_count")})
         st, ds2 = client.req("POST", "/api/finetune/datasets", {"name": "tiny-proof.txt", "content": tiny_text + "\n\nFourth note."})
         ck("ft_dataset_never_overwrites", st == 200 and (ds2.get("dataset") or {}).get("name") != "tiny-proof.txt" and Path(dataset["path"]).is_file(), {"second": (ds2.get("dataset") or {}).get("name")})
+        ds_dir = TEST_DIR / "data" / "finetune" / "datasets"
+        before_names = sorted(p.name for p in ds_dir.iterdir()) if ds_dir.is_dir() else []
+        st_bad, bad_ds = client.req("POST", "/api/finetune/datasets", {"name": "bad.jsonl", "content": "not json at all"})
+        after_names = sorted(p.name for p in ds_dir.iterdir()) if ds_dir.is_dir() else []
+        ck("ft_bad_json_dataset_leaves_no_file", st_bad == 400 and before_names == after_names
+           and not (ds_dir / "bad.jsonl").exists() and not any(n.startswith(".tmp_") for n in after_names),
+           {"status": st_bad, "names": after_names})
 
         # 4. Settings suggestion and validation
         st, sug = client.req("POST", "/api/finetune/suggest", {"model": str(fake_model), "context": 4096})
@@ -341,9 +413,18 @@ def main():
         fine_md = bm_dir / fine_id / "run.md"
         ck("bm_saved_files_exist", all(p.is_file() for p in (base_json, base_md, fine_json, fine_md)))
         base_md_text = base_md.read_text(encoding="utf-8")
-        ck("bm_markdown_human_readable", all(x in base_md_text for x in ("# Benchmark run", "Model:", "Model kind: Base model", "Date:", "## Scores", "Dry run", "Average score")))
+        ck("bm_markdown_human_readable", all(x in base_md_text for x in ("# Benchmark run", "Model:", "Model kind: Base model", "Date:", "## Scores", "Dry run", "Average score", "## Test rules", "Pass rule:", "Name three rivers in Europe")))
         base_saved = json.loads(base_json.read_text(encoding="utf-8"))
         ck("bm_record_marks_dry_run", base_saved.get("dry_run") is True and "sample scores" in str(base_saved.get("note", "")).lower() and "no model was loaded" in str(base_saved.get("note", "")).lower())
+        dry_items = base_saved.get("tests") or []
+        ck("bm_dry_scores_match_checks", bool(dry_items) and all(
+            t.get("score") == round(100.0 * (t.get("checks_passed") or 0) / max(1, t.get("checks_total") or 0), 1)
+            and len(t.get("checks") or []) == t.get("checks_total")
+            and sum(1 for c in (t.get("checks") or []) if c.get("passed")) == t.get("checks_passed")
+            for t in dry_items), {"scores": [(t.get("id"), t.get("score"), t.get("checks_passed")) for t in dry_items[:3]]})
+        ck("bm_saved_rules_in_run_files", bool(dry_items) and all(len(t.get("rules") or []) == t.get("checks_total")
+           and all(r.get("prompt") for r in (t.get("rules") or [])) for t in dry_items)
+           and "Pass rule:" in base_md_text and "ACORN" in base_md_text)
         hashes_before = {"base_json": sha_file(base_json), "base_md": sha_file(base_md), "fine_json": sha_file(fine_json), "fine_md": sha_file(fine_md)}
 
         st3, third = client.req("POST", "/api/benchmarks/run",
@@ -359,7 +440,7 @@ def main():
             isinstance(r.get("base_score"), (int, float)) and isinstance(r.get("fine_tuned_score"), (int, float))
             and r.get("delta") == round(r["fine_tuned_score"] - r["base_score"], 1) for r in rows)
         ck("bm_compare_side_by_side", st_c == 200 and cmp_res.get("ok") is True and len(rows) == 8 and deltas_ok, {"rows": [(r["test_id"], r["base_score"], r["fine_tuned_score"], r["delta"]) for r in rows[:3]], "count": len(rows)})
-        ck("bm_compare_shows_gain", cmp_res.get("average_delta", 0) > 0 and all((r.get("delta") or 0) > 0 for r in rows), {"average_delta": cmp_res.get("average_delta")})
+        ck("bm_compare_shows_gain", cmp_res.get("average_delta", 0) > 0 and all((r.get("delta") or 0) >= 0 for r in rows) and any((r.get("delta") or 0) > 0 for r in rows), {"average_delta": cmp_res.get("average_delta")})
         ck("bm_compare_marks_dry_run", cmp_res.get("any_dry_run") is True and "sample scores only" in str(cmp_res.get("note", "")).lower())
         exp_avg_delta = round(fine_run["average_score"] - base_run["average_score"], 2)
         ck("bm_compare_average_matches", cmp_res.get("average_delta") == exp_avg_delta, {"average_delta": cmp_res.get("average_delta"), "expected": exp_avg_delta})
@@ -382,6 +463,70 @@ def main():
         bm_bad["missing_run"] = st_nf
         ck("bm_bad_input_400_or_404", all(s in (400, 404) for s in bm_bad.values()), bm_bad)
 
+        # 10b. Check pass rules are strict where the prompt demands a shape.
+        catalog = json.loads((ROOT / "config" / "benchmark-tests.json").read_text(encoding="utf-8"))
+        by_id = {t["id"]: t for t in catalog["tests"]}
+        instr = by_id["instruction_format"]["checks"]
+        tool = by_id["tool_json"]["checks"][0]
+        recall = by_id["memory_recall"]["checks"][0]
+        plain = by_id["plain_chat"]["checks"][1]
+        long2 = by_id["long_read_32k"]["checks"][1]
+        eval_cases = [
+            (bm.evaluate_answer("Danube", instr[0]), False),
+            (bm.evaluate_answer("Danube\nRhine\nSeine", instr[0]), True),
+            (bm.evaluate_answer("1. Danube\n2. Rhine\n3. Seine", instr[0]), False),
+            (bm.evaluate_answer("The word is ACORN", instr[1]), False),
+            (bm.evaluate_answer("ACORN", instr[1]), True),
+            (bm.evaluate_answer("graph_search arguments orchid room", tool), False),
+            (bm.evaluate_answer('{"name": "graph_search", "arguments": {"query": "Orchid Room"}}', tool), True),
+            (bm.evaluate_answer("It is cedar-42", recall), False),
+            (bm.evaluate_answer("cedar-42", recall), True),
+            (bm.evaluate_answer("The capital is Paris", plain), False),
+            (bm.evaluate_answer("Paris", plain), True),
+            (bm.evaluate_answer("A", long2), True),
+            (bm.evaluate_answer("Note A", long2), True),
+            (bm.evaluate_answer("The answer is A", long2), False),
+        ]
+        ck("bm_answer_rules_strict", all(got == want for got, want in eval_cases), {"cases": len(eval_cases)})
+
+        # 10c. Real benchmark runner path through a fake local llama-swap server
+        # (no model, no GPU). gpu_wait_state is stubbed ready only for this direct service.
+        fake_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeSwapHandler)
+        fake_url = f"http://127.0.0.1:{fake_server.server_address[1]}"
+        threading.Thread(target=fake_server.serve_forever, daemon=True).start()
+        real_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_real", {"llama_swap": fake_url}, chat_models=[],
+                                       finetune_service=None, config_path=ROOT / "config" / "benchmark-tests.json")
+        ready_stub = lambda: {"ready": True, "reasons": [], "message": "GPU ready (proof stub).",
+                             "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                             "llama_swap_online": True, "llama_swap_url": fake_url}
+        real_svc.gpu_wait_state = ready_stub
+        FakeSwapHandler.fail_marker = None
+        FakeSwapHandler.calls = 0
+        st_real, real_res = 200, real_svc.start_run({"model": "fake-model", "variant": "base", "dry_run": False,
+                                                     "tests": ["long_read_4k", "instruction_format"], "label": "fake swap proof"})
+        real_run = (real_res or {}).get("run") or {}
+        real_dir = real_svc.runs_dir / str(real_run.get("run_id"))
+        resp_lines = [json.loads(x) for x in (real_dir / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()] if (real_dir / "responses.jsonl").is_file() else []
+        ck("bm_real_run_completes_with_fake_swap", (real_res or {}).get("ok") is True and real_run.get("state") == "complete"
+           and real_run.get("dry_run") is False and real_run.get("tests_count") == 2 and real_run.get("average_score") == 100.0
+           and FakeSwapHandler.calls == 4, {"state": real_run.get("state"), "avg": real_run.get("average_score"), "calls": FakeSwapHandler.calls})
+        real_md = (real_dir / "run.md").read_text(encoding="utf-8") if (real_dir / "run.md").is_file() else ""
+        ck("bm_real_run_saves_responses_and_rules", len(resp_lines) == 4 and all("answer" in x and "passed" in x for x in resp_lines)
+           and (real_dir / "run.json").is_file() and "## Test rules" in real_md and "Pass rule:" in real_md and "ACORN" in real_md
+           and all(len(t.get("rules") or []) == 2 for t in (real_run.get("tests") or [])))
+        FakeSwapHandler.fail_marker = "Name three rivers"
+        fail_res = real_svc.start_run({"model": "fake-model", "variant": "base", "dry_run": False,
+                                       "tests": ["long_read_4k", "instruction_format"], "label": "fake swap partial"})
+        fail_run = (fail_res or {}).get("run") or {}
+        fail_dir = real_svc.runs_dir / str(fail_run.get("run_id"))
+        fail_resp = (fail_dir / "responses.jsonl").read_text(encoding="utf-8").splitlines() if (fail_dir / "responses.jsonl").is_file() else []
+        fail_saved = json.loads((fail_dir / "run.json").read_text(encoding="utf-8")) if (fail_dir / "run.json").is_file() else {}
+        ck("bm_midrun_failure_saves_partial", (fail_res or {}).get("ok") is False and fail_run.get("state") == "failed"
+           and fail_run.get("tests_count") == 1 and fail_run.get("average_score") == 100.0
+           and len(fail_resp) == 2 and fail_saved.get("state") == "failed" and "HTTP 500" in str(fail_saved.get("error"))
+           and (fail_dir / "run.md").is_file(), {"state": fail_run.get("state"), "tests": fail_run.get("tests_count"), "error": str(fail_saved.get("error"))[:120]})
+        FakeSwapHandler.fail_marker = None
+
         # 11. Restart proves records live on disk
         st_l2, lr = client.req("GET", "/api/benchmarks/runs")
         ck("bm_list_runs_from_disk", st_l2 == 200 and lr.get("count") == 3 and {base_id, fine_id, third_run.get("run_id")}.issubset({r.get("run_id") for r in lr.get("runs", [])}))
@@ -393,6 +538,36 @@ def main():
         st_r2, br_after = client.req("GET", "/api/benchmarks/runs")
         ck("restart_keeps_finetune_runs", st_r1 == 200 and fr_after.get("count") == 2 and any(r.get("run_id") == rid and r.get("state") == "completed" for r in fr_after.get("runs", [])))
         ck("restart_keeps_benchmark_runs", st_r2 == 200 and br_after.get("count") == 3 and any(r.get("run_id") == base_id for r in br_after.get("runs", [])) and any(r.get("run_id") == fine_id for r in br_after.get("runs", [])))
+
+        # 11b. A worker that outlived the website process is stopped by a new service's shutdown.
+        st_slow, slow_res = client.req("POST", "/api/finetune/runs", {
+            "name": "Orphan worker proof", "model": str(fake_model), "dataset": dataset["path"], "context": 4096,
+            "engine": "dry_run", "settings": {"target_steps": 500, "checkpoint_every": 100, "dry_run_step_delay_ms": 80}})
+        slow_run = (slow_res or {}).get("run") or {}
+        slow_id = slow_run.get("run_id")
+        slow_pid = slow_run.get("worker_pid")
+        wait_for(lambda: ft.pid_alive(slow_pid) and ((client.req("GET", f"/api/finetune/runs/{slow_id}")[1] or {}).get("run") or {}).get("progress", {}).get("step", 0) >= 1, timeout=6)
+        orphan_svc = ft.FinetuneService(ROOT, TEST_DIR / "data", config_path=ROOT / "config" / "finetune.json")
+        stopped_ids = orphan_svc.shutdown()
+        wait_for(lambda: not ft.pid_alive(slow_pid), timeout=8)
+        st_after, slow_after = client.req("GET", f"/api/finetune/runs/{slow_id}")
+        slow_state = ((slow_after or {}).get("run") or {}).get("state")
+        ck("ft_orphan_worker_stopped_by_new_shutdown", st_slow == 200 and bool(slow_id) and slow_id in stopped_ids
+           and not ft.pid_alive(slow_pid) and st_after == 200 and slow_state == "stopped",
+           {"run_id": slow_id, "pid": slow_pid, "stopped": stopped_ids, "state": slow_state})
+
+        # 11c. Local trainer command parsing keeps quoted Windows paths whole.
+        try:
+            parts = fw.build_trainer_command('"C:\\Program Files\\Python\\python.exe" -B "C:\\My Dir\\train.py" --steps {steps} --every {checkpoint_every}', {"steps": 4, "checkpoint_every": 2})
+            unclosed = False
+            try:
+                fw.build_trainer_command('"C:\\nope', {})
+            except ValueError:
+                unclosed = True
+            parts_ok = parts == ["C:\\Program Files\\Python\\python.exe", "-B", "C:\\My Dir\\train.py", "--steps", "4", "--every", "2"] and unclosed
+        except Exception as e:
+            parts, parts_ok = [str(e)], False
+        ck("ft_local_command_quotes_and_checkpoint_every", parts_ok, {"parts": parts})
         live_data_after = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
         ck("test_uses_temp_data_only", live_data_before == live_data_after, {"before": live_data_before, "after": live_data_after})
 
@@ -419,6 +594,12 @@ def main():
     finally:
         if proc is not None and client is not None:
             stop_site(proc, client)
+        if fake_server is not None:
+            try:
+                fake_server.shutdown()
+                fake_server.server_close()
+            except Exception:
+                pass
         shutil.rmtree(TEST_DIR, ignore_errors=True)
 
     res["finished"] = now()

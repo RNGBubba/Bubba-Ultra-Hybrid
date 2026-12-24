@@ -156,7 +156,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | RAM budget | The share of system memory a local trainer may use. The slider appears only when RAM use is needed (model does not fit free GPU memory or no GPU reading); default 60%, top 60%. |
 | GPU wait state | The benchmark rule that a test needing the GPU waits until the GPU and llama-swap are free and ready. The tab says so plainly and does not run now. |
 | Benchmark test (website) | One fixed task in the Benchmarks tab with 2 plain checks; its score is the percent of checks passed (0 to 100). The 8 tests live in `config\benchmark-tests.json`. |
-| Benchmark dry run | A benchmark run that loads no model and writes hash-made sample scores marked `dry_run: true`; these are not measurements. |
+| Benchmark dry run | A benchmark run that loads no model and writes hash-made sample check passes marked `dry_run: true`; each test score is the percent of sample checks passed, and these are not measurements. |
 | Run record | The saved folder for one fine-tune or benchmark run (`run.json`, `run.md`, progress or events, checkpoints or responses), kept forever and never overwritten. |
 | Session (fine-tune run) | One stretch of a run from start or resume to pause, stop or completion. A resumed run adds a new session. |
 

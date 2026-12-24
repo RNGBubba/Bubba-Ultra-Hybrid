@@ -33,8 +33,8 @@ import finetune_service as ft  # noqa: E402
 
 RUN_ID_RE = re.compile(r"^bm-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
 VARIANTS = {"base": "Base model", "fine_tuned": "Fine-tuned model"}
-DRY_NOTE = ("Dry run: sample scores made by a hash to check the flow. No model was loaded "
-            "and no score is a real measurement.")
+DRY_NOTE = ("Dry run: sample scores from sample check passes made by a hash to check the flow. "
+            "Each test score is the percent of sample checks passed. No model was loaded and no score is a real measurement.")
 REAL_NOTE = "Scores from live replies through llama-swap on this PC. Each test score is the percent of checks that passed."
 
 
@@ -100,7 +100,30 @@ def http_json(method, url, body=None, timeout=30):
 
 
 def evaluate_answer(answer, check):
-    text = str(answer or "").lower()
+    raw = str(answer or "").strip()
+    text = raw.lower()
+    if check.get("exact_text") is not None:
+        if text != str(check["exact_text"]).strip().lower():
+            return False
+    if check.get("must_be_json_object"):
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return False
+        if not isinstance(parsed, dict):
+            return False
+    if check.get("exact_lines") is not None:
+        nonempty = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+        if len(nonempty) != int(check["exact_lines"]):
+            return False
+    if check.get("no_digits") and any(ch.isdigit() for ch in raw):
+        return False
+    if check.get("answer_regex"):
+        try:
+            if not re.search(str(check["answer_regex"]), raw, flags=re.IGNORECASE):
+                return False
+        except re.error:
+            return False
     for word in check.get("must_include_all") or []:
         if str(word).lower() not in text:
             return False
@@ -110,15 +133,33 @@ def evaluate_answer(answer, check):
     return True
 
 
+def test_rules(t):
+    """Return the readable prompt and pass rule for every check in one test."""
+    out = []
+    for i, c in enumerate(t.get("checks") or [], 1):
+        d = {"check": i, "prompt": c.get("prompt") or "", "max_tokens": c.get("max_tokens")}
+        for key in ("exact_text", "must_be_json_object", "exact_lines", "no_digits",
+                    "must_include_all", "must_include_any", "answer_regex"):
+            if key in c:
+                d[key] = c[key]
+        out.append(d)
+    return out
+
+
 def dry_score(model, variant, test, checks_total):
-    """Deterministic sample score for a dry run. Not a measurement of any model."""
-    base_seed = hashlib.sha256(f"dry|{model}|{test['id']}".encode("utf-8")).hexdigest()
-    base = 45 + int(base_seed[:8], 16) % 36  # 45..80
-    score = base
-    if variant == "fine_tuned":
-        gain = 4 + int(hashlib.sha256(f"gain|{model}|{test['id']}".encode("utf-8")).hexdigest()[:8], 16) % 15
-        score = min(100, base + gain)
-    passed = int(round(checks_total * score / 100.0))
+    """Deterministic sample check passes for a dry run; not a measurement of any model.
+
+    The score always equals the percent of checks marked passed (0 to 100), so
+    the saved score and checks agree. A fine-tuned sample passes one more sample
+    check than the base sample for the same model string, so the sample compare
+    view shows a gain.
+    """
+    checks_total = max(1, int(checks_total))
+    seed = hashlib.sha256(f"dry|{model}|{test['id']}".encode("utf-8")).hexdigest()
+    base_passed = 1 if checks_total == 1 else 1 + (int(seed[:8], 16) % 2)  # 1 or 2 checks
+    base_passed = min(checks_total, base_passed)
+    passed = min(checks_total, base_passed + 1) if variant == "fine_tuned" else base_passed
+    score = round(100.0 * passed / checks_total, 1)
     checks = [{"check": i + 1, "passed": i < passed} for i in range(checks_total)]
     return score, passed, checks
 
@@ -142,7 +183,35 @@ def render_markdown(record):
     for t in record.get("tests") or []:
         lines.append(f"| {t.get('title')} (`{t.get('id')}`) | {t.get('group', '')} | {t.get('score')} | "
                      f"{t.get('checks_passed')} / {t.get('checks_total')} | {'yes' if t.get('requires_gpu') else 'no'} |")
-    lines += ["", "## Notes", ""]
+    lines += ["", "## Test rules", ""]
+    for t in record.get("tests") or []:
+        lines.append(f"### {t.get('title')} (`{t.get('id')}`)")
+        if t.get("description"):
+            lines.append(t["description"])
+        rules = t.get("rules") or []
+        if not rules:
+            lines.append("- No rule snapshot saved for this run.")
+        for r in rules:
+            parts = []
+            if r.get("exact_text") is not None:
+                parts.append(f"exact answer: {r['exact_text']}")
+            if r.get("must_be_json_object"):
+                parts.append("one JSON object only")
+            if r.get("exact_lines") is not None:
+                parts.append(f"exactly {r['exact_lines']} non-empty lines")
+            if r.get("no_digits"):
+                parts.append("no digits")
+            if r.get("answer_regex"):
+                parts.append(f"matches pattern {r['answer_regex']}")
+            if r.get("must_include_all"):
+                parts.append("includes all: " + ", ".join(str(x) for x in r["must_include_all"]))
+            if r.get("must_include_any"):
+                parts.append("includes one of: " + ", ".join(str(x) for x in r["must_include_any"]))
+            prompt = re.sub(r"\s+", " ", str(r.get("prompt") or "")).strip()
+            lines.append(f"- Check {r.get('check')}: {prompt}")
+            lines.append(f"  - Pass rule: {'; '.join(parts) if parts else 'non-empty reply'}")
+        lines.append("")
+    lines += ["## Notes", ""]
     if record.get("label"):
         lines.append(f"- Label: {record['label']}")
     if record.get("fine_tune_run_id"):
@@ -150,7 +219,7 @@ def render_markdown(record):
     if record.get("error"):
         lines.append(f"- Error: {record['error']}")
     lines.append(f"- {record.get('note', '')}")
-    lines.append("- Test prompts and rules are in `config/benchmark-tests.json`.")
+    lines.append("- Test prompts and pass rules are in this `run.md`, in `run.json` and in `config/benchmark-tests.json`.")
     lines.append("")
     return "\n".join(lines)
 
@@ -297,9 +366,15 @@ class BenchmarkService:
         run_dir.mkdir(parents=True, exist_ok=True)
         atomic_json(run_dir / "run.json", record)
         md = render_markdown(record)
-        tmp = run_dir / "run.md.tmp"
+        tmp = run_dir / f"run.md.tmp{os.getpid()}"
         tmp.write_text(md, encoding="utf-8")
         os.replace(tmp, run_dir / "run.md")
+        return record
+
+    def _update_totals(self, record):
+        scores = [t["score"] for t in record.get("tests") or [] if isinstance(t.get("score"), (int, float))]
+        record["average_score"] = round(sum(scores) / len(scores), 2) if scores else None
+        record["tests_count"] = len(record.get("tests") or [])
         return record
 
     # ---------- scoring and start ----------
@@ -350,12 +425,10 @@ class BenchmarkService:
             if model not in known:
                 raise ValueError(f"model {model!r} is not in llama-swap's model list: {', '.join(known)}. "
                                  "Add the base or fine-tuned model to config/llama-swap.yaml first.")
-        elif self.finetune is not None and body.get("fine_tune_run_id"):
-            pass
-
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         run_id = self._new_run_id()
         run_dir = self.runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=False)  # each run gets its own new folder
         created = now_iso()
         t0 = time.perf_counter()
         wait = self.gpu_wait_state()
@@ -373,19 +446,24 @@ class BenchmarkService:
             "note": DRY_NOTE if dry_run else REAL_NOTE,
             "catalog": str(self.config_path),
         }
-        saved_md = None
         if dry_run:
             for t in tests:
                 checks_total = len(t["checks"])
                 score, passed, checks = dry_score(model, variant, t, checks_total)
                 item = test_public_def(t)
                 item.update({"score": score, "checks_passed": passed, "checks_total": checks_total,
-                             "checks": checks,
-                             "checks_detail": [{"check": i + 1, "passed": i < passed} for i in range(checks_total)]})
-                item["dry_run"] = True
+                             "checks": checks, "rules": test_rules(t), "dry_run": True})
                 record["tests"].append(item)
                 record["scores"][t["id"]] = score
+            record["state"] = "complete"
+            self._update_totals(record)
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_run(run_dir, record)
         else:
+            # Save the starting record in the new run folder before any request,
+            # so a crash or abort mid-run still leaves a readable partial run.
+            self._save_run(run_dir, record)
             responses_path = run_dir / "responses.jsonl"
             try:
                 with open(responses_path, "a", encoding="utf-8") as resp_f:
@@ -424,23 +502,26 @@ class BenchmarkService:
                         total = len(t["checks"])
                         score = round(100.0 * passed / max(1, total), 1)
                         item.update({"score": score, "checks_passed": passed, "checks_total": total,
-                                     "checks_detail": checks})
+                                     "checks": checks, "rules": test_rules(t)})
                         record["tests"].append(item)
                         record["scores"][t["id"]] = score
+                        self._update_totals(record)
+                        record["updated"] = now_iso()
+                        self._save_run(run_dir, record)
                 record["state"] = "complete"
             except Exception as e:
                 record["state"] = "failed"
                 record["error"] = f"{type(e).__name__}: {e}"
                 record["tests"] = record["tests"] or []
-        scores = [t["score"] for t in record["tests"] if isinstance(t.get("score"), (int, float))]
-        record["average_score"] = round(sum(scores) / len(scores), 2) if scores else None
-        record["elapsed_s"] = round(time.perf_counter() - t0, 3)
-        record["updated"] = now_iso()
-        record["tests_count"] = len(record["tests"])
-        self._save_run(run_dir, record)
+            self._update_totals(record)
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_run(run_dir, record)
         out = {"ok": record["state"] == "complete", "run": record,
                "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md")}
         if record["state"] != "complete":
+            out["run_file"] = str(run_dir / "run.json")
+            out["markdown_file"] = str(run_dir / "run.md")
             out["upstream_error"] = True
             out["error"] = f"Benchmark run failed and was saved as failed: {record.get('error')}"
         return out

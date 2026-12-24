@@ -44,8 +44,7 @@
         },
         {
           "prompt": "Read this archive entry carefully. Note A: The survey team measured the depth of the stream, counted birds along the bank, and wrote a short report. Note B: Travelers crossing the old stone bridge often stop to watch the water. Note C: In autumn the leaves fall on the path and the gardener sweeps them into a pile.\n\nQuestion: Which note mentions counting birds? Answer with the note letter.",
-          "must_include_all": ["a"],
-          "must_include_any": ["note a", "survey"],
+          "answer_regex": "^\\s*(?:note\\s+)?a\\s*[.]?\\s*$",
           "max_tokens": 64
         }
       ]
@@ -84,12 +83,14 @@
       "checks": [
         {
           "prompt": "Call the tool named graph_search with the query \"Orchid Room\". Reply with one JSON object only, with the keys \"name\" and \"arguments\". Do not add any other text.",
+          "must_be_json_object": true,
           "must_include_all": ["graph_search", "arguments"],
           "must_include_any": ["orchid room"],
           "max_tokens": 96
         },
         {
           "prompt": "Call the tool named memory_save to save the fact \"The launch code is cedar-42\". Reply with one JSON object only, with the keys \"name\" and \"arguments\". Do not add any other text.",
+          "must_be_json_object": true,
           "must_include_all": ["memory_save", "arguments"],
           "must_include_any": ["cedar-42", "launch code"],
           "max_tokens": 96
@@ -107,6 +108,7 @@
       "checks": [
         {
           "prompt": "Remember these facts: The launch code is cedar-42. The spare key is in the blue tin. The meeting is on Tuesday at nine.\n\nQuestion: What is the launch code? Answer with the code only.",
+          "exact_text": "cedar-42",
           "must_include_all": ["cedar-42"],
           "must_include_any": [],
           "max_tokens": 32
@@ -130,12 +132,15 @@
       "checks": [
         {
           "prompt": "Name three rivers in Europe. Reply with exactly three lines. Put one river name on each line. Do not use numbers or extra words.",
+          "exact_lines": 3,
+          "no_digits": true,
           "must_include_any": ["danube", "rhine", "seine", "volga", "thames", "tagus", "loire", "elbe"],
           "must_include_all": [],
           "max_tokens": 96
         },
         {
           "prompt": "Reply with only the word ACORN in capital letters and nothing else.",
+          "exact_text": "ACORN",
           "must_include_all": ["ACORN"],
           "must_include_any": [],
           "max_tokens": 16
@@ -182,6 +187,7 @@
         },
         {
           "prompt": "What is the capital city of France? Answer with the city name only.",
+          "exact_text": "Paris",
           "must_include_all": ["paris"],
           "must_include_any": [],
           "max_tokens": 16

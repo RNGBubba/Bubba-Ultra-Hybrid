@@ -1172,7 +1172,7 @@ function renderFtDetail(run) {
   }
   if (actions.childNodes.length) box.append(actions);
   if (['paused', 'stopped', 'failed'].includes(stateName)) {
-    const more = el('input', { id: 'ft-more-steps', type: 'number', min: Number(p.step || 0) + 1, max: 100000, step: 1, placeholder: 'more steps (optional)', 'aria-label': 'New target steps for resume' });
+    const more = el('input', { id: 'ft-more-steps', type: 'number', min: Number(p.step || 0) + 1, max: 100000, step: 1, placeholder: 'more steps (optional)', 'aria-label': 'New target steps for resume', dataset: { ftMore: run.run_id } });
     box.append(el('div', { class: 'ft-resume-row' },
       el('span', { class: 'ft-hint' }, `Saved at step ${fmtNum(p.step || 0)}. Resume continues from there in a new session.`), more
     ));
@@ -1205,7 +1205,7 @@ function renderFtDetail(run) {
 async function ftControl(runId, action) {
   const body = {};
   if (action === 'resume') {
-    const more = $('#ft-more-steps');
+    const more = [...document.querySelectorAll('[data-ft-more]')].find(inp => inp.dataset.ftMore === runId);
     if (more && more.value.trim()) body.target_steps = Number(more.value);
   }
   try {
@@ -1406,7 +1406,7 @@ async function bmStart(dryRun) {
   try {
     const res = await fetchJson('/api/benchmarks/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-    }, 310000);
+    }, 3600000);
     const run = res.run || {};
     showToast(dryRun ? `Dry run saved: ${run.run_id || 'run'} (sample scores only).` : `Benchmark run saved: ${run.run_id || 'run'}.`);
     state.bmChecked = {};
@@ -1424,7 +1424,6 @@ async function bmStart(dryRun) {
       }
     }
     showToast(e.message || 'Benchmark request failed', true);
-    if (state.bmOptions) renderBenchmarksOptions(state.bmOptions);
   } finally {
     if (gpuBtn) gpuBtn.disabled = !(state.bmOptions && state.bmOptions.gpu_ready);
     if (dryBtn) dryBtn.disabled = false;
