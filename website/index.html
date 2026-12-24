@@ -35,6 +35,7 @@
       <a class="tab" id="tab-graph" role="tab" href="#graph" aria-controls="graph" aria-selected="false" tabindex="-1"><i>05</i><span>Graph</span></a>
       <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>06</i><span>Folders</span></a>
       <a class="tab" id="tab-finetune" role="tab" href="#finetune" aria-controls="finetune" aria-selected="false" tabindex="-1"><i>07</i><span>Fine-tuner</span></a>
+      <a class="tab" id="tab-benchmarks" role="tab" href="#benchmarks" aria-controls="benchmarks" aria-selected="false" tabindex="-1"><i>08</i><span>Benchmarks</span></a>
     </div>
     <div class="topbar-status">
       <span class="pill pill-local" title="All traffic stays on this PC">LOCAL ONLY</span>
@@ -359,6 +360,94 @@
         </div>
       </div>
       <p class="footnote">Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and <code>local_trainer_command</code> in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session.</p>
+    </section>
+
+    <section id="benchmarks" class="section tab-panel" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>08 / Benchmarks</p>
+          <h2>Score the model. Then score it again.</h2>
+          <p class="section-lede">All benchmark tests sit in one list. Run them for a base model, fine-tune it, then run the same tests for the fine-tuned model and read the gain test by test. Every run is saved on disk and old runs are never overwritten.</p>
+        </div>
+        <div class="section-actions">
+          <button id="bm-refresh" class="btn btn-ghost btn-sm" type="button">Reload benchmarks</button>
+        </div>
+      </div>
+      <div id="bm-summary" class="summary-strip">Reading benchmark catalog...</div>
+      <div id="bm-gpu-notice" class="bm-notice" role="status">
+        <strong>These tests need the GPU.</strong>
+        <span>Each test loads the chosen model through llama-swap on the GPU. If the GPU or llama-swap is not ready, the tests wait for the GPU and do not run now. A dry run gives sample scores only, to check the flow; it does not test a model.</span>
+      </div>
+      <div class="bm-layout">
+        <div class="ledger-card bm-run-card">
+          <div class="card-head"><span class="card-no">A</span><h3>Run a benchmark</h3><span class="card-note">Saved per run</span></div>
+          <form id="bm-form" class="ft-form" autocomplete="off">
+            <div class="ft-grid-2">
+              <div class="ft-field">
+                <label for="bm-model">Model <small>base or fine-tuned id</small></label>
+                <select id="bm-model"><option value="">Reading models...</option></select>
+                <input id="bm-model-custom" type="text" spellcheck="false" placeholder="Or type a model id, e.g. bubba-4b-ft">
+              </div>
+              <div class="ft-field">
+                <label for="bm-variant">Model kind</label>
+                <select id="bm-variant">
+                  <option value="base">Base model</option>
+                  <option value="fine_tuned">Fine-tuned model</option>
+                </select>
+                <p class="ft-hint">Set this to Base for the first run and Fine-tuned for the run after training.</p>
+              </div>
+            </div>
+            <div class="ft-grid-2">
+              <div class="ft-field">
+                <label for="bm-label">Label <small>optional</small></label>
+                <input id="bm-label" type="text" maxlength="160" placeholder="Before fine-tune, night 1">
+              </div>
+              <div class="ft-field">
+                <label for="bm-finetune-run">Linked fine-tune run <small>optional</small></label>
+                <select id="bm-finetune-run"><option value="">No linked fine-tune run</option></select>
+              </div>
+            </div>
+            <div class="ft-field">
+              <div class="bm-test-head">
+                <label>Tests <small>all tests need the GPU</small></label>
+                <label class="bm-select-all"><input id="bm-select-all" type="checkbox" checked> Select all</label>
+              </div>
+              <div id="bm-test-form" class="bm-test-form"></div>
+            </div>
+            <div class="ft-form-actions bm-actions">
+              <button id="bm-run-gpu" class="btn btn-primary btn-sm" type="button" disabled>Waiting for GPU</button>
+              <button id="bm-run-dry" class="btn btn-ghost btn-sm" type="button">Dry run (sample scores)</button>
+              <span id="bm-run-note" class="ft-hint"></span>
+            </div>
+          </form>
+        </div>
+        <div class="bm-side">
+          <div class="ledger-card">
+            <div class="card-head"><span class="card-no">B</span><h3>All benchmark tests</h3><span id="bm-tests-count" class="card-note">0 tests</span></div>
+            <div id="bm-test-catalog" class="bm-test-catalog"></div>
+          </div>
+          <div class="ledger-card">
+            <div class="card-head"><span class="card-no">C</span><h3>Saved runs</h3><span id="bm-runs-count" class="card-note">0 on disk</span></div>
+            <p class="ft-hint">Each run keeps the model, date, model kind, every test score and the full test rules on disk as <code>run.json</code> and a readable <code>run.md</code>.</p>
+            <div id="bm-runs" class="bm-runs"><p class="ft-empty">No benchmark runs yet.</p></div>
+          </div>
+        </div>
+      </div>
+      <div class="ledger-card bm-compare-card">
+        <div class="card-head"><span class="card-no">D</span><h3>Base against fine-tuned</h3><span class="card-note">Difference per test</span></div>
+        <div class="bm-compare-pick">
+          <div class="ft-field">
+            <label for="bm-base-run">Base run</label>
+            <select id="bm-base-run"><option value="">Pick a base run</option></select>
+          </div>
+          <div class="ft-field">
+            <label for="bm-fine-run">Fine-tuned run</label>
+            <select id="bm-fine-run"><option value="">Pick a fine-tuned run</option></select>
+          </div>
+        </div>
+        <div id="bm-compare"><p class="ft-empty">Run the tests once with model kind Base and again with model kind Fine-tuned, then pick the two runs here.</p></div>
+      </div>
+      <p class="footnote">Tests and their prompts live in <code>config/benchmark-tests.json</code>. Scores are 0 to 100. A dry run writes sample scores made by a hash and says so in every saved file; it does not measure a model. Real runs wait for the GPU and llama-swap.</p>
     </section>
   </main>
 

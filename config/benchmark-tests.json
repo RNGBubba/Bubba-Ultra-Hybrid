@@ -1,0 +1,192 @@
+{
+  "_comment": "Human-readable benchmark test catalog for the 08 Benchmarks tab. Each test has a prompt list (checks). A score is the percent of checks that pass (0 to 100). Every model test needs the GPU: the runner asks llama-swap to load the chosen model and answer, so tests wait for the GPU and are not started on a machine without the stack. A dry run uses sample scores only to check the flow; it does not test a model. Saved runs live under the website data folder in benchmarks/runs, one folder per run, never overwritten.",
+  "format": "bubba-benchmark-tests-v1",
+  "runs_subdir": "benchmarks/runs",
+  "note": "All listed tests call a model through llama-swap on the GPU. Group names follow the project test areas in the Benchmarks note.",
+  "tests": [
+    {
+      "id": "long_read_4k",
+      "title": "Long-read check (4k)",
+      "group": "Reading",
+      "based_on": "Phase 2 long-read rows and Phase 3 4k checks (scripts/phase2_benchmarks.py, scripts/phase3_extra_bench.py)",
+      "description": "Reads a short archive note and pulls out two facts. The same question style is used for the 4k long-read rows.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU.",
+      "checks": [
+        {
+          "prompt": "Read this note: The survey team measured the stream depth on a bright morning and wrote the result for the next visitor. Every page keeps the date and place.\n\nQuestion: What did the survey team measure, and when? Answer in one short sentence.",
+          "must_include_all": ["morning"],
+          "must_include_any": ["stream", "depth"],
+          "max_tokens": 96
+        },
+        {
+          "prompt": "Read this note: The library keeps maps, letters, and ledgers in boxes on the upper floor. A researcher who opens a box should wear gloves and return the papers before noon.\n\nQuestion: Where are the boxes kept, and what should a researcher wear? Answer in one short sentence.",
+          "must_include_all": ["upper floor"],
+          "must_include_any": ["gloves"],
+          "max_tokens": 96
+        }
+      ]
+    },
+    {
+      "id": "long_read_32k",
+      "title": "Long-context reading",
+      "group": "Reading",
+      "based_on": "Phase 2/Phase 4 long-context rows (scripts/phase2_benchmarks.py, scripts/phase4_ornith_bench.py)",
+      "description": "Places a key fact inside a longer note and checks that the model finds it. Use a long-context model setting for real runs.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU with a large context.",
+      "checks": [
+        {
+          "prompt": "Read this archive entry carefully. Entry 1: The garden behind the house has apple trees, a low wall, and a bench under the shade. Entry 2: When the wind rises, the boats stay near the harbor and the sailors check the ropes. Entry 3: The harbor master records the tide and posts a notice beside the wooden gate. Entry 4: The library keeps maps, letters, and ledgers in boxes on the upper floor. Entry 5: A careful summary should name the main subject, give two supporting facts, and stop.\n\nQuestion: Which entry says where the maps, letters, and ledgers are kept? Answer with the entry number and the place.",
+          "must_include_all": ["4"],
+          "must_include_any": ["upper floor", "library"],
+          "max_tokens": 96
+        },
+        {
+          "prompt": "Read this archive entry carefully. Note A: The survey team measured the depth of the stream, counted birds along the bank, and wrote a short report. Note B: Travelers crossing the old stone bridge often stop to watch the water. Note C: In autumn the leaves fall on the path and the gardener sweeps them into a pile.\n\nQuestion: Which note mentions counting birds? Answer with the note letter.",
+          "must_include_all": ["a"],
+          "must_include_any": ["note a", "survey"],
+          "max_tokens": 64
+        }
+      ]
+    },
+    {
+      "id": "code_fix",
+      "title": "Coding task",
+      "group": "Coding",
+      "based_on": "Phase 4 coding task (scripts/phase4_coding_task.py) and Phase 3 code-task row",
+      "description": "Finds and fixes a small Python bug and explains the fix in plain words.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU.",
+      "checks": [
+        {
+          "prompt": "This Python function should return the total of a list of numbers, but it fails:\n\ndef total(items):\n    sum = 0\n    for n in items:\n        sum = n\n    return sum\n\nQuestion: What is the bug, and what line should replace the line inside the loop? Reply in two short sentences and include the corrected line.",
+          "must_include_any": ["+=", "sum + n", "sum +="],
+          "must_include_all": ["return"],
+          "max_tokens": 160
+        },
+        {
+          "prompt": "Write a Python function called is_even(n) that returns True when n is even and False when it is odd. Reply with the code only.",
+          "must_include_any": ["% 2", "%2"],
+          "must_include_all": ["def is_even"],
+          "max_tokens": 96
+        }
+      ]
+    },
+    {
+      "id": "tool_json",
+      "title": "Tool call JSON",
+      "group": "Tools",
+      "based_on": "Phase 6 J-Space matrix and Phase 7 graph tool tests (scripts/phase6_matrix.py, scripts/phase7_plan.py)",
+      "description": "Asks for one JSON tool call with a tool name and arguments, in the style used by the local tool services.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU.",
+      "checks": [
+        {
+          "prompt": "Call the tool named graph_search with the query \"Orchid Room\". Reply with one JSON object only, with the keys \"name\" and \"arguments\". Do not add any other text.",
+          "must_include_all": ["graph_search", "arguments"],
+          "must_include_any": ["orchid room"],
+          "max_tokens": 96
+        },
+        {
+          "prompt": "Call the tool named memory_save to save the fact \"The launch code is cedar-42\". Reply with one JSON object only, with the keys \"name\" and \"arguments\". Do not add any other text.",
+          "must_include_all": ["memory_save", "arguments"],
+          "must_include_any": ["cedar-42", "launch code"],
+          "max_tokens": 96
+        }
+      ]
+    },
+    {
+      "id": "memory_recall",
+      "title": "Fact recall",
+      "group": "Memory",
+      "based_on": "Phase 5 memory recall tests (scripts/phase5_memory_tests.py)",
+      "description": "Gives a short fact set and asks for exact details, in the style of the recall checks.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU.",
+      "checks": [
+        {
+          "prompt": "Remember these facts: The launch code is cedar-42. The spare key is in the blue tin. The meeting is on Tuesday at nine.\n\nQuestion: What is the launch code? Answer with the code only.",
+          "must_include_all": ["cedar-42"],
+          "must_include_any": [],
+          "max_tokens": 32
+        },
+        {
+          "prompt": "Remember these facts: The launch code is cedar-42. The spare key is in the blue tin. The meeting is on Tuesday at nine.\n\nQuestion: Where is the spare key? Answer in one short sentence.",
+          "must_include_all": ["blue tin"],
+          "must_include_any": [],
+          "max_tokens": 48
+        }
+      ]
+    },
+    {
+      "id": "instruction_format",
+      "title": "Instruction format",
+      "group": "Instructions",
+      "based_on": "Phase 2 prompt-type rows (instruction and summary prompts) and Phase 3 checks",
+      "description": "Checks that the model follows a simple output shape: line count and exact words.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU.",
+      "checks": [
+        {
+          "prompt": "Name three rivers in Europe. Reply with exactly three lines. Put one river name on each line. Do not use numbers or extra words.",
+          "must_include_any": ["danube", "rhine", "seine", "volga", "thames", "tagus", "loire", "elbe"],
+          "must_include_all": [],
+          "max_tokens": 96
+        },
+        {
+          "prompt": "Reply with only the word ACORN in capital letters and nothing else.",
+          "must_include_all": ["ACORN"],
+          "must_include_any": [],
+          "max_tokens": 16
+        }
+      ]
+    },
+    {
+      "id": "math_steps",
+      "title": "Multi-step arithmetic",
+      "group": "Reasoning",
+      "based_on": "Phase 6 J-Space workshop task (scripts/phase6_matrix.py) and Phase 7 two-hop numbers",
+      "description": "Two small word problems that need the steps to be kept in order.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU.",
+      "checks": [
+        {
+          "prompt": "A room has 3 sessions with 12 seats each. What is the total number of seats? Answer with the number and a short calculation.",
+          "must_include_all": ["36"],
+          "must_include_any": ["12", "3"],
+          "max_tokens": 96
+        },
+        {
+          "prompt": "The Oak Room seats 30 people and the Pine Room seats 18 people. What is the smallest room that seats at least 24 people, and how many spare seats does it have? Answer in one short sentence.",
+          "must_include_all": ["oak"],
+          "must_include_any": ["6", "six"],
+          "max_tokens": 96
+        }
+      ]
+    },
+    {
+      "id": "plain_chat",
+      "title": "Plain chat",
+      "group": "Chat",
+      "based_on": "Phase 8 plain chat and Phase 3 short-chat row (scripts/phase8_plan.py)",
+      "description": "Short ordinary questions with a plain answer, no tools attached.",
+      "requires_gpu": true,
+      "gpu_reason": "Loads the chosen model through llama-swap on the GPU.",
+      "checks": [
+        {
+          "prompt": "In one short sentence, what is a library?",
+          "must_include_any": ["book", "read", "borrow", "collection", "research"],
+          "must_include_all": [],
+          "max_tokens": 80
+        },
+        {
+          "prompt": "What is the capital city of France? Answer with the city name only.",
+          "must_include_all": ["paris"],
+          "must_include_any": [],
+          "max_tokens": 16
+        }
+      ]
+    }
+  ]
+}

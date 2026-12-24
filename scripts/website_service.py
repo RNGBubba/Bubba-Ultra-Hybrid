@@ -20,6 +20,11 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/finetune/suggest settings that suit the chosen model and context
   POST /api/finetune/runs    start a dry-run (or configured local) training run
   POST /api/finetune/runs/<id>/pause|stop|resume  control a saved run
+  GET  /api/benchmarks/options  benchmark tests, saved runs, GPU wait state
+  GET  /api/benchmarks/runs     saved benchmark runs from disk
+  GET  /api/benchmarks/runs/<id> one saved benchmark run
+  GET  /api/benchmarks/compare?base=<id>&fine=<id>  base vs fine-tuned scores
+  POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores
   POST /api/chat             chat through llama-swap 8080 with client-side tools
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
@@ -57,6 +62,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
+import benchmark_service as bm  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import service_guard as sg  # noqa: E402
 from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
@@ -300,7 +306,6 @@ class WebsiteService:
         if not self.static_dir.exists() or not (self.static_dir / "index.html").exists():
             raise SystemExit(f"website static_dir must exist and hold index.html: {self.static_dir}")
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.request_log.parent.mkdir(parents=True, exist_ok=True)
 
@@ -326,6 +331,11 @@ class WebsiteService:
         if set(order) != set(TOOL_KEYS):
             raise SystemExit("website.json tool_precedence must list memory, jspace and graph once each")
         self.tool_precedence = order
+        self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
+        self.benchmarks = bm.BenchmarkService(
+            self.root, self.data_dir, self.upstreams, self.chat_models,
+            finetune_service=self.finetune,
+            config_path=self.root / "config" / "benchmark-tests.json")
 
         self.request_timeout_s = int(svc.get("request_timeout_s", 30))
         self.chat_timeout_s = int(svc.get("chat_timeout_s", 300))
@@ -1152,6 +1162,20 @@ def make_handler(service):
                     q = parse_qs(query)
                     wanted = (q.get("path") or [None])[0]
                     self._send_json(200, service.browse_path(wanted), action="finetune_browse")
+                elif path == "/api/benchmarks/options":
+                    self._send_json(200, service.benchmarks.options(), action="benchmark_options")
+                elif path == "/api/benchmarks/runs":
+                    self._send_json(200, service.benchmarks.list_runs(), action="benchmark_runs")
+                elif path.startswith("/api/benchmarks/runs/"):
+                    run_id = path[len("/api/benchmarks/runs/"):].strip("/")
+                    if "/" in run_id:
+                        raise ValueError("benchmark run id is not valid")
+                    self._send_json(200, service.benchmarks.get_run(run_id), action="benchmark_run")
+                elif path == "/api/benchmarks/compare":
+                    q = parse_qs(query)
+                    base_id = (q.get("base") or [None])[0]
+                    fine_id = (q.get("fine") or [None])[0]
+                    self._send_json(200, service.benchmarks.compare(base_id, fine_id), action="benchmark_compare")
                 elif path in ("/docs", "/api"):
                     self._send_json(200, {
                         "service": service.name, "port": service.port, "local_only": True,
@@ -1159,7 +1183,9 @@ def make_handler(service):
                                       "/api/graph", "/api/config", "/api/paths", "/api/paths/browse",
                                       "/api/finetune/options", "/api/finetune/runs",
                                       "/api/finetune/datasets", "/api/finetune/suggest",
-                                      "/api/finetune/browse", "/api/chat", "/api/models/unload",
+                                      "/api/finetune/browse", "/api/benchmarks/options",
+                                      "/api/benchmarks/runs", "/api/benchmarks/compare",
+                                      "/api/benchmarks/run", "/api/chat", "/api/models/unload",
                                       "/admin/shutdown"],
                         "note": "Static site and API are loopback-only. No external assets or CDNs.",
                     }, action="docs")
@@ -1252,6 +1278,19 @@ def make_handler(service):
                         service.log(f"finetune {verb} run={run_id} state={res.get('run', {}).get('state')}")
                     except Exception:
                         pass
+                elif path == "/api/benchmarks/run":
+                    action = "benchmark_run"
+                    res = service.benchmarks.start_run(body)
+                    if res.get("ok"):
+                        status = 200
+                    elif res.get("waiting_for_gpu"):
+                        status = 409
+                    elif res.get("upstream_error"):
+                        status = 502
+                    else:
+                        status = 400
+                    self._send_json(status, res, action=action,
+                                    extra={"run_id": (res.get("run") or {}).get("run_id")})
                 elif path == "/admin/shutdown":
                     self._send_json(200, {"ok": True, "service": service.name, "shutting_down": True},
                                     action="shutdown")

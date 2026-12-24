@@ -31,7 +31,7 @@ const SERVICE_META = {
   }
 };
 
-const TABS = ['overview', 'chat', 'models', 'services', 'graph', 'folders', 'finetune'];
+const TABS = ['overview', 'chat', 'models', 'services', 'graph', 'folders', 'finetune', 'benchmarks'];
 const DEFAULT_TAB = 'overview';
 
 const state = {
@@ -50,7 +50,11 @@ const state = {
   ftDetail: null,
   ftSuggest: null,
   ftLoaded: false,
-  ftBrowsePath: null
+  ftBrowsePath: null,
+  bmOptions: null,
+  bmRuns: [],
+  bmLoaded: false,
+  bmChecked: {}
 };
 
 function el(tag, props = {}, ...kids) {
@@ -1266,6 +1270,317 @@ function renderFtBrowser(data) {
   box.append(list);
 }
 
+/* ---------------- Benchmarks ---------------- */
+
+function initBenchmarks() {
+  if (state.bmLoaded) return;
+  state.bmLoaded = true;
+  loadBenchmarksOptions();
+  loadBenchmarkRuns();
+}
+
+function bmModelValue() {
+  const custom = $('#bm-model-custom') ? $('#bm-model-custom').value.trim() : '';
+  return custom || ($('#bm-model') ? $('#bm-model').value : '');
+}
+
+async function loadBenchmarksOptions() {
+  const summary = $('#bm-summary');
+  try {
+    const data = await fetchJson('/api/benchmarks/options');
+    state.bmOptions = data;
+    renderBenchmarksOptions(data);
+  } catch (e) {
+    if (summary) summary.textContent = 'Could not read benchmark options: ' + (e.message || 'request failed');
+  }
+}
+
+function renderBenchmarksOptions(data) {
+  const sum = $('#bm-summary');
+  sum.textContent = '';
+  const gpu = data.gpu || {};
+  const gpuReady = Boolean(data.gpu_ready);
+  sum.append(
+    el('span', { class: 'summary-tag' }, el('i', { class: 'dot ' + (gpuReady ? 'online' : 'offline') }),
+      gpuReady ? 'GPU ready' : 'tests wait for the GPU'),
+    el('span', { class: 'summary-tag' }, `${(data.tests || []).length} tests listed`),
+    el('span', { class: 'summary-tag' }, `${state.bmRuns.length} run(s) on disk`),
+    el('span', { class: 'summary-tag' }, 'runs: ' + data.runs_dir)
+  );
+  const notice = $('#bm-gpu-notice');
+  if (notice) {
+    notice.textContent = '';
+    notice.append(
+      el('strong', {}, gpuReady ? 'GPU ready.' : 'These tests need the GPU.'),
+      el('span', {}, (data.gpu_message || 'Tests wait for the GPU and do not run now.') + ' Every test loads the chosen model on the GPU. A dry run gives sample scores only; it does not test a model.')
+    );
+  }
+  const modelSel = $('#bm-model');
+  const prevModel = modelSel.value;
+  modelSel.textContent = '';
+  const models = data.models || [];
+  if (!models.length) modelSel.append(el('option', { value: '' }, 'No model list yet — type a model id below'));
+  else modelSel.append(el('option', { value: '' }, 'Pick a model id...'));
+  for (const m of models) modelSel.append(el('option', { value: m }, m));
+  if (prevModel && [...modelSel.options].some(o => o.value === prevModel)) modelSel.value = prevModel;
+  else if (models.length) modelSel.value = models[0];
+  const ftSel = $('#bm-finetune-run');
+  if (ftSel) {
+    const prevFt = ftSel.value;
+    ftSel.textContent = '';
+    ftSel.append(el('option', { value: '' }, 'No linked fine-tune run'));
+    for (const r of (data.fine_tune_runs || [])) {
+      ftSel.append(el('option', { value: r.run_id }, `${r.name || r.run_id} · ${r.run_id} (${r.state}${r.engine === 'dry_run' ? ', dry run' : ''})`));
+    }
+    if (prevFt && [...ftSel.options].some(o => o.value === prevFt)) ftSel.value = prevFt;
+  }
+  renderBmTests(data);
+  const gpuBtn = $('#bm-run-gpu');
+  if (gpuBtn) {
+    gpuBtn.disabled = !gpuReady;
+    gpuBtn.textContent = gpuReady ? 'Run selected tests on GPU' : 'Waiting for GPU — not run now';
+    gpuBtn.title = gpuReady ? 'Runs the selected tests through llama-swap on the GPU.' : (data.gpu_message || 'Tests wait for the GPU.');
+  }
+  const note = $('#bm-run-note');
+  if (note) note.textContent = gpuReady
+    ? 'GPU and llama-swap look ready. Real tests can run now.'
+    : 'Real tests wait for the GPU and nothing runs now. Dry run writes sample scores only.';
+}
+
+function renderBmTests(data) {
+  const form = $('#bm-test-form');
+  const catalog = $('#bm-test-catalog');
+  if (!form || !catalog) return;
+  form.textContent = '';
+  catalog.textContent = '';
+  const tests = data.tests || [];
+  if ($('#bm-tests-count')) $('#bm-tests-count').textContent = `${tests.length} test(s)`;
+  for (const t of tests) {
+    if (state.bmChecked[t.id] === undefined) state.bmChecked[t.id] = true;
+    const cb = el('input', { type: 'checkbox', value: t.id, checked: Boolean(state.bmChecked[t.id]),
+      onchange: (ev) => { state.bmChecked[t.id] = ev.target.checked; syncBmSelectAll(); } });
+    form.append(el('label', { class: 'bm-test-check' },
+      cb,
+      el('span', {},
+        el('strong', {}, t.title), el('span', { class: 'bm-gpu-tag' }, 'Needs GPU · waits for the GPU'),
+        el('small', {}, `${t.group || 'General'} · ${t.checks_count} check(s) · ${t.based_on || ''}`)
+      )
+    ));
+    catalog.append(el('article', { class: 'bm-test-card' },
+      el('div', { class: 'bm-test-card-top' },
+        el('span', { class: 'bm-test-group' }, t.group || 'General'),
+        el('span', { class: 'bm-gpu-tag' }, 'Needs GPU · waits for the GPU')
+      ),
+      el('strong', {}, t.title),
+      el('p', {}, t.description || ''),
+      el('small', {}, `${t.id} · ${t.checks_count} check(s) · source: ${t.based_on || '—'} · ${t.gpu_reason || ''}`)
+    ));
+  }
+  const all = $('#bm-select-all');
+  if (all) all.checked = tests.length > 0 && tests.every(t => state.bmChecked[t.id] !== false);
+}
+
+function syncBmSelectAll() {
+  const all = $('#bm-select-all');
+  const boxes = $$('#bm-test-form input[type="checkbox"]');
+  if (all) all.checked = boxes.length > 0 && boxes.every(b => b.checked);
+}
+
+async function bmStart(dryRun) {
+  const tests = $$('#bm-test-form input[type="checkbox"]:checked').map(b => b.value);
+  if (!tests.length) { showToast('Pick at least one benchmark test.', true); return; }
+  const model = bmModelValue();
+  if (!model) { showToast('Pick or type the model to benchmark first.', true); return; }
+  const body = {
+    model,
+    variant: $('#bm-variant') ? $('#bm-variant').value : 'base',
+    tests,
+    label: $('#bm-label') ? $('#bm-label').value.trim() : '',
+    fine_tune_run_id: $('#bm-finetune-run') ? ($('#bm-finetune-run').value || null) : null,
+    dry_run: Boolean(dryRun)
+  };
+  const gpuBtn = $('#bm-run-gpu');
+  const dryBtn = $('#bm-run-dry');
+  if (gpuBtn) gpuBtn.disabled = true;
+  if (dryBtn) dryBtn.disabled = true;
+  try {
+    const res = await fetchJson('/api/benchmarks/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    }, 310000);
+    const run = res.run || {};
+    showToast(dryRun ? `Dry run saved: ${run.run_id || 'run'} (sample scores only).` : `Benchmark run saved: ${run.run_id || 'run'}.`);
+    state.bmChecked = {};
+    await loadBenchmarkRuns();
+    await loadBenchmarksOptions();
+  } catch (e) {
+    const data = e.data || {};
+    if (data.waiting_for_gpu) {
+      const note = $('#bm-run-note');
+      if (note) note.textContent = data.error || 'These tests need the GPU and wait for the GPU; nothing ran now.';
+      const notice = $('#bm-gpu-notice');
+      if (notice) {
+        notice.textContent = '';
+        notice.append(el('strong', {}, 'These tests need the GPU.'), el('span', {}, (data.error || '') + ' Nothing ran and no run was saved. Press Dry run to check the flow with sample scores.'));
+      }
+    }
+    showToast(e.message || 'Benchmark request failed', true);
+    if (state.bmOptions) renderBenchmarksOptions(state.bmOptions);
+  } finally {
+    if (gpuBtn) gpuBtn.disabled = !(state.bmOptions && state.bmOptions.gpu_ready);
+    if (dryBtn) dryBtn.disabled = false;
+  }
+}
+
+async function loadBenchmarkRuns() {
+  try {
+    const data = await fetchJson('/api/benchmarks/runs');
+    state.bmRuns = data.runs || [];
+    renderBmRuns();
+    renderBmCompareSelects();
+    if (state.bmOptions) renderBenchmarksOptions(state.bmOptions);
+  } catch (e) {
+    const box = $('#bm-runs');
+    if (box) { box.textContent = ''; box.append(el('p', { class: 'ft-empty' }, 'Could not read saved benchmark runs: ' + (e.message || 'request failed'))); }
+  }
+}
+
+function renderBmRuns() {
+  const box = $('#bm-runs');
+  if (!box) return;
+  box.textContent = '';
+  if ($('#bm-runs-count')) $('#bm-runs-count').textContent = `${state.bmRuns.length} on disk`;
+  if (!state.bmRuns.length) {
+    box.append(el('p', { class: 'ft-empty' }, 'No benchmark runs yet. Pick a model and press Dry run, or run on the GPU when it is ready.'));
+    return;
+  }
+  for (const run of state.bmRuns) {
+    const item = el('article', { class: 'bm-run-item' },
+      el('div', { class: 'bm-run-head' },
+        el('strong', {}, run.model || 'model'),
+        el('span', { class: 'summary-tag' }, `${run.average_score != null ? run.average_score + ' / 100 avg' : '—'}`)
+      ),
+      el('div', { class: 'ft-run-meta' },
+        el('span', { class: 'ft-tag ' + (run.variant === 'fine_tuned' ? 'bm-variant-fine' : 'bm-variant-base') }, run.variant === 'fine_tuned' ? 'Fine-tuned' : 'Base'),
+        el('span', { class: 'ft-tag ' + (run.dry_run ? 'dry' : 'local') }, run.dry_run ? 'Dry run · sample scores' : 'GPU run'),
+        el('span', { class: 'ft-tag' }, fmtWhen(run.date)),
+        run.label ? el('span', { class: 'ft-tag' }, run.label) : null,
+        run.fine_tune_run_id ? el('span', { class: 'ft-tag' }, 'fine-tune: ' + run.fine_tune_run_id) : null
+      )
+    );
+    const scores = el('div', { class: 'bm-score-list' });
+    for (const t of (run.tests || [])) {
+      scores.append(el('div', { class: 'bm-score-row' },
+        el('span', {}, t.title || t.id),
+        el('span', {}, el('b', {}, t.score != null ? String(t.score) : '—'), ` / 100 · ${t.checks_passed}/${t.checks_total} checks`)
+      ));
+    }
+    item.append(scores,
+      el('div', { class: 'ft-run-line' }, el('span', {}, run.run_id), el('span', {}, run.state || ''))
+    );
+    box.append(item);
+  }
+}
+
+function fillBmRunSelect(sel, variant) {
+  if (!sel) return;
+  const prev = sel.value;
+  sel.textContent = '';
+  const label = variant === 'base' ? 'Pick a base run' : 'Pick a fine-tuned run';
+  sel.append(el('option', { value: '' }, label + '...'));
+  const list = state.bmRuns.filter(r => r.variant === variant);
+  for (const r of list) {
+    const bits = [fmtWhen(r.date), r.model];
+    if (r.label) bits.push(r.label);
+    bits.push(`avg ${r.average_score != null ? r.average_score : '—'}`);
+    if (r.dry_run) bits.push('dry run');
+    sel.append(el('option', { value: r.run_id }, bits.join(' · ')));
+  }
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  else if (list.length) sel.value = list[0].run_id;
+  else sel.value = '';
+}
+
+function renderBmCompareSelects() {
+  fillBmRunSelect($('#bm-base-run'), 'base');
+  fillBmRunSelect($('#bm-fine-run'), 'fine_tuned');
+  loadBenchmarkCompare();
+}
+
+async function loadBenchmarkCompare() {
+  const box = $('#bm-compare');
+  if (!box) return;
+  const baseId = $('#bm-base-run') ? $('#bm-base-run').value : '';
+  const fineId = $('#bm-fine-run') ? $('#bm-fine-run').value : '';
+  if (!baseId || !fineId) {
+    box.textContent = '';
+    box.append(el('p', { class: 'ft-empty' }, 'Pick one base run and one fine-tuned run to see the difference per test.'));
+    return;
+  }
+  try {
+    const data = await fetchJson(`/api/benchmarks/compare?base=${encodeURIComponent(baseId)}&fine=${encodeURIComponent(fineId)}`);
+    renderBmCompare(data);
+  } catch (e) {
+    box.textContent = '';
+    box.append(el('p', { class: 'ft-empty' }, 'Could not compare runs: ' + (e.message || 'request failed')));
+  }
+}
+
+function fmtBmScore(n) {
+  return n === null || n === undefined ? '—' : Number(n).toFixed(1);
+}
+
+function renderBmCompare(data) {
+  const box = $('#bm-compare');
+  if (!box) return;
+  box.textContent = '';
+  const b = data.base || {};
+  const f = data.fine_tuned || {};
+  box.append(el('p', { class: 'bm-compare-meta' },
+    `Base: ${b.model || '—'} · ${fmtWhen(b.date)} · avg ${fmtBmScore(b.average_score)} · ${b.run_id || ''}`
+    + `  |  Fine-tuned: ${f.model || '—'} · ${fmtWhen(f.date)} · avg ${fmtBmScore(f.average_score)} · ${f.run_id || ''}`
+  ));
+  if (data.any_dry_run) {
+    box.append(el('p', { class: 'bm-compare-meta bm-delta-neg' }, 'Dry run record in this pair: sample scores only. No model was loaded and these numbers are not measurements.'));
+  }
+  const table = el('table', { class: 'bm-table' });
+  const thead = el('thead', {}, el('tr', {},
+    el('th', {}, 'Test'),
+    el('th', { class: 'num' }, 'Base'),
+    el('th', { class: 'num' }, 'Fine-tuned'),
+    el('th', { class: 'num' }, 'Difference')
+  ));
+  const tbody = el('tbody');
+  for (const row of (data.rows || [])) {
+    let cls = 'bm-delta-zero';
+    let txt = '—';
+    if (row.delta !== null && row.delta !== undefined) {
+      cls = row.delta > 0 ? 'bm-delta-pos' : row.delta < 0 ? 'bm-delta-neg' : 'bm-delta-zero';
+      txt = (row.delta > 0 ? '+' : '') + Number(row.delta).toFixed(1);
+    }
+    tbody.append(el('tr', {},
+      el('td', {}, row.title || row.test_id, el('small', {}, `${row.group || ''} · ${row.test_id}`)),
+      el('td', { class: 'num' }, fmtBmScore(row.base_score)),
+      el('td', { class: 'num' }, fmtBmScore(row.fine_tuned_score)),
+      el('td', { class: 'num ' + cls }, txt)
+    ));
+  }
+  let avgCls = 'bm-delta-zero';
+  let avgTxt = '—';
+  if (data.average_delta !== null && data.average_delta !== undefined) {
+    avgCls = data.average_delta > 0 ? 'bm-delta-pos' : data.average_delta < 0 ? 'bm-delta-neg' : 'bm-delta-zero';
+    avgTxt = (data.average_delta > 0 ? '+' : '') + Number(data.average_delta).toFixed(2);
+  }
+  const tfoot = el('tfoot', {}, el('tr', {},
+    el('td', {}, 'Average over tests'),
+    el('td', { class: 'num' }, fmtBmScore(data.average_base)),
+    el('td', { class: 'num' }, fmtBmScore(data.average_fine_tuned)),
+    el('td', { class: 'num ' + avgCls }, avgTxt)
+  ));
+  table.append(thead, tbody, tfoot);
+  box.append(table);
+  box.append(el('p', { class: 'ft-hint' }, data.note || ''));
+}
+
 /* ---------------- Actions ---------------- */
 
 function armUnloadButton() {
@@ -1371,12 +1686,37 @@ function bindEvents() {
   if (ftRam) ftRam.addEventListener('input', () => { if ($('#ft-ram-val')) $('#ft-ram-val').textContent = ftRam.value + '%'; });
   const ftBrowseBtn = $('#ft-output-browse');
   if (ftBrowseBtn) ftBrowseBtn.addEventListener('click', openFtBrowser);
+
+  const bmForm = $('#bm-form');
+  if (bmForm) bmForm.addEventListener('submit', (ev) => ev.preventDefault());
+  const bmGpuBtn = $('#bm-run-gpu');
+  if (bmGpuBtn) bmGpuBtn.addEventListener('click', () => bmStart(false));
+  const bmDryBtn = $('#bm-run-dry');
+  if (bmDryBtn) bmDryBtn.addEventListener('click', () => bmStart(true));
+  const bmAll = $('#bm-select-all');
+  if (bmAll) bmAll.addEventListener('change', () => {
+    $$('#bm-test-form input[type="checkbox"]').forEach(b => {
+      b.checked = bmAll.checked;
+      state.bmChecked[b.value] = bmAll.checked;
+    });
+  });
+  const bmBaseSel = $('#bm-base-run');
+  if (bmBaseSel) bmBaseSel.addEventListener('change', loadBenchmarkCompare);
+  const bmFineSel = $('#bm-fine-run');
+  if (bmFineSel) bmFineSel.addEventListener('change', loadBenchmarkCompare);
+  const bmRefreshBtn = $('#bm-refresh');
+  if (bmRefreshBtn) bmRefreshBtn.addEventListener('click', async () => {
+    await loadBenchmarkRuns();
+    await loadBenchmarksOptions();
+    showToast('Benchmark list refreshed.');
+  });
 }
 
 async function init() {
   initTabs();
   bindEvents();
   initFinetune();
+  initBenchmarks();
   await refreshAll(false);
   setInterval(() => {
     if (!document.hidden) loadStatus();
