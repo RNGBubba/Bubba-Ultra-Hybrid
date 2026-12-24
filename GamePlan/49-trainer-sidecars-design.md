@@ -2,7 +2,7 @@
 
 Date: 2026-12-24. Owner request: "can the trainer/fine-tuner also work on the sidecars, Extra models, drafter, etc? This way we can do all. You can download any and all weights needed."
 
-This is research and design only. Nothing was installed, downloaded, loaded, trained, or run on the GPU. No live model file, database or config was changed. The 4B base was downloaded and verified by the other chat; this pass did not download it. `GamePlan\48-own-trainer-design.md`, `scripts\bubba_trainer.py` and `scripts\export_finetune_model.py` were read but not edited. Pre-edit backup: `backups\slot5\2026-12-24-pass49` (verified copy of vault, scripts, config and website; log `logs\pass49-backup.txt`, 2026-12-24 15:10:59, 208 files / 4,826,845 bytes). Matching vault note: `vault\60 Website\Trainer Sidecars Design.md`.
+This is research and design only. Nothing was installed, downloaded, loaded, trained, or run on the GPU. No live model file, database or config was changed. The 4B base was downloaded and verified by the other chat; this pass did not download it. `GamePlan\48-own-trainer-design.md`, `scripts\bubba_trainer.py` and `scripts\export_finetune_model.py` were read but not edited. Pre-edit backup: `backups\slot5\2026-12-24-pass49` (verified copy of vault, scripts, config and website; log `logs\pass49-backup.txt`, 2026-12-24 15:10:59, 208 files / 4,826,845 bytes; that slot was later reused by the 5-slot backup rotation in pass 54, so this copy was rotated away and kept as history). Matching vault note: `vault\60 Website\Trainer Sidecars Design.md`.
 
 ## Answer in one page
 
