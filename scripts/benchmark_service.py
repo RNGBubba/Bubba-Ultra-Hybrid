@@ -20,6 +20,8 @@ import json
 import os
 import re
 import secrets
+import shlex
+import statistics
 import sys
 import threading
 import time
@@ -38,9 +40,82 @@ DRY_NOTE = ("Dry run: sample scores from sample check passes made by a hash to c
             "Each test score is the percent of sample checks passed. No model was loaded and no score is a real measurement.")
 REAL_NOTE = "Scores from live replies through llama-swap on this PC. Each test score is the percent of checks that passed."
 
+FULL_KIND = "full_system"
+FULL_MODE_ORDER = ("A", "B", "C", "D")
+FULL_DRY_NOTE = ("Dry run: sample scores from sample check passes made by a hash to check the flow. "
+                 "No model was loaded, no service was called and no resource number was measured. "
+                 "Every number in this full-system run is sample data.")
+FULL_REAL_NOTE = ("Full-system run through the real stack: llama-swap, memory, J-Space, graph and the router on this PC, "
+                  "one serving mode at a time. Each check score is the percent of checks that passed. "
+                  "VRAM, RAM and tok/s are real readings from this PC.")
+FULL_SYSTEM_NOTE = ("Full system runs the whole stack together, one mode at a time: llama-swap (8080), memory (8084), "
+                    "J-Space (8087), graph (8088) and the router on the GPU. It loads and swaps models and takes "
+                    "much longer than a per-part dry run. A full-system dry run gives sample data only and loads nothing.")
+FULL_SERVICE_LABELS = {"memory": "memory service", "jspace": "J-Space service", "graph": "graph service"}
+FULL_CHECK_RULES = {
+    "memory_search_tool_called": "the model calls memory_search and the memory service answers ok",
+    "answer_has_code": "the final answer includes cedar-42",
+    "open_called": "jspace_open returns a workspace id",
+    "write_steps_at_least_2": "at least two jspace_write_step calls succeed and the workspace holds at least two steps",
+    "read_called": "jspace_read succeeds in the write task",
+    "saved_has_oak": "the saved steps name the Oak Room",
+    "saved_has_36": "the saved steps hold 36 seats",
+    "write_answer_has_oak": "the write-task answer names the Oak Room",
+    "write_answer_has_36": "the write-task answer holds 36 seats",
+    "readback_read_called": "the readback task calls jspace_read",
+    "readback_answer_has_oak": "the readback answer names the Oak Room",
+    "readback_answer_has_36": "the readback answer holds 36 seats",
+    "direct_two_hop_path_ok": "direct graph_search hops=2 returns the expected two-hop path",
+    "graph_tool_called": "the model calls graph_search or graph_get",
+    "tool_status_200": "every graph tool call returns HTTP 200",
+    "answer_has_cabinet9": "the answer names Cabinet 9",
+    "answer_has_west": "the answer says the west wall",
+    "answer_shows_path": "the answer shows the linked path words (Orchid Room, keeps, Hidden store, located_in, Cabinet 9)",
+    "no_error": "the model tool loop ends without hitting the round limit",
+}
+FULL_CHECK_SPECS = [
+    {"id": "memory_recall_tool", "title": "Memory recall (model + tool path)", "group": "Memory",
+     "based_on": "Phase 5 memory tool chat (scripts/phase5_memory_tests.py): RECALL_FACTS and RECALL_QUERIES",
+     "description": "Saves the launch-code fact, then the mode's model must call memory_search through the memory service and answer cedar-42.",
+     "check_names": ["memory_search_tool_called", "answer_has_code"]},
+    {"id": "jspace_tool_task", "title": "J-Space multi-step task", "group": "J-Space",
+     "based_on": "Phase 6 J-Space matrix (scripts/phase6_matrix.py): JSPACE_SYSTEM, JSPACE_TASK, READBACK_SYSTEM",
+     "description": "The model opens a J-Space workspace, saves the workshop steps (Oak Room, 36 seats), reads them back and answers.",
+     "check_names": ["open_called", "write_steps_at_least_2", "read_called", "saved_has_oak", "saved_has_36",
+                     "write_answer_has_oak", "write_answer_has_36", "readback_read_called",
+                     "readback_answer_has_oak", "readback_answer_has_36"]},
+    {"id": "graph_two_hop", "title": "Graph two-hop question", "group": "Graph",
+     "based_on": "Phase 7 plan test (scripts/phase7_plan.py): NOTES, LINKS, GRAPH_SYSTEM, QUESTION",
+     "description": "Ensures the three linked notes exist, checks the direct two-hop path, then the model must search the graph and answer with the path and the west wall fact.",
+     "check_names": ["direct_two_hop_path_ok", "graph_tool_called", "tool_status_200", "answer_has_cabinet9",
+                     "answer_has_west", "answer_shows_path", "no_error"]},
+    {"id": "tool_json", "title": "Tool call JSON", "group": "Tools", "catalog_id": "tool_json",
+     "based_on": "config/benchmark-tests.json test tool_json (Phase 6 J-Space matrix, Phase 7 graph tool tests)",
+     "description": "Asks for one JSON tool call with a tool name and arguments, in the style used by the local tool services."},
+    {"id": "code_fix", "title": "Coding task", "group": "Coding", "catalog_id": "code_fix",
+     "based_on": "config/benchmark-tests.json test code_fix (Phase 4 coding task, Phase 3 code-task row)",
+     "description": "Finds and fixes a small Python bug and writes a small even-number function."},
+    {"id": "math_steps", "title": "Multi-step arithmetic", "group": "Reasoning", "catalog_id": "math_steps",
+     "based_on": "config/benchmark-tests.json test math_steps (Phase 6 J-Space workshop task, Phase 7 two-hop numbers)",
+     "description": "Two small word problems that need the steps to be kept in order."},
+    {"id": "router_picks", "title": "Router picks", "group": "Router",
+     "based_on": "Phase 3/9 router suite (scripts/router.py, config/router-fixed-prompts.json, scripts/phase9_router_swap.py)",
+     "description": "Runs the fixed router prompts and checks mode, rule and targets against the expected route.",
+     "check_names": None},
+]
+
 
 class BenchmarkCancelled(Exception):
     """Raised inside a run when the website is shutting down."""
+
+
+class BenchmarkBusy(Exception):
+    """Raised when a real GPU run is asked to start while another run holds the GPU."""
+
+
+def clip_text(text, n):
+    s = str(text or "")
+    return s if len(s) <= n else s[:max(0, n - 3)] + "..."
 
 
 def now_iso():
@@ -169,7 +244,338 @@ def dry_score(model, variant, test, checks_total):
     return score, passed, checks
 
 
+def parse_swap_models(text):
+    """Parse the model blocks of the generated config/llama-swap.yaml (no third-party YAML needed)."""
+    lines = text.splitlines()
+    try:
+        start = lines.index("models:")
+    except ValueError:
+        raise ValueError("llama-swap.yaml has no models: section")
+    blocks = []
+    cur = None
+    for line in lines[start + 1:]:
+        m = re.match(r'^  "([^"]+)":\s*$', line)
+        if m:
+            cur = (m.group(1), [])
+            blocks.append(cur)
+        elif cur is not None:
+            if line.strip() and not line.startswith(" "):
+                break
+            cur[1].append(line)
+    if not blocks:
+        raise ValueError("llama-swap.yaml lists no models")
+    models = {}
+    for mid, block in blocks:
+        name = ""
+        cmd_lines = []
+        proxy = ""
+        in_cmd = False
+        for line in block:
+            if re.match(r'^    name:\s*', line):
+                raw = line.split(":", 1)[1].strip()
+                try:
+                    name = json.loads(raw)
+                except Exception:
+                    name = raw.strip('"')
+                in_cmd = False
+            elif re.match(r'^    cmd:\s*\|', line):
+                in_cmd = True
+            elif re.match(r'^    proxy:\s*', line):
+                proxy = line.split(":", 1)[1].strip()
+                in_cmd = False
+            elif in_cmd and line.startswith("      "):
+                cmd_lines.append(line.strip())
+        tokens = []
+        for ln in cmd_lines:
+            try:
+                tokens.extend(shlex.split(ln, posix=True))
+            except Exception:
+                tokens.extend(ln.split())
+
+        def arg(flag):
+            for i, t in enumerate(tokens[:-1]):
+                if t == flag:
+                    return tokens[i + 1]
+            return None
+
+        ctx = arg("--ctx-size")
+        port = arg("--port")
+        spec_type = arg("--spec-type")
+        draft_model = arg("--spec-draft-model")
+        draft_n_max = arg("--spec-draft-n-max")
+        model_path = arg("--model")
+        models[mid] = {
+            "id": mid, "name": name or mid,
+            "port": int(port) if port and port.isdigit() else None,
+            "ctx_size": int(ctx) if ctx and ctx.isdigit() else None,
+            "model_file": Path(model_path).name if model_path else None,
+            "model_path": model_path,
+            "alias": arg("--alias") or mid,
+            "proxy": proxy,
+            "flags": {"mtp": spec_type == "draft-mtp", "spec_type": spec_type,
+                      "draft_model": Path(draft_model).name if draft_model else None,
+                      "draft_n_max": int(draft_n_max) if draft_n_max and draft_n_max.isdigit() else None,
+                      "kv": arg("-ctk"), "flash_attn": arg("-fa"),
+                      "lora": bool(arg("--lora"))},
+        }
+    return models
+
+
+def parse_swap_groups(lines):
+    """Parse routing.router.settings.groups from the generated llama-swap.yaml."""
+    try:
+        gstart = next(i for i, l in enumerate(lines) if l.rstrip() == "      groups:")
+    except StopIteration:
+        raise ValueError("llama-swap.yaml has no routing group table")
+    groups = {}
+    cur = None
+    for line in lines[gstart + 1:]:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent <= 6:
+            break
+        m = re.match(r'^        ([A-Za-z0-9_.-]+):\s*$', line)
+        if m:
+            cur = {"name": m.group(1), "members": [], "swap": None, "exclusive": None}
+            groups[cur["name"]] = cur
+            continue
+        if cur is None:
+            continue
+        mm = re.match(r'^\s+-\s+"([^"]+)"\s*$', line)
+        if mm:
+            cur["members"].append(mm.group(1))
+        ms = re.match(r'^\s+(swap|exclusive):\s*(true|false)\s*$', line)
+        if ms:
+            cur[ms.group(1)] = ms.group(2) == "true"
+    if not groups:
+        raise ValueError("llama-swap.yaml routing group table is empty")
+    for g in groups.values():
+        if not g["members"]:
+            raise ValueError(f"llama-swap group {g['name']!r} has no members")
+    return groups
+
+
+def load_mode_defs(root):
+    """Read serving modes A-D from the real project definitions.
+
+    Mode to group mapping and the mode names come from scripts/router.py MODES;
+    group members and every model setting come from the generated
+    config/llama-swap.yaml (which phase3_slot_config.py builds from
+    config/drafter.json and config/ornith.json). Disagreements are reported in
+    conflicts instead of being hidden.
+    """
+    path = Path(root) / "config" / "llama-swap.yaml"
+    if not path.is_file():
+        return {"ok": False, "error": f"llama-swap config is missing: {path}", "modes": {}, "conflicts": []}
+    try:
+        text = path.read_text(encoding="utf-8")
+        models = parse_swap_models(text)
+        groups = parse_swap_groups(text.splitlines())
+        import router as router_mod
+        router_modes = router_mod.MODES
+    except Exception as e:
+        return {"ok": False, "error": f"could not read the mode definitions: {type(e).__name__}: {e}",
+                "modes": {}, "conflicts": []}
+    marks = {"A": 11250, "B": 11250, "C": 12288, "D": 11250}  # scripts/phase9_part3_modes.py gpu_mark_mib
+    modes = {}
+    conflicts = []
+    for letter in FULL_MODE_ORDER:
+        rm = router_modes.get(letter) or {}
+        gname = rm.get("group")
+        group = groups.get(gname)
+        if not group:
+            return {"ok": False,
+                    "error": f"Mode {letter} group {gname!r} from scripts/router.py is missing in {path}",
+                    "modes": {}, "conflicts": conflicts}
+        members = list(group["members"])
+        missing = [m for m in members if m not in models]
+        if missing:
+            return {"ok": False,
+                    "error": f"Mode {letter} group {gname!r} names model(s) missing from llama-swap.yaml: {', '.join(missing)}",
+                    "modes": {}, "conflicts": conflicts}
+        rtargets = list(rm.get("targets") or [])
+        if sorted(rtargets) != sorted(members):
+            conflicts.append({"mode": letter, "kind": "targets", "router": rtargets,
+                              "llama_swap_group": members,
+                              "text": (f"Mode {letter}: scripts/router.py targets {rtargets} differ from "
+                                       f"llama-swap.yaml group {gname} members {members}")})
+        primary = sorted(members, key=lambda mid: ((models[mid].get("ctx_size") or 0),
+                                                    1 if "9b" in mid.lower() else 0), reverse=True)[0]
+        parts = []
+        for mid in members:
+            m = models[mid]
+            parts.append({"id": mid, "name": m["name"], "ctx_size": m["ctx_size"], "port": m["port"],
+                          "model_file": m["model_file"], "mtp": bool(m["flags"]["mtp"]),
+                          "draft_model": m["flags"]["draft_model"], "draft_n_max": m["flags"]["draft_n_max"],
+                          "group": gname})
+        modes[letter] = {
+            "id": letter, "name": rm.get("name") or f"Mode {letter}", "group": gname,
+            "members": members, "primary": primary, "parts": parts,
+            "swap": group.get("swap"), "exclusive": group.get("exclusive"),
+            "gpu_mark_mib": marks[letter], "parts_label": " + ".join(members),
+            "sources": f"config/llama-swap.yaml group {gname}; scripts/router.py MODES; scripts/phase3_slot_config.py",
+        }
+    note = ("Modes A-D come from config/llama-swap.yaml groups and scripts/router.py MODES. "
+            "Mode E (4B 256k alone) is the fallback in the same main-256k group and is not a separate full-system choice.")
+    return {"ok": True, "modes": modes, "conflicts": conflicts, "source": str(path), "note": note}
+
+
+class ResourceSampler(threading.Thread):
+    """Read GPU and RAM in the background while one mode runs; keeps the peaks."""
+
+    def __init__(self, gpu_fn, ram_fn, interval=0.5):
+        super().__init__(daemon=True)
+        self._gpu_fn = gpu_fn
+        self._ram_fn = ram_fn
+        self.interval = interval
+        self._stop = threading.Event()
+        self.gpu_max = None
+        self.ram_max = None
+        self.samples = 0
+
+    def sample(self):
+        try:
+            g = self._gpu_fn() or {}
+            u = g.get("used_mib")
+            if isinstance(u, (int, float)):
+                self.gpu_max = u if self.gpu_max is None else max(self.gpu_max, u)
+        except Exception:
+            pass
+        try:
+            r = self._ram_fn() or {}
+            u = r.get("used_gb")
+            if isinstance(u, (int, float)):
+                self.ram_max = u if self.ram_max is None else max(self.ram_max, u)
+        except Exception:
+            pass
+        self.samples += 1
+
+    def run(self):
+        while not self._stop.is_set():
+            self.sample()
+            self._stop.wait(self.interval)
+
+    def stop(self):
+        self._stop.set()
+
+
+def full_resources_sample():
+    return {"sample_data": True, "peak_vram_mib": None, "peak_ram_gb": None, "output_tok_s": None,
+            "swap_seconds": None, "cold_load_seconds": None,
+            "note": "Dry run: sample data only; no resource number was measured."}
+
+
+def render_full_markdown(record):
+    lines = [
+        f"# Full-system benchmark run {record['run_id']}", "",
+        "- Kind: Full system (whole stack together, one mode at a time)",
+        f"- Mode: {record.get('mode_label') or record.get('mode')}",
+        f"- Modes: {', '.join(record.get('modes') or [])}",
+        f"- Model(s) / parts: {record.get('model')}",
+        f"- Model kind: {record.get('variant_label', record.get('variant'))}",
+        f"- Date: {record.get('date')}",
+        f"- Engine: {'Dry run (sample data; no model or service was used)' if record.get('dry_run') else 'GPU through llama-swap + memory, J-Space, graph and the router'}",
+        f"- Average score: {record.get('average_score')} / 100",
+        f"- Checks: {record.get('tests_count')} across {len(record.get('modes') or [])} mode(s)",
+        f"- State: {record.get('state')}", "",
+        "## Scores by mode", "",
+        "| Mode | Check | Group | Score (0-100) | Checks passed |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for t in record.get("tests") or []:
+        lines.append(f"| {t.get('mode', '')} | {t.get('title')} (`{t.get('id')}`) | {t.get('group', '')} | "
+                     f"{t.get('score')} | {t.get('checks_passed')} / {t.get('checks_total')} |")
+    lines += ["", "## Mode resources", ""]
+    modes = ((record.get("full_run") or {}).get("modes") or [])
+    if not modes:
+        lines.append("- No mode detail saved for this run.")
+    else:
+        lines += ["| Mode | Parts | Peak VRAM (MiB) | Peak RAM (GB) | Output tok/s | Swap (s) | Cold load (s) |",
+                  "| --- | --- | --- | --- | --- | --- | --- |"]
+        for m in modes:
+            r = m.get("resources") or {}
+            sw = m.get("swap") or {}
+            parts = " + ".join(p.get("id") for p in (m.get("parts") or []))
+            def num(v):
+                return "sample data" if r.get("sample_data") and v is None else ("—" if v is None else str(v))
+            lines.append(f"| {m.get('mode')} | {parts} | {num(r.get('peak_vram_mib'))} | {num(r.get('peak_ram_gb'))} | "
+                         f"{num(r.get('output_tok_s'))} | {num(sw.get('swap_seconds'))} | {num(sw.get('cold_load_seconds'))} |")
+    lines += ["", "## Router picks", ""]
+    any_router = False
+    for t in record.get("tests") or []:
+        if t.get("test_id") != "router_picks":
+            continue
+        any_router = True
+        prompts = (t.get("details") or {}).get("prompts") or []
+        if not prompts:
+            lines.append(f"- Mode {t.get('mode')}: dry run sample data; no router was called.")
+            continue
+        lines += [f"### Mode {t.get('mode')} router picks ({t.get('checks_passed')}/{t.get('checks_total')})", "",
+                  "| Tag | Expected | Actual | Pass |", "| --- | --- | --- | --- |"]
+        for pr in prompts:
+            exp = pr.get("expected") or {}
+            act = pr.get("actual") or {}
+            et = ", ".join(exp.get("targets") or []) or "—"
+            at = ", ".join(act.get("targets") or []) or "—"
+            lines.append(f"| {pr.get('tag')} | mode {exp.get('mode')} rule {exp.get('rule')} targets {et} | "
+                         f"mode {act.get('mode')} rule {act.get('rule')} targets {at} | {'pass' if pr.get('pass') else 'fail'} |")
+        lines.append("")
+    if not any_router:
+        lines.append("- No router check saved for this run.")
+        lines.append("")
+    lines += ["## Test rules", ""]
+    for t in record.get("tests") or []:
+        lines.append(f"### {t.get('title')} (`{t.get('id')}`)")
+        if t.get("description"):
+            lines.append(t["description"])
+        rules = t.get("rules") or []
+        if not rules:
+            lines.append("- No rule snapshot saved for this run.")
+        for r in rules:
+            parts = []
+            if r.get("exact_text") is not None:
+                parts.append(f"exact answer: {r['exact_text']}")
+            if r.get("must_be_json_object"):
+                parts.append("one JSON object only")
+            if r.get("exact_lines") is not None:
+                parts.append(f"exactly {r['exact_lines']} non-empty lines")
+            if r.get("no_digits"):
+                parts.append("no digits")
+            if r.get("answer_regex"):
+                parts.append(f"matches pattern {r['answer_regex']}")
+            if r.get("must_include_all"):
+                parts.append("includes all: " + ", ".join(str(x) for x in r["must_include_all"]))
+            if r.get("must_include_any"):
+                parts.append("includes one of: " + ", ".join(str(x) for x in r["must_include_any"]))
+            if r.get("pass_rule") and not parts:
+                parts.append(str(r["pass_rule"]))
+            if r.get("name") and not parts:
+                parts.append(str(r["name"]))
+            prompt = re.sub(r"\s+", " ", str(r.get("prompt") or "")).strip()
+            label = r.get("name") or f"Check {r.get('check')}"
+            lines.append(f"- {label}: {prompt}")
+            lines.append(f"  - Pass rule: {'; '.join(parts) if parts else 'non-empty reply'}")
+        lines.append("")
+    lines += ["## Notes", ""]
+    if record.get("label"):
+        lines.append(f"- Label: {record['label']}")
+    if record.get("fine_tune_run_id"):
+        lines.append(f"- Linked fine-tune run: `{record['fine_tune_run_id']}`")
+    if record.get("state") == "stopped":
+        lines.append(f"- Stopped: {record.get('error') or 'Stopped before the run finished; partial results kept.'}")
+    elif record.get("error"):
+        lines.append(f"- Error: {record['error']}")
+    lines.append(f"- {record.get('note', '')}")
+    lines.append("- Real full-system runs also write one JSON line per check to `responses.jsonl` in this run folder.")
+    lines.append("- Mode definitions: config/llama-swap.yaml groups and scripts/router.py MODES (Modes A-D).")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def render_markdown(record):
+    if record.get("kind") == FULL_KIND:
+        return render_full_markdown(record)
     lines = [
         f"# Benchmark run {record['run_id']}",
         "",
@@ -242,12 +648,14 @@ def test_public_def(t):
 
 
 class BenchmarkService:
-    def __init__(self, root, data_dir, upstreams, chat_models=None, finetune_service=None, config_path=None):
+    def __init__(self, root, data_dir, upstreams, chat_models=None, finetune_service=None, config_path=None,
+                 ram_limit_gb=19.2):
         self.root = Path(root)
         self.data_dir = Path(data_dir)
         self.upstreams = dict(upstreams or {})
         self.chat_models = list(chat_models or [])
         self.finetune = finetune_service
+        self.ram_limit_gb = float(ram_limit_gb or 19.2)
         self.config_path = Path(config_path) if config_path else (self.root / "config" / "benchmark-tests.json")
         cfg = read_json(self.config_path)
         if not isinstance(cfg, dict) or not isinstance(cfg.get("tests"), list) or not cfg["tests"]:
@@ -267,9 +675,12 @@ class BenchmarkService:
         self._active_lock = threading.Lock()
         self._active_cond = threading.Condition(self._active_lock)
         self._active = set()
+        self._active_gpu = set()
         self._shutdown_event = threading.Event()
         self._stop_reason = None
         self.closing = False
+        self._mode_defs_cache = None
+        self._full_specs_cache = None
         self._mark_stale_running()
 
     # ---------- GPU / model state ----------
@@ -335,6 +746,7 @@ class BenchmarkService:
             "gpu_message": wait["message"],
             "all_tests_need_gpu": all(bool(t.get("requires_gpu", True)) for t in self.tests),
             "dry_run_note": DRY_NOTE,
+            "full_system": self.full_system_options(),
             "note": "Old runs are kept forever: every run gets its own folder and files are never overwritten.",
         }
 
@@ -356,6 +768,10 @@ class BenchmarkService:
         if not isinstance(rec, dict):
             raise FileNotFoundError(f"benchmark run not found: {run_id}")
         return {"ok": True, "run": rec, "run_file": str(d / "run.json"), "markdown_file": str(d / "run.md")}
+
+    @staticmethod
+    def run_kind(rec):
+        return FULL_KIND if isinstance(rec, dict) and rec.get("kind") == FULL_KIND else "per_part"
 
     def list_runs(self):
         runs = []
@@ -421,14 +837,17 @@ class BenchmarkService:
     def _cancel_reason(self):
         return self._stop_reason or "Stopped when the website closed; partial results kept."
 
-    def _post_chat_with_cancel(self, payload, timeout):
-        """Run one llama-swap request in a helper thread so a stop cancels promptly."""
-        url = self.upstreams["llama_swap"] + "/v1/chat/completions"
+    def _check_cancel(self):
+        if self._shutdown_event.is_set():
+            raise BenchmarkCancelled(self._cancel_reason())
+
+    def _request_with_cancel(self, method, url, body, timeout):
+        """Run one HTTP request in a helper thread so a stop cancels promptly."""
         box = {}
 
         def work():
             try:
-                box["res"] = http_json("POST", url, payload, timeout=timeout)
+                box["res"] = http_json(method, url, body, timeout=timeout)
             except Exception as e:
                 box["err"] = e
 
@@ -444,6 +863,11 @@ class BenchmarkService:
             raise box["err"]
         return box["res"]
 
+    def _post_chat_with_cancel(self, payload, timeout):
+        """Run one llama-swap request in a helper thread so a stop cancels promptly."""
+        url = self.upstreams["llama_swap"] + "/v1/chat/completions"
+        return self._request_with_cancel("POST", url, payload, timeout)
+
     def _save_run(self, run_dir, record):
         run_dir.mkdir(parents=True, exist_ok=True)
         atomic_json(run_dir / "run.json", record)
@@ -458,6 +882,902 @@ class BenchmarkService:
         record["average_score"] = round(sum(scores) / len(scores), 2) if scores else None
         record["tests_count"] = len(record.get("tests") or [])
         return record
+
+    # ---------- full-system benchmark (all parts together, one mode at a time) ----------
+
+    def _read_gpu(self):
+        return ft.gpu_status()
+
+    def _read_ram(self):
+        return ft.ram_status()
+
+    def mode_defs(self):
+        if self._mode_defs_cache is None:
+            self._mode_defs_cache = load_mode_defs(self.root)
+        return self._mode_defs_cache
+
+    def router_prompts(self):
+        path = self.root / "config" / "router-fixed-prompts.json"
+        data = read_json(path)
+        if not isinstance(data, dict):
+            raise ValueError(f"router prompt file is missing or unreadable: {path}")
+        entries = list(data.get("prompts") or []) + list(data.get("extra_checks") or [])
+        if not entries:
+            raise ValueError(f"router prompt file has no prompts: {path}")
+        return entries
+
+    def full_check_specs(self):
+        if self._full_specs_cache is not None:
+            return self._full_specs_cache
+        specs = []
+        for base in FULL_CHECK_SPECS:
+            cid = base.get("catalog_id")
+            if base["id"] == "router_picks":
+                prompts = self.router_prompts()
+                names = [str(p.get("tag")) for p in prompts]
+                rules = []
+                for i, p in enumerate(prompts, 1):
+                    exp = p.get("expected_targets") or []
+                    rules.append({"check": i, "name": str(p.get("tag")), "prompt": str(p.get("text") or ""),
+                                  "pass_rule": (f"actual mode {p.get('expected_mode')}, rule {p.get('expected_rule')}, "
+                                                f"targets {', '.join(str(x) for x in exp) or 'none'}")})
+                specs.append({"id": base["id"], "title": base["title"], "group": base["group"],
+                              "description": base["description"], "based_on": base["based_on"],
+                              "checks_total": len(prompts), "check_names": names, "rules": rules})
+                continue
+            if cid:
+                t = self.tests_by_id.get(cid)
+                if t is None:
+                    raise ValueError(f"benchmark test catalog is missing {cid!r}, needed by a full-system run: {self.config_path}")
+                rules = test_rules(t)
+                specs.append({"id": base["id"], "title": base["title"], "group": base["group"],
+                              "description": base.get("description") or t.get("description") or "",
+                              "based_on": base.get("based_on") or t.get("based_on") or "",
+                              "checks_total": len(t["checks"]),
+                              "check_names": [f"check_{i}" for i in range(1, len(t["checks"]) + 1)],
+                              "rules": rules, "catalog_id": cid})
+                continue
+            prompt_text = base.get("description") or ""
+            try:
+                if base["id"] == "memory_recall_tool":
+                    import phase5_memory_tests as p5
+                    q = p5.RECALL_QUERIES[0]
+                    fact = p5.RECALL_FACTS[0]
+                    prompt_text = (f"Setup save: {fact.get('text')} | Question: {q[1]} | "
+                                   f"System prompt: scripts/phase5_memory_tests.py SYSTEM_TOOLS")
+                elif base["id"] == "jspace_tool_task":
+                    import phase6_matrix as p6
+                    prompt_text = p6.JSPACE_TASK
+                elif base["id"] == "graph_two_hop":
+                    import phase7_plan as p7
+                    prompt_text = p7.QUESTION
+            except Exception:
+                prompt_text = base.get("description") or ""
+            names = list(base.get("check_names") or [])
+            rules = [{"check": i, "name": name, "prompt": prompt_text,
+                      "pass_rule": FULL_CHECK_RULES.get(name, name)} for i, name in enumerate(names, 1)]
+            specs.append({"id": base["id"], "title": base["title"], "group": base["group"],
+                          "description": base["description"], "based_on": base["based_on"],
+                          "checks_total": len(names), "check_names": names, "rules": rules})
+        self._full_specs_cache = specs
+        return specs
+
+    def service_health(self, key):
+        base = str(self.upstreams.get(key) or "").strip().rstrip("/")
+        out = {"key": key, "url": base, "online": False, "status": None, "error": None}
+        if not base:
+            out["error"] = "URL is not set in the website config"
+            return out
+        h = http_json("GET", base + "/health", timeout=0.8)
+        out["status"] = h["status"]
+        body = h["body"]
+        if h["status"] == 200 and isinstance(body, dict) and body.get("status") == "ok":
+            out["online"] = True
+        else:
+            out["error"] = h["error"] or f"HTTP {h['status']} is not the expected health reply"
+        return out
+
+    def _finetune_busy(self):
+        if self.finetune is None:
+            return None
+        try:
+            runs = self.finetune.list_runs().get("runs", [])
+        except Exception:
+            return None
+        for r in runs:
+            if isinstance(r, dict) and r.get("state") in ("running", "queued"):
+                return f"fine-tune run {r.get('run_id')} is using the GPU (state {r.get('state')})"
+        return None
+
+    def _swap_running_ids(self):
+        base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
+        if not base:
+            return None
+        r = http_json("GET", base + "/running", timeout=2.0)
+        if r["status"] != 200 or not isinstance(r["body"], dict):
+            return None
+        rows = r["body"].get("running")
+        if not isinstance(rows, list):
+            return None
+        ids = []
+        for row in rows:
+            if isinstance(row, str):
+                ids.append(row)
+            elif isinstance(row, dict):
+                mid = row.get("model") or row.get("id") or row.get("name")
+                if mid:
+                    ids.append(str(mid))
+        return ids
+
+    def full_stack_state(self, mode_ids=None):
+        defs = self.mode_defs()
+        reasons = []
+        if not defs.get("ok"):
+            reasons.append(defs.get("error") or "mode definitions are missing")
+        wait = self.gpu_wait_state()
+        for r in wait.get("reasons") or []:
+            if r not in reasons:
+                reasons.append(r)
+        services = {}
+        for key in ("memory", "jspace", "graph"):
+            st = self.service_health(key)
+            services[key] = st
+            if not st["online"]:
+                reasons.append(f"{FULL_SERVICE_LABELS[key]} is not running at {st.get('url') or '(no URL)'}")
+        if wait.get("llama_swap_online") and defs.get("ok"):
+            try:
+                known = set(self.known_models())
+            except Exception:
+                known = set(self.chat_models)
+            mids = list(FULL_MODE_ORDER) if not mode_ids else [m for m in mode_ids if m in defs["modes"]]
+            for letter in mids:
+                m = defs["modes"][letter]
+                for mid in m["members"]:
+                    if mid not in known:
+                        reasons.append(f"model {mid} (Mode {letter}) is not in llama-swap's model list")
+        ft_busy = self._finetune_busy()
+        if ft_busy:
+            reasons.append(ft_busy)
+        with self._active_cond:
+            active = sorted(self._active_gpu)
+        for rid in active:
+            reasons.append(f"benchmark run {rid} is already using the GPU")
+        seen = set()
+        uniq = []
+        for r in reasons:
+            if r and r not in seen:
+                seen.add(r)
+                uniq.append(r)
+        ready = not uniq
+        message = ("Full stack is ready: llama-swap, memory, J-Space, graph, the router and the GPU." if ready else
+                   "Full-system run needs the full stack and the GPU; not ready now: " + "; ".join(uniq) + ".")
+        return {"ready": ready, "reasons": uniq, "message": message, "gpu": wait.get("gpu"),
+                "llama_swap_online": wait.get("llama_swap_online"),
+                "services": {k: {"online": v["online"], "url": v["url"], "error": v["error"]}
+                             for k, v in services.items()},
+                "busy": bool(active or ft_busy), "active_runs": active, "finetune_busy": ft_busy}
+
+    def full_system_options(self):
+        out = {"available": False, "modes": [], "checks_per_mode": [], "ready": False, "reasons": [],
+               "note": FULL_SYSTEM_NOTE, "dry_run_note": FULL_DRY_NOTE, "real_note": FULL_REAL_NOTE}
+        defs = self.mode_defs()
+        if not defs.get("ok"):
+            out["error"] = defs.get("error") or "mode definitions are missing"
+            out["reasons"] = [out["error"]]
+            out["message"] = out["error"]
+            return out
+        try:
+            specs = self.full_check_specs()
+        except Exception as e:
+            out["error"] = str(e)
+            out["reasons"] = [str(e)]
+            out["message"] = str(e)
+            return out
+        per_mode = sum(s["checks_total"] for s in specs)
+        modes = [{"id": "all", "label": "All four modes (A, B, C, D)", "name": "All four modes",
+                  "parts_label": "Modes A, B, C and D one after the other", "parts": [], "checks_total": per_mode * len(FULL_MODE_ORDER),
+                  "note": "Longest run: loads and swaps through every serving mode one at a time."}]
+        for letter in FULL_MODE_ORDER:
+            m = defs["modes"][letter]
+            modes.append({"id": letter, "label": f"Mode {letter}: {m['parts_label']}", "name": m["name"],
+                          "group": m["group"], "primary": m["primary"], "parts_label": m["parts_label"],
+                          "parts": [{"id": p["id"], "name": p["name"], "ctx_size": p["ctx_size"], "mtp": p["mtp"],
+                                     "port": p["port"], "model_file": p["model_file"]} for p in m["parts"]],
+                          "checks_total": per_mode, "gpu_mark_mib": m["gpu_mark_mib"],
+                          "note": ("One mode on the GPU through llama-swap, memory, J-Space, graph and the router.")})
+        stack = self.full_stack_state(list(FULL_MODE_ORDER))
+        out.update({"available": True, "modes": modes,
+                    "checks_per_mode": [{"id": s["id"], "title": s["title"], "group": s["group"],
+                                         "checks_total": s["checks_total"], "based_on": s["based_on"]} for s in specs],
+                    "ready": bool(stack.get("ready")), "reasons": stack.get("reasons") or [],
+                    "message": stack.get("message"), "gpu": stack.get("gpu"),
+                    "services": stack.get("services"),
+                    "mode_definitions": {k: {"name": v["name"], "group": v["group"], "members": v["members"],
+                                             "primary": v["primary"], "parts_label": v["parts_label"]}
+                                         for k, v in defs["modes"].items()},
+                    "conflicts": defs.get("conflicts") or [], "definitions_note": defs.get("note")})
+        return out
+
+    def _register_run(self, run_id, dry_run):
+        with self._active_cond:
+            if self.closing:
+                raise ValueError("The website is shutting down; no benchmark run started.")
+            if not dry_run:
+                if self._active_gpu:
+                    raise BenchmarkBusy("Another benchmark run is already using the GPU ("
+                                        + ", ".join(sorted(self._active_gpu)) + ")")
+                ft_busy = self._finetune_busy()
+                if ft_busy:
+                    raise BenchmarkBusy("Another run is already using the GPU: " + ft_busy)
+                self._active_gpu.add(run_id)
+            self._active.add(run_id)
+
+    def _busy_response(self, why, full=False):
+        dry = "Dry run full system" if full else "Dry run"
+        return {"ok": False, "busy": True,
+                "error": f"Another run is already using the GPU: {why}. Wait for it to finish; nothing ran and no run record was made.",
+                "reasons": [why], "dry_run_available": True,
+                "note": f"Nothing ran and no run record was made. Press {dry} to check the flow with sample data."}
+
+    def _router_decide(self, prompt, ask_model=True):
+        import router as router_mod
+        return router_mod.decide(prompt, ask_model=ask_model, log=False)
+
+    def _base_url(self, key):
+        base = str(self.upstreams.get(key) or "").strip().rstrip("/")
+        if not base:
+            raise RuntimeError(f"{FULL_SERVICE_LABELS.get(key, key)} is not set in the website upstreams")
+        return base
+
+    def _full_chat(self, model, messages, max_tokens, timings, tools=None, timeout=600, ignore_eos=False):
+        payload = {"model": model, "messages": messages, "temperature": 0, "seed": 42,
+                   "max_tokens": int(max_tokens), "cache_prompt": False,
+                   "chat_template_kwargs": {"enable_thinking": False}}
+        if ignore_eos:
+            payload["ignore_eos"] = True
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        res = self._post_chat_with_cancel(payload, timeout)
+        if res["status"] != 200 or not isinstance(res["body"], dict):
+            raise RuntimeError(f"llama-swap returned HTTP {res['status']} for model {model}: "
+                               f"{clip_text(str(res.get('error') or res.get('body')), 240)}")
+        body = res["body"]
+        tm = body.get("timings") if isinstance(body.get("timings"), dict) else {}
+        timings.append({"model": model, "predicted_per_second": tm.get("predicted_per_second"),
+                        "prompt_per_second": tm.get("prompt_per_second"),
+                        "predicted_n": tm.get("predicted_n"), "prompt_n": tm.get("prompt_n"),
+                        "elapsed_s": round((res.get("elapsed_ms") or 0) / 1000, 3)})
+        return body
+
+    def _full_tool_chat(self, service_key, model, system, user, max_rounds, max_tokens, timings):
+        base = self._base_url(service_key)
+        label = FULL_SERVICE_LABELS.get(service_key, service_key)
+        tools_res = http_json("GET", base + "/tools", timeout=10)
+        if tools_res["status"] != 200 or not isinstance(tools_res["body"], dict):
+            raise RuntimeError(f"{label} /tools returned HTTP {tools_res['status']} at {base}: "
+                               f"{clip_text(str(tools_res.get('error') or tools_res.get('body')), 200)}")
+        tools = [t for t in (tools_res["body"].get("tools") or [])
+                 if isinstance(t, dict) and (t.get("function") or {}).get("name")]
+        if not tools:
+            raise RuntimeError(f"{label} at {base} returned no tool schemas")
+        tool_paths = {t["function"]["name"]: base + "/tools/" + t["function"]["name"] for t in tools}
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        events = []
+        rounds = []
+        final = None
+        truncated = False
+        for r in range(1, max_rounds + 1):
+            self._check_cancel()
+            body = self._full_chat(model, messages, max_tokens, timings, tools=tools)
+            choice = (body.get("choices") or [{}])[0]
+            msg = choice.get("message") or {}
+            content = msg.get("content") or ""
+            tcs = msg.get("tool_calls") or []
+            rounds.append({"round": r, "finish_reason": choice.get("finish_reason"),
+                           "tool_calls": [((tc.get("function") or {}).get("name")) for tc in tcs],
+                           "content": clip_text(content, 500)})
+            if not tcs:
+                messages.append({"role": "assistant", "content": content})
+                final = content
+                break
+            messages.append({"role": "assistant", "content": content, "tool_calls": tcs})
+            for i, tc in enumerate(tcs):
+                self._check_cancel()
+                fn = tc.get("function") or {}
+                name = fn.get("name")
+                args_raw = fn.get("arguments")
+                try:
+                    args = json.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
+                except Exception:
+                    args = {"_raw": args_raw}
+                if not isinstance(args, dict):
+                    args = {"_raw": args}
+                call_id = tc.get("id") or f"call_{r}_{i}"
+                if name not in tool_paths:
+                    tr = {"status": None, "body": {"ok": False, "error": f"unknown tool {name}"},
+                          "elapsed_ms": 0.0, "error": f"unknown tool {name}"}
+                else:
+                    tr = self._request_with_cancel("POST", tool_paths[name], args,
+                                                   180 if service_key == "memory" else 60)
+                payload_body = tr.get("body") if isinstance(tr, dict) else None
+                ok = payload_body.get("ok") if isinstance(payload_body, dict) else None
+                ev = {"round": r, "tool": name, "arguments": args, "http_status": tr.get("status"),
+                      "elapsed_s": round((tr.get("elapsed_ms") or 0) / 1000, 3), "ok": ok,
+                      "response": payload_body, "error": tr.get("error")}
+                events.append(ev)
+                content_for_model = payload_body if payload_body is not None else {"error": tr.get("error")}
+                messages.append({"role": "tool", "tool_call_id": call_id,
+                                 "content": clip_text(json.dumps(content_for_model, ensure_ascii=False), 8000)})
+        else:
+            truncated = True
+            final = ""
+        return {"final": final or "", "events": events, "rounds": rounds, "truncated": truncated}
+
+    def _check_full_memory(self, mode_id, primary, timings, session):
+        import phase5_memory_tests as p5
+        fact = p5.RECALL_FACTS[0]
+        q = p5.RECALL_QUERIES[0]
+        fact_text = str(fact.get("text") or "The launch code is cedar-42.")
+        question = str(q[1]) if len(q) > 1 else "What is the launch code?"
+        expect = str(q[2]) if len(q) > 2 else "cedar-42"
+        base = self._base_url("memory")
+        save = http_json("POST", base + "/tools/memory_save",
+                         {"text": fact_text, "session": session, "source": "full-system-benchmark"}, timeout=180)
+        sb = save.get("body") if isinstance(save.get("body"), dict) else {}
+        if save["status"] is None:
+            raise RuntimeError(f"memory service did not answer at {base} ({save.get('error')})")
+        if save["status"] != 200 or sb.get("ok") is not True:
+            raise RuntimeError(f"memory service did not save the test fact (HTTP {save['status']}: "
+                               f"{clip_text(str(sb.get('error') or save.get('body')), 200)})")
+        chat = self._full_tool_chat("memory", primary, p5.SYSTEM_TOOLS, question, 4, 256, timings)
+        events = chat["events"]
+        search_ev = [e for e in events if e.get("tool") == "memory_search"
+                     and e.get("http_status") == 200 and e.get("ok") is True]
+        final = chat["final"] or ""
+        checks = [
+            {"name": "memory_search_tool_called", "passed": bool(search_ev),
+             "detail": [e.get("tool") for e in events], "prompt": question, "answer": clip_text(final, 600)},
+            {"name": "answer_has_code", "passed": expect.lower() in final.lower(),
+             "detail": clip_text(final, 240), "prompt": question, "answer": clip_text(final, 600)},
+        ]
+        details = {"fact_saved": fact_text, "question": question, "expected": expect,
+                   "tool_sequence": [e.get("tool") for e in events], "rounds": chat["rounds"],
+                   "final": clip_text(final, 1000)}
+        return checks, details
+
+    def _check_full_jspace(self, mode_id, primary, timings, session):
+        import phase6_matrix as p6
+        write = self._full_tool_chat("jspace", primary, p6.JSPACE_SYSTEM, p6.JSPACE_TASK, 10, 1024, timings)
+        ev = write["events"]
+        opens = [e for e in ev if e.get("tool") == "jspace_open" and e.get("http_status") == 200
+                 and isinstance(e.get("response"), dict) and e["response"].get("ok")]
+        ws = (opens[0].get("response") or {}).get("workspace") if opens else None
+        writes = [e for e in ev if e.get("tool") == "jspace_write_step" and e.get("http_status") == 200
+                  and e.get("ok") is True]
+        reads = [e for e in ev if e.get("tool") == "jspace_read" and e.get("http_status") == 200
+                 and e.get("ok") is True]
+        rb = {"final": "", "events": [], "rounds": []}
+        if ws:
+            rb = self._full_tool_chat("jspace", primary, p6.READBACK_SYSTEM,
+                                      f"Read J-Space workspace {ws} and tell me the final room and total seats saved there.",
+                                      4, 1024, timings)
+        rb_ev = rb.get("events") or []
+        rb_reads = [e for e in rb_ev if e.get("tool") == "jspace_read" and e.get("http_status") == 200
+                    and e.get("ok") is True]
+        read_payload = None
+        for e in reads:
+            if isinstance(e.get("response"), dict):
+                read_payload = e["response"]
+                break
+        read_text = json.dumps(read_payload or {}, ensure_ascii=False).lower()
+        saved_steps = (read_payload or {}).get("steps") if isinstance(read_payload, dict) else None
+        steps_ok = (isinstance(saved_steps, list) and len(saved_steps) >= 2) or len(writes) >= 2
+        final_write = (write.get("final") or "").lower()
+        rb_final = (rb.get("final") or "").lower()
+        ans_write = clip_text(write.get("final") or "", 600)
+        ans_rb = clip_text(rb.get("final") or "", 600)
+        checks = [
+            {"name": "open_called", "passed": bool(ws), "detail": ws, "prompt": p6.JSPACE_TASK, "answer": ans_write},
+            {"name": "write_steps_at_least_2", "passed": bool(steps_ok and len(writes) >= 2),
+             "detail": len(writes), "prompt": p6.JSPACE_TASK, "answer": ans_write},
+            {"name": "read_called", "passed": bool(reads), "detail": len(reads),
+             "prompt": p6.JSPACE_TASK, "answer": ans_write},
+            {"name": "saved_has_oak", "passed": "oak" in read_text, "prompt": p6.JSPACE_TASK, "answer": ans_write},
+            {"name": "saved_has_36", "passed": "36" in read_text, "prompt": p6.JSPACE_TASK, "answer": ans_write},
+            {"name": "write_answer_has_oak", "passed": "oak" in final_write, "prompt": p6.JSPACE_TASK, "answer": ans_write},
+            {"name": "write_answer_has_36", "passed": "36" in final_write, "prompt": p6.JSPACE_TASK, "answer": ans_write},
+            {"name": "readback_read_called", "passed": bool(rb_reads), "detail": len(rb_reads),
+             "prompt": "Read the saved J-Space workspace back.", "answer": ans_rb},
+            {"name": "readback_answer_has_oak", "passed": "oak" in rb_final,
+             "prompt": "Read the saved J-Space workspace back.", "answer": ans_rb},
+            {"name": "readback_answer_has_36", "passed": "36" in rb_final,
+             "prompt": "Read the saved J-Space workspace back.", "answer": ans_rb},
+        ]
+        details = {"workspace": ws, "write_tool_sequence": [e.get("tool") for e in ev],
+                   "write_rounds": write["rounds"], "readback_tool_sequence": [e.get("tool") for e in rb_ev],
+                   "readback_rounds": rb.get("rounds") or [], "write_final": clip_text(write.get("final") or "", 800),
+                   "readback_final": clip_text(rb.get("final") or "", 800)}
+        return checks, details
+
+    def _check_full_graph(self, mode_id, primary, timings, session):
+        import phase7_plan as p7
+        gbase = self._base_url("graph")
+        notes_status = []
+        for n in p7.NOTES:
+            r = http_json("POST", gbase + "/tools/graph_add_note",
+                          {"title": n["title"], "text": n["text"], "tags": n.get("tags", "")}, timeout=30)
+            b = r.get("body") if isinstance(r.get("body"), dict) else {}
+            if r["status"] is None:
+                raise RuntimeError(f"graph service did not answer at {gbase} ({r.get('error')})")
+            exists = r["status"] == 400 and "already exists" in str(b.get("error", "")).lower()
+            if r["status"] != 200 and not exists:
+                raise RuntimeError(f"graph service could not add note {n['title']!r} "
+                                   f"(HTTP {r['status']}: {clip_text(str(b.get('error') or b), 200)})")
+            notes_status.append({"title": n["title"], "status": r["status"], "present": r["status"] == 200 or exists})
+        for l in p7.LINKS:
+            r = http_json("POST", gbase + "/tools/graph_add_link",
+                          {"source": l["source"], "target": l["target"], "relation": l["relation"]}, timeout=30)
+            b = r.get("body") if isinstance(r.get("body"), dict) else {}
+            if r["status"] is None:
+                raise RuntimeError(f"graph service did not answer at {gbase} ({r.get('error')})")
+            if r["status"] != 200 or b.get("ok") is not True:
+                raise RuntimeError(f"graph service could not add link {l['source']} -> {l['target']} "
+                                   f"(HTTP {r['status']}: {clip_text(str(b.get('error') or b), 200)})")
+        sq = http_json("POST", gbase + "/tools/graph_search", {"query": p7.QUESTION, "hops": 2}, timeout=60)
+        sb = sq.get("body") if isinstance(sq.get("body"), dict) else {}
+        best = ((sb.get("best_path") or {}).get("display")) if isinstance(sb.get("best_path"), dict) else None
+        direct_ok = sq["status"] == 200 and best == p7.EXPECTED_PATH
+        chat = self._full_tool_chat("graph", primary, p7.GRAPH_SYSTEM, p7.QUESTION, 4, 256, timings)
+        ev = chat["events"]
+        seq = [e.get("tool") for e in ev]
+        final = chat.get("final") or ""
+        low = final.lower()
+        path_in_answer = bool("orchid room" in low and "hidden store" in low and "cabinet 9" in low
+                              and "keeps" in low and ("located_in" in low or "located in" in low))
+        answer = clip_text(final, 600)
+        checks = [
+            {"name": "direct_two_hop_path_ok", "passed": bool(direct_ok), "detail": best,
+             "prompt": p7.QUESTION, "answer": clip_text(str(best), 300)},
+            {"name": "graph_tool_called", "passed": any(t in ("graph_search", "graph_get") for t in seq),
+             "detail": seq, "prompt": p7.QUESTION, "answer": answer},
+            {"name": "tool_status_200", "passed": bool(ev) and all(e.get("http_status") == 200 for e in ev),
+             "prompt": p7.QUESTION, "answer": answer},
+            {"name": "answer_has_cabinet9", "passed": "cabinet 9" in low, "prompt": p7.QUESTION, "answer": answer},
+            {"name": "answer_has_west", "passed": "west" in low, "prompt": p7.QUESTION, "answer": answer},
+            {"name": "answer_shows_path", "passed": path_in_answer, "prompt": p7.QUESTION, "answer": answer},
+            {"name": "no_error", "passed": not chat.get("truncated"), "prompt": p7.QUESTION, "answer": answer},
+        ]
+        details = {"notes_status": notes_status, "direct_best_path": best, "expected_path": p7.EXPECTED_PATH,
+                   "tool_sequence": seq, "rounds": chat["rounds"], "final": clip_text(final, 1000)}
+        return checks, details
+
+    def _check_full_catalog(self, mode_id, primary, cid, timings, session):
+        t = self.tests_by_id.get(cid)
+        if t is None:
+            raise ValueError(f"benchmark test catalog has no test {cid!r} needed by the full-system run")
+        checks = []
+        for i, check in enumerate(t["checks"], 1):
+            self._check_cancel()
+            prompt = check.get("prompt") or ""
+            body = self._full_chat(primary, [
+                {"role": "system", "content": "You are a careful assistant. Follow the user's instructions exactly."},
+                {"role": "user", "content": prompt}], int(check.get("max_tokens", 128)), timings, timeout=300)
+            choice = (body.get("choices") or [{}])[0]
+            answer = ((choice.get("message") or {}).get("content") or "")
+            ok = evaluate_answer(answer, check)
+            checks.append({"name": f"check_{i}", "passed": bool(ok), "detail": clip_text(answer, 240),
+                           "prompt": prompt, "answer": clip_text(answer, 1000)})
+        return checks, {"test_id": cid, "prompt_count": len(t["checks"])}
+
+    def _check_full_router(self, mode_id, timings, defs):
+        prompts = self.router_prompts()
+        results = []
+        checks = []
+        for p in prompts:
+            self._check_cancel()
+            t0 = time.perf_counter()
+            try:
+                actual = self._router_decide(dict(p), ask_model=True)
+            except Exception as e:
+                actual = {"error": f"{type(e).__name__}: {e}", "mode": None, "rule": None,
+                          "targets": None, "available": None}
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+            expected = {"mode": p.get("expected_mode"), "rule": p.get("expected_rule"),
+                        "targets": list(p.get("expected_targets") or [])}
+            ok = (actual.get("mode") == expected["mode"] and actual.get("rule") == expected["rule"]
+                  and list(actual.get("targets") or []) == expected["targets"])
+            if p.get("tag") in ("r07", "r08"):
+                ok = ok and actual.get("available") is True
+            slot = actual.get("slot") if isinstance(actual.get("slot"), dict) else {}
+            entry = {"tag": p.get("tag"), "text": p.get("text"), "expected": expected,
+                     "actual": {"mode": actual.get("mode"), "rule": actual.get("rule"),
+                                "targets": actual.get("targets"), "available": actual.get("available"),
+                                "slot_label": actual.get("slot_label"), "slot_error": slot.get("error"),
+                                "slot_model_ms": slot.get("model_ms"), "error": actual.get("error")},
+                     "pass": bool(ok), "elapsed_ms": elapsed_ms}
+            results.append(entry)
+            summary = json.dumps({"mode": actual.get("mode"), "rule": actual.get("rule"),
+                                  "targets": actual.get("targets"), "slot_label": actual.get("slot_label"),
+                                  "slot_error": slot.get("error")}, ensure_ascii=False)
+            checks.append({"name": str(p.get("tag")), "passed": bool(ok),
+                           "detail": f"expected mode {expected['mode']} rule {expected['rule']}",
+                           "prompt": p.get("text") or "", "answer": clip_text(summary, 1000),
+                           "elapsed_s": round(elapsed_ms / 1000, 3)})
+        details = {"prompts": results, "ask_model": True,
+                   "slot_note": ("Mode A and Mode D load a slot model. Mode B and Mode C do not load a slot model, "
+                                 "so scripts/router.py falls back to its server rules when the slot server is not running.")}
+        return checks, details
+
+    def _full_speed_probe(self, primary, timings, n=2):
+        vals = []
+        pvals = []
+        prompt = "Explain in a few sentences why the sky is blue."
+        for _ in range(n):
+            self._check_cancel()
+            body = self._full_chat(primary, [
+                {"role": "system", "content": "You are a helpful assistant. Answer in plain words."},
+                {"role": "user", "content": prompt}], 64, timings, timeout=600, ignore_eos=True)
+            tm = body.get("timings") if isinstance(body.get("timings"), dict) else {}
+            if isinstance(tm.get("predicted_per_second"), (int, float)):
+                vals.append(float(tm["predicted_per_second"]))
+            if isinstance(tm.get("prompt_per_second"), (int, float)):
+                pvals.append(float(tm["prompt_per_second"]))
+        return {"prompt": prompt, "max_tokens": 64, "runs": len(vals),
+                "output_tok_s_runs": [round(v, 3) for v in vals],
+                "output_tok_s": round(statistics.median(vals), 3) if vals else None,
+                "prompt_tok_s": round(statistics.median(pvals), 1) if pvals else None,
+                "note": "Short-chat probe from scripts/phase9_moded.py (64 forced output tokens, thinking off)."}
+
+    def _full_item(self, mode_id, spec, checks, passed, total, score, dry_run, details):
+        names = spec.get("check_names") or []
+        out_checks = []
+        for i, c in enumerate(checks, 1):
+            name = c.get("name") or (names[i - 1] if i - 1 < len(names) else f"check_{i}")
+            out_checks.append({"check": i, "name": name, "passed": bool(c.get("passed")),
+                               "detail": c.get("detail") if c.get("detail") is not None else ""})
+        return {"id": f"{mode_id}_{spec['id']}", "test_id": spec["id"],
+                "title": f"Mode {mode_id} · {spec['title']}", "mode": mode_id,
+                "group": f"Full system · Mode {mode_id}", "description": spec.get("description") or "",
+                "based_on": spec.get("based_on") or "", "requires_gpu": True,
+                "gpu_reason": "Uses the full stack on the GPU through llama-swap, memory, J-Space, graph and the router.",
+                "score": score, "checks_passed": passed, "checks_total": total,
+                "checks": out_checks, "rules": spec.get("rules") or [],
+                "details": details or {}, "dry_run": bool(dry_run)}
+
+    def _full_mode_avg(self, record, mode_id):
+        scores = [t["score"] for t in record.get("tests") or []
+                  if t.get("mode") == mode_id and isinstance(t.get("score"), (int, float))]
+        return round(sum(scores) / len(scores), 2) if scores else None
+
+    def _write_responses(self, run_dir, lines):
+        path = run_dir / "responses.jsonl"
+        tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+        with open(tmp, "w", encoding="utf-8") as f:
+            for line in lines:
+                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+        return path
+
+    def _run_full_mode(self, letter, defs, specs, record, run_dir, emit, stack):
+        mode_def = defs["modes"][letter]
+        primary = mode_def["primary"]
+        detail = {"mode": letter, "name": mode_def["name"], "group": mode_def["group"],
+                  "primary": primary, "parts": mode_def["parts"], "state": "running", "error": None,
+                  "swap": {}, "resources": {}, "router": {}, "tests": [], "average_score": None}
+        record["full_run"]["modes"].append(detail)
+        self._save_run(run_dir, record)
+        timings = []
+        session = f"full-{record['run_id']}-{letter}"
+        running_before = self._swap_running_ids()
+        g0 = self._read_gpu() or {}
+        r0 = self._read_ram() or {}
+        gpu_points = [g0.get("used_mib") if isinstance(g0.get("used_mib"), (int, float)) else None]
+        ram_points = [r0.get("used_gb") if isinstance(r0.get("used_gb"), (int, float)) else None]
+        sampler = ResourceSampler(self._read_gpu, self._read_ram, interval=0.5)
+        sampler.start()
+        try:
+            self._check_cancel()
+            load_start = time.perf_counter()
+            loaded = []
+            warm_order = [p["id"] for p in mode_def["parts"] if p["id"] != primary] + [primary]
+            for mid in warm_order:
+                self._check_cancel()
+                pt0 = time.perf_counter()
+                body = self._full_chat(mid, [{"role": "user", "content": "Reply with OK."}], 4, timings, timeout=420)
+                dt = round(time.perf_counter() - pt0, 3)
+                ch = (body.get("choices") or [{}])[0]
+                reply = ((ch.get("message") or {}).get("content") or "")[:80]
+                loaded.append({"model": mid, "load_seconds": dt, "http_status": 200, "reply_preview": reply})
+            total_load = round(time.perf_counter() - load_start, 3)
+            running_after = self._swap_running_ids()
+            if running_after is not None:
+                missing_running = [p["id"] for p in mode_def["parts"] if p["id"] not in running_after]
+                if missing_running:
+                    raise RuntimeError(f"llama-swap did not report model(s) {', '.join(missing_running)} "
+                                       f"as running for Mode {letter}")
+            members = set(mode_def["members"])
+            before_set = set(running_before or [])
+            swapped = bool(before_set and (before_set - members))
+            already = bool(before_set) and members.issubset(before_set)
+            swap = {"previous_running": running_before, "running_after": running_after,
+                    "loaded_parts": loaded, "total_load_seconds": total_load,
+                    "swap_seconds": total_load if swapped else None,
+                    "cold_load_seconds": total_load if not before_set else None,
+                    "already_loaded": bool(already),
+                    "note": ("Time from the first model request until every part of the mode was loaded "
+                             "and answered a warm-up call.")}
+            detail["swap"] = swap
+            g1 = self._read_gpu() or {}
+            r1 = self._read_ram() or {}
+            gpu_points.append(g1.get("used_mib") if isinstance(g1.get("used_mib"), (int, float)) else None)
+            ram_points.append(r1.get("used_gb") if isinstance(r1.get("used_gb"), (int, float)) else None)
+            for spec in specs:
+                self._check_cancel()
+                if spec["id"] == "router_picks":
+                    checks, details = self._check_full_router(letter, timings, defs)
+                elif spec["id"] == "memory_recall_tool":
+                    checks, details = self._check_full_memory(letter, primary, timings, session)
+                elif spec["id"] == "jspace_tool_task":
+                    checks, details = self._check_full_jspace(letter, primary, timings, session)
+                elif spec["id"] == "graph_two_hop":
+                    checks, details = self._check_full_graph(letter, primary, timings, session)
+                else:
+                    checks, details = self._check_full_catalog(letter, primary, spec.get("catalog_id"), timings, session)
+                total = len(checks)
+                passed = sum(1 for c in checks if c["passed"])
+                score = round(100.0 * passed / max(1, total), 1)
+                item = self._full_item(letter, spec, checks, passed, total, score, False, details)
+                record["tests"].append(item)
+                record["scores"][item["id"]] = score
+                detail["tests"].append(item["id"])
+                if spec["id"] == "router_picks":
+                    detail["router"] = {"checks_passed": passed, "checks_total": total, "score": score,
+                                        "ask_model": True,
+                                        "slot_note": details.get("slot_note") if isinstance(details, dict) else None}
+                for i, ch in enumerate(checks, 1):
+                    emit({"mode": letter, "test_id": item["id"], "spec": spec["id"], "check_no": i,
+                          "name": ch["name"], "prompt": clip_text(str(ch.get("prompt") or ""), 1000),
+                          "answer": clip_text(str(ch.get("answer") or ch.get("detail") or ""), 4000),
+                          "passed": bool(ch["passed"]), "elapsed_s": ch.get("elapsed_s")})
+                g1 = self._read_gpu() or {}
+                r1 = self._read_ram() or {}
+                gpu_points.append(g1.get("used_mib") if isinstance(g1.get("used_mib"), (int, float)) else None)
+                ram_points.append(r1.get("used_gb") if isinstance(r1.get("used_gb"), (int, float)) else None)
+                detail["average_score"] = self._full_mode_avg(record, letter)
+                self._update_totals(record)
+                record["updated"] = now_iso()
+                self._save_run(run_dir, record)
+            speed = self._full_speed_probe(primary, timings)
+            g1 = self._read_gpu() or {}
+            r1 = self._read_ram() or {}
+            gpu_points.append(g1.get("used_mib") if isinstance(g1.get("used_mib"), (int, float)) else None)
+            ram_points.append(r1.get("used_gb") if isinstance(r1.get("used_gb"), (int, float)) else None)
+            sampler.stop()
+            try:
+                sampler.join(timeout=2.0)
+            except Exception:
+                pass
+            gvals = [v for v in gpu_points + [sampler.gpu_max] if isinstance(v, (int, float))]
+            rvals = [v for v in ram_points + [sampler.ram_max] if isinstance(v, (int, float))]
+            peak_gpu = max(gvals) if gvals else None
+            peak_ram = max(rvals) if rvals else None
+            mark = mode_def["gpu_mark_mib"]
+            limit = self.ram_limit_gb
+            detail["resources"] = {
+                "sample_data": False, "peak_vram_mib": peak_gpu, "peak_ram_gb": peak_ram,
+                "baseline_vram_mib": g0.get("used_mib") if isinstance(g0.get("used_mib"), (int, float)) else None,
+                "baseline_ram_gb": r0.get("used_gb") if isinstance(r0.get("used_gb"), (int, float)) else None,
+                "vram_mark_mib": mark, "ram_limit_gb": limit,
+                "gpu_under_mark": (peak_gpu <= mark) if peak_gpu is not None else None,
+                "ram_under_limit": (peak_ram <= limit) if peak_ram is not None else None,
+                "output_tok_s": speed["output_tok_s"], "output_tok_s_runs": speed["output_tok_s_runs"],
+                "prompt_tok_s": speed["prompt_tok_s"], "speed_probe": speed,
+                "swap_seconds": swap["swap_seconds"], "cold_load_seconds": swap["cold_load_seconds"],
+                "sampler_samples": sampler.samples, "timings_calls": len(timings),
+                "gpu_source": "nvidia-smi memory.used (whole GPU; includes desktop apps)",
+                "ram_source": "system used RAM (finetune_service.ram_status)",
+            }
+            detail["timings"] = timings
+            detail["state"] = "complete"
+        except BenchmarkCancelled as e:
+            try:
+                sampler.stop()
+            except Exception:
+                pass
+            detail["state"] = "stopped"
+            detail["error"] = str(e) or self._cancel_reason()
+            raise
+        except Exception as e:
+            try:
+                sampler.stop()
+            except Exception:
+                pass
+            detail["state"] = "failed"
+            detail["error"] = f"{type(e).__name__}: {e}"
+            raise
+
+    def start_full_run(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        raw_mode = body.get("mode")
+        mode_key = str(raw_mode or "").strip()
+        if mode_key.lower() == "all":
+            mode_key = "all"
+        elif mode_key.lower() in ("a", "b", "c", "d"):
+            mode_key = mode_key.upper()
+        if mode_key not in ("all",) + FULL_MODE_ORDER:
+            raise ValueError(f"unknown full-system mode {raw_mode!r}; use all, A, B, C or D")
+        try:
+            dry_run = body.get("dry_run") if isinstance(body.get("dry_run"), bool) else \
+                str(body.get("dry_run") or "false").strip().lower() in ("1", "true", "yes", "on")
+        except Exception:
+            dry_run = False
+        variant = norm_variant(body.get("variant"))
+        label = body.get("label")
+        label = label.strip()[:160] if isinstance(label, str) else ""
+        fine_tune_run_id = body.get("fine_tune_run_id")
+        if fine_tune_run_id is not None:
+            fine_tune_run_id = str(fine_tune_run_id).strip() or None
+        if fine_tune_run_id and self.finetune is not None:
+            self.finetune.get_run(fine_tune_run_id)
+        defs = self.mode_defs()
+        if not defs.get("ok"):
+            err = defs.get("error") or "mode definitions are missing"
+            return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                    "dry_run_available": True, "note": "Nothing ran and no run record was made."}
+        try:
+            specs = self.full_check_specs()
+        except Exception as e:
+            raise ValueError(str(e))
+        mode_ids = list(FULL_MODE_ORDER) if mode_key == "all" else [mode_key]
+        stack = None
+        if not dry_run:
+            stack = self.full_stack_state(mode_ids)
+            if not stack["ready"]:
+                return {"ok": False, "stack_not_ready": True, "busy": bool(stack.get("busy")),
+                        "error": stack["message"], "reasons": stack["reasons"], "gpu": stack.get("gpu"),
+                        "services": stack.get("services"), "dry_run_available": True,
+                        "note": "Nothing ran and no run record was made. Press Dry run full system to check the flow with sample data."}
+        parts_by_mode = {letter: " + ".join(defs["modes"][letter]["members"]) for letter in mode_ids}
+        if mode_key == "all":
+            mode_label = "All four modes (A, B, C, D)"
+            model_label = "Full system · all four modes (A, B, C, D)"
+        else:
+            mode_label = f"Mode {mode_key} — {parts_by_mode[mode_key]}"
+            model_label = f"Full system · Mode {mode_key} ({parts_by_mode[mode_key]})"
+        self.runs_dir.mkdir(parents=True, exist_ok=True)
+        run_id = self._new_run_id()
+        run_dir = self.runs_dir / run_id
+        try:
+            self._register_run(run_id, dry_run)
+        except BenchmarkBusy as e:
+            out = self._busy_response(str(e), full=True)
+            out["error"] += "." if not out["error"].endswith(".") else ""
+            return out
+        created = now_iso()
+        t0 = time.perf_counter()
+        record = {
+            "format": "bubba-benchmark-run-v1", "kind": FULL_KIND,
+            "run_id": run_id, "created": created, "updated": created,
+            "date": created.replace("T", " "),
+            "mode": mode_key, "mode_label": mode_label, "modes": mode_ids,
+            "model": model_label, "variant": variant, "variant_label": VARIANTS[variant],
+            "dry_run": bool(dry_run), "engine": "dry_run" if dry_run else "gpu",
+            "label": label, "fine_tune_run_id": fine_tune_run_id,
+            "requires_gpu": True, "gpu": stack.get("gpu") if stack else None,
+            "tests": [], "scores": {}, "average_score": None,
+            "mode_definitions": {letter: {"name": defs["modes"][letter]["name"],
+                                          "group": defs["modes"][letter]["group"],
+                                          "members": defs["modes"][letter]["members"],
+                                          "primary": defs["modes"][letter]["primary"],
+                                          "parts": defs["modes"][letter]["parts"],
+                                          "swap": defs["modes"][letter]["swap"],
+                                          "exclusive": defs["modes"][letter]["exclusive"],
+                                          "gpu_mark_mib": defs["modes"][letter]["gpu_mark_mib"]}
+                                  for letter in mode_ids},
+            "full_run": {"checks_per_mode": [{"id": s["id"], "title": s["title"], "group": s["group"],
+                                              "checks_total": s["checks_total"], "based_on": s["based_on"]}
+                                             for s in specs],
+                         "modes": [], "router_prompts_path": str(self.root / "config" / "router-fixed-prompts.json"),
+                         "stack": ({k: stack.get(k) for k in ("services", "gpu", "llama_swap_online")} if stack else None)},
+            "state": "running" if not dry_run else "complete",
+            "note": FULL_DRY_NOTE if dry_run else FULL_REAL_NOTE,
+            "catalog": str(self.config_path),
+        }
+        try:
+            if dry_run:
+                responses = []
+                for letter in mode_ids:
+                    self._check_cancel()
+                    mode_def = defs["modes"][letter]
+                    detail = {"mode": letter, "name": mode_def["name"], "group": mode_def["group"],
+                              "primary": mode_def["primary"], "parts": mode_def["parts"],
+                              "swap": {"cold_load_seconds": None, "swap_seconds": None,
+                                       "note": "Dry run: no model was loaded and no swap happened."},
+                              "resources": full_resources_sample(),
+                              "router": {"sample_data": True}, "tests": [], "average_score": None,
+                              "state": "complete"}
+                    for spec in specs:
+                        total = spec["checks_total"]
+                        score, passed, checks = dry_score(mode_def["primary"], variant,
+                                                          {"id": f"{letter}_{spec['id']}"}, total)
+                        item = self._full_item(letter, spec, checks, passed, total, score, True,
+                                               {"sample_data": True})
+                        record["tests"].append(item)
+                        record["scores"][item["id"]] = score
+                        detail["tests"].append(item["id"])
+                        if spec["id"] == "router_picks":
+                            detail["router"] = {"checks_passed": passed, "checks_total": total,
+                                                "score": score, "sample_data": True}
+                        rules = spec.get("rules") or []
+                        for i in range(1, total + 1):
+                            rr = rules[i - 1] if i - 1 < len(rules) else {}
+                            responses.append({"dry_run": True, "sample": True, "mode": letter,
+                                              "test_id": item["id"], "spec": spec["id"], "check_no": i,
+                                              "name": item["checks"][i - 1]["name"],
+                                              "prompt": clip_text(str(rr.get("prompt") or spec.get("description") or ""), 1000),
+                                              "answer": "sample data (dry run; no model or service was called)",
+                                              "passed": bool(checks[i - 1]["passed"]),
+                                              "note": "Dry run sample line; no model was called."})
+                    detail["average_score"] = self._full_mode_avg(record, letter)
+                    record["full_run"]["modes"].append(detail)
+                    self._update_totals(record)
+                    record["updated"] = now_iso()
+                    self._save_run(run_dir, record)
+                record["state"] = "complete"
+                self._update_totals(record)
+                record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+                record["updated"] = now_iso()
+                self._save_run(run_dir, record)
+                self._write_responses(run_dir, responses)
+            else:
+                self._save_run(run_dir, record)
+                responses_path = run_dir / "responses.jsonl"
+                with open(responses_path, "a", encoding="utf-8") as resp_f:
+                    def emit(line):
+                        resp_f.write(json.dumps(line, ensure_ascii=False) + "\n")
+                        resp_f.flush()
+                    for letter in mode_ids:
+                        self._check_cancel()
+                        self._run_full_mode(letter, defs, specs, record, run_dir, emit, stack)
+                        record["updated"] = now_iso()
+                        self._save_run(run_dir, record)
+                record["state"] = "complete"
+                self._update_totals(record)
+                record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+                record["updated"] = now_iso()
+                self._save_run(run_dir, record)
+        except BenchmarkCancelled as e:
+            record["state"] = "stopped"
+            record["error"] = str(e) or "Stopped when the website closed; partial results kept."
+            self._update_totals(record)
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_run(run_dir, record)
+        except Exception as e:
+            record["state"] = "failed"
+            record["error"] = f"{type(e).__name__}: {e}"
+            self._update_totals(record)
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_run(run_dir, record)
+        finally:
+            with self._active_cond:
+                self._active.discard(run_id)
+                self._active_gpu.discard(run_id)
+                self._active_cond.notify_all()
+        out = {"ok": record["state"] == "complete", "run": record,
+               "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md"),
+               "kind": FULL_KIND}
+        if record["state"] != "complete":
+            out["stopped"] = record["state"] == "stopped"
+            out["upstream_error"] = record["state"] == "failed"
+            if record["state"] == "stopped":
+                out["error"] = f"Full-system benchmark run stopped and saved: {record.get('error')}"
+            else:
+                out["error"] = f"Full-system benchmark run failed and was saved as failed: {record.get('error')}"
+        return out
 
     # ---------- scoring and start ----------
 
@@ -498,6 +1818,13 @@ class BenchmarkService:
 
         wait = None
         if not dry_run:
+            with self._active_cond:
+                active_now = sorted(self._active_gpu)
+            if active_now:
+                return self._busy_response("benchmark run " + ", ".join(active_now) + " is already using the GPU")
+            ft_busy = self._finetune_busy()
+            if ft_busy:
+                return self._busy_response(ft_busy)
             wait = self.gpu_wait_state()
             if not wait["ready"]:
                 return {"ok": False, "waiting_for_gpu": True, "error": wait["message"],
@@ -511,10 +1838,10 @@ class BenchmarkService:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         run_id = self._new_run_id()
         run_dir = self.runs_dir / run_id
-        with self._active_cond:
-            if self.closing:
-                raise ValueError("The website is shutting down; no benchmark run started.")
-            self._active.add(run_id)
+        try:
+            self._register_run(run_id, dry_run)
+        except BenchmarkBusy as e:
+            return self._busy_response(str(e))
         created = now_iso()
         t0 = time.perf_counter()
         record = {
@@ -622,6 +1949,7 @@ class BenchmarkService:
         finally:
             with self._active_cond:
                 self._active.discard(run_id)
+                self._active_gpu.discard(run_id)
                 self._active_cond.notify_all()
         out = {"ok": record["state"] == "complete", "run": record,
                "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md")}
@@ -643,6 +1971,8 @@ class BenchmarkService:
         fine = self.get_run(fine_id)["run"]
         if base_id == fine_id:
             raise ValueError("pick two different runs to compare")
+        if self.run_kind(base) != self.run_kind(fine):
+            raise ValueError("pick two runs of the same kind: both full-system runs or both per-part runs")
         rows = []
         order = [t["id"] for t in self.tests]
         for rec in (base, fine):
@@ -669,14 +1999,20 @@ class BenchmarkService:
         avg_delta = round(avg_f - avg_b, 2) if isinstance(avg_b, (int, float)) and isinstance(avg_f, (int, float)) else None
 
         def head(rec):
-            return {"run_id": rec["run_id"], "model": rec.get("model"),
+            return {"run_id": rec["run_id"], "kind": self.run_kind(rec), "model": rec.get("model"),
+                    "mode": rec.get("mode"), "mode_label": rec.get("mode_label"),
+                    "modes": rec.get("modes"),
                     "variant": rec.get("variant"), "variant_label": rec.get("variant_label"),
                     "date": rec.get("date"), "dry_run": rec.get("dry_run"),
                     "engine": rec.get("engine"), "average_score": rec.get("average_score"),
                     "label": rec.get("label")}
-        return {"ok": True, "base": head(base), "fine_tuned": head(fine), "rows": rows,
+        any_dry = bool(base.get("dry_run") or fine.get("dry_run"))
+        note = ("At least one run is a dry run: sample scores only, no model was loaded."
+                if any_dry else "Both runs are live GPU scores from llama-swap.")
+        if self.run_kind(base) == FULL_KIND:
+            note = ("Full-system runs: " + note +
+                    " Peak VRAM, peak RAM, output tok/s and swap time are sample data in a dry run.")
+        return {"ok": True, "kind": self.run_kind(base), "base": head(base), "fine_tuned": head(fine),
+                "rows": rows,
                 "average_base": avg_b, "average_fine_tuned": avg_f, "average_delta": avg_delta,
-                "any_dry_run": bool(base.get("dry_run") or fine.get("dry_run")),
-                "note": ("At least one run is a dry run: sample scores only, no model was loaded."
-                         if (base.get("dry_run") or fine.get("dry_run"))
-                         else "Both runs are live GPU scores from llama-swap.")}
+                "any_dry_run": any_dry, "note": note}

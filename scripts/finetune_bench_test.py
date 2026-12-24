@@ -417,7 +417,7 @@ def main():
                                                              'id="bm-full-run-gpu"', 'id="bm-full-run-dry"', 'id="bm-full-notice"',
                                                              'id="bm-full-compare"', 'id="bm-full-base-run"', 'id="bm-full-fine-run"',
                                                              'Full system', 'takes much longer', 'sample data'))
-           and all(x in js for x in ('bmFullStart', 'full_system', 'stack_not_ready', 'bm-full-mode', 'runKind', 'bmResourceLine'))
+           and all(x in js for x in ('bmFullStart', 'full_system', 'bm-full-mode', 'runKind', 'bmResourceLine'))
            and 'bm-kind' in css and 'bm-full-notice' in css, {"html_ids": len(ids)})
 
         # 2. Fine-tuner options
@@ -1392,7 +1392,240 @@ def main():
            and '"/api/finetune/embedder/switch"' in ws57 and '"/api/finetune/auto-merge"' in ws57
            and "auto_merge" in js57 and "ft-auto-merge" in js57)
 
-        # 6. Benchmarks: options and GPU wait state
+            # --- pass 58: embedder switch real commands (reembed_memory.py, recall_check.py)
+        import http.server as _hs
+        import sqlite3 as _sq
+        import threading as _thr
+        import recall_check as _rcheck
+
+        _sdir = Path(__file__).resolve().parent
+        _proot = _sdir.parent
+        _ft58 = json.loads((_proot / "config" / "finetune.json").read_text(encoding="utf-8"))
+        _cmd_re = _ft58.get("embedder_reembed_command") or []
+        _cmd_rc = _ft58.get("embedder_recall_command") or []
+
+        def _p58_json(proc):
+            lines = [x for x in (proc.stdout or "").splitlines() if x.strip()]
+            return json.loads(lines[-1]) if lines else {}
+
+        _re_ok = (isinstance(_cmd_re, list) and len(_cmd_re) > 2 and "venvs" in str(_cmd_re[0]).lower()
+                  and str(_cmd_re[2]).replace("\\", "/").lower().endswith("/scripts/reembed_memory.py")
+                  and Path(_cmd_re[2]).is_file() and "{db}" in _cmd_re and "{backup}" in _cmd_re and "{model}" in _cmd_re)
+        _rc_ok = (isinstance(_cmd_rc, list) and len(_cmd_rc) > 2 and "venvs" in str(_cmd_rc[0]).lower()
+                  and str(_cmd_rc[2]).replace("\\", "/").lower().endswith("/scripts/recall_check.py")
+                  and Path(_cmd_rc[2]).is_file() and "--url" in _cmd_rc)
+        _chk_re = subprocess.run([sys.executable, "-B", str(_sdir / "reembed_memory.py"), "--check"],
+                                 capture_output=True, text=True, timeout=60)
+        _chk_rc = subprocess.run([sys.executable, "-B", str(_sdir / "recall_check.py"), "--check"],
+                                 capture_output=True, text=True, timeout=60)
+        ck("ft58_commands_set_and_scripts_exist",
+           _re_ok and _rc_ok and _chk_re.returncode == 0 and _chk_rc.returncode == 0
+           and _p58_json(_chk_re).get("ok") is True and _p58_json(_chk_rc).get("ok") is True,
+           {"reembed": _cmd_re, "recall": _cmd_rc})
+
+        _p58 = TEST_DIR / "pass58"
+        _p58.mkdir(parents=True, exist_ok=True)
+        _db58 = _p58 / "memory" / "memory.db"
+        _db58.parent.mkdir(parents=True, exist_ok=True)
+        _con = _sq.connect(str(_db58))
+        _con.executescript("CREATE TABLE facts (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, session TEXT, raw_id INTEGER, episode_id INTEGER, text TEXT, tags TEXT); CREATE TABLE chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, raw_id INTEGER, fact_id INTEGER, text TEXT, token_count INTEGER, embedding TEXT, dim INTEGER);")
+        _rows58 = ["The launch code is cedar-42.", "Second memory row.", "Third row FAIL text."]
+        for _i, _txt in enumerate(_rows58, 1):
+            _con.execute("INSERT INTO facts(id,ts,text) VALUES (?,?,?)", (_i, "t", _txt))
+            _con.execute("INSERT INTO chunks(id,ts,raw_id,fact_id,text,token_count,embedding,dim) VALUES (?,?,?,?,?,?,?,?)",
+                         (_i, "t", 1, _i, _txt, 3, json.dumps([0.1] * 1024), 1024))
+        _con.commit()
+        _con.close()
+        _bk58_dir = _p58 / "backups" / "auto-merge" / "embedder_06b" / "db-test"
+        _bk58_dir.mkdir(parents=True, exist_ok=True)
+        _bk58 = _bk58_dir / "memory.db"
+        import shutil as _sh58
+        _sh58.copy2(_db58, _bk58)
+
+        class _FakeMem(_hs.BaseHTTPRequestHandler):
+            mode = {"fail": False, "top1fail": False}
+            hits = {"count": 0}
+
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                _FakeMem.hits["count"] += 1
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = json.loads(self.rfile.read(n) or b"{}")
+                except Exception:
+                    body = {}
+                if self.path.startswith("/v1/embeddings"):
+                    texts = body.get("input") or []
+                    if isinstance(texts, str):
+                        texts = [texts]
+                    if _FakeMem.mode["fail"] and any("FAIL" in str(x) for x in texts):
+                        out = b'{"error":"fake embed failure"}'
+                        self.send_response(500)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(out)))
+                        self.end_headers()
+                        self.wfile.write(out)
+                        return
+                    data = {"data": [{"index": i, "embedding": [0.25] * 1024} for i in range(len(texts))]}
+                    out = json.dumps(data).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
+                if self.path.startswith("/tools/memory_search"):
+                    txt = str(body.get("query") or "")
+                    exp = {q: a for _qid, q, a in _rcheck.RECALL_QUERIES}.get(txt)
+                    good = f"The fact says {exp}." if exp else "unknown"
+                    res = [{"rank": 1, "text": good}, {"rank": 2, "text": "other memory"}, {"rank": 3, "text": "more memory"}]
+                    if exp and txt == _rcheck.RECALL_QUERIES[0][1] and _FakeMem.mode["top1fail"]:
+                        res[0]["text"] = "unrelated row"
+                        res[1]["text"] = good
+                    out = json.dumps({"ok": True, "results": res}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
+                out = b'{"ok":false,"error":"unexpected path"}'
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        _srv58 = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _FakeMem)
+        _port58 = _srv58.server_address[1]
+        _thr58 = _thr.Thread(target=_srv58.serve_forever, daemon=True)
+        _thr58.start()
+        _url58 = f"http://127.0.0.1:{_port58}"
+        try:
+            _sha_db58 = sha_file(_db58)
+            _re_script = str(_sdir / "reembed_memory.py")
+            _rc_script = str(_sdir / "recall_check.py")
+
+            def _run_re(*extra):
+                return subprocess.run([sys.executable, "-B", _re_script, "--db", str(_db58), "--embed-url", _url58, *extra],
+                                      capture_output=True, text=True, cwd=str(_proot), timeout=180)
+
+            def _run_rc(*extra):
+                return subprocess.run([sys.executable, "-B", _rc_script, "--url", _url58, *extra],
+                                      capture_output=True, text=True, cwd=str(_proot), timeout=180)
+
+            # 1. re-embed refuses without a backup (missing arg and missing file).
+            _nobk = _run_re()
+            _missbk = _run_re("--backup", str(_p58 / "no-such-backup.db"))
+            ck("ft58_reembed_refuses_without_backup",
+               _nobk.returncode != 0 and _p58_json(_nobk).get("ok") is False and "refused" in str(_p58_json(_nobk).get("error"))
+               and _missbk.returncode != 0 and "missing" in str(_p58_json(_missbk).get("error")).lower()
+               and sha_file(_db58) == _sha_db58,
+               {"no_arg": _p58_json(_nobk), "missing": _p58_json(_missbk)})
+
+            # 2. plan-only counts rows, prints the plan and touches nothing.
+            _before_files = sorted(str(p.relative_to(_p58)) for p in _p58.rglob("*") if p.is_file())
+            _plan = _run_re("--plan-only")
+            _after_files = sorted(str(p.relative_to(_p58)) for p in _p58.rglob("*") if p.is_file())
+            ck("ft58_reembed_plan_only_touches_nothing",
+               _plan.returncode == 0 and _p58_json(_plan).get("ok") is True and _p58_json(_plan).get("plan_only") is True
+               and _p58_json(_plan).get("rows_before") == 3 and _p58_json(_plan).get("vector_size") == 1024
+               and _before_files == _after_files and sha_file(_db58) == _sha_db58,
+               {"plan": _p58_json(_plan), "files_same": _before_files == _after_files})
+
+            # 3. a failed row leaves the database unchanged (no transaction started).
+            _FakeMem.mode["fail"] = True
+            _fail = _run_re("--backup", str(_bk58), "--batch-size", "2")
+            _FakeMem.mode["fail"] = False
+            _con = _sq.connect(str(_db58))
+            _emb_after_fail = json.loads(_con.execute("SELECT embedding FROM chunks WHERE id=1").fetchone()[0])
+            _con.close()
+            ck("ft58_reembed_failed_row_leaves_db_unchanged",
+               _fail.returncode != 0 and _p58_json(_fail).get("ok") is False
+               and sha_file(_db58) == _sha_db58 and _emb_after_fail == [0.1] * 1024,
+               {"result": _p58_json(_fail), "sha_same": sha_file(_db58) == _sha_db58})
+
+            # 4. success: all rows re-embedded in one transaction, old and new vectors kept, backup untouched.
+            _bk_sha = sha_file(_bk58)
+            _okrun = _run_re("--backup", str(_bk58), "--batch-size", "2")
+            _rj = _p58_json(_okrun)
+            _con = _sq.connect(str(_db58))
+            _new_embs = _con.execute("SELECT embedding, dim FROM chunks ORDER BY id").fetchall()
+            _con.close()
+            _new_vecs_ok = all(len(json.loads(e[0])) == 1024 and json.loads(e[0])[0] == 0.25 and e[1] == 1024 for e in _new_embs)
+            _old_jsonl = _bk58_dir / "old-vectors.jsonl"
+            _new_jsonl = _bk58_dir / "new-vectors.jsonl"
+            _old_lines = _old_jsonl.read_text(encoding="utf-8").splitlines() if _old_jsonl.is_file() else []
+            _new_lines = _new_jsonl.read_text(encoding="utf-8").splitlines() if _new_jsonl.is_file() else []
+            ck("ft58_reembed_success_updates_and_keeps_vectors",
+               _okrun.returncode == 0 and _rj.get("ok") is True and _rj.get("rows_before") == 3 and _rj.get("rows_after") == 3
+               and _rj.get("rows") == 3 and _rj.get("dim") == 1024 and _rj.get("vector_size") == 1024
+               and _new_vecs_ok and len(_old_lines) == 3 and len(_new_lines) == 3
+               and json.loads(_old_lines[0]).get("embedding") == [0.1] * 1024
+               and len(json.loads(_new_lines[0]).get("embedding")) == 1024 and sha_file(_bk58) == _bk_sha,
+               {"result": _rj, "old_lines": len(_old_lines), "new_lines": len(_new_lines)})
+
+            # 5. the switch passes the real db and backup paths to both configured commands.
+            _sw = TEST_DIR / "pass58-switch"
+            if _sw.exists():
+                _sh58.rmtree(_sw)
+            (_sw / "config").mkdir(parents=True, exist_ok=True)
+            (_sw / "memory").mkdir(parents=True, exist_ok=True)
+            (_sw / "models").mkdir(parents=True, exist_ok=True)
+            _hdr = b"GGUF" + (3).to_bytes(4, "little") + b"\x00" * 64 + b"FAKE-EMBED"
+            (_sw / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf").write_bytes(_hdr)
+            (_sw / "config" / "memory.json").write_text(json.dumps({"models": {"embed": {"path": "models/old-embed.gguf"}}}), encoding="utf-8")
+            _sw_cfg = json.loads((_sw / "config" / "finetune.json").read_text(encoding="utf-8")) if (_sw / "config" / "finetune.json").is_file() else {}
+            _sw_cfg["auto_merge"] = True
+            _sw_cfg["embedder_reembed_command"] = [sys.executable, "-B", str(_sdir / "reembed_memory.py"),
+                                                   "--db", "{db}", "--backup", "{backup}", "--model", "{model}", "--plan-only"]
+            _sw_cfg["embedder_recall_command"] = [sys.executable, "-B", str(_sdir / "recall_check.py"), "--plan-only"]
+            (_sw / "config" / "finetune.json").write_text(json.dumps(_sw_cfg), encoding="utf-8")
+            _con = _sq.connect(str(_sw / "memory" / "memory.db"))
+            _con.executescript("CREATE TABLE facts (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT); CREATE TABLE chunks (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT, embedding TEXT, dim INTEGER);")
+            _con.execute("INSERT INTO facts(id,text) VALUES (1,'a')")
+            _con.execute("INSERT INTO chunks(id,text,embedding,dim) VALUES (1,'a',?,1024)", (json.dumps([0.1] * 1024),))
+            _con.commit()
+            _con.close()
+            _sw_res = am.switch_embedder(_sw, _sw_cfg, regenerate=False)
+            _rr = (_sw_res or {}).get("reembed") or {}
+            _rcc = (_sw_res or {}).get("recall") or {}
+            ck("ft58_switch_runs_configured_commands_with_paths",
+               _sw_res.get("ok") is True and _rr.get("plan_only") is True and _rr.get("backup_exists") is True
+               and str(_rr.get("db", "")).replace("\\", "/").lower().endswith("/pass58-switch/memory/memory.db")
+               and _rcc.get("plan_only") is True and _rcc.get("total_runs") == 18,
+               {"result": {"ok": _sw_res.get("ok"), "error": _sw_res.get("error")}, "reembed": _rr, "recall": _rcc})
+
+            # 6. recall check passes at baseline and exits non-zero below baseline.
+            _FakeMem.hits["count"] = 0
+            _rc_plan = _run_rc("--plan-only", "--set", "120")
+            _hits_after_plan = _FakeMem.hits["count"]
+            _rc_pass = _run_rc("--set", "18")
+            _FakeMem.mode["top1fail"] = True
+            _rc_fail = _run_rc("--set", "18")
+            _FakeMem.mode["top1fail"] = False
+            _rc_plan18 = _run_rc("--plan-only")
+            _pjp = _p58_json(_rc_pass)
+            _pjf = _p58_json(_rc_fail)
+            _pj120 = _p58_json(_rc_plan)
+            ck("ft58_recall_check_baseline_and_nonzero_below",
+               _rc_pass.returncode == 0 and _pjp.get("ok") is True and _pjp.get("top1") == 18 and _pjp.get("top3") == 18
+               and _pjp.get("top1_score") == "18/18" and _pjp.get("top3_score") == "18/18"
+               and _rc_fail.returncode != 0 and _pjf.get("ok") is False and _pjf.get("top1") == 17 and _pjf.get("top3") == 18
+               and "below the baseline" in str(_pjf.get("error"))
+               and _rc_plan.returncode == 0 and _pj120.get("plan_only") is True and _pj120.get("distractor_facts") == 112
+               and _pj120.get("total_runs") == 18 and _hits_after_plan == 0
+               and _rc_plan18.returncode == 0 and _p58_json(_rc_plan18).get("plan_only") is True,
+               {"pass": {"top1": _pjp.get("top1"), "top3": _pjp.get("top3")},
+                "fail": {"top1": _pjf.get("top1"), "top3": _pjf.get("top3"), "error": _pjf.get("error")},
+                "plan120": {"distractors": _pj120.get("distractor_facts"), "hits": _hits_after_plan}})
+        finally:
+            _srv58.shutdown()
+            _srv58.server_close()
+
+    # 6. Benchmarks: options and GPU wait state
         st, bopts = client.req("GET", "/api/benchmarks/options")
         bo = bopts or {}
         tests = bo.get("tests") or []
@@ -1549,6 +1782,257 @@ def main():
            and (fail_dir / "run.md").is_file(), {"state": fail_run.get("state"), "tests": fail_run.get("tests_count"), "error": str(fail_saved.get("error"))[:120]})
         FakeSwapHandler.fail_marker = None
 
+        # 10d. Full-system benchmark: options, dry runs, refusals, compare and fake-stack real runs
+        FakeSwapHandler.extra_models = ["bubba-4b", "bubba-slot", "bubba-4b-coding", "bubba-9b",
+                                        "bubba-9b-long", "bubba-4b-256k", "bubba-slot-256k"]
+        FakeSwapHandler.running_models = []
+        FakeSwapHandler.pause_warmup_s = 0.0
+        mem_srv, mem_url = start_fake_server(MemoryHandler)
+        js_srv, js_url = start_fake_server(JspaceHandler)
+        gr_srv, gr_url = start_fake_server(GraphHandler)
+        extra_servers += [mem_srv, js_srv, gr_srv]
+        full_up = {"llama_swap": fake_url, "memory": mem_url, "jspace": js_url, "graph": gr_url}
+        full_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_full", full_up, chat_models=[],
+                                       finetune_service=None, config_path=ROOT / "config" / "benchmark-tests.json",
+                                       ram_limit_gb=19.2)
+        gpu_box = {"v": 5000}
+        ram_box = {"v": 12.0}
+
+        def read_gpu_stub():
+            gpu_box["v"] = min(5200, gpu_box["v"] + 25)
+            return {"ok": True, "used_mib": gpu_box["v"], "total_mib": 12288,
+                    "free_mib": 12288 - gpu_box["v"], "util_pct": 40}
+
+        def read_ram_stub():
+            ram_box["v"] = min(12.5, ram_box["v"] + 0.05)
+            return {"ok": True, "total_gb": 31.94, "avail_gb": round(31.94 - ram_box["v"], 2),
+                    "used_gb": round(ram_box["v"], 2)}
+
+        full_svc.gpu_wait_state = ready_stub
+        full_svc._read_gpu = read_gpu_stub
+        full_svc._read_ram = read_ram_stub
+        router_calls = []
+
+        def fake_decide(p, ask_model=True):
+            router_calls.append((p.get("tag"), ask_model))
+            return {"mode": p.get("expected_mode"), "rule": p.get("expected_rule"),
+                    "targets": list(p.get("expected_targets") or []), "available": True,
+                    "slot": {"error": None}, "slot_label": None}
+
+        full_svc._router_decide = fake_decide
+        pp_res = full_svc.start_run({"model": "bubba-4b", "variant": "base", "tests": ["code_fix"], "dry_run": True})
+        pp_run = (pp_res or {}).get("run") or {}
+        ck("bm_part_run_shape_unchanged", pp_res.get("ok") is True and "kind" not in pp_run
+           and full_svc.run_kind(pp_run) == "per_part" and len(pp_run.get("tests") or []) == 1
+           and pp_run["tests"][0].get("id") == "code_fix" and "mode" not in pp_run["tests"][0],
+           {"keys": sorted(pp_run.keys())[:8]})
+        opts_f = full_svc.options()
+        fo = opts_f.get("full_system") or {}
+        fo_modes = [m.get("id") for m in (fo.get("modes") or [])]
+        mode_a = next((m for m in fo.get("modes") or [] if m.get("id") == "A"), {})
+        ck("bm_full_options_modes_and_stack", opts_f.get("ok") is True and fo.get("available") is True
+           and fo_modes == ["all", "A", "B", "C", "D"] and fo.get("ready") is True
+           and [s.get("id") for s in (fo.get("checks_per_mode") or [])] == ["memory_recall_tool", "jspace_tool_task",
+                                                                           "graph_two_hop", "tool_json", "code_fix",
+                                                                           "math_steps", "router_picks"]
+           and sum(s.get("checks_total") or 0 for s in fo.get("checks_per_mode") or []) == 39
+           and mode_a.get("checks_total") == 39 and mode_a.get("group") == "main-4k"
+           and {p.get("id") for p in (mode_a.get("parts") or [])} == {"bubba-4b", "bubba-slot"}
+           and (fo.get("modes") or [{}])[0].get("checks_total") == 156,
+           {"modes": fo_modes, "ready": fo.get("ready"), "reasons": fo.get("reasons")})
+        st_fo, fo_body = client.req("GET", "/api/benchmarks/options")
+        full_opt = (fo_body or {}).get("full_system") or {}
+        api_reasons = " | ".join(str(x) for x in (full_opt.get("reasons") or []))
+        ck("bm_full_api_options_stack_down", st_fo == 200 and [m.get("id") for m in (full_opt.get("modes") or [])] == ["all", "A", "B", "C", "D"]
+           and full_opt.get("available") is True and full_opt.get("ready") is False
+           and all(k in api_reasons for k in ("llama-swap", "memory", "J-Space", "graph")),
+           {"ready": full_opt.get("ready"), "reasons": api_reasons[:300]})
+        st_wait_full, wait_full = client.req("POST", "/api/benchmarks/run",
+                                            {"kind": "full_system", "mode": "A", "variant": "base", "dry_run": False})
+        wf_reasons = " | ".join(str(x) for x in ((wait_full or {}).get("reasons") or []))
+        ck("bm_full_api_stack_down_409", st_wait_full == 409 and (wait_full or {}).get("stack_not_ready") is True
+           and (wait_full or {}).get("ok") is False and "llama-swap" in wf_reasons and "memory" in wf_reasons
+           and "J-Space" in wf_reasons and "graph" in wf_reasons,
+           {"status": st_wait_full, "reasons": wf_reasons[:300]})
+        st_unk_full, unk_full = client.req("POST", "/api/benchmarks/run",
+                                           {"kind": "full_system", "mode": "Z", "dry_run": True})
+        ck("bm_full_api_unknown_mode_400", st_unk_full == 400 and "unknown full-system mode" in str((unk_full or {}).get("error", "")).lower()
+           and all(x in str((unk_full or {}).get("error", "")) for x in ("all", "A", "B", "C", "D")),
+           {"status": st_unk_full, "error": str((unk_full or {}).get("error"))[:160]})
+        st_lr_full, lr_full = client.req("GET", "/api/benchmarks/runs")
+        ck("bm_full_refusals_create_no_run", st_lr_full == 200 and lr_full.get("count") == 3
+           and all(r.get("kind") != "full_system" for r in lr_full.get("runs") or []),
+           {"count": lr_full.get("count")})
+        dry_all = full_svc.start_full_run({"mode": "all", "variant": "base", "dry_run": True, "label": "full dry all"})
+        dry_all_run = (dry_all or {}).get("run") or {}
+        dry_dir = full_svc.runs_dir / str(dry_all_run.get("run_id"))
+        dry_files_ok = all((dry_dir / n).is_file() for n in ("run.json", "run.md", "responses.jsonl"))
+        dry_json = json.loads((dry_dir / "run.json").read_text(encoding="utf-8")) if (dry_dir / "run.json").is_file() else {}
+        dry_lines = [json.loads(x) for x in (dry_dir / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()] if (dry_dir / "responses.jsonl").is_file() else []
+        dry_md = (dry_dir / "run.md").read_text(encoding="utf-8") if (dry_dir / "run.md").is_file() else ""
+        dry_modes = (dry_json.get("full_run") or {}).get("modes") or []
+        dry_items = dry_json.get("tests") or []
+        ck("bm_full_dry_saved_and_sample_data", (dry_all or {}).get("ok") is True and dry_all.get("kind") == "full_system"
+           and dry_json.get("kind") == "full_system" and dry_json.get("mode") == "all"
+           and dry_json.get("modes") == ["A", "B", "C", "D"] and dry_json.get("dry_run") is True
+           and dry_json.get("tests_count") == 28 and len(dry_json.get("scores") or {}) == 28
+           and len(dry_items) == 28 and len(dry_lines) == 156 and len(dry_modes) == 4 and dry_files_ok
+           and sum(it.get("checks_total") or 0 for it in dry_items) == 156
+           and all(it.get("dry_run") is True for it in dry_items)
+           and all(it.get("score") == round(100.0 * (it.get("checks_passed") or 0) / max(1, it.get("checks_total") or 0), 1)
+                   and len(it.get("checks") or []) == it.get("checks_total") for it in dry_items)
+           and all((m.get("resources") or {}).get("sample_data") is True and (m.get("swap") or {}).get("swap_seconds") is None
+                   and (m.get("swap") or {}).get("cold_load_seconds") is None for m in dry_modes)
+           and all("sample" in str(x.get("note", "")).lower() and x.get("dry_run") is True for x in dry_lines)
+           and "sample" in str(dry_json.get("note", "")).lower() and "no model was loaded" in str(dry_json.get("note", "")).lower()
+           and all(x in dry_md for x in ("# Full-system benchmark run", "Mode: All four modes (A, B, C, D)",
+                                          "Dry run (sample data", "## Scores by mode", "## Mode resources",
+                                          "## Router picks", "dry run sample data; no router was called",
+                                          "## Test rules", "Mode definitions: config/llama-swap.yaml")),
+           {"count": len(dry_items), "lines": len(dry_lines), "md": len(dry_md)})
+        full_hashes = {"json": sha_file(dry_dir / "run.json"), "md": sha_file(dry_dir / "run.md"),
+                       "resp": sha_file(dry_dir / "responses.jsonl")}
+        dry_a_base = full_svc.start_full_run({"mode": "A", "variant": "base", "dry_run": True})
+        dry_a_fine = full_svc.start_full_run({"mode": "A", "variant": "fine_tuned", "dry_run": True})
+        dry_a_base_run = (dry_a_base or {}).get("run") or {}
+        dry_a_fine_run = (dry_a_fine or {}).get("run") or {}
+        ck("bm_full_dry_single_mode_own_folder", len(dry_a_base_run.get("modes") or []) == 1 and dry_a_base_run.get("tests_count") == 7
+           and sum(it.get("checks_total") or 0 for it in dry_a_base_run.get("tests") or []) == 39
+           and len({dry_all_run.get("run_id"), dry_a_base_run.get("run_id"), dry_a_fine_run.get("run_id")}) == 3
+           and all(sha_file(dry_dir / n) == h for n, h in (("run.json", full_hashes["json"]), ("run.md", full_hashes["md"]),
+                                                           ("responses.jsonl", full_hashes["resp"]))),
+           {"run": dry_a_base_run.get("run_id"), "tests": dry_a_base_run.get("tests_count")})
+        cmp_full = full_svc.compare(dry_a_base_run.get("run_id"), dry_a_fine_run.get("run_id"))
+        cmp_rows = cmp_full.get("rows") or []
+        ck("bm_full_compare_base_vs_fine", cmp_full.get("ok") is True and cmp_full.get("kind") == "full_system"
+           and len(cmp_rows) == 7 and cmp_full.get("any_dry_run") is True
+           and "Full-system runs" in str(cmp_full.get("note", "")) and "sample" in str(cmp_full.get("note", "")).lower()
+           and all(r.get("delta") == round((r.get("fine_tuned_score") or 0) - (r.get("base_score") or 0), 1) for r in cmp_rows)
+           and cmp_full.get("average_delta") == round((dry_a_fine_run.get("average_score") or 0) - (dry_a_base_run.get("average_score") or 0), 2)
+           and all(str(r.get("test_id", "")).startswith("A_") for r in cmp_rows),
+           {"rows": len(cmp_rows), "avg_delta": cmp_full.get("average_delta")})
+        mixed_err = ""
+        try:
+            full_svc.compare(dry_a_base_run.get("run_id"), pp_run.get("run_id"))
+        except ValueError as e:
+            mixed_err = str(e)
+        ck("bm_full_compare_refuses_mixed_kinds", "same kind" in mixed_err.lower(), {"error": mixed_err})
+        unknown_err = ""
+        try:
+            full_svc.start_full_run({"mode": "Q", "dry_run": True})
+        except ValueError as e:
+            unknown_err = str(e)
+        ck("bm_full_unknown_mode_refused", "unknown full-system mode" in unknown_err.lower()
+           and all(x in unknown_err for x in ("all", "A", "B", "C", "D")), {"error": unknown_err})
+        down_svc = bm.BenchmarkService(ROOT, TEST_DIR / "data_down",
+                                       {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                                        "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                                       chat_models=[], finetune_service=None,
+                                       config_path=ROOT / "config" / "benchmark-tests.json")
+        down_svc.gpu_wait_state = lambda: {"ready": False, "reasons": ["llama-swap is not running at http://127.0.0.1:1"],
+                                           "message": "stack down", "gpu": {"ok": False},
+                                           "llama_swap_online": False, "llama_swap_url": "http://127.0.0.1:1"}
+        down_res = down_svc.start_full_run({"mode": "A", "dry_run": False})
+        down_reasons = " | ".join(str(x) for x in ((down_res or {}).get("reasons") or []))
+        ck("bm_full_stack_down_refused_names_missing", (down_res or {}).get("ok") is False and down_res.get("stack_not_ready") is True
+           and down_res.get("busy") is False
+           and all(k in down_reasons for k in ("llama-swap", "memory", "J-Space", "graph"))
+           and not down_svc.runs_dir.exists(), {"reasons": down_reasons[:240]})
+
+        # Real full-system path through the fake stack: all four modes, then one mode, plus a busy refusal.
+        FakeSwapHandler.running_models = []
+        FakeSwapHandler.pause_warmup_s = 0.5
+        holder = {}
+
+        def run_all_modes():
+            holder["res"] = full_svc.start_full_run({"mode": "all", "variant": "base", "dry_run": False,
+                                                      "label": "fake stack all modes"})
+
+        th = threading.Thread(target=run_all_modes, daemon=True)
+        th.start()
+        active_seen = wait_for(lambda: bool(full_svc._active_gpu), timeout=6)
+        busy_full = full_svc.start_full_run({"mode": "B", "dry_run": False})
+        busy_part = full_svc.start_run({"model": "bubba-4b", "tests": ["code_fix"], "dry_run": False})
+        ck("bm_full_busy_refused", bool(active_seen) and (busy_full or {}).get("ok") is False
+           and busy_full.get("busy") is True and busy_full.get("stack_not_ready") is True and busy_full.get("run") is None
+           and (busy_part or {}).get("ok") is False and busy_part.get("busy") is True and busy_part.get("run") is None
+           and "GPU" in str(busy_part.get("error", "")),
+           {"full": str((busy_full or {}).get("error", ""))[:120], "part": str((busy_part or {}).get("error", ""))[:120]})
+        th.join(timeout=120)
+        FakeSwapHandler.pause_warmup_s = 0.0
+        all_real = holder.get("res") or {}
+        all_real_run = all_real.get("run") or {}
+        all_dir = full_svc.runs_dir / str(all_real_run.get("run_id"))
+        all_json = json.loads((all_dir / "run.json").read_text(encoding="utf-8")) if (all_dir / "run.json").is_file() else {}
+        all_lines = [json.loads(x) for x in (all_dir / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()] if (all_dir / "responses.jsonl").is_file() else []
+        all_md = (all_dir / "run.md").read_text(encoding="utf-8") if (all_dir / "run.md").is_file() else ""
+        all_modes = (all_json.get("full_run") or {}).get("modes") or []
+        router_calls_at_all = len(router_calls)
+        bad_items = [(t.get("id"), t.get("checks_passed"), t.get("checks_total"),
+                      [c.get("name") for c in t.get("checks") or [] if not c.get("passed")])
+                     for t in all_json.get("tests") or [] if t.get("score") != 100.0]
+        ck("bm_full_real_fake_stack_all_modes", (all_real or {}).get("ok") is True and all_json.get("state") == "complete"
+           and all_json.get("kind") == "full_system" and all_json.get("dry_run") is False
+           and all_json.get("modes") == ["A", "B", "C", "D"] and all_json.get("tests_count") == 28
+           and sum(it.get("checks_total") or 0 for it in all_json.get("tests") or []) == 156
+           and all_json.get("average_score") == 100.0 and len(all_lines) == 156
+           and len(all_modes) == 4 and router_calls_at_all == 56
+           and not bad_items and all(m.get("state") == "complete" for m in all_modes)
+           and all(sw.get("loaded_parts") for sw in [m.get("swap") or {} for m in all_modes])
+           and (all_dir / "responses.jsonl").is_file() and (all_dir / "run.md").is_file()
+           and "## Router picks" in all_md and "Mode A router picks (14/14)" in all_md,
+           {"state": all_json.get("state"), "avg": all_json.get("average_score"), "lines": len(all_lines),
+            "calls": router_calls_at_all, "bad": bad_items[:5]})
+
+        def swap_info(mode):
+            return next((m for m in all_modes if m.get("mode") == mode), {})
+
+        sw_a = swap_info("A").get("swap") or {}
+        sw_b = swap_info("B").get("swap") or {}
+        sw_c = swap_info("C").get("swap") or {}
+        sw_d = swap_info("D").get("swap") or {}
+        res_a = swap_info("A").get("resources") or {}
+        res_c = swap_info("C").get("resources") or {}
+        ck("bm_full_real_resources_and_swap", sw_a.get("cold_load_seconds") is not None and sw_a.get("swap_seconds") is None
+           and sw_b.get("swap_seconds") is not None and sw_c.get("swap_seconds") is not None and sw_d.get("swap_seconds") is not None
+           and all((swap_info(x).get("swap") or {}).get("cold_load_seconds") is None for x in ("B", "C", "D"))
+           and res_a.get("sample_data") is False and res_a.get("peak_vram_mib") is not None
+           and 5000 <= res_a.get("peak_vram_mib") <= 11250 and res_a.get("gpu_under_mark") is True
+           and res_a.get("peak_ram_gb") is not None and 12.0 <= res_a.get("peak_ram_gb") <= 19.2
+           and res_a.get("ram_under_limit") is True
+           and res_a.get("output_tok_s") == 55.5 and res_a.get("output_tok_s_runs") == [55.5, 55.5]
+           and res_a.get("swap_seconds") is None and res_a.get("cold_load_seconds") == sw_a.get("cold_load_seconds")
+           and res_a.get("vram_mark_mib") == 11250 and res_a.get("ram_limit_gb") == 19.2
+           and res_c.get("vram_mark_mib") == 12288 and res_c.get("swap_seconds") == sw_c.get("swap_seconds"),
+           {"A": sw_a.get("cold_load_seconds"), "B": sw_b.get("swap_seconds"), "C": sw_c.get("swap_seconds"),
+            "D": sw_d.get("swap_seconds"),
+            "resA": {k: res_a.get(k) for k in ("peak_vram_mib", "peak_ram_gb", "output_tok_s")}})
+        FakeSwapHandler.running_models = []
+        single_res = full_svc.start_full_run({"mode": "A", "variant": "base", "dry_run": False, "label": "single A"})
+        single_run = (single_res or {}).get("run") or {}
+        single_dir = full_svc.runs_dir / str(single_run.get("run_id"))
+        single_saved = json.loads((single_dir / "run.json").read_text(encoding="utf-8")) if (single_dir / "run.json").is_file() else {}
+        single_mode0 = ((single_saved.get("full_run") or {}).get("modes") or [{}])[0]
+        ck("bm_full_real_single_mode_record", (single_res or {}).get("ok") is True and single_saved.get("mode") == "A"
+           and single_saved.get("modes") == ["A"] and single_saved.get("tests_count") == 7
+           and sum(it.get("checks_total") or 0 for it in single_saved.get("tests") or []) == 39
+           and str(single_saved.get("model", "")).startswith("Full system · Mode A") and "bubba-4b" in str(single_saved.get("model"))
+           and "bubba-slot" in str(single_saved.get("model")) and set(single_saved.get("mode_definitions") or {}) == {"A"}
+           and {p.get("id") for p in single_mode0.get("parts") or []} == {"bubba-4b", "bubba-slot"}
+           and single_saved.get("date") and single_saved.get("kind") == "full_system"
+           and len(single_saved.get("scores") or {}) == 7
+           and (single_dir / "responses.jsonl").is_file() and (single_dir / "run.md").is_file()
+           and (single_mode0.get("swap") or {}).get("cold_load_seconds") is not None
+           and full_svc.run_kind(single_saved) == "full_system" and full_svc.run_kind(pp_run) == "per_part"
+           and "kind" not in pp_run,
+           {"mode": single_saved.get("mode"), "tests": single_saved.get("tests_count"),
+            "model": single_saved.get("model")})
+        full_runs_after = {p.name for p in full_svc.runs_dir.iterdir() if p.is_dir()}
+        ck("bm_full_runs_never_overwrite_old", len(full_runs_after) == 6
+           and all(sha_file(dry_dir / n) == h for n, h in (("run.json", full_hashes["json"]), ("run.md", full_hashes["md"]),
+                                                           ("responses.jsonl", full_hashes["resp"]))),
+           {"folders": sorted(full_runs_after)})
+
         # 11. Restart proves records live on disk
         st_l2, lr = client.req("GET", "/api/benchmarks/runs")
         ck("bm_list_runs_from_disk", st_l2 == 200 and lr.get("count") == 3 and {base_id, fine_id, third_run.get("run_id")}.issubset({r.get("run_id") for r in lr.get("runs", [])}))
@@ -1560,6 +2044,45 @@ def main():
         st_r2, br_after = client.req("GET", "/api/benchmarks/runs")
         ck("restart_keeps_finetune_runs", st_r1 == 200 and fr_after.get("count") == 2 and any(r.get("run_id") == rid and r.get("state") == "completed" for r in fr_after.get("runs", [])))
         ck("restart_keeps_benchmark_runs", st_r2 == 200 and br_after.get("count") == 3 and any(r.get("run_id") == base_id for r in br_after.get("runs", [])) and any(r.get("run_id") == fine_id for r in br_after.get("runs", [])))
+
+        # 11a. Full-system runs through the website API: dry runs saved in own folders, listed apart, compare kept separate.
+        st_fb, fb_res = client.req("POST", "/api/benchmarks/run",
+                                   {"kind": "full_system", "mode": "A", "variant": "base", "label": "full dry base", "dry_run": True})
+        fb_run = (fb_res or {}).get("run") or {}
+        fb_dir = TEST_DIR / "data" / "benchmarks" / "runs" / str(fb_run.get("run_id"))
+        st_ff, ff_res = client.req("POST", "/api/benchmarks/run",
+                                   {"kind": "full_system", "mode": "A", "variant": "fine_tuned", "label": "full dry fine", "dry_run": True})
+        ff_run = (ff_res or {}).get("run") or {}
+        ff_dir = TEST_DIR / "data" / "benchmarks" / "runs" / str(ff_run.get("run_id"))
+        api_full_ok = (st_fb == 200 and st_ff == 200 and (fb_res or {}).get("kind") == "full_system"
+                       and fb_run.get("kind") == "full_system" and fb_run.get("mode") == "A" and fb_run.get("modes") == ["A"]
+                       and fb_run.get("tests_count") == 7 and fb_run.get("dry_run") is True
+                       and sum(it.get("checks_total") or 0 for it in fb_run.get("tests") or []) == 39
+                       and fb_run.get("run_id") not in (base_id, fine_id, third_run.get("run_id"), ff_run.get("run_id"))
+                       and all((fb_dir / n).is_file() for n in ("run.json", "run.md", "responses.jsonl"))
+                       and all((ff_dir / n).is_file() for n in ("run.json", "run.md")))
+        ck("bm_full_api_dry_run_saved_own_folder", api_full_ok,
+           {"base": fb_run.get("run_id"), "fine": ff_run.get("run_id"), "tests": fb_run.get("tests_count")})
+        st_fc, fc_res = client.req("GET", f"/api/benchmarks/compare?base={fb_run.get('run_id')}&fine={ff_run.get('run_id')}")
+        st_mx, mx_res = client.req("GET", f"/api/benchmarks/compare?base={fb_run.get('run_id')}&fine={base_id}")
+        st_mx2, mx2_res = client.req("GET", f"/api/benchmarks/compare?base={base_id}&fine={ff_run.get('run_id')}")
+        st_pp, pp_still = client.req("GET", f"/api/benchmarks/compare?base={base_id}&fine={fine_id}")
+        ck("bm_full_api_compare_separate", st_fc == 200 and (fc_res or {}).get("kind") == "full_system"
+           and len((fc_res or {}).get("rows") or []) == 7 and fc_res.get("base", {}).get("kind") == "full_system"
+           and fc_res.get("fine_tuned", {}).get("mode") == "A"
+           and "Full-system runs" in str(fc_res.get("note", ""))
+           and st_mx == 400 and "same kind" in str((mx_res or {}).get("error", "")).lower()
+           and st_mx2 == 400 and "same kind" in str((mx2_res or {}).get("error", "")).lower()
+           and st_pp == 200 and (pp_still or {}).get("kind") == "per_part" and len((pp_still or {}).get("rows") or []) == 8,
+           {"full": st_fc, "mixed": [st_mx, st_mx2], "part": st_pp})
+        st_la, la_res = client.req("GET", "/api/benchmarks/runs")
+        la_runs = (la_res or {}).get("runs") or []
+        la_full = [r for r in la_runs if r.get("kind") == "full_system"]
+        la_part = [r for r in la_runs if r.get("kind") != "full_system"]
+        ck("bm_full_api_runs_list_apart", st_la == 200 and len(la_full) == 2 and len(la_part) == 3
+           and all(r.get("mode") and r.get("modes") and r.get("mode_label") for r in la_full)
+           and all("kind" not in r for r in la_part),
+           {"full": [r.get("run_id") for r in la_full], "part": [r.get("run_id") for r in la_part]})
 
         # 11b. A worker that outlived the website process is stopped by a new service's shutdown.
         st_slow, slow_res = client.req("POST", "/api/finetune/runs", {
@@ -1603,6 +2126,8 @@ def main():
             (cp_dir / all_cps[0], "finetune-checkpoint-first.json"), (cp_dir / all_cps[-1], "finetune-checkpoint-last.json"),
             (base_json, "benchmark-base-run.json"), (base_md, "benchmark-base-run.md"),
             (fine_json, "benchmark-fine-run.json"), (fine_md, "benchmark-fine-run.md"),
+            (fb_dir / "run.json", "benchmark-full-base-run.json"), (fb_dir / "run.md", "benchmark-full-base-run.md"),
+            (all_dir / "run.json", "benchmark-full-real-all.json"), (all_dir / "run.md", "benchmark-full-real-all.md"),
         ]
         for src, name in copies:
             if Path(src).is_file():
