@@ -25,6 +25,7 @@ Read in this order:
 16. [[Fine-tuner and Benchmarks]] — the website's 07 Fine-tuner and 08 Benchmarks tabs, in plain words.
 17. [[Own Trainer Design]] — how the website can get its own local trainer: GGUF versus safetensors, QLoRA on 12 GB, Windows and Python 3.15, export to GGUF, checkpoints and the exact trainer command.
 18. [[Trainer Sidecars Design]] — the design for training every sidecar from the 07 Fine-tuner: the inventory of all parts, which parts have weights and which are code only, the 12 GB method, data, downloads, export and switch-back per part, and how the tab and service would offer all of it.
+19. [[Trainer Sidecars Build]] — what was built from that design: the part picker in the 07 Fine-tuner (base weights on disk, download size, method, export plan per part; missing weights cannot start), per-target config, service and worker support, the embedder and reranker trainers, the export plans per part, and what waits for the owner's go.
 
 ## Folder tree (outline with links)
 
@@ -55,6 +56,7 @@ Read in this order:
   - [[Fine-tuner and Benchmarks]]
   - [[Own Trainer Design]]
   - [[Trainer Sidecars Design]]
+  - [[Trainer Sidecars Build]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

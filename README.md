@@ -9,7 +9,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - A small **drafter slot** model (Bubba 0.8B by default; Bubba 2B is the other choice) routes requests and can draft tokens ahead.
 - **Bubba 9B** (upstream Ornith-1.5-9B) swaps in for heavy coding.
 - Memory (Bubba Embed 0.6B + Bubba Rerank 0.6B), J-Space and the graph run as local tool services on ports 8084, 8087 and 8088.
-- The local website runs on `http://127.0.0.1:8089` with eight tabs (Overview, Chat, Models, Services, Graph, Folders, Fine-tuner, Benchmarks); llama-swap on `http://127.0.0.1:8080` is the one address for model requests. The local trainer is built and wired (QLoRA on the 4-bit Qwen3.5-4B base, 2,048-token steps, own checkpoints and export script); its first GPU step and the GPU benchmark tests wait for the owner's go.
+- The local website runs on `http://127.0.0.1:8089` with eight tabs (Overview, Chat, Models, Services, Graph, Folders, Fine-tuner, Benchmarks); llama-swap on `http://127.0.0.1:8080` is the one address for model requests. The local trainer is built and wired (QLoRA on the 4-bit Qwen3.5-4B base, 2,048-token steps, own checkpoints and export script); its first GPU step and the GPU benchmark tests wait for the owner's go. The Fine-tuner also has a part picker (main 4B, embedder 0.6B, reranker 0.6B, drafter 0.8B, drafter 2B, Ornith 9B sidecar, MTP head, vision projector): each part shows its base weights on disk, download size, method and export plan, and a part whose weights are missing cannot start; only the owner starts runs.
 
 ## 2. What you need
 - Windows 10 or 11, 64-bit; Python 3.11 or newer (tested with 3.15.2, checked 2026-12-21); a web browser.
