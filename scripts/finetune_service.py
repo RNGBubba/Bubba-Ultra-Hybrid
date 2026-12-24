@@ -408,6 +408,27 @@ class FinetuneService:
             raise ValueError(f"unknown target: {tid}. Choose one of: {', '.join(self.targets_cfg)}")
         return tid, self.targets_cfg[tid]
 
+    def _training_site_packages(self):
+        """site-packages of the training Python (from local_trainer_command); None when unknown."""
+        cmd = self.local_command
+        py = cmd[0] if isinstance(cmd, list) and cmd else (str(cmd).split()[0].strip('"') if isinstance(cmd, str) and cmd.strip() else "")
+        p = Path(str(py))
+        sp = p.parent.parent / "Lib" / "site-packages"
+        return sp if p.name.lower().startswith("python") and sp.is_dir() else None
+
+    def _target_blockers(self, tcfg):
+        """Plain reasons a target cannot run yet, from its `requires` list (files only, no import)."""
+        out = []
+        sp = self._training_site_packages()
+        for req in (tcfg.get("requires") or []):
+            mod = req.get("module") if isinstance(req, dict) else str(req)
+            label = (req.get("label") if isinstance(req, dict) else mod) or mod
+            if not mod:
+                continue
+            if sp is not None and not (sp / mod).exists() and not (sp / (mod + ".py")).exists():
+                out.append(f"{label} is not installed in the training Python")
+        return out
+
     def list_targets(self):
         out = []
         for tid, tcfg in self.targets_cfg.items():
@@ -418,10 +439,13 @@ class FinetuneService:
             command = self.target_commands.get(tid)
             trainer_ready = bool(command) or (tid == "main_4b" and bool(self.local_command))
             placeholder = "not built" in str(tcfg.get("trainer") or "").lower()
+            blockers = self._target_blockers(tcfg)
             if not base["present"]:
                 status, can_start = "weights not downloaded yet", False
             elif placeholder:
                 status, can_start = "trainer not built yet (advanced placeholder)", False
+            elif blockers:
+                status, can_start = "; ".join(blockers), False
             elif not trainer_ready:
                 status, can_start = "ready for dry run only (no trainer command set)", True
             else:
@@ -443,7 +467,7 @@ class FinetuneService:
                 "dataset_hint": tcfg.get("dataset_hint") or "",
                 "context_min": ctx_min, "context_max": ctx_max, "default_context": ctx_default,
                 "trainer": tcfg.get("trainer") or "", "trainer_ready": trainer_ready,
-                "can_start": can_start, "status": status,
+                "blockers": blockers, "can_start": can_start, "status": status,
                 "export": dict(tcfg.get("export") or {}),
                 "defaults": dict(tcfg.get("defaults") or {}),
             })
@@ -753,6 +777,17 @@ class FinetuneService:
             s["positive_pairs"] = sum(len(r["positives"]) for r in rows)
             s["negatives"] = sum(len(r["negatives"]) for r in rows)
             return s, None
+        if fmt == "image":
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import trainer_data as td
+            try:
+                rows = td.load_image_rows(dataset_path)
+            except ValueError as e:
+                raise ValueError(f"{target_title} dataset: {e}")
+            s = dataset_summary(dataset_path, examples=[r["prompt"] for r in rows])
+            s["format"] = "image"
+            s["image_rows"] = len(rows)
+            return s, None
         if fmt == "classification":
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             import trainer_data as td
@@ -780,6 +815,9 @@ class FinetuneService:
         target_id, tcfg = self.resolve_target(body.get("target"))
         is_main = target_id == "main_4b"
         target_title = str(tcfg.get("title") or "Main model (Bubba 4B)")
+        early_blockers = self._target_blockers(tcfg) if tcfg else []
+        if early_blockers:
+            raise ValueError(f"{target_title} cannot start yet: " + "; ".join(early_blockers) + ".")
         target_command = None if is_main else self.target_commands.get(target_id)
         if is_main:
             if engine == "local" and not self.local_command:
@@ -802,6 +840,9 @@ class FinetuneService:
                 gb = round(int(tcfg.get("base_download_bytes") or 0) / (1024 ** 3), 2)
                 raise ValueError(f"{target_title}: weights not downloaded yet. Base folder {base['path']} is {base['status']}. "
                                  f"Download {gb} GB from {tcfg.get('base_url') or 'Hugging Face'} into {tcfg.get('base_hf')} first.")
+            blockers = self._target_blockers(tcfg)
+            if blockers:
+                raise ValueError(f"{target_title} cannot start yet: " + "; ".join(blockers) + ".")
             model_path = Path(base["path"])
             model_bytes = base["bytes"]
             dataset_path = self.resolve_dataset(body.get("dataset"))
@@ -834,7 +875,7 @@ class FinetuneService:
         checkpoints_dir.mkdir(parents=True, exist_ok=True)
         dataset_rec = {k: summary[k] for k in ("name", "path", "bytes", "format", "examples_count",
                                                "characters", "estimated_tokens", "modified")}
-        for extra_key in ("triple_groups", "positive_pairs", "negatives", "classification_rows", "label_counts"):
+        for extra_key in ("triple_groups", "positive_pairs", "negatives", "classification_rows", "label_counts", "image_rows"):
             if extra_key in summary:
                 dataset_rec[extra_key] = summary[extra_key]
         if trainer_texts is not None:
@@ -867,7 +908,7 @@ class FinetuneService:
                      if engine == "dry_run" else "Local trainer command from config/finetune.json."),
         }
         plan_extra = {k: summary[k] for k in ("triple_groups", "positive_pairs", "negatives",
-                                              "classification_rows", "label_counts") if k in summary}
+                                              "classification_rows", "label_counts", "image_rows") if k in summary}
         atomic_json(run_dir / "dataset_plan.json", {
             "format": "bubba-finetune-dataset-plan-v1", "target": target_id, "target_title": target_title,
             "dataset_format": fmt, "dataset": summary,

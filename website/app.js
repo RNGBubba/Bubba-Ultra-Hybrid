@@ -970,7 +970,7 @@ function renderFtTargetInfo() {
   if (btn) btn.disabled = !t.can_start;
   if (note) {
     if (!t.base_present) note.textContent = `Weights not downloaded yet: ${t.title} cannot start. Download ${t.base_download_gb || '?'} GB into ${t.base_hf || 'training/base'}.`;
-    else if (!t.can_start) note.textContent = `${t.title}: ${t.status}. This target cannot start from the website yet.`;
+    else if (!t.can_start) note.textContent = `${t.title} is off: ${t.status}. ${(t.blockers && t.blockers.length) ? t.blockers.join('; ') + '. ' : ''}Install or fix that first, then reload.`;
     else note.textContent = 'Only you start runs from this button. Dry run loads no model; the local trainer needs the GPU and a trainer command in config/finetune.json.';
   }
   if (!card) return;
@@ -979,6 +979,7 @@ function renderFtTargetInfo() {
   const exp = t.export || {};
   const rows = [
     ['Base weights', `${t.base_hf || '—'} · ${t.base_present ? 'present on disk' : 'weights not downloaded yet (' + (t.base_status || 'missing') + ')'}`],
+    ['Status', `${t.status || '—'}${(t.blockers && t.blockers.length) ? ' · blocked: ' + t.blockers.join('; ') : ''}`],
     ['Download', t.base_download_gb ? `${t.base_download_gb} GB from ${t.base_url || 'Hugging Face'}` : 'included in the base on disk (0 GB extra)'],
     ['Method on this PC', `${t.method || '—'} · ${t.method_note || ''}`],
     ['Runs on this PC', `${t.runs_on_pc ? 'yes' : 'no'} · ${t.runs_on_pc_note || ''}`],

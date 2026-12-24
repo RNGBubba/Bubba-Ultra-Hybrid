@@ -75,7 +75,14 @@
       "dataset_format": "text",
       "dataset_hint": "Plain text or JSONL with a text/prompt field. One example per line or per block.",
       "trainer": "bubba_trainer",
-      "defaults": {"target_steps": 120, "checkpoint_every": 20, "learning_rate": 0.0002, "lora_rank": 16, "batch_size": 1, "grad_accum": 8},
+      "defaults": {
+        "target_steps": 120,
+        "checkpoint_every": 20,
+        "learning_rate": 0.0002,
+        "lora_rank": 16,
+        "batch_size": 1,
+        "grad_accum": 8
+      },
       "export": {
         "type": "chat_gguf",
         "title": "GGUF chat model (Q4_K_M)",
@@ -105,7 +112,14 @@
       "dataset_format": "triples",
       "dataset_hint": "One JSON object per line: {\"query\": \"...\", \"positive\": \"...\", \"negatives\": [\"...\", \"...\"]}.",
       "trainer": "bubba_embed_trainer",
-      "defaults": {"target_steps": 80, "checkpoint_every": 10, "learning_rate": 0.0002, "lora_rank": 16, "batch_size": 8, "grad_accum": 4},
+      "defaults": {
+        "target_steps": 80,
+        "checkpoint_every": 10,
+        "learning_rate": 0.0002,
+        "lora_rank": 16,
+        "batch_size": 8,
+        "grad_accum": 4
+      },
       "export": {
         "type": "embedding_gguf",
         "title": "Embedder GGUF (Q8_0) plus re-embed",
@@ -136,7 +150,14 @@
       "dataset_format": "triples",
       "dataset_hint": "One JSON object per line: {\"query\": \"...\", \"positive\": \"...\", \"negatives\": [\"...\", \"...\"]}.",
       "trainer": "bubba_rerank_trainer",
-      "defaults": {"target_steps": 80, "checkpoint_every": 10, "learning_rate": 0.0002, "lora_rank": 16, "batch_size": 4, "grad_accum": 4},
+      "defaults": {
+        "target_steps": 80,
+        "checkpoint_every": 10,
+        "learning_rate": 0.0002,
+        "lora_rank": 16,
+        "batch_size": 4,
+        "grad_accum": 4
+      },
       "export": {
         "type": "reranking_gguf",
         "title": "Reranker GGUF (Q8_0)",
@@ -167,7 +188,14 @@
       "dataset_format": "classification",
       "dataset_hint": "One JSON object per line: {\"text\": \"<request>\", \"label\": \"chat|long_output|light_code|heavy_coding|translation|hard_reasoning|long_reading\"}.",
       "trainer": "bubba_trainer",
-      "defaults": {"target_steps": 80, "checkpoint_every": 10, "learning_rate": 0.0002, "lora_rank": 16, "batch_size": 1, "grad_accum": 8},
+      "defaults": {
+        "target_steps": 80,
+        "checkpoint_every": 10,
+        "learning_rate": 0.0002,
+        "lora_rank": 16,
+        "batch_size": 1,
+        "grad_accum": 8
+      },
       "export": {
         "type": "chat_gguf",
         "title": "GGUF slot model (Q4_K_M)",
@@ -198,7 +226,14 @@
       "dataset_format": "classification",
       "dataset_hint": "One JSON object per line: {\"text\": \"<request>\", \"label\": \"chat|long_output|light_code|heavy_coding|translation|hard_reasoning|long_reading\"}.",
       "trainer": "bubba_trainer",
-      "defaults": {"target_steps": 60, "checkpoint_every": 10, "learning_rate": 0.0002, "lora_rank": 16, "batch_size": 1, "grad_accum": 8},
+      "defaults": {
+        "target_steps": 60,
+        "checkpoint_every": 10,
+        "learning_rate": 0.0002,
+        "lora_rank": 16,
+        "batch_size": 1,
+        "grad_accum": 8
+      },
       "export": {
         "type": "chat_gguf",
         "title": "GGUF slot model (Q4_K_M)",
@@ -228,7 +263,14 @@
       "dataset_format": "text",
       "dataset_hint": "Code-heavy text or chat JSONL with a text field. Repo edits, tool-call JSON and terminal tasks work best.",
       "trainer": "bubba_trainer",
-      "defaults": {"target_steps": 40, "checkpoint_every": 5, "learning_rate": 0.0001, "lora_rank": 16, "batch_size": 1, "grad_accum": 8},
+      "defaults": {
+        "target_steps": 40,
+        "checkpoint_every": 5,
+        "learning_rate": 0.0001,
+        "lora_rank": 16,
+        "batch_size": 1,
+        "grad_accum": 8
+      },
       "export": {
         "type": "lora_gguf",
         "title": "LoRA GGUF adapter (llama-server --lora) or sharded merge",
@@ -254,28 +296,35 @@
       "base_download_bytes": 0,
       "base_url": "https://huggingface.co/Qwen/Qwen3.5-4B",
       "method": "mtp_head",
-      "method_note": "Fine-tune only the MTP head with the base frozen; needs the native MTP loss (not built yet).",
+      "method_note": "Train only the 15 MTP head tensors (mtp.*) on top of the frozen 4B base. The 15 tensors are inside the 4B base safetensors, so the head is separable; the base runs frozen in 4-bit (about 3 GB VRAM) and the head trains in fp32 with AdamW. Teacher-forced MTP loss: hidden state t + embedding of token t+1 predict token t+2 (one full-attention layer).",
       "runs_on_pc": true,
-      "runs_on_pc_note": "Uses the 4B base already on disk; no extra download.",
+      "runs_on_pc_note": "Uses the 4B base on disk; no extra download. About 4.5 GB free VRAM needed (4-bit frozen base plus the small head). Needs a 2-step smoke test before a full run.",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 2048,
       "default_context": 1024,
       "dataset_format": "text",
-      "dataset_hint": "Same text or chat data as the main model.",
-      "trainer": "bubba_mtp_trainer (not built)",
-      "defaults": {"target_steps": 100, "checkpoint_every": 10, "learning_rate": 0.0002, "lora_rank": 16, "batch_size": 1, "grad_accum": 8},
+      "dataset_hint": "Same text or chat data as the main model; tokens every step.",
+      "trainer": "bubba_mtp_trainer.py",
+      "defaults": {
+        "target_steps": 100,
+        "checkpoint_every": 10,
+        "learning_rate": 0.0002,
+        "lora_rank": 16,
+        "batch_size": 1,
+        "grad_accum": 8
+      },
       "export": {
         "type": "mtp_gguf",
         "title": "MTP head GGUF (Q4_0)",
-        "tool": "export_trainer_target.py (plan only for now)",
+        "tool": "export_trainer_target.py",
         "quant": "Q4_0",
-        "implemented": false,
-        "files": "new mtp-<tag>-Q4_0.gguf (current head file is 436 MB) or a new path in config/drafter.json drafting.mtp_head",
-        "install": "Convert with --mtp, quantize the head to Q4_0, set drafting.mtp_head to the new file, regenerate llama-swap.yaml. Check draft acceptance before keeping it.",
-        "switch_back": "Restore the old mtp_head path in config/drafter.json.",
+        "implemented": true,
+        "files": "models/mtp-<tag>-Q4_0.gguf (new name; the current head file mtp-Qwen3.5-4B-Q4_0.gguf is 436 MB)",
+        "install": "Patch the 15 trained mtp.* tensors into a copy of the 4B safetensors folder, convert with convert_hf_to_gguf.py --mtp, quantize the head to Q4_0, copy to models/ under a new name, set config/drafter.json drafting.mtp_head to the new file, run python -B scripts/phase3_slot_config.py and restart. llama-server loads the head on bubba-4b with --spec-type draft-mtp --spec-draft-model <head> --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0. The 4B model file itself does not change.",
+        "switch_back": "Set drafting.mtp_head back to the old file (or drafting.mode to off) in config/drafter.json and run python -B scripts/phase3_slot_config.py again.",
         "needs_reembed": false,
-        "note": "Placeholder entry: the MTP-head trainer and export are not built yet."
+        "note": "Export plan and code are wired in scripts/export_trainer_target.py; the converter convert_hf_to_gguf.py in training/llama.cpp is still needed (listed as waiting). A draft-acceptance check comes before keeping the new head."
       }
     },
     "vision_4b": {
@@ -287,29 +336,42 @@
       "base_download_bytes": 0,
       "base_url": "https://huggingface.co/Qwen/Qwen3.5-4B",
       "method": "projector_sft",
-      "method_note": "Multimodal SFT with the language model frozen; train the projector on image + prompt + answer pairs.",
+      "method_note": "Multimodal SFT with the 4B language model and vision tower frozen: train only the vision projector (model.visual.merger, 6 tensors) on image + prompt + answer rows. The projector weights exist in the 4B base, so it is separable; only the 6 merger tensors train.",
       "runs_on_pc": true,
-      "runs_on_pc_note": "Uses the 4B base already on disk; no extra download. Needs image data that does not exist yet.",
+      "runs_on_pc_note": "Uses the 4B base on disk; no extra download. Projector runs fit 12 GB with the 4-bit frozen base (about 6.5 GB free VRAM). Blocked until Pillow is in the training Python and an image dataset exists (none in the repo yet).",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 2048,
       "default_context": 1024,
       "dataset_format": "image",
-      "dataset_hint": "One JSON object per line with a local image path, prompt and answer. No image dataset in the repo yet.",
-      "trainer": "bubba_vision_trainer (not built)",
-      "defaults": {"target_steps": 100, "checkpoint_every": 10, "learning_rate": 0.0001, "lora_rank": 16, "batch_size": 1, "grad_accum": 8},
+      "dataset_hint": "One JSON object per line: {\"image\": \"local PNG/JPEG path\", \"prompt\": \"...\", \"answer\": \"...\"}. Build rows with scripts/trainer_data.py --kind images.",
+      "trainer": "bubba_vision_trainer.py",
+      "defaults": {
+        "target_steps": 100,
+        "checkpoint_every": 10,
+        "learning_rate": 0.0001,
+        "lora_rank": 16,
+        "batch_size": 1,
+        "grad_accum": 8
+      },
       "export": {
         "type": "mmproj_gguf",
         "title": "Vision projector GGUF (Q8_0)",
-        "tool": "export_trainer_target.py (plan only for now)",
+        "tool": "export_trainer_target.py",
         "quant": "Q8_0",
-        "implemented": false,
-        "files": "new mmproj-<tag>-Q8_0.gguf (current projector file is 367 MB)",
-        "install": "Convert with --mmproj and add --mmproj <file> to the live model entry (no live entry passes it now). Test an image question before keeping it.",
-        "switch_back": "Remove the --mmproj flag or restore the old file.",
+        "implemented": true,
+        "files": "models/mmproj-<tag>-Q8_0.gguf (new name; the current projector file mmproj-Qwen3.5-4B-Q8_0.gguf is 367 MB)",
+        "install": "Patch the 6 trained model.visual.merger.* tensors into a copy of the 4B safetensors folder, convert with convert_hf_to_gguf.py --mmproj, copy to models/ under a new name, then add --mmproj models/<new file> to the model entry that should accept images (no live entry passes --mmproj now), regenerate llama-swap.yaml and restart. The site then loads that model with the new projector and accepts image questions. Test one image question first.",
+        "switch_back": "Remove the --mmproj flag from the model entry (or point it at the old mmproj file), regenerate llama-swap.yaml and restart.",
         "needs_reembed": false,
-        "note": "Placeholder entry: the vision trainer, dataset builder and export are not built yet."
-      }
+        "note": "Export plan and code are wired in scripts/export_trainer_target.py; the converter convert_hf_to_gguf.py in training/llama.cpp is still needed (listed as waiting). Keep the old mmproj: a wrong conversion can break image input."
+      },
+      "requires": [
+        {
+          "module": "PIL",
+          "label": "Pillow"
+        }
+      ]
     }
   },
   "target_trainer_commands": {
@@ -495,6 +557,72 @@
       "{ram_pct}",
       "--method",
       "qlora"
+    ],
+    "mtp_4b": [
+      "E:/venvs/bubba/Scripts/python.exe",
+      "-B",
+      "E:/Bubba/scripts/bubba_mtp_trainer.py",
+      "--base",
+      "{base}",
+      "--dataset",
+      "{dataset}",
+      "--context",
+      "{context}",
+      "--max-seq",
+      "2048",
+      "--lr",
+      "{lr}",
+      "--batch",
+      "{batch}",
+      "--grad-accum",
+      "{grad_accum}",
+      "--steps",
+      "{steps}",
+      "--step",
+      "{step}",
+      "--checkpoint-every",
+      "{checkpoint_every}",
+      "--checkpoint-dir",
+      "{checkpoint_dir}",
+      "--resume",
+      "{resume_checkpoint}",
+      "--run-dir",
+      "{run_dir}",
+      "--ram-pct",
+      "{ram_pct}"
+    ],
+    "vision_4b": [
+      "E:/venvs/bubba/Scripts/python.exe",
+      "-B",
+      "E:/Bubba/scripts/bubba_vision_trainer.py",
+      "--base",
+      "{base}",
+      "--dataset",
+      "{dataset}",
+      "--context",
+      "{context}",
+      "--max-seq",
+      "1024",
+      "--lr",
+      "{lr}",
+      "--batch",
+      "{batch}",
+      "--grad-accum",
+      "{grad_accum}",
+      "--steps",
+      "{steps}",
+      "--step",
+      "{step}",
+      "--checkpoint-every",
+      "{checkpoint_every}",
+      "--checkpoint-dir",
+      "{checkpoint_dir}",
+      "--resume",
+      "{resume_checkpoint}",
+      "--run-dir",
+      "{run_dir}",
+      "--ram-pct",
+      "{ram_pct}"
     ]
   }
 }

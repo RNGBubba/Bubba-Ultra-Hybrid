@@ -352,6 +352,150 @@ def build_plan(run_dir, cfg, name=None, root=None):
                                    "verify the GGUF with the model info view instead")
         return run, plan
 
+    if etype == "mtp_gguf":
+        head_file = adapter / "mtp_head.safetensors"
+        drafter_cfg_path = root / "config" / "drafter.json"
+        dcfg = read_json(drafter_cfg_path, {}) or {}
+        drafting = dcfg.get("drafting") if isinstance(dcfg.get("drafting"), dict) else {}
+        old_head = drafting.get("mtp_head") or ""
+        patched_base = root / "training" / "merged" / f"{new_name}-mtp-base"
+        new_models_file = models_dir / f"mtp-{quant_name}.gguf"
+        tools_ok = bool(tools["converter"]["present"] and tools["quantize"]["present"])
+        drafting_info = {"config": str(drafter_cfg_path), "key": "drafting.mtp_head",
+                         "current_path": old_head, "mode_key": "drafting.mode",
+                         "mode_value": drafting.get("mode") or "",
+                         "llama_server_flags": (f"--spec-type draft-mtp --spec-draft-model \"<abs models/{new_models_file.name}>\" "
+                                                "--spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0")}
+        plan.update({
+            "route": "mtp_head_gguf",
+            "title": export.get("title") or "MTP head GGUF (Q4_0)",
+            "implemented": True,
+            "adapter_dir": str(adapter), "adapter_file": str(head_file),
+            "adapter_present": head_file.is_file(),
+            "tools_ready": tools_ok,
+            "produces": f"models/{new_models_file.name} ({quant} MTP head GGUF, new name)",
+            "files_planned": [
+                {"path": str(patched_base), "kind": "patched_base_folder",
+                 "what": "copy of the 4B base safetensors with the 15 trained mtp.* tensors; about 9.4 GB free disk"},
+                {"path": str(bf16_gguf), "kind": "mtp_bf16_gguf",
+                 "what": "MTP head GGUF written by convert_hf_to_gguf.py --mtp (bf16)"},
+                {"path": str(quant_gguf), "kind": "quantized_gguf", "what": f"{quant} MTP head GGUF in training/gguf"},
+                {"path": str(new_models_file), "kind": "model_file",
+                 "what": "the MTP head file llama-server loads with --spec-draft-model"},
+            ],
+            "drafting": drafting_info,
+            "steps": [
+                {"title": "patch the 15 trained mtp.* tensors into a copy of the 4B base",
+                 "kind": "patch", "needs": "torch", "weights": str(head_file), "output": str(patched_base),
+                 "detail": "Copies the base safetensors shards and replaces the 15 mtp.* tensors; the base and the 44-token/site model stay unchanged."},
+                {"title": "convert the MTP head to GGUF",
+                 "kind": "command", "needs": "converter",
+                 "command": ["python", "-B", tools["converter"]["path"], str(patched_base),
+                             "--mtp", "--outtype", "bf16", "--outfile", str(bf16_gguf)],
+                 "output": str(bf16_gguf)},
+                {"title": f"quantize the head to {quant}",
+                 "kind": "command", "needs": "quantize",
+                 "command": [tools["quantize"]["path"], str(bf16_gguf), str(quant_gguf), quant],
+                 "output": str(quant_gguf)},
+                {"title": "verify draft acceptance and speed before keeping it",
+                 "kind": "verify",
+                 "detail": ("Run 3 fixed prompts on bubba-4b with drafting.mode draft-mtp; read the llama-server log draft acceptance rate "
+                            "and tok/s and compare with the old head (mtp-Qwen3.5-4B-Q4_0.gguf). A worse rate means switch back.")},
+                {"title": "copy the head into models/ under a new name",
+                 "kind": "copy", "source": str(quant_gguf), "target": str(new_models_file)},
+                {"title": "point config/drafter.json at the new head",
+                 "kind": "config",
+                 "detail": (f"Set drafting.mtp_head in {drafter_cfg_path} from '{old_head}' to 'models/{new_models_file.name}' "
+                            f"and drafting.mode to draft-mtp, run python -B scripts/phase3_slot_config.py and restart. "
+                            f"llama-server then loads the head on bubba-4b with: {drafting_info['llama_server_flags']}.")},
+            ],
+            "install": (f"Set drafting.mtp_head in config/drafter.json from '{old_head}' to 'models/{new_models_file.name}' "
+                        f"(and drafting.mode to draft-mtp), run python -B scripts/phase3_slot_config.py and restart; "
+                        f"llama-server loads the head on bubba-4b with {drafting_info['llama_server_flags']}. "
+                        f"Check the draft acceptance rate before keeping it."),
+            "switch_back": (f"Set drafting.mtp_head back to '{old_head}' (or drafting.mode to off) in config/drafter.json "
+                            f"and run python -B scripts/phase3_slot_config.py again."),
+            "needs_reembed": False,
+            "note": ("MTP head only: the trained head becomes the GGUF that --spec-draft-model loads on bubba-4b; "
+                     "the 4B model file itself does not change. Needs convert_hf_to_gguf.py with --mtp in "
+                     "training/llama.cpp (waiting)."),
+            "waiting": [],
+        })
+        if not tools["converter"]["present"]:
+            plan["waiting"].append(f"converter: convert_hf_to_gguf.py (--mtp) is not in training/llama.cpp "
+                                   f"({tools['converter']['path']})")
+        if not tools["quantize"]["present"]:
+            plan["waiting"].append(f"quantize: {tools['quantize']['path']} is missing")
+        return run, plan
+
+    if etype == "mmproj_gguf":
+        proj_file = adapter / "projector.safetensors"
+        patched_base = root / "training" / "merged" / f"{new_name}-mmproj-base"
+        f16_gguf = gguf_dir / f"{new_name}-mmproj-f16.gguf"
+        quant_gguf_mm = gguf_dir / f"mmproj-{new_name}-{quant}.gguf"
+        new_models_file = models_dir / f"mmproj-{new_name}-{quant}.gguf"
+        tools_ok = bool(tools["converter"]["present"])
+        plan.update({
+            "route": "mmproj_gguf",
+            "title": export.get("title") or "Vision projector GGUF (Q8_0)",
+            "implemented": True,
+            "adapter_dir": str(adapter), "adapter_file": str(proj_file),
+            "adapter_present": proj_file.is_file(),
+            "tools_ready": tools_ok,
+            "produces": f"models/{new_models_file.name} ({quant} vision projector GGUF, new name)",
+            "files_planned": [
+                {"path": str(patched_base), "kind": "patched_base_folder",
+                 "what": "copy of the 4B base safetensors with the 6 trained model.visual.merger.* tensors; about 9.4 GB free disk"},
+                {"path": str(f16_gguf), "kind": "mmproj_bf16_gguf",
+                 "what": "projector GGUF written by convert_hf_to_gguf.py --mmproj (f16)"},
+                {"path": str(quant_gguf_mm), "kind": "quantized_gguf", "what": f"{quant} projector GGUF in training/gguf"},
+                {"path": str(new_models_file), "kind": "model_file",
+                 "what": "the projector file llama-server loads with --mmproj"},
+            ],
+            "steps": [
+                {"title": "patch the 6 trained model.visual.merger.* tensors into a copy of the 4B base",
+                 "kind": "patch", "needs": "torch", "weights": str(proj_file), "output": str(patched_base),
+                 "detail": "Copies the base safetensors shards and replaces the 6 projector tensors; the base and vision tower stay unchanged."},
+                {"title": "convert the vision projector to GGUF",
+                 "kind": "command", "needs": "converter",
+                 "command": ["python", "-B", tools["converter"]["path"], str(patched_base),
+                             "--mmproj", "--outtype", "f16", "--outfile", str(f16_gguf)],
+                 "output": str(f16_gguf)},
+                {"title": f"quantize the projector to {quant} (optional if llama-quantize refuses mmproj files)",
+                 "kind": "command", "needs": "quantize",
+                 "command": [tools["quantize"]["path"], str(f16_gguf), str(quant_gguf_mm), quant],
+                 "output": str(quant_gguf_mm)},
+                {"title": "verify with one image question",
+                 "kind": "verify",
+                 "detail": ("Load the model entry that passes --mmproj with the new file and ask one image question; an empty or "
+                            "garbled answer means switch back to the old projector file (mmproj-Qwen3.5-4B-Q8_0.gguf).")},
+                {"title": "copy the projector into models/ under a new name",
+                 "kind": "copy", "source": str(quant_gguf_mm), "target": str(new_models_file)},
+                {"title": "add --mmproj to the model entry",
+                 "kind": "config",
+                 "detail": (f"Add --mmproj \"models/{new_models_file.name}\" to the model entry that should accept images "
+                            "(no live entry passes --mmproj now; add it to that entry's flags in the config generator or entry "
+                            "config), run python -B scripts/phase3_slot_config.py and restart. The site then loads that "
+                            "model with the new projector and accepts image questions.")},
+            ],
+            "install": (f"Copy models/{new_models_file.name} and add --mmproj \"models/{new_models_file.name}\" to the model entry "
+                        "that should accept images (no live entry passes it now), regenerate llama-swap.yaml and restart; "
+                        "test one image question before keeping it."),
+            "switch_back": ("Remove the --mmproj flag from the model entry (or point it at the old "
+                            "mmproj-Qwen3.5-4B-Q8_0.gguf), regenerate llama-swap.yaml and restart."),
+            "needs_reembed": False,
+            "note": ("Vision projector only: the trained projector becomes the mmproj GGUF that --mmproj loads beside the "
+                     "chat model; the base and vision tower do not change. Keep the old projector file. Needs "
+                     "convert_hf_to_gguf.py with --mmproj in training/llama.cpp (waiting)."),
+            "waiting": [],
+        })
+        if not tools["converter"]["present"]:
+            plan["waiting"].append(f"converter: convert_hf_to_gguf.py (--mmproj) is not in training/llama.cpp "
+                                   f"({tools['converter']['path']})")
+        if not tools["quantize"]["present"]:
+            plan["waiting"].append(f"quantize: {tools['quantize']['path']} is missing")
+        return run, plan
+
     if etype == "chat_gguf":
         plan["route"] = "export_finetune_model"
         plan["implemented"] = bool(export.get("implemented"))
@@ -469,6 +613,95 @@ def run_embed_rerank_export(run_dir, plan, python):
     return record, (0 if copied else 1)
 
 
+def patch_safetensors_copy(base_dir, weights_file, out_dir):
+    """Copy a HF base folder and replace the tensors found in weights_file (needs torch; owner's run)."""
+    import torch
+    from safetensors import safe_open
+    from safetensors.torch import load_file, save_file
+    base_dir = Path(base_dir)
+    out_dir = Path(out_dir)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise RuntimeError(f"output folder is not empty (nothing overwritten): {out_dir}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    weights = load_file(str(weights_file))
+    print(f"patch: {len(weights)} trained tensors from {weights_file}", flush=True)
+    replaced = 0
+    for f in sorted(base_dir.glob("*.safetensors")):
+        tensors = {}
+        with safe_open(str(f), framework="pt", device="cpu") as fh:
+            for k in fh.keys():
+                if k.startswith("__"):
+                    continue
+                t = weights[k] if k in weights else fh.get_tensor(k)
+                if k in weights:
+                    replaced += 1
+                tensors[k] = t.contiguous()
+        save_file(tensors, str(out_dir / f.name))
+        del tensors
+        print(f"patch: wrote {out_dir / f.name}", flush=True)
+    if replaced != len(weights):
+        raise RuntimeError(f"only {replaced} of {len(weights)} trained tensors matched base tensors")
+    for f in sorted(base_dir.iterdir()):
+        if f.is_file() and f.suffix != ".safetensors":
+            shutil.copy2(f, out_dir / f.name)
+    return replaced
+
+
+def run_patch_convert_export(run_dir, plan, python):
+    """Real MTP-head or vision-projector export: patch base copy, convert, quantize, copy. Owner's run only."""
+    if not plan.get("adapter_present"):
+        return {"ok": False, "status": "no_adapter", "time": now_iso(), "plan": plan,
+                "message": f"No finished weights file at {plan.get('adapter_file')}. Finish the run first."}, 2
+    missing = [w for w in plan.get("waiting", []) if "quantize" not in w.lower()]
+    if missing or not plan.get("tools_ready"):
+        return {"ok": False, "status": "waiting", "time": now_iso(), "plan": plan,
+                "message": "Export waits for: " + ("; ".join(missing) or "the converter tool")}, 3
+    steps = plan.get("steps", [])
+    patch_step = next((s for s in steps if s.get("kind") == "patch"), None)
+    cmd_steps = [s for s in steps if s.get("kind") == "command"]
+    copy_step = next((s for s in steps if s.get("kind") == "copy"), None)
+    log_path = Path(plan["files_planned"][1]["path"]).parent / f"export-{plan['run_id']}-{plan['target']}.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    produced = Path(plan["files_planned"][-1]["path"])
+    try:
+        if patch_step:
+            patch_safetensors_copy(plan["base"], patch_step["weights"], patch_step["output"])
+        for s in cmd_steps:
+            out_target = Path(s["output"])
+            if out_target.exists() and s.get("kind") == "command" and s is not cmd_steps[0]:
+                continue
+            try:
+                run_step(s["title"], [python, "-B"] + list(s["command"][1:]), log_path)
+            except Exception as e:
+                if s is not cmd_steps[0]:
+                    print(f"warning: {e} (optional step skipped; the previous file stays)", flush=True)
+                    if out_target.name.startswith("mmproj-") and len(cmd_steps) > 1:
+                        # fall back to the f16 projector when quantize refuses mmproj files
+                        f16 = Path(cmd_steps[0]["output"])
+                        if f16.is_file():
+                            shutil.copy2(f16, out_target)
+                            print(f"fallback: copied f16 projector to {out_target}", flush=True)
+                    else:
+                        raise
+                else:
+                    raise
+    except Exception as e:
+        return {"ok": False, "status": "failed", "time": now_iso(), "plan": plan,
+                "message": str(e), "log": str(log_path)}, 1
+    copied = None
+    if copy_step and Path(copy_step["source"]).is_file():
+        target = unique_target(produced.parent, produced.name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(copy_step["source"], target)
+        copied = str(target)
+    record = {"ok": bool(copied), "status": "ran" if copied else "failed", "time": now_iso(),
+              "plan": plan, "copied_to": copied, "log": str(log_path),
+              "message": None if copied else "the exported file was not produced; see the log."}
+    if copied:
+        record["next"] = plan["install"]
+    return record, (0 if copied else 1)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Export plan and export for one fine-tune run target")
     ap.add_argument("--run-dir", required=True)
@@ -498,6 +731,15 @@ def main(argv=None):
             python = cmd0.strip().split()[0].strip('"')
         else:
             python = sys.executable
+
+    if plan["export_type"] in ("mtp_gguf", "mmproj_gguf"):
+        record, code = run_patch_convert_export(run_dir, plan, python)
+        record["time"] = now_iso()
+        atomic_json(run_dir / "export_record.json", record)
+        print(json.dumps(record, indent=2, ensure_ascii=False))
+        if record.get("ok"):
+            print(f"Next: {plan['install']}")
+        return code
 
     if plan["export_type"] in ("embedding_gguf", "reranking_gguf"):
         record, code = run_embed_rerank_export(run_dir, plan, python)

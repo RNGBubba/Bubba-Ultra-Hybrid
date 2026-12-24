@@ -10,6 +10,10 @@ Kinds:
   format-classification
                      convert {"text", "label"} JSONL rows into text examples the
                      shared causal trainer can read (prompt + label).
+  images             validate image + caption rows for the vision projector trainer
+                     {"image": "local PNG/JPEG path", "prompt": "...", "answer": "..."};
+                     checks every image file, resolves paths to absolute, writes a
+                     clean copy for scripts/bubba_vision_trainer.py.
 
 Output: JSONL in the datasets folder (never overwrites: adds -2, -3, ...).
 Light: stdlib only; no torch, no GPU, no model load.
@@ -18,7 +22,8 @@ CLI:
   python -B scripts/trainer_data.py --kind memory --out memory-triples.jsonl [--max-examples 2000]
   python -B scripts/trainer_data.py --kind router --out router-labels.jsonl
   python -B scripts/trainer_data.py --kind format-classification --in rows.jsonl --out fmt.jsonl
-Design: GamePlan/49-trainer-sidecars-design.md, GamePlan/52-trainer-sidecars-build.md.
+Design: GamePlan/49-trainer-sidecars-design.md, GamePlan/52-trainer-sidecars-build.md,
+GamePlan/54-mtp-vision-lora-and-sharded-merge.md.
 """
 import argparse
 import json
@@ -28,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 ROUTER_LABELS = ["chat", "long_output", "light_code", "heavy_coding",
                  "translation", "hard_reasoning", "long_reading"]
 MODE_TO_LABEL = {
@@ -86,6 +92,51 @@ def load_classification_rows(path):
         rows.append((text.strip(), label.strip()))
     if not rows:
         raise ValueError("dataset has no classification rows")
+    return rows
+
+
+def load_image_rows(path):
+    """Read and validate image + caption rows for the vision projector trainer.
+
+    One JSON object per line: {"image": local path, "prompt": text, "answer": text}.
+    The image path is resolved against the dataset file's folder; the file must
+    exist and end in PNG, JPEG, WEBP or BMP. Stdlib only, no image decode here.
+    """
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"dataset file not found: {p}")
+    rows = []
+    for i, line in enumerate(p.read_text(encoding="utf-8-sig").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except Exception as e:
+            raise ValueError(f"line {i} is not valid JSON: {e}")
+        if not isinstance(item, dict):
+            raise ValueError(f"line {i} must be a JSON object with image, prompt and answer")
+        image = item.get("image")
+        prompt = item.get("prompt")
+        answer = item.get("answer", item.get("caption"))
+        if not isinstance(image, str) or not image.strip():
+            raise ValueError(f"line {i} has no image path")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError(f"line {i} has no prompt")
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError(f"line {i} has no answer")
+        img = Path(image.strip()).expanduser()
+        if not img.is_absolute():
+            img = (p.parent / img).resolve()
+        else:
+            img = img.resolve()
+        if img.suffix.lower() not in IMAGE_SUFFIXES:
+            raise ValueError(f"line {i} image must be one of {', '.join(IMAGE_SUFFIXES)}: {img.name}")
+        if not img.is_file():
+            raise ValueError(f"line {i} image file not found: {img}")
+        rows.append({"image": str(img), "prompt": prompt.strip(), "answer": answer.strip()})
+    if not rows:
+        raise ValueError("dataset has no image rows")
     return rows
 
 
@@ -182,9 +233,9 @@ def build_router_rows(decisions_log, fixed_prompts, max_examples=5000):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build fine-tuner datasets from local BubbaAI data")
-    ap.add_argument("--kind", required=True, choices=("memory", "router", "format-classification"))
+    ap.add_argument("--kind", required=True, choices=("memory", "router", "format-classification", "images"))
     ap.add_argument("--out", required=True, help="output JSONL file or name inside the datasets folder")
-    ap.add_argument("--in", dest="inp", default="", help="input JSONL for format-classification")
+    ap.add_argument("--in", dest="inp", default="", help="input JSONL for format-classification or images")
     ap.add_argument("--db", default=str(ROOT / "memory" / "memory.db"))
     ap.add_argument("--logs", default=str(ROOT / "logs" / "router-decisions.jsonl"))
     ap.add_argument("--fixed", default=str(ROOT / "config" / "router-fixed-prompts.json"))
@@ -209,6 +260,12 @@ def main(argv=None):
             raise SystemExit("no router label rows found in the decisions log or fixed prompts")
         lines = [json.dumps(r, ensure_ascii=False) for r in rows]
         note = f"{len(rows)} classification rows from {args.logs} and {args.fixed}"
+    elif args.kind == "images":
+        if not args.inp:
+            raise SystemExit("--in is required for images")
+        img_rows = load_image_rows(args.inp)
+        lines = [json.dumps(r, ensure_ascii=False) for r in img_rows]
+        note = f"{len(img_rows)} image + caption rows validated; image paths resolved to absolute"
     else:
         if not args.inp:
             raise SystemExit("--in is required for format-classification")

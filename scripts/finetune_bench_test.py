@@ -283,9 +283,34 @@ def main():
         ck("ft_target_missing_base_cannot_start", all(
             t.get("can_start") is False and "weights not downloaded yet" in str(t.get("status"))
             for t in miss_targets), {"missing": [t.get("id") for t in miss_targets]})
-        adv = [targets.get("mtp_4b", {}) or {}, targets.get("vision_4b", {}) or {}]
-        ck("ft_target_placeholders_cannot_start", all(
-            t.get("trainer_ready") is False and t.get("can_start") is False for t in adv))
+        mtp_t = targets.get("mtp_4b", {}) or {}
+        vis_t = targets.get("vision_4b", {}) or {}
+        adv = [mtp_t, vis_t]
+        mtp_exp = mtp_t.get("export") or {}
+        vis_exp = vis_t.get("export") or {}
+        ck("ft_target_mtp_vision_real_methods", all(
+            "not built" not in str(t.get("trainer", "")).lower()
+            and (t.get("export") or {}).get("implemented") is True and t.get("trainer_ready") is True
+            for t in adv)
+           and mtp_t.get("method") == "mtp_head" and vis_t.get("method") == "projector_sft"
+           and mtp_t.get("dataset_format") == "text" and vis_t.get("dataset_format") == "image"
+           and "--mtp" in str(mtp_exp.get("install", "")) and "--spec-draft-model" in str(mtp_exp.get("install", ""))
+           and "drafting.mtp_head" in str(mtp_exp.get("install", "")) and "Q4_0" in str(mtp_exp.get("title", ""))
+           and "--mmproj" in str(vis_exp.get("install", "")) and "mmproj-" in str(vis_exp.get("files", ""))
+           and "image" in str(vis_exp.get("install", "")).lower(),
+           {"mtp": mtp_t.get("trainer"), "vision": vis_t.get("trainer")})
+        ft_cfg = json.loads((ROOT / "config" / "finetune.json").read_text(encoding="utf-8"))
+        venv_py = Path(str((ft_cfg.get("local_trainer_command") or [""])[0])) if isinstance(ft_cfg.get("local_trainer_command"), list) else Path("")
+        sp_dir = venv_py.parent.parent / "Lib" / "site-packages"
+        pil_present = (sp_dir / "PIL").exists()
+        ck("ft_target_mtp_ready_vision_blocked", mtp_t.get("base_present") is True and mtp_t.get("can_start") is True
+           and mtp_t.get("status") == "ready" and not (mtp_t.get("blockers") or [])
+           and vis_t.get("trainer_ready") is True
+           and (vis_t.get("can_start") is True and vis_t.get("status") == "ready" if pil_present else
+                (vis_t.get("can_start") is False and bool(vis_t.get("blockers"))
+                 and "Pillow" in str(vis_t.get("status", "")))),
+           {"mtp": (mtp_t.get("can_start"), mtp_t.get("status")),
+            "vision": (vis_t.get("can_start"), vis_t.get("status")), "pil_present": pil_present})
 
         # 2c. Per-target config, dataset formats and missing-weight refusal (dry runs only, light)
         tbase_ok = TEST_DIR / "base_fake_present"
@@ -305,7 +330,8 @@ def main():
         cfg_targets = TEST_DIR / "finetune-cfg-targets.json"
         cfg_targets.write_text(json.dumps({
             "context_min": 4096, "context_max": 262144, "context_presets": [4096, 8192],
-            "models_dir": str(ROOT / "models"), "local_trainer_command": [],
+            "models_dir": str(ROOT / "models"),
+            "local_trainer_command": json.loads((ROOT / "config" / "finetune.json").read_text(encoding="utf-8")).get("local_trainer_command"),
             "default_target": "fake_present",
             "targets": {
                 "fake_present": {"title": "Fake triples part", "kind": "embedder", "base_hf": str(tbase_ok),
@@ -325,6 +351,13 @@ def main():
                                "context_min": 512, "context_max": 2048, "default_context": 512,
                                "dataset_format": "classification", "trainer": "bubba_trainer",
                                "export": {"type": "chat_gguf", "title": "GGUF", "implemented": True}},
+                "fake_image": {"title": "Fake vision projector", "kind": "vision_projector", "base_hf": str(tbase_ok),
+                               "base_download_bytes": 1000, "method": "projector_sft", "runs_on_pc": True,
+                               "context_min": 128, "context_max": 1024, "default_context": 256,
+                               "dataset_format": "image", "trainer": "bubba_vision_trainer",
+                               "requires": [{"module": "definitely_missing_module_xyz", "label": "Test Module"}],
+                               "defaults": {"target_steps": 4, "checkpoint_every": 2},
+                               "export": {"type": "mmproj_gguf", "title": "mmproj GGUF", "implemented": True}},
             },
             "target_trainer_commands": {},
         }), encoding="utf-8")
@@ -427,11 +460,11 @@ def main():
                                                  encoding="utf-8")
         plan_env = dict(os.environ, PYTHONPATH=str(fake_torch_dir))
 
-        def plan_for(target_id, base_hf):
+        def plan_for(target_id, base_hf, adapter_file="adapter_model.safetensors"):
             rd = TEST_DIR / ("planrun_" + target_id)
             (rd / "checkpoints" / "adapter_final").mkdir(parents=True, exist_ok=True)
             (rd / "checkpoints" / "adapter_final" / "adapter_config.json").write_text("{}", encoding="utf-8")
-            (rd / "checkpoints" / "adapter_final" / "adapter_model.safetensors").write_bytes(b"0" * 64)
+            (rd / "checkpoints" / "adapter_final" / adapter_file).write_bytes(b"0" * 64)
             (rd / "run.json").write_text(json.dumps({"target": target_id, "target_title": target_id,
                                                      "base_hf": base_hf,
                                                      "checkpoints_dir": str(rd / "checkpoints")}), encoding="utf-8")
@@ -476,6 +509,164 @@ def main():
            and any("lora" in str(w) for w in n_plan.get("waiting", [])),
            {"rc": n_proc.returncode, "routes": n_routes, "waiting": n_plan.get("waiting"),
             "err": n_proc.stderr[-200:]})
+
+        # 2e. MTP and vision targets: real trainers, blockers, image rows, plans, 9B --lora config, sharded merge plan
+        tt2 = {t["id"]: t for t in (tsvc.options().get("targets") or [])}
+        fi_t = tt2.get("fake_image", {}) or {}
+        ck("ft_target_requires_blocks_with_reason", fi_t.get("can_start") is False
+           and "Test Module is not installed in the training Python" in str(fi_t.get("status", ""))
+           and any("Test Module" in b for b in (fi_t.get("blockers") or []))
+           and "blockers" in js and "Status" in js,
+           {"status": fi_t.get("status"), "blockers": fi_t.get("blockers")})
+        img_file = TEST_DIR / "test-image.png"
+        img_file.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+        image_ds = TEST_DIR / "images.jsonl"
+        image_ds.write_text(json.dumps({"image": img_file.name, "prompt": "What color is this?",
+                                        "answer": "It is a test image."}) + "\n", encoding="utf-8")
+        bad_image_ds = TEST_DIR / "images_bad.jsonl"
+        bad_image_ds.write_text(json.dumps({"image": "no-such-file.png", "prompt": "p", "answer": "a"}) + "\n",
+                                encoding="utf-8")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import trainer_data as tdata
+        import phase3_slot_config as slotcfg
+        img_rows = tdata.load_image_rows(image_ds)
+        bad_img_err = ""
+        try:
+            tdata.load_image_rows(bad_image_ds)
+        except ValueError as e:
+            bad_img_err = str(e)
+        img_sum, _img_txt = tsvc._prepare_target_dataset(image_ds, "image", "Fake vision projector")
+        img_refused = ""
+        try:
+            tsvc.start_run({"target": "fake_image", "engine": "local", "dataset": str(image_ds),
+                            "model": str(fake_model), "context": 256})
+        except ValueError as e:
+            img_refused = str(e)
+        ck("ft_vision_image_dataset_rows", len(img_rows) == 1 and Path(img_rows[0]["image"]).is_absolute()
+           and "not found" in bad_img_err and img_sum.get("image_rows") == 1
+           and "Test Module is not installed" in img_refused,
+           {"rows": len(img_rows), "bad": bad_img_err[:80], "refused": img_refused[:120]})
+        check_txt = TEST_DIR / "check-text.txt"
+        check_txt.write_text("The survey team measured the stream depth in the morning.\n"
+                             "The library keeps rare maps on the upper floor.\n", encoding="utf-8")
+        mtp_chk = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "bubba_mtp_trainer.py"), "--check",
+                                  "--base", str(ROOT / "training" / "base" / "Qwen3.5-4B"),
+                                  "--dataset", str(check_txt), "--steps", "4",
+                                  "--checkpoint-dir", str(TEST_DIR / "mtpck"), "--run-dir", str(TEST_DIR / "mtrun")],
+                                 capture_output=True, text=True, timeout=60, env=plan_env)
+        vis_chk = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "bubba_vision_trainer.py"), "--check",
+                                  "--base", str(ROOT / "training" / "base" / "Qwen3.5-4B"),
+                                  "--dataset", str(image_ds), "--steps", "4",
+                                  "--checkpoint-dir", str(TEST_DIR / "visck"), "--run-dir", str(TEST_DIR / "visrun")],
+                                 capture_output=True, text=True, timeout=60, env=plan_env)
+        try:
+            mtp_json = json.loads(mtp_chk.stdout) if mtp_chk.returncode == 0 else {}
+            vis_json = json.loads(vis_chk.stdout) if vis_chk.returncode == 0 else {}
+        except Exception:
+            mtp_json, vis_json = {}, {}
+        ck("ft_mtp_vision_check_no_torch", mtp_chk.returncode == 0 and vis_chk.returncode == 0
+           and mtp_json.get("mtp_tensors") == 15 and vis_json.get("projector_tensors") == 6
+           and "torch must not be imported" not in (mtp_chk.stderr + vis_chk.stderr),
+           {"mtp": mtp_json or mtp_chk.stderr[-200:], "vision": vis_json or vis_chk.stderr[-200:],
+            "rc": [mtp_chk.returncode, vis_chk.returncode]})
+        m_proc, m_plan = plan_for("mtp_4b", str(ROOT / "training" / "base" / "Qwen3.5-4B"), "mtp_head.safetensors")
+        m_kinds = [s.get("kind") for s in m_plan.get("steps", [])]
+        m_cmd = next((s.get("command") for s in m_plan.get("steps", []) if s.get("kind") == "command"), [])
+        m_text = json.dumps(m_plan).lower()
+        ck("ft_export_mtp_plan_wired", m_proc.returncode == 0 and m_plan.get("export_type") == "mtp_gguf"
+           and m_plan.get("route") == "mtp_head_gguf" and m_plan.get("implemented") is True
+           and m_plan.get("adapter_present") is True and "patch" in m_kinds and "copy" in m_kinds
+           and "config" in m_kinds and "--mtp" in m_cmd and "q4_0" in m_text
+           and "--spec-draft-model" in m_text and "drafting.mtp_head" in m_text
+           and any("convert_hf_to_gguf" in str(w) or "converter" in str(w) for w in m_plan.get("waiting", [])),
+           {"rc": m_proc.returncode, "kinds": m_kinds, "waiting": m_plan.get("waiting"), "err": m_proc.stderr[-200:]})
+        v_proc, v_plan = plan_for("vision_4b", str(ROOT / "training" / "base" / "Qwen3.5-4B"), "projector.safetensors")
+        v_kinds = [s.get("kind") for s in v_plan.get("steps", [])]
+        v_cmd = next((s.get("command") for s in v_plan.get("steps", []) if s.get("kind") == "command"), [])
+        v_text = json.dumps(v_plan).lower()
+        ck("ft_export_vision_plan_wired", v_proc.returncode == 0 and v_plan.get("export_type") == "mmproj_gguf"
+           and v_plan.get("route") == "mmproj_gguf" and v_plan.get("implemented") is True
+           and v_plan.get("adapter_present") is True and v_plan.get("needs_reembed") is False
+           and "patch" in v_kinds and "--mmproj" in v_cmd and "--mmproj" in v_text and "image" in v_text
+           and any("convert_hf_to_gguf" in str(w) or "converter" in str(w) for w in v_plan.get("waiting", [])),
+           {"rc": v_proc.returncode, "kinds": v_kinds, "waiting": v_plan.get("waiting"), "err": v_proc.stderr[-200:]})
+        # 9B --lora config: optional adapter path in ornith.json, --lora flag on every Ornith entry, reject bad paths
+        lora_file = TEST_DIR / "fake-lora-adapter.gguf"
+        lora_file.write_bytes(b"GGUF" + b"0" * 32)
+        orn_base = json.loads((ROOT / "config" / "ornith.json").read_text(encoding="utf-8"))
+        orn_real = slotcfg.load_ornith(ROOT / "config" / "ornith.json")
+        orn_lora_cfg = dict(orn_base, lora=str(lora_file))
+        orn_lora_path = TEST_DIR / "ornith-lora.json"
+        orn_lora_path.write_text(json.dumps(orn_lora_cfg), encoding="utf-8")
+        orn_lora = slotcfg.load_ornith(orn_lora_path)
+        orn_bad_missing = TEST_DIR / "ornith-lora-missing.json"
+        orn_bad_missing.write_text(json.dumps(dict(orn_base, lora=str(TEST_DIR / "no-such-lora.gguf"))), encoding="utf-8")
+        orn_bad_nl = TEST_DIR / "ornith-lora-nl.json"
+        orn_bad_nl.write_text(json.dumps(dict(orn_base, lora="models/a.gguf\n--port 1")), encoding="utf-8")
+        lora_missing_err = lora_nl_err = ""
+        try:
+            slotcfg.load_ornith(orn_bad_missing)
+        except SystemExit as e:
+            lora_missing_err = str(e)
+        try:
+            slotcfg.load_ornith(orn_bad_nl)
+        except SystemExit as e:
+            lora_nl_err = str(e)
+        fake_slot = {"name": "Fake slot", "path": str(fake_model), "flags": ["--n-gpu-layers 99"], "port": 8081}
+        fake_data = {"slot": {"host": "127.0.0.1"}}
+        fake_drafting = {"mode": "off"}
+        text_lora, _st = slotcfg.render(fake_data, "fake", fake_slot, fake_drafting, "off", orn_lora)
+        text_off, _st2 = slotcfg.render(fake_data, "fake", fake_slot, fake_drafting, "off", orn_lora_cfg if False else
+                                        dict(orn_lora, lora=""))
+        ck("ft_ornith_lora_config_and_flags", orn_real.get("lora") == "" and orn_lora.get("lora") == str(lora_file.resolve())
+           and '--lora "' in text_lora and lora_file.name in text_lora and '--lora "' not in text_off
+           and "Ornith LoRA adapter" in text_lora and text_lora.count("bubba-9b") >= 1
+           and "does not exist" in lora_missing_err and "newlines" in lora_nl_err
+           and "--ornith-lora" in (ROOT / "scripts" / "phase3_slot_config.py").read_text(encoding="utf-8"),
+           {"lora": orn_lora.get("lora"), "missing": lora_missing_err[:90], "nl": lora_nl_err[:90]})
+        # sharded merge plan: plan-only on the real 4B base headers with a tiny synthetic adapter, no torch
+        import struct as _struct
+
+        def write_tiny_safetensors(path, tensors):
+            hdr = {"__metadata__": {"format": "pt"}}
+            off = 0
+            for name, dt, shape, nb in tensors:
+                hdr[name] = {"dtype": dt, "shape": shape, "data_offsets": [off, off + nb]}
+                off += nb
+            raw = json.dumps(hdr).encode("utf-8")
+            path.write_bytes(_struct.pack("<Q", len(raw)) + raw + b"\x00" * off)
+
+        tiny_adapter_dir = TEST_DIR / "tiny-adapter"
+        tiny_adapter_dir.mkdir(parents=True, exist_ok=True)
+        (tiny_adapter_dir / "adapter_config.json").write_text(json.dumps(
+            {"r": 8, "lora_alpha": 16, "target_modules": ["q_proj", "v_proj"]}), encoding="utf-8")
+        write_tiny_safetensors(tiny_adapter_dir / "adapter_model.safetensors", [
+            ("base_model.model.model.language_model.layers.3.self_attn.q_proj.lora_A.weight", "F32", [8, 2560], 8 * 2560 * 4),
+            ("base_model.model.model.language_model.layers.3.self_attn.q_proj.lora_B.weight", "F32", [8192, 8], 8192 * 8 * 4),
+        ])
+        shard_out = TEST_DIR / "sharded-merge-out"
+        sm_proc = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "merge_lora_sharded.py"),
+                                  "--base", str(ROOT / "training" / "base" / "Qwen3.5-4B"),
+                                  "--adapter", str(tiny_adapter_dir), "--out", str(shard_out),
+                                  "--shards", "20", "--ram-gb", "32", "--ram-pct", "60", "--plan-only"],
+                                 capture_output=True, text=True, timeout=90, env=plan_env)
+        try:
+            sm_json = json.loads(sm_proc.stdout) if sm_proc.returncode == 0 else {}
+        except Exception:
+            sm_json = {}
+        sm_plan = sm_json.get("plan") or {}
+        sm_shards = sm_plan.get("shard_plans") or []
+        ck("ft_sharded_merge_plan_only_no_torch", sm_proc.returncode == 0 and sm_json.get("plan_only") is True
+           and sm_plan.get("shards") == 20 and len(sm_shards) == 20 and sm_plan.get("fits_ram_limit") is True
+           and sum(s.get("base_bytes", 0) for s in sm_shards) == sm_plan.get("base_total_bytes")
+           and sm_plan.get("lora", {}).get("matched_module_count") == 1
+           and any("layers.3.self_attn.q_proj" in str(m) for s in sm_shards for m in s.get("merge_modules", []))
+           and all(s.get("estimated_peak_ram_bytes", 0) <= s.get("estimated_peak_ram_bytes", 0) * 2
+                   and s.get("fits_ram_limit") is True for s in sm_shards)
+           and not shard_out.exists(),
+           {"rc": sm_proc.returncode, "shards": len(sm_shards), "fits": sm_plan.get("fits_ram_limit"),
+            "base_gb": sm_plan.get("base_total_gb"), "err": sm_proc.stderr[-200:],
+            "stdout": (sm_proc.stdout or "")[:200]})
 
         # 3. Dataset load/save (tiny text, no overwrite)
         tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"

@@ -151,5 +151,88 @@ def describe_triples(rows):
     return {"query_groups": len(rows), "positive_pairs": pairs, "negatives": negatives}
 
 
+def load_text_examples(path):
+    """Text or chat examples (strings) from txt/md, jsonl or json. Stdlib only."""
+    import re
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"dataset file not found: {p}")
+    try:
+        text = p.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError(f"dataset is not UTF-8 text: {p}")
+    suffix = p.suffix.lower()
+    examples = []
+    if suffix == ".jsonl":
+        for i, line in enumerate(text.splitlines(), 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except Exception as e:
+                raise ValueError(f"dataset line {i} is not valid JSON: {e}")
+            if isinstance(item, str):
+                examples.append(item)
+            elif isinstance(item, dict):
+                for key in ("text", "prompt", "content"):
+                    if isinstance(item.get(key), str) and item[key].strip():
+                        examples.append(item[key])
+                        break
+                else:
+                    raise ValueError(f"dataset line {i} has no text")
+            else:
+                raise ValueError(f"dataset line {i} must be a JSON object or string")
+    elif suffix == ".json":
+        try:
+            data = json.loads(text)
+        except Exception as e:
+            raise ValueError(f"dataset is not valid JSON: {e}")
+        items = data if isinstance(data, list) else (data.get("examples") or data.get("data") or [data] if isinstance(data, dict) else [data])
+        for i, item in enumerate(items, 1):
+            if isinstance(item, str):
+                examples.append(item)
+            elif isinstance(item, dict):
+                for key in ("text", "prompt", "content"):
+                    if isinstance(item.get(key), str) and item[key].strip():
+                        examples.append(item[key])
+                        break
+                else:
+                    raise ValueError(f"dataset item {i} has no text")
+    else:
+        blocks = re.split(r"\n\s*\n", text)
+        if len(blocks) <= 1:
+            blocks = text.splitlines()
+        examples = [b.strip() for b in blocks if b and b.strip()]
+    examples = [e.strip() for e in examples if isinstance(e, str) and e.strip()]
+    if not examples:
+        raise ValueError("dataset has no text examples")
+    return examples
+
+
+def build_token_chunks(examples, tokenizer, seq):
+    """Pack tokenized text into fixed-length token chunks (same as bubba_trainer.py)."""
+    eos = tokenizer.eos_token_id
+    if eos is None:
+        eos = tokenizer.convert_tokens_to_ids("<|im_end|>")
+    buf, chunks = [], []
+    for text in examples:
+        try:
+            ids = tokenizer(text, add_special_tokens=False, return_attention_mask=False)["input_ids"]
+        except Exception:
+            ids = []
+        if not ids:
+            continue
+        buf.extend(int(x) for x in ids)
+        if eos is not None:
+            buf.append(int(eos))
+        while len(buf) >= seq:
+            chunks.append(buf[:seq])
+            buf = buf[seq:]
+    if len(buf) >= 32:
+        chunks.append(buf)
+    return chunks
+
+
 def format_seconds(seconds):
     return f"{seconds:.1f} s"

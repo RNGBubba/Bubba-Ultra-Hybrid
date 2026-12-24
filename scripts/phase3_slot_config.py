@@ -163,6 +163,21 @@ def load_ornith(path, reserved_ports=None):
         raise SystemExit(f"Ornith model file does not exist: {model_path}")
     data = dict(data)
     data["model"] = str(model_path)
+    # Optional LoRA GGUF adapter for llama-server --lora (empty string = off).
+    # Added in pass 54: scripts/export_trainer_target.py writes the adapter for the
+    # 9B sidecar, the owner copies its path here (or passes --ornith-lora).
+    lora = data.get("lora", "")
+    if lora is None:
+        lora = ""
+    if not isinstance(lora, str) or any(ch in lora for ch in ("\r", "\n", '"')):
+        raise SystemExit("ornith.json lora must be a path string without newlines or double quotes")
+    lora = lora.strip()
+    if lora:
+        lp = resolve_inside(lora, "ornith.json lora")
+        if not lp.is_file():
+            raise SystemExit(f"Ornith LoRA adapter file does not exist: {lp}")
+        lora = str(lp)
+    data["lora"] = lora
     if not isinstance(data["entries"], dict) or not data["entries"]:
         raise SystemExit("ornith.json entries must be a non-empty object")
     for eid, ent in data["entries"].items():
@@ -460,6 +475,8 @@ def render(data, key, slot, drafting, draft_mode, ornith, mtp_override=None, mem
     o_model = ornith["model"]
     o_flags = list(ornith["flags"])
     o_mtp_flags = list(ornith.get("mtp_flags", []))
+    o_lora = ornith.get("lora") or ""
+    o_lora_flags = (["--lora " + yaml_quote(yaml_path(o_lora))] if o_lora else [])
     o_entries = ornith["entries"]
     o_mtp_state = {eid: ornith_entry_mtp(ent, mtp_override) for eid, ent in o_entries.items()}
     mtp_summary = ", ".join(f"{eid}={'on' if v else 'off'}" for eid, v in o_mtp_state.items())
@@ -489,6 +506,7 @@ def render(data, key, slot, drafting, draft_mode, ornith, mtp_override=None, mem
     y.append("#   (edit those files, then run: python -B scripts/phase3_slot_config.py)")
     y.append(f"# Selected drafter: {key} ({slot_name}) | drafting mode: {draft_mode}")
     y.append(f"# Ornith MTP: {mtp_summary}")
+    y.append(f"# Ornith LoRA adapter (llama-server --lora): {o_lora if o_lora else 'off'}")
     y.append("# Port map (plan 01-gameplan.md §4.1, draft 4):")
     y.append(f"#   {sg.PORTS['llama_swap']} llama-swap front: one OpenAI-compatible address for all clients")
     y.append(f"#   {sg.PORTS['model_4b']} Bubba 4B: bubba-4b (Mode A, 32768), bubba-4b-256k (Mode D/E), bubba-4b-coding (Mode B, plain 32768)")
@@ -565,7 +583,7 @@ def render(data, key, slot, drafting, draft_mode, ornith, mtp_override=None, mem
     y.append(server_cmd(slot["port"], slot["path"], "bubba-slot-256k", slot_flags))
     y.append(f"    proxy: http://{slot_host}:{slot['port']}")
     for eid, ent in o_entries.items():
-        extra = o_mtp_flags if o_mtp_state[eid] else []
+        extra = list(o_lora_flags) + (o_mtp_flags if o_mtp_state[eid] else [])
         y.append(f'  "{yaml_name(eid)}":')
         y.append(f'    name: "{yaml_name(ent["name"])}"')
         y.append("    cmd: |")
@@ -597,9 +615,22 @@ def main():
                     help="override drafting.mode from drafter.json (tests only)")
     ap.add_argument("--ornith-mtp", choices=("on", "off"), default=None,
                     help="override per-entry MTP on/off in ornith.json (tests only)")
+    ap.add_argument("--ornith-lora", default=None,
+                    help="override ornith.json lora adapter path (absolute or root-relative); 'off' disables")
     args = ap.parse_args()
 
     ornith = load_ornith(args.ornith_config)
+    if args.ornith_lora is not None:
+        raw_lora = str(args.ornith_lora).strip()
+        if raw_lora.lower() in ("", "off", "none"):
+            ornith["lora"] = ""
+        else:
+            if any(ch in raw_lora for ch in ("\r", "\n", '"')):
+                raise SystemExit("--ornith-lora must be a path without newlines or double quotes")
+            lp = resolve_inside(raw_lora, "--ornith-lora")
+            if not lp.is_file():
+                raise SystemExit(f"Ornith LoRA adapter file does not exist: {lp}")
+            ornith["lora"] = str(lp)
     memory = load_memory(args.memory_config)
     reserved = {int(memory["service"]["port"])} | {int(m["port"]) for m in memory["models"].values()}
     jspace = load_jspace(args.jspace_config, reserved_ports=reserved)
@@ -648,6 +679,7 @@ def main():
         "slot_port": slot["port"],
         "draft_mode": draft_mode,
         "ornith_model": ornith["model"],
+        "ornith_lora": ornith.get("lora") or "",
         "ornith_port": ornith["port"],
         "ornith_entries": {eid: {"ctx": ent["ctx"], "mtp": mtp_state[eid], "name": ent["name"]}
                            for eid, ent in ornith["entries"].items()},
