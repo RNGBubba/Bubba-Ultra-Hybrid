@@ -188,3 +188,10 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Harness | A script that runs a set of probes or suite cases and writes a summary; the proof harness runs all proof cases on a scratch copy. |
 | Crash path | The code branch that runs when a suite raises an unexpected exception, a non-zero SystemExit or BaseException instead of returning normally. |
 | Backup rotation | The backup rule in scripts/backup.py that keeps the main backup and 5 rotating slots, reusing the oldest slot; old slot copies are deleted. |
+| Safetensors | The Hugging Face file format for raw model weights (number tables plus a small header); what training programs read. |
+| QLoRA | LoRA on a base model stored in 4 bits (NF4) to save graphics memory; the 4-bit base stays frozen and only the small LoRA adapter trains. |
+| NF4 | 4-bit NormalFloat: the 4-bit number format used by bitsandbytes for QLoRA. |
+| Gradient checkpointing | A memory-saving training mode that recomputes in-between values during the backward pass instead of keeping them all. |
+| Merge (adapter merge) | Adding a trained LoRA adapter into the 16-bit base weights to make one ordinary model folder before GGUF conversion. |
+| Quantize | To make a GGUF model file smaller by storing weights at lower precision, for example with llama-quantize.exe to Q4_K_M. |
+| Own Trainer Design | The vault note (60 Website) that designs the website's own local fine-tuner: QLoRA on 12 GB, safetensors base, export to GGUF, checkpoints and the exact trainer command. |

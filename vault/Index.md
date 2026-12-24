@@ -23,6 +23,7 @@ Read in this order:
 14. [[Phase 9 - Log]] — the Phase 9 record (Parts 1, 2A, 2B and 3 complete, 2026-12-20; Phase 9 complete): final-build rerun of pre-flight, all Part 1 speed rows (including Ornith 128k/256k plain and MTP), router latency, swaps, Mode D, the Part 2A memory rerun (recall 18/18 with J-Space + graph live, 261k prompt with the pair, 120-fact large set, Mode C/D memory tool chats, sequential CPU 9-fact set — all PASS), and the Part 2B J-Space and graph rerun (matrix 11/12 runs PASS with 1 FAIL kept, Modes B/C/D tool chats 9/9 PASS, graph plan 3/3, router and precedence 20/20, 12-tool pick graph 3/3 and memory 3/3, J-Space tool pick 3/3 with saved-value check 0/3 FAIL kept; pre-fix logs kept), and the same-day J-Space fix: first fix pass 17:10–17:19 and final audit-fix retest (fix2, 17:42–17:48; direct service check 12/12, matrix 12/12 with 12 fresh workspaces, Modes B/C/D 9/9 with 9 fresh workspaces, 12-tool pick saved-value 3/3 with 3 fresh workspaces, 133 JSON / 89,008 bytes, clean stop 18:15:19); Part 3 complete (2026-12-20); fix passes 1, 2, 3A, 3B, 4A, 4B, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 and 19 done 2026-12-23 (paths and launcher, evidence and public set, vault count sync, licence texts and fresh-clone guide, round-4 to round-19 code, test and doc fixes); the fix pass 19 record is section 42 of [[Phase 9 - Log]] (fix pass 18 is section 41, fix pass 17 is section 36, fix pass 16 is section 35, fix pass 15 is section 34, fix pass 14 is section 33).
 15. [[Vault Organization Log - 2026-12-18]] — how the vault folders were set up.
 16. [[Fine-tuner and Benchmarks]] — the website's 07 Fine-tuner and 08 Benchmarks tabs, in plain words.
+17. [[Own Trainer Design]] — how the website can get its own local trainer: GGUF versus safetensors, QLoRA on 12 GB, Windows and Python 3.15, export to GGUF, checkpoints and the exact trainer command.
 
 ## Folder tree (outline with links)
 
@@ -51,6 +52,7 @@ Read in this order:
 - `60 Website\`
   - [[Trainer Website]]
   - [[Fine-tuner and Benchmarks]]
+  - [[Own Trainer Design]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]
