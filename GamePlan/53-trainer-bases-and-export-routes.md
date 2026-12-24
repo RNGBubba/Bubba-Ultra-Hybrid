@@ -2,7 +2,7 @@
 
 Date: 2026-12-24. Owner request (after commit `cdb45e9`): make the trainer parts real, not just pickable. Four jobs, in order: download the three small bases into their recorded `training\base\...` folders under `E:\Bubba`; wire the embedder and reranker conversion path in `scripts\export_trainer_target.py` as plan plus code that runs without torch; add the `--lora` route for the Ornith 9B sidecar to the export code and the picker text; write the docs. Build record before this pass: `GamePlan\52-trainer-sidecars-build.md` (extended at the top with a pass 53 pointer). Matching vault note: [[Trainer Sidecars Build]].
 
-Pass 53 rules kept: no training run, no GPU test, no model load, no torch import, no pip install, no server started for a UI check; only the owner starts training, from the website. Every check was light. Pre-pass backup: `backups\slot3\2026-12-26` (log `logs\pass53-backup.txt`, RESULT: PASS, 214 files). A second backup was taken right before the commits (`backups\slot4\2026-12-26`, log `logs\pass53-backup2.txt`).
+Pass 53 rules kept: no training run, no GPU test, no model load, no torch import, no pip install, no server started for a UI check; only the owner starts training, from the website. Every check was light. Pre-pass backup: `backups\slot3\2026-12-27` (log `logs\pass53-backup.txt`, RESULT: PASS, 214 files). A second backup was taken right before the commits (`backups\slot4\2026-12-26` (rotated out later; history), log `logs\pass53-backup2.txt`).
 
 ## 1. Base weights on disk now
 
@@ -64,7 +64,7 @@ No merge runs. The plan lists `convert_lora_to_gguf.py` (not in `training\llama.
 
 ## 4. Tests and checks (light only)
 
-- Pre-edit backup: `backups\slot3\2026-12-26`, PASS (log `logs\pass53-backup.txt`); pre-commit backup: `backups\slot4\2026-12-26` (log `logs\pass53-backup2.txt`).
+- Pre-edit backup: `backups\slot3\2026-12-27`, PASS (log `logs\pass53-backup.txt`); pre-commit backup: `backups\slot4\2026-12-26` (rotated out later; history) (log `logs\pass53-backup2.txt`).
 - `python -B -m py_compile` on the touched scripts: pass.
 - `python -B scripts\fetch_trainer_bases.py --targets embedder_06b reranker_06b drafter_08b --check-only`: `ok: true`, `failed: []` (log `logs\pass53-check-only.txt`).
 - Picker re-check above: three ready, two "weights not downloaded yet", two placeholders.

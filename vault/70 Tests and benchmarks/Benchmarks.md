@@ -1091,3 +1091,15 @@ The owner reported lost memory recall vs the base before fine-tuning. A read-onl
 - [[Server and Ports]]
 - [[Words List]]
 - [[Index]]
+
+## Full-system benchmark (pass 59, built 2026-12-24; real numbers wait for the owner)
+
+Built, dry-run proved and fake-stack proved only; **no measured full-system row exists yet** on this PC. Do not put sample data here as a measurement.
+
+- **What it is**: the 08 Benchmarks tab now has a **Full system — all parts together** choice beside the per-part tests, for Mode A, B, C, D or all four, one mode at a time on the real stack. Details: [[Fine-tuner and Benchmarks]]; full record: `GamePlan\\59-full-system-benchmark.md`.
+- **Mode definitions (from `config\llama-swap.yaml` and `scripts\router.py` `MODES`)**: A `bubba-4b` (32768 ctx, MTP head, n-max 3) + `bubba-slot` (4096); B `bubba-4b-coding` (32768 plain) + `bubba-9b` (32768, MTP n-max 2); C `bubba-9b-long` (262144, no MTP); D `bubba-4b-256k` (262144 plain) + `bubba-slot-256k` (router only). Mode E is the fallback (4B 256k alone, not a separate choice). GPU marks from `scripts\phase9_part3_modes.py`: A/B/D 11250 MiB, C 12288 MiB; RAM limit 19.2 GB.
+- **One run, 39 checks per mode (7 test groups)**: memory recall through the model and memory tool (2), J-Space task and readback (10), graph two-hop (7), tool JSON (2), coding (2), arithmetic reasoning (2), router picks (14 fixed prompts). All four modes: 156 checks.
+- **Planned measurement columns per mode** (saved as `full_run.modes[i].resources` and `.swap` in `run.json`): peak VRAM (whole GPU, MiB), peak RAM (GB), output tok/s (median of 2 short-chat probes with 64 forced output tokens), swap time (s) when a different mode was running before, cold load time (s) when nothing was running, GPU mark and RAM limit pass flags.
+- **Refusals**: unknown mode 400; stack not ready or busy 409 naming llama-swap, memory, J-Space, graph, a missing model, an active benchmark or a fine-tune run. Dry runs write sample data only (`sample_data: true`).
+- **Definition disagreements**: `scripts\phase9_moded.py` tests the 4B MTP head at 256k experimentally; the final config keeps `bubba-4b-256k` plain (and says so). `website\app.js` and the YAML comments label `bubba-4b-256k` "Mode D/E" (Mode D is the group, Mode E is the fallback). `scripts\phase9_router_swap.py` is a swap test flow and `scripts\phase9_bench.py` is direct-server long-read rows, not mode definitions.
+- **Proof without GPU**: `scripts\finetune_bench_test.py` (fake llama-swap and fake memory / J-Space / graph servers) checks dry runs, refusals, saved shape, compare separation and swap/cold-load logic; vault check passed with this note updated.

@@ -197,3 +197,7 @@ Current site after this work: **eight tabs** (01 Overview, 02 Chat, 03 Models, 0
 - [[Open Decision - 32k MTP Trade-off and Plan Fixes]]
 - [[Words List]]
 - [[Index]]
+
+## Benchmarks tab full-system choice (pass 59, 2026-12-24)
+
+The 08 Benchmarks tab ([[Fine-tuner and Benchmarks]]) now has two choices above the run form: **Per-part tests** (the existing one-model catalog, unchanged) and **Full system — all parts together**. Full system runs one serving mode (A, B, C or D) or all four through llama-swap, memory, J-Space, graph and the router on the GPU, one mode at a time, and shows a plain notice that a real run uses the real stack and takes much longer than a dry run. A dry run of the full system is available, writes sample data only and loads nothing. The saved runs card lists full-system runs apart from per-part runs, and the compare card has separate selects for each kind; the API refuses to mix kinds (`/api/benchmarks/compare` returns 400). The API route `POST /api/benchmarks/run` accepts `kind: "full_system"` and returns 409 with `stack_not_ready` (with reasons) when the stack is not healthy or another GPU run is active. No model was loaded and no GPU run was made in this pass; see [[Benchmarks]] and `GamePlan\\59-full-system-benchmark.md`.
