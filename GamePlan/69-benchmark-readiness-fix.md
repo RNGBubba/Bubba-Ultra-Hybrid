@@ -61,7 +61,7 @@ Ten checks `kw69_*`, all with temp Python fakes on free temp ports and a stubbed
 
 ## 6. Commits and concurrent work
 
-- Commit (1) as MrBubba (no push): code, site-adjacent README/START wording, this report, `GamePlan\README.md` and vault notes; Commit (2) records the code commit hash here and in the README pass 69 row. Only files from this pass are staged; other chat work is not touched.
+- Commit (1) as MrBubba (no push): code, README/START wording, this report, `GamePlan\README.md` and vault notes — commit `7b5bf98` (13 files); Commit (2) records the commit hash here and in the README pass 69 row. Only files from this pass were staged; other chat work was not touched.
 
 ## 7. What waits for the owner
 
