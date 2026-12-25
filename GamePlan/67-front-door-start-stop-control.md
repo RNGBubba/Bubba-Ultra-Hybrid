@@ -97,7 +97,7 @@ New Pass 67 section at the end of `main()`, 23 checks with the prefix `fd67_`. N
 
 ## 7. Concurrent work, commits and findings
 
-- Commits as MrBubba (no push): (1) code and docs — `scripts\website_service.py`, `website\index.html`, `website\app.js`, `website\styles.css`, this report, `GamePlan\README.md`, and the vault notes (commit hash recorded in a small follow-up commit that edits only this report); (2) the follow-up that records it.
+- Commits as MrBubba (no push): (1) code and docs — `scripts\website_service.py`, `website\index.html`, `website\app.js`, `website\styles.css`, this report, `GamePlan\README.md`, and the vault notes (commit `30baf33`, 11 files); (2) a small follow-up commit records the hash in this report.
 - The Pass 67 test section was already in `scripts\finetune_bench_test.py` when Chat 1's pass 66 code commit `f20f072` (19:34:35) took the whole file (571 added lines, 567 of them this pass's section; trainer converters and pass 66 checks made up the rest). The tests are therefore in `f20f072`; this pass had no test-file change left to commit.
 - Finding F1 (out of scope): `scripts\benchmark_service.py` `gpu_wait_state` still requires JSON `/health` with `status == "ok"`. Real llama-swap v284 returns plain `OK`, so the 08 Benchmarks tab and full-system readiness report "llama-swap is not running at ..." whenever llama-swap is live. It needs the same plain-`OK` acceptance that `swap_health_ok` got in `scripts\website_service.py`.
 - Finding F2 (out of scope): root `README.md` section 5 step 2 says `http://127.0.0.1:8080/health` returns `{"status":"ok"}`; real llama-swap v284 returns HTTP 200 with plain `OK`. Root README was not edited because the tab steps did not change.
