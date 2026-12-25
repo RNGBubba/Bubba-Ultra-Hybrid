@@ -190,8 +190,10 @@ def main(argv=None):
         causal.eval()
         for p in causal.parameters():
             p.requires_grad_(False)
+        # Qwen3_5ForCausalLM.model is the text model itself (Qwen3_5TextModel);
+        # only Qwen3_5ForConditionalGeneration nests it under .language_model.
         backbone = causal.model
-        text_model = backbone.language_model
+        text_model = backbone
         text_cfg = text_model.config
         lm_weight = causal.lm_head.weight.detach()
         embed_tokens = text_model.embed_tokens
@@ -209,7 +211,10 @@ def main(argv=None):
             def forward(self, h_prev, embeds_next, position_embeddings, attention_mask, text_pos_ids):
                 e = self.pre_fc_norm_embedding(embeds_next)
                 h = self.pre_fc_norm_hidden(h_prev)
-                y = self.fc(torch.cat([e, h], dim=-1))
+                # Trainable weights are fp32; the frozen layer stays bf16. Cast around
+                # the trainable fc so both sides match their weight dtype.
+                y = self.fc(torch.cat([e, h], dim=-1).to(self.fc.weight.dtype))
+                y = y.to(embeds_next.dtype)
                 y = self.layer(y, position_embeddings=position_embeddings, attention_mask=attention_mask,
                                position_ids=text_pos_ids, cache=None, use_cache=False)
                 return self.norm(y)
@@ -313,7 +318,9 @@ def main(argv=None):
                 embeds_next = embed_tokens(ids[:, 1:])
                 pos = torch.arange(width, device=ids.device).view(1, 1, -1).expand(4, bsz, -1)
                 head_h = hs[:, :-1]
-                pos_emb = text_model.rotary_emb(head_h, pos[:, :, :-1])
+                # Same split as Qwen3_5TextModel: row 0 is the text position ids,
+                # rows 1..3 are the 3-axis mrope ids the rotary embedding expands to 3.
+                pos_emb = text_model.rotary_emb(head_h, pos[1:, :, :-1])
                 text_pos_ids = pos[0, :, :-1]
                 mask = create_causal_mask(config=text_cfg, inputs_embeds=head_h,
                                           attention_mask=attn[:, :-1], cache=None,
@@ -333,7 +340,8 @@ def main(argv=None):
                 ls = torch.nn.functional.cross_entropy(logits.reshape(-1, logits.size(-1)),
                                                        tgt_masked[:, s:e].reshape(-1),
                                                        ignore_index=-100, reduction="sum")
-                (ls / (n_valid * micro_total)).backward()
+                # Every slice reads the same y graph, so keep it alive until the last slice.
+                (ls / (n_valid * micro_total)).backward(retain_graph=(e < width - 2))
                 loss_sum += float(ls.detach().item())
                 del logits, ls
             return loss_sum / n_valid, n_valid

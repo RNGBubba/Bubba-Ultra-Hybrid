@@ -16,9 +16,9 @@ Dataset (from scripts/trainer_data.py --kind images or the website):
 Memory: about 3 GB for the 4-bit frozen base + about 0.7 GB for the frozen bf16
 vision tower + the tiny trainable projector + gradient-checkpointed language
 model activations. The first real step needs 6.5 GB free VRAM; run a 2-step
-smoke test before a full run. Needs Pillow in the training Python (not
-installed in E:\\venvs\\bubba at pass 54) and an image dataset (none in the repo
-yet): the trainer stops with a plain message when Pillow is missing.
+smoke test before a full run. Needs Pillow in the training Python (installed
+as 13.0.0 in pass 55) and an image dataset: the trainer stops with a plain
+message when Pillow is missing.
 
 Started by scripts/finetune_worker.py through `target_trainer_commands.vision_4b`
 in config/finetune.json (the owner starts every run from the website). Same
@@ -177,7 +177,7 @@ def main(argv=None):
         image_token_id = int(getattr(processor, "image_token_id", None) or getattr(tokenizer, "image_token_id", -1) or -1)
         bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                                  bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True,
-                                 llm_int8_skip_modules=["visual"])
+                                 llm_int8_skip_modules=["model.visual"])
         model = Qwen3_5ForConditionalGeneration.from_pretrained(
             str(base_dir), quantization_config=bnb, device_map={"": 0}, attn_implementation="sdpa",
             use_kernels=False, local_files_only=True)
@@ -284,9 +284,13 @@ def main(argv=None):
                 inputs = encode_row(row)
                 if not bool((inputs["labels"] != -100).any()):
                     return None
-                out = model(**inputs)
-                loss = out.loss / float(micro_total * max(1, len(rows_micro)))
-                loss.backward()
+                # Trainable projector weights are fp32; the frozen vision tower and
+                # language model run in bf16. Autocast casts the matmul inputs on both
+                # the forward and the gradient-checkpoint recompute in backward.
+                with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                    out = model(**inputs)
+                    loss = out.loss / float(micro_total * max(1, len(rows_micro)))
+                    loss.backward()
                 total_loss += float(loss.detach().float().item()) * max(1, len(rows_micro))
                 del out, inputs
             return total_loss

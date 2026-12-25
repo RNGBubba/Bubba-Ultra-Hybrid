@@ -1057,6 +1057,112 @@ def main():
            {"rc": e56.returncode, "cmds": [c[:3] for c in e56_cmds], "stderr": e56.stderr[-160:],
             "manifest_files": len(man56_files), "commit": man56.get("commit"), "man_ok": man56_ok})
 
+        # Pass 60 trainer-stack audit: export runner command fixes and trainer source guards.
+        try:
+            import importlib
+            ett = importlib.import_module("export_trainer_target")
+            a60_py = str((ft_cfg.get("local_trainer_command") or [sys.executable])[0])
+            a60_chat_rd = TEST_DIR / "audit60-chat-run"
+            a60_adapter = a60_chat_rd / "checkpoints" / "adapter_final"
+            a60_adapter.mkdir(parents=True, exist_ok=True)
+            (a60_adapter / "adapter_config.json").write_text("{}", encoding="utf-8")
+            (a60_adapter / "adapter_model.safetensors").write_bytes(b"{}")
+            (a60_chat_rd / "run.json").write_text(json.dumps({
+                "target": "main_4b", "state": "completed", "target_title": "Main model (Bubba 4B)",
+                "checkpoints_dir": str(a60_chat_rd / "checkpoints"),
+                "base_hf": str(ROOT / "training" / "base" / "Qwen3.5-4B")}), encoding="utf-8")
+            a60_seen = []
+            a60_orig_run = ett.subprocess.run
+
+            def a60_fake_run(cmd, *a, **kw):
+                a60_seen.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, stdout="{}", stderr="")
+
+            ett.subprocess.run = a60_fake_run
+            try:
+                a60_rc = ett.main(["--run-dir", str(a60_chat_rd), "--config", str(ROOT / "config" / "finetune.json"),
+                                   "--name", "Audit60Chat", "--root", str(ROOT)])
+            finally:
+                ett.subprocess.run = a60_orig_run
+            a60_cmd = next((c for c in a60_seen
+                            if any(str(x).endswith("export_finetune_model.py") for x in c)), [])
+            ck("ft_chat_export_command_single_python",
+               a60_rc == 0 and len(a60_cmd) >= 4
+               and a60_cmd[0] == a60_py and a60_cmd[1] == "-B"
+               and a60_cmd[2].endswith("export_finetune_model.py") and a60_cmd[3] == "--base",
+               {"rc": a60_rc, "head": a60_cmd[:4], "calls": len(a60_seen)})
+            a60_patch_rd = TEST_DIR / "audit60-patch-run"
+            a60_gguf = a60_patch_rd / "gguf"
+            a60_gguf.mkdir(parents=True, exist_ok=True)
+            a60_head = a60_patch_rd / "head.safetensors"
+            a60_head.write_bytes(b"{}")
+            a60_patched = a60_patch_rd / "patched"
+            a60_conv_out = a60_gguf / "conv-bf16.gguf"
+            a60_quant_out = a60_gguf / "conv-Q4_0.gguf"
+            a60_models = a60_patch_rd / "models"
+            a60_conv_cmd = [a60_py, "-B", str(ROOT / "training" / "llama.cpp" / "convert_hf_to_gguf.py"),
+                            str(a60_patched), "--mtp", "--outtype", "bf16", "--outfile", str(a60_conv_out)]
+            a60_quant_cmd = [str(ROOT / "tools" / "llama.cpp" / "b13435" / "llama-quantize.exe"),
+                             str(a60_conv_out), str(a60_quant_out), "Q4_0"]
+            a60_plan = {"run_id": "audit60", "target": "mtp_4b", "adapter_present": True,
+                        "adapter_file": str(a60_head), "tools_ready": True, "waiting": [],
+                        "base": str(ROOT / "training" / "base" / "Qwen3.5-4B"),
+                        "install": "set drafting.mtp_head", "files_planned": [
+                            {"path": str(a60_head)}, {"path": str(a60_conv_out)},
+                            {"path": str(a60_quant_out)}, {"path": str(a60_models / "mtp-audit60-Q4_0.gguf")}],
+                        "steps": [
+                            {"kind": "patch", "title": "patch", "weights": str(a60_head), "output": str(a60_patched)},
+                            {"kind": "command", "title": "convert", "command": a60_conv_cmd, "output": str(a60_conv_out)},
+                            {"kind": "command", "title": "quantize", "command": a60_quant_cmd, "output": str(a60_quant_out)},
+                            {"kind": "copy", "title": "copy", "source": str(a60_quant_out),
+                             "target": str(a60_models / "mtp-audit60-Q4_0.gguf")}]}
+            a60_step_calls = []
+
+            def a60_fake_patch(base, weights, out):
+                Path(out).mkdir(parents=True, exist_ok=True)
+                return 1
+
+            def a60_fake_step(title, cmd, log_path):
+                a60_step_calls.append((title, list(cmd)))
+                if title == "convert":
+                    Path(cmd[cmd.index("--outfile") + 1]).write_bytes(b"GGUF")
+                elif title == "quantize":
+                    Path(cmd[2]).write_bytes(b"GGUF")
+                return 0
+
+            a60_orig_patch = ett.patch_safetensors_copy
+            a60_orig_step = ett.run_step
+            ett.patch_safetensors_copy = a60_fake_patch
+            ett.run_step = a60_fake_step
+            try:
+                a60_rec, a60_code = ett.run_patch_convert_export(a60_patch_rd, a60_plan, a60_py)
+            finally:
+                ett.patch_safetensors_copy = a60_orig_patch
+                ett.run_step = a60_orig_step
+            ck("ft_patch_convert_commands_keep_executable",
+               a60_code == 0 and a60_rec.get("ok") is True and len(a60_step_calls) == 2
+               and a60_step_calls[0][1] == a60_conv_cmd and a60_step_calls[1][1] == a60_quant_cmd
+               and a60_step_calls[1][1][0].endswith("llama-quantize.exe"),
+               {"code": a60_code, "calls": [c[1][:2] for c in a60_step_calls]})
+        except Exception as e:
+            ck("ft_chat_export_command_single_python", False, {"error": f"{type(e).__name__}: {e}"})
+            ck("ft_patch_convert_commands_keep_executable", False, {"error": f"{type(e).__name__}: {e}"})
+
+        a60_mtp = (ROOT / "scripts" / "bubba_mtp_trainer.py").read_text(encoding="utf-8")
+        ck("ft_mtp_trainer_source_fixes",
+           "backbone.language_model" not in a60_mtp and "text_model = backbone\n" in a60_mtp
+           and "rotary_emb(head_h, pos[1:, :, :-1])" in a60_mtp
+           and "to(self.fc.weight.dtype)" in a60_mtp and "retain_graph=(e < width - 2)" in a60_mtp,
+           {"static": "source check only; no torch or GPU run"})
+        a60_vis = (ROOT / "scripts" / "bubba_vision_trainer.py").read_text(encoding="utf-8")
+        ck("ft_vision_trainer_source_fixes",
+           'llm_int8_skip_modules=["model.visual"]' in a60_vis and "torch.autocast(" in a60_vis,
+           {"static": "source check only; no torch or GPU run"})
+        a60_emb = (ROOT / "scripts" / "bubba_embed_trainer.py").read_text(encoding="utf-8")
+        ck("ft_embed_trainer_right_padding",
+           'tokenizer.padding_side = "right"' in a60_emb and 'padding_side = "left"' not in a60_emb,
+           {"static": "source check only; no torch or GPU run"})
+
         # 3. Dataset load/save (tiny text, no overwrite)
         tiny_text = ("The survey team measured the stream depth on a bright morning.\n\n"
                      "The library keeps maps and ledgers in boxes on the upper floor.\n\n"

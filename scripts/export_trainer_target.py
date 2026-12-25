@@ -684,8 +684,8 @@ def run_embed_rerank_export(run_dir, plan, python):
         return {"ok": False, "status": "merge_failed", "time": now_iso(), "plan": plan,
                 "message": f"merge failed: {type(e).__name__}: {e}"}, 1
     try:
-        run_step("convert", [python, "-B"] + steps[1]["command"][1:], log_path)
-        run_step("quantize", steps[2]["command"], log_path)
+        run_step("convert", list(steps[1]["command"]), log_path)
+        run_step("quantize", list(steps[2]["command"]), log_path)
     except Exception as e:
         return {"ok": False, "status": "convert_failed", "time": now_iso(), "plan": plan,
                 "message": str(e)}, 1
@@ -771,7 +771,9 @@ def run_patch_convert_export(run_dir, plan, python):
             if out_target.exists() and s.get("kind") == "command" and s is not cmd_steps[0]:
                 continue
             try:
-                run_step(s["title"], [python, "-B"] + list(s["command"][1:]), log_path)
+                # Each plan command already starts with its own executable (the
+                # training Python for convert, llama-quantize.exe for quantize).
+                run_step(s["title"], list(s["command"]), log_path)
             except Exception as e:
                 if s is not cmd_steps[0]:
                     print(f"warning: {e} (optional step skipped; the previous file stays)", flush=True)
@@ -819,7 +821,7 @@ def run_lora_export(run_dir, plan, python):
     out_file.parent.mkdir(parents=True, exist_ok=True)
     log_path = out_file.parent / f"export-{plan['run_id']}-{plan['target']}.log"
     try:
-        run_step(convert["title"], [python, "-B"] + list(convert["command"][1:]), log_path)
+        run_step(convert["title"], list(convert["command"]), log_path)
     except Exception as e:
         return {"ok": False, "status": "failed", "time": now_iso(), "plan": plan,
                 "message": str(e), "log": str(log_path)}, 1
@@ -908,7 +910,8 @@ def main(argv=None):
         print(json.dumps(record, indent=2, ensure_ascii=False))
         return 2
     if plan["export_type"] == "chat_gguf":
-        cmd = [python, "-B"] + list(plan["command"])
+        # plan["command"] already starts with [python, "-B", export_finetune_model.py, ...].
+        cmd = list(plan["command"])
         t0 = time.perf_counter()
         proc = subprocess.run(cmd, capture_output=True, text=True)
         tail = (proc.stdout or "")[-4000:] + (("\n" + proc.stderr[-2000:]) if proc.stderr else "")

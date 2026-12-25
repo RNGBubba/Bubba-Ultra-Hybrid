@@ -113,7 +113,9 @@ def main(argv=None):
           f"pairs={info['positive_pairs']}", flush=True)
     try:
         tokenizer = AutoTokenizer.from_pretrained(str(base_dir), local_files_only=True)
-        tokenizer.padding_side = "left"
+        # Right padding: the last real token is at index mask.sum - 1, which the
+        # last-token pooling below uses. With left padding that index is wrong.
+        tokenizer.padding_side = "right"
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
         torch.manual_seed(args.seed)
