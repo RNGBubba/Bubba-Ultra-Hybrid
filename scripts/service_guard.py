@@ -1363,3 +1363,79 @@ def _finish_crash_with_claims(res, out_paths, exit_code, owned_before):
         res["exit_code"] = 1
         exit_code = 1
     return _finish_guarded_fail(res, out_paths, exit_code)
+
+
+def swap_health_ok(body):
+    """True when llama-swap /health is healthy: plain "OK" (v284) or JSON {"status": "ok"}.
+
+    llama-swap v284 GET /health writes the plain text "OK" (internal/server/api.go
+    handleHealth); older checks and local stubs answer {"status": "ok"}. Every caller
+    still confirms the /running shape (a JSON object with a "running" list) or the
+    /v1/models list before it trusts the rest of the API.
+    """
+    if isinstance(body, dict):
+        return body.get("status") == "ok"
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    if isinstance(body, str):
+        return body.strip().lower() == "ok"
+    return False
+
+
+def _get_url_json(url, timeout=1.0):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            if r.status != 200:
+                return None, f"HTTP {r.status}"
+            raw = r.read()
+        try:
+            return json.loads(raw.decode("utf-8", errors="replace")), None
+        except Exception:
+            return None, "reply is not JSON"
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
+
+
+def swap_probe(base, timeout=1.0):
+    """Probe a llama-swap base URL once; the one probe shared by FrontDoor and benchmarks.
+
+    Accepts the real llama-swap v284 /health reply (plain text "OK") and the older
+    JSON {"status": "ok"}. Online needs both a healthy /health reply and a /running
+    JSON object with a "running" list.
+    """
+    base = str(base or "").strip().rstrip("/")
+    out = {"online": False, "base": base, "health_http": None, "running_ok": False,
+           "running": None, "error": None}
+    if not base:
+        out["error"] = "URL is not set"
+        return out
+    try:
+        with urllib.request.urlopen(base + "/health", timeout=timeout) as r:
+            out["health_http"] = r.status
+            raw = r.read(4096)
+    except Exception as e:
+        out["error"] = f"/health: {type(e).__name__}: {e}"
+        return out
+    text = raw.decode("utf-8", errors="replace")
+    try:
+        body = json.loads(text)
+    except Exception:
+        body = text
+    if out["health_http"] != 200 or not swap_health_ok(body):
+        out["error"] = f"/health: HTTP {out['health_http']} is not the llama-swap healthy reply"
+        return out
+    rr, err = _get_url_json(base + "/running", timeout=timeout)
+    rows = rr.get("running") if isinstance(rr, dict) else None
+    if err or not isinstance(rows, list):
+        out["error"] = f"/running: {err or 'reply has no running list'}"
+        return out
+    out.update({"online": True, "running_ok": True, "running": rows})
+    return out
+
+
+def swap_healthy(port=None, timeout=1.0):
+    """True only when llama-swap answers /health and /running with its shapes."""
+    port = PORTS["llama_swap"] if port is None else int(port)
+    if not port_open(port, "127.0.0.1", timeout=timeout):
+        return False
+    return bool(swap_probe(f"http://127.0.0.1:{int(port)}", timeout=timeout).get("online"))

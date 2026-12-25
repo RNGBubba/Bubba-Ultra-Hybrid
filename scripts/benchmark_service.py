@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import finetune_service as ft  # noqa: E402
+import service_guard as sg  # noqa: E402
 
 RUN_ID_RE = re.compile(r"^bm-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
 VARIANTS = {"base": "Base model", "fine_tuned": "Fine-tuned model"}
@@ -177,6 +178,12 @@ def http_json(method, url, body=None, timeout=30):
         parsed = raw.decode("utf-8", errors="replace")
     return {"status": status, "body": parsed, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
             "error": None}
+
+
+def reason_text(reasons):
+    """Join readiness reasons into one plain sentence list that ends with a full stop."""
+    body = "; ".join(str(r).strip().rstrip(".") for r in (reasons or []) if r)
+    return body + "." if body else ""
 
 
 def evaluate_answer(answer, check):
@@ -692,30 +699,102 @@ class BenchmarkService:
 
     # ---------- GPU / model state ----------
 
+    def _finetune_gpu_reasons(self):
+        """Plain reasons with next steps when a fine-tune run, export or switch uses the GPU."""
+        ft_svc = self.finetune
+        if ft_svc is None:
+            return []
+        exporting = False
+        lock = getattr(ft_svc, "_export_lock", None)
+        if lock is not None and callable(getattr(lock, "locked", None)) and lock.locked():
+            exporting = True
+        threads = getattr(ft_svc, "auto_export_threads", None) or {}
+        try:
+            for t in list(threads.values()):
+                if callable(getattr(t, "is_alive", None)) and t.is_alive():
+                    exporting = True
+        except Exception:
+            pass
+        training = []
+        try:
+            runs = ft_svc.list_runs().get("runs", [])
+        except Exception:
+            runs = []
+        for r in runs:
+            if not isinstance(r, dict):
+                continue
+            rid = r.get("run_id") or "unknown"
+            state = str(r.get("state") or "")
+            auto = r.get("auto_export") if isinstance(r.get("auto_export"), dict) else {}
+            if auto.get("status") == "running" or state == "exporting":
+                exporting = True
+                continue
+            if state in ("running", "queued") and r.get("engine") != "dry_run":
+                training.append(f"fine-tune run {rid} is using the GPU (state {state}). "
+                                "Next step: wait for it to finish or stop it on the Fine-tuner tab, then try again.")
+        out = []
+        if exporting:
+            out.append("a model export or embedder switch is using the GPU. "
+                       "Next step: wait for it to finish, then try again.")
+        out.extend(training)
+        return out
+
+    def _swap_wait_probe(self, timeout=0.8):
+        """Probe the front door with the launcher's shared probe and read its model list."""
+        swap_base = (self.upstreams.get("llama_swap") or "http://127.0.0.1:8080").rstrip("/")
+        pr = sg.swap_probe(swap_base, timeout=timeout)
+        models = None
+        models_ok = False
+        models_empty = False
+        if pr.get("online"):
+            r = http_json("GET", swap_base + "/v1/models", timeout=max(timeout, 1.0))
+            body = r.get("body")
+            data = body.get("data") if isinstance(body, dict) else None
+            if r.get("status") == 200 and isinstance(data, list) and all(isinstance(m, dict) and m.get("id") for m in data):
+                models_ok = True
+                models = [str(m["id"]) for m in data]
+                models_empty = not models
+        return pr, models, models_ok, models_empty
+
     def gpu_wait_state(self):
         gpu = ft.gpu_status()
-        swap_base = self.upstreams.get("llama_swap") or "http://127.0.0.1:8080"
-        h = http_json("GET", swap_base + "/health", timeout=0.8)
-        swap_online = h["status"] == 200 and isinstance(h["body"], dict) and h["body"].get("status") == "ok"
+        swap_base = (self.upstreams.get("llama_swap") or "http://127.0.0.1:8080").rstrip("/")
+        pr, models, models_ok, models_empty = self._swap_wait_probe()
+        swap_online = bool(pr.get("online"))
         reasons = []
         if not swap_online:
-            reasons.append(f"llama-swap is not running at {swap_base}")
+            err = str(pr.get("error") or "")
+            if "HTTP" in err or "/running" in err:
+                reasons.append(f"the front door (llama-swap) is answering at {swap_base} but its reply is not the llama-swap healthy reply ({err}). "
+                               "Next step: press Stop llama-swap then Start llama-swap on the 03 Models tab.")
+            else:
+                reasons.append(f"the front door (llama-swap) is not running at {swap_base}. "
+                               "Next step: open the 03 Models tab and press Start llama-swap, then come back here.")
+        elif not models_ok:
+            reasons.append(f"the front door (llama-swap) is running at {swap_base} but its model list is not readable at {swap_base}/v1/models. "
+                           "Next step: press Stop llama-swap then Start llama-swap on the 03 Models tab.")
+        elif models_empty:
+            reasons.append("the front door (llama-swap) is running but its model list is empty. "
+                           "Next step: check config/llama-swap.yaml and run python -B scripts/phase3_slot_config.py, then start the stack again with Start-Bubba.cmd.")
+        reasons.extend(self._finetune_gpu_reasons())
         if not gpu.get("ok"):
-            reasons.append("no GPU reading" + (f" ({gpu['error']})" if gpu.get("error") else ""))
+            reasons.append("no GPU reading" + (f" ({gpu['error']})" if gpu.get("error") else "") +
+                           ". Next step: check the NVIDIA driver and nvidia-smi.")
         elif swap_online:
             util = gpu.get("util_pct")
             if util is not None and util >= 90:
-                reasons.append(f"GPU is busy ({util}% use)")
+                reasons.append(f"the GPU is busy ({util}% use). Next step: wait for the current GPU job to finish, then try again.")
             if gpu.get("free_mib") is not None and gpu["free_mib"] < 256:
-                reasons.append("GPU has under 256 MiB free")
+                reasons.append("the GPU has under 256 MiB free. Next step: close other GPU programs or unload a model, then try again.")
         ready = not reasons
         if ready:
             message = "GPU is ready through llama-swap. Real tests can run when you press Run on GPU."
         else:
             message = ("These tests need the GPU. They wait for the GPU and will not run now: "
-                       + "; ".join(reasons) + ".")
+                       + reason_text(reasons))
         return {"ready": ready, "reasons": reasons, "message": message, "gpu": gpu,
-                "llama_swap_online": swap_online, "llama_swap_url": swap_base}
+                "llama_swap_online": swap_online, "llama_swap_url": swap_base,
+                "swap_models": models, "swap_models_ok": models_ok, "swap_models_empty": models_empty}
 
     def known_models(self):
         models = list(self.chat_models)
@@ -995,16 +1074,8 @@ class BenchmarkService:
         return out
 
     def _finetune_busy(self):
-        if self.finetune is None:
-            return None
-        try:
-            runs = self.finetune.list_runs().get("runs", [])
-        except Exception:
-            return None
-        for r in runs:
-            if isinstance(r, dict) and r.get("state") in ("running", "queued"):
-                return f"fine-tune run {r.get('run_id')} is using the GPU (state {r.get('state')})"
-        return None
+        reasons = self._finetune_gpu_reasons()
+        return reasons[0] if reasons else None
 
     def _swap_running_ids(self):
         base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
@@ -1084,9 +1155,10 @@ class BenchmarkService:
             st = self.service_health(key)
             services[key] = st
             if not st["online"]:
-                base_reasons.append(f"{FULL_SERVICE_LABELS[key]} is not running at {st.get('url') or '(no URL)'}")
+                base_reasons.append(f"{FULL_SERVICE_LABELS[key]} is not running at {st.get('url') or '(no URL)'}. "
+                                   "Next step: start the full stack with Start-Bubba.cmd, then come back here.")
         model_reasons = {}
-        if wait.get("llama_swap_online") and defs.get("ok"):
+        if wait.get("llama_swap_online") and defs.get("ok") and not wait.get("swap_models_empty"):
             try:
                 known = set(self.known_models())
             except Exception:
@@ -1095,7 +1167,8 @@ class BenchmarkService:
                 m = defs["modes"][letter]
                 missing = [mid for mid in m["members"] if mid not in known]
                 if missing:
-                    model_reasons[letter] = [f"model {mid} (Mode {letter}) is not in llama-swap's model list"
+                    model_reasons[letter] = [f"model {mid} (Mode {letter}) is not in llama-swap's model list. "
+                                             "Next step: check config/llama-swap.yaml and run python -B scripts/phase3_slot_config.py, then restart the stack."
                                              for mid in missing]
         ft_busy = self._finetune_busy()
         if ft_busy:
@@ -1103,7 +1176,8 @@ class BenchmarkService:
         with self._active_cond:
             active = sorted(self._active_gpu)
         for rid in active:
-            base_reasons.append(f"benchmark run {rid} is already using the GPU")
+            base_reasons.append(f"benchmark run {rid} is already using the GPU. "
+                                "Next step: wait for it to finish or stop it on the Benchmarks tab, then try again.")
 
         def dedupe(items):
             seen = set()
@@ -1125,7 +1199,7 @@ class BenchmarkService:
                     "message": (f"Full stack is ready for Mode {letter}: llama-swap, memory, J-Space, graph, "
                                 "the router and the GPU." if ok else
                                 f"Mode {letter} full-system run needs the full stack and the GPU; not ready now: "
-                                + "; ".join(rs) + "."),
+                                + reason_text(rs)),
                 }
         mids = list(FULL_MODE_ORDER) if not mode_ids else [m for m in mode_ids if m in per_mode]
         if per_mode and mids:
@@ -1135,7 +1209,7 @@ class BenchmarkService:
         ready = not reasons
         message = (("Full stack is ready: llama-swap, memory, J-Space, graph, the router and the GPU." if not mode_ids
                     else "Full stack is ready for the selected mode.") if ready else
-                   "Full-system run needs the full stack and the GPU; not ready now: " + "; ".join(reasons) + ".")
+                   "Full-system run needs the full stack and the GPU; not ready now: " + reason_text(reasons))
         return {"ready": ready, "reasons": reasons, "message": message, "gpu": wait.get("gpu"),
                 "llama_swap_online": wait.get("llama_swap_online"),
                 "services": {k: {"online": v["online"], "url": v["url"], "error": v["error"]}
@@ -1173,7 +1247,7 @@ class BenchmarkService:
                   "parts_label": "Modes A, B, C and D one after the other", "parts": [],
                   "checks_total": total_all, "ready": all_ready, "reasons": all_reasons,
                   "message": ("Full stack is ready for all four modes." if all_ready else
-                              "All four modes need the full stack and the GPU; not ready now: " + "; ".join(all_reasons) + "."),
+                              "All four modes need the full stack and the GPU; not ready now: " + reason_text(all_reasons)),
                   "note": (f"Longest run: loads and swaps through every serving mode one at a time ({total_all} checks).")}]
         for letter in FULL_MODE_ORDER:
             m = defs["modes"][letter]

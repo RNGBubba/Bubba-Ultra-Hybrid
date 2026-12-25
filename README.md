@@ -30,7 +30,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 
 ## 5. Check it works
 1. Start it with `Start-Bubba.cmd`; the site opens at `http://127.0.0.1:8089`.
-2. Open `http://127.0.0.1:8080/health`; it returns `{"status":"ok"}`.
+2. Open `http://127.0.0.1:8080/health`; llama-swap v284 returns plain text `OK` (the site accepts plain `OK` or JSON `{"status":"ok"}`).
 3. Ask for model `bubba-4b` (in the website Chat tab or through `http://127.0.0.1:8080`); it loads on demand.
 4. Ask one chat question and get a reply.
 5. Run one memory recall check: save a fact and search for it (see `START.md` section 7, step 5).

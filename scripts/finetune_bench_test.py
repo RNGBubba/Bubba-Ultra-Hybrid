@@ -4354,6 +4354,287 @@ def main():
                 except Exception:
                     pass
 
+        # ---------- Pass 69: benchmark readiness fix (report 67 F1) ----------
+        # Proves the benchmark readiness check accepts the real llama-swap v284
+        # plain text "OK" /health reply plus the /running and /v1/models JSON
+        # shapes, keeps JSON {"status":"ok"} working, and names each true cause
+        # with a next step: front door down, empty or unreadable model list,
+        # memory/graph down, GPU busy, training busy and export busy. Fakes on
+        # temp ports only; no real stack port, model or GPU job is touched.
+        _p69 = TEST_DIR / "pass69"
+        if _p69.exists():
+            shutil.rmtree(_p69, ignore_errors=True)
+        _p69.mkdir(parents=True, exist_ok=True)
+        _s69 = []
+        _defs69 = bm.load_mode_defs(ROOT)
+        _ids69 = sorted({m for _l in bm.FULL_MODE_ORDER
+                         for m in (((_defs69.get("modes") or {}).get(_l) or {}).get("members") or [])})
+
+        class _Sw69(http.server.BaseHTTPRequestHandler):
+            mode = "plain"
+            models = []
+            running = []
+
+            def log_message(self, *a):
+                return
+
+            def _send(self, code, data, ctype="application/json"):
+                raw = data if isinstance(data, bytes) else json.dumps(data).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                if self.path == "/health":
+                    if self.mode == "plain":
+                        self._send(200, b"OK", "text/plain")
+                    elif self.mode == "badhealth":
+                        self._send(200, b"welcome", "text/plain")
+                    else:
+                        self._send(200, {"status": "ok"})
+                elif self.path == "/running":
+                    if self.mode == "badshape":
+                        self._send(200, {"running": "none"})
+                    else:
+                        self._send(200, {"running": [{"model": m} for m in self.running]})
+                elif self.path == "/v1/models":
+                    if self.mode == "badmodels":
+                        self._send(200, {"data": "not-a-list"})
+                    elif self.mode == "emptymodels":
+                        self._send(200, {"data": []})
+                    else:
+                        self._send(200, {"object": "list", "data": [{"id": m} for m in self.models]})
+                else:
+                    self._send(404, {"error": "not found"})
+
+        def _kw69_srv(mode="plain", models=None):
+            h = type("_Sw69Case", (_Sw69,), {"mode": mode, "models": list(models or []), "running": []})
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            _s69.append(srv)
+            return f"http://127.0.0.1:{srv.server_address[1]}"
+
+        _idle69 = {"ok": True, "name": "proof stub", "util_pct": 5, "free_mib": 9000,
+                   "used_mib": 1000, "total_mib": 10000, "error": None}
+        _orig_gpu69 = ft.gpu_status
+        ft.gpu_status = lambda timeout=4: dict(_idle69)
+
+        class _Ft69Train:
+            def list_runs(self):
+                return {"runs": [{"run_id": "ft-69-run", "state": "running", "engine": "local"}]}
+
+            def get_run(self, rid):
+                return {"run": {"run_id": rid}}
+
+        class _Ft69Export:
+            def __init__(self):
+                self._export_lock = threading.Lock()
+                self._export_lock.acquire()
+
+            def list_runs(self):
+                return {"runs": []}
+
+        def _kw69_svc(tag, swap_url, tool_url=None, finetune=None):
+            tool_url = tool_url or _kw69_srv("json")
+            return bm.BenchmarkService(ROOT, _p69 / ("data-" + tag),
+                                       {"llama_swap": swap_url, "memory": tool_url,
+                                        "jspace": tool_url, "graph": tool_url},
+                                       chat_models=[], finetune_service=finetune,
+                                       config_path=ROOT / "config" / "benchmark-tests.json")
+
+        try:
+            # 69a. Real v284 plain text /health with /running and /v1/models shapes.
+            _plain69 = _kw69_srv("plain", _ids69)
+            _svc69 = _kw69_svc("plain", _plain69)
+            _w69 = _svc69.gpu_wait_state()
+            _f69 = (_svc69.options().get("full_system") or {})
+            _mall69 = {m.get("id"): m for m in (_f69.get("modes") or [])}
+            ck("kw69_plain_text_health_and_live_models_accepted",
+               _w69.get("ready") is True and _w69.get("llama_swap_online") is True
+               and _w69.get("swap_models") == _ids69 and _w69.get("swap_models_ok") is True
+               and _w69.get("swap_models_empty") is False and _f69.get("ready") is True
+               and (_mall69.get("all") or {}).get("ready") is True
+               and (_mall69.get("all") or {}).get("message") == "Full stack is ready for all four modes.",
+               {"ready": _w69.get("ready"), "models": _w69.get("swap_models"),
+                "full_ready": _f69.get("ready"), "all": (_mall69.get("all") or {}).get("message")})
+
+            # 69b. JSON {"status": "ok"} still works (existing FakeSwapHandler shape).
+            _svc_json69 = _kw69_svc("json", fake_url)
+            _wj69 = _svc_json69.gpu_wait_state()
+            ck("kw69_json_health_still_works",
+               _wj69.get("ready") is True and _wj69.get("llama_swap_online") is True
+               and "fake-model" in (_wj69.get("swap_models") or []),
+               {"ready": _wj69.get("ready"), "models": _wj69.get("swap_models"),
+                "message": _wj69.get("message")})
+
+            # 69c. Stopped front door: exact plain refusal with the next step.
+            _dead69 = f"http://127.0.0.1:{_fd_port()}"
+            _svc_dead69 = _kw69_svc("dead", _dead69)
+            _fs_dead69 = _svc_dead69.full_system_options()
+            _m_dead69 = {m.get("id"): m for m in (_fs_dead69.get("modes") or [])}
+            _why_dead69 = (f"the front door (llama-swap) is not running at {_dead69}. "
+                           "Next step: open the 03 Models tab and press Start llama-swap, then come back here.")
+            ck("kw69_stopped_front_door_exact_text",
+               (_m_dead69.get("all") or {}).get("message") ==
+               "All four modes need the full stack and the GPU; not ready now: " + _why_dead69
+               and (_svc_dead69.full_stack_state(["all"]) or {}).get("message") ==
+               "Full-system run needs the full stack and the GPU; not ready now: " + _why_dead69
+               and _svc_dead69.gpu_wait_state().get("message") ==
+               "These tests need the GPU. They wait for the GPU and will not run now: " + _why_dead69
+               and _svc_dead69.gpu_wait_state().get("ready") is False,
+               {"all": (_m_dead69.get("all") or {}).get("message"),
+                "gpu": _svc_dead69.gpu_wait_state().get("message")})
+
+            # 69d. Busy GPU gets its own text, not "not running".
+            ft.gpu_status = lambda timeout=4: dict(_idle69, util_pct=96)
+            _busy69 = _svc69.full_stack_state(["all"])
+            ft.gpu_status = lambda timeout=4: dict(_idle69)
+            _busy_rs69 = " | ".join(str(x) for x in _busy69.get("reasons") or [])
+            ck("kw69_gpu_busy_own_text",
+               _busy69.get("ready") is False and len(_busy69.get("reasons") or []) == 1
+               and "the GPU is busy (96% use). Next step: wait for the current GPU job to finish, then try again." in _busy_rs69
+               and "not running" not in str(_busy69.get("message")).lower()
+               and _busy69.get("llama_swap_online") is True,
+               {"message": _busy69.get("message")})
+
+            # 69e. Training run using the GPU gets its own text.
+            _svc_tr69 = _kw69_svc("train", _plain69, finetune=_Ft69Train())
+            _tr69 = _svc_tr69.full_stack_state(["all"])
+            _tr_rs69 = " | ".join(str(x) for x in _tr69.get("reasons") or [])
+            ck("kw69_training_busy_own_text",
+               _tr69.get("ready") is False and _tr69.get("busy") is True and len(_tr69.get("reasons") or []) == 1
+               and "fine-tune run ft-69-run is using the GPU (state running)." in _tr_rs69
+               and "Fine-tuner tab" in _tr_rs69 and "not running" not in str(_tr69.get("message")).lower()
+               and _svc_tr69.gpu_wait_state().get("ready") is False,
+               {"message": _tr69.get("message")})
+
+            # 69f. Export or embedder switch lock gets its own text.
+            _svc_ex69 = _kw69_svc("export", _plain69, finetune=_Ft69Export())
+            _ex69 = _svc_ex69.full_stack_state(["all"])
+            _ex_rs69 = " | ".join(str(x) for x in _ex69.get("reasons") or [])
+            ck("kw69_export_busy_own_text",
+               _ex69.get("ready") is False and _ex69.get("busy") is True and len(_ex69.get("reasons") or []) == 1
+               and "a model export or embedder switch is using the GPU." in _ex_rs69
+               and "Next step: wait for it to finish" in _ex_rs69
+               and "not running" not in str(_ex69.get("message")).lower(),
+               {"message": _ex69.get("message")})
+
+            # 69g. Memory or graph service down gets its own text.
+            _dead_m69 = f"http://127.0.0.1:{_fd_port()}"
+            _dead_g69 = f"http://127.0.0.1:{_fd_port()}"
+            _tool69 = _kw69_srv("json")
+            _svc_s69 = bm.BenchmarkService(ROOT, _p69 / "data-svc",
+                                           {"llama_swap": _plain69, "memory": _dead_m69,
+                                            "jspace": _tool69, "graph": _dead_g69},
+                                           chat_models=[], finetune_service=None,
+                                           config_path=ROOT / "config" / "benchmark-tests.json")
+            _s69st = _svc_s69.full_stack_state(["all"])
+            _s69_rs = " | ".join(str(x) for x in _s69st.get("reasons") or [])
+            ck("kw69_service_down_own_text",
+               _s69st.get("ready") is False
+               and f"memory service is not running at {_dead_m69}. Next step: start the full stack with Start-Bubba.cmd, then come back here." in _s69_rs
+               and f"graph service is not running at {_dead_g69}. Next step: start the full stack with Start-Bubba.cmd, then come back here." in _s69_rs
+               and "J-Space service is not running" not in _s69_rs
+               and "front door (llama-swap) is not running" not in str(_s69st.get("message")),
+               {"message": _s69st.get("message")})
+
+            # 69h. Model list empty gets its own text and no per-mode noise.
+            _empty69 = _kw69_srv("emptymodels")
+            _svc_e69 = _kw69_svc("empty", _empty69)
+            _e69 = _svc_e69.full_stack_state(["all"])
+            _e69r = " | ".join(str(x) for x in _e69.get("reasons") or [])
+            ck("kw69_model_list_empty_own_text",
+               _e69.get("ready") is False and len(_e69.get("reasons") or []) == 1
+               and _e69r == ("the front door (llama-swap) is running but its model list is empty. "
+                             "Next step: check config/llama-swap.yaml and run python -B scripts/phase3_slot_config.py, "
+                             "then start the stack again with Start-Bubba.cmd.")
+               and "not running" not in str(_e69.get("message")).lower()
+               and _svc_e69.gpu_wait_state().get("swap_models_empty") is True,
+               {"message": _e69.get("message")})
+
+            # 69i. Live model list must be a JSON list of dicts with id; a string fails plainly.
+            _badm69 = _kw69_srv("badmodels")
+            _svc_b69 = _kw69_svc("badmodels", _badm69)
+            _b69 = _svc_b69.full_stack_state(["all"])
+            _b69r = " | ".join(str(x) for x in _b69.get("reasons") or [])
+            ck("kw69_model_list_bad_shape_own_text",
+               _b69.get("ready") is False and len(_b69.get("reasons") or []) == 1
+               and f"its model list is not readable at {_badm69}/v1/models." in _b69r
+               and "Next step: press Stop llama-swap then Start llama-swap on the 03 Models tab." in _b69r
+               and "not running" not in str(_b69.get("message")).lower(),
+               {"message": _b69.get("message")})
+
+            # 69j. A .fail copy for the new readiness check (bad = front door healthy,
+            # so the stopped-front-door text check fails and writes the .fail record).
+            _proof69 = _p69 / "readiness_fail_proof.py"
+            _proof69.write_text(
+                "import json, sys, threading, http.server\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import benchmark_service as bm\n"
+                "import finetune_service as ft\n"
+                "import service_guard as sg\n"
+                "import bubba_paths as bp\n"
+                "out = sys.argv[2]\n"
+                "mode = sys.argv[3]\n"
+                "class H(http.server.BaseHTTPRequestHandler):\n"
+                "    def log_message(self, *a): return\n"
+                "    def do_GET(self):\n"
+                "        if self.path == '/health':\n"
+                "            raw = b'OK' if mode != 'ready' else b'{\\\"status\\\":\\\"ok\\\"}'\n"
+                "        elif self.path == '/running': raw = b'{\\\"running\\\":[]}'\n"
+                "        elif self.path == '/v1/models': raw = b'{\\\"data\\\":[{\\\"id\\\":\\\"bubba-4b\\\"}]}'\n"
+                "        else: raw = b'{}'\n"
+                "        self.send_response(200); self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)\n"
+                "srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)\n"
+                "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+                "base = ('http://127.0.0.1:%d' % srv.server_address[1]) if mode == 'ready' else 'http://127.0.0.1:9'\n"
+                "ft.gpu_status = lambda timeout=4: {'ok': True, 'util_pct': 5, 'free_mib': 9000, 'name': 'proof', 'error': None}\n"
+                "svc = bm.BenchmarkService(bp.ROOT, bp.ROOT / 'tmp' / 'pass69proof', {'llama_swap': base, 'memory': base, 'jspace': base, 'graph': base}, chat_models=[], finetune_service=None, config_path=bp.ROOT / 'config' / 'benchmark-tests.json')\n"
+                "msg = svc.full_stack_state(['all'])['message']\n"
+                "res = {'started': 'proof', 'finished': 'proof', 'checks': {}}\n"
+                "res['checks']['kw69_benchmark_readiness_front_door_text'] = ('the front door (llama-swap) is not running at ' in msg and 'press Start llama-swap' in msg)\n"
+                "res['checks']['kw69_benchmark_readiness_plain_words'] = ('not ready now: the front door' in msg)\n"
+                "res['pass'] = all(v is True for v in res['checks'].values())\n"
+                "if not res['pass']: res['failure_summary'] = sg.check_failure_summary(res)\n"
+                "res['exit_code'] = 0 if res['pass'] else 1\n"
+                "sg.write_log(out, json.dumps(res, indent=2), failed=not res['pass'])\n"
+                "srv.shutdown(); srv.server_close()\n"
+                "sys.exit(res['exit_code'])\n", encoding="utf-8")
+            _proof69_out = LOGS / "pass69-readiness-fail-proof.json"
+            for _old69 in [ _proof69_out ] + list(LOGS.glob("pass69-readiness-fail-proof.fail-*.json")):
+                try:
+                    _old69.unlink()
+                except Exception:
+                    pass
+            _p69_ok = subprocess.run([sys.executable, "-B", str(_proof69), str(ROOT / "scripts"),
+                                      str(_proof69_out), "down"], capture_output=True, text=True, timeout=60)
+            _fails69_before = set(LOGS.glob("pass69-readiness-fail-proof.fail-*.json"))
+            _p69_bad = subprocess.run([sys.executable, "-B", str(_proof69), str(ROOT / "scripts"),
+                                       str(_proof69_out), "ready"], capture_output=True, text=True, timeout=60)
+            _fails69_after = sorted(set(LOGS.glob("pass69-readiness-fail-proof.fail-*.json")) - _fails69_before)
+            _bad69_rec = {}
+            if _fails69_after:
+                try:
+                    _bad69_rec = json.loads(_fails69_after[-1].read_text(encoding="utf-8"))
+                except Exception:
+                    _bad69_rec = {}
+            ck("kw69_readiness_fail_copy",
+               _p69_ok.returncode == 0 and _p69_bad.returncode == 1 and bool(_fails69_after)
+               and _bad69_rec.get("exit_code") == 1
+               and "kw69_benchmark_readiness_front_door_text: FAILED" in str(_bad69_rec.get("failure_summary") or ""),
+               {"down_rc": _p69_ok.returncode, "ready_rc": _p69_bad.returncode, "stderr": (_p69_ok.stderr or "")[-300:],
+                "fail_copy": str(_fails69_after[-1]) if _fails69_after else None})
+        finally:
+            ft.gpu_status = _orig_gpu69
+            for _srv69 in _s69:
+                try:
+                    _srv69.shutdown()
+                    _srv69.server_close()
+                except Exception:
+                    pass
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)

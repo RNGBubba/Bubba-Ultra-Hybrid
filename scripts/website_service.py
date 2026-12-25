@@ -153,18 +153,10 @@ def health_payload_ok(body, expected_service=None, expected_port=None):
 def swap_health_ok(body):
     """True when llama-swap /health is healthy: plain "OK" (v284) or JSON {"status": "ok"}.
 
-    llama-swap v284 GET /health writes the plain text "OK" (internal/server/api.go
-    handleHealth); local stubs and older checks answer {"status": "ok"}. Every caller
-    still confirms the llama-swap /running shape (a JSON object with a "running" list)
-    or the /v1/models list before it trusts the rest of the API.
+    The parser lives in service_guard.swap_health_ok and is shared with the
+    FrontDoor probe (service_guard.swap_probe) and the benchmark readiness check.
     """
-    if isinstance(body, dict):
-        return body.get("status") == "ok"
-    if isinstance(body, bytes):
-        body = body.decode("utf-8", errors="replace")
-    if isinstance(body, str):
-        return body.strip().lower() == "ok"
-    return False
+    return sg.swap_health_ok(body)
 
 
 def swap_running_shape(base, timeout=2.0):

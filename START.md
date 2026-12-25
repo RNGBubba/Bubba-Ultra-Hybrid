@@ -120,7 +120,7 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 ## 7. Check it works
 
 1. Start the stack with `Start-Bubba.cmd`; wait for `[ok]` for memory, J-Space, graph, website and llama-swap. The site opens at `http://127.0.0.1:8089`.
-2. Open `http://127.0.0.1:8080/health` in a browser (or run `curl.exe http://127.0.0.1:8080/health`); it must return `{"status":"ok"}`.
+2. Open `http://127.0.0.1:8080/health` in a browser (or run `curl.exe http://127.0.0.1:8080/health`); llama-swap v284 returns plain text `OK` (the site accepts plain `OK` or JSON `{"status":"ok"}`).
 3. Load Bubba 4B: open `http://127.0.0.1:8089`, go to the **Chat** tab and choose model `bubba-4b` (or send a request with `"model": "bubba-4b"` to `http://127.0.0.1:8080/v1/chat/completions`). llama-swap loads the model on demand; the first load takes a few seconds.
 4. Ask one chat question (for example "Reply with OK.") and check that a reply appears.
 5. Run one memory recall check: save a fact, then search for it.
