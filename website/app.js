@@ -3285,7 +3285,7 @@ async function startDiagRun(resumeId) {
     const label = $('#dg-label') ? $('#dg-label').value.trim() : '';
     if (!suite) { showToast('Pick a diagnostic suite first.', true); return; }
     const suiteInfo = ((state.diag && state.diag.suites) || []).find(s => s.id === suite);
-    if (suiteInfo && suiteInfo.built === false) { showToast(`${suiteInfo.no} ${suiteInfo.title} is not built yet. Pick a built suite such as S2 or S3.`, true); return; }
+    if (suiteInfo && suiteInfo.built === false) { showToast(`${suiteInfo.no} ${suiteInfo.title} is not built yet. Pick a built suite such as S1, S2 or S3.`, true); return; }
     if (cfg === 'full_stack' && !mode) { showToast('Pick a serving mode (A, B, C or D) or all four modes first.', true); return; }
     if (cfg === 'model_only' && !model) { showToast('Pick a model id from the llama-swap list first.', true); return; }
     body = { suite, size, configuration: cfg, mode: cfg === 'full_stack' ? mode : '',
