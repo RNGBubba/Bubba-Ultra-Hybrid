@@ -236,13 +236,17 @@ def taskkill_pid(pid, tree=False):
     return subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
 
 
-def wait_ports_closed(ports, seconds=8.0):
+def wait_ports_closed(ports, seconds=8.0, timeout=None):
+    """Wait until every port is closed. timeout sets the connect probe wait:
+    None keeps the 1.5 s Stop-Bubba probe; short-lived callers (Kill website,
+    FrontDoor stop) pass 0.25 s so closed ports do not cost 1.5 s each."""
+    probe = (lambda p: port_open(p)) if timeout is None else (lambda p: sg.port_open(p, timeout=timeout))
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < seconds:
-        if not any(port_open(p) for p in ports):
+        if not any(probe(p) for p in ports):
             return True
         time.sleep(0.25)
-    return not any(port_open(p) for p in ports)
+    return not any(probe(p) for p in ports)
 
 
 def load_json(path):

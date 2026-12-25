@@ -2306,6 +2306,8 @@ function renderKillResult(res, opts = {}) {
   if (title) title.textContent = opts.refused ? 'Kill website refused' : 'Website closed';
   const restart = $('#kill-restart');
   if (restart) restart.hidden = !!opts.refused;
+  const logNote = $('#kill-log-note');
+  if (logNote) logNote.hidden = false;
   box.hidden = false;
   try { box.scrollIntoView({ block: 'start' }); } catch (_) { /* older browsers */ }
 }
@@ -2345,7 +2347,24 @@ async function confirmKillWebsite() {
       showToast(e.data.message, true);
       return;
     }
-    // The server may stop before its reply is read; treat that as closed.
+    // No reply reached the page: check whether the site is really gone.
+    let alive = false;
+    try {
+      const h = await fetchJson('/health', {}, 2000);
+      alive = Boolean(h && h.ok !== false);
+    } catch (_) {
+      alive = false;
+    }
+    if (alive) {
+      state.siteClosing = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Kill website'; }
+      const msg = 'Kill website did not finish: the site gave no answer (' +
+        (e && e.message ? e.message : 'network error') + '). The site is still running. Details are in logs/site-kill.log';
+      renderKillResult({ steps: [], refused: [{ name: 'Kill website', why: msg }],
+        message: msg }, { refused: true });
+      showToast(msg, true);
+      return;
+    }
     markSiteClosed();
     renderKillResult({ steps: [], refused: [], message: 'The site is closed. You can start it again with Start-Bubba.cmd.' });
   }

@@ -64,6 +64,7 @@ import traceback
 import urllib.error
 import os
 import urllib.request
+import traceback
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -406,7 +407,7 @@ class FrontDoor:
         return pid, bool(ok), why, entry
 
     def _port_open(self):
-        return sg.port_open(self.port, SWAP_LISTEN_HOST, timeout=0.6)
+        return sg.port_open(self.port, SWAP_LISTEN_HOST, timeout=0.25)
 
     def _owner(self):
         return sg.port_owner(self.port)
@@ -628,8 +629,8 @@ class FrontDoor:
                                   f"pid {pid}; not stopped.")}
             sb.taskkill_pid(pid, tree=True)
             wait_ports = [port] + self._model_ports()
-            if not sb.wait_ports_closed(wait_ports, seconds=self.stop_timeout_s):
-                still = [str(p) for p in wait_ports if sb.port_open(p)]
+            if not sb.wait_ports_closed(wait_ports, seconds=self.stop_timeout_s, timeout=0.25):
+                still = [str(p) for p in wait_ports if sg.port_open(p, timeout=0.25)]
                 return {"ok": False, "http_status": 504, "pid": pid,
                         "error": (f"llama-swap pid {pid} was stopped but these ports are still open: "
                                   f"{', '.join(still)}. Another program may hold them; check before you start again.")}
@@ -678,11 +679,14 @@ class SiteCloser:
     def __init__(self, root, pid_file=None, children_file=None, ports=None, swap_port=None,
                  swap_config=None, front_door=None, finetune=None, benchmarks=None,
                  service_timeout_s=12.0, kill_timeout_s=4.0, export_wait_s=5.0,
-                 bench_timeout_s=5.0, unload_timeout_s=4.0, final_wait_s=3.0, log=None):
+                 bench_timeout_s=5.0, unload_timeout_s=4.0, final_wait_s=3.0, log=None,
+                 kill_log=None):
         self.root = Path(root)
         self.pid_file = Path(pid_file) if pid_file is not None else self.root / "logs" / "bubba-pids.json"
         self.children_file = Path(children_file) if children_file is not None else (
             self.root / "logs" / "memory-children.json")
+        self.kill_log = Path(kill_log) if kill_log is not None else (self.pid_file.parent / "site-kill.log")
+        self._kill_log_lock = threading.Lock()
         defaults = {
             "jspace": sg.SERVICE_PORTS["jspace"],
             "memory": sg.SERVICE_PORTS["memory"],
@@ -711,6 +715,26 @@ class SiteCloser:
         self._lock = threading.Lock()
         self._running = False
 
+    # ---------- diagnostics: every kill attempt goes to logs/site-kill.log ----------
+
+    def klog(self, msg):
+        """Append one timestamped line to the kill log (never raises)."""
+        line = f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+        try:
+            with self._kill_log_lock:
+                self.kill_log.parent.mkdir(parents=True, exist_ok=True)
+                with open(self.kill_log, "a", encoding="utf-8") as f:
+                    f.write(line + "\n")
+        except Exception:
+            pass
+
+    def _log_step(self, step, seconds=None):
+        key = step.get("step") or "step"
+        label = step.get("label") or key
+        sec = f" ({seconds:.2f}s)" if seconds is not None else ""
+        self.klog(f"step {key} '{label}' done{sec}: closed={step.get('closed') or []} "
+                  f"refused={step.get('refused') or []} notes={step.get('notes') or []}")
+
     # ---------- small helpers (same files and rules as FrontDoor / Stop-Bubba) ----------
 
     def _read_pids(self):
@@ -736,14 +760,19 @@ class SiteCloser:
             data.pop(name, None)
             self._write_pids(data)
 
+    def _port_open(self, port):
+        """Fast localhost port probe for kill steps: a listener accepts at once,
+        and a closed port costs 0.25 s instead of the 1.5 s Stop-Bubba probe."""
+        return sg.port_open(port, "127.0.0.1", timeout=0.25)
+
     def _port_owner_checked(self, port):
-        if not sb.port_open(port):
+        if not self._port_open(port):
             return None, "closed"
         for _ in range(2):
             owner = sb.port_owner(port)
             if owner is not None:
                 return owner, "open"
-            if not sb.port_open(port):
+            if not self._port_open(port):
                 return None, "closed"
         return None, "unknown"
 
@@ -772,7 +801,7 @@ class SiteCloser:
     def _wait_gone(self, pid, port, seconds):
         end = time.perf_counter() + max(0.0, seconds)
         while True:
-            port_closed = not sb.port_open(port)
+            port_closed = not self._port_open(port)
             alive = bool(sb.pid_alive(pid))
             if port_closed and not alive:
                 return True
@@ -914,6 +943,8 @@ class SiteCloser:
         pids = self._read_pids()
         entry = pids.get(name) if isinstance(pids.get(name), dict) else {}
         pid = entry.get("pid")
+        self.klog(f"step services: checking {label} port {port} recorded_pid={pid} "
+                  f"pid_file={self.pid_file}")
         if not pid:
             owner, state = self._port_owner_checked(port)
             if state in ("open", "unknown"):
@@ -967,10 +998,13 @@ class SiteCloser:
                                     "why": f"port {port} is open but its owner could not be verified; not stopped."})
             return
         if pstate == "open":
+            self.klog(f"step services: POST /admin/shutdown to {label} pid {pid_int} port {port}")
             status = sb.post_shutdown(port)
+            self.klog(f"step services: {label} pid {pid_int} shutdown POST returned HTTP {status}")
             step["notes"].append(f"{label} shutdown POST on port {port} returned HTTP {status}")
             if status != 200:
                 self.log(f"kill website: {label} shutdown HTTP {status} on port {port}")
+        self.klog(f"step services: waiting for {label} pid {pid_int} port {port} to close (up to {self.service_timeout_s:g}s)")
         if self._wait_gone(pid_int, port, self.service_timeout_s):
             self._drop_pid_entry(name, pid_int)
             step["closed"].append(f"{label} (pid {pid_int}, port {port}) closed")
@@ -983,6 +1017,7 @@ class SiteCloser:
             sb.matches_process(info2, entry.get("image"), entry.get("script"), entry.get("config")))
         owner2, pstate2 = self._port_owner_checked(port)
         if ok2 and (pstate2 != "open" or owner2 == pid_int):
+            self.klog(f"step services: force stop {label} pid {pid_int} on port {port} (shutdown POST did not close it)")
             sb.taskkill_pid(pid_int, tree=(name == "memory"))
             step["notes"].append(f"{label} (pid {pid_int}) was forced stopped after the shutdown POST did not close it")
             if self._wait_gone(pid_int, port, self.kill_timeout_s):
@@ -1020,7 +1055,8 @@ class SiteCloser:
     def _step_llama_servers(self):
         step = self._step("llama_server")
         model_ports = self._model_ports()
-        open_ports = [p for p in model_ports if sb.port_open(p)]
+        open_ports = [p for p in model_ports if self._port_open(p)]
+        self.klog(f"step llama_server: model ports from {self.swap_config}: {model_ports}; open={open_ports}")
         if not open_ports:
             step["notes"].append("No llama-server process was running.")
             return step
@@ -1038,9 +1074,9 @@ class SiteCloser:
         stopped_by = []
         for p in open_ports:
             end = time.perf_counter() + self.unload_timeout_s
-            while sb.port_open(p) and time.perf_counter() < end:
+            while self._port_open(p) and time.perf_counter() < end:
                 time.sleep(0.1)
-            if not sb.port_open(p):
+            if not self._port_open(p):
                 stopped_by.append(p)
                 step["closed"].append(f"llama-server on port {p} stopped by llama-swap unload")
             else:
@@ -1052,6 +1088,7 @@ class SiteCloser:
                 })
         if stopped_by:
             step["notes"].append(f"llama-swap unload POST returned HTTP {rr.get('status')}")
+        self.klog(f"step llama_server: unload POST returned HTTP {rr.get('status')}")
         return step
 
     # ---------- 6. llama-swap (FrontDoor / Stop-Bubba rules) ----------
@@ -1060,14 +1097,19 @@ class SiteCloser:
         step = self._step("llama_swap")
         res = None
         if self.front_door is not None:
+            self.klog(f"step llama_swap: calling FrontDoor.stop port {getattr(self.front_door, 'port', self.swap_port)} "
+                      f"pid_file={getattr(self.front_door, 'pid_file', '(front door default)')}")
             try:
                 res = self.front_door.stop()
+                self.klog(f"step llama_swap: FrontDoor.stop returned ok={res.get('ok')} stopped={res.get('stopped')} "
+                          f"pid={res.get('pid')} error={res.get('error')}")
             except Exception as e:
+                self.klog(f"step llama_swap: FrontDoor.stop raised {type(e).__name__}: {e}\n{traceback.format_exc()}")
                 res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         else:
             entry = self._read_pids().get("llama_swap")
             if not isinstance(entry, dict) or not entry.get("pid"):
-                if sb.port_open(self.swap_port):
+                if self._port_open(self.swap_port):
                     owner = sb.port_owner(self.swap_port)
                     res = {"ok": False,
                            "error": (f"Port {self.swap_port} is open (pid {owner or 'unknown'}) but no llama-swap is "
@@ -1085,7 +1127,7 @@ class SiteCloser:
                         res = {"ok": False, "pid": entry["pid"],
                                "error": f"llama-swap pid {entry['pid']} was not started by this launcher ({why}); not stopped."}
                     else:
-                        owner = sb.port_owner(self.swap_port) if sb.port_open(self.swap_port) else None
+                        owner = sb.port_owner(self.swap_port) if self._port_open(self.swap_port) else None
                         if owner not in (None, int(entry["pid"])):
                             res = {"ok": False, "pid": entry["pid"],
                                    "error": (f"Port {self.swap_port} is owned by pid {owner}, not the recorded "
@@ -1093,8 +1135,8 @@ class SiteCloser:
                         else:
                             sb.taskkill_pid(entry["pid"], tree=True)
                             wait_ports = [self.swap_port] + self._model_ports()
-                            if not sb.wait_ports_closed(wait_ports, seconds=self.kill_timeout_s + 2.0):
-                                still = [str(p) for p in wait_ports if sb.port_open(p)]
+                            if not sb.wait_ports_closed(wait_ports, seconds=self.kill_timeout_s + 2.0, timeout=0.25):
+                                still = [str(p) for p in wait_ports if self._port_open(p)]
                                 res = {"ok": False, "pid": entry["pid"],
                                        "error": (f"llama-swap pid {entry['pid']} was stopped but these ports are still "
                                                  f"open: {', '.join(still)}.")}
@@ -1124,7 +1166,22 @@ class SiteCloser:
         report = {"ok": True, "http_status": 200, "site_closing": False, "steps": [],
                   "closed": [], "refused": [], "open_ports": [], "message": ""}
         try:
-            training, refusal = self._step_training()
+            self.klog(f"attempt started: kill_log={self.kill_log} pid_file={self.pid_file} "
+                      f"children_file={self.children_file} ports={self.ports} swap_port={self.swap_port}")
+            t0 = time.perf_counter()
+            self.klog("step training: start")
+            try:
+                training, refusal = self._step_training()
+            except Exception as e:
+                tb = traceback.format_exc()
+                self.klog(f"step training: ERROR {type(e).__name__}: {e}\n{tb}")
+                training = self._step("training")
+                training["refused"].append({"name": SITE_KILL_LABELS["training"],
+                                            "why": f"error: {type(e).__name__}: {e}"})
+                refusal = ("Kill website refused: the training step failed with "
+                           f"{type(e).__name__}: {e}. The other services were not closed. "
+                           "Details are in logs/site-kill.log.")
+            self._log_step(training, time.perf_counter() - t0)
             report["steps"].append(training)
             if refusal:
                 report["ok"] = False
@@ -1133,10 +1190,23 @@ class SiteCloser:
                 report["message"] = refusal
                 report["closed"] = list(training["closed"])
                 report["refused"] = list(training["refused"])
+                self.klog(f"attempt stopped at training: {refusal}")
                 return report
-            for fn in (self._step_memory_worker, self._step_benchmarks, self._step_services,
-                       self._step_llama_servers, self._step_llama_swap):
-                report["steps"].append(fn())
+            for key, fn in (("memory_worker", self._step_memory_worker), ("benchmarks", self._step_benchmarks),
+                            ("services", self._step_services), ("llama_server", self._step_llama_servers),
+                            ("llama_swap", self._step_llama_swap)):
+                t1 = time.perf_counter()
+                self.klog(f"step {key}: start")
+                try:
+                    st = fn()
+                except Exception as e:
+                    tb = traceback.format_exc()
+                    self.klog(f"step {key}: ERROR {type(e).__name__}: {e}\n{tb}")
+                    st = self._step(key)
+                    st["refused"].append({"name": SITE_KILL_LABELS[key],
+                                          "why": f"error: {type(e).__name__}: {e}"})
+                self._log_step(st, time.perf_counter() - t1)
+                report["steps"].append(st)
             for s in report["steps"]:
                 report["closed"].extend(s["closed"])
                 report["refused"].extend(s["refused"])
@@ -1147,11 +1217,13 @@ class SiteCloser:
                 if p not in check_ports:
                     check_ports.append(p)
             end = time.perf_counter() + self.final_wait_s
-            while any(sb.port_open(p) for p in check_ports) and time.perf_counter() < end:
+            still_open = []
+            while True:
+                still_open = [p for p in check_ports if self._port_open(p)]
+                if not still_open or time.perf_counter() >= end:
+                    break
                 time.sleep(0.15)
-            for p in check_ports:
-                if not sb.port_open(p):
-                    continue
+            for p in still_open:
                 owner = sb.port_owner(p)
                 report["open_ports"].append({"port": p, "pid": owner})
                 covered = any(f"port {p}" in str(r.get("why") or "") or f"port {p}" in str(r.get("name") or "")
@@ -1175,6 +1247,9 @@ class SiteCloser:
                                  if report["ok"] else
                                  "The site is closed, but some items did not close (see the list above). "
                                  "You can start it again with Start-Bubba.cmd.")
+            self.klog(f"attempt finished: ok={report['ok']} closed={len(report['closed'])} "
+                      f"refused={report['refused']} open_ports={report['open_ports']} "
+                      f"total={time.perf_counter() - t0:.2f}s message={report['message']}")
             return report
         finally:
             with self._lock:
@@ -1183,7 +1258,9 @@ class SiteCloser:
 
 class WebsiteService:
     def __init__(self, config_path, host=None, port=None, static_dir=None, data_dir=None,
-                 log_file=None, request_log=None):
+                 log_file=None, request_log=None, pid_file=None, children_file=None,
+                 site_kill_log=None, kill_ports=None, front_door_port=None,
+                 kill_service_timeout=None, kill_kill_timeout=None):
         self.config_path = Path(config_path)
         if not self.config_path.exists():
             raise SystemExit(f"website config file does not exist: {self.config_path}")
@@ -1258,9 +1335,18 @@ class WebsiteService:
             finetune_service=self.finetune,
             config_path=self.root / "config" / "benchmark-tests.json",
             ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)))
-        self.front_door = FrontDoor(self.root, finetune=self.finetune)
-        self.site_closer = SiteCloser(self.root, front_door=self.front_door,
-                                      finetune=self.finetune, benchmarks=self.benchmarks, log=self.log)
+        self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
+                                    pid_file=pid_file)
+        closer_kw = {}
+        if kill_service_timeout is not None:
+            closer_kw["service_timeout_s"] = float(kill_service_timeout)
+        if kill_kill_timeout is not None:
+            closer_kw["kill_timeout_s"] = float(kill_kill_timeout)
+        self.site_closer = SiteCloser(self.root, pid_file=pid_file, children_file=children_file,
+                                      ports=kill_ports, swap_port=front_door_port,
+                                      front_door=self.front_door, finetune=self.finetune,
+                                      benchmarks=self.benchmarks, log=self.log,
+                                      kill_log=site_kill_log, **closer_kw)
 
         self.request_timeout_s = int(svc.get("request_timeout_s", 30))
         self.chat_timeout_s = int(svc.get("chat_timeout_s", 300))
@@ -1983,19 +2069,32 @@ class WebsiteService:
         """Close the whole site stack (Stop-Bubba order, website last) and report each item.
 
         The website server stops after the answer is sent; the handler starts that
-        shutdown thread only when site_closing is true.
+        shutdown thread only when site_closing is true. Every attempt is logged to
+        logs/site-kill.log; a failure still returns a report dict (never None).
         """
-        res = self.site_closer.run()
+        closer = self.site_closer
+        try:
+            res = closer.run()
+        except Exception as e:
+            tb = traceback.format_exc()
+            closer.klog(f"ERROR kill_site raised {type(e).__name__}: {e}\n{tb}")
+            msg = (f"Kill website failed with {type(e).__name__}: {e}. "
+                   "Details are in logs/site-kill.log.")
+            return {"ok": False, "http_status": 500, "site_closing": False, "steps": [],
+                    "closed": [], "refused": [{"name": "Kill website", "why": f"error: {type(e).__name__}: {e}"}],
+                    "open_ports": [], "error": msg, "message": msg}
         if res.get("site_closing"):
             step = {"step": "website", "label": SITE_KILL_LABELS["website"],
                     "closed": ["website server (this page closes last)"], "refused": [],
                     "notes": ["The page gives its answer first, then the website server stops."]}
             res["steps"].append(step)
             res["closed"].append("website server (this page closes last)")
+            closer.klog("step website 'Website server': answer is sent first, then the website server stops")
             self.log(f"kill website: closed={len(res.get('closed') or [])} refused={len(res.get('refused') or [])} "
                      f"open_ports={[p.get('port') for p in (res.get('open_ports') or [])]}")
         else:
             self.log(f"kill website refused: {clip(res.get('error') or res.get('message'), 240)}")
+        res["kill_log"] = str(closer.kill_log)
         return res
 
     def shutdown(self, server=None, delay=0.0):
@@ -2088,6 +2187,10 @@ def make_handler(service):
                 self.close_connection = True
             self.end_headers()
             self.wfile.write(raw)
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
             entry = {"ts": iso_now(), "method": self.command, "path": self.path, "action": action,
                      "status": status, "elapsed_ms": getattr(self, "_elapsed_ms", None)}
             if extra:
@@ -2282,13 +2385,30 @@ def make_handler(service):
                                     extra={"fd_state": (res.get("front_door") or {}).get("state")})
                 elif path == "/api/site/kill":
                     action = "site_kill"
-                    res = service.kill_site()
+                    try:
+                        res = service.kill_site()
+                    except Exception as e:
+                        tb = traceback.format_exc()
+                        service.site_closer.klog(f"ERROR /api/site/kill handler: {type(e).__name__}: {e}\n{tb}")
+                        msg = (f"Kill website failed with {type(e).__name__}: {e}. "
+                               "Details are in logs/site-kill.log.")
+                        res = {"ok": False, "http_status": 500, "site_closing": False, "steps": [],
+                               "closed": [], "refused": [{"name": "Kill website", "why": f"error: {type(e).__name__}: {e}"}],
+                               "open_ports": [], "error": msg, "message": msg}
+                    if not isinstance(res, dict):
+                        res = {"ok": False, "http_status": 500, "site_closing": False, "steps": [],
+                               "closed": [], "refused": [], "open_ports": [],
+                               "error": "Kill website returned no report.",
+                               "message": "Kill website returned no report. Details are in logs/site-kill.log."}
                     code = res.pop("http_status", 200 if res.get("ok") else 409)
-                    self._send_json(code, res, action=action,
-                                    extra={"site_closing": bool(res.get("site_closing")),
-                                           "refused_count": len(res.get("refused") or [])})
-                    if res.get("site_closing"):
-                        threading.Thread(target=self._do_after_kill, daemon=True).start()
+                    closing = bool(res.get("site_closing"))
+                    try:
+                        self._send_json(code, res, action=action,
+                                        extra={"site_closing": closing,
+                                               "refused_count": len(res.get("refused") or [])})
+                    finally:
+                        if closing:
+                            threading.Thread(target=self._do_after_kill, daemon=True).start()
                 elif path == "/api/paths":
                     action = "paths_save"
                     self._send_json(200, service.save_folder(body), action=action)
@@ -2379,7 +2499,11 @@ def make_handler(service):
             service.shutdown(server=self.server, delay=0.1)
 
         def _do_after_kill(self):
-            # The Kill website answer is already written; close the site last.
+            # The Kill website answer is already written and flushed; close the site last.
+            try:
+                service.site_closer.klog("website server: shutdown thread started after the answer was sent")
+            except Exception:
+                pass
             service.shutdown(server=self.server, delay=0.5)
 
     return Handler
@@ -2394,10 +2518,31 @@ def main():
     ap.add_argument("--data-dir", default=None)
     ap.add_argument("--log-file", default=None)
     ap.add_argument("--request-log", default=None)
+    ap.add_argument("--pid-file", default=None, help="test seam: PID record file (default logs/bubba-pids.json)")
+    ap.add_argument("--children-file", default=None, help="test seam: memory children record file")
+    ap.add_argument("--site-kill-log", default=None, help="test seam: kill log file (default logs/site-kill.log)")
+    ap.add_argument("--site-kill-ports", default=None, help="test seam: JSON map of service ports for SiteCloser")
+    ap.add_argument("--front-door-port", type=int, default=None, help="test seam: llama-swap port for FrontDoor")
+    ap.add_argument("--site-kill-service-timeout", type=float, default=None, help="test seam: service close wait seconds")
+    ap.add_argument("--site-kill-kill-timeout", type=float, default=None, help="test seam: force stop wait seconds")
     args = ap.parse_args()
+    kill_ports = None
+    if args.site_kill_ports:
+        try:
+            kill_ports = json.loads(args.site_kill_ports)
+            if not isinstance(kill_ports, dict):
+                raise ValueError("must be a JSON object")
+            kill_ports = {str(k): int(v) for k, v in kill_ports.items()}
+        except Exception as e:
+            raise SystemExit(f"--site-kill-ports must be a JSON object of port numbers: {e}")
     service = WebsiteService(args.config, host=args.host, port=args.port,
                              static_dir=args.static_dir, data_dir=args.data_dir,
-                             log_file=args.log_file, request_log=args.request_log)
+                             log_file=args.log_file, request_log=args.request_log,
+                             pid_file=args.pid_file, children_file=args.children_file,
+                             site_kill_log=args.site_kill_log, kill_ports=kill_ports,
+                             front_door_port=args.front_door_port,
+                             kill_service_timeout=args.site_kill_service_timeout,
+                             kill_kill_timeout=args.site_kill_kill_timeout)
     atexit.register(lambda: service.log("BubbaAI website process exit"))
     sg.require_port_free(service.port, "website service", service.host)
     server = sg.LocalHTTPServer((service.host, service.port), make_handler(service))

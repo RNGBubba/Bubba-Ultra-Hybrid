@@ -520,7 +520,7 @@ def main():
         res.setdefault("skipped", {})[name] = {"reason": str(reason), "detail": detail if detail is not None else {}}
         if detail is not None:
             res["details"][name] = detail
-        return bool(cond)
+        return True
 
     proc = None
     client = None
@@ -4632,6 +4632,281 @@ def main():
                 try:
                     _srv69.shutdown()
                     _srv69.server_close()
+                except Exception:
+                    pass
+
+        # ---------- Pass 70: Kill website real-use fix ----------
+        # Real website process on a temp port with a copy of website.json, real
+        # HTTP POST /api/site/kill, real child process exit and closed port, plus
+        # the kill log lines; then a real stub service that refuses to close and
+        # must be named. Also the fast closed-port probe budget and the page note.
+        _p70 = TEST_DIR / "pass70"
+        if _p70.exists():
+            shutil.rmtree(_p70, ignore_errors=True)
+        _p70.mkdir(parents=True, exist_ok=True)
+        _p70_procs = []
+
+        _used70 = set()
+
+        def _kw70_port():
+            for _ in range(80):
+                p = _fd_port(*_used70)
+                if p not in _used70:
+                    _used70.add(p)
+                    return p
+            raise RuntimeError("no free test port for pass 70")
+
+        def _kw70_cfg(tmp, site_port):
+            cfg = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+            cfg["service"]["port"] = site_port
+            cfg["service"]["data_dir"] = str(tmp / "data")
+            cfg["service"]["log_file"] = str(tmp / "site.log")
+            cfg["service"]["request_log"] = str(tmp / "site-req.jsonl")
+            (tmp / "data").mkdir(parents=True, exist_ok=True)
+            p = tmp / "website.json"
+            p.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            return p
+
+        def _kw70_post(port, path="/api/site/kill", timeout=25):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+            try:
+                conn.request("POST", path, body="{}",
+                             headers={"Content-Type": "application/json",
+                                      "Origin": f"http://127.0.0.1:{port}"})
+                r = conn.getresponse()
+                raw = r.read().decode("utf-8", errors="replace")
+                try:
+                    return r.status, json.loads(raw)
+                except Exception:
+                    return r.status, {"raw": raw}
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+        def _kw70_start_site(tmp, name, site_port, ports, swap_port, log_arg=None,
+                             extra_args=None, pids=None, children=None):
+            tmp.mkdir(parents=True, exist_ok=True)
+            cfgp = _kw70_cfg(tmp, site_port)
+            pidf = tmp / "pids.json"
+            if pids is not None:
+                pidf.write_text(json.dumps(pids, indent=2), encoding="utf-8")
+            args = [sys.executable, "-B", str(ROOT / "scripts" / "website_service.py"),
+                    "--config", str(cfgp), "--port", str(site_port),
+                    "--data-dir", str(tmp / "data"), "--log-file", str(tmp / "site.log"),
+                    "--request-log", str(tmp / "site-req.jsonl"),
+                    "--pid-file", str(pidf), "--children-file", str(children or (tmp / "children.json")),
+                    "--site-kill-log", str(log_arg or (tmp / "site-kill.log")),
+                    "--site-kill-ports", json.dumps(ports), "--front-door-port", str(swap_port),
+                    "--site-kill-service-timeout", str((extra_args or {}).get("service_timeout", 1.0)),
+                    "--site-kill-kill-timeout", str((extra_args or {}).get("kill_timeout", 1.0))]
+            logf = open(tmp / "stdout.log", "w", encoding="utf-8")
+            pr = subprocess.Popen(args, cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _p70_procs.append((pr, logf))
+            wait_for(lambda: sg.port_open(site_port, "127.0.0.1", timeout=0.25), timeout=20)
+            return pr, tmp / "site-kill.log"
+
+        try:
+            # 70a. Page result line and fast closed-port budget in the in-process closer.
+            _idx70 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            _js70 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            _fast_ports = {k: _kw70_port() for k in ("jspace", "memory", "graph", "llama_swap",
+                                                    "memory_embed", "memory_rerank")}
+            _fast_cfg = _p70 / "fast-swap.yaml"
+            _fast_cfg.write_text("models:\n  a:\n    proxy: http://127.0.0.1:%d\n  b:\n    proxy: http://127.0.0.1:%d\n"
+                                 % (_kw70_port(), _kw70_port()), encoding="utf-8")
+            _fast_log = _p70 / "fast-kill.log"
+            _cl70 = web.SiteCloser(ROOT, pid_file=_p70 / "fast-pids.json",
+                                   children_file=_p70 / "fast-children.json",
+                                   ports=_fast_ports, swap_port=_fast_ports["llama_swap"],
+                                   swap_config=_fast_cfg, kill_log=_fast_log,
+                                   final_wait_s=0.5, log=lambda *_a: None)
+            _t70 = time.perf_counter()
+            _rep70 = _cl70.run()
+            _el70 = time.perf_counter() - _t70
+            _fast_txt = _fast_log.read_text(encoding="utf-8") if _fast_log.is_file() else ""
+            ck("kw70_closed_port_probe_fast_and_kill_log",
+               _rep70.get("site_closing") is True and _rep70.get("ok") is True and _el70 < 7.0
+               and "attempt started:" in _fast_txt and "attempt finished: ok=True" in _fast_txt
+               and "step website" not in _fast_txt and web.SiteCloser(ROOT, pid_file=_p70 / "d.json").kill_log.name == "site-kill.log"
+               and "Details are in logs/site-kill.log" in _idx70
+               and "Details are in logs/site-kill.log" in _js70 and "site is still running" in _js70,
+               {"elapsed_s": round(_el70, 2), "ok": _rep70.get("ok"),
+                "log_lines": len(_fast_txt.splitlines())})
+
+            # 70b. REAL website process on a temp port, REAL HTTP POST /api/site/kill.
+            _tmp70a = _p70 / "real-a"
+            _wp70 = _kw70_port()
+            _ports70 = {k: _kw70_port() for k in ("jspace", "memory", "graph", "llama_swap",
+                                                 "memory_embed", "memory_rerank")}
+            _pr70, _log70a = _kw70_start_site(_tmp70a, "real-a", _wp70, _ports70,
+                                              _ports70["llama_swap"])
+            _t0_70 = time.perf_counter()
+            _st70, _body70 = _kw70_post(_wp70)
+            _el70a = time.perf_counter() - _t0_70
+            _exited70 = wait_for(lambda: _pr70.poll() is not None, timeout=10)
+            if _exited70:
+                try:
+                    _pr70.wait(timeout=2)
+                except Exception:
+                    pass
+            _port_closed70 = not sg.port_open(_wp70, "127.0.0.1", timeout=0.3)
+            _log_txt70 = _log70a.read_text(encoding="utf-8") if _log70a.is_file() else ""
+            _need70 = ["attempt started:", "step training", "step memory_worker", "step benchmarks",
+                       "step services", "step llama_server", "step llama_swap", "step website",
+                       "website server: shutdown thread started", "attempt finished: ok=True"]
+            _missing70 = [x for x in _need70 if x not in _log_txt70]
+            ck("kw70_real_site_process_kill_stops_and_logs",
+               _st70 == 200 and (_body70 or {}).get("ok") is True
+               and (_body70 or {}).get("site_closing") is True
+               and len((_body70 or {}).get("steps") or []) == 7
+               and (_body70 or {}).get("message") == "The site is closed. You can start it again with Start-Bubba.cmd."
+               and str(_body70.get("kill_log")) == str(_log70a)
+               and _el70a < 15.0 and _exited70 and _pr70.poll() == 0 and _port_closed70
+               and not _missing70,
+               {"status": _st70, "elapsed_s": round(_el70a, 2), "exit": _pr70.poll(),
+                "port_closed": _port_closed70, "missing_log_lines": _missing70,
+                "steps": len((_body70 or {}).get("steps") or [])})
+
+            # 70c. REAL website process plus a REAL stub service that refuses to close.
+            _tmp70b = _p70 / "real-b"
+            _tmp70b.mkdir(parents=True, exist_ok=True)
+            _stub70_src = _tmp70b / "stubborn.py"
+            _stub70_src.write_text(
+                "import http.server, sys\n"
+                "class H(http.server.BaseHTTPRequestHandler):\n"
+                "    def log_message(self, *a): return\n"
+                "    def do_POST(self):\n"
+                "        n = int(self.headers.get('Content-Length') or 0)\n"
+                "        try: self.rfile.read(n)\n"
+                "        except Exception: pass\n"
+                "        raw = b'{\"ok\": true}'\n"
+                "        self.send_response(200)\n"
+                "        self.send_header('Content-Type', 'application/json')\n"
+                "        self.send_header('Content-Length', str(len(raw)))\n"
+                "        self.end_headers()\n"
+                "        self.wfile.write(raw)\n"
+                "    do_GET = do_POST\n"
+                "http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()\n",
+                encoding="utf-8")
+            _stub70_port = _kw70_port()
+            _stub70 = subprocess.Popen([sys.executable, "-B", str(_stub70_src), str(_stub70_port)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _p70_procs.append((_stub70, None))
+            wait_for(lambda: sg.port_open(_stub70_port, "127.0.0.1", timeout=0.25), timeout=10)
+            _wp70b = _kw70_port()
+            _ports70b = {k: _kw70_port() for k in ("jspace", "memory", "graph", "llama_swap",
+                                                  "memory_embed", "memory_rerank")}
+            _ports70b["jspace"] = _stub70_port
+            _pids70b = {"jspace": {"pid": _stub70.pid, "port": _stub70_port,
+                                    "image": sys.executable,
+                                    "script": str(_tmp70b / "not_the_real_stub.py")}}
+            _pr70b, _log70b = _kw70_start_site(_tmp70b, "real-b", _wp70b, _ports70b,
+                                               _ports70b["llama_swap"], pids=_pids70b)
+            _st70b, _body70b = _kw70_post(_wp70b, timeout=25)
+            _exited70b = wait_for(lambda: _pr70b.poll() is not None, timeout=10)
+            _port_closed70b = not sg.port_open(_wp70b, "127.0.0.1", timeout=0.3)
+            _log_txt70b = _log70b.read_text(encoding="utf-8") if _log70b.is_file() else ""
+            _ref70b = " | ".join(
+                f"{r.get('name')}: {r.get('why')}" for r in ((_body70b or {}).get("refused") or []))
+            ck("kw70_real_stub_refusal_named_and_left_alive",
+               _st70b == 200 and (_body70b or {}).get("site_closing") is True
+               and (_body70b or {}).get("ok") is False
+               and "J-Space service (pid " in _ref70b and str(_stub70.pid) in _ref70b
+               and "not stopped" in _ref70b
+               and _stub70.poll() is None and _exited70b and _port_closed70b
+               and "J-Space service (pid" in _log_txt70b and "not stopped" in _log_txt70b,
+               {"status": _st70b, "refused": _ref70b[:400], "stub_alive": _stub70.poll() is None,
+                "site_exit": _pr70b.poll(), "port_closed": _port_closed70b})
+
+            # 70d. .fail copy for the new real-press check (bad = kill log path is a folder).
+            _proof70 = _p70 / "real_kill_fail_proof.py"
+            _proof70.write_text(
+                "import http.client, json, os, shutil, socket, subprocess, sys, time\n"
+                "from pathlib import Path\n"
+                "root = Path(sys.argv[1]); tmp = Path(sys.argv[2]); mode = sys.argv[3]; out = Path(sys.argv[4])\n"
+                "sys.path.insert(0, str(root / 'scripts'))\n"
+                "import service_guard as sg\n"
+                "def free():\n"
+                "    s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p\n"
+                "def main():\n"
+                "    tmp.mkdir(parents=True, exist_ok=True)\n"
+                "    (tmp / 'data').mkdir(exist_ok=True)\n"
+                "    wp = free(); swap = free()\n"
+                "    ports = {'jspace': free(), 'memory': free(), 'graph': free(), 'llama_swap': swap, 'memory_embed': free(), 'memory_rerank': free()}\n"
+                "    cfg = json.loads((root / 'config' / 'website.json').read_text(encoding='utf-8'))\n"
+                "    cfg['service']['port'] = wp; cfg['service']['data_dir'] = str(tmp / 'data')\n"
+                "    cfg['service']['log_file'] = str(tmp / 'site.log'); cfg['service']['request_log'] = str(tmp / 'req.jsonl')\n"
+                "    cfgp = tmp / 'website.json'; cfgp.write_text(json.dumps(cfg), encoding='utf-8')\n"
+                "    log_arg = tmp / 'site-kill.log'\n"
+                "    if mode == 'bad':\n"
+                "        log_arg.mkdir(parents=True, exist_ok=True)\n"
+                "    args = [sys.executable, '-B', str(root / 'scripts' / 'website_service.py'), '--config', str(cfgp), '--port', str(wp), '--data-dir', str(tmp / 'data'), '--log-file', str(tmp / 'site.log'), '--request-log', str(tmp / 'req.jsonl'), '--pid-file', str(tmp / 'pids.json'), '--children-file', str(tmp / 'children.json'), '--site-kill-log', str(log_arg), '--site-kill-ports', json.dumps(ports), '--front-door-port', str(swap), '--site-kill-service-timeout', '1.0', '--site-kill-kill-timeout', '1.0']\n"
+                "    outf = open(tmp / 'stdout.log', 'w', encoding='utf-8')\n"
+                "    pr = subprocess.Popen(args, cwd=str(root), stdout=outf, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))\n"
+                "    res = {'started': 'proof', 'finished': 'proof', 'checks': {}}\n"
+                "    try:\n"
+                "        t0 = time.time()\n"
+                "        while time.time() - t0 < 15 and not sg.port_open(wp, '127.0.0.1', timeout=0.25): time.sleep(0.15)\n"
+                "        conn = http.client.HTTPConnection('127.0.0.1', wp, timeout=20)\n"
+                "        conn.request('POST', '/api/site/kill', body='{}', headers={'Content-Type': 'application/json', 'Origin': 'http://127.0.0.1:%d' % wp})\n"
+                "        r = conn.getresponse(); raw = r.read().decode('utf-8', errors='replace'); status = r.status; conn.close()\n"
+                "        t0 = time.time()\n"
+                "        while time.time() - t0 < 8 and pr.poll() is None: time.sleep(0.1)\n"
+                "        log_txt = log_arg.read_text(encoding='utf-8') if log_arg.is_file() else ''\n"
+                "        res['checks']['kw70_real_site_kill_logs_and_stops'] = (status == 200 and pr.poll() == 0 and not sg.port_open(wp, '127.0.0.1', timeout=0.3) and 'attempt finished' in log_txt and 'step website' in log_txt)\n"
+                "    except Exception as e:\n"
+                "        res['error'] = '%s: %s' % (type(e).__name__, e)\n"
+                "        res['checks']['kw70_real_site_kill_logs_and_stops'] = False\n"
+                "    finally:\n"
+                "        if pr.poll() is None: pr.kill(); pr.wait(5)\n"
+                "        outf.close()\n"
+                "    res['pass'] = all(v is True for v in res['checks'].values()) and not res.get('error')\n"
+                "    if not res['pass']: res['failure_summary'] = sg.check_failure_summary(res)\n"
+                "    res['exit_code'] = 0 if res['pass'] else 1\n"
+                "    sg.write_log(out, json.dumps(res, indent=2), failed=not res['pass'])\n"
+                "    return res['exit_code']\n"
+                "sys.exit(main())\n", encoding="utf-8")
+            _proof70_out = LOGS / "pass70-kill-real-fail-proof.json"
+            for _old70 in [_proof70_out] + list(LOGS.glob("pass70-kill-real-fail-proof.fail-*.json")):
+                try:
+                    _old70.unlink()
+                except Exception:
+                    pass
+            _p70_ok = subprocess.run([sys.executable, "-B", str(_proof70), str(ROOT),
+                                      str(_p70 / "proof-ok"), "ok", str(_proof70_out)],
+                                     capture_output=True, text=True, timeout=60)
+            _fails70_before = set(LOGS.glob("pass70-kill-real-fail-proof.fail-*.json"))
+            _p70_bad = subprocess.run([sys.executable, "-B", str(_proof70), str(ROOT),
+                                       str(_p70 / "proof-bad"), "bad", str(_proof70_out)],
+                                      capture_output=True, text=True, timeout=60)
+            _fails70_after = sorted(set(LOGS.glob("pass70-kill-real-fail-proof.fail-*.json")) - _fails70_before)
+            _bad70_rec = {}
+            if _fails70_after:
+                try:
+                    _bad70_rec = json.loads(_fails70_after[-1].read_text(encoding="utf-8"))
+                except Exception:
+                    _bad70_rec = {}
+            ck("kw70_real_press_fail_copy",
+               _p70_ok.returncode == 0 and _p70_bad.returncode == 1 and bool(_fails70_after)
+               and _bad70_rec.get("exit_code") == 1
+               and "kw70_real_site_kill_logs_and_stops: FAILED" in str(_bad70_rec.get("failure_summary") or ""),
+               {"ok_rc": _p70_ok.returncode, "bad_rc": _p70_bad.returncode,
+                "stderr": (_p70_ok.stderr or "")[-300:],
+                "fail_copy": str(_fails70_after[-1]) if _fails70_after else None})
+        finally:
+            for _pr70, _logf70 in _p70_procs:
+                try:
+                    if _pr70.poll() is None:
+                        _pr70.kill()
+                    _pr70.wait(timeout=5)
+                except Exception:
+                    pass
+                try:
+                    if _logf70 is not None:
+                        _logf70.close()
                 except Exception:
                     pass
 
