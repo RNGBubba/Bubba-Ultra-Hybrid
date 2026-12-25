@@ -330,8 +330,8 @@ class FrontDoor:
     """
 
     def __init__(self, root, port=None, swap_bin=None, config_path=None, pid_file=None,
-                 log_path=None, start_timeout_s=40.0, stop_timeout_s=12.0, version=None,
-                 build_command=None, finetune=None, benchmarks=None):
+                 log_path=None, start_timeout_s=40.0, stop_timeout_s=12.0,
+                 build_command=None, finetune=None):
         self.root = Path(root)
         self.port = int(port if port is not None else sg.PORTS["llama_swap"])
         self.swap_bin = Path(swap_bin) if swap_bin is not None else (
@@ -345,11 +345,9 @@ class FrontDoor:
         self.start_timeout_s = float(start_timeout_s)
         self.stop_timeout_s = float(stop_timeout_s)
         name = self.swap_bin.parent.name
-        self.version = str(version) if version else (
-            name if name[:1] == "v" and name[1:].isdigit() else "unknown")
+        self.version = name if name[:1] == "v" and name[1:].isdigit() else "unknown"
         self.build_command = build_command
         self.finetune = finetune
-        self.benchmarks = benchmarks
         self._op_lock = threading.Lock()
         self._pid_lock = threading.Lock()
 
@@ -509,7 +507,7 @@ class FrontDoor:
             answering = sg.swap_healthy(port)
             if answering and rec_owned and owner == rec_pid:
                 return {"ok": True, "http_status": 200, "started": False, "already_running": True,
-                        "pid": rec_pid, "front_door": self.status()}
+                        "pid": rec_pid}
             if answering:
                 return {"ok": False, "http_status": 409,
                         "error": (f"Port {port} already answers as a llama-swap that this launcher did not start "
@@ -568,8 +566,7 @@ class FrontDoor:
             time.sleep(0.2)
         if healthy and proc.poll() is None:
             return {"ok": True, "http_status": 200, "started": True, "already_running": False,
-                    "pid": proc.pid, "elapsed_s": round(time.perf_counter() - t0, 2),
-                    "front_door": self.status()}
+                    "pid": proc.pid, "elapsed_s": round(time.perf_counter() - t0, 2)}
         if proc.poll() is not None:
             self._drop_entry_if_pid(proc.pid)
             return {"ok": False, "http_status": 502, "exited": True, "pid": proc.pid,
@@ -579,8 +576,7 @@ class FrontDoor:
         return {"ok": False, "http_status": 504, "timeout": True, "pid": proc.pid,
                 "error": (f"llama-swap started (pid {proc.pid}) but did not answer healthy on 127.0.0.1:{port} "
                           f"within {self._seconds_text()} s. See {self.log_path}. "
-                          f"Press Stop llama-swap to stop it, or Refresh to check again."),
-                "front_door": self.status()}
+                          f"Press Stop llama-swap to stop it, or Refresh to check again.")}
 
     # ---------- stop (Stop-Bubba ownership rules) ----------
 
@@ -733,7 +729,7 @@ class WebsiteService:
             finetune_service=self.finetune,
             config_path=self.root / "config" / "benchmark-tests.json",
             ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)))
-        self.front_door = FrontDoor(self.root, finetune=self.finetune, benchmarks=self.benchmarks)
+        self.front_door = FrontDoor(self.root, finetune=self.finetune)
 
         self.request_timeout_s = int(svc.get("request_timeout_s", 30))
         self.chat_timeout_s = int(svc.get("chat_timeout_s", 300))

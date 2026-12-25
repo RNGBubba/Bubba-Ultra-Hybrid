@@ -259,7 +259,7 @@ function initTabs() {
 
 /* ---------------- Status rendering ---------------- */
 
-async function loadStatus(force = false) {
+async function loadStatus(force = false, keepFdMessage = false) {
   try {
     const [s, fd] = await Promise.all([
       fetchJson('/api/status' + (force ? '?fresh=1' : '')),
@@ -267,6 +267,10 @@ async function loadStatus(force = false) {
     ]);
     state.status = s;
     if (fd && fd.front_door) state.fd.data = fd.front_door;
+    if (!keepFdMessage && !state.fd.busy) {
+      state.fd.message = '';
+      state.fd.messageError = false;
+    }
     renderStatus(s);
     renderFrontDoor();
   } catch (e) {
@@ -2141,9 +2145,9 @@ function renderFrontDoor() {
     text = `Running · llama-swap ${ver} · ${count} model${count === 1 ? '' : 's'} · ${loaded} loaded. `
       + (count ? `${count} model ID${count === 1 ? '' : 's'} listed below with live status.` : 'No model IDs were returned by /v1/models.');
   } else if (starting) {
-    text = `llama-swap (pid ${d.recorded_pid || 'unknown'}) is running on port ${port} but does not answer healthy yet. Wait a moment and press Refresh, or press Stop llama-swap to stop it.`;
+    text = d.message || `llama-swap (pid ${d.recorded_pid || 'unknown'}) is running on port ${port} but does not answer healthy yet. Wait a moment and press Refresh, or press Stop llama-swap to stop it.`;
   } else if (stopped) {
-    text = `Not running. Press Start llama-swap to open port ${port}. No model is loaded by this step; a model loads on the first request that asks for it.`;
+    text = `${d.message || 'Front door not running.'} Press Start llama-swap to open port ${port}. No model is loaded by this step; a model loads on the first request that asks for it.`;
   } else if (st === 'foreign') {
     text = d.message || `Port ${port} already answers as a llama-swap that this launcher did not start. This site will not stop it.`;
     isError = true;
@@ -2179,14 +2183,14 @@ async function handleFrontDoorStart() {
     state.fd.messageError = false;
     showToast(res && res.already_running ? 'llama-swap is already running.' : 'llama-swap started.');
     renderFrontDoor();
-    await loadStatus(true);
+    await loadStatus(true, true);
   } catch (e) {
     state.fd.busy = false;
     state.fd.message = e.message || 'Could not start llama-swap.';
     state.fd.messageError = true;
     showToast(state.fd.message, true);
     renderFrontDoor();
-    try { await loadStatus(true); } catch (_) { /* status stays on its own error line */ }
+    try { await loadStatus(true, true); } catch (_) { /* status stays on its own error line */ }
   }
 }
 
@@ -2207,14 +2211,14 @@ async function handleFrontDoorStop() {
     state.fd.messageError = false;
     showToast(res && res.already_stopped ? 'llama-swap was already stopped.' : 'llama-swap stopped.');
     renderFrontDoor();
-    await loadStatus(true);
+    await loadStatus(true, true);
   } catch (e) {
     state.fd.busy = false;
     state.fd.message = e.message || 'Could not stop llama-swap.';
     state.fd.messageError = true;
     showToast(state.fd.message, true);
     renderFrontDoor();
-    try { await loadStatus(true); } catch (_) { /* status stays on its own error line */ }
+    try { await loadStatus(true, true); } catch (_) { /* status stays on its own error line */ }
   }
 }
 

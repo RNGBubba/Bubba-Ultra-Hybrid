@@ -3342,8 +3342,16 @@ def main():
             "        self.send_header('Content-Length', str(len(raw))); self.end_headers()\n"
             "        try: self.wfile.write(raw)\n"
             "        except Exception: pass\n"
+            "    def _log(self):\n"
+            "        if reqlog: open(reqlog, 'a', encoding='utf-8').write(self.command + ' ' + self.path + '\\n')\n"
+            "    def do_POST(self):\n"
+            "        self._log(); self._send(501, {'error': 'not implemented'})\n"
+            "    def do_PUT(self):\n"
+            "        self._log(); self._send(501, {'error': 'not implemented'})\n"
+            "    def do_DELETE(self):\n"
+            "        self._log(); self._send(501, {'error': 'not implemented'})\n"
             "    def do_GET(self):\n"
-            "        if reqlog: open(reqlog, 'a', encoding='utf-8').write(self.path + '\\n')\n"
+            "        self._log()\n"
             "        if self.path == '/health': self._send(200, b'OK', 'text/plain')\n"
             "        elif self.path == '/running': self._send(200, {'running': []})\n"
             "        elif self.path == '/v1/models':\n"
@@ -3577,8 +3585,11 @@ def main():
                 "error": _st67.get("error")})
             _fd_procs.append(_stpid if isinstance(_stpid, int) else None)
             _reqs67 = fd_reqlog.read_text(encoding="utf-8").splitlines() if fd_reqlog.is_file() else []
+            _req_pairs67 = [p.split(" ", 1) for p in _reqs67]
             ck("fd67_start_loads_no_model",
-               all(p in ("/health", "/running", "/v1/models") for p in _reqs67)
+               bool(_reqs67)
+               and all(len(x) == 2 and x[0] == "GET" and x[1] in ("/health", "/running", "/v1/models")
+                       for x in _req_pairs67)
                and not any("chat/completions" in p or "completion" in p or "embeddings" in p for p in _reqs67)
                and _stfd.get("running_count") == 0 and _stfd.get("running_ids") == [],
                {"requests": _reqs67[:12]})
