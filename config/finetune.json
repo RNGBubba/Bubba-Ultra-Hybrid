@@ -31,6 +31,22 @@
     "--top3-baseline",
     "18"
   ],
+  "_memory_service_comment": "Pass 62: the embedder switch stops only the memory service, re-embeds, starts the memory service again and waits until its port answers /health before the recall check. Both commands call scripts/auto_merge.py helpers that act only on the verified memory service, never on the site or llama-swap.",
+  "memory_service_stop_command": [
+    "E:/venvs/bubba/Scripts/python.exe",
+    "-B",
+    "E:/Bubba/scripts/auto_merge.py",
+    "--memory-service-stop"
+  ],
+  "memory_service_start_command": [
+    "E:/venvs/bubba/Scripts/python.exe",
+    "-B",
+    "E:/Bubba/scripts/auto_merge.py",
+    "--memory-service-start"
+  ],
+  "memory_service_port": 8084,
+  "memory_service_stop_timeout_s": 60,
+  "memory_service_start_timeout_s": 180,
   "context_min": 4096,
   "context_max": 262144,
   "context_presets": [

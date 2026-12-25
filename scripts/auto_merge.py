@@ -16,11 +16,13 @@ the old model untouched and marks the run "trained, export failed".
 
 No torch import, no model load, no server start in this module.
 """
+import argparse
 import hashlib
 import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -54,9 +56,10 @@ TARGET_SPECS = {
         "config": [("config/memory.json", "models.embed.path")],
         "auto": "merge -> convert f16 -> Q8_0 -> swap into the active embedder file and set models.embed.path.",
         "owner": ("Press 'Switch memory embedder' after the export: it backs up memory.db, swaps the embed path, "
-                  "re-embeds every chunk (scripts/reembed_memory.py), runs the recall check "
-                  "(scripts/recall_check.py) and rolls everything back on any failure. Stop the server and other "
-                  "GPU jobs first; the backup lands in backups/auto-merge/embedder_06b/db-<stamp>/memory.db.")},
+                  "stops only the memory service, re-embeds every chunk (scripts/reembed_memory.py), starts the "
+                  "memory service again and waits for its port, then runs the recall check (scripts/recall_check.py). "
+                  "Any failure rolls everything back and keeps rows saved during the switch. Stop llama-swap and "
+                  "other GPU jobs first; do not save new memories while the switch runs.")},
     "reranker_06b": {
         "active": "models/qwen3-reranker-0.6b-q8_0.gguf", "kind": "reranker",
         "config": [("config/memory.json", "models.rerank.path")],
@@ -257,18 +260,84 @@ def _find_dump_exe(root):
     return cand if cand.is_file() else None
 
 
-def _prune_snapshots(root, target, keep=KEEP_SNAPSHOTS_PER_TARGET):
-    base = snapshots_root(root) / target
+def _snapshot_family(d):
+    """model = model swap snapshot (state.json); db = embedder switch snapshot (memory-switch.json)."""
+    if (d / "memory-switch.json").is_file():
+        return "db"
+    if (d / "state.json").is_file():
+        return "model"
+    return None
+
+
+def list_rotation_candidates(root, target=None):
+    base = snapshots_root(root)
+    out = []
     if not base.is_dir():
-        return []
-    dirs = sorted([d for d in base.iterdir() if d.is_dir() and (d / "state.json").is_file()],
-                  key=lambda x: x.name, reverse=True)
-    removed = []
-    for d in dirs[keep:]:
-        # Never touch backups/main: only folders under backups/auto-merge/<target>.
-        shutil.rmtree(d, ignore_errors=True)
-        removed.append(d.name)
-    return removed
+        return out
+    for tdir in sorted(p for p in base.iterdir() if p.is_dir()):
+        if target and tdir.name != target:
+            continue
+        for d in sorted((p for p in tdir.iterdir() if p.is_dir()), key=lambda x: x.name):
+            fam = _snapshot_family(d)
+            if fam:
+                out.append({"target": tdir.name, "family": fam, "name": d.name, "path": d})
+    return out
+
+
+def rotate_snapshots(root, target=None, family=None, keep=KEEP_SNAPSHOTS_PER_TARGET, dry_run=False,
+                     max_bytes=None, reserve_bytes=0):
+    """Rotate auto-merge snapshots: keep the newest `keep` per target and family.
+
+    Same rule as scripts/backup.py: one main backup is never deleted, 5 rotating slots
+    stay, and total backups stay under 400 GB. Only folders under
+    backups/auto-merge/<target>/ that hold a snapshot are ever candidates;
+    backups/main and backups/slotN are never touched. Prints each snapshot it deletes
+    (or would delete on a dry run). With max_bytes set, the oldest remaining snapshots
+    are dropped until the total plus reserve_bytes fits under the cap.
+    """
+    root = Path(root)
+    cands = list_rotation_candidates(root, target)
+    if family:
+        cands = [c for c in cands if c["family"] == family]
+    groups = {}
+    for c in cands:
+        groups.setdefault((c["target"], c["family"]), []).append(c)
+    drop = []
+    for key in sorted(groups):
+        items = sorted(groups[key], key=lambda x: x["name"], reverse=True)
+        drop.extend(items[keep:])
+    if max_bytes is not None:
+        backups_dir = root / "backups"
+        total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
+        sizes = {c["path"]: dir_bytes(c["path"]) for c in drop}
+        est = total - sum(sizes.values())
+        if est + reserve_bytes > max_bytes:
+            drop_paths = {c["path"] for c in drop}
+            left = sorted((c for c in cands if c["path"] not in drop_paths), key=lambda x: x["name"])
+            for c in left:
+                if est + reserve_bytes <= max_bytes:
+                    break
+                drop.append(c)
+                est -= dir_bytes(c["path"])
+    drop_paths = {c["path"] for c in drop}
+    deleted, would = [], []
+    for c in sorted(drop, key=lambda x: x["name"]):
+        rel = c["path"].relative_to(root).as_posix()
+        if dry_run:
+            print(f"[rotate dry-run] would delete {rel}", flush=True)
+            would.append(rel)
+        else:
+            shutil.rmtree(c["path"], ignore_errors=True)
+            print(f"[rotate] deleted old snapshot {rel}", flush=True)
+            deleted.append(rel)
+    return {"ok": True, "dry_run": bool(dry_run), "keep": keep, "deleted": deleted,
+            "would_delete": would, "kept": len([c for c in cands if c["path"] not in drop_paths]),
+            "candidates": len(cands)}
+
+
+def _prune_snapshots(root, target, keep=KEEP_SNAPSHOTS_PER_TARGET):
+    res = rotate_snapshots(root, target=target, family="model", keep=keep)
+    return [Path(p).name for p in res["deleted"]]
 
 
 def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=None, produced_is_final_rel=False):
@@ -314,6 +383,11 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
     old_bytes = active.stat().st_size if active.is_file() else 0
     new_bytes = produced.stat().st_size
     total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
+    if total + old_bytes + new_bytes > MAX_BACKUPS_BYTES:
+        # Free space by rotating old auto-merge snapshots (never backups/main or slot folders).
+        rotate_snapshots(root, keep=KEEP_SNAPSHOTS_PER_TARGET, max_bytes=MAX_BACKUPS_BYTES,
+                         reserve_bytes=old_bytes + new_bytes)
+        total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
     if total + old_bytes + new_bytes > MAX_BACKUPS_BYTES:
         return False, {"ok": False, "error": (f"snapshot would take backups over the 400 GB cap "
                                                f"({total + old_bytes + new_bytes} bytes)")}
@@ -398,10 +472,13 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
     active_map[target] = {"active_rel": sp["active"], "snapshot_id": snap_id, "run_id": run_id or "",
                           "updated": now_iso(), "sha256": state["new_sha256"], "bytes": new_bytes}
     atomic_json(active_map_path, active_map)
-    removed = _prune_snapshots(root, target)
+    rot = rotate_snapshots(root, target=target, family="model", keep=KEEP_SNAPSHOTS_PER_TARGET,
+                           max_bytes=MAX_BACKUPS_BYTES)
+    removed = [Path(p).name for p in rot["deleted"]]
     return True, {"ok": True, "target": target, "snapshot_id": snap_id, "active_path": str(active),
                   "active_rel": sp["active"], "verified": ver["checks"], "config": cfg_changes,
-                  "pruned_old_snapshots": removed, "note": sp.get("owner", ""), "error": None}
+                  "pruned_old_snapshots": removed, "pruned_deleted": rot["deleted"],
+                  "note": sp.get("owner", ""), "error": None}
 
 
 def rollback(root, target, snapshot_id=None, regenerate=True):
@@ -669,10 +746,266 @@ def format_command(cmd, values):
     return out
 
 
-def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=True):
-    """Owner-gated embedder switch: backup memory.db first, set embed path, re-embed, recall check.
+def chunk_manifest(db_path):
+    """Cheap per-row fingerprints of chunks: id, sha256(text), vector size (pass 62).
 
-    A missing backup or a failed re-embed/recall check restores the old memory.db and embed path.
+    One row is read at a time; each vector is parsed and dropped at once.
+    """
+    conn = sqlite3.connect(f"file:{Path(db_path)}?mode=ro", uri=True, timeout=30)
+    try:
+        out = []
+        for cid, text, emb in conn.execute("SELECT id, text, embedding FROM chunks ORDER BY id"):
+            t = "" if text is None else str(text)
+            size = None
+            if emb is not None and emb != "":
+                try:
+                    v = json.loads(emb)
+                    size = len(v) if isinstance(v, list) else None
+                except Exception:
+                    size = None
+            out.append({"id": cid, "text_sha256": hashlib.sha256(t.encode("utf-8")).hexdigest(),
+                        "vector_size": size})
+        return out
+    finally:
+        conn.close()
+
+
+def restore_db_safely(root, snap_dir, backup_path, backup_sha256):
+    """Roll back memory.db without losing rows saved during the switch (pass 62).
+
+    Two proven paths on SQLite with WAL:
+    - No chunk row was added, changed or deleted since the backup: replace the live
+      database with the verified backup copy (pass 61 behaviour), so the file is
+      byte-identical to the backup.
+    - Any row was added, changed or deleted: restore the old vectors row by row
+      inside one BEGIN IMMEDIATE transaction. Rows added or changed during the
+      switch are never dropped and are handed back with their id and text.
+    Returns (True, summary) or (False, {"error": ...}); never deletes rows.
+    """
+    root = Path(root)
+    live = root / "memory" / "memory.db"
+    manifest = read_json(Path(snap_dir) / "memory-manifest.json", None)
+    if not isinstance(manifest, list):
+        return False, {"error": "memory-manifest.json is missing from the snapshot; live database left unchanged"}
+    want = {m["id"]: m for m in manifest}
+    current = chunk_manifest(live) if live.is_file() else []
+    cur_by_id = {m["id"]: m for m in current}
+    added_ids = [cid for cid in cur_by_id if cid not in want]
+    changed_ids = [cid for cid in cur_by_id
+                   if cid in want and cur_by_id[cid]["text_sha256"] != want[cid]["text_sha256"]]
+    missing_ids = [cid for cid in want if cid not in cur_by_id]
+    if not added_ids and not changed_ids and not missing_ids:
+        # Nothing new can be lost: use the byte-identical backup copy (verified hash).
+        for suf in ("", "-wal", "-shm"):
+            p = Path(str(live) + suf)
+            if p.exists():
+                p.unlink()
+        shutil.copy2(Path(backup_path), live)
+        if sha256_file(live) != backup_sha256:
+            raise RuntimeError("restored memory.db hash does not match the backup")
+        return True, {"mode": "backup_copy", "restored": len(want), "updated": len(want),
+                      "added_kept": [], "changed_kept": [], "missing": 0, "kept_count": 0}
+    old = {}
+    conn = sqlite3.connect(f"file:{Path(backup_path)}?mode=ro", uri=True, timeout=30)
+    try:
+        for cid, emb, dim in conn.execute("SELECT id, embedding, dim FROM chunks"):
+            old[cid] = (emb, dim)
+    finally:
+        conn.close()
+    added_kept, changed_kept = [], []
+    updated = 0
+    conn = sqlite3.connect(str(live), timeout=60, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        live_rows = {}
+        for cid, text, emb, dim in conn.execute("SELECT id, text, embedding, dim FROM chunks"):
+            live_rows[cid] = (text, emb, dim)
+        writes = []
+        for cid, (text, emb, dim) in live_rows.items():
+            t = "" if text is None else str(text)
+            if cid not in want:
+                added_kept.append({"id": cid, "text": t[:500]})
+                continue
+            th = hashlib.sha256(t.encode("utf-8")).hexdigest()
+            if th != want[cid]["text_sha256"]:
+                changed_kept.append({"id": cid, "text": t[:500]})
+                continue
+            old_row = old.get(cid)
+            if old_row is None:
+                continue
+            if emb != old_row[0] or dim != old_row[1]:
+                writes.append((old_row[0], old_row[1], cid))
+        for new_emb, new_dim, cid in writes:
+            conn.execute("UPDATE chunks SET embedding=?, dim=? WHERE id=?", (new_emb, new_dim, cid))
+            updated += 1
+        conn.execute("COMMIT")
+    except Exception:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+    return True, {"mode": "row_update", "restored": len(want) - len(changed_ids) - len(missing_ids),
+                  "updated": updated, "added_kept": added_kept, "changed_kept": changed_kept,
+                  "missing": len(missing_ids), "kept_count": len(added_kept) + len(changed_kept)}
+
+
+def kept_rows_message(summary):
+    kept = (summary.get("added_kept") or []) + (summary.get("changed_kept") or [])
+    if not kept:
+        return ""
+    parts = [f"id={r['id']} text={str(r.get('text') or '')[:160]!r}" for r in kept]
+    return (f"; kept {len(kept)} row(s) saved during the switch (not dropped): " + "; ".join(parts)
+            + ". Their vectors may use the new embedder; check or re-embed them with the old embedder.")
+
+
+def http_answers(port, host="127.0.0.1", timeout=1.5):
+    """True when GET /health on the port answers 200."""
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/health", timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def port_listening(port, host="127.0.0.1", timeout=1.0):
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
+def wait_port_closed(port, timeout, poll=0.25):
+    end = time.time() + max(0.0, float(timeout))
+    while True:
+        if not port_listening(port):
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(poll)
+
+
+def wait_port_answers(port, timeout, poll=0.25):
+    end = time.time() + max(0.0, float(timeout))
+    while True:
+        if http_answers(port):
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(poll)
+
+
+def _memory_port(root):
+    cfg = read_json(Path(root) / "config" / "memory.json", {}) or {}
+    return int(((cfg.get("service") or {}).get("port")) or 8084)
+
+
+def _write_memory_pid(root, entry=None):
+    p = Path(root) / "logs" / "bubba-pids.json"
+    data = read_json(p, {}) or {}
+    if not isinstance(data, dict):
+        data = {}
+    if entry is None:
+        data.pop("memory", None)
+    else:
+        data["memory"] = entry
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def memory_service_stop(root, port=None):
+    """Stop only the Bubba memory service (verified process), not the site or llama-swap."""
+    root = Path(root)
+    import stop_bubba as sb
+    port = int(port or _memory_port(root))
+    pids = read_json(root / "logs" / "bubba-pids.json", {}) or {}
+    entry = pids.get("memory") if isinstance(pids, dict) else None
+    if not sb.port_open(port):
+        if entry:
+            _write_memory_pid(root, None)
+        return {"ok": True, "already_stopped": True, "port": port}
+    if isinstance(entry, dict) and entry.get("pid"):
+        # Graceful POST /admin/shutdown first; verified taskkill only if the port stays open.
+        status = sb.request_service_shutdown("memory", port, entry, log=lambda m: None)
+        if sb.wait_ports_closed([port], seconds=20.0):
+            _write_memory_pid(root, None)
+            return {"ok": True, "stopped": True, "how": "shutdown_post", "http": status, "port": port}
+        info = sb.process_info(entry["pid"])
+        ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+        if not ok:
+            return {"ok": False, "port": port,
+                    "error": f"recorded memory service pid {entry['pid']} did not match ({why}); not killed"}
+        sb.taskkill_pid(entry["pid"], tree=True)
+        if sb.wait_ports_closed([port, 8085, 8086], seconds=15.0):
+            _write_memory_pid(root, None)
+            return {"ok": True, "stopped": True, "how": "taskkill", "port": port}
+        return {"ok": False, "port": port,
+                "error": f"memory service pid {entry['pid']} was killed but port {port} is still open"}
+    # No recorded pid: verify the listener itself is our memory_service.py before killing it.
+    owner = sb.port_owner(port)
+    info = sb.process_info(owner) if owner else None
+    script = str((root / "scripts" / "memory_service.py").resolve())
+    ok = bool(info and not info.get("error") and script.lower() in (info.get("cmd") or "").lower()
+              and "python" in (info.get("name") or "").lower())
+    if not ok:
+        return {"ok": False, "port": port, "owner": owner,
+                "error": f"port {port} is open but its owner is not a verified memory_service.py process; stopped nothing"}
+    sb.taskkill_pid(owner, tree=True)
+    if sb.wait_ports_closed([port, 8085, 8086], seconds=15.0):
+        return {"ok": True, "stopped": True, "how": "verified_taskkill", "port": port}
+    return {"ok": False, "port": port, "error": f"port {port} is still open after stopping pid {owner}"}
+
+
+def memory_service_start(root, port=None):
+    """Start only the Bubba memory service (detached), record its pid for Stop-Bubba."""
+    root = Path(root)
+    port = int(port or _memory_port(root))
+    if port_listening(port):
+        if http_answers(port):
+            return {"ok": True, "already_running": True, "port": port}
+        return {"ok": False, "port": port,
+                "error": f"port {port} is already in use by something that does not answer /health; not started"}
+    script = (root / "scripts" / "memory_service.py").resolve()
+    cfgp = (root / "config" / "memory.json").resolve()
+    if not script.is_file() or not cfgp.is_file():
+        return {"ok": False, "error": f"memory service files are missing: {script} / {cfgp}"}
+    py = Path(sys.executable)
+    cmd0 = (read_json(root / "config" / "finetune.json", {}) or {}).get("local_trainer_command")
+    if isinstance(cmd0, list) and cmd0 and Path(str(cmd0[0])).is_file():
+        py = Path(str(cmd0[0]))
+    log_path = root / "logs" / "bubba-memory.stdout.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    logf = open(log_path, "a", encoding="utf-8", errors="replace")
+    creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.Popen([str(py), "-B", str(script), "--config", str(cfgp)], cwd=str(root),
+                                stdout=logf, stderr=subprocess.STDOUT, creationflags=creation)
+    finally:
+        logf.close()
+    _write_memory_pid(root, {"pid": proc.pid, "port": port, "log": str(log_path),
+                             "image": str(py), "script": str(script), "config": str(cfgp)})
+    return {"ok": True, "started": True, "pid": proc.pid, "port": port}
+
+
+def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=True):
+    """Owner-gated embedder switch (pass 58; service restart and row-safe rollback in pass 62).
+
+    Order:
+      1. verify the new embedder file, back up memory.db and write per-row fingerprints
+      2. set models.embed.path to the new file
+      3. stop only the memory service and wait for its port to close
+      4. re-embed every chunk (reembed_memory.py on a free port)
+      5. start the memory service again and wait until the port answers /health
+      6. run the recall check against the restarted service
+
+    Any failure rolls back: embed path, memory.db (row-safe; rows saved during the
+    switch are never dropped and are handed back with their text) and the memory
+    service (started again only if it was running before the switch).
     """
     root = Path(root)
     cfg = cfg if isinstance(cfg, dict) else (read_json(root / "config" / "finetune.json", {}) or {})
@@ -686,8 +1019,25 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
     mem_cfg_path = resolve(root, "config/memory.json")
     mem_cfg = read_json(mem_cfg_path, {}) or {}
     old_embed = dotted_get(mem_cfg, "models.embed.path")
-    snap_id = "db-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+    live_db = root / "memory" / "memory.db"
+    base_id = "db-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+    snap_id = base_id
     snap_dir = snapshots_root(root) / "embedder_06b" / snap_id
+    n_same = 1
+    while snap_dir.exists():
+        n_same += 1
+        snap_id = f"{base_id}-{n_same}"
+        snap_dir = snapshots_root(root) / "embedder_06b" / snap_id
+    backups_dir = root / "backups"
+    db_bytes = live_db.stat().st_size if live_db.is_file() else 0
+    total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
+    if total + db_bytes > MAX_BACKUPS_BYTES:
+        rotate_snapshots(root, target="embedder_06b", keep=KEEP_SNAPSHOTS_PER_TARGET,
+                         max_bytes=MAX_BACKUPS_BYTES, reserve_bytes=db_bytes)
+        total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
+    if total + db_bytes > MAX_BACKUPS_BYTES:
+        return {"ok": False, "rolled_back": False, "backup_done": False,
+                "error": f"memory.db backup would take backups over the 400 GB cap ({total + db_bytes} bytes)"}
     # Step 1: backup first. Nothing changes if this fails.
     try:
         db = backup_memory_db(root, snap_dir)
@@ -695,15 +1045,115 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
         shutil.rmtree(snap_dir, ignore_errors=True)
         return {"ok": False, "error": f"memory.db backup failed, nothing changed: {e}", "rolled_back": False,
                 "backup_done": False}
+    try:
+        manifest = chunk_manifest(db["backup_path"])
+        atomic_json(snap_dir / "memory-manifest.json", manifest)
+    except Exception as e:
+        shutil.rmtree(snap_dir, ignore_errors=True)
+        return {"ok": False, "error": f"memory.db row fingerprints failed, nothing changed: {e}",
+                "rolled_back": False, "backup_done": False}
+    svc_port = int(cfg.get("memory_service_port") or _memory_port(root))
+    stop_cmd = cfg.get("memory_service_stop_command")
+    start_cmd = cfg.get("memory_service_start_command")
+    svc_configured = bool(stop_cmd and start_cmd)
+    was_running = http_answers(svc_port) if svc_configured else False
+    stop_timeout = float(cfg.get("memory_service_stop_timeout_s") or 60)
+    start_timeout = float(cfg.get("memory_service_start_timeout_s") or 180)
+    service = {"configured": svc_configured, "port": svc_port, "was_running": was_running,
+               "stopped": False, "started": False}
     state = {
         "format": "bubba-memory-switch-v1", "snapshot_id": snap_id, "target": "embedder_06b",
         "created": now_iso(), "pending": True, "kind": "embedder_switch", "db_backup": db,
+        "rows_at_backup": len(manifest), "manifest": "memory-manifest.json",
         "old_embed_path": old_embed, "new_embed_path": sp["active"],
-        "active_rel": sp["active"], "config": [{"file": "config/memory.json", "key": "models.embed.path",
-                                                "old": old_embed, "new": sp["active"]}],
+        "active_rel": sp["active"], "service": service,
+        "config": [{"file": "config/memory.json", "key": "models.embed.path",
+                    "old": old_embed, "new": sp["active"]}],
         "rolled_back": False,
     }
     atomic_json(snap_dir / "memory-switch.json", state)
+    # A new snapshot was made: rotate old embedder db- snapshots now (newest 5 stay, backups/main never touched).
+    try:
+        rot = rotate_snapshots(root, target="embedder_06b", family="db", keep=KEEP_SNAPSHOTS_PER_TARGET,
+                               max_bytes=MAX_BACKUPS_BYTES)
+        if rot.get("deleted"):
+            state["rotated_out"] = rot["deleted"]
+            atomic_json(snap_dir / "memory-switch.json", state)
+    except Exception as e:
+        state["rotation_note"] = f"rotation failed: {e}"
+
+    def run_service_cmd(label, cmd, timeout=180):
+        parts = format_command(cmd, {"snapshot": snap_dir, "model": new_path, "db": live_db,
+                                     "backup": db["backup_path"]})
+        try:
+            proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=timeout)
+        except Exception as e:
+            raise RuntimeError(f"{label} command failed: {type(e).__name__}: {e}")
+        tail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-400:]
+        if proc.returncode != 0:
+            raise RuntimeError(f"{label} command exit {proc.returncode}: {tail}")
+        return proc
+
+    def restore_service():
+        """Put the memory service back to its state before the switch (running or stopped)."""
+        if not svc_configured:
+            return {"ok": True, "skipped": True,
+                    "reason": "memory service stop/start commands are not configured"}
+        try:
+            if not was_running:
+                if port_listening(svc_port):
+                    run_service_cmd("memory service stop", stop_cmd)
+                    if not wait_port_closed(svc_port, stop_timeout):
+                        return {"ok": False,
+                                "error": f"port {svc_port} is still open after the rollback stop"}
+                return {"ok": True, "left_stopped": True}
+            if http_answers(svc_port):
+                return {"ok": True, "already_running": True}
+            if port_listening(svc_port):
+                run_service_cmd("memory service stop", stop_cmd)
+                if not wait_port_closed(svc_port, stop_timeout):
+                    return {"ok": False, "error": f"port {svc_port} is still open after the rollback stop"}
+            run_service_cmd("memory service start", start_cmd)
+            if not wait_port_answers(svc_port, start_timeout):
+                return {"ok": False, "error": (f"memory service did not answer /health on port {svc_port} "
+                                               f"within {start_timeout:g}s after rollback start")}
+            return {"ok": True, "started": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def undo(reason, stage, restore_db=True):
+        info = {"db_restored": False, "kept_rows": [], "db_restore": None}
+        try:
+            if restore_db:
+                ok_r, summary = restore_db_safely(root, snap_dir, db["backup_path"], db["backup_sha256"])
+                info["db_restore"] = summary
+                if ok_r:
+                    info["db_restored"] = True
+                    info["kept_rows"] = (summary.get("added_kept") or []) + (summary.get("changed_kept") or [])
+                else:
+                    state["rollback_error"] = "row-safe restore failed: " + str(summary.get("error"))
+            cfg_now = read_json(mem_cfg_path, {}) or {}
+            dotted_set(cfg_now, "models.embed.path", old_embed)
+            atomic_json(mem_cfg_path, cfg_now)
+        except Exception as e:
+            state["rollback_error"] = f"{type(e).__name__}: {e}"
+        svc_res = restore_service()
+        info["service_restore"] = svc_res
+        if not svc_res.get("ok"):
+            state["service_restore_error"] = svc_res.get("error")
+        full_reason = reason + kept_rows_message(info["db_restore"] or {})
+        state.update({"pending": False, "rolled_back": True, "rolled_back_at": now_iso(),
+                      "rollback_stage": stage, "error": full_reason, "db_restored": info["db_restored"],
+                      "kept_rows": info["kept_rows"], "db_restore": info["db_restore"],
+                      "service_restore": svc_res})
+        atomic_json(snap_dir / "memory-switch.json", state)
+        if regenerate:
+            regenerate_llama_swap(root)
+        return {"ok": False, "error": full_reason, "rolled_back": True, "stage": stage,
+                "snapshot_id": snap_id, "backup": db, "embed_path": old_embed,
+                "db_restored": info["db_restored"], "kept_rows": info["kept_rows"],
+                "db_restore": info["db_restore"], "service_restore": svc_res}
+
     # Step 2: set the embedder path (snapshot of the old config file is kept in the snapshot).
     (snap_dir / "config").mkdir(parents=True, exist_ok=True)
     if mem_cfg_path.is_file():
@@ -711,35 +1161,19 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
     dotted_set(mem_cfg, "models.embed.path", sp["active"])
     atomic_json(mem_cfg_path, mem_cfg)
 
-    def undo(reason, stage, restore_db=True):
-        # Roll back the embed path. memory.db is restored only when the re-embed committed new vectors
-        # (restore_db True); a re-embed that failed before its transaction leaves the live database -
-        # including any row written since the backup and its -wal file - untouched.
+    # Step 3: stop only the memory service (it reads config/memory.json only at start).
+    if svc_configured:
         try:
-            live = root / "memory" / "memory.db"
-            if restore_db:
-                for suf in ("", "-wal", "-shm"):
-                    p = Path(str(live) + suf)
-                    if p.exists():
-                        p.unlink()
-                shutil.copy2(Path(db["backup_path"]), live)
-                if sha256_file(live) != db["backup_sha256"]:
-                    raise RuntimeError("restored memory.db hash does not match the backup")
-            state["db_restored"] = bool(restore_db)
-            cfg_now = read_json(mem_cfg_path, {}) or {}
-            dotted_set(cfg_now, "models.embed.path", old_embed)
-            atomic_json(mem_cfg_path, cfg_now)
+            run_service_cmd("memory service stop", stop_cmd)
+            if not wait_port_closed(svc_port, stop_timeout):
+                raise RuntimeError(f"memory service did not stop: port {svc_port} is still open after {stop_timeout:g}s")
+            service["stopped"] = True
+            state["service"] = service
+            atomic_json(snap_dir / "memory-switch.json", state)
         except Exception as e:
-            state["rollback_error"] = str(e)
-        state.update({"pending": False, "rolled_back": True, "rolled_back_at": now_iso(),
-                      "rollback_stage": stage, "error": reason})
-        atomic_json(snap_dir / "memory-switch.json", state)
-        if regenerate:
-            regenerate_llama_swap(root)
-        return {"ok": False, "error": reason, "rolled_back": True, "stage": stage,
-                "snapshot_id": snap_id, "backup": db, "embed_path": old_embed}
+            return undo(f"stop memory service failed: {e}", "service_stop", restore_db=False)
 
-    # Step 3: re-embed all chunks.
+    # Step 4: re-embed all chunks.
     reembed_committed = False
     try:
         if reembed_fn is None:
@@ -747,7 +1181,7 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
             if not cmd:
                 raise RuntimeError("memory re-embed command is not configured (add embedder_reembed_command "
                                    "to config/finetune.json)")
-            parts = format_command(cmd, {"db": root / "memory" / "memory.db",
+            parts = format_command(cmd, {"db": live_db,
                                          "backup": db["backup_path"], "model": new_path, "snapshot": snap_dir})
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=6 * 3600)
             if proc.returncode != 0:
@@ -773,14 +1207,28 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
     if rr.get("rows") is not None and int(rr.get("rows")) != int(db["chunks"]):
         return undo(f"re-embed row count mismatch: {rr.get('rows')} rows for {db['chunks']} chunks", "reembed")
 
-    # Step 4: recall check. A failed recall check rolls back.
+    # Step 5: start the memory service again and wait until its port answers /health.
+    if svc_configured:
+        try:
+            if port_listening(svc_port):
+                raise RuntimeError(f"port {svc_port} is still in use before the memory service start")
+            run_service_cmd("memory service start", start_cmd)
+            if not wait_port_answers(svc_port, start_timeout):
+                raise RuntimeError(f"memory service did not answer /health on port {svc_port} within {start_timeout:g}s after start")
+            service["started"] = True
+            state["service"] = service
+            atomic_json(snap_dir / "memory-switch.json", state)
+        except Exception as e:
+            return undo(f"memory service start failed: {e}", "service_start", restore_db=True)
+
+    # Step 6: recall check (now against the restarted service in the new embedder). A failed check rolls back.
     try:
         if recall_fn is None:
             cmd = cfg.get("embedder_recall_command")
             if not cmd:
                 raise RuntimeError("recall check command is not configured (add embedder_recall_command "
                                    "to config/finetune.json)")
-            parts = format_command(cmd, {"db": root / "memory" / "memory.db",
+            parts = format_command(cmd, {"db": live_db,
                                          "backup": db["backup_path"], "model": new_path, "snapshot": snap_dir})
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=3600)
             if proc.returncode != 0:
@@ -793,9 +1241,40 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
         return undo(f"recall check failed: {e}", "recall")
     if not isinstance(rc, dict) or not rc.get("ok", False):
         return undo(f"recall check failed: {(rc or {}).get('error') if isinstance(rc, dict) else 'bad result'}", "recall")
-    state.update({"pending": False, "done_at": now_iso(), "reembed": rr, "recall": rc})
+    state.update({"pending": False, "done_at": now_iso(), "reembed": rr, "recall": rc,
+                  "service": service})
     atomic_json(snap_dir / "memory-switch.json", state)
     if regenerate:
         regenerate_llama_swap(root)
     return {"ok": True, "snapshot_id": snap_id, "backup": db, "embed_path": sp["active"],
-            "reembed": rr, "recall": rc, "rolled_back": False, "error": None}
+            "reembed": rr, "recall": rc, "rolled_back": False, "error": None,
+            "service": service, "rotated_out": state.get("rotated_out", [])}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Auto-merge helpers: snapshot rotation dry-run and memory service stop/start.")
+    ap.add_argument("--rotate-dry-run", action="store_true",
+                    help="show which old snapshots rotation would delete; deletes nothing")
+    ap.add_argument("--memory-service-stop", action="store_true", help="stop only the Bubba memory service")
+    ap.add_argument("--memory-service-start", action="store_true", help="start only the Bubba memory service")
+    ap.add_argument("--root", default=str(ROOT))
+    ap.add_argument("--port", type=int, default=None)
+    args = ap.parse_args(argv)
+    if args.rotate_dry_run:
+        res = rotate_snapshots(args.root, dry_run=True)
+        print(json.dumps(res, indent=2))
+        return 0
+    if args.memory_service_stop:
+        res = memory_service_stop(args.root, args.port)
+        print(json.dumps(res))
+        return 0 if res.get("ok") else 1
+    if args.memory_service_start:
+        res = memory_service_start(args.root, args.port)
+        print(json.dumps(res))
+        return 0 if res.get("ok") else 1
+    ap.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -69,8 +69,30 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def row_fingerprints(conn):
+    """Per-row cheap fingerprints from the chunks table: id, sha256(text), vector size.
+
+    One row is read at a time and each vector is parsed and dropped at once, so memory
+    stays low even on a large database (pass 62 backup gate).
+    """
+    import hashlib
+    out = []
+    for cid, text, emb in conn.execute("SELECT id, text, embedding FROM chunks ORDER BY id"):
+        t = "" if text is None else str(text)
+        size = None
+        if emb is not None and emb != "":
+            try:
+                v = json.loads(emb)
+                size = len(v) if isinstance(v, list) else None
+            except Exception:
+                size = None
+        out.append({"id": cid, "text_sha256": hashlib.sha256(t.encode("utf-8")).hexdigest(),
+                    "vector_size": size})
+    return out
+
+
 def check_backup(backup_path):
-    """Refuse a missing or unopenable backup. Returns counts from the backup."""
+    """Refuse a missing or unopenable backup. Returns counts and per-row fingerprints."""
     if not backup_path:
         raise RuntimeError("refused: no --backup path given; the switch must pass its memory.db backup")
     bp = Path(backup_path)
@@ -89,14 +111,15 @@ def check_backup(backup_path):
                 if t not in tables:
                     raise RuntimeError(f"refused: backup has no {t} table: {bp}")
             chunks = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
-            chunk_ids = [r[0] for r in conn.execute("SELECT id FROM chunks ORDER BY id")]
+            rows = row_fingerprints(conn)
+            chunk_ids = [r["id"] for r in rows]
             facts = conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
         finally:
             conn.close()
     except sqlite3.DatabaseError as e:
         raise RuntimeError(f"refused: backup does not open as a SQLite database: {bp}: {e}")
     return {"backup_path": str(bp), "sha256": sha256_file(bp), "bytes": bp.stat().st_size,
-            "chunks": chunks, "chunk_ids": chunk_ids, "facts": facts}
+            "chunks": chunks, "chunk_ids": chunk_ids, "rows": rows, "facts": facts}
 
 
 def read_rows(db_path):
@@ -291,6 +314,29 @@ def run_reembed(args, root):
     live_ids = [r["id"] for r in rows]
     if bk.get("chunk_ids") != live_ids:
         raise RuntimeError("refused: backup chunk set differs from the live database; backup is not from this database")
+    # Pass 62 backup gate: compare every row's text hash and vector size, not only the id set.
+    import hashlib
+    live_meta = {}
+    for r in rows:
+        size = None
+        if r["embedding"] is not None and r["embedding"] != "":
+            try:
+                v = json.loads(r["embedding"])
+                size = len(v) if isinstance(v, list) else None
+            except Exception:
+                size = None
+        live_meta[r["id"]] = {"text_sha256": hashlib.sha256(r["text"].encode("utf-8")).hexdigest(),
+                               "vector_size": size}
+    for old_m in bk.get("rows") or []:
+        cid = old_m["id"]
+        new_m = live_meta.get(cid)
+        if new_m is None:
+            raise RuntimeError(f"refused: backup chunk id {cid} is missing from the live database; backup is not from this database")
+        if new_m["text_sha256"] != old_m["text_sha256"]:
+            raise RuntimeError(f"refused: backup chunk id {cid} has different text (text hash changed); backup is not from this database")
+        if new_m["vector_size"] != old_m["vector_size"]:
+            raise RuntimeError(
+                f"refused: backup chunk id {cid} has a different vector size (backup {old_m['vector_size']}, live {new_m['vector_size']}); backup is not from this database")
     if args.batch_size < 1:
         raise RuntimeError("batch size must be 1 or more")
     snap_dir = Path(backup_path).parent

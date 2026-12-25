@@ -2762,6 +2762,362 @@ def main():
             "empty": [_rc_empty.get("top1"), _rc_empty.get("top3")],
             "fixed": [_rc_bad.get("top1"), _rc_bad.get("top3")]})
 
+        # ---------- Pass 62: row-safe rollback, memory service restart, rotation, backup gate ----------
+        _p62 = _p61 / "p62"
+        _p62.mkdir(parents=True, exist_ok=True)
+        _p62_old_emb = "[0.1,0.2,0.3,0.4]"
+        _p62_new_emb = "[9.1,9.2,9.3,9.4]"
+
+        def _p62_root(name):
+            r = _p62 / name
+            (r / "models").mkdir(parents=True, exist_ok=True)
+            (r / "config").mkdir(parents=True, exist_ok=True)
+            (r / "memory").mkdir(parents=True, exist_ok=True)
+            (r / "logs").mkdir(parents=True, exist_ok=True)
+            (r / "backups" / "main" / "keep").mkdir(parents=True, exist_ok=True)
+            (r / "backups" / "main" / "keep" / "keep.txt").write_text("main backup", encoding="utf-8")
+            (r / "config" / "memory.json").write_text(
+                json.dumps({"service": {"port": 8084}, "models": {"embed": {"path": "models/old-embed.gguf"}}}),
+                encoding="utf-8")
+            (r / "config" / "finetune.json").write_text(
+                json.dumps({"auto_merge": True, "auto_export_no_regenerate": True}), encoding="utf-8")
+            (r / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf").write_bytes(
+                b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"EMB62")
+            con = _sq.connect(str(r / "memory" / "memory.db"))
+            con.executescript(
+                "CREATE TABLE facts (id INTEGER PRIMARY KEY, text TEXT);"
+                "CREATE TABLE chunks (id INTEGER PRIMARY KEY, fact_id INTEGER, text TEXT, embedding TEXT, dim INTEGER);"
+                "INSERT INTO facts(text) VALUES ('first fact'),('second fact');"
+                "INSERT INTO chunks(id,fact_id,text,embedding,dim) VALUES "
+                f"(1,1,'first row','{_p62_old_emb}',4),(2,2,'second row','{_p62_old_emb}',4);")
+            con.commit()
+            con.close()
+            return r
+
+        def _p62_rows(root):
+            con = _sq.connect(str(root / "memory" / "memory.db"))
+            try:
+                return {r[0]: {"text": r[1], "embedding": r[2]} for r in
+                        con.execute("SELECT id, text, embedding FROM chunks ORDER BY id")}
+            finally:
+                con.close()
+
+        # 62a. Row added mid-switch then success: the switch completes and the new row stays.
+        r62a = _p62_root("sw62a")
+        ev62a = []
+
+        def _re62a(r, s, d):
+            con = _sq.connect(str(Path(r) / "memory" / "memory.db"))
+            con.execute("UPDATE chunks SET embedding=?, dim=4", (_p62_new_emb,))
+            con.commit()
+            con.close()
+            ev62a.append("reembed")
+            return {"ok": True, "rows": d["chunks"], "dim": None}
+
+        def _rc62a(r, s, d):
+            # A row saved after the re-embed finished (during the recall check window).
+            con = _sq.connect(str(Path(r) / "memory" / "memory.db"))
+            con.execute("INSERT INTO facts(id,text) VALUES (3,'saved mid switch')")
+            con.execute("INSERT INTO chunks(id,fact_id,text,embedding,dim) VALUES (3,3,'saved mid switch',?,4)",
+                        (_p62_new_emb,))
+            con.commit()
+            con.close()
+            ev62a.append("recall")
+            return {"ok": True, "top1_score": "18/18", "top3_score": "18/18"}
+
+        sw62a = am.switch_embedder(r62a, {"auto_merge": True}, regenerate=False, reembed_fn=_re62a, recall_fn=_rc62a)
+        rows62a = _p62_rows(r62a)
+        ck("ft62_switch_row_added_mid_switch_success",
+           sw62a.get("ok") is True and sw62a.get("rolled_back") is False and ev62a == ["reembed", "recall"]
+           and set(rows62a) == {1, 2, 3} and rows62a[3]["text"] == "saved mid switch"
+           and rows62a[1]["embedding"] == _p62_new_emb and rows62a[2]["embedding"] == _p62_new_emb
+           and json.loads((r62a / "config" / "memory.json").read_text(encoding="utf-8"))["models"]["embed"]["path"]
+           == "models/Qwen3-Embedding-0.6B-Q8_0.gguf",
+           {"ok": sw62a.get("ok"), "rows": sorted(rows62a), "error": sw62a.get("error")})
+
+        # 62b. Row added mid-switch then rollback: old rows get their old vectors back, the added row
+        # is kept (never dropped) and handed back with its text in a clear error.
+        r62b = _p62_root("sw62b")
+
+        def _re62b(r, s, d):
+            con = _sq.connect(str(Path(r) / "memory" / "memory.db"))
+            con.execute("UPDATE chunks SET embedding=?, dim=4 WHERE id=1", (_p62_new_emb,))
+            con.execute("UPDATE chunks SET text='second row changed', embedding=?, dim=4 WHERE id=2", (_p62_new_emb,))
+            con.execute("INSERT INTO facts(id,text) VALUES (3,'row saved during the switch')")
+            con.execute("INSERT INTO chunks(id,fact_id,text,embedding,dim) VALUES (3,3,'row saved during the switch',?,4)",
+                        (_p62_new_emb,))
+            con.commit()
+            con.close()
+            return {"ok": False, "committed": True, "error": "post-check failed (fake)"}
+
+        sw62b = am.switch_embedder(r62b, {"auto_merge": True}, regenerate=False,
+                                   reembed_fn=_re62b, recall_fn=lambda r, s, d: {"ok": True})
+        rows62b = _p62_rows(r62b)
+        st62b = json.loads((Path(am.snapshots_root(r62b) / "embedder_06b" / sw62b["snapshot_id"]) / "memory-switch.json")
+                           .read_text(encoding="utf-8"))
+        kept62b = sw62b.get("kept_rows") or []
+        err62b = str(sw62b.get("error") or "")
+        ck("ft62_switch_rollback_keeps_added_and_changed_rows",
+           sw62b.get("ok") is False and sw62b.get("rolled_back") is True and sw62b.get("db_restored") is True
+           and rows62b[1]["embedding"] == _p62_old_emb
+           and rows62b[2]["text"] == "second row changed" and rows62b[2]["embedding"] == _p62_new_emb
+           and rows62b[3]["text"] == "row saved during the switch" and rows62b[3]["embedding"] == _p62_new_emb
+           and set(rows62b) == {1, 2, 3}
+           and {k["id"] for k in kept62b} == {2, 3}
+           and "kept 2 row(s) saved during the switch" in err62b and "id=3" in err62b
+           and "row saved during the switch" in err62b and "row saved during the switch" in str(st62b.get("error"))
+           and (sw62b.get("db_restore") or {}).get("mode") == "row_update"
+           and json.loads((r62b / "config" / "memory.json").read_text(encoding="utf-8"))["models"]["embed"]["path"]
+           == "models/old-embed.gguf"
+           and (r62b / "backups" / "main" / "keep" / "keep.txt").is_file(),
+           {"remote": sw62b.get("db_restored"), "kept": [(k["id"], k["text"]) for k in kept62b],
+            "rows": {k: v["text"] for k, v in rows62b.items()}, "error": err62b[:200]})
+
+        # 62c. Fake memory service process: stop closes the port, start brings a new process up and the
+        # switch waits for /health before the recall check; a late answer still succeeds.
+        _p62_svc = _p62 / "fake_mem_svc.py"
+        _p62_svc.write_text(
+            "import os, subprocess, sys, time\n"
+            "from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler\n"
+            "from pathlib import Path\n"
+            "def arg(name, default=None):\n"
+            "    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default\n"
+            "mode = sys.argv[1]\n"
+            "port = arg('--port', '0'); pidfile = arg('--pidfile'); delay = float(arg('--delay', '0') or 0)\n"
+            "if mode == 'run':\n"
+            "    if delay: time.sleep(delay)\n"
+            "    class H(BaseHTTPRequestHandler):\n"
+            "        def log_message(self, *a): pass\n"
+            "        def do_GET(self):\n"
+            "            body = b'{\"ok\":true,\"service\":\"bubba-memory\"}'\n"
+            "            self.send_response(200 if self.path.startswith('/health') else 404)\n"
+            "            self.send_header('Content-Type', 'application/json')\n"
+            "            self.send_header('Content-Length', str(len(body)))\n"
+            "            self.end_headers(); self.wfile.write(body)\n"
+            "    ThreadingHTTPServer(('127.0.0.1', int(port)), H).serve_forever()\n"
+            "elif mode == 'start':\n"
+            "    cf = getattr(subprocess, 'CREATE_NO_WINDOW', 0)\n"
+            "    p = subprocess.Popen([sys.executable, '-B', __file__, 'run', '--port', str(port), '--pidfile', str(pidfile),\n"
+            "                          '--delay', str(delay)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
+            "                         creationflags=cf, close_fds=True)\n"
+            "    Path(pidfile).write_text(str(p.pid))\n"
+            "elif mode == 'noop':\n"
+            "    pass\n"
+            "elif mode == 'stop':\n"
+            "    pf = Path(pidfile)\n"
+            "    if pf.is_file():\n"
+            "        pid = pf.read_text().strip()\n"
+            "        if pid:\n"
+            "            subprocess.run(['taskkill', '/F', '/PID', pid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "        pf.unlink(missing_ok=True)\n", encoding="utf-8")
+
+        def _p62_free_port():
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.bind(("127.0.0.1", 0))
+            p = s.getsockname()[1]
+            s.close()
+            return p
+
+        def _p62_svc_cmds(root, port, delay=0.0, start_mode="start"):
+            pidf = root / "logs" / "fake-svc.pid"
+            stop_cmd = [sys.executable, "-B", str(_p62_svc), "stop", "--pidfile", str(pidf)]
+            start_cmd = [sys.executable, "-B", str(_p62_svc), start_mode, "--port", str(port),
+                         "--pidfile", str(pidf), "--delay", str(delay)]
+            return pidf, stop_cmd, start_cmd
+
+        try:
+            # 62c-1. Normal start, stop and late answer.
+            r62c = _p62_root("svc62c")
+            port62c = _p62_free_port()
+            pidf62c, stop62c, start62c = _p62_svc_cmds(r62c, port62c, delay=0.0)
+            subprocess.run(start62c, check=True, cwd=str(r62c), timeout=30)
+            _t62 = time.time()
+            while time.time() - _t62 < 8 and not am.http_answers(port62c):
+                time.sleep(0.15)
+            initial_ok = am.http_answers(port62c)
+            initial_pid = pidf62c.read_text().strip() if pidf62c.is_file() else ""
+            ev62c = []
+
+            def _re62c(r, s, d):
+                ev62c.append(("reembed", am.port_listening(port62c)))
+                con = _sq.connect(str(Path(r) / "memory" / "memory.db"))
+                con.execute("UPDATE chunks SET embedding=?, dim=4", (_p62_new_emb,))
+                con.commit()
+                con.close()
+                return {"ok": True, "rows": d["chunks"], "dim": None}
+
+            def _rc62c(r, s, d):
+                ev62c.append(("recall", am.http_answers(port62c),
+                              Path(s, "memory-switch.json").is_file()))
+                return {"ok": True, "top1_score": "18/18", "top3_score": "18/18"}
+
+            cfg62c = {"auto_merge": True, "memory_service_port": port62c,
+                      "memory_service_stop_command": stop62c, "memory_service_start_command": start62c,
+                      "memory_service_stop_timeout_s": 10, "memory_service_start_timeout_s": 8}
+            sw62c = am.switch_embedder(r62c, cfg62c, regenerate=False, reembed_fn=_re62c, recall_fn=_rc62c)
+            new_pid = pidf62c.read_text().strip() if pidf62c.is_file() else ""
+            rows62c = _p62_rows(r62c)
+            ck("ft62_switch_service_stop_start_restart",
+               initial_ok and sw62c.get("ok") is True
+               and ev62c == [("reembed", False), ("recall", True, True)]
+               and initial_pid and new_pid and new_pid != initial_pid
+               and (sw62c.get("service") or {}).get("stopped") is True
+               and (sw62c.get("service") or {}).get("started") is True
+               and (sw62c.get("service") or {}).get("was_running") is True
+               and am.http_answers(port62c) and rows62c[1]["embedding"] == _p62_new_emb,
+               {"initial": initial_ok, "events": ev62c, "pid_changed": new_pid != initial_pid,
+                "service": sw62c.get("service"), "error": sw62c.get("error")})
+
+            # 62c-2. Late answer: the service takes longer than one poll; the wait still succeeds.
+            r62late = _p62_root("svc62late")
+            port62late = _p62_free_port()
+            pidf62late, stop62late, start62late = _p62_svc_cmds(r62late, port62late, delay=0.0)
+            subprocess.run(start62late, check=True, cwd=str(r62late), timeout=30)
+            _t62 = time.time()
+            while time.time() - _t62 < 8 and not am.http_answers(port62late):
+                time.sleep(0.15)
+            _, _, start62late_slow = _p62_svc_cmds(r62late, port62late, delay=1.5)
+            cfg62late = {"auto_merge": True, "memory_service_port": port62late,
+                         "memory_service_stop_command": stop62late,
+                         "memory_service_start_command": start62late_slow,
+                         "memory_service_stop_timeout_s": 10, "memory_service_start_timeout_s": 8}
+            t_late0 = time.time()
+            sw62late = am.switch_embedder(
+                r62late, cfg62late, regenerate=False,
+                reembed_fn=lambda r, s, d: {"ok": True, "rows": d["chunks"], "dim": None},
+                recall_fn=lambda r, s, d: {"ok": True, "top1_score": "18/18", "top3_score": "18/18"})
+            late_seconds = round(time.time() - t_late0, 2)
+            ck("ft62_switch_service_answers_late",
+               sw62late.get("ok") is True and am.http_answers(port62late)
+               and (sw62late.get("service") or {}).get("started") is True
+               and 1.0 <= late_seconds <= 7.5,
+               {"ok": sw62late.get("ok"), "seconds": late_seconds, "error": sw62late.get("error")})
+
+            # 62d. Service never answers: wait times out with a clear error and everything rolls back,
+            # including memory.db (byte-identical to the backup).
+            r62d = _p62_root("svc62d")
+            port62d = _p62_free_port()
+            pidf62d, stop62d, start62d = _p62_svc_cmds(r62d, port62d, delay=0.0)
+            subprocess.run(start62d, check=True, cwd=str(r62d), timeout=30)
+            _t62 = time.time()
+            while time.time() - _t62 < 8 and not am.http_answers(port62d):
+                time.sleep(0.15)
+            _, _, start62d_noop = _p62_svc_cmds(r62d, port62d, start_mode="noop")
+            cfg62d = {"auto_merge": True, "memory_service_port": port62d,
+                      "memory_service_stop_command": stop62d, "memory_service_start_command": start62d_noop,
+                      "memory_service_stop_timeout_s": 10, "memory_service_start_timeout_s": 1.0}
+            t_d0 = time.time()
+            sw62d = am.switch_embedder(
+                r62d, cfg62d, regenerate=False,
+                reembed_fn=lambda r, s, d: {"ok": True, "rows": d["chunks"], "dim": None},
+                recall_fn=lambda r, s, d: {"ok": True})
+            d_seconds = round(time.time() - t_d0, 2)
+            db62d = r62d / "memory" / "memory.db"
+            bak62d = Path(str((sw62d.get("backup") or {}).get("backup_path") or ""))
+            mem62d = json.loads((r62d / "config" / "memory.json").read_text(encoding="utf-8"))
+            ck("ft62_switch_service_start_timeout_rolls_back_all",
+               sw62d.get("ok") is False and sw62d.get("rolled_back") is True and sw62d.get("stage") == "service_start"
+               and "did not answer /health" in str(sw62d.get("error")) and "1s" in str(sw62d.get("error"))
+               and sw62d.get("db_restored") is True and bak62d.is_file() and sha_file(db62d) == sha_file(bak62d)
+               and mem62d["models"]["embed"]["path"] == "models/old-embed.gguf"
+               and (sw62d.get("service_restore") or {}).get("ok") is False and d_seconds >= 1.0,
+               {"error": str(sw62d.get("error"))[:160], "stage": sw62d.get("stage"),
+                "db_restored": sw62d.get("db_restored"), "seconds": d_seconds})
+        finally:
+            for _root62 in ("svc62c", "svc62late", "svc62d"):
+                _pf = _p62 / _root62 / "logs" / "fake-svc.pid"
+                if _pf.is_file():
+                    subprocess.run([sys.executable, "-B", str(_p62_svc), "stop", "--pidfile", str(_pf)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
+        # 62e. Rotation for both snapshot families: 7 snapshots leave the newest 5; backups/main is
+        # never touched; a dry run lists what would be deleted and deletes nothing.
+        r62e = _p62_root("rot62e")
+        for _i in range(7):
+            _p61_gguf(r62e / f"prod62e-{_i}.gguf", b"NEW-62E" + str(_i).encode())
+            am.snapshot_and_swap(r62e, "main_4b", r62e / f"prod62e-{_i}.gguf", run_id=f"e62e0{_i}",
+                                 extra_state={"auto_export_no_regenerate": True})
+        model_snaps = sorted([p.name for p in (am.snapshots_root(r62e) / "main_4b").iterdir() if p.is_dir()])
+        db_base = am.snapshots_root(r62e) / "embedder_06b"
+        db_base.mkdir(parents=True, exist_ok=True)
+        db_names = [f"db-20261201-00000{i}" for i in range(1, 8)]
+        for nm in db_names:
+            (db_base / nm).mkdir(parents=True, exist_ok=True)
+            (db_base / nm / "memory-switch.json").write_text(json.dumps({"pending": False}), encoding="utf-8")
+        dry = am.rotate_snapshots(r62e, target="embedder_06b", family="db", dry_run=True)
+        db_after_dry = sorted(p.name for p in db_base.iterdir() if p.is_dir() and p.name.startswith("db-"))
+        real = am.rotate_snapshots(r62e, target="embedder_06b", family="db")
+        db_after = sorted(p.name for p in db_base.iterdir() if p.is_dir() and p.name.startswith("db-"))
+        ck("ft62_rotation_both_families_dry_run",
+           len(model_snaps) == 5 and dry.get("would_delete") == [
+               f"backups/auto-merge/embedder_06b/{db_names[0]}",
+               f"backups/auto-merge/embedder_06b/{db_names[1]}"]
+           and db_after_dry == db_names and real.get("deleted") == dry.get("would_delete")
+           and db_after == db_names[2:] and len(db_after) == 5
+           and (r62e / "backups" / "main" / "keep" / "keep.txt").is_file(),
+           {"model": len(model_snaps), "dry": dry.get("would_delete"), "dry_after": db_after_dry,
+            "deleted": real.get("deleted"), "db_left": db_after})
+
+        # 62f. Backup gate: one changed word or a changed vector size in the backup is refused;
+        # an identical backup passes the gate and reaches the embed step; the live DB is not touched.
+        r62f = _p62_root("gate62f")
+        _db62f = r62f / "memory" / "memory.db"
+        _sha62f = sha_file(_db62f)
+        _bk62f_ok = r62f / "backup-ok.db"
+        shutil.copy2(_db62f, _bk62f_ok)
+        _bk62f_text = r62f / "backup-text.db"
+        shutil.copy2(_db62f, _bk62f_text)
+        _c = _sq.connect(str(_bk62f_text))
+        _c.execute("UPDATE chunks SET text='second word' WHERE id=2")
+        _c.commit()
+        _c.close()
+        _bk62f_vec = r62f / "backup-vec.db"
+        shutil.copy2(_db62f, _bk62f_vec)
+        _c = _sq.connect(str(_bk62f_vec))
+        _c.execute("UPDATE chunks SET embedding='[0.1,0.2]' WHERE id=2")
+        _c.commit()
+        _c.close()
+        _re62f = str(Path(__file__).resolve().parent / "reembed_memory.py")
+
+        def _run62f(backup):
+            pr = subprocess.run([sys.executable, "-B", _re62f, "--db", str(_db62f), "--backup", str(backup),
+                                 "--embed-url", "http://127.0.0.1:9", "--batch-size", "8"],
+                                capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+            try:
+                j = json.loads([x for x in (pr.stdout or "").splitlines() if x.strip()][-1])
+            except Exception:
+                j = {}
+            return pr, j
+
+        _pr62f_ok, _j62f_ok = _run62f(_bk62f_ok)
+        _pr62f_text, _j62f_text = _run62f(_bk62f_text)
+        _pr62f_vec, _j62f_vec = _run62f(_bk62f_vec)
+        ck("ft62_backup_gate_text_hash_and_vector_size",
+           _pr62f_text.returncode != 0 and "text hash changed" in str(_j62f_text.get("error"))
+           and _pr62f_vec.returncode != 0 and "vector size" in str(_j62f_vec.get("error"))
+           and "refused" in str(_j62f_text.get("error")) and "refused" in str(_j62f_vec.get("error"))
+           and _pr62f_ok.returncode != 0 and "backup" not in str(_j62f_ok.get("error")).lower()
+           and "embedding call failed" in str(_j62f_ok.get("error")).lower()
+           and sha_file(_db62f) == _sha62f,
+           {"ok_backup": str(_j62f_ok.get("error"))[:120], "text": _j62f_text.get("error"),
+            "vec": _j62f_vec.get("error")})
+
+        # 62g. Real config has the two memory service commands, next to the re-embed ones, with real paths.
+        _cfg62g = read_json_safe(ROOT / "config" / "finetune.json") or {}
+        _stop62g = _cfg62g.get("memory_service_stop_command") or []
+        _start62g = _cfg62g.get("memory_service_start_command") or []
+        _keys62g = list(_cfg62g.keys())
+        ck("ft62_config_memory_service_commands",
+           isinstance(_stop62g, list) and isinstance(_start62g, list)
+           and len(_stop62g) >= 4 and len(_start62g) >= 4
+           and Path(str(_stop62g[0])).is_file() and Path(str(_start62g[0])).is_file()
+           and "--memory-service-stop" in _stop62g and "--memory-service-start" in _start62g
+           and any(str(x).replace("\\", "/").lower().endswith("scripts/auto_merge.py") for x in _stop62g)
+           and any(str(x).replace("\\", "/").lower().endswith("scripts/auto_merge.py") for x in _start62g)
+           and abs(_keys62g.index("memory_service_stop_command") - _keys62g.index("embedder_recall_command")) <= 3
+           and _cfg62g.get("memory_service_port") == 8084,
+           {"stop": _stop62g, "start": _start62g})
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)
