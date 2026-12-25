@@ -2354,6 +2354,414 @@ def main():
         live_data_after = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
         ck("test_uses_temp_data_only", live_data_before == live_data_after, {"before": live_data_before, "after": live_data_after})
 
+        # 2i. Pass 61 audit of passes 57 and 58 (auto-merge, snapshots, rollback, embedder switch)
+        import importlib as _il61
+        import threading as _thr61
+        import ast as _ast61
+        _re61 = _il61.import_module("reembed_memory")
+        _p61 = TEST_DIR / "pass61"
+        _p61.mkdir(parents=True, exist_ok=True)
+
+        def read_json_safe(path):
+            try:
+                return json.loads(Path(path).read_text(encoding="utf-8"))
+            except Exception:
+                return None
+
+        def _p61_gguf(path, tag):
+            Path(path).write_bytes(b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + tag)
+            return str(path)
+
+        def _p61_root(name):
+            r = _p61 / name
+            (r / "models").mkdir(parents=True, exist_ok=True)
+            (r / "config").mkdir(parents=True, exist_ok=True)
+            (r / "backups" / "main" / "keep").mkdir(parents=True, exist_ok=True)
+            (r / "backups" / "main" / "keep" / "keep.txt").write_text("main backup", encoding="utf-8")
+            (r / "config" / "finetune.json").write_text(
+                json.dumps({"auto_merge": True, "auto_export_no_regenerate": True}, indent=2), encoding="utf-8")
+            return r
+
+        def _p61_make_run(svc, rid, state="completed", engine="local", dry=False, target="main_4b",
+                          weight="adapter_model.safetensors", auto=True, progress_state=None):
+            rd = svc.runs_dir / rid
+            ad = rd / "checkpoints" / "adapter_final"
+            ad.mkdir(parents=True, exist_ok=True)
+            if weight:
+                (ad / weight).write_bytes(b"trained")
+                if weight == "adapter_model.safetensors":
+                    (ad / "adapter_config.json").write_text("{}", encoding="utf-8")
+            run = {"run_id": rid, "name": rid, "engine": engine, "dry_run": bool(dry or engine == "dry_run"),
+                   "target": target, "state": state, "checkpoints_dir": str(rd / "checkpoints"),
+                   "auto_merge": bool(auto)}
+            (rd / "run.json").write_text(json.dumps(run), encoding="utf-8")
+            (rd / "progress.json").write_text(json.dumps({"state": progress_state or state}), encoding="utf-8")
+            return rd
+
+        # 61a. One auto-export start per completed run; failed, stopped, dry and weight-less runs never start.
+        r61a = _p61_root("auto61")
+        svc61a = ft.FinetuneService(r61a, _p61 / "data61a", config_path=r61a / "config" / "finetune.json")
+        calls61a = []
+
+        def _exp61a(rd):
+            rd = Path(rd)
+            rid = rd.name
+            calls61a.append(rid)
+            time.sleep(0.25)
+            out = r61a / "models" / f"prod-{rid}.gguf"
+            _p61_gguf(out, b"NEW-" + rid.encode())
+            return {"ok": True, "produced": str(out), "cleanup": str(out)}
+
+        svc61a.auto_exporter = _exp61a
+        rd_ok61 = _p61_make_run(svc61a, "ft-20261228-000001-a61a01")
+        stale_run = json.loads((rd_ok61 / "run.json").read_text(encoding="utf-8"))
+        bar61 = _thr61.Barrier(2)
+
+        def _start61():
+            bar61.wait(timeout=5)
+            svc61a._maybe_auto_export(rd_ok61, dict(stale_run))
+
+        t61 = [_thr61.Thread(target=_start61) for _ in range(2)]
+        for t in t61:
+            t.start()
+        for t in t61:
+            t.join(timeout=10)
+        wait_for(lambda: (read_json_safe(rd_ok61 / "run.json") or {}).get("auto_export", {}).get("status") == "done", timeout=8)
+        for _i, (_st, _eng, _dry, _wt) in enumerate((("failed", "local", False, None), ("stopped", "local", False, None),
+                                                       ("completed", "dry_run", True, None), ("completed", "local", False, None))):
+            rid = f"ft-20261228-00010{_i}-a61a0{_i + 2}"
+            rd = _p61_make_run(svc61a, rid, state=_st, engine=_eng, dry=_dry, weight=_wt)
+            svc61a._maybe_auto_export(rd, json.loads((rd / "run.json").read_text(encoding="utf-8")))
+        run_ok61 = read_json_safe(rd_ok61 / "run.json") or {}
+        ck("ft61_auto_export_single_flight_and_state_guards",
+           calls61a == ["ft-20261228-000001-a61a01"] and run_ok61.get("state") == "completed"
+           and (run_ok61.get("auto_export") or {}).get("status") == "done"
+           and all((read_json_safe((svc61a.runs_dir / f"ft-20261228-00010{i}-a61a0{i + 2}") / "run.json") or {}).get("auto_export") is None
+                   for i in range(4)),
+           {"calls": calls61a, "state": run_ok61.get("state")})
+
+        # 61b. Exports for different targets never run at the same time.
+        r61b = _p61_root("auto61b")
+        svc61b = ft.FinetuneService(r61b, _p61 / "data61b", config_path=r61b / "config" / "finetune.json")
+        live61b = {"now": 0, "max": 0}
+        lock61b = _thr61.Lock()
+
+        def _exp61b(rd):
+            rd = Path(rd)
+            with lock61b:
+                live61b["now"] += 1
+                live61b["max"] = max(live61b["max"], live61b["now"])
+            time.sleep(0.3)
+            out = r61b / "models" / f"prod-{rd.name}.gguf"
+            _p61_gguf(out, b"NEW-" + rd.name.encode())
+            with lock61b:
+                live61b["now"] -= 1
+            return {"ok": True, "produced": str(out), "cleanup": str(out)}
+
+        svc61b.auto_exporter = _exp61b
+        _p61_make_run(svc61b, "ft-20261228-000201-b61b01", target="main_4b")
+        _p61_make_run(svc61b, "ft-20261228-000202-b61b02", target="drafter_08b")
+        res61b = {}
+
+        def _run61b(rid):
+            res61b[rid] = svc61b.run_auto_export(rid).get("status")
+
+        tb61 = [_thr61.Thread(target=_run61b, args=(rid,)) for rid in
+                ("ft-20261228-000201-b61b01", "ft-20261228-000202-b61b02")]
+        for t in tb61:
+            t.start()
+        for t in tb61:
+            t.join(timeout=15)
+        ck("ft61_exports_serialized_across_targets",
+           live61b["max"] == 1 and res61b == {"ft-20261228-000201-b61b01": "done", "ft-20261228-000202-b61b02": "done"},
+           {"max": live61b["max"], "res": res61b})
+
+        # 61c. A run left with auto_export "running" after a crash is marked failed on the next sync.
+        r61c = _p61_root("auto61c")
+        svc61c = ft.FinetuneService(r61c, _p61 / "data61c", config_path=r61c / "config" / "finetune.json")
+        old61c = r61c / "models" / "Qwen3.5-4B-Q4_K_M.gguf"
+        old61c.write_bytes(b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"OLD")
+        rd61c = _p61_make_run(svc61c, "ft-20261228-000301-c61c01")
+        run61c = json.loads((rd61c / "run.json").read_text(encoding="utf-8"))
+        run61c["auto_export"] = {"status": "running", "time": "2026-12-24T00:00:00", "target": "main_4b"}
+        (rd61c / "run.json").write_text(json.dumps(run61c), encoding="utf-8")
+        svc61c._sync_state(rd61c, run61c)
+        after61c = read_json_safe(rd61c / "run.json") or {}
+        ck("ft61_interrupted_auto_export_marked_failed",
+           after61c.get("state") == "export_failed"
+           and "interrupted" in str(after61c.get("export_error") or "")
+           and (after61c.get("auto_export") or {}).get("status") == "failed"
+           and old61c.read_bytes().endswith(b"OLD"),
+           {"state": after61c.get("state"), "error": after61c.get("export_error")})
+
+        # 61d. A crash between the copy and the replace leaves the old model; the next swap clears the temp file.
+        r61d = _p61_root("swap61d")
+        old61d = r61d / "models" / "Qwen3.5-4B-Q4_K_M.gguf"
+        old_bytes61d = b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"OLD-MODEL-61D"
+        old61d.write_bytes(old_bytes61d)
+        stale_tmp = r61d / "models" / (old61d.name + ".auto-new-20260101-000000-p61d.tmp")
+        stale_tmp.write_bytes(b"half copied new model")
+        st61d = am.models_state(r61d, {"targets": {}})["targets"]["main_4b"]
+        new61d = _p61_gguf(r61d / "new61d.gguf", b"NEW-MODEL-61D")
+        old_before61d = old61d.read_bytes() == old_bytes61d
+        ok61d, rec61d = am.snapshot_and_swap(r61d, "main_4b", new61d, run_id="d61d01")
+        prev61d = ((Path(str(am.snapshots_root(r61d) / "main_4b" / rec61d["snapshot_id"]))
+                    / "previous" / old61d.name).read_bytes()) if rec61d.get("snapshot_id") else b""
+        d61 = {"present": st61d["active_present"], "bytes": st61d["active_bytes"], "old_before": old_before61d,
+               "stale_gone": not stale_tmp.exists(), "swap": ok61d, "new_active": old61d.read_bytes().endswith(b"NEW-MODEL-61D"),
+               "no_tmp": not list((r61d / "models").glob("*.auto-new-*.tmp")), "prev_ok": prev61d == old_bytes61d,
+               "rec": rec61d.get("error")}
+        ck("ft61_swap_crash_temp_cleanup_and_old_model",
+           st61d["active_present"] is True and st61d["active_bytes"] == len(old_bytes61d)
+           and d61["old_before"] and d61["stale_gone"] and ok61d is True and d61["new_active"]
+           and d61["no_tmp"] and d61["prev_ok"], d61)
+
+        # 61e. Rollback restores the exact old file and keys (also an absent key), works twice, refuses a foreign snapshot,
+        # never deletes backups/main, and rotates snapshots to five per target.
+        r61e = _p61_root("rb61e")
+        (r61e / "config" / "ornith.json").write_text(json.dumps({"model": "models/Ornith-1.5-9B-Q4_K_M.gguf"}), encoding="utf-8")
+        old61e = r61e / "models" / "Ornith-1.5-9B-lora.gguf"
+        old_bytes61e = b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"OLD-LORA-61E"
+        old61e.write_bytes(old_bytes61e)
+        old_sha61e = sha_file(old61e)
+        prod61e = _p61_gguf(r61e / "prod61e.gguf", b"NEW-LORA-61E")
+        ok61e, rec61e = am.snapshot_and_swap(r61e, "sidecar_9b", prod61e, run_id="e61e01")
+        orn61e = json.loads((r61e / "config" / "ornith.json").read_text(encoding="utf-8"))
+        rb1 = am.rollback(r61e, "sidecar_9b", regenerate=False)
+        orn_after1 = json.loads((r61e / "config" / "ornith.json").read_text(encoding="utf-8"))
+        sha1_ok61e = sha_file(old61e) == old_sha61e
+        rb2 = am.rollback(r61e, "sidecar_9b", regenerate=False)
+        sha2_ok61e = sha_file(old61e) == old_sha61e
+        main61e_ok, _rec61e_main = am.snapshot_and_swap(
+            r61e, "main_4b", _p61_gguf(r61e / "prod61e-main.gguf", b"MAIN-61E"), run_id="e61e02")
+        rb_foreign = am.rollback(r61e, "main_4b", snapshot_id=rec61e["snapshot_id"], regenerate=False)
+        for _i in range(7):
+            _p61_gguf(r61e / f"prod61e-loop{_i}.gguf", b"LOOP-61E")
+            am.snapshot_and_swap(r61e, "sidecar_9b", r61e / f"prod61e-loop{_i}.gguf", run_id=f"e61e{_i:02d}")
+        snaps61e = am.list_snapshots(r61e, "sidecar_9b")
+        d61e = {"swap": ok61e, "lora": orn61e.get("lora"), "rb1": rb1.get("ok"), "rb1_file": rb1.get("restored_file"),
+                "sha1": sha1_ok61e, "lora_removed": "lora" not in orn_after1,
+                "lora_after": orn_after1.get("lora", "<absent>"), "rb2": rb2.get("ok"), "sha2": sha2_ok61e,
+                "foreign": rb_foreign.get("error"), "main_ok": main61e_ok,
+                "main_keep": (r61e / "backups" / "main" / "keep" / "keep.txt").is_file(),
+                "snaps": len(snaps61e), "oldest_rotated": all(s["snapshot_id"] != rec61e["snapshot_id"] for s in snaps61e)}
+        ck("ft61_rollback_exact_twice_wrong_target_and_prune",
+           ok61e is True and orn61e.get("lora") == "models/Ornith-1.5-9B-lora.gguf"
+           and rb1.get("ok") is True and rb1.get("restored_file") is True
+           and sha1_ok61e and d61e["lora_removed"]
+           and rb2.get("ok") is True and sha2_ok61e
+           and rb_foreign.get("ok") is False and "not found" in str(rb_foreign.get("error")).lower()
+           and main61e_ok is True and d61e["main_keep"]
+           and len(snaps61e) == 5 and d61e["oldest_rotated"], d61e)
+
+        # 61f. The config key points at the fixed active file after a swap (even from a different old path),
+        # rollback restores the old path, and the 400 GB cap stops a snapshot before the old model changes.
+        r61f = _p61_root("cfg61f")
+        (r61f / "config" / "memory.json").write_text(
+            json.dumps({"models": {"embed": {"path": "models/old-embed.gguf"}}}), encoding="utf-8")
+        old61f = r61f / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf"
+        old_bytes61f = b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"OLD-EMB-61F"
+        old61f.write_bytes(old_bytes61f)
+        ok61f, rec61f = am.snapshot_and_swap(r61f, "embedder_06b", _p61_gguf(r61f / "prod61f.gguf", b"NEW-EMB-61F"),
+                                            run_id="f61f01")
+        mem61f = json.loads((r61f / "config" / "memory.json").read_text(encoding="utf-8"))
+        rb61f = am.rollback(r61f, "embedder_06b", regenerate=False)
+        mem61f_back = json.loads((r61f / "config" / "memory.json").read_text(encoding="utf-8"))
+        cap_ok61f = None
+        old_cap61f = am.MAX_BACKUPS_BYTES
+        try:
+            am.MAX_BACKUPS_BYTES = 1
+            cap_ok61f, cap_rec61f = am.snapshot_and_swap(
+                r61f, "embedder_06b", _p61_gguf(r61f / "prod61f-cap.gguf", b"CAP-61F"), run_id="f61f02")
+        finally:
+            am.MAX_BACKUPS_BYTES = old_cap61f
+        ck("ft61_snapshot_config_and_cap",
+           ok61f is True and mem61f["models"]["embed"]["path"] == "models/Qwen3-Embedding-0.6B-Q8_0.gguf"
+           and any(c.get("key") == "models.embed.path" and c.get("new") == "models/Qwen3-Embedding-0.6B-Q8_0.gguf"
+                   for c in (rec61f.get("config") or []))
+           and rb61f.get("ok") is True and mem61f_back["models"]["embed"]["path"] == "models/old-embed.gguf"
+           and sha_file(old61f) == sha_file(Path(str(r61f / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf")))
+           and cap_ok61f is False and "cap" in str(cap_rec61f.get("error", "")).lower()
+           and old61f.read_bytes() == old_bytes61f,
+           {"cfg": mem61f.get("models", {}), "cap": cap_rec61f.get("error")})
+
+        # 61g. A switch whose re-embed fails before touching memory.db leaves the DB and its -wal file alone.
+        r61g = _p61_root("sw61g")
+        (r61g / "config" / "memory.json").write_text(
+            json.dumps({"models": {"embed": {"path": "models/old-embed.gguf"}}}), encoding="utf-8")
+        (r61g / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf").write_bytes(b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"EMB")
+        (r61g / "memory").mkdir(parents=True, exist_ok=True)
+        _con61g = _sq.connect(str(r61g / "memory" / "memory.db"))
+        _con61g.executescript("CREATE TABLE facts (id INTEGER PRIMARY KEY, text TEXT);"
+                              "CREATE TABLE chunks (id INTEGER PRIMARY KEY, fact_id INTEGER, text TEXT, embedding TEXT, dim INTEGER);"
+                              "INSERT INTO facts(text) VALUES ('cedar-42 launch code'), ('second fact');"
+                              "INSERT INTO chunks(fact_id,text,embedding,dim) VALUES (1,'a','[1.0]',1024), (2,'b','[2.0]',1024);")
+        _con61g.commit()
+        _con61g.close()
+        (r61g / "memory" / "memory.db-wal").write_bytes(b"")
+        sha61g_before = sha_file(r61g / "memory" / "memory.db")
+        sw61g = am.switch_embedder(
+            r61g, {"auto_merge": True}, regenerate=False,
+            reembed_fn=lambda r, s, d: {"ok": False, "error": "batch 1 failed (fake)"},
+            recall_fn=lambda r, s, d: {"ok": True})
+        sw61g_state = json.loads((Path(am.snapshots_root(r61g) / "embedder_06b" / sw61g["snapshot_id"])
+                                  / "memory-switch.json").read_text(encoding="utf-8"))
+        mem61g = json.loads((r61g / "config" / "memory.json").read_text(encoding="utf-8"))
+        ck("ft61_switch_failed_reembed_keeps_unchanged_db",
+           sw61g.get("ok") is False and sw61g.get("rolled_back") is True
+           and "re-embed failed" in str(sw61g.get("error", ""))
+           and mem61g["models"]["embed"]["path"] == "models/old-embed.gguf"
+           and sha_file(r61g / "memory" / "memory.db") == sha61g_before
+           and (r61g / "memory" / "memory.db-wal").is_file() and sw61g_state.get("db_restored") is False,
+           {"res": sw61g.get("error"), "db_restored": sw61g_state.get("db_restored"),
+            "wal": (r61g / "memory" / "memory.db-wal").is_file()})
+
+        # 61h. Switch order: backup first, then the path change, then re-embed, then the recall check.
+        r61h = _p61_root("sw61h")
+        (r61h / "config" / "memory.json").write_text(
+            json.dumps({"models": {"embed": {"path": "models/old-embed.gguf"}}}), encoding="utf-8")
+        (r61h / "models" / "Qwen3-Embedding-0.6B-Q8_0.gguf").write_bytes(b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 40 + b"EMB")
+        (r61h / "memory").mkdir(parents=True, exist_ok=True)
+        _con61h = _sq.connect(str(r61h / "memory" / "memory.db"))
+        _con61h.executescript("CREATE TABLE facts (id INTEGER PRIMARY KEY, text TEXT);"
+                              "CREATE TABLE chunks (id INTEGER PRIMARY KEY, fact_id INTEGER, text TEXT, embedding TEXT, dim INTEGER);"
+                              "INSERT INTO facts(text) VALUES ('cedar-42'); INSERT INTO chunks(fact_id,text,embedding,dim) VALUES (1,'a','[1.0]',1024);")
+        _con61h.commit()
+        _con61h.close()
+        order61h = []
+
+        def _re61h(r, s, d):
+            cfg_now = read_json_safe(Path(r) / "config" / "memory.json") or {}
+            order61h.append(("reembed", cfg_now.get("models", {}).get("embed", {}).get("path"),
+                             Path(d["backup_path"]).is_file(), sha_file(Path(d["backup_path"]))))
+            return {"ok": True, "rows": d["chunks"], "dim": 1024}
+
+        def _rc61h(r, s, d):
+            order61h.append(("recall", (Path(s) / "memory-switch.json").is_file(), d["backup_sha256"]))
+            return {"ok": True, "top1_score": "18/18", "top3_score": "18/18"}
+
+        sw61h = am.switch_embedder(r61h, {"auto_merge": True}, regenerate=False, reembed_fn=_re61h, recall_fn=_rc61h)
+        state61h = json.loads((Path(am.snapshots_root(r61h) / "embedder_06b" / sw61h["snapshot_id"])
+                               / "memory-switch.json").read_text(encoding="utf-8"))
+        ck("ft61_switch_order_and_backup_gate",
+           sw61h.get("ok") is True and [x[0] for x in order61h] == ["reembed", "recall"]
+           and order61h[0][1] == "models/Qwen3-Embedding-0.6B-Q8_0.gguf" and order61h[0][2] is True
+           and order61h[0][3] == sw61h["backup"]["backup_sha256"] and order61h[1][1] is True
+           and order61h[1][2] == sw61h["backup"]["backup_sha256"]
+           and state61h.get("pending") is False and state61h.get("rolled_back") is False,
+           {"order": [(x[0], x[1]) for x in order61h], "ok": sw61h.get("ok")})
+
+        # 61i. Re-embed: free port by default, backup chunk set checked, corrupt backup refused, DB unchanged.
+        _db61i = _p61 / "re61i" / "memory.db"
+        _db61i.parent.mkdir(parents=True, exist_ok=True)
+        _con61i = _sq.connect(str(_db61i))
+        _con61i.executescript("CREATE TABLE facts (id INTEGER PRIMARY KEY, text TEXT);"
+                              "CREATE TABLE chunks (id INTEGER PRIMARY KEY, fact_id INTEGER, text TEXT, embedding TEXT, dim INTEGER);"
+                              "INSERT INTO facts(text) VALUES ('one'),('two');"
+                              "INSERT INTO chunks(id,fact_id,text,embedding,dim) VALUES (1,1,'one','[0.1]',1024),(2,2,'two','[0.1]',1024);")
+        _con61i.commit()
+        _con61i.close()
+        _bk61i_ok = _p61 / "re61i" / "backup-ok.db"
+        shutil.copy2(_db61i, _bk61i_ok)
+        _bk61i_set = _p61 / "re61i" / "backup-wrong-set.db"
+        shutil.copy2(_db61i, _bk61i_set)
+        _con61i = _sq.connect(str(_bk61i_set))
+        _con61i.executescript("DELETE FROM chunks WHERE id=2; INSERT INTO chunks(id,fact_id,text,embedding,dim) VALUES (99,2,'other','[0.1]',1024);")
+        _con61i.commit()
+        _con61i.close()
+        _bk61i_bad = _p61 / "re61i" / "backup-corrupt.db"
+        _bk61i_bad.write_bytes(b"this is not sqlite" * 20)
+        _sha61i = sha_file(_db61i)
+        _re61i_script = str(Path(__file__).resolve().parent / "reembed_memory.py")
+
+        def _run61i(*extra):
+            return subprocess.run([sys.executable, "-B", _re61i_script, "--db", str(_db61i), "--embed-url", "http://127.0.0.1:9", *extra],
+                                  capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+
+        _j61i = lambda pr: json.loads([x for x in (pr.stdout or "").splitlines() if x.strip()][-1])
+        _rset = _run61i("--backup", str(_bk61i_set))
+        _rbad = _run61i("--backup", str(_bk61i_bad))
+        _rplan = subprocess.run([sys.executable, "-B", _re61i_script, "--db", str(_db61i), "--plan-only"],
+                                capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+        ck("ft61_reembed_chunk_set_and_port",
+           _rset.returncode != 0 and "chunk set differs" in str(_j61i(_rset).get("error"))
+           and _rbad.returncode != 0 and "sqlite" in str(_j61i(_rbad).get("error")).lower()
+           and "free port" in str(_j61i(_rplan).get("embed_url"))
+           and sha_file(_db61i) == _sha61i,
+           {"set": _j61i(_rset), "bad": _j61i(_rbad), "plan_url": _j61i(_rplan).get("embed_url")})
+
+        # 61j. Recall check uses the same questions and scoring as the memory tests, and broken memory cannot pass.
+        def _fn61i(path, name):
+            src = Path(path).read_text(encoding="utf-8")
+            tree = _ast61.parse(src)
+            for node in tree.body:
+                if isinstance(node, _ast61.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
+                    return _ast61.dump(node)
+                if isinstance(node, _ast61.FunctionDef) and node.name == name:
+                    if node.body and isinstance(node.body[0], _ast61.Expr) and isinstance(node.body[0].value, _ast61.Constant) \
+                            and isinstance(node.body[0].value.value, str):
+                        node.body = node.body[1:]
+                    return _ast61.dump(node)
+            return None
+
+        _q_same61 = all(_fn61i(ROOT / "scripts" / qf, "RECALL_QUERIES") == _fn61i(ROOT / "scripts" / "recall_check.py", "RECALL_QUERIES")
+                        for qf in ("phase5_memory_tests.py", "phase6_recall.py", "phase9_memory.py"))
+        _d_same61 = (_fn61i(ROOT / "scripts" / "phase9_memory.py", "build_distractors")
+                     == _fn61i(ROOT / "scripts" / "recall_check.py", "build_distractors"))
+
+        class _FakeMem61(_hs.BaseHTTPRequestHandler):
+            mode = {"kind": "empty"}
+
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    self.rfile.read(n)
+                except Exception:
+                    pass
+                if self.path.startswith("/tools/memory_search"):
+                    if _FakeMem61.mode["kind"] == "empty":
+                        res = []
+                    else:
+                        res = [{"rank": 1, "text": "The fact says cedar-42."},
+                               {"rank": 2, "text": "The fact says blue drawer."},
+                               {"rank": 3, "text": "unrelated row"}]
+                    out = json.dumps({"ok": True, "results": res}).encode("utf-8")
+                else:
+                    out = b'{"ok":false,"error":"unexpected path"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        _srv61 = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _FakeMem61)
+        extra_servers.append(_srv61)
+        _thr61s = _thr61.Thread(target=_srv61.serve_forever, daemon=True)
+        _thr61s.start()
+        _url61 = f"http://127.0.0.1:{_srv61.server_address[1]}"
+        _rc61_script = str(Path(__file__).resolve().parent / "recall_check.py")
+
+        def _rc61(kind):
+            _FakeMem61.mode["kind"] = kind
+            pr = subprocess.run([sys.executable, "-B", _rc61_script, "--url", _url61],
+                                capture_output=True, text=True, cwd=str(ROOT), timeout=120)
+            return pr, _j61i(pr)
+
+        _rc_empty_pr, _rc_empty = _rc61("empty")
+        _rc_bad_pr, _rc_bad = _rc61("fixed")
+        ck("ft61_recall_questions_and_bad_embedder",
+           _q_same61 and _d_same61
+           and _rc_empty_pr.returncode != 0 and _rc_empty.get("ok") is False
+           and _rc_empty.get("top1") == 0 and _rc_empty.get("top3") == 0
+           and _rc_bad_pr.returncode != 0 and _rc_bad.get("ok") is False
+           and _rc_bad.get("top1") == 3 and _rc_bad.get("top3") == 6,
+           {"questions_same": _q_same61, "distractors_same": _d_same61,
+            "empty": [_rc_empty.get("top1"), _rc_empty.get("top3")],
+            "fixed": [_rc_bad.get("top1"), _rc_bad.get("top3")]})
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)

@@ -317,6 +317,8 @@ class FinetuneService:
         self._procs = {}
         self.auto_exporter = None  # tests may inject a fake exporter; None uses the real pass 56 chain
         self.auto_export_threads = {}
+        self._auto_export_lock = threading.Lock()  # one start decision per completed run
+        self._export_lock = threading.Lock()  # one export, switch or rollback at a time
 
     # ---------- options and system ----------
 
@@ -966,7 +968,8 @@ class FinetuneService:
             cmd.append("--plan-only")
         if isinstance(body.get("name"), str) and body["name"].strip():
             cmd += ["--name", body["name"].strip()[:80]]
-        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(self.root))
+        with self._export_lock:
+            proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(self.root))
         out = (proc.stdout or "").strip()
         parsed = None
         if out.startswith("{"):
@@ -1078,23 +1081,43 @@ class FinetuneService:
 
     def _maybe_auto_export(self, run_dir, run):
         """Start the auto-export once for a completed local run when the switch is on."""
-        if run.get("state") != "completed" or run.get("engine") == "dry_run":
-            return
-        if run.get("auto_export"):
-            return
-        if not run.get("auto_merge", self.auto_merge_on()):
-            return
-        adapter = Path(str(run.get("checkpoints_dir") or "")) / "adapter_final"
-        weight = ("projector.safetensors" if run.get("target") == "vision_4b"
-                  else ("mtp_head.safetensors" if run.get("target") == "mtp_4b" else "adapter_model.safetensors"))
-        if not ((adapter / "adapter_config.json").is_file() or (adapter / weight).is_file()):
-            return
-        run_id = run.get("run_id") or run_dir.name
-        run["auto_export"] = {"status": "running", "time": now_iso(), "target": run.get("target")}
-        self._update_run(run_dir, run)
-        t = threading.Thread(target=self.run_auto_export, args=(run_id,), daemon=True, name=f"autoexport-{run_id}")
-        self.auto_export_threads[run_id] = t
-        t.start()
+        run_dir = Path(run_dir)
+        with self._auto_export_lock:
+            disk = read_json(run_dir / RUN_FILE, {}) or {}
+            if not isinstance(disk, dict) or not disk:
+                return
+            run = disk
+            run_id = run.get("run_id") or run_dir.name
+            if run.get("state") != "completed" or run.get("engine") == "dry_run" or run.get("dry_run"):
+                return
+            auto = run.get("auto_export") if isinstance(run.get("auto_export"), dict) else {}
+            if auto:
+                if auto.get("status") == "running":
+                    t = self.auto_export_threads.get(run_id)
+                    if t is not None and t.is_alive():
+                        return
+                    # No live exporter thread (for example after a restart): never leave the run "running".
+                    rec = {"status": "failed", "stage": "interrupted", "target": run.get("target"),
+                           "time": now_iso(), "snapshot_id": None,
+                           "error": ("auto-export was interrupted before it finished; the active model was not "
+                                     "changed. Press Export model files or roll back, then start a new run.")}
+                    run["auto_export"] = rec
+                    run["state"] = "export_failed"
+                    run["export_error"] = rec["error"]
+                    self._update_run(run_dir, run)
+                return
+            if not run.get("auto_merge", self.auto_merge_on()):
+                return
+            adapter = Path(str(run.get("checkpoints_dir") or "")) / "adapter_final"
+            weight = ("projector.safetensors" if run.get("target") == "vision_4b"
+                      else ("mtp_head.safetensors" if run.get("target") == "mtp_4b" else "adapter_model.safetensors"))
+            if not (adapter / weight).is_file():
+                return
+            run["auto_export"] = {"status": "running", "time": now_iso(), "target": run.get("target")}
+            self._update_run(run_dir, run)
+            t = threading.Thread(target=self.run_auto_export, args=(run_id,), daemon=True, name=f"autoexport-{run_id}")
+            self.auto_export_threads[run_id] = t
+            t.start()
 
     def run_auto_export(self, run_id, exporter=None):
         """Run the auto-export chain now (blocking) and record the result in run.json."""
@@ -1102,10 +1125,11 @@ class FinetuneService:
         cfg = read_json(self.config_path, {}) or {}
         export_fn = exporter or self.auto_exporter
         regen = not bool(cfg.get("auto_export_no_regenerate"))
-        if export_fn is not None:
-            rec = am.auto_export(self.root, run_dir, cfg, exporter=export_fn, regenerate=regen)
-        else:
-            rec = am.auto_export(self.root, run_dir, cfg, regenerate=regen)
+        with self._export_lock:
+            if export_fn is not None:
+                rec = am.auto_export(self.root, run_dir, cfg, exporter=export_fn, regenerate=regen)
+            else:
+                rec = am.auto_export(self.root, run_dir, cfg, regenerate=regen)
         run = read_json(run_dir / RUN_FILE, {}) or {}
         run["auto_export"] = rec
         if rec.get("status") == "done":
@@ -1141,13 +1165,15 @@ class FinetuneService:
         if target not in am.TARGET_SPECS:
             raise ValueError(f"unknown target: {target}")
         cfg = read_json(self.config_path, {}) or {}
-        return am.rollback(self.root, target, snapshot_id=(str(body.get("snapshot_id")).strip() or None
-                                                           if body.get("snapshot_id") else None),
-                           regenerate=not bool(cfg.get("auto_export_no_regenerate")))
+        with self._export_lock:
+            return am.rollback(self.root, target, snapshot_id=(str(body.get("snapshot_id")).strip() or None
+                                                               if body.get("snapshot_id") else None),
+                               regenerate=not bool(cfg.get("auto_export_no_regenerate")))
 
     def switch_embedder(self, body=None):
         cfg = read_json(self.config_path, {}) or {}
-        return am.switch_embedder(self.root, cfg, regenerate=not bool(cfg.get("auto_export_no_regenerate")))
+        with self._export_lock:
+            return am.switch_embedder(self.root, cfg, regenerate=not bool(cfg.get("auto_export_no_regenerate")))
 
     def get_run(self, run_id):
         run_dir = self._run_dir(run_id)

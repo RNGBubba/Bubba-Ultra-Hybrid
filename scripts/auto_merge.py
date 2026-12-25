@@ -292,10 +292,24 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
         cpath = resolve(root, rel)
         data = read_json(cpath, {}) or {}
         old = dotted_get(data, key)
-        new_val = sp["active"] if sp.get("kind") == "lora" else (dotted_get(data, key) or sp["active"])
-        cfg_changes.append({"file": rel, "key": key, "old": old, "new": new_val})
+        existed = True
+        cur = data
+        for part in str(key).split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                existed = False
+                break
+            cur = cur[part]
+        # The active file is fixed per part, so the config key always points at it.
+        cfg_changes.append({"file": rel, "key": key, "old": old, "new": sp["active"], "existed": existed})
     snap_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + (str(run_id)[-6:] or "manual")
     snap_dir = snapshots_root(root) / target / snap_id
+    base_id = snap_id
+    n_same = 1
+    while snap_dir.exists():
+        # Two snapshots in the same second for the same run id must not collide.
+        n_same += 1
+        snap_id = f"{base_id}-{n_same}"
+        snap_dir = snapshots_root(root) / target / snap_id
     backups_dir = root / "backups"
     old_bytes = active.stat().st_size if active.is_file() else 0
     new_bytes = produced.stat().st_size
@@ -335,6 +349,11 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
 
     # Copy to a temp name beside the active file, verify, then swap the name in one step.
     active.parent.mkdir(parents=True, exist_ok=True)
+    for stale in active.parent.glob(active.name + ".auto-new-*.tmp"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
     tmp = active.parent / (active.name + f".auto-new-{snap_id}.tmp")
     try:
         shutil.copy2(produced, tmp)
@@ -415,6 +434,11 @@ def rollback(root, target, snapshot_id=None, regenerate=True):
     restored_file = False
     try:
         if state.get("previously_present"):
+            for stale in active.parent.glob(active.name + ".rollback-*.tmp"):
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
             tmp = active.parent / (active.name + f".rollback-{os.getpid()}.tmp")
             shutil.copy2(prev_file, tmp)
             if sha256_file(tmp) != state.get("previous_sha256"):
@@ -425,7 +449,15 @@ def rollback(root, target, snapshot_id=None, regenerate=True):
         for c in state.get("config") or []:
             cpath = resolve(root, c["file"])
             data = read_json(cpath, {}) or {}
-            dotted_set(data, c["key"], c.get("old"))
+            if c.get("existed") is False:
+                parts = str(c["key"]).split(".")
+                cur = data
+                for part in parts[:-1]:
+                    cur = cur.get(part) if isinstance(cur, dict) else None
+                if isinstance(cur, dict):
+                    cur.pop(parts[-1], None)
+            else:
+                dotted_set(data, c["key"], c.get("old"))
             atomic_json(cpath, data)
     except Exception as e:
         return {"ok": False, "error": f"rollback failed: {type(e).__name__}: {e}"}
@@ -438,8 +470,11 @@ def rollback(root, target, snapshot_id=None, regenerate=True):
                     "updated": now_iso(), "rolled_back_from": chosen["snapshot_id"]}
     atomic_json(active_map_path, amap)
     regen = regenerate_llama_swap(root) if regenerate else {"ok": True, "skipped": True}
-    return {"ok": True, "target": target, "snapshot_id": chosen["snapshot_id"], "restored_file": restored_file,
-            "configs": state.get("config") or [], "regenerate": regen, "error": None}
+    regen_ok = bool(regen.get("ok", True))
+    return {"ok": regen_ok, "target": target, "snapshot_id": chosen["snapshot_id"],
+            "restored_file": restored_file, "configs": state.get("config") or [], "regenerate": regen,
+            "error": None if regen_ok else ("file and configs restored, but llama-swap.yaml was not regenerated: "
+                                            + str(regen.get("error")))}
 
 
 def regenerate_llama_swap(root):
@@ -676,17 +711,21 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
     dotted_set(mem_cfg, "models.embed.path", sp["active"])
     atomic_json(mem_cfg_path, mem_cfg)
 
-    def undo(reason, stage):
-        # Roll back the database and the embed path; keep the backup folder as history.
+    def undo(reason, stage, restore_db=True):
+        # Roll back the embed path. memory.db is restored only when the re-embed committed new vectors
+        # (restore_db True); a re-embed that failed before its transaction leaves the live database -
+        # including any row written since the backup and its -wal file - untouched.
         try:
             live = root / "memory" / "memory.db"
-            for suf in ("", "-wal", "-shm"):
-                p = Path(str(live) + suf)
-                if p.exists():
-                    p.unlink()
-            shutil.copy2(Path(db["backup_path"]), live)
-            if sha256_file(live) != db["backup_sha256"]:
-                raise RuntimeError("restored memory.db hash does not match the backup")
+            if restore_db:
+                for suf in ("", "-wal", "-shm"):
+                    p = Path(str(live) + suf)
+                    if p.exists():
+                        p.unlink()
+                shutil.copy2(Path(db["backup_path"]), live)
+                if sha256_file(live) != db["backup_sha256"]:
+                    raise RuntimeError("restored memory.db hash does not match the backup")
+            state["db_restored"] = bool(restore_db)
             cfg_now = read_json(mem_cfg_path, {}) or {}
             dotted_set(cfg_now, "models.embed.path", old_embed)
             atomic_json(mem_cfg_path, cfg_now)
@@ -701,6 +740,7 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
                 "snapshot_id": snap_id, "backup": db, "embed_path": old_embed}
 
     # Step 3: re-embed all chunks.
+    reembed_committed = False
     try:
         if reembed_fn is None:
             cmd = cfg.get("embedder_reembed_command")
@@ -711,15 +751,23 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
                                          "backup": db["backup_path"], "model": new_path, "snapshot": snap_dir})
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=6 * 3600)
             if proc.returncode != 0:
+                tail = None
+                try:
+                    tail = json.loads((proc.stdout or "").strip().splitlines()[-1])
+                except Exception:
+                    tail = None
+                if isinstance(tail, dict) and tail.get("committed") is True:
+                    reembed_committed = True
                 raise RuntimeError(f"re-embed command exit {proc.returncode}: "
                                    f"{(proc.stderr or proc.stdout or '').strip()[-400:]}")
             rr = json.loads((proc.stdout or "").strip().splitlines()[-1])
         else:
             rr = reembed_fn(root, snap_dir, db)
     except Exception as e:
-        return undo(f"re-embed failed: {e}", "reembed")
+        return undo(f"re-embed failed: {e}", "reembed", restore_db=reembed_committed)
     if not isinstance(rr, dict) or not rr.get("ok", False):
-        return undo(f"re-embed failed: {(rr or {}).get('error') if isinstance(rr, dict) else 'bad result'}", "reembed")
+        return undo(f"re-embed failed: {(rr or {}).get('error') if isinstance(rr, dict) else 'bad result'}",
+                    "reembed", restore_db=bool(isinstance(rr, dict) and rr.get("committed") is True))
     if rr.get("dim") not in (None, 1024) or int(rr.get("dim") or 1024) != 1024:
         return undo(f"re-embed changed the vector size: dim={rr.get('dim')} (must stay 1024)", "reembed")
     if rr.get("rows") is not None and int(rr.get("rows")) != int(db["chunks"]):

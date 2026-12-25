@@ -89,13 +89,14 @@ def check_backup(backup_path):
                 if t not in tables:
                     raise RuntimeError(f"refused: backup has no {t} table: {bp}")
             chunks = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            chunk_ids = [r[0] for r in conn.execute("SELECT id FROM chunks ORDER BY id")]
             facts = conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0]
         finally:
             conn.close()
     except sqlite3.DatabaseError as e:
         raise RuntimeError(f"refused: backup does not open as a SQLite database: {bp}: {e}")
     return {"backup_path": str(bp), "sha256": sha256_file(bp), "bytes": bp.stat().st_size,
-            "chunks": chunks, "facts": facts}
+            "chunks": chunks, "chunk_ids": chunk_ids, "facts": facts}
 
 
 def read_rows(db_path):
@@ -271,7 +272,7 @@ def run_reembed(args, root):
             "backup_exists": bool(backup_path and Path(backup_path).is_file()),
             "backup_required": "yes for a real run; missing or unopenable backup is refused",
             "model": str(model_path), "model_exists": model_path.is_file(),
-            "embed_url": args.embed_url or ("http://127.0.0.1:%d" % args.port),
+            "embed_url": args.embed_url or (("http://127.0.0.1:%d" % args.port) if args.port else "a free port chosen at run time"),
             "rows_before": rows_before, "rows_after_planned": rows_before, "chunks": counts["chunks"],
             "facts": counts["facts"], "current_dims": counts["dims"], "vector_size": DIM,
             "batch_size": args.batch_size, "batches": (rows_before + args.batch_size - 1) // args.batch_size if args.batch_size > 0 else 0,
@@ -287,6 +288,9 @@ def run_reembed(args, root):
     bk = check_backup(backup_path)
     if bk["chunks"] != rows_before:
         raise RuntimeError(f"refused: backup has {bk['chunks']} chunks but live db has {rows_before}; backup is not from this database")
+    live_ids = [r["id"] for r in rows]
+    if bk.get("chunk_ids") != live_ids:
+        raise RuntimeError("refused: backup chunk set differs from the live database; backup is not from this database")
     if args.batch_size < 1:
         raise RuntimeError("batch size must be 1 or more")
     snap_dir = Path(backup_path).parent
@@ -312,8 +316,10 @@ def run_reembed(args, root):
             if not embed_url.startswith("http"):
                 embed_url = "http://" + embed_url
         else:
-            proc, logf, alias = start_llama_server(root, model_path, args.port, snap_dir / "llama-embed.log")
-            embed_url = f"http://127.0.0.1:{args.port}"
+            # Default is a free port, so a running memory service embed child on 8085 is not disturbed.
+            port = int(args.port) if args.port else free_port()
+            proc, logf, alias = start_llama_server(root, model_path, port, snap_dir / "llama-embed.log")
+            embed_url = f"http://127.0.0.1:{port}"
         new_records = []
         new_vectors = []
         done = 0
@@ -355,7 +361,9 @@ def run_reembed(args, root):
         after = read_counts(db_path)
         rows_after = after["chunks"]
         if rows_after != rows_before or after["dims"] != [DIM]:
-            raise RuntimeError(f"post-check failed: rows {rows_before}->{rows_after}, dims {after['dims']}")
+            emit({"ok": False, "committed": True,
+                  "error": f"post-check failed after the transaction committed: rows {rows_before}->{rows_after}, dims {after['dims']}"})
+            return 1
         result = {
             "ok": True, "rows": rows_after, "rows_before": rows_before, "rows_after": rows_after,
             "dim": DIM, "vector_size": DIM, "batches": batch_no, "batch_size": args.batch_size,
@@ -377,7 +385,7 @@ def main(argv=None):
     ap.add_argument("--backup", default=None, help="backup path from the switch; required for a real run")
     ap.add_argument("--model", default=None, help="embedder GGUF path (default: config/memory.json models.embed.path)")
     ap.add_argument("--embed-url", default=None, help="use an already running embedder at this URL (skip own llama-server)")
-    ap.add_argument("--port", type=int, default=8085, help="port for the embedder started by this script (default 8085)")
+    ap.add_argument("--port", type=int, default=None, help="port for the embedder started by this script (default: a free port)")
     ap.add_argument("--batch-size", type=int, default=8, help="rows per embedding batch (default 8)")
     ap.add_argument("--timeout", type=float, default=180.0, help="HTTP timeout per batch in seconds")
     ap.add_argument("--root", default=str(ROOT), help="install root")
