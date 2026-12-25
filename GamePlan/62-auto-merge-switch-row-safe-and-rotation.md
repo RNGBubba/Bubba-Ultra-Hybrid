@@ -78,7 +78,7 @@ Check `ft62_config_memory_service_commands`: the real `config\finetune.json` has
 
 ## Commit
 
-Commit `88d07c2` as MrBubba (no push): `scripts\auto_merge.py`, `scripts\reembed_memory.py`, `scripts\finetune_bench_test.py`, `config\finetune.json`, `GamePlan\62-auto-merge-switch-row-safe-and-rotation.md`, `GamePlan\README.md`, and the two vault notes. `logs\` files are not staged.
+Commit as MrBubba (no push; this report is part of that commit): `scripts\auto_merge.py`, `scripts\reembed_memory.py`, `scripts\finetune_bench_test.py`, `config\finetune.json`, `GamePlan\62-auto-merge-switch-row-safe-and-rotation.md`, `GamePlan\README.md`, and the two vault notes. `logs\` files are not staged.
 
 ## Still waits for the owner
 

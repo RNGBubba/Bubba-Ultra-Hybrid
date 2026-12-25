@@ -892,13 +892,20 @@ function renderFtModels(data) {
       card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Where it stops'), el('strong', {}, t.owner || '—')));
     }
     if (t.needs_embedder_switch) {
-      const note = pending
-        ? `Last switch attempt: ${pending.error || 'done'} (${pending.rolled_back ? 'rolled back' : 'ok'})`
-        : 'Press Switch memory embedder: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, path and database back. Before you press this: stop llama-swap and any other GPU job. Keep the site and the memory service running, do not save new memories while the switch runs, and restart the memory service after the embedder export so it loads the new file. The backup lands in backups/auto-merge/embedder_06b/db-<stamp>/memory.db.';
-      const noteBody = pending ? note : note.replace(/^Press Switch memory embedder: /, 'Order: ').replace('Before you press this: stop', 'Stop');
-      card.append(el('div', { class: 'ft-warn', role: 'note' },
-        el('strong', {}, pending ? 'Memory embedder switch' : 'Before you press Switch memory embedder'),
-        el('p', {}, noteBody)));
+      const procedure = 'Press Switch memory embedder: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, path and database back. Before you press this: stop llama-swap and any other GPU job. Keep the site and the memory service running, do not save new memories while the switch runs, and restart the memory service after the embedder export so it loads the new file. The backup lands in backups/auto-merge/embedder_06b/db-<stamp>/memory.db.';
+      const noteBody = procedure.replace(/^Press Switch memory embedder: /, 'Order: ').replace('Before you press this: stop', 'Stop');
+      const warn = el('div', { class: 'ft-warn', role: 'note' },
+        el('strong', {}, 'Before you press Switch memory embedder'),
+        el('p', {}, noteBody));
+      if (pending) {
+        const last = pending.error
+          ? `Last switch attempt failed: ${pending.error}${pending.rolled_back ? ' (rolled back)' : ''}.`
+          : (pending.pending
+              ? 'A memory embedder switch is marked pending or was interrupted. Check the memory service before you press again.'
+              : `Last switch attempt finished${pending.rolled_back ? ' and rolled back' : ''}.`);
+        warn.append(el('p', { class: 'ft-warn-note' }, last));
+      }
+      card.append(warn);
       card.append(el('div', { class: 'ft-run-actions' },
         el('button', { class: 'btn btn-primary btn-xs', type: 'button', id: 'ft-switch-embedder', onclick: () => ftSwitchEmbedder() }, 'Switch memory embedder')));
     }

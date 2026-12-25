@@ -1169,6 +1169,7 @@ select {
 .ft-warn { display: grid; gap: 5px; margin-top: 9px; padding: 10px 12px; border: 1px solid var(--ink); border-left: 5px solid var(--vermilion); background: var(--paper-2); }
 .ft-warn strong { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
 .ft-warn p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-soft); overflow-wrap: anywhere; }
+.ft-warn p.ft-warn-note { padding-top: 5px; border-top: 1px dashed var(--line-strong); color: var(--vermilion-deep); }
 .ft-target-card { display: grid; gap: 5px; padding: 10px 12px; border: 1px solid var(--line-strong); border-left: 3px solid var(--pine); background: var(--paper); }
 .ft-target-row { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .ft-target-row span { color: var(--dim); font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; }
