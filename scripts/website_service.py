@@ -11,6 +11,7 @@ It serves the local static website from the website folder set in config/paths.j
   GET  /api/llama-swap/status front door (llama-swap) state, version, model count and ownership
   POST /api/llama-swap/start  start llama-swap with the launcher command and config/llama-swap.yaml
   POST /api/llama-swap/stop   stop only a llama-swap recorded by this launcher (Stop-Bubba rules)
+  POST /api/site/kill        close the site stack in order (same rules as Stop-Bubba.cmd); website last
   GET  /api/services         memory (8084), J-Space (8087) and graph (8088) health/stats/tools
   GET  /api/graph            read-only notes, links and the two-hop path from the graph database
   GET  /api/paths            folder settings from config/paths.json with exists/writable checks
@@ -652,6 +653,542 @@ class FrontDoor:
         return {"ok": True, "http_status": 200, "stopped": False, "already_stopped": True, "port": port}
 
 
+SITE_KILL_STEPS = ("training", "memory_worker", "benchmarks", "services", "llama_server",
+                   "llama_swap", "website")
+SITE_KILL_LABELS = {
+    "training": "Training runs and exports",
+    "memory_worker": "Memory worker (embed and rerank models)",
+    "benchmarks": "Benchmark jobs",
+    "services": "J-Space, memory and graph services",
+    "llama_server": "llama-server processes",
+    "llama_swap": "llama-swap (front door)",
+    "website": "Website server",
+}
+
+
+class SiteCloser:
+    """Close the site stack in the Kill website order, with the Stop-Bubba rules.
+
+    Order: training runs and exports -> memory worker (embed/rerank children) ->
+    benchmark jobs -> J-Space, memory and graph services -> llama-server
+    processes -> llama-swap -> website server last (the handler sends the answer
+    first and then stops the server).
+
+    Every kill and /admin/shutdown POST goes through the stop_bubba helpers: a
+    recorded PID must be alive, the live image must match the recorded image, the
+    command line must contain the recorded script or config, and a listener on
+    the port must be that recorded PID. It never kills by image name and never
+    touches a process this launcher did not start; each refusal is reported by
+    name. A training run or export that cannot be stopped refuses the whole
+    action before anything else is closed.
+    """
+
+    def __init__(self, root, pid_file=None, children_file=None, ports=None, swap_port=None,
+                 swap_config=None, front_door=None, finetune=None, benchmarks=None,
+                 service_timeout_s=12.0, kill_timeout_s=4.0, export_wait_s=5.0,
+                 bench_timeout_s=5.0, unload_timeout_s=4.0, final_wait_s=3.0, log=None):
+        self.root = Path(root)
+        self.pid_file = Path(pid_file) if pid_file is not None else self.root / "logs" / "bubba-pids.json"
+        self.children_file = Path(children_file) if children_file is not None else (
+            self.root / "logs" / "memory-children.json")
+        defaults = {
+            "jspace": sg.SERVICE_PORTS["jspace"],
+            "memory": sg.SERVICE_PORTS["memory"],
+            "graph": sg.SERVICE_PORTS["graph"],
+            "llama_swap": sg.PORTS["llama_swap"],
+            "memory_embed": sg.PORTS["memory_embed"],
+            "memory_rerank": sg.PORTS["memory_rerank"],
+        }
+        if isinstance(ports, dict):
+            for k, v in ports.items():
+                defaults[k] = int(v)
+        self.ports = defaults
+        self.swap_port = int(swap_port if swap_port is not None else defaults["llama_swap"])
+        self.swap_config = Path(swap_config) if swap_config is not None else (
+            self.root / "config" / "llama-swap.yaml")
+        self.front_door = front_door
+        self.finetune = finetune
+        self.benchmarks = benchmarks
+        self.service_timeout_s = float(service_timeout_s)
+        self.kill_timeout_s = float(kill_timeout_s)
+        self.export_wait_s = float(export_wait_s)
+        self.bench_timeout_s = float(bench_timeout_s)
+        self.unload_timeout_s = float(unload_timeout_s)
+        self.final_wait_s = float(final_wait_s)
+        self.log = log or (lambda *_a: None)
+        self._lock = threading.Lock()
+        self._running = False
+
+    # ---------- small helpers (same files and rules as FrontDoor / Stop-Bubba) ----------
+
+    def _read_pids(self):
+        try:
+            data = json.loads(self.pid_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_pids(self, data):
+        try:
+            self.pid_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.pid_file.with_name(self.pid_file.name + f".tmp{os.getpid()}")
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            os.replace(tmp, self.pid_file)
+        except Exception as e:
+            self.log(f"kill website: could not write {self.pid_file}: {type(e).__name__}: {e}")
+
+    def _drop_pid_entry(self, name, pid):
+        data = self._read_pids()
+        ent = data.get(name)
+        if isinstance(ent, dict) and str(ent.get("pid")) == str(pid):
+            data.pop(name, None)
+            self._write_pids(data)
+
+    def _port_owner_checked(self, port):
+        if not sb.port_open(port):
+            return None, "closed"
+        for _ in range(2):
+            owner = sb.port_owner(port)
+            if owner is not None:
+                return owner, "open"
+            if not sb.port_open(port):
+                return None, "closed"
+        return None, "unknown"
+
+    def _model_ports(self):
+        if self.front_door is not None and callable(getattr(self.front_door, "_model_ports", None)):
+            try:
+                return list(self.front_door._model_ports())
+            except Exception:
+                pass
+        ports = []
+        try:
+            text = self.swap_config.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            return ports
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("proxy:") and "127.0.0.1:" in s:
+                try:
+                    p = int(s.rsplit(":", 1)[1].strip().strip('"').strip("'"))
+                except Exception:
+                    continue
+                if p != self.swap_port and p not in ports:
+                    ports.append(p)
+        return ports
+
+    def _wait_gone(self, pid, port, seconds):
+        end = time.perf_counter() + max(0.0, seconds)
+        while True:
+            port_closed = not sb.port_open(port)
+            alive = bool(sb.pid_alive(pid))
+            if port_closed and not alive:
+                return True
+            if time.perf_counter() >= end:
+                return False
+            time.sleep(0.15)
+
+    def _step(self, key):
+        return {"step": key, "label": SITE_KILL_LABELS[key], "closed": [], "refused": [], "notes": []}
+
+    # ---------- 1. training runs and exports ----------
+
+    def _step_training(self):
+        step = self._step("training")
+        ft_svc = self.finetune
+        if ft_svc is None:
+            step["notes"].append("No trainer state in this service.")
+            return step, None
+        # A model export or embedder switch runs under the export lock; give a
+        # near-finished one a short grace period, then refuse without closing
+        # anything else.
+        lock = getattr(ft_svc, "_export_lock", None)
+        deadline = time.perf_counter() + self.export_wait_s
+        busy = False
+        while True:
+            busy = bool(lock is not None and callable(getattr(lock, "locked", None)) and lock.locked())
+            threads = getattr(ft_svc, "auto_export_threads", None) or {}
+            try:
+                if any(t.is_alive() for t in threads.values()):
+                    busy = True
+            except Exception:
+                pass
+            if not busy or time.perf_counter() >= deadline:
+                break
+            time.sleep(0.1)
+        if busy:
+            why = "a model export or embedder switch is still running; wait for it to finish"
+            step["refused"].append({"name": "model export or embedder switch", "why": why})
+            msg = ("Kill website refused: a model export or embedder switch is still running. "
+                   "The other services were not closed. Wait for it to finish, then press Kill website "
+                   "again, or run Stop-Bubba.cmd.")
+            return step, msg
+        try:
+            stopped = ft_svc.shutdown() or []
+        except Exception as e:
+            stopped = []
+            step["notes"].append(f"trainer shutdown error: {type(e).__name__}: {e}")
+        for rid in stopped:
+            step["closed"].append(f"fine-tune run {rid} stopped")
+        try:
+            runs = (ft_svc.list_runs() or {}).get("runs", [])
+        except Exception as e:
+            runs = []
+            step["notes"].append(f"trainer run list could not be read: {type(e).__name__}: {e}")
+        stuck = []
+        for r in runs:
+            if not isinstance(r, dict):
+                continue
+            rid = r.get("run_id") or "unknown"
+            state = str(r.get("state") or "")
+            pid = r.get("worker_pid")
+            auto = r.get("auto_export") if isinstance(r.get("auto_export"), dict) else {}
+            alive = False
+            if pid:
+                try:
+                    alive = bool(sb.pid_alive(pid))
+                except Exception:
+                    alive = True
+            if state in ("running", "queued", "exporting") or alive or auto.get("status") == "running":
+                stuck.append((rid, pid, state, alive))
+                step["refused"].append({
+                    "name": f"training run {rid}" + (f" (pid {pid})" if pid else ""),
+                    "why": (f"state {state or 'unknown'}" + (", worker still alive" if alive else "")),
+                })
+        if stuck:
+            rid, pid, _state, _alive = stuck[0]
+            msg = (f"Kill website refused: training run {rid}" + (f" (pid {pid})" if pid else "")
+                   + " did not stop. The other services were not closed. Run Stop-Bubba.cmd, or end that "
+                   + "worker in Task Manager, then press Kill website again.")
+            return step, msg
+        if not step["closed"]:
+            step["notes"].append("No training run or export was running.")
+        return step, None
+
+    # ---------- 2. memory worker (recorded embed/rerank children) ----------
+
+    def _step_memory_worker(self):
+        step = self._step("memory_worker")
+        try:
+            res = sb.stop_memory_children(log=step["notes"].append, children_file=self.children_file) or {}
+        except Exception as e:
+            step["refused"].append({"name": "memory worker", "why": f"{type(e).__name__}: {e}"})
+            return step
+        for item in res.get("stopped", []):
+            step["closed"].append(f"memory worker (pid {item.get('pid')}, port {item.get('port')}) closed")
+        for item in res.get("refused", []):
+            step["refused"].append({
+                "name": f"memory worker (pid {item.get('pid')}, port {item.get('port')})",
+                "why": item.get("why") or "refused",
+            })
+        if not step["closed"] and not step["refused"]:
+            step["notes"].append("No memory worker was running.")
+        return step
+
+    # ---------- 3. benchmark jobs ----------
+
+    def _step_benchmarks(self):
+        step = self._step("benchmarks")
+        svc = self.benchmarks
+        if svc is None:
+            step["notes"].append("No benchmark state in this service.")
+            return step
+        try:
+            cancelled = list(svc.cancel_active("Stopped from the Kill website button; partial results kept.") or [])
+        except Exception as e:
+            step["refused"].append({"name": "benchmark jobs", "why": f"{type(e).__name__}: {e}"})
+            return step
+        if not cancelled:
+            step["notes"].append("No benchmark job was running.")
+            return step
+        try:
+            idle = bool(svc.wait_idle(timeout=self.bench_timeout_s))
+        except Exception as e:
+            idle = False
+            step["notes"].append(f"benchmark wait error: {type(e).__name__}: {e}")
+        for rid in cancelled:
+            if idle:
+                step["closed"].append(f"benchmark run {rid} stopped (partial results kept)")
+            else:
+                step["refused"].append({"name": f"benchmark run {rid}",
+                                        "why": "did not stop in time; partial results may be missing"})
+        return step
+
+    # ---------- 4. J-Space, memory and graph services (Stop-Bubba rules) ----------
+
+    def _stop_service(self, name, step):
+        label = SERVICE_LABEL.get(name, name)
+        port = int(self.ports.get(name) or sg.SERVICE_PORTS[name])
+        pids = self._read_pids()
+        entry = pids.get(name) if isinstance(pids.get(name), dict) else {}
+        pid = entry.get("pid")
+        if not pid:
+            owner, state = self._port_owner_checked(port)
+            if state in ("open", "unknown"):
+                step["refused"].append({
+                    "name": label if state == "unknown" else f"{label} on 127.0.0.1:{port}",
+                    "why": (f"port {port} is open (pid {owner or 'unknown'}) but no {label} is recorded as started "
+                            f"by this launcher; not stopped."),
+                })
+            else:
+                step["notes"].append(f"{label} was not running.")
+            return
+        try:
+            pid_int = int(pid)
+        except Exception:
+            step["refused"].append({"name": label, "why": f"recorded pid {pid!r} is not a number; not stopped."})
+            return
+        info = sb.process_info(pid_int)
+        if info is None:
+            owner, state = self._port_owner_checked(port)
+            if state in ("open", "unknown"):
+                step["refused"].append({
+                    "name": f"{label} (pid {pid_int})",
+                    "why": (f"recorded pid {pid_int} is gone, but port {port} is still open "
+                            f"(pid {owner or 'unknown'}); not stopped."),
+                })
+            else:
+                self._drop_pid_entry(name, pid_int)
+                step["notes"].append(f"{label} was already stopped.")
+            return
+        if "error" in info:
+            step["refused"].append({"name": f"{label} (pid {pid_int})",
+                                    "why": f"process info unavailable: {info['error']}; not stopped."})
+            return
+        ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+        if not ok:
+            if sb.port_open(port) or sb.pid_alive(pid_int):
+                step["refused"].append({"name": f"{label} (pid {pid_int})",
+                                        "why": f"was not started by this launcher ({why}); not stopped."})
+            else:
+                self._drop_pid_entry(name, pid_int)
+                step["notes"].append(f"{label} was already stopped.")
+            return
+        owner, pstate = self._port_owner_checked(port)
+        if pstate == "open" and owner != pid_int:
+            step["refused"].append({"name": f"{label} (pid {pid_int})",
+                                    "why": (f"port {port} is owned by pid {owner}, not the recorded pid "
+                                            f"{pid_int}; not stopped.")})
+            return
+        if pstate == "unknown":
+            step["refused"].append({"name": f"{label} (pid {pid_int})",
+                                    "why": f"port {port} is open but its owner could not be verified; not stopped."})
+            return
+        if pstate == "open":
+            status = sb.post_shutdown(port)
+            step["notes"].append(f"{label} shutdown POST on port {port} returned HTTP {status}")
+            if status != 200:
+                self.log(f"kill website: {label} shutdown HTTP {status} on port {port}")
+        if self._wait_gone(pid_int, port, self.service_timeout_s):
+            self._drop_pid_entry(name, pid_int)
+            step["closed"].append(f"{label} (pid {pid_int}, port {port}) closed")
+            return
+        # Still alive or the port is still open: force stop only after the same
+        # ownership checks pass again.
+        info2 = sb.process_info(pid_int)
+        ok2, why2 = (False, "process is gone") if info2 is None else (
+            (False, f"process info unavailable: {info2['error']}") if "error" in info2 else
+            sb.matches_process(info2, entry.get("image"), entry.get("script"), entry.get("config")))
+        owner2, pstate2 = self._port_owner_checked(port)
+        if ok2 and (pstate2 != "open" or owner2 == pid_int):
+            sb.taskkill_pid(pid_int, tree=(name == "memory"))
+            step["notes"].append(f"{label} (pid {pid_int}) was forced stopped after the shutdown POST did not close it")
+            if self._wait_gone(pid_int, port, self.kill_timeout_s):
+                self._drop_pid_entry(name, pid_int)
+                step["closed"].append(f"{label} (pid {pid_int}, port {port}) closed")
+                return
+        owner3, pstate3 = self._port_owner_checked(port)
+        alive3 = bool(sb.pid_alive(pid_int))
+        step["refused"].append({
+            "name": f"{label} (pid {pid_int})",
+            "why": (f"did not close; " + ("process is still alive" if alive3 else "process ended")
+                    + (f", port {port} is still open (pid {owner3 or 'unknown'})" if pstate3 != "closed" else "")),
+        })
+
+    def _step_services(self):
+        step = self._step("services")
+        for name in ("jspace", "memory", "graph"):
+            self._stop_service(name, step)
+        return step
+
+    # ---------- 5. llama-server processes (model servers under llama-swap) ----------
+
+    def _llama_swap_owned(self):
+        if self.front_door is not None and callable(getattr(self.front_door, "_owned_recorded", None)):
+            try:
+                _pid, owned, why, _entry = self.front_door._owned_recorded()
+                return bool(owned), why
+            except Exception as e:
+                return False, f"{type(e).__name__}: {e}"
+        entry = self._read_pids().get("llama_swap")
+        if not isinstance(entry, dict):
+            return False, "no recorded llama-swap pid"
+        return sb.recorded_owned(entry)
+
+    def _step_llama_servers(self):
+        step = self._step("llama_server")
+        model_ports = self._model_ports()
+        open_ports = [p for p in model_ports if sb.port_open(p)]
+        if not open_ports:
+            step["notes"].append("No llama-server process was running.")
+            return step
+        owned, why = self._llama_swap_owned()
+        if not owned:
+            for p in open_ports:
+                owner = sb.port_owner(p)
+                step["refused"].append({
+                    "name": f"llama-server on port {p} (pid {owner or 'unknown'})",
+                    "why": (f"llama-swap is not recorded as started by this launcher ({why}); the model server "
+                            f"on port {p} was not stopped."),
+                })
+            return step
+        rr = http_json("POST", f"http://127.0.0.1:{self.swap_port}/api/models/unload", {}, timeout=6)
+        stopped_by = []
+        for p in open_ports:
+            end = time.perf_counter() + self.unload_timeout_s
+            while sb.port_open(p) and time.perf_counter() < end:
+                time.sleep(0.1)
+            if not sb.port_open(p):
+                stopped_by.append(p)
+                step["closed"].append(f"llama-server on port {p} stopped by llama-swap unload")
+            else:
+                owner = sb.port_owner(p)
+                step["refused"].append({
+                    "name": f"llama-server on port {p} (pid {owner or 'unknown'})",
+                    "why": (f"did not stop after llama-swap unload (HTTP {rr.get('status')}); it should close "
+                            f"with llama-swap below."),
+                })
+        if stopped_by:
+            step["notes"].append(f"llama-swap unload POST returned HTTP {rr.get('status')}")
+        return step
+
+    # ---------- 6. llama-swap (FrontDoor / Stop-Bubba rules) ----------
+
+    def _step_llama_swap(self):
+        step = self._step("llama_swap")
+        res = None
+        if self.front_door is not None:
+            try:
+                res = self.front_door.stop()
+            except Exception as e:
+                res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        else:
+            entry = self._read_pids().get("llama_swap")
+            if not isinstance(entry, dict) or not entry.get("pid"):
+                if sb.port_open(self.swap_port):
+                    owner = sb.port_owner(self.swap_port)
+                    res = {"ok": False,
+                           "error": (f"Port {self.swap_port} is open (pid {owner or 'unknown'}) but no llama-swap is "
+                                     f"recorded as started by this launcher; stopped nothing.")}
+                else:
+                    res = {"ok": True, "already_stopped": True}
+            else:
+                info = sb.process_info(entry["pid"])
+                if info is None:
+                    res = {"ok": True, "already_stopped": True}
+                    self._drop_pid_entry("llama_swap", entry["pid"])
+                else:
+                    ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+                    if not ok:
+                        res = {"ok": False, "pid": entry["pid"],
+                               "error": f"llama-swap pid {entry['pid']} was not started by this launcher ({why}); not stopped."}
+                    else:
+                        owner = sb.port_owner(self.swap_port) if sb.port_open(self.swap_port) else None
+                        if owner not in (None, int(entry["pid"])):
+                            res = {"ok": False, "pid": entry["pid"],
+                                   "error": (f"Port {self.swap_port} is owned by pid {owner}, not the recorded "
+                                             f"llama-swap pid {entry['pid']}; not stopped.")}
+                        else:
+                            sb.taskkill_pid(entry["pid"], tree=True)
+                            wait_ports = [self.swap_port] + self._model_ports()
+                            if not sb.wait_ports_closed(wait_ports, seconds=self.kill_timeout_s + 2.0):
+                                still = [str(p) for p in wait_ports if sb.port_open(p)]
+                                res = {"ok": False, "pid": entry["pid"],
+                                       "error": (f"llama-swap pid {entry['pid']} was stopped but these ports are still "
+                                                 f"open: {', '.join(still)}.")}
+                            else:
+                                self._drop_pid_entry("llama_swap", entry["pid"])
+                                res = {"ok": True, "stopped": True, "pid": entry["pid"]}
+        if res is None:
+            res = {"ok": False, "error": "llama-swap stop did not return a result"}
+        if res.get("ok") and res.get("stopped"):
+            step["closed"].append(f"llama-swap (pid {res.get('pid')}) and its child tree closed")
+        elif res.get("ok"):
+            step["notes"].append("llama-swap was already stopped.")
+        else:
+            name = "llama-swap" + (f" (pid {res.get('pid')})" if res.get("pid") else "")
+            step["refused"].append({"name": name, "why": res.get("error") or "did not stop"})
+        return step
+
+    # ---------- run all steps in order ----------
+
+    def run(self):
+        with self._lock:
+            if self._running:
+                return {"ok": False, "http_status": 409, "site_closing": False,
+                        "error": "Kill website is already running.",
+                        "message": "Kill website is already running. Wait for it to finish."}
+            self._running = True
+        report = {"ok": True, "http_status": 200, "site_closing": False, "steps": [],
+                  "closed": [], "refused": [], "open_ports": [], "message": ""}
+        try:
+            training, refusal = self._step_training()
+            report["steps"].append(training)
+            if refusal:
+                report["ok"] = False
+                report["http_status"] = 409
+                report["error"] = refusal
+                report["message"] = refusal
+                report["closed"] = list(training["closed"])
+                report["refused"] = list(training["refused"])
+                return report
+            for fn in (self._step_memory_worker, self._step_benchmarks, self._step_services,
+                       self._step_llama_servers, self._step_llama_swap):
+                report["steps"].append(fn())
+            for s in report["steps"]:
+                report["closed"].extend(s["closed"])
+                report["refused"].extend(s["refused"])
+            check_ports = []
+            for p in ([self.swap_port] + self._model_ports()
+                      + [self.ports["memory_embed"], self.ports["memory_rerank"]]
+                      + [self.ports[k] for k in ("jspace", "memory", "graph")]):
+                if p not in check_ports:
+                    check_ports.append(p)
+            end = time.perf_counter() + self.final_wait_s
+            while any(sb.port_open(p) for p in check_ports) and time.perf_counter() < end:
+                time.sleep(0.15)
+            for p in check_ports:
+                if not sb.port_open(p):
+                    continue
+                owner = sb.port_owner(p)
+                report["open_ports"].append({"port": p, "pid": owner})
+                covered = any(f"port {p}" in str(r.get("why") or "") or f"port {p}" in str(r.get("name") or "")
+                              for r in report["refused"])
+                if not covered:
+                    report["refused"].append({
+                        "name": f"port {p} is still open" + (f" (pid {owner})" if owner else ""),
+                        "why": "something this launcher did not start, or a process that did not stop, still holds it.",
+                    })
+            report["ok"] = not report["refused"]
+            if report["ok"]:
+                try:
+                    self.pid_file.unlink()
+                except FileNotFoundError:
+                    pass
+                except Exception as e:
+                    self.log(f"kill website: could not remove {self.pid_file}: {type(e).__name__}: {e}")
+            report["site_closing"] = True
+            report["http_status"] = 200
+            report["message"] = ("The site is closed. You can start it again with Start-Bubba.cmd."
+                                 if report["ok"] else
+                                 "The site is closed, but some items did not close (see the list above). "
+                                 "You can start it again with Start-Bubba.cmd.")
+            return report
+        finally:
+            with self._lock:
+                self._running = False
+
+
 class WebsiteService:
     def __init__(self, config_path, host=None, port=None, static_dir=None, data_dir=None,
                  log_file=None, request_log=None):
@@ -730,6 +1267,8 @@ class WebsiteService:
             config_path=self.root / "config" / "benchmark-tests.json",
             ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)))
         self.front_door = FrontDoor(self.root, finetune=self.finetune)
+        self.site_closer = SiteCloser(self.root, front_door=self.front_door,
+                                      finetune=self.finetune, benchmarks=self.benchmarks, log=self.log)
 
         self.request_timeout_s = int(svc.get("request_timeout_s", 30))
         self.chat_timeout_s = int(svc.get("chat_timeout_s", 300))
@@ -1448,6 +1987,25 @@ class WebsiteService:
                  f"already_stopped={res.get('already_stopped')} error={clip(res.get('error'), 160) if res.get('error') else None}")
         return res
 
+    def kill_site(self):
+        """Close the whole site stack (Stop-Bubba order, website last) and report each item.
+
+        The website server stops after the answer is sent; the handler starts that
+        shutdown thread only when site_closing is true.
+        """
+        res = self.site_closer.run()
+        if res.get("site_closing"):
+            step = {"step": "website", "label": SITE_KILL_LABELS["website"],
+                    "closed": ["website server (this page closes last)"], "refused": [],
+                    "notes": ["The page gives its answer first, then the website server stops."]}
+            res["steps"].append(step)
+            res["closed"].append("website server (this page closes last)")
+            self.log(f"kill website: closed={len(res.get('closed') or [])} refused={len(res.get('refused') or [])} "
+                     f"open_ports={[p.get('port') for p in (res.get('open_ports') or [])]}")
+        else:
+            self.log(f"kill website refused: {clip(res.get('error') or res.get('message'), 240)}")
+        return res
+
     def shutdown(self, server=None, delay=0.0):
         """Cancel active work, stop fine-tune workers and close the HTTP server."""
         if delay:
@@ -1657,7 +2215,7 @@ def make_handler(service):
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
                                       "/api/benchmarks/run", "/api/chat", "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
-                                      "/api/llama-swap/stop", "/admin/shutdown"],
+                                      "/api/llama-swap/stop", "/api/site/kill", "/admin/shutdown"],
                         "note": "Static site and API are loopback-only. No external assets or CDNs.",
                     }, action="docs")
                 else:
@@ -1730,6 +2288,15 @@ def make_handler(service):
                     code = res.pop("http_status", 200 if res.get("ok") else 409)
                     self._send_json(code, res, action=action,
                                     extra={"fd_state": (res.get("front_door") or {}).get("state")})
+                elif path == "/api/site/kill":
+                    action = "site_kill"
+                    res = service.kill_site()
+                    code = res.pop("http_status", 200 if res.get("ok") else 409)
+                    self._send_json(code, res, action=action,
+                                    extra={"site_closing": bool(res.get("site_closing")),
+                                           "refused_count": len(res.get("refused") or [])})
+                    if res.get("site_closing"):
+                        threading.Thread(target=self._do_after_kill, daemon=True).start()
                 elif path == "/api/paths":
                     action = "paths_save"
                     self._send_json(200, service.save_folder(body), action=action)
@@ -1818,6 +2385,10 @@ def make_handler(service):
 
         def _do_shutdown(self):
             service.shutdown(server=self.server, delay=0.1)
+
+        def _do_after_kill(self):
+            # The Kill website answer is already written; close the site last.
+            service.shutdown(server=self.server, delay=0.5)
 
     return Handler
 

@@ -39,11 +39,17 @@
     </div>
     <div class="topbar-status">
       <span class="pill pill-local" title="All traffic stays on this PC">LOCAL ONLY</span>
+      <button id="kill-website" class="kill-btn" type="button" title="Close the website, the front door and every local service">Kill website</button>
       <span id="status-pill" class="pill pill-wait">CONNECTING</span>
     </div>
   </header>
 
   <main id="top">
+    <div id="kill-result" class="kill-result" role="alert" aria-live="assertive" hidden>
+      <h2 id="kill-result-title">Website closed</h2>
+      <div id="kill-result-body"></div>
+      <p id="kill-restart" class="kill-restart">The site is closed. You can start it again with Start-Bubba.cmd.</p>
+    </div>
     <section id="overview" class="tab-panel tab-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
       <div class="hero">
         <div class="hero-copy">
@@ -541,6 +547,17 @@
     <div class="footer-note">No external services · No CDNs · All files stay local</div>
     <div id="refresh-time">Last refresh: —</div>
   </footer>
+
+  <dialog id="kill-dialog" class="kill-dialog" aria-labelledby="kill-dialog-title">
+    <div class="kill-dialog-body">
+      <h2 id="kill-dialog-title">Kill website?</h2>
+      <p>This closes the website, the front door and every local service. Continue?</p>
+      <div class="kill-dialog-actions">
+        <button id="kill-cancel" class="btn" type="button">Cancel</button>
+        <button id="kill-confirm" class="btn btn-danger" type="button">Kill website</button>
+      </div>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/app.js"></script>

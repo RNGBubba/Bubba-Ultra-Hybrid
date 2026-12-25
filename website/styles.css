@@ -177,6 +177,47 @@ input:focus-visible, summary:focus-visible {
 .pill-ok { color: var(--pine); border-color: var(--pine); background: rgba(31, 90, 78, 0.08); }
 .pill-warn { color: #7c560b; border-color: var(--mustard); background: rgba(173, 119, 20, 0.09); }
 .pill-bad { color: var(--danger); border-color: var(--danger); background: rgba(168, 44, 23, 0.08); }
+.kill-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border: 1px solid var(--danger);
+  border-radius: 2px;
+  background: var(--sheet);
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.kill-btn:hover { color: #fff8ea; background: var(--danger); }
+.kill-btn:disabled { opacity: 0.6; cursor: default; }
+.kill-dialog {
+  padding: 0;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 rgba(28, 27, 21, 0.2);
+  max-width: min(460px, calc(100% - 32px));
+}
+.kill-dialog::backdrop { background: rgba(28, 27, 21, 0.45); }
+.kill-dialog-body { padding: 20px 22px 18px; }
+.kill-dialog-body h2 { margin: 0 0 8px; font-family: var(--serif); font-size: 22px; }
+.kill-dialog-body p { margin: 0 0 16px; color: var(--ink-soft); }
+.kill-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+.kill-result {
+  margin: 18px 0 0;
+  padding: 16px 20px;
+  border: 1px solid var(--ink);
+  border-top: 3px solid var(--danger);
+  background: var(--sheet);
+}
+.kill-result h2 { margin: 0 0 8px; font-family: var(--serif); font-size: 22px; }
+.kill-step { margin: 4px 0; color: var(--ink-soft); font-size: 14px; }
+.kill-step.has-refused { color: var(--danger); }
+.kill-restart { margin: 12px 0 0; font-weight: 600; color: var(--ink); }
 
 /* ---------- Shared labels and buttons ---------- */
 .eyebrow {

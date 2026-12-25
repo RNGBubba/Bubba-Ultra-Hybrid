@@ -253,22 +253,33 @@ def load_json(path):
         return {}
 
 
-def _save_children(data):
+def _save_children(data, path=None):
+    path = Path(path) if path is not None else CHILDREN_FILE
     try:
-        tmp = CHILDREN_FILE.with_name(CHILDREN_FILE.name + ".tmp-" + str(os.getpid()))
+        tmp = path.with_name(path.name + ".tmp-" + str(os.getpid()))
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, CHILDREN_FILE)
+        os.replace(tmp, path)
     except Exception:
         pass
 
 
-def stop_memory_children(log=print):
-    children = load_json(CHILDREN_FILE)
+def stop_memory_children(log=print, children_file=None):
+    """Stop only recorded, owned memory worker (llama-server) child processes.
+
+    Returns a structured result (pass 68): stopped, refused and pruned lists so
+    the Kill website report can name each child and each refusal. The log lines
+    and ownership checks are the same as before. children_file is a test seam;
+    production uses CHILDREN_FILE.
+    """
+    path = Path(children_file) if children_file is not None else CHILDREN_FILE
+    children = load_json(path)
+    result = {"stopped": [], "refused": [], "pruned": []}
     changed = False
     for key, ent in list(children.items()):
         if not isinstance(ent, dict):
             children.pop(key, None)
             changed = True
+            result["pruned"].append(str(key))
             continue
         pid = ent.get("pid") or key
         port = ent.get("port")
@@ -277,19 +288,23 @@ def stop_memory_children(log=print):
         except Exception:
             children.pop(key, None)
             changed = True
+            result["pruned"].append(str(key))
             continue
         listening = bool(port and port_open(port))
         if not listening and not pid_alive(pid_int):
             children.pop(key, None)
             changed = True
+            result["pruned"].append(str(pid_int))
             continue
         info = process_info(pid_int)
         if info is None:
             children.pop(key, None)
             changed = True
+            result["pruned"].append(str(pid_int))
             continue
         if "error" in info:
             log(f"[refuse] memory child pid {pid_int}: {info['error']}")
+            result["refused"].append({"pid": pid_int, "port": port, "why": f"process info unavailable: {info['error']}"})
             continue
         name = (info.get("name") or "").lower()
         model = ent.get("model") or ""
@@ -301,13 +316,18 @@ def stop_memory_children(log=print):
         if name != "llama-server.exe" or not ok_image or not ok_model or not ok_port:
             log(f"[refuse] pid {pid_int} on port {port} is {info.get('name')!r} at {info.get('exe')!r} and not the recorded "
                 f"memory child (image path match={ok_image}, model match={ok_model}, port owner match={ok_port}); not killed")
+            result["refused"].append({"pid": pid_int, "port": port,
+                                      "why": (f"not the recorded memory child (image path match={ok_image}, "
+                                              f"model match={ok_model}, port owner match={ok_port}); not killed")})
             continue
         taskkill_pid(pid_int)
         children.pop(key, None)
         changed = True
         log(f"[stop] memory child pid {pid_int} on port {port} was still alive; stopped")
+        result["stopped"].append({"pid": pid_int, "port": port})
     if changed:
-        _save_children(children)
+        _save_children(children, path)
+    return result
 
 
 def stop_recorded_processes(log=print):

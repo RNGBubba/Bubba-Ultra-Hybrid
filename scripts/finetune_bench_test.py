@@ -14,6 +14,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import http.server
 import socket
@@ -74,6 +75,96 @@ def wait_for(fn, timeout=15.0, interval=0.05):
             pass
         time.sleep(interval)
     return None
+
+
+# Pass 68: a local address is not an external URL. 127.0.0.1 and localhost URLs
+# (with or without a scheme, any port) are allowed in site files; a real outside
+# link still fails the no_external_urls_in_site check.
+_LOCAL_URL_RE = re.compile(r"(?:https?:)?//(?:127\.0\.0\.1|localhost)(?::\d+)?(?![\w.-])")
+_EXTERNAL_PROTOCOL_REL_RE = re.compile(r"(?<!:)//(?:[a-z0-9-]+\.)+[a-z]{2,}[^\s\"'<>)]*")
+
+
+def site_external_urls(text):
+    """Return the external links found in site text; local host URLs are ignored."""
+    low = str(text or "").lower()
+    stripped = _LOCAL_URL_RE.sub("", low)
+    hits = [u for u in ("http://", "https://", "//cdn") if u in stripped]
+    for h in _EXTERNAL_PROTOCOL_REL_RE.findall(stripped):
+        if h not in hits:
+            hits.append(h)
+    return hits
+
+
+KW68_STUB_SRC = r'''import json, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+port = int(sys.argv[1]); name = sys.argv[2]; events = sys.argv[3]
+mode = sys.argv[4] if len(sys.argv) > 4 else "normal"
+extra = sys.argv[5] if len(sys.argv) > 5 else ""
+
+def note(line):
+    try:
+        with open(events, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+    def _send(self, code, obj):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+    def do_GET(self):
+        if self.path == "/health":
+            self._send(200, {"status": "ok", "service": "stub-" + name, "port": port})
+        elif self.path == "/running":
+            self._send(200, {"running": []})
+        else:
+            self._send(404, {"ok": False})
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        if self.path == "/admin/shutdown":
+            note("shutdown:" + name)
+            self._send(200, {"ok": True, "shutting_down": True})
+            if mode == "stubborn":
+                return
+            def stop():
+                time.sleep(0.05)
+                self.server.shutdown()
+            threading.Thread(target=stop, daemon=True).start()
+        elif self.path == "/api/models/unload":
+            note("unload:swap")
+            if extra:
+                try:
+                    cpid = int(open(extra, encoding="utf-8").read().strip())
+                    subprocess.run(["taskkill", "/F", "/PID", str(cpid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                    note("kill:llama-server")
+                except Exception as e:
+                    note("unload_child_error:" + str(e))
+            self._send(200, {"ok": True, "running": []})
+        else:
+            self._send(404, {"ok": False})
+
+srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+srv.daemon_threads = True
+try:
+    srv.serve_forever(poll_interval=0.05)
+except Exception:
+    pass
+finally:
+    try:
+        srv.server_close()
+    except Exception:
+        pass
+'''
 
 
 class Client:
@@ -462,7 +553,8 @@ def main():
         ck("assets_200", st_css == 200 and st_js == 200)
         ck("tabs_07_08_present", all(x in html for x in ('id="tab-finetune"', 'id="tab-benchmarks"', 'id="finetune"', 'id="benchmarks"', "Fine-tuner", "Benchmarks")))
         ck("js_has_new_endpoints", all(x in js for x in ("/api/finetune/runs", "/api/benchmarks/run", "/api/benchmarks/compare", "bm-compare")))
-        ck("no_external_urls_in_site", not any(u in (html + css + js).lower() for u in ("http://", "https://", "//cdn")))
+        url_hits = site_external_urls(html + css + js)
+        ck("no_external_urls_in_site", not url_hits, {"hits": url_hits[:5]})
         ids = __import__("re").findall(r'id="([^"]+)"', html)
         ck("no_duplicate_html_ids", len(ids) == len(set(ids)), {"ids": len(ids)})
         ck("bm_full_ui_present", all(x in html for x in ('id="bm-kind-part"', 'id="bm-kind-full"', 'id="bm-full-mode"',
@@ -3765,6 +3857,502 @@ def main():
                             _pr.kill()
                     except Exception:
                         pass
+
+        # ---------- Pass 68: Kill website button ----------
+        # Proves the header button and confirm dialog, the close order (website
+        # last), a fake stack of temp stub processes closing in order, a stub that
+        # refuses to die reported by name, a stranger process never killed, the
+        # training and export refusals, the closed line, and the localhost URL
+        # rule (localhost allowed, a real outside link still fails with a .fail
+        # copy). Every stub listens on a free temp port; no real stack port, live
+        # PID file, live memory-children file or model is touched.
+        _p68 = TEST_DIR / "pass68"
+        if _p68.exists():
+            shutil.rmtree(_p68, ignore_errors=True)
+        _p68.mkdir(parents=True, exist_ok=True)
+        _stub68 = _p68 / "stack_stub.py"
+        _stub68.write_text(KW68_STUB_SRC, encoding="utf-8")
+        _used68 = set()
+
+        def _p68_port():
+            for _ in range(40):
+                p = _fd_port(*_used68)
+                if p not in _used68:
+                    _used68.add(p)
+                    return p
+            raise RuntimeError("no free test port for pass 68")
+
+        def _kw68_ev(path, line=None):
+            if line is None:
+                try:
+                    return [x for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+                except Exception:
+                    return []
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+
+        _p68_procs = []
+
+        def _kw68_spawn(port, name, events, mode="normal", extra="", cfg_arg=None):
+            args = [sys.executable, "-B", str(_stub68), str(port), name, str(events), mode]
+            if extra:
+                args.append(str(extra))
+            if cfg_arg:
+                args.append(str(cfg_arg))
+            pr = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _p68_procs.append(pr)
+            wait_for(lambda: sg.port_open(port, "127.0.0.1", timeout=0.3), timeout=10)
+            return pr
+
+        orig_taskkill68 = sb.taskkill_pid
+        orig_info68 = sb.process_info
+        _kw68_roles = {}
+        _kw68_nokill = set()
+
+        def _kw68_taskkill(pid, tree=False):
+            p = int(pid)
+            if p in _kw68_nokill:
+                return 1
+            role = _kw68_roles.get(p)
+            if role:
+                try:
+                    _kw68_ev(role[0], "kill:" + role[1])
+                except Exception:
+                    pass
+            return orig_taskkill68(p, tree=tree)
+
+        sb.taskkill_pid = _kw68_taskkill
+        _srv68 = None
+        try:
+            # 68a. Header button, confirm dialog, CSS and the closed line in the site.
+            st_h68, html68 = client.req("GET", "/")
+            st_c68, css68 = client.req("GET", "/styles.css")
+            st_j68, js68 = client.req("GET", "/app.js")
+            _h_low = html68.lower() if isinstance(html68, str) else ""
+            _j_low = js68.lower() if isinstance(js68, str) else ""
+            _topbar = _h_low.split("</header>", 1)[0]
+            _idx_local = _topbar.find("pill-local")
+            _idx_kill = _topbar.find('id="kill-website"')
+            _idx_pill = _topbar.find('id="status-pill"')
+            ck("kw68_header_button_and_confirm",
+               st_h68 == 200 and st_c68 == 200 and st_j68 == 200
+               and 0 <= _idx_local < _idx_kill < _idx_pill
+               and ">kill website</button>" in _topbar
+               and 'id="kill-dialog"' in _h_low
+               and "this closes the website, the front door and every local service. continue?" in _h_low
+               and 'id="kill-confirm"' in _h_low and 'id="kill-cancel"' in _h_low
+               and "/api/site/kill" in _j_low and "handlekillwebsite" in _j_low
+               and "confirmkillwebsite" in _j_low
+               and "window.confirm('this closes the website, the front door and every local service. continue?')" in _j_low
+               and "the site is closed. you can start it again with start-bubba.cmd." in _j_low
+               and "the site is closed. you can start it again with start-bubba.cmd." in _h_low
+               and "state.siteclosed" in _j_low and ".kill-btn" in css68 and ".kill-dialog" in css68,
+               {"button": _idx_kill, "local": _idx_local, "pill": _idx_pill})
+            ck("kw68_close_order_site_last",
+               tuple(web.SITE_KILL_STEPS) == ("training", "memory_worker", "benchmarks", "services",
+                                              "llama_server", "llama_swap", "website"),
+               {"steps": list(web.SITE_KILL_STEPS)})
+            st_d68, docs68 = client.req("GET", "/docs")
+            ck("kw68_docs_lists_route",
+               st_d68 == 200 and "/api/site/kill" in ((docs68 or {}).get("endpoints") or []))
+
+            # 68b. URL rule: local host URLs allowed, a real outside link refused;
+            # the same check fails with a .fail copy on a real outside link.
+            _local_text = ("<p>http://127.0.0.1:8080/health and http://localhost:8089/ and "
+                           "https://127.0.0.1:8080/v1/models and 127.0.0.1:8080</p>")
+            _ext_text = "<a href='http://example.com/outside'>x</a>"
+            ck("kw68_url_check_allows_localhost_rejects_outside",
+               site_external_urls(_local_text) == [] and bool(site_external_urls(_ext_text))
+               and bool(site_external_urls("<script src='//cdn.example.com/x.js'></script>"))
+               and not site_external_urls("<p>127.0.0.1:8080 and localhost:8089</p>"),
+               {"local": site_external_urls(_local_text), "ext": site_external_urls(_ext_text)})
+            _proof68 = _p68 / "url_fail_proof.py"
+            _proof68.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import service_guard as sg\n"
+                "import finetune_bench_test as fb\n"
+                "out = Path(sys.argv[2])\n"
+                "text = sys.argv[3]\n"
+                "def main():\n"
+                "    res = {'started': 'proof', 'finished': 'proof', 'checks': {}}\n"
+                "    res['checks']['no_external_urls_in_site'] = not fb.site_external_urls(text)\n"
+                "    res['pass'] = all(v is True for v in res['checks'].values())\n"
+                "    if not res['pass']:\n"
+                "        res['failure_summary'] = sg.check_failure_summary(res)\n"
+                "    res['exit_code'] = 0 if res['pass'] else 1\n"
+                "    sg.write_log(out, json.dumps(res, indent=2), failed=not res['pass'])\n"
+                "    return res['exit_code']\n"
+                "sys.exit(main())\n", encoding="utf-8")
+            _proof_out = LOGS / "pass68-url-fail-proof.json"
+            try:
+                _proof_out.unlink()
+            except Exception:
+                pass
+            for _old68 in LOGS.glob("pass68-url-fail-proof.fail-*.json"):
+                try:
+                    _old68.unlink()
+                except Exception:
+                    pass
+            _p_ok = subprocess.run([sys.executable, "-B", str(_proof68), str(ROOT / "scripts"),
+                                    str(_proof_out), _local_text],
+                                   capture_output=True, text=True, timeout=60)
+            _fails_before = set(LOGS.glob("pass68-url-fail-proof.fail-*.json"))
+            _p_bad = subprocess.run([sys.executable, "-B", str(_proof68), str(ROOT / "scripts"),
+                                     str(_proof_out), _ext_text],
+                                    capture_output=True, text=True, timeout=60)
+            _fails_after = sorted(set(LOGS.glob("pass68-url-fail-proof.fail-*.json")) - _fails_before)
+            _bad_rec = {}
+            if _fails_after:
+                try:
+                    _bad_rec = json.loads(_fails_after[-1].read_text(encoding="utf-8"))
+                except Exception:
+                    _bad_rec = {}
+            ck("kw68_url_outside_link_fails_with_fail_copy",
+               _p_ok.returncode == 0 and _p_bad.returncode == 1 and bool(_fails_after)
+               and _bad_rec.get("exit_code") == 1
+               and "no_external_urls_in_site: FAILED" in str(_bad_rec.get("failure_summary") or ""),
+               {"local_rc": _p_ok.returncode, "outside_rc": _p_bad.returncode,
+                "fail_copy": str(_fails_after[-1]) if _fails_after else None})
+
+            # 68c. Fake stack: real stub processes on temp ports close in order
+            # (training, memory worker, benchmark, J-Space, memory, graph,
+            # llama-server, llama-swap, website last) and each one is reported.
+            _ev68 = _p68 / "events.txt"
+            _jp, _mp, _gp = _p68_port(), _p68_port(), _p68_port()
+            _sp, _xp, _mw = _p68_port(), _p68_port(), _p68_port()
+            _embp, _rerp, _sitep = _p68_port(), _p68_port(), _p68_port()
+            _stub_port = _p68_port()
+            _swap_cfg = _p68 / "swap.yaml"
+            _swap_cfg.write_text(f"proxy: 127.0.0.1:{_xp}\n", encoding="utf-8")
+            _child_pid_file = _p68 / "model-child.pid"
+            _model68 = _p68 / "embed.gguf"
+            _model68.write_bytes(b"GGUF" + b"0" * 64)
+            _px = _kw68_spawn(_xp, "llama-server", _ev68, "normal")
+            _child_pid_file.write_text(str(_px.pid), encoding="utf-8")
+            _pmw = _kw68_spawn(_mw, "memory-worker", _ev68, "normal")
+            _pj = _kw68_spawn(_jp, "jspace", _ev68, "normal")
+            _pm = _kw68_spawn(_mp, "memory", _ev68, "normal")
+            _pg = _kw68_spawn(_gp, "graph", _ev68, "normal")
+            _psw = _kw68_spawn(_sp, "swap", _ev68, "normal", extra=_child_pid_file, cfg_arg=_swap_cfg)
+            _kw68_roles[_pmw.pid] = (_ev68, "memory_worker")
+            _kw68_roles[_psw.pid] = (_ev68, "llama_swap")
+            _pidf68 = _p68 / "bubba-pids.json"
+            _pidf68.write_text(json.dumps({
+                "jspace": {"pid": _pj.pid, "port": _jp, "image": sys.executable, "script": str(_stub68.resolve())},
+                "memory": {"pid": _pm.pid, "port": _mp, "image": sys.executable, "script": str(_stub68.resolve())},
+                "graph": {"pid": _pg.pid, "port": _gp, "image": sys.executable, "script": str(_stub68.resolve())},
+                "llama_swap": {"pid": _psw.pid, "port": _sp, "image": sys.executable,
+                               "config": str(_swap_cfg.resolve())},
+            }, indent=2), encoding="utf-8")
+            _children68 = _p68 / "memory-children.json"
+            _children68.write_text(json.dumps({
+                str(_pmw.pid): {"pid": _pmw.pid, "key": "embed", "port": _mw, "model": str(_model68)},
+            }), encoding="utf-8")
+
+            def _info68(pid):
+                if int(pid) == _pmw.pid:
+                    return {"pid": _pmw.pid, "name": "llama-server.exe",
+                            "exe": str(bp.TOOLS / "llama.cpp" / "b13435" / "llama-server.exe"),
+                            "cmd": "llama-server.exe --model " + str(_model68)}
+                return orig_info68(pid)
+
+            sb.process_info = _info68
+
+            class _Ft68:
+                def __init__(self):
+                    self._export_lock = threading.Lock()
+                    self.auto_export_threads = {}
+                    self._done = False
+
+                def shutdown(self):
+                    if not self._done:
+                        _kw68_ev(_ev68, "training")
+                        self._done = True
+                    return ["ft-68-run"]
+
+                def list_runs(self):
+                    return {"runs": [{"run_id": "ft-68-run", "state": "stopped", "worker_pid": None}]}
+
+            class _Bm68:
+                def __init__(self):
+                    self._done = False
+
+                def cancel_active(self, reason=""):
+                    if not self._done:
+                        _kw68_ev(_ev68, "benchmark_cancel")
+                        self._done = True
+                    return ["bm-68-run"]
+
+                def wait_idle(self, timeout=5.0):
+                    return True
+
+            _fd68 = web.FrontDoor(ROOT, port=_sp, swap_bin=_stub68, config_path=_swap_cfg,
+                                  pid_file=_pidf68, stop_timeout_s=3.0, start_timeout_s=1.0, finetune=None)
+            _closer68 = web.SiteCloser(
+                ROOT, pid_file=_pidf68, children_file=_children68,
+                ports={"jspace": _jp, "memory": _mp, "graph": _gp, "llama_swap": _sp,
+                       "memory_embed": _embp, "memory_rerank": _rerp},
+                swap_port=_sp, swap_config=_swap_cfg, front_door=_fd68,
+                finetune=_Ft68(), benchmarks=_Bm68(),
+                service_timeout_s=5.0, kill_timeout_s=2.0, export_wait_s=0.2,
+                bench_timeout_s=1.0, unload_timeout_s=3.0, final_wait_s=0.5,
+                log=lambda *_a: None)
+            _cfg68 = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+            _cfg68["service"]["port"] = _sitep
+            _cfg68["service"]["data_dir"] = str(_p68 / "site-data")
+            _cfg68["service"]["log_file"] = str(_p68 / "site.log")
+            _cfg68["service"]["request_log"] = str(_p68 / "site-req.jsonl")
+            _cfg68_path = _p68 / "website.json"
+            _cfg68_path.write_text(json.dumps(_cfg68, indent=2), encoding="utf-8")
+            _svc68 = web.WebsiteService(_cfg68_path, data_dir=str(_p68 / "site-data"),
+                                        log_file=str(_p68 / "site.log"),
+                                        request_log=str(_p68 / "site-req.jsonl"))
+            _svc68.site_closer = _closer68
+            _svc68.front_door = _fd68
+            _srv68 = sg.LocalHTTPServer(("127.0.0.1", _sitep), web.make_handler(_svc68))
+            _srv68.daemon_threads = True
+
+            def _serve68():
+                try:
+                    _srv68.serve_forever(poll_interval=0.05)
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        _srv68.server_close()
+                    except Exception:
+                        pass
+
+            threading.Thread(target=_serve68, daemon=True).start()
+            wait_for(lambda: sg.port_open(_sitep, "127.0.0.1", timeout=0.3), timeout=10)
+
+            def _raw68(body, headers):
+                c = http.client.HTTPConnection("127.0.0.1", _sitep, timeout=10)
+                c.request("POST", "/api/site/kill", body=body, headers=headers)
+                r = c.getresponse()
+                r.read()
+                code = r.status
+                c.close()
+                return code
+
+            _g1_68 = _raw68("{}", {"Content-Type": "text/plain"})
+            _g2_68 = _raw68("{}", {"Content-Type": "application/json", "Origin": "http://evil.example"})
+            ck("kw68_routes_guard_style", _g1_68 == 415 and _g2_68 == 403,
+               {"text_plain": _g1_68, "bad_origin": _g2_68})
+            _st_k68, _k68 = Client(_sitep).req("POST", "/api/site/kill", {}, timeout=60)
+            _closed68 = wait_for(lambda: not sg.port_open(_sitep, "127.0.0.1", timeout=0.3), timeout=10)
+            _ev68_lines = _kw68_ev(_ev68)
+            _expected_ev = ["training", "kill:memory_worker", "benchmark_cancel",
+                            "shutdown:jspace", "shutdown:memory", "shutdown:graph",
+                            "unload:swap", "kill:llama-server", "kill:llama_swap"]
+            _steps68 = (_k68 or {}).get("steps") or []
+            _step_keys = [s.get("step") for s in _steps68]
+            _all_closed = " | ".join(str(x) for x in ((_k68 or {}).get("closed") or []))
+            _need_closed = ["fine-tune run ft-68-run stopped", "memory worker", "benchmark run bm-68-run stopped",
+                            "J-Space service", "memory service", "graph service",
+                            "llama-server on port", "llama-swap", "website server"]
+            _stubs68 = [_px, _pmw, _pj, _pm, _pg, _psw]
+            _gone68 = wait_for(lambda: all((pr.poll() is not None) for pr in _stubs68), timeout=8)
+            _ports68_closed = all(not sg.port_open(p, "127.0.0.1", timeout=0.3)
+                                  for p in (_sp, _xp, _mw, _jp, _mp, _gp, _sitep))
+            ck("kw68_fake_stack_closes_in_order_and_reports",
+               _st_k68 == 200 and (_k68 or {}).get("ok") is True
+               and _step_keys == list(web.SITE_KILL_STEPS)
+               and _ev68_lines == _expected_ev
+               and all(x in _all_closed for x in _need_closed)
+               and bool(_gone68) and _ports68_closed and not _pidf68.exists(),
+               {"status": _st_k68, "steps": _step_keys, "events": _ev68_lines,
+                "closed": (_k68 or {}).get("closed"), "refused": (_k68 or {}).get("refused"),
+                "gone": bool(_gone68), "ports_closed": _ports68_closed, "pid_file_left": _pidf68.exists()})
+            ck("kw68_closed_line_shows",
+               (_k68 or {}).get("site_closing") is True and bool(_closed68)
+               and (_k68 or {}).get("message") == "The site is closed. You can start it again with Start-Bubba.cmd."
+               and _step_keys[-1:] == ["website"]
+               and "The site is closed. You can start it again with Start-Bubba.cmd." in (js68 if isinstance(js68, str) else ""),
+               {"message": (_k68 or {}).get("message"), "closed": bool(_closed68)})
+
+            # 68d. One stub refuses to die: reported by name, not hidden.
+            _ev_stub = _p68 / "stubborn-events.txt"
+            _pstub = _kw68_spawn(_stub_port, "stubborn", _ev_stub, "stubborn")
+            _kw68_nokill.add(_pstub.pid)
+            _stub_pidf = _p68 / "stubborn-pids.json"
+            _stub_pidf.write_text(json.dumps({
+                "graph": {"pid": _pstub.pid, "port": _stub_port, "image": sys.executable,
+                          "script": str(_stub68.resolve())},
+            }), encoding="utf-8")
+
+            class _FtEmpty:
+                def __init__(self):
+                    self._export_lock = threading.Lock()
+                    self.auto_export_threads = {}
+
+                def shutdown(self):
+                    return []
+
+                def list_runs(self):
+                    return {"runs": []}
+
+            class _BmEmpty:
+                def cancel_active(self, reason=""):
+                    return []
+
+                def wait_idle(self, timeout=5.0):
+                    return True
+
+            _empty_cfg = _p68 / "empty-swap.yaml"
+            _empty_cfg.write_text("", encoding="utf-8")
+            _closer2 = web.SiteCloser(
+                ROOT, pid_file=_stub_pidf, children_file=_p68 / "empty-children.json",
+                ports={"jspace": _p68_port(), "memory": _p68_port(), "graph": _stub_port,
+                       "llama_swap": _p68_port(), "memory_embed": _p68_port(), "memory_rerank": _p68_port()},
+                swap_port=_p68_port(), swap_config=_empty_cfg, front_door=None,
+                finetune=_FtEmpty(), benchmarks=_BmEmpty(),
+                service_timeout_s=0.7, kill_timeout_s=0.4, export_wait_s=0.05,
+                bench_timeout_s=0.3, unload_timeout_s=0.2, final_wait_s=0.3, log=lambda *_a: None)
+            _rep2 = _closer2.run()
+            _ref2 = _rep2.get("refused") or []
+            _hit2 = [r for r in _ref2
+                     if "graph service" in str(r.get("name")) and str(_pstub.pid) in str(r.get("name"))]
+            ck("kw68_stubborn_stub_reported_by_name",
+               _stub_port is not None and _hit2 and "did not close" in str(_hit2[0].get("why"))
+               and "shutdown:stubborn" in _kw68_ev(_ev_stub)
+               and _pstub.poll() is None and sg.port_open(_stub_port, "127.0.0.1", timeout=0.3)
+               and _rep2.get("ok") is False and _rep2.get("site_closing") is True,
+               {"refused": _ref2, "events": _kw68_ev(_ev_stub), "alive": _pstub.poll() is None})
+            _kw68_nokill.discard(_pstub.pid)
+
+            # 68e. A stranger process on a temp port is never killed or posted to.
+            _str_port = _p68_port()
+            _ev_str = _p68 / "stranger-events.txt"
+            _pstr = _kw68_spawn(_str_port, "stranger", _ev_str, "normal")
+            _empty_pidf = _p68 / "stranger-pids.json"
+            _empty_pidf.write_text("{}", encoding="utf-8")
+            _closer3 = web.SiteCloser(
+                ROOT, pid_file=_empty_pidf, children_file=_p68 / "stranger-children.json",
+                ports={"jspace": _str_port, "memory": _p68_port(), "graph": _p68_port(),
+                       "llama_swap": _p68_port(), "memory_embed": _p68_port(), "memory_rerank": _p68_port()},
+                swap_port=_p68_port(), swap_config=_empty_cfg, front_door=None,
+                finetune=_FtEmpty(), benchmarks=_BmEmpty(),
+                service_timeout_s=0.5, kill_timeout_s=0.3, export_wait_s=0.05,
+                bench_timeout_s=0.3, unload_timeout_s=0.2, final_wait_s=0.3, log=lambda *_a: None)
+            _rep3 = _closer3.run()
+            _ref3 = _rep3.get("refused") or []
+            _hit3 = [r for r in _ref3
+                     if "J-Space service" in str(r.get("name")) and str(_str_port) in (str(r.get("name")) + str(r.get("why")))]
+            ck("kw68_stranger_process_never_killed",
+               bool(_hit3) and str(_pstr.pid) in (str(_hit3[0].get("name")) + str(_hit3[0].get("why")))
+               and "not stopped" in str(_hit3[0].get("why"))
+               and _pstr.poll() is None and sg.port_open(_str_port, "127.0.0.1", timeout=0.3)
+               and _kw68_ev(_ev_str) == [],
+               {"refused": _ref3, "events": _kw68_ev(_ev_str), "alive": _pstr.poll() is None})
+
+            # 68f. A training run that cannot be stopped, and a running export,
+            # each refuse before anything else closes and say what to do.
+            _ev_tr = _p68 / "training-events.txt"
+            _tr_port = _p68_port()
+            _ptr = _kw68_spawn(_tr_port, "trainer-worker", _ev_tr, "normal")
+
+            class _FtStuck:
+                def __init__(self):
+                    self._export_lock = threading.Lock()
+                    self.auto_export_threads = {}
+                    self.shutdown_called = False
+
+                def shutdown(self):
+                    self.shutdown_called = True
+                    return []
+
+                def list_runs(self):
+                    return {"runs": [{"run_id": "ft-refuse-run", "state": "running",
+                                      "engine": "dry_run", "worker_pid": _ptr.pid}]}
+
+            class _BmNoCall:
+                def __init__(self):
+                    self.called = False
+
+                def cancel_active(self, reason=""):
+                    self.called = True
+                    return []
+
+                def wait_idle(self, timeout=5.0):
+                    return True
+
+            _bm_nocall = _BmNoCall()
+            _closer4 = web.SiteCloser(
+                ROOT, pid_file=_p68 / "train-pids.json", children_file=_p68 / "train-children.json",
+                ports={k: _p68_port() for k in ("jspace", "memory", "graph", "llama_swap",
+                                                "memory_embed", "memory_rerank")},
+                swap_port=_p68_port(), swap_config=_empty_cfg, front_door=None,
+                finetune=_FtStuck(), benchmarks=_bm_nocall,
+                service_timeout_s=0.4, kill_timeout_s=0.3, export_wait_s=0.05,
+                bench_timeout_s=0.3, unload_timeout_s=0.2, final_wait_s=0.2, log=lambda *_a: None)
+            _rep4 = _closer4.run()
+            ck("kw68_training_refusal_blocks_all",
+               _rep4.get("ok") is False and _rep4.get("http_status") == 409
+               and _rep4.get("site_closing") is False
+               and len(_rep4.get("steps") or []) == 1
+               and "training run ft-refuse-run" in str(_rep4.get("message"))
+               and "Stop-Bubba.cmd" in str(_rep4.get("message"))
+               and "Kill website refused" in str(_rep4.get("message"))
+               and _bm_nocall.called is False and _kw68_ev(_ev_tr) == []
+               and _ptr.poll() is None,
+               {"message": _rep4.get("message"), "refused": _rep4.get("refused")})
+
+            class _FtExport:
+                def __init__(self):
+                    self._export_lock = threading.Lock()
+                    self._export_lock.acquire()
+                    self.auto_export_threads = {}
+                    self.shutdown_called = False
+
+                def shutdown(self):
+                    self.shutdown_called = True
+                    return []
+
+                def list_runs(self):
+                    return {"runs": []}
+
+            _ftex = _FtExport()
+            _closer5 = web.SiteCloser(
+                ROOT, pid_file=_p68 / "export-pids.json", children_file=_p68 / "export-children.json",
+                ports={k: _p68_port() for k in ("jspace", "memory", "graph", "llama_swap",
+                                                "memory_embed", "memory_rerank")},
+                swap_port=_p68_port(), swap_config=_empty_cfg, front_door=None,
+                finetune=_ftex, benchmarks=_BmEmpty(),
+                service_timeout_s=0.4, kill_timeout_s=0.3, export_wait_s=0.2,
+                bench_timeout_s=0.3, unload_timeout_s=0.2, final_wait_s=0.2, log=lambda *_a: None)
+            _rep5 = _closer5.run()
+            _ftex._export_lock.release()
+            ck("kw68_export_refusal_blocks_all",
+               _rep5.get("ok") is False and _rep5.get("http_status") == 409
+               and _rep5.get("site_closing") is False
+               and len(_rep5.get("steps") or []) == 1
+               and "model export or embedder switch is still running" in str(_rep5.get("message"))
+               and "Kill website refused" in str(_rep5.get("message"))
+               and _ftex.shutdown_called is False,
+               {"message": _rep5.get("message"), "refused": _rep5.get("refused")})
+        finally:
+            sb.taskkill_pid = orig_taskkill68
+            sb.process_info = orig_info68
+            if _srv68 is not None:
+                try:
+                    _srv68.shutdown()
+                    _srv68.server_close()
+                except Exception:
+                    pass
+            for _pr68 in _p68_procs:
+                try:
+                    if _pr68.poll() is None:
+                        orig_taskkill68(_pr68.pid, tree=True)
+                except Exception:
+                    pass
+            for _pr68 in _p68_procs:
+                try:
+                    _pr68.wait(timeout=5)
+                except Exception:
+                    pass
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():

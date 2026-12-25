@@ -60,7 +60,9 @@ const state = {
   bmStarting: false,
   bmOptsBusy: false,
   bmOptsAt: 0,
-  fd: { data: null, busy: false, kind: '', message: '', messageError: false }
+  fd: { data: null, busy: false, kind: '', message: '', messageError: false },
+  siteClosing: false,
+  siteClosed: false
 };
 
 function el(tag, props = {}, ...kids) {
@@ -260,6 +262,7 @@ function initTabs() {
 /* ---------------- Status rendering ---------------- */
 
 async function loadStatus(force = false, keepFdMessage = false) {
+  if (state.siteClosed) return;
   try {
     const [s, fd] = await Promise.all([
       fetchJson('/api/status' + (force ? '?fresh=1' : '')),
@@ -496,6 +499,7 @@ function renderServices(services) {
 /* ---------------- Graph rendering ---------------- */
 
 async function loadGraph() {
+  if (state.siteClosed) return;
   try {
     const g = await fetchJson('/api/graph');
     renderGraph(g);
@@ -570,6 +574,7 @@ function renderGraph(g) {
 /* ---------------- Folders and setup ---------------- */
 
 async function loadFolders() {
+  if (state.siteClosed) return;
   try {
     const data = await fetchJson('/api/paths');
     state.folders = data;
@@ -2268,8 +2273,94 @@ async function handleUnload() {
 }
 
 async function refreshAll(show = false) {
+  if (state.siteClosing || state.siteClosed) return;
   await Promise.all([loadStatus(show), loadGraph(), loadFolders()]);
   if (show) showToast('State refreshed.');
+}
+
+/* ---------------- Kill website ---------------- */
+
+function renderKillResult(res, opts = {}) {
+  const box = $('#kill-result');
+  const body = $('#kill-result-body');
+  if (!box || !body) return;
+  body.textContent = '';
+  const steps = res && Array.isArray(res.steps) ? res.steps : [];
+  for (const step of steps) {
+    const closed = Array.isArray(step.closed) ? step.closed : [];
+    const refused = Array.isArray(step.refused) ? step.refused : [];
+    const notes = Array.isArray(step.notes) ? step.notes : [];
+    const lines = [];
+    if (closed.length) lines.push('Closed: ' + closed.join('; ') + '.');
+    for (const r of refused) {
+      lines.push('Not closed: ' + (r.name || 'item') + ' - ' + (r.why || 'refused') + '.');
+    }
+    if (!lines.length) lines.push(notes.length ? notes[0] : 'Nothing was running.');
+    body.append(el('p', { class: 'kill-step' + (refused.length ? ' has-refused' : '') },
+      el('strong', {}, step.label || step.step || 'Step'), ' - ' + lines.join(' ')));
+  }
+  if (res && res.message && !steps.length) {
+    body.append(el('p', { class: 'kill-step has-refused' }, res.message));
+  }
+  const title = $('#kill-result-title');
+  if (title) title.textContent = opts.refused ? 'Kill website refused' : 'Website closed';
+  const restart = $('#kill-restart');
+  if (restart) restart.hidden = !!opts.refused;
+  box.hidden = false;
+  try { box.scrollIntoView({ block: 'start' }); } catch (_) { /* older browsers */ }
+}
+
+function markSiteClosed() {
+  state.siteClosing = true;
+  state.siteClosed = true;
+  const pill = $('#status-pill');
+  if (pill) setPill(pill, 'SITE CLOSED', 'pill-bad');
+  const btn = $('#kill-website');
+  if (btn) { btn.disabled = true; btn.textContent = 'Site closed'; }
+}
+
+async function confirmKillWebsite() {
+  if (state.siteClosing || state.siteClosed) return;
+  state.siteClosing = true;
+  const btn = $('#kill-website');
+  if (btn) { btn.disabled = true; btn.textContent = 'Closing...'; }
+  try {
+    const res = await fetchJson('/api/site/kill', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }, 60000);
+    renderKillResult(res);
+    markSiteClosed();
+    const restart = $('#kill-restart');
+    if (restart && res && res.message) restart.textContent = res.message;
+  } catch (e) {
+    if (e && e.data && e.data.site_closing) {
+      renderKillResult(e.data);
+      markSiteClosed();
+      return;
+    }
+    if (e && e.data && e.data.message) {
+      state.siteClosing = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Kill website'; }
+      renderKillResult(e.data, { refused: true });
+      showToast(e.data.message, true);
+      return;
+    }
+    // The server may stop before its reply is read; treat that as closed.
+    markSiteClosed();
+    renderKillResult({ steps: [], refused: [], message: 'The site is closed. You can start it again with Start-Bubba.cmd.' });
+  }
+}
+
+function handleKillWebsite() {
+  if (state.siteClosing || state.siteClosed) return;
+  const dlg = $('#kill-dialog');
+  if (dlg && typeof dlg.showModal === 'function') {
+    if (!dlg.open) dlg.showModal();
+    return;
+  }
+  if (window.confirm('This closes the website, the front door and every local service. Continue?')) {
+    confirmKillWebsite();
+  }
 }
 
 function bindEvents() {
@@ -2285,6 +2376,19 @@ function bindEvents() {
   if (fdStart) fdStart.addEventListener('click', handleFrontDoorStart);
   const fdStop = $('#fd-stop');
   if (fdStop) fdStop.addEventListener('click', handleFrontDoorStop);
+  const killBtn = $('#kill-website');
+  if (killBtn) killBtn.addEventListener('click', handleKillWebsite);
+  const killCancel = $('#kill-cancel');
+  if (killCancel) killCancel.addEventListener('click', () => {
+    const dlg = $('#kill-dialog');
+    if (dlg && dlg.close) dlg.close();
+  });
+  const killConfirm = $('#kill-confirm');
+  if (killConfirm) killConfirm.addEventListener('click', () => {
+    const dlg = $('#kill-dialog');
+    if (dlg && dlg.close) dlg.close();
+    confirmKillWebsite();
+  });
   $('#chat-clear').addEventListener('click', clearChat);
 
   $('#chat-form').addEventListener('submit', (ev) => {
@@ -2312,7 +2416,7 @@ function bindEvents() {
     });
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) refreshAll(false);
+    if (!document.hidden && !state.siteClosing && !state.siteClosed) refreshAll(false);
   });
 
   const ftForm = $('#ft-form');
@@ -2388,17 +2492,17 @@ async function init() {
   initBenchmarks();
   await refreshAll(false);
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || state.siteClosing || state.siteClosed) return;
     loadStatus();
     if (state.activeTab === 'benchmarks' && bmKind() === 'full' && state.bmLoaded && !state.bmStarting && !state.bmOptsBusy) {
       loadBenchmarksOptions();
     }
   }, 5000);
   setInterval(() => {
-    if (!document.hidden) loadGraph();
+    if (!document.hidden && !state.siteClosing && !state.siteClosed) loadGraph();
   }, 30000);
   setInterval(() => {
-    if (document.hidden || state.activeTab !== 'finetune') return;
+    if (document.hidden || state.siteClosing || state.siteClosed || state.activeTab !== 'finetune') return;
     loadFtRuns();
     if (state.ftSelected) loadFtRunDetail(state.ftSelected, true);
   }, 1400);
