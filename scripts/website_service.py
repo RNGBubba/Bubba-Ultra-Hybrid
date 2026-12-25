@@ -1392,6 +1392,7 @@ class WebsiteService:
             raise SystemExit("website.json tool_precedence must list memory, jspace and graph once each")
         self.tool_precedence = order
         self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
+        self._key_lock = threading.Lock()
         self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
                                     pid_file=pid_file)
         self.benchmarks = bm.BenchmarkService(
@@ -2137,9 +2138,6 @@ class WebsiteService:
         """Headers for site calls to llama-swap: Bearer while the key switch is on."""
         return sa.auth_headers(self._serving_dir())
 
-    def swap_key(self):
-        return sa.current_key(self._serving_dir())
-
     def front_door_status(self):
         """Serving state, base URL, model IDs, key switch and key, plus the live model count.
 
@@ -2205,6 +2203,17 @@ class WebsiteService:
         return self._apply_serving_key(enabled=None, new=True)
 
     def _apply_serving_key(self, enabled=None, new=False):
+        """Run one key change at a time; a second change during it is refused with 409."""
+        if not self._key_lock.acquire(blocking=False):
+            msg = "A key change is already in progress. Wait for it to finish, then try again."
+            return {"ok": False, "http_status": 409, "error": msg, "note": msg, "message": msg,
+                    "front_door": self.front_door_status()}
+        try:
+            return self._apply_serving_key_locked(enabled=enabled, new=new)
+        finally:
+            self._key_lock.release()
+
+    def _apply_serving_key_locked(self, enabled=None, new=False):
         """Save the key setting, write the runtime config, and restart serving when it runs here."""
         adir = self._serving_dir()
         base = self._serving_base_config()
@@ -2213,6 +2222,7 @@ class WebsiteService:
         old_key = cur["key"]
         key = sa.new_key() if new else old_key
         new_enabled = old_enabled if enabled is None else bool(enabled)
+        noop = bool(new_enabled == old_enabled and not new)
         auth = sa.save_auth(adir, new_enabled, key)
         key = auth["key"]
         try:
@@ -2291,7 +2301,7 @@ class WebsiteService:
         self.log(f"serving key enabled={new_enabled} new={new} restarted=False state={st.get('state')}")
         return {"ok": True, "http_status": 200, "enabled": new_enabled, "key": key,
                 "regenerated": bool(new), "restarted": False, "restart": restart,
-                "applied_next_start": True, "note": note, "message": note,
+                "applied_next_start": (not noop), "note": note, "message": note,
                 "front_door": self.front_door_status()}
 
     def kill_site(self):

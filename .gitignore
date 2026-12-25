@@ -31,6 +31,6 @@ config/phase*-snapshots/
 /benchmarks/vendor/
 /benchmarks/runs/
 
-# Pass 73: the serving API key store and the runtime llama-swap config stay out of git.
-config/serving-auth.json
-config/llama-swap.runtime.yaml
+# Pass 73: the serving API key store, the runtime llama-swap config and their temp files stay out of git.
+config/serving-auth.json*
+config/llama-swap.runtime.yaml*

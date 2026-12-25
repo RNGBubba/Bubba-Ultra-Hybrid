@@ -25,6 +25,7 @@ import re
 import secrets
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 AUTH_FILENAME = "serving-auth.json"
 RUNTIME_FILENAME = "llama-swap.runtime.yaml"
@@ -57,7 +58,7 @@ def _now_iso():
 
 def _atomic_write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}-{secrets.token_hex(4)}")
     tmp.write_text(text, encoding="utf-8", newline="\n")
     os.replace(tmp, path)
 
@@ -183,6 +184,18 @@ def launch_config_path(config_dir, base_config_path):
     if a["enabled"] and valid_key(a["key"]):
         return runtime_path(config_dir)
     return Path(base_config_path)
+
+
+def is_swap_url(url, swap_port=8080):
+    """True when url targets the local llama-swap front door port (the only URL that gets the key)."""
+    try:
+        u = urlsplit(str(url or ""))
+        if u.scheme not in ("http", "https") or u.hostname not in ("127.0.0.1", "localhost"):
+            return False
+        port = u.port or (443 if u.scheme == "https" else 80)
+        return int(port) == int(swap_port)
+    except Exception:
+        return False
 
 
 def auth_headers(config_dir):

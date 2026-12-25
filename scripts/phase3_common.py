@@ -31,6 +31,15 @@ DRAFTER_JSON = CONFIGS / "drafter.json"
 FIXED_PROMPTS = CONFIGS / "router-fixed-prompts.json"
 HOST = "127.0.0.1"
 FRONT = f"http://{HOST}:{sg.PORTS['llama_swap']}"
+SWAP_PORT = int(sg.PORTS["llama_swap"])
+SERVING_CONFIG_DIR = ROOT / "config"
+
+
+def _swap_key_headers(url):
+    """Bearer header for a llama-swap URL while the serving key switch is on."""
+    if not sa.is_swap_url(url, SWAP_PORT):
+        return {}
+    return sa.auth_headers(SERVING_CONFIG_DIR)
 DIRECT = f"http://{HOST}:{sg.PORTS['model_4b']}"
 
 for d in (LOGS, TMP):
@@ -146,6 +155,7 @@ def http_request(method, url, body=None, timeout=600):
     """Return (status, parsed_or_text, elapsed_s). status None means connection error."""
     data = None
     headers = {}
+    headers.update(_swap_key_headers(url))
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -175,8 +185,8 @@ def health_ok(port, timeout=1.0):
     port must answer /health with JSON status ok (use service_guard directly when
     the expected service name is known).
     """
-    if int(port) == sg.PORTS["llama_swap"]:
-        return sg.swap_healthy(int(port), timeout=timeout)
+    if int(port) == int(SWAP_PORT):
+        return sg.swap_healthy(int(port), timeout=timeout, api_key=sa.current_key(SERVING_CONFIG_DIR))
     return sg.service_healthy(int(port), timeout=timeout)
 
 

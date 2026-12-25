@@ -6528,6 +6528,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and bool(_p_on) and _p_on != _p_off
                and _ent_on.get("config") == str(_rt73.resolve())
                and _rt73.is_file() and "apiKeys:" in _rt_text and _k1 in _rt_text
+               and [x for x in _rt_text.splitlines() if x.strip().startswith("- ")] == ['  - "%s"' % _k1]
                and "apiKeys" not in _base73.read_text(encoding="utf-8")
                and _f401 == 401 and _fwrong == 401 and _fok == 200
                and [m.get("id") for m in (_bok or {}).get("data") or []] == ["bubba-4b", "bubba-slot"]
@@ -6583,6 +6584,27 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 "bm_empty": _bm_empty, "rids": _rids73, "fd_state": _fds73.get("state"),
                 "fd_enforced": _fds73.get("key_enforced"), "sls_ids": [m.get("id") for m in _sls.get("models") or []],
                 "log": _log_site[:12]})
+
+            # 73e2. Key ON: runtime config holds exactly one key; unload and benchmark chat calls carry the key.
+            _n73b = len(_rlog73())
+            _rt_one = [x for x in _rt73.read_text(encoding="utf-8").splitlines() if x.strip().startswith("- ")]
+            _unl73 = _svc73.unload_models(wait_s=2.0)
+            _bt1 = []
+            _brun_full = _svc73.benchmarks._full_chat("bubba-4b", [{"role": "user", "content": "hi"}], 8, _bt1, timeout=10)
+            _bt2 = []
+            _brun_pub = _svc73.benchmarks._public_chat("bubba-4b", [{"role": "user", "content": "hi"}], 8, _bt2, timeout=10)
+            _log_b = _rlog73()[_n73b:]
+            _full_msg = ((_brun_full.get("choices") or [{}])[0].get("message") or {}) if isinstance(_brun_full, dict) else {}
+            ck("sa73_unload_benchmark_chat_and_one_key",
+               len(_rt_one) == 1 and _rt_one[0] == '  - "%s"' % _k2
+               and _unl73.get("ok") is True and _unl73.get("post_status") == 200 and _unl73.get("confirmed") is True
+               and _full_msg.get("content") == "fake serving reply" and len(_bt1) == 1
+               and isinstance(_brun_pub, tuple) and _brun_pub[0] == "fake serving reply" and len(_bt2) == 1
+               and "REQ POST /api/models/unload 200" in _log_b
+               and _log_b.count("REQ POST /v1/chat/completions 200") == 2 and _log_b.count(" 401") == 0,
+               {"rt_keys": _rt_one, "unload": {k: _unl73.get(k) for k in ("ok", "post_status", "confirmed", "error")},
+                "full": str(_full_msg.get("content"))[:40], "pub": str((_brun_pub or [None])[0])[:40],
+                "timings": [len(_bt1), len(_bt2)], "log": _log_b[:14]})
 
             # 73f. Site key missing or wrong: plain error with the next step in status, state, readiness and chat.
             _good_key = _k2

@@ -2248,6 +2248,27 @@ def serving_auth_unit_checks(checks):
             and p_ok.get("key_sent") is True and p_ok.get("running") == []
             and p_bad.get("online") is False and p_bad.get("unauthorized") is True and p_bad.get("key_sent") is True
             and h_no is False and h_ok is True)
+        with tempfile.TemporaryDirectory(prefix="bubba_guard73h_", dir=str(bp.TEMP)) as td_h:
+            cfg_h = Path(td_h) / "config"
+            cfg_h.mkdir(parents=True, exist_ok=True)
+            sa.ensure_auth(cfg_h)
+            sa.save_auth(cfg_h, True, key)
+            import phase3_common as p3
+            old_port, old_dir = p3.SWAP_PORT, p3.SERVING_CONFIG_DIR
+            p3.SWAP_PORT, p3.SERVING_CONFIG_DIR = port, cfg_h
+            try:
+                st_h, body_h, _e_h = p3.http_request("GET", base + "/running", timeout=5)
+                ok_h = p3.health_ok(port, timeout=3.0)
+                st_m, body_m, _e_m = p3.http_request("GET", base + "/v1/models", timeout=5)
+                sa.save_auth(cfg_h, False, key)
+                st_off, _b_off, _e_off = p3.http_request("GET", base + "/running", timeout=5)
+                ok_off = p3.health_ok(port, timeout=3.0)
+            finally:
+                p3.SWAP_PORT, p3.SERVING_CONFIG_DIR = old_port, old_dir
+            checks["guard_phase3_common_helpers_send_serving_key"] = (
+                st_h == 200 and isinstance(body_h, dict) and body_h.get("running") == [] and ok_h is True
+                and st_m == 200 and [m.get("id") for m in (body_m or {}).get("data") or []] == ["m-a"]
+                and st_off == 401 and ok_off is False)
     finally:
         srv.shutdown()
         srv.server_close()
