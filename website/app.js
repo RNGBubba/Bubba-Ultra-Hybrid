@@ -59,7 +59,8 @@ const state = {
   bmChecked: {},
   bmStarting: false,
   bmOptsBusy: false,
-  bmOptsAt: 0
+  bmOptsAt: 0,
+  fd: { data: null, busy: false, kind: '', message: '', messageError: false }
 };
 
 function el(tag, props = {}, ...kids) {
@@ -260,14 +261,21 @@ function initTabs() {
 
 async function loadStatus(force = false) {
   try {
-    const s = await fetchJson('/api/status' + (force ? '?fresh=1' : ''));
+    const [s, fd] = await Promise.all([
+      fetchJson('/api/status' + (force ? '?fresh=1' : '')),
+      fetchJson('/api/llama-swap/status').catch(() => null)
+    ]);
     state.status = s;
+    if (fd && fd.front_door) state.fd.data = fd.front_door;
     renderStatus(s);
+    renderFrontDoor();
   } catch (e) {
     setPill($('#status-pill'), 'STATUS UNAVAILABLE', 'pill-bad');
     $('#hero-swap-state').textContent = 'status API unreachable';
     $('#hero-gpu').textContent = 'GPU state unavailable';
     $('#hero-ram').textContent = 'RAM state unavailable';
+    state.fd.data = null;
+    renderFrontDoor();
   }
 }
 
@@ -367,12 +375,12 @@ function renderModels(swap, models, runningIds) {
 
   if (!swap.online) {
     summary.append(
-      el('span', { class: 'summary-tag' }, el('i', { class: 'dot offline' }), 'llama-swap front offline'),
+      el('span', { class: 'summary-tag' }, el('i', { class: 'dot offline' }), 'front door not running'),
       el('span', { class: 'summary-tag' }, 'expected at 127.0.0.1:8080')
     );
     grid.append(el('article', { class: 'model-card' },
       el('div', { class: 'model-top' }, el('div', {}, el('div', { class: 'model-id' }, 'llama-swap'), el('div', { class: 'model-name' }, 'Front door not running'))),
-      el('p', { class: 'model-role' }, 'Start llama-swap with config/llama-swap.yaml to see all seven model IDs and their live status.')
+      el('p', { class: 'model-role' }, 'Press Start llama-swap in the Front door box above to see all seven model IDs and their live status here.')
     ));
   } else {
     summary.append(
@@ -2073,6 +2081,143 @@ function renderBmCompare(data, box) {
   box.append(el('p', { class: 'ft-hint' }, data.note || ''));
 }
 
+/* ---------------- Front door control ---------------- */
+
+function fdPillText(st) {
+  if (st === 'running') return 'running';
+  if (st === 'starting') return 'starting';
+  if (st === 'foreign') return 'not ours';
+  if (st === 'port_taken') return 'port in use';
+  return 'not running';
+}
+
+function renderFrontDoor() {
+  const detail = $('#fd-detail');
+  if (!detail) return;
+  const dot = $('#fd-dot');
+  const pill = $('#fd-pill');
+  const pillText = $('#fd-pill-text');
+  const startBtn = $('#fd-start');
+  const stopBtn = $('#fd-stop');
+  if (state.fd.busy) {
+    startBtn.hidden = true;
+    stopBtn.hidden = true;
+    dot.className = 'dot loading';
+    pill.className = 'status-pill loading';
+    pillText.textContent = state.fd.kind === 'stopping' ? 'stopping' : 'starting';
+    detail.textContent = state.fd.message || 'Working on the front door...';
+    detail.className = 'front-door-detail';
+    return;
+  }
+  const d = state.fd.data;
+  if (!d) {
+    dot.className = 'dot offline';
+    pill.className = 'status-pill';
+    pillText.textContent = 'unknown';
+    startBtn.hidden = true;
+    stopBtn.hidden = true;
+    detail.textContent = 'Front door state could not be read. Press Refresh.';
+    detail.className = 'front-door-detail is-error';
+    return;
+  }
+  const st = d.state || 'stopped';
+  const port = d.port || 8080;
+  const running = st === 'running';
+  const starting = st === 'starting';
+  const stopped = st === 'stopped';
+  dot.className = 'dot ' + (running ? 'online' : starting ? 'loading' : 'offline');
+  pill.className = 'status-pill ' + (running ? 'ready' : starting ? 'loading' : '');
+  pillText.textContent = fdPillText(st);
+  startBtn.hidden = !stopped;
+  startBtn.disabled = !stopped;
+  stopBtn.hidden = !(running || starting);
+  stopBtn.disabled = false;
+  let text;
+  let isError = false;
+  if (running) {
+    const ver = d.version && d.version !== 'unknown' ? 'version ' + d.version : 'version unknown';
+    const count = Number(d.model_count || 0);
+    const loaded = Number(d.running_count || 0);
+    text = `Running · llama-swap ${ver} · ${count} model${count === 1 ? '' : 's'} · ${loaded} loaded. `
+      + (count ? `${count} model ID${count === 1 ? '' : 's'} listed below with live status.` : 'No model IDs were returned by /v1/models.');
+  } else if (starting) {
+    text = `llama-swap (pid ${d.recorded_pid || 'unknown'}) is running on port ${port} but does not answer healthy yet. Wait a moment and press Refresh, or press Stop llama-swap to stop it.`;
+  } else if (stopped) {
+    text = `Not running. Press Start llama-swap to open port ${port}. No model is loaded by this step; a model loads on the first request that asks for it.`;
+  } else if (st === 'foreign') {
+    text = d.message || `Port ${port} already answers as a llama-swap that this launcher did not start. This site will not stop it.`;
+    isError = true;
+  } else {
+    text = d.message || `Port ${port} is in use by another program. This site will not touch it.`;
+    isError = true;
+  }
+  if (state.fd.message) {
+    text += ' ' + state.fd.message;
+    if (state.fd.messageError) isError = true;
+  }
+  detail.textContent = text;
+  detail.className = 'front-door-detail' + (isError ? ' is-error' : '');
+}
+
+async function handleFrontDoorStart() {
+  if (state.fd.busy) return;
+  const d = state.fd.data || {};
+  const port = d.port || 8080;
+  const waitS = d.start_timeout_s || 40;
+  state.fd.busy = true;
+  state.fd.kind = 'starting';
+  state.fd.message = `Starting llama-swap... waiting for 127.0.0.1:${port} to answer healthy (up to ${waitS} s).`;
+  state.fd.messageError = false;
+  renderFrontDoor();
+  try {
+    const res = await fetchJson('/api/llama-swap/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }, 90000);
+    state.fd.busy = false;
+    if (res && res.front_door) state.fd.data = res.front_door;
+    state.fd.message = res && res.already_running ? 'llama-swap was already running.' : '';
+    state.fd.messageError = false;
+    showToast(res && res.already_running ? 'llama-swap is already running.' : 'llama-swap started.');
+    renderFrontDoor();
+    await loadStatus(true);
+  } catch (e) {
+    state.fd.busy = false;
+    state.fd.message = e.message || 'Could not start llama-swap.';
+    state.fd.messageError = true;
+    showToast(state.fd.message, true);
+    renderFrontDoor();
+    try { await loadStatus(true); } catch (_) { /* status stays on its own error line */ }
+  }
+}
+
+async function handleFrontDoorStop() {
+  if (state.fd.busy) return;
+  state.fd.busy = true;
+  state.fd.kind = 'stopping';
+  state.fd.message = 'Stopping llama-swap...';
+  state.fd.messageError = false;
+  renderFrontDoor();
+  try {
+    const res = await fetchJson('/api/llama-swap/stop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }, 30000);
+    state.fd.busy = false;
+    if (res && res.front_door) state.fd.data = res.front_door;
+    state.fd.message = res && res.already_stopped ? 'llama-swap was already stopped.' : '';
+    state.fd.messageError = false;
+    showToast(res && res.already_stopped ? 'llama-swap was already stopped.' : 'llama-swap stopped.');
+    renderFrontDoor();
+    await loadStatus(true);
+  } catch (e) {
+    state.fd.busy = false;
+    state.fd.message = e.message || 'Could not stop llama-swap.';
+    state.fd.messageError = true;
+    showToast(state.fd.message, true);
+    renderFrontDoor();
+    try { await loadStatus(true); } catch (_) { /* status stays on its own error line */ }
+  }
+}
+
 /* ---------------- Actions ---------------- */
 
 function armUnloadButton() {
@@ -2124,10 +2269,18 @@ async function refreshAll(show = false) {
 }
 
 function bindEvents() {
-  $('#refresh-btn').addEventListener('click', () => refreshAll(true));
+  $('#refresh-btn').addEventListener('click', () => {
+    state.fd.message = '';
+    state.fd.messageError = false;
+    refreshAll(true);
+  });
   $('#graph-refresh').addEventListener('click', () => loadGraph());
   $('#folders-refresh').addEventListener('click', () => loadFolders());
   $('#unload-btn').addEventListener('click', handleUnload);
+  const fdStart = $('#fd-start');
+  if (fdStart) fdStart.addEventListener('click', handleFrontDoorStart);
+  const fdStop = $('#fd-stop');
+  if (fdStop) fdStop.addEventListener('click', handleFrontDoorStop);
   $('#chat-clear').addEventListener('click', clearChat);
 
   $('#chat-form').addEventListener('submit', (ev) => {

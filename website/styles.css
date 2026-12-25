@@ -1308,3 +1308,28 @@ select {
   .bm-table { font-size: 12px; }
   .bm-table th, .bm-table td { padding: 6px 5px; }
 }
+
+/* ---------- Front door control (Models tab) ---------- */
+.front-door {
+  margin: 0 0 18px;
+  padding: 16px 18px 17px;
+  background: var(--sheet);
+  border: 1px solid var(--ink);
+  border-top: 4px solid var(--ink);
+  border-left: 5px solid var(--vermilion);
+  border-radius: 2px;
+  box-shadow: 4px 4px 0 rgba(28, 27, 21, 0.1);
+}
+.front-door-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.front-door-kicker { margin: 0; color: var(--vermilion); font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; }
+.front-door-head h3 { margin: 4px 0 0; font-family: var(--serif); font-size: 26px; font-weight: 400; line-height: 1.05; }
+.front-door-plain { margin: 0 0 8px; max-width: 82ch; color: var(--ink-soft); font-size: 13.5px; line-height: 1.58; overflow-wrap: anywhere; }
+.front-door-detail { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.front-door-detail.is-error { color: var(--vermilion-deep); }
+.front-door-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.front-door-actions .btn { min-height: 36px; }
+@media (max-width: 560px) {
+  .front-door { padding: 14px 13px 15px; }
+  .front-door-head h3 { font-size: 23px; }
+  .front-door-actions .btn { width: 100%; }
+}

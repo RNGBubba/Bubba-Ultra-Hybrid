@@ -8,6 +8,9 @@ It serves the local static website from the website folder set in config/paths.j
   GET  /health               service health
   GET  /api/status           combined state: llama-swap models + memory/J-Space/graph + GPU/RAM
   GET  /api/models           llama-swap model state (/v1/models, /running, /health)
+  GET  /api/llama-swap/status front door (llama-swap) state, version, model count and ownership
+  POST /api/llama-swap/start  start llama-swap with the launcher command and config/llama-swap.yaml
+  POST /api/llama-swap/stop   stop only a llama-swap recorded by this launcher (Stop-Bubba rules)
   GET  /api/services         memory (8084), J-Space (8087) and graph (8088) health/stats/tools
   GET  /api/graph            read-only notes, links and the two-hop path from the graph database
   GET  /api/paths            folder settings from config/paths.json with exists/writable checks
@@ -70,6 +73,7 @@ import bubba_paths as bp  # noqa: E402
 import benchmark_service as bm  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import service_guard as sg  # noqa: E402
+import stop_bubba as sb  # noqa: E402
 from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
 
 ROOT = bp.ROOT
@@ -146,8 +150,20 @@ def health_payload_ok(body, expected_service=None, expected_port=None):
 
 
 def swap_health_ok(body):
-    """True only when llama-swap /health is a JSON object with status ok."""
-    return isinstance(body, dict) and body.get("status") == "ok"
+    """True when llama-swap /health is healthy: plain "OK" (v284) or JSON {"status": "ok"}.
+
+    llama-swap v284 GET /health writes the plain text "OK" (internal/server/api.go
+    handleHealth); local stubs and older checks answer {"status": "ok"}. Every caller
+    still confirms the llama-swap /running shape (a JSON object with a "running" list)
+    or the /v1/models list before it trusts the rest of the API.
+    """
+    if isinstance(body, dict):
+        return body.get("status") == "ok"
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", errors="replace")
+    if isinstance(body, str):
+        return body.strip().lower() == "ok"
+    return False
 
 
 def swap_running_shape(base, timeout=2.0):
@@ -265,6 +281,381 @@ def norm_bool(value, default=False):
     return default
 
 
+SWAP_LISTEN_HOST = "127.0.0.1"
+
+
+def front_door_message(st):
+    """One plain sentence for a front door state (shown in the site and logs)."""
+    port = st.get("port")
+    owner = st.get("owner_pid")
+    rec = st.get("recorded_pid")
+    state = st.get("state")
+    if state == "stopped":
+        return "Front door not running."
+    if state == "running":
+        return f"llama-swap {st.get('version')} is running on 127.0.0.1:{port}."
+    if state == "foreign":
+        return (f"Port {port} already answers as a llama-swap that this launcher did not start "
+                f"(pid {owner or 'unknown'}). This site will not stop it.")
+    if state == "starting":
+        return (f"llama-swap (pid {rec}) is running but does not answer healthy on 127.0.0.1:{port} yet. "
+                f"Wait a moment, then press Refresh, or press Stop llama-swap to stop it.")
+    if rec and st.get("owned"):
+        return (f"Port {port} is in use by pid {owner or 'unknown'}, not the recorded llama-swap pid {rec}. "
+                f"This site will not touch that program.")
+    return (f"Port {port} on 127.0.0.1 is already in use by pid {owner or 'unknown'} (not llama-swap). "
+            f"This site will not start or stop that program.")
+
+
+class FrontDoor:
+    """Start, stop and report the llama-swap front door with the launcher's rules.
+
+    Start reuses the exact launcher command and flags from scripts/start_bubba.py:
+      <swap_bin> -config <config/llama-swap.yaml> -listen 127.0.0.1:<port>
+    and records the PID in logs/bubba-pids.json under "llama_swap" with its image
+    path and config path (the same entry shape start_bubba.py writes). Starting
+    llama-swap never loads a model: llama-swap starts a model server only when the
+    first request for that model arrives.
+
+    Stop applies the Stop-Bubba.cmd rules from scripts/stop_bubba.py: the recorded
+    PID must be alive, the live image path must equal the recorded image path, the
+    command line must contain the recorded config path, and a listener on the port
+    must be that recorded PID. It never kills a process this launcher did not start
+    and never kills by image name.
+
+    Start refuses while a fine-tune run or a model export uses the GPU, while the
+    port is held by another program, and while our own recorded process is still
+    starting. build_command is a test seam only: production leaves it None and uses
+    argv() (the launcher command).
+    """
+
+    def __init__(self, root, port=None, swap_bin=None, config_path=None, pid_file=None,
+                 log_path=None, start_timeout_s=40.0, stop_timeout_s=12.0, version=None,
+                 build_command=None, finetune=None, benchmarks=None):
+        self.root = Path(root)
+        self.port = int(port if port is not None else sg.PORTS["llama_swap"])
+        self.swap_bin = Path(swap_bin) if swap_bin is not None else (
+            self.root / "tools" / "llama-swap" / "v284" / "llama-swap.exe")
+        self.config_path = Path(config_path) if config_path is not None else (
+            self.root / "config" / "llama-swap.yaml")
+        self.pid_file = Path(pid_file) if pid_file is not None else (
+            self.root / "logs" / "bubba-pids.json")
+        self.log_path = Path(log_path) if log_path is not None else (
+            self.root / "logs" / "bubba-llama-swap.stdout.log")
+        self.start_timeout_s = float(start_timeout_s)
+        self.stop_timeout_s = float(stop_timeout_s)
+        name = self.swap_bin.parent.name
+        self.version = str(version) if version else (
+            name if name[:1] == "v" and name[1:].isdigit() else "unknown")
+        self.build_command = build_command
+        self.finetune = finetune
+        self.benchmarks = benchmarks
+        self._op_lock = threading.Lock()
+        self._pid_lock = threading.Lock()
+
+    # ---------- paths, command and PID record ----------
+
+    def url(self):
+        return f"http://{SWAP_LISTEN_HOST}:{self.port}"
+
+    def argv(self):
+        """The launcher command: same binary, config and flags as start_bubba.py."""
+        return [str(self.swap_bin.resolve()), "-config", str(self.config_path.resolve()),
+                "-listen", f"{SWAP_LISTEN_HOST}:{self.port}"]
+
+    def _command(self):
+        if self.build_command is not None:
+            return [str(x) for x in self.build_command(str(self.swap_bin.resolve()),
+                                                       str(self.config_path.resolve()), self.port)]
+        return self.argv()
+
+    def _read_pids(self):
+        try:
+            data = json.loads(self.pid_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_pids(self, data):
+        self.pid_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.pid_file.with_name(self.pid_file.name + f".tmp{os.getpid()}")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(tmp, self.pid_file)
+
+    def _record_entry(self, entry):
+        with self._pid_lock:
+            data = self._read_pids()
+            data["llama_swap"] = entry
+            self._write_pids(data)
+
+    def _drop_entry_if_pid(self, pid):
+        with self._pid_lock:
+            data = self._read_pids()
+            ent = data.get("llama_swap")
+            if isinstance(ent, dict) and str(ent.get("pid")) == str(pid):
+                data.pop("llama_swap", None)
+                self._write_pids(data)
+
+    def _recorded(self):
+        entry = self._read_pids().get("llama_swap")
+        return entry if isinstance(entry, dict) else {}
+
+    def _owned_recorded(self):
+        """Return (recorded_pid, owned, why, entry) for the llama_swap PID record."""
+        entry = self._recorded()
+        try:
+            pid = int(entry["pid"]) if entry.get("pid") else None
+        except Exception:
+            pid = None
+        if not pid:
+            return None, False, "no recorded llama-swap pid", {}
+        if not sb.pid_alive(pid):
+            return pid, False, "process is gone", entry
+        ok, why = sb.recorded_owned(entry)
+        return pid, bool(ok), why, entry
+
+    def _port_open(self):
+        return sg.port_open(self.port, SWAP_LISTEN_HOST, timeout=0.6)
+
+    def _owner(self):
+        return sg.port_owner(self.port)
+
+    def _seconds_text(self):
+        secs = self.start_timeout_s
+        return str(int(secs)) if float(secs).is_integer() else f"{secs:g}"
+
+    # ---------- state ----------
+
+    def status(self):
+        """Report the front door from the port, the health calls and the PID record."""
+        port = self.port
+        rec_pid, owned, owned_why, _entry = self._owned_recorded()
+        open_ = self._port_open()
+        owner = self._owner() if open_ else None
+        answering = sg.swap_healthy(port) if open_ else False
+        if not open_ and not owned:
+            state = "stopped"
+        elif not open_ and owned:
+            state = "starting"
+        elif answering and owned and owner == rec_pid:
+            state = "running"
+        elif answering and not owned:
+            state = "foreign"
+        elif answering and owned and owner != rec_pid:
+            state = "port_taken"
+        elif owned and owner in (None, rec_pid):
+            state = "starting"
+        else:
+            state = "port_taken"
+        out = {
+            "ok": True, "port": port, "url": self.url(), "version": self.version,
+            "state": state, "online": bool(state == "running"),
+            "answering": bool(answering), "port_open": bool(open_),
+            "owner_pid": owner, "recorded_pid": rec_pid,
+            "owned": bool(owned), "owned_check": owned_why,
+            "start_timeout_s": self.start_timeout_s,
+            "swap_bin": str(self.swap_bin), "config_path": str(self.config_path),
+            "log_path": str(self.log_path),
+        }
+        out["message"] = front_door_message(out)
+        return out
+
+    # ---------- start ----------
+
+    def _gpu_busy_reason(self):
+        """Plain reason when a fine-tune run or export is using the GPU, else None."""
+        ft_svc = self.finetune
+        if ft_svc is None:
+            return None
+        lock = getattr(ft_svc, "_export_lock", None)
+        if lock is not None and callable(getattr(lock, "locked", None)) and lock.locked():
+            return "a model export or embedder switch is running"
+        try:
+            runs = ft_svc.list_runs().get("runs", [])
+        except Exception as e:
+            return f"the trainer state could not be read ({type(e).__name__}: {e})"
+        for r in runs:
+            if not isinstance(r, dict):
+                continue
+            rid = r.get("run_id") or "unknown"
+            state = str(r.get("state") or "")
+            auto = r.get("auto_export") if isinstance(r.get("auto_export"), dict) else {}
+            if auto.get("status") == "running" or state == "exporting":
+                return f"fine-tune run {rid} is exporting a model"
+            if state in ("running", "queued") and r.get("engine") != "dry_run":
+                return f"fine-tune run {rid} is training"
+        return None
+
+    def start(self):
+        if not self._op_lock.acquire(blocking=False):
+            return {"ok": False, "http_status": 409,
+                    "error": "llama-swap is already being started or stopped; wait for that to finish and try again."}
+        try:
+            return self._start_locked()
+        finally:
+            self._op_lock.release()
+
+    def _start_locked(self):
+        port = self.port
+        busy = self._gpu_busy_reason()
+        if busy:
+            return {"ok": False, "http_status": 409, "busy": True,
+                    "error": (f"Cannot start llama-swap while {busy}. Wait for it to finish or stop it, "
+                              f"then press Start llama-swap again.")}
+        rec_pid, rec_owned, _why, _entry = self._owned_recorded()
+        open_ = self._port_open()
+        if open_:
+            owner = self._owner()
+            answering = sg.swap_healthy(port)
+            if answering and rec_owned and owner == rec_pid:
+                return {"ok": True, "http_status": 200, "started": False, "already_running": True,
+                        "pid": rec_pid, "front_door": self.status()}
+            if answering:
+                return {"ok": False, "http_status": 409,
+                        "error": (f"Port {port} already answers as a llama-swap that this launcher did not start "
+                                  f"(pid {owner or 'unknown'}). This site will not control it.")}
+            if rec_owned and owner == rec_pid:
+                return {"ok": False, "http_status": 409,
+                        "error": (f"llama-swap (pid {rec_pid}) is already starting on 127.0.0.1:{port} and does not "
+                                  f"answer healthy yet. Wait a moment, then press Refresh.")}
+            return {"ok": False, "http_status": 409,
+                    "error": (f"Port {port} on 127.0.0.1 is already in use by pid {owner or 'unknown'} "
+                              f"(not llama-swap). Stop that program first; llama-swap was not started.")}
+        if rec_owned:
+            return {"ok": False, "http_status": 409,
+                    "error": (f"llama-swap (pid {rec_pid}) is already running but port {port} is not open yet. "
+                              f"Wait a moment, then press Refresh, or press Stop llama-swap to stop it.")}
+        if not self.swap_bin.is_file():
+            return {"ok": False, "http_status": 409, "error": f"llama-swap not found: {self.swap_bin}"}
+        if not self.config_path.is_file():
+            return {"ok": False, "http_status": 409,
+                    "error": (f"llama-swap config not found: {self.config_path}. "
+                              f"Run: python -B scripts/phase3_slot_config.py")}
+        cmd = self._command()
+        image = str(Path(cmd[0]).resolve())
+        config_abs = str(self.config_path.resolve())
+        try:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            logf = open(self.log_path, "w", encoding="utf-8", errors="replace")
+            try:
+                proc = subprocess.Popen(cmd, cwd=str(self.root), stdout=logf, stderr=subprocess.STDOUT,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            finally:
+                logf.close()
+        except Exception as e:
+            return {"ok": False, "http_status": 500,
+                    "error": f"Could not start llama-swap: {type(e).__name__}: {e}"}
+        entry = {"pid": proc.pid, "port": port, "log": str(self.log_path),
+                 "image": image, "config": config_abs}
+        try:
+            self._record_entry(entry)
+        except Exception as e:
+            sb.taskkill_pid(proc.pid, tree=True)
+            return {"ok": False, "http_status": 500,
+                    "error": (f"llama-swap started (pid {proc.pid}) but its PID could not be recorded in "
+                              f"{self.pid_file}: {type(e).__name__}: {e}. The process was stopped again.")}
+        t0 = time.perf_counter()
+        deadline = t0 + max(0.0, self.start_timeout_s)
+        healthy = False
+        while True:
+            if proc.poll() is not None:
+                break
+            if sg.swap_healthy(port):
+                healthy = True
+                break
+            if time.perf_counter() >= deadline:
+                break
+            time.sleep(0.2)
+        if healthy and proc.poll() is None:
+            return {"ok": True, "http_status": 200, "started": True, "already_running": False,
+                    "pid": proc.pid, "elapsed_s": round(time.perf_counter() - t0, 2),
+                    "front_door": self.status()}
+        if proc.poll() is not None:
+            self._drop_entry_if_pid(proc.pid)
+            return {"ok": False, "http_status": 502, "exited": True, "pid": proc.pid,
+                    "exit_code": proc.returncode,
+                    "error": (f"llama-swap exited before it answered healthy on 127.0.0.1:{port} "
+                              f"(exit code {proc.returncode}). See {self.log_path}.")}
+        return {"ok": False, "http_status": 504, "timeout": True, "pid": proc.pid,
+                "error": (f"llama-swap started (pid {proc.pid}) but did not answer healthy on 127.0.0.1:{port} "
+                          f"within {self._seconds_text()} s. See {self.log_path}. "
+                          f"Press Stop llama-swap to stop it, or Refresh to check again."),
+                "front_door": self.status()}
+
+    # ---------- stop (Stop-Bubba ownership rules) ----------
+
+    def _model_ports(self):
+        """Child model ports named by proxy: lines in the llama-swap config (8081-8083)."""
+        ports = []
+        try:
+            text = self.config_path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            return ports
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("proxy:") and "127.0.0.1:" in s:
+                try:
+                    p = int(s.rsplit(":", 1)[1].strip().strip('"').strip("'"))
+                except Exception:
+                    continue
+                if p != self.port and p not in ports:
+                    ports.append(p)
+        return ports
+
+    def stop(self):
+        if not self._op_lock.acquire(blocking=False):
+            return {"ok": False, "http_status": 409,
+                    "error": "llama-swap is already being started or stopped; wait for that to finish and try again."}
+        try:
+            return self._stop_locked()
+        finally:
+            self._op_lock.release()
+
+    def _stop_locked(self):
+        port = self.port
+        entry = self._recorded()
+        try:
+            pid = int(entry["pid"]) if entry.get("pid") else None
+        except Exception:
+            pid = None
+        if not pid:
+            if self._port_open():
+                owner = self._owner()
+                return {"ok": False, "http_status": 409,
+                        "error": (f"Port {port} is open (pid {owner or 'unknown'}) but no llama-swap is recorded "
+                                  f"as started by this launcher; stopped nothing.")}
+            return {"ok": True, "http_status": 200, "stopped": False, "already_stopped": True, "port": port}
+        info = sb.process_info(pid)
+        if info is not None:
+            ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+            if not ok:
+                return {"ok": False, "http_status": 409,
+                        "error": f"llama-swap pid {pid} was not started by this launcher ({why}); not stopped."}
+            port_open = self._port_open()
+            owner = self._owner() if port_open else None
+            if port_open and owner != pid:
+                return {"ok": False, "http_status": 409,
+                        "error": (f"Port {port} is owned by pid {owner or 'unknown'}, not the recorded llama-swap "
+                                  f"pid {pid}; not stopped.")}
+            sb.taskkill_pid(pid, tree=True)
+            wait_ports = [port] + self._model_ports()
+            if not sb.wait_ports_closed(wait_ports, seconds=self.stop_timeout_s):
+                still = [str(p) for p in wait_ports if sb.port_open(p)]
+                return {"ok": False, "http_status": 504, "pid": pid,
+                        "error": (f"llama-swap pid {pid} was stopped but these ports are still open: "
+                                  f"{', '.join(still)}. Another program may hold them; check before you start again.")}
+            self._drop_entry_if_pid(pid)
+            return {"ok": True, "http_status": 200, "stopped": True, "already_stopped": False,
+                    "pid": pid, "port": port}
+        self._drop_entry_if_pid(pid)
+        if self._port_open():
+            owner = self._owner()
+            return {"ok": False, "http_status": 409,
+                    "error": (f"Recorded llama-swap pid {pid} is gone, but port {port} is still open "
+                              f"(pid {owner or 'unknown'}); stopped nothing.")}
+        return {"ok": True, "http_status": 200, "stopped": False, "already_stopped": True, "port": port}
+
+
 class WebsiteService:
     def __init__(self, config_path, host=None, port=None, static_dir=None, data_dir=None,
                  log_file=None, request_log=None):
@@ -342,6 +733,7 @@ class WebsiteService:
             finetune_service=self.finetune,
             config_path=self.root / "config" / "benchmark-tests.json",
             ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)))
+        self.front_door = FrontDoor(self.root, finetune=self.finetune, benchmarks=self.benchmarks)
 
         self.request_timeout_s = int(svc.get("request_timeout_s", 30))
         self.chat_timeout_s = int(svc.get("chat_timeout_s", 300))
@@ -1022,6 +1414,44 @@ class WebsiteService:
         self.log(f"unload_models post_status={post_status} confirmed={confirmed} unload_s={out['unload_s']} running={running_txt}")
         return out
 
+    # ---------- front door (llama-swap) control ----------
+
+    def front_door_status(self):
+        """Front door process state plus the live model count when it answers."""
+        st = self.front_door.status()
+        if st.get("answering"):
+            swap = self.get_llama_swap_state()
+            ids = [str(m.get("id")) for m in (swap.get("models") or []) if m.get("id")]
+            st["swap_online"] = bool(swap.get("online"))
+            st["model_count"] = len(ids)
+            st["model_ids"] = ids
+            st["running_ids"] = list(swap.get("running_ids") or [])
+            st["running_count"] = len(st["running_ids"])
+        else:
+            st["swap_online"] = False
+            st["model_count"] = 0
+            st["model_ids"] = []
+            st["running_ids"] = []
+            st["running_count"] = 0
+        st["message"] = front_door_message(st)
+        return st
+
+    def front_door_start(self):
+        res = self.front_door.start()
+        if res.get("ok"):
+            res["front_door"] = self.front_door_status()
+        self.log(f"front door start ok={res.get('ok')} started={res.get('started')} "
+                 f"already_running={res.get('already_running')} error={clip(res.get('error'), 160) if res.get('error') else None}")
+        return res
+
+    def front_door_stop(self):
+        res = self.front_door.stop()
+        if res.get("ok"):
+            res["front_door"] = self.front_door_status()
+        self.log(f"front door stop ok={res.get('ok')} stopped={res.get('stopped')} "
+                 f"already_stopped={res.get('already_stopped')} error={clip(res.get('error'), 160) if res.get('error') else None}")
+        return res
+
     def shutdown(self, server=None, delay=0.0):
         """Cancel active work, stop fine-tune workers and close the HTTP server."""
         if delay:
@@ -1170,6 +1600,9 @@ def make_handler(service):
                 elif path == "/api/models":
                     swap = service.get_llama_swap_state()
                     self._send_json(200, {"ok": True, "time": now_str(), "llama_swap": swap}, action="models")
+                elif path == "/api/llama-swap/status":
+                    self._send_json(200, {"ok": True, "time": now_str(),
+                                          "front_door": service.front_door_status()}, action="front_door_status")
                 elif path == "/api/services":
                     self._send_json(200, {"ok": True, "time": now_str(),
                                           "services": service.get_services_state()}, action="services")
@@ -1227,7 +1660,8 @@ def make_handler(service):
                                       "/api/finetune/browse", "/api/benchmarks/options",
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
                                       "/api/benchmarks/run", "/api/chat", "/api/models/unload",
-                                      "/admin/shutdown"],
+                                      "/api/llama-swap/status", "/api/llama-swap/start",
+                                      "/api/llama-swap/stop", "/admin/shutdown"],
                         "note": "Static site and API are loopback-only. No external assets or CDNs.",
                     }, action="docs")
                 else:
@@ -1288,6 +1722,18 @@ def make_handler(service):
                     action = "unload_models"
                     unload = service.unload_models()
                     self._send_json(200 if unload.get("ok") else 502, unload, action=action)
+                elif path == "/api/llama-swap/start":
+                    action = "front_door_start"
+                    res = service.front_door_start()
+                    code = res.pop("http_status", 200 if res.get("ok") else 409)
+                    self._send_json(code, res, action=action,
+                                    extra={"fd_state": (res.get("front_door") or {}).get("state")})
+                elif path == "/api/llama-swap/stop":
+                    action = "front_door_stop"
+                    res = service.front_door_stop()
+                    code = res.pop("http_status", 200 if res.get("ok") else 409)
+                    self._send_json(code, res, action=action,
+                                    extra={"fd_state": (res.get("front_door") or {}).get("state")})
                 elif path == "/api/paths":
                     action = "paths_save"
                     self._send_json(200, service.save_folder(body), action=action)

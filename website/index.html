@@ -221,9 +221,24 @@
           <button id="unload-btn" class="btn btn-danger btn-sm" type="button">Unload llama-swap models</button>
         </div>
       </div>
+      <div id="front-door" class="front-door" role="region" aria-labelledby="front-door-title">
+        <div class="front-door-head">
+          <div>
+            <p class="front-door-kicker">Front door · llama-swap :8080</p>
+            <h3 id="front-door-title">Front door</h3>
+          </div>
+          <span id="fd-pill" class="status-pill"><i class="dot offline" id="fd-dot"></i><span id="fd-pill-text">checking</span></span>
+        </div>
+        <p class="front-door-plain">The front door is the one address the site and apps talk to: <code>127.0.0.1:8080</code>. llama-swap sends each request to the right local model and loads a model only when a request asks for one.</p>
+        <p id="fd-detail" class="front-door-detail">Reading front door state...</p>
+        <div class="front-door-actions">
+          <button id="fd-start" class="btn btn-primary btn-sm" type="button" hidden>Start llama-swap</button>
+          <button id="fd-stop" class="btn btn-danger btn-sm" type="button" hidden>Stop llama-swap</button>
+        </div>
+      </div>
       <div id="models-summary" class="summary-strip">Reading llama-swap...</div>
       <div id="models-grid" class="models-grid"></div>
-      <p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code>. Chat requests load or swap the model set they need. “Unload llama-swap” calls <code>POST /api/models/unload</code>.</p>
+      <p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code>. Chat requests load or swap the model set they need. “Unload llama-swap” calls <code>POST /api/models/unload</code>. The Front door box calls <code>GET /api/llama-swap/status</code>, <code>POST /api/llama-swap/start</code> and <code>POST /api/llama-swap/stop</code>: Start runs the same command as Start-Bubba.cmd with <code>config/llama-swap.yaml</code>, and Stop only stops a llama-swap this launcher started.</p>
     </section>
 
     <section id="services" class="section tab-panel" role="tabpanel" aria-labelledby="tab-services" tabindex="0" hidden>
