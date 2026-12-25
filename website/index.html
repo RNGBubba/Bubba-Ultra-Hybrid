@@ -347,8 +347,12 @@
               <p class="ft-hint">Leave blank to keep checkpoints in the run folder. A picked folder gets a new subfolder for each run, so old checkpoints are never overwritten.</p>
             </div>
             <div class="ft-field">
-              <label for="ft-auto-merge"><input type="checkbox" id="ft-auto-merge" checked> Auto-merge after a completed run <small>default on</small></label>
-              <p class="ft-hint" id="ft-auto-merge-note">When a real run completes, the trainer merges, converts and swaps the new file into the one active model for this part. The old file and config lines are snapshotted into backups/auto-merge for rollback. A failed or stopped run and a dry run never auto-export.</p>
+              <label class="ft-toggle" for="ft-auto-merge">
+                <span><strong>Auto-merge after a completed run</strong><small>default on</small></span>
+                <input type="checkbox" id="ft-auto-merge" checked>
+                <span class="switch" aria-hidden="true"></span>
+              </label>
+              <p class="ft-hint" id="ft-auto-merge-note">Auto-merge means: when a real training run finishes, the trainer builds the new model file, converts it and swaps it in as the one active file for this part. First it saves a copy of the old file and its config lines (called a snapshot) in <code>backups/auto-merge</code>, so Rollback can put them back. A dry run, failed run or stopped run never does this.</p>
             </div>
             <div class="ft-form-actions">
               <button id="ft-start" class="btn btn-primary btn-sm" type="submit">Start run</button>
@@ -370,11 +374,12 @@
       </div>
       <div class="ledger-grid">
         <div class="ledger-card">
-          <div class="card-head"><span class="card-no">D</span><h3>Current merged models, snapshots and rollback</h3><span class="card-note">backups/auto-merge</span></div>
+          <div class="card-head"><span class="card-no">D</span><h3>Current model files, snapshots and rollback</h3><span class="card-note">backups/auto-merge</span></div>
+          <p class="ft-hint ft-plain">In plain words: each part has one active model file, called its merged file. A snapshot is a saved copy of the old file and its config lines, made before an auto-merge swap so Rollback can put them back.</p>
           <div id="ft-models"><p class="ft-hint">Reading current models...</p></div>
         </div>
       </div>
-      <p class="footnote">Pick the part to train first: the card shows the base weights, whether they are on disk, the download size, the method for this 12 GB card and the export plan. A part whose base weights are missing shows "weights not downloaded yet" and cannot start. Only you start a run, from this button. Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and a trainer command in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session. Auto-merge is on by default: when a real run completes, the trainer exports and swaps the new file into the active model for that part and snapshots the old one for rollback. A failed or stopped run and a dry run never auto-export. The model list card shows each part's current merged file and its snapshots with a Rollback button; the embedder has a separate Switch memory embedder button. It works in this order: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, the path and the database back. Before you press this: stop llama-swap, the site and any other GPU job. The backup lands in backups\auto-merge\embedder_06b\db-&lt;stamp&gt;\memory.db. You can still press Export model files by hand.</p>
+      <p class="footnote">Pick the part to train first: the card shows the base weights, whether they are on disk, the download size, the method for this 12 GB card and the export plan. A part whose base weights are missing shows "weights not downloaded yet" and cannot start. Only you start a run, from this button. Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and a trainer command in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session. Auto-merge is on by default: when a real run completes, the trainer exports the new file and swaps it in as the active model for that part. It first saves a snapshot (a copy of the old file and its config lines) to backups/auto-merge so Rollback can put them back. A failed or stopped run and a dry run never auto-export. Card D shows each part's current merged file and its snapshots with a Rollback button; the embedder has a separate Switch memory embedder button. It works in this order: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, the path and the database back. Before you press it: stop llama-swap and any other GPU job. Keep the site and the memory service running, do not save new memories while the switch runs, and restart the memory service after the embedder export so it loads the new file. The backup lands in backups\auto-merge\embedder_06b\db-&lt;stamp&gt;\memory.db. You can still press Export model files by hand.</p>
     </section>
 
     <section id="benchmarks" class="section tab-panel" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>

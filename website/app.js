@@ -887,13 +887,18 @@ function renderFtModels(data) {
       el('div', {}, el('strong', {}, t.title || id), el('small', {}, `${id} · ${t.kind || ''}`)),
       el('span', { class: 'ft-tag' }, t.active_present ? `${fmtBytes(t.active_bytes)} active` : 'file missing')));
     card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Current merged file'), el('strong', {}, t.active_rel || '—')));
-    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Auto does'), el('strong', {}, t.auto || '—')));
-    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Where it stops'), el('strong', {}, t.owner || '—')));
+    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Auto-merge does'), el('strong', {}, t.auto || '—')));
+    if (!t.needs_embedder_switch) {
+      card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Where it stops'), el('strong', {}, t.owner || '—')));
+    }
     if (t.needs_embedder_switch) {
       const note = pending
         ? `Last switch attempt: ${pending.error || 'done'} (${pending.rolled_back ? 'rolled back' : 'ok'})`
-        : 'Press Switch memory embedder: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, path and database back. Before you press this: stop llama-swap, the site and any other GPU job. The backup lands in backups\auto-merge\embedder_06b\db-<stamp>\memory.db.';
-      card.append(el('p', { class: 'ft-hint' }, note));
+        : 'Press Switch memory embedder: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, path and database back. Before you press this: stop llama-swap and any other GPU job. Keep the site and the memory service running, do not save new memories while the switch runs, and restart the memory service after the embedder export so it loads the new file. The backup lands in backups/auto-merge/embedder_06b/db-<stamp>/memory.db.';
+      const noteBody = pending ? note : note.replace(/^Press Switch memory embedder: /, 'Order: ').replace('Before you press this: stop', 'Stop');
+      card.append(el('div', { class: 'ft-warn', role: 'note' },
+        el('strong', {}, pending ? 'Memory embedder switch' : 'Before you press Switch memory embedder'),
+        el('p', {}, noteBody)));
       card.append(el('div', { class: 'ft-run-actions' },
         el('button', { class: 'btn btn-primary btn-xs', type: 'button', id: 'ft-switch-embedder', onclick: () => ftSwitchEmbedder() }, 'Switch memory embedder')));
     }
@@ -905,7 +910,7 @@ function renderFtModels(data) {
       for (const s of snaps) {
         const row = el('div', { class: 'ft-checkpoint' },
           el('span', {}, `${s.snapshot_id} · run ${s.run_id || '—'} · previous ${s.previously_present ? fmtBytes(s.previous_bytes) : 'none'}${s.rolled_back_at ? ' · rolled back ' + fmtWhen(s.rolled_back_at) : ''}`),
-          el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => ftRollback(id, s.snapshot_id) }, 'Rollback'));
+          el('button', { class: 'btn btn-ghost btn-xs', type: 'button', title: 'Put the old file and config lines back from this snapshot.', onclick: () => ftRollback(id, s.snapshot_id) }, 'Rollback'));
         sBlock.append(row);
       }
     }
@@ -931,7 +936,7 @@ async function ftRollback(target, snapshotId) {
 }
 
 async function ftSwitchEmbedder() {
-  if (!window.confirm('Switch memory embedder? Order: back up memory.db, swap the embed path, re-embed every chunk, run the recall check. Any failure rolls back. Stop llama-swap, the site and any other GPU job before you press OK.')) return;
+  if (!window.confirm('Switch memory embedder? Order: back up memory.db, swap the embed path, re-embed every chunk, run the recall check. Any failure rolls back. Stop llama-swap and any other GPU job before you press OK; keep the site and the memory service running, do not save new memories while the switch runs, and restart the memory service after the embedder export so it loads the new file.')) return;
   try {
     const res = await fetchJson('/api/finetune/embedder/switch', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
@@ -1548,6 +1553,8 @@ function syncBmKind() {
   }
   const fullBox = $('#bm-full-fields');
   if (fullBox) fullBox.hidden = !full;
+  const variantGrid = $('#bm-variant') ? $('#bm-variant').closest('.ft-grid-2') : null;
+  if (variantGrid) variantGrid.classList.toggle('bm-grid-single', full);
   if (full && state.bmOptions) renderBmFullSystem(state.bmOptions);
   if (full && state.bmLoaded && !state.bmStarting && !state.bmOptsBusy) loadBenchmarksOptions();
 }
@@ -1711,8 +1718,9 @@ function updateBmFullModeNote() {
          : (full.message || 'Pick a mode to see whether the full stack is ready.'));
   const stackNote = $('#bm-full-stack-note');
   if (stackNote) {
-    const reasons = (m && !m.ready && Array.isArray(m.reasons) && m.reasons.length)
-      ? ' Missing or busy: ' + m.reasons.join('; ') : '';
+    const extra = (m && !m.ready && Array.isArray(m.reasons) && m.reasons.length)
+      ? m.reasons.filter(r => !msg.includes(r)) : [];
+    const reasons = extra.length ? ' Missing or busy: ' + extra.join('; ') : '';
     stackNote.textContent = msg + (state.bmStarting ? ' Starting the full-system run...' : reasons);
   }
   const btn = $('#bm-full-run-gpu');
@@ -1738,8 +1746,9 @@ async function bmFullStart(dryRun) {
   const picked = (full.modes || []).find(x => x.id === mode);
   if (!dryRun && !(full.available && picked && picked.ready)) {
     const msg = (picked && picked.message) || full.message || 'The full stack is not ready; nothing ran.';
-    const missing = (picked && Array.isArray(picked.reasons) && picked.reasons.length)
-      ? ' Missing or busy: ' + picked.reasons.join('; ') : '';
+    const extraReasons = (picked && Array.isArray(picked.reasons) && picked.reasons.length)
+      ? picked.reasons.filter(r => !msg.includes(r)) : [];
+    const missing = extraReasons.length ? ' Missing or busy: ' + extraReasons.join('; ') : '';
     const sn = $('#bm-full-stack-note');
     if (sn) sn.textContent = msg + missing;
     showToast(msg, true);
@@ -1773,7 +1782,8 @@ async function bmFullStart(dryRun) {
     const reason = data.error || e.message || 'Full-system benchmark request failed';
     const sn = $('#bm-full-stack-note');
     if (sn) {
-      sn.textContent = reason + (Array.isArray(data.reasons) && data.reasons.length ? ' Missing or busy: ' + data.reasons.join('; ') : '');
+      const extraReasons = Array.isArray(data.reasons) && data.reasons.length ? data.reasons.filter(r => !reason.includes(r)) : [];
+      sn.textContent = reason + (extraReasons.length ? ' Missing or busy: ' + extraReasons.join('; ') : '');
     }
     showToast(reason, true);
   } finally {
@@ -1890,7 +1900,7 @@ function bmRunItem(run, full) {
   const item = el('article', { class: 'bm-run-item' },
     el('div', { class: 'bm-run-head' },
       el('strong', {}, full ? (run.mode_label || ('Full system · Mode ' + (run.mode || ''))) : (run.model || 'model')),
-      el('span', { class: 'summary-tag' }, `${run.average_score != null ? run.average_score + ' / 100 avg' : '—'}`)
+      el('span', { class: 'summary-tag' + (run.dry_run ? ' bm-avg-sample' : '') }, run.average_score != null ? (run.dry_run ? `Sample avg ${run.average_score} / 100` : `${run.average_score} / 100 avg`) : '—')
     ),
     el('div', { class: 'ft-run-meta' },
       el('span', { class: 'ft-tag ' + (run.variant === 'fine_tuned' ? 'bm-variant-fine' : 'bm-variant-base') }, run.variant === 'fine_tuned' ? 'Fine-tuned' : 'Base'),
@@ -1909,7 +1919,18 @@ function bmRunItem(run, full) {
       resBox.append(el('div', {}, el('b', {}, 'Mode ' + m.mode), ': ' + (line || 'no resource reading')));
     }
     if (((run.full_run || {}).modes || []).length) item.append(resBox);
-    if (run.dry_run) item.append(el('p', { class: 'ft-hint' }, 'Dry run: every score and resource number here is sample data. No model or service was called.'));
+    if (run.dry_run) item.append(el('p', { class: 'ft-hint bm-run-hint' }, 'Dry run: every score and resource number here is sample data. No model or service was called.'));
+    for (const m of ((run.full_run || {}).modes || [])) {
+      const router = m.router || {};
+      const notScored = Array.isArray(router.not_scored) ? router.not_scored : [];
+      if (notScored.length) {
+        const scored = (router.checks_passed != null ? router.checks_passed : '—') + '/' + (router.checks_total != null ? router.checks_total : '—');
+        item.append(el('div', { class: 'bm-not-scored' },
+          el('strong', {}, `Not scored in Mode ${m.mode}: `),
+          `${notScored.join(', ')} (need the slot model; this mode loads no slot model). Scored router checks: ${scored}.`
+        ));
+      }
+    }
   }
   const scores = el('div', { class: 'bm-score-list' });
   for (const t of (run.tests || [])) {
@@ -1919,7 +1940,10 @@ function bmRunItem(run, full) {
     ));
   }
   if (full) item.append(el('details', { class: 'bm-run-details' }, el('summary', {}, `Score per check (${(run.tests || []).length} tests)`), scores));
-  else item.append(scores);
+  else {
+    item.append(scores);
+    if (run.dry_run) item.append(el('p', { class: 'ft-hint bm-run-hint' }, 'Dry run: every score here is sample data only. No model was loaded.'));
+  }
   item.append(el('div', { class: 'ft-run-line' }, el('span', {}, run.run_id), el('span', {}, run.state || '')));
   return item;
 }
@@ -1936,7 +1960,7 @@ function fillBmRunSelect(sel, variant, kind) {
     bits.push(kind === 'full_system' ? (r.mode_label || ('Mode ' + (r.mode || ''))) : r.model);
     if (r.label) bits.push(r.label);
     bits.push(`avg ${r.average_score != null ? r.average_score : '—'}`);
-    if (r.dry_run) bits.push(kind === 'full_system' ? 'dry run, sample data' : 'dry run');
+    if (r.dry_run) bits.push(kind === 'full_system' ? 'dry run, sample data' : 'dry run, sample scores');
     sel.append(el('option', { value: r.run_id }, bits.join(' · ')));
   }
   if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
