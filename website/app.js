@@ -892,7 +892,7 @@ function renderFtModels(data) {
       card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Where it stops'), el('strong', {}, t.owner || '—')));
     }
     if (t.needs_embedder_switch) {
-      const procedure = 'Press Switch memory embedder: back up memory.db, swap the embed path, re-embed every chunk, run the recall check; any failure rolls the embedder, path and database back. Before you press this: stop llama-swap and any other GPU job. Keep the site and the memory service running, do not save new memories while the switch runs, and restart the memory service after the embedder export so it loads the new file. The backup lands in backups/auto-merge/embedder_06b/db-<stamp>/memory.db.';
+      const procedure = 'Press Switch memory embedder: back up memory.db, swap the embed path, stop the memory service, re-embed every chunk, start the memory service, run the recall check; any failure rolls the embedder, path and database back and puts the memory service back as it was. Before you press this: stop llama-swap and any other GPU job. Keep the site running and do not save new memories while the switch runs; the switch stops and starts the memory service itself. The backup lands in backups/auto-merge/embedder_06b/db-<stamp>/memory.db.';
       const noteBody = procedure.replace(/^Press Switch memory embedder: /, 'Order: ').replace('Before you press this: stop', 'Stop');
       const warn = el('div', { class: 'ft-warn', role: 'note' },
         el('strong', {}, 'Before you press Switch memory embedder'),
@@ -943,7 +943,7 @@ async function ftRollback(target, snapshotId) {
 }
 
 async function ftSwitchEmbedder() {
-  if (!window.confirm('Switch memory embedder? Order: back up memory.db, swap the embed path, re-embed every chunk, run the recall check. Any failure rolls back. Stop llama-swap and any other GPU job before you press OK; keep the site and the memory service running, do not save new memories while the switch runs, and restart the memory service after the embedder export so it loads the new file.')) return;
+  if (!window.confirm('Switch memory embedder? Order: back up memory.db, swap the embed path, stop the memory service, re-embed every chunk, start the memory service, run the recall check. Any failure rolls back. Stop llama-swap and any other GPU job before you press OK; keep the site running and do not save new memories while the switch runs; the switch stops and starts the memory service itself.')) return;
   try {
     const res = await fetchJson('/api/finetune/embedder/switch', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
