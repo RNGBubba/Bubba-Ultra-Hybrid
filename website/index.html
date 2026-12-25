@@ -423,6 +423,21 @@
       <div class="bm-layout">
         <div class="ledger-card bm-run-card">
           <div class="card-head"><span class="card-no">A</span><h3>Run a benchmark</h3><span class="card-note">Saved per run</span></div>
+          <div id="bm-progress" class="bm-progress" role="status" aria-live="polite" hidden>
+            <div class="bm-progress-top">
+              <strong id="bm-progress-title">Benchmark progress</strong>
+              <span id="bm-progress-pill" class="bm-progress-pill">running</span>
+            </div>
+            <div id="bm-progress-bar" class="bm-progress-bar" role="progressbar" aria-label="Benchmark checks done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="bm-progress-fill"></span></div>
+            <p id="bm-progress-now" class="bm-progress-now" hidden></p>
+            <p id="bm-progress-count" class="bm-progress-count"></p>
+            <p id="bm-progress-meta" class="bm-progress-meta"></p>
+            <ol id="bm-progress-modes" class="bm-progress-modes" aria-label="Mode steps" hidden></ol>
+            <p id="bm-progress-switch" class="bm-progress-switch" hidden></p>
+            <p id="bm-progress-stall" class="bm-progress-stall" hidden></p>
+            <p id="bm-progress-finish" class="bm-progress-finish" hidden></p>
+            <p id="bm-progress-saved" class="bm-progress-saved" hidden></p>
+          </div>
           <form id="bm-form" class="ft-form" autocomplete="off">
             <div class="bm-kind" role="radiogroup" aria-label="Benchmark kind">
               <label class="bm-kind-opt">
@@ -533,7 +548,7 @@
           <div id="bm-full-compare"><p class="ft-empty">Run the full system once with model kind Base and again with model kind Fine-tuned, then pick the two full-system runs here. Full-system runs are never compared with per-part runs.</p></div>
         </div>
       </div>
-      <p class="footnote">Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services.</p>
+      <p class="footnote">Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
     </section>
   </main>
 

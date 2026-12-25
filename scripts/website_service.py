@@ -30,7 +30,7 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/finetune/rollback    put a snapshot's previous file and config back
   POST /api/finetune/embedder/switch  back up memory.db, re-embed all chunks and run the recall check
   GET  /api/benchmarks/options  benchmark tests, saved runs, GPU wait state
-  GET  /api/benchmarks/runs     saved benchmark runs from disk
+  GET  /api/benchmarks/runs     saved benchmark runs from disk; /api/benchmarks/progress live run progress
   GET  /api/benchmarks/runs/<id> one saved benchmark run
   GET  /api/benchmarks/compare?base=<id>&fine=<id>  base vs fine-tuned scores
   POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores
@@ -2296,6 +2296,13 @@ def make_handler(service):
                     base_id = (q.get("base") or [None])[0]
                     fine_id = (q.get("fine") or [None])[0]
                     self._send_json(200, service.benchmarks.compare(base_id, fine_id), action="benchmark_compare")
+                elif path == "/api/benchmarks/progress":
+                    q = parse_qs(query)
+                    wanted = (q.get("run") or [None])[0]
+                    if wanted is not None and not bm.RUN_ID_RE.match(str(wanted)):
+                        raise ValueError("benchmark run id is not valid")
+                    self._send_json(200, service.benchmarks.progress_state(run_id=wanted),
+                                    action="benchmark_progress")
                 elif path in ("/docs", "/api"):
                     self._send_json(200, {
                         "service": service.name, "port": service.port, "local_only": True,
@@ -2308,7 +2315,8 @@ def make_handler(service):
                                       "/api/finetune/embedder/switch",
                                       "/api/finetune/browse", "/api/benchmarks/options",
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
-                                      "/api/benchmarks/run", "/api/chat", "/api/models/unload",
+                                      "/api/benchmarks/progress", "/api/benchmarks/run",
+                                      "/api/chat", "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
                                       "/api/llama-swap/stop", "/api/site/kill", "/admin/shutdown"],
                         "note": "Static site and API are loopback-only. No external assets or CDNs.",

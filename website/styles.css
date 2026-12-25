@@ -1375,3 +1375,49 @@ select {
   .front-door-head h3 { font-size: 23px; }
   .front-door-actions .btn { width: 100%; }
 }
+
+/* ---------- Benchmark progress ---------- */
+.bm-progress {
+  margin: 0 0 16px;
+  padding: 12px 13px 13px;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-left: 5px solid var(--pine);
+  box-shadow: 3px 3px 0 rgba(28, 27, 21, 0.08);
+}
+.bm-progress.is-stopped { border-left-color: var(--mustard); }
+.bm-progress.is-failed { border-left-color: var(--vermilion); }
+.bm-progress-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.bm-progress-top strong { font-family: var(--serif); font-size: 19px; font-weight: 400; line-height: 1.15; overflow-wrap: anywhere; }
+.bm-progress-pill { flex: 0 0 auto; padding: 2px 7px; border: 1px solid var(--ink); font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.07em; text-transform: uppercase; }
+.bm-progress-pill.is-running { background: rgba(31, 90, 78, 0.14); border-color: var(--pine); color: var(--pine); }
+.bm-progress-pill.is-complete { background: var(--pine); color: var(--paper); border-color: var(--pine); }
+.bm-progress-pill.is-stopped { background: rgba(173, 119, 20, 0.16); border-color: var(--mustard); color: var(--ink); }
+.bm-progress-pill.is-failed { background: rgba(195, 65, 28, 0.14); border-color: var(--vermilion); color: var(--vermilion-deep); }
+.bm-progress-bar { position: relative; height: 14px; border: 1px solid var(--ink); background: var(--sheet); overflow: hidden; }
+.bm-progress-bar span { display: block; height: 100%; width: 0; background: var(--pine); transition: width 0.4s ease; }
+.bm-progress-bar.is-complete span { background: var(--pine); }
+.bm-progress-bar.is-stopped span { background: var(--mustard); }
+.bm-progress-bar.is-failed span { background: var(--vermilion); }
+.bm-progress-now { margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.bm-progress-count { margin: 5px 0 0; font-family: var(--mono); font-size: 10.5px; color: var(--ink); }
+.bm-progress-meta { margin: 2px 0 0; font-family: var(--mono); font-size: 10px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.bm-progress-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 9px 0 0; padding: 0; list-style: none; }
+.bm-progress-step { padding: 3px 6px; border: 1px solid var(--line-strong, var(--muted)); background: var(--sheet); font-family: var(--mono); font-size: 9px; letter-spacing: 0.02em; white-space: nowrap; }
+.bm-progress-step.is-done { border-color: var(--pine); color: var(--pine); background: rgba(31, 90, 78, 0.12); }
+.bm-progress-step.is-running { border-color: var(--vermilion); color: var(--vermilion-deep); background: rgba(195, 65, 28, 0.12); }
+.bm-progress-step.is-waiting { color: var(--muted); }
+.bm-progress-step-switch { border: 0; border-bottom: 1px dashed var(--muted); background: transparent; padding: 2px 1px; font-size: 8.5px; color: var(--muted); }
+.bm-progress-switch { margin: 5px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+.bm-progress-stall { margin: 7px 0 0; padding: 6px 8px; border: 1px dashed var(--mustard); background: rgba(173, 119, 20, 0.12); font-size: 12px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.bm-progress-finish { margin: 8px 0 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.bm-progress-finish.is-complete { color: var(--pine); }
+.bm-progress-finish.is-failed { color: var(--vermilion-deep); }
+.bm-progress-saved { margin: 4px 0 0; font-family: var(--mono); font-size: 9.5px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .bm-progress { padding: 10px 10px 11px; }
+  .bm-progress-top strong { font-size: 17px; }
+  .bm-progress-modes { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .bm-progress-step { font-size: 8.5px; padding: 2px 5px; }
+  .bm-progress-step-switch { font-size: 8px; }
+}

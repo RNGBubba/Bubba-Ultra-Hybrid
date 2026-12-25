@@ -1555,8 +1555,141 @@ function renderFtBrowser(data) {
 function initBenchmarks() {
   if (state.bmLoaded) return;
   state.bmLoaded = true;
+  state.bmProgress = null;
+  state.bmProgressBusy = false;
   loadBenchmarksOptions();
   loadBenchmarkRuns();
+  loadBmProgress();
+}
+
+function bmProgressTitle(p) {
+  let title;
+  if (p.kind === 'full_system') {
+    title = p.mode === 'all' || !p.mode
+      ? 'Full system \u00b7 All four modes (A, B, C, D)'
+      : 'Full system \u00b7 Mode ' + p.mode;
+  } else {
+    title = 'Per-part benchmark' + (p.model ? ' \u00b7 ' + p.model : '');
+  }
+  if (p.dry_run) title += ' (dry run, sample data)';
+  return title;
+}
+
+function renderBmProgress(p) {
+  const box = $('#bm-progress');
+  if (!box) return;
+  if (!p) { box.hidden = true; return; }
+  const st = p.state || 'running';
+  box.hidden = false;
+  box.className = 'bm-progress is-' + st;
+  const title = $('#bm-progress-title');
+  if (title) title.textContent = bmProgressTitle(p);
+  const pill = $('#bm-progress-pill');
+  if (pill) {
+    const names = { running: 'running', complete: 'done', stopped: 'stopped', failed: 'failed' };
+    pill.textContent = names[st] || st;
+    pill.className = 'bm-progress-pill is-' + st;
+  }
+  const pct = Math.max(0, Math.min(100, Number(p.percent || 0)));
+  const fill = $('#bm-progress-fill');
+  if (fill) fill.style.width = pct.toFixed(1) + '%';
+  const bar = $('#bm-progress-bar');
+  if (bar) {
+    bar.setAttribute('aria-valuenow', String(pct));
+    bar.className = 'bm-progress-bar is-' + st;
+  }
+  const nowEl = $('#bm-progress-now');
+  if (nowEl) {
+    const running = st === 'running';
+    nowEl.textContent = running ? (p.now_text || '') : '';
+    nowEl.hidden = !running || !nowEl.textContent;
+  }
+  const countEl = $('#bm-progress-count');
+  if (countEl) {
+    if (st === 'complete') {
+      countEl.textContent = '';
+      countEl.hidden = true;
+    } else {
+      countEl.hidden = false;
+      countEl.textContent = st === 'running'
+        ? `${p.checks_done} of ${p.checks_total} checks done`
+        : `${p.checks_done} of ${p.checks_total} checks done, ${p.checks_passed} passed`;
+    }
+  }
+  const metaEl = $('#bm-progress-meta');
+  if (metaEl) {
+    const bits = ['elapsed ' + (p.elapsed_text || '0 s')];
+    if (st === 'running') bits.push(p.timed_checks >= 2 && p.eta_text ? p.eta_text : 'estimating...');
+    if (p.dry_run) bits.push('sample data only, no model was loaded');
+    metaEl.textContent = bits.join(' \u00b7 ');
+  }
+  const modesEl = $('#bm-progress-modes');
+  if (modesEl) {
+    const modes = Array.isArray(p.modes) ? p.modes : [];
+    const showModes = p.kind === 'full_system' && modes.length > 0 && st === 'running';
+    modesEl.hidden = !showModes;
+    modesEl.textContent = '';
+    if (showModes) {
+      modes.forEach((m, i) => {
+        if (i > 0) {
+          modesEl.append(el('li', { class: 'bm-progress-step bm-progress-step-switch', 'aria-hidden': 'true' }, 'unload + load'));
+        }
+        const ms = m.state === 'running' ? 'running' : m.state === 'done' ? 'done' : 'waiting';
+        modesEl.append(el('li', { class: 'bm-progress-step is-' + ms },
+          `Mode ${m.id} ${ms} (${m.checks_done || 0} of ${m.checks_total || 0} checks)`));
+      });
+    }
+  }
+  const sw = $('#bm-progress-switch');
+  if (sw) {
+    const note = (p.kind === 'full_system' && st === 'running' && (p.modes || []).length > 1) ? (p.modes_note || '') : '';
+    sw.textContent = note;
+    sw.hidden = !note;
+  }
+  const stallEl = $('#bm-progress-stall');
+  if (stallEl) {
+    const stalled = Boolean(p.stall && p.stall.stalled && st === 'running');
+    stallEl.textContent = stalled ? (p.stall.text || '') : '';
+    stallEl.hidden = !stalled;
+  }
+  const fin = $('#bm-progress-finish');
+  if (fin) {
+    fin.textContent = p.finish_text || '';
+    fin.hidden = !fin.textContent;
+    fin.className = 'bm-progress-finish is-' + st;
+  }
+  const saved = $('#bm-progress-saved');
+  if (saved) {
+    const dir = p.results_dir || '';
+    if (st !== 'running' && dir) {
+      saved.textContent = `Results saved in ${dir} (run.json and run.md).`;
+      saved.hidden = false;
+    } else {
+      saved.textContent = '';
+      saved.hidden = true;
+    }
+  }
+}
+
+async function loadBmProgress() {
+  if (state.siteClosing || state.siteClosed || state.bmProgressBusy) return;
+  state.bmProgressBusy = true;
+  try {
+    const data = await fetchJson('/api/benchmarks/progress', {}, 4000);
+    state.bmProgress = (data && data.progress) || null;
+    renderBmProgress(state.bmProgress);
+  } catch (e) {
+    // Keep the last block drawn; the next light poll tries again.
+  } finally {
+    state.bmProgressBusy = false;
+  }
+}
+
+function bmProgressFromResponse(res) {
+  if (res && res.progress) {
+    state.bmProgress = res.progress;
+    renderBmProgress(res.progress);
+  }
 }
 
 function bmModelValue() {
@@ -1797,12 +1930,14 @@ async function bmFullStart(dryRun) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
     const run = res.run || {};
+    bmProgressFromResponse(res);
     showToast(dryRun
       ? `Full-system dry run saved: ${run.run_id || 'run'} (sample data only, no model was loaded).`
       : `Full-system benchmark saved: ${run.run_id || 'run'} (${run.mode_label || ('Mode ' + (run.mode || ''))}).`);
     await loadBenchmarkRuns();
   } catch (e) {
     const data = e.data || {};
+    bmProgressFromResponse(data);
     const reason = data.error || e.message || 'Full-system benchmark request failed';
     const sn = $('#bm-full-stack-note');
     if (sn) {
@@ -1839,12 +1974,14 @@ async function bmStart(dryRun) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     }, 3600000);
     const run = res.run || {};
+    bmProgressFromResponse(res);
     showToast(dryRun ? `Dry run saved: ${run.run_id || 'run'} (sample scores only).` : `Benchmark run saved: ${run.run_id || 'run'}.`);
     state.bmChecked = {};
     await loadBenchmarkRuns();
     await loadBenchmarksOptions();
   } catch (e) {
     const data = e.data || {};
+    bmProgressFromResponse(data);
     if (data.waiting_for_gpu) {
       const note = $('#bm-run-note');
       if (note) note.textContent = data.error || 'These tests need the GPU and wait for the GPU; nothing ran now.';
@@ -2525,6 +2662,10 @@ async function init() {
     loadFtRuns();
     if (state.ftSelected) loadFtRunDetail(state.ftSelected, true);
   }, 1400);
+  setInterval(() => {
+    if (document.hidden || state.siteClosing || state.siteClosed || state.activeTab !== 'benchmarks') return;
+    loadBmProgress();
+  }, 1500);
 }
 
 document.addEventListener('DOMContentLoaded', init);

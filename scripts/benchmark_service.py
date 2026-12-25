@@ -114,6 +114,364 @@ class BenchmarkBusy(Exception):
     """Raised when a real GPU run is asked to start while another run holds the GPU."""
 
 
+PROGRESS_FORMAT = "bubba-benchmark-progress-v1"
+PROGRESS_FILE = "progress.json"
+PROGRESS_STALL_S = 60.0
+PROGRESS_ETA_MIN_CHECKS = 2
+
+
+def progress_percent(checks_done, checks_total):
+    """Percent of checks done, rounded to one decimal, kept between 0 and 100."""
+    try:
+        total = int(checks_total or 0)
+        done = int(checks_done or 0)
+    except Exception:
+        return 0.0
+    if total <= 0:
+        return 0.0
+    return round(max(0.0, min(100.0, 100.0 * done / total)), 1)
+
+
+def progress_eta_seconds(checks_done, checks_total, timed_checks, timed_seconds):
+    """Seconds left from the measured pace; None until at least two checks have a measured time."""
+    try:
+        done = int(checks_done or 0)
+        total = int(checks_total or 0)
+        timed = int(timed_checks or 0)
+        secs = float(timed_seconds or 0.0)
+    except Exception:
+        return None
+    if timed < PROGRESS_ETA_MIN_CHECKS or secs <= 0 or total <= done:
+        return None
+    avg = secs / timed
+    return round(max(0.0, (total - done) * avg), 1)
+
+
+def progress_eta_text(eta_seconds, timed_checks):
+    """Plain words for the time left, or estimating... before two checks have measured times."""
+    try:
+        timed = int(timed_checks or 0)
+    except Exception:
+        timed = 0
+    if timed < PROGRESS_ETA_MIN_CHECKS or eta_seconds is None:
+        return "estimating..."
+    try:
+        s = max(0.0, float(eta_seconds))
+    except Exception:
+        return "estimating..."
+    if s < 60:
+        return f"about {max(1, int(round(s)))} s left"
+    if s < 3600:
+        return f"about {max(1, int(round(s / 60.0)))} min left"
+    h = int(s // 3600)
+    m = int(round((s - h * 3600) / 60.0))
+    if m >= 60:
+        h += 1
+        m = 0
+    return f"about {h} h" + (f" {m} min left" if m else " left")
+
+
+def progress_span_text(seconds):
+    """Plain short span: 42 s, 1 min 20 s, 2 h 5 min."""
+    try:
+        s = max(0, int(round(float(seconds or 0))))
+    except Exception:
+        s = 0
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        m, sec = divmod(s, 60)
+        return f"{m} min" + (f" {sec} s" if sec else "")
+    h, rem = divmod(s, 3600)
+    m = rem // 60
+    return f"{h} h" + (f" {m} min" if m else "")
+
+
+def progress_now_text(kind, mode, cur, modes, active_mode):
+    """One plain line for what the run is doing now."""
+    cur = cur if isinstance(cur, dict) else {}
+    phase = cur.get("phase") or ""
+    m = cur.get("mode") or active_mode or (mode if mode and mode != "all" else "")
+    if phase == "loading" and kind == "full_system" and m:
+        idx = next((i for i, x in enumerate(modes or []) if x.get("id") == m), -1)
+        if idx > 0:
+            prev = (modes[idx - 1] or {}).get("id") or "the last mode"
+            return (f"Switching to Mode {m}: llama-swap unloads Mode {prev}'s models and loads "
+                    f"Mode {m}'s parts (warm-up call per part).")
+        return f"Mode {m}: loading its models through llama-swap (warm-up call per part)."
+    if phase == "speed" and kind == "full_system" and m:
+        return f"Mode {m}: speed probe (2 short chats) and resource readings."
+    title = cur.get("test_title") or cur.get("test_id") or ""
+    test_no = int(cur.get("test_no") or 0)
+    test_count = int(cur.get("test_count") or 0)
+    check_no = int(cur.get("check_no") or 0)
+    check_total = int(cur.get("check_total") or 0)
+    if title and test_no:
+        if kind == "full_system" and m:
+            head = f"Mode {m}, test {test_no} of {test_count}: {title}"
+        else:
+            head = f"Test {test_no} of {test_count}: {title}"
+        if check_no and check_total:
+            head += f", check {check_no} of {check_total}"
+        return head
+    if kind == "full_system" and m:
+        return f"Mode {m}: starting the tests."
+    return "Starting the run."
+
+
+def build_progress_view(raw, active=False, now=None):
+    """Turn one progress.json record into the light payload the page polls."""
+    if not isinstance(raw, dict):
+        return None
+    now = time.time() if now is None else float(now)
+    kind = raw.get("kind") or "per_part"
+    mode = raw.get("mode") or ""
+    state = raw.get("state") or "running"
+    checks_done = int(raw.get("checks_done") or 0)
+    checks_total = int(raw.get("checks_total") or 0)
+    checks_passed = int(raw.get("checks_passed") or 0)
+    timed_checks = int(raw.get("timed_checks") or 0)
+    timed_seconds = float(raw.get("timed_seconds") or 0.0)
+    updated_epoch = float(raw.get("updated_epoch") or now)
+    started_epoch = float(raw.get("started_epoch") or updated_epoch)
+    age_s = max(0.0, now - updated_epoch)
+    elapsed_s = max(0.0, (now if state == "running" else updated_epoch) - started_epoch)
+    percent = progress_percent(checks_done, checks_total)
+    if state == "complete":
+        percent = 100.0
+    modes = []
+    for m in raw.get("modes") or []:
+        if isinstance(m, dict):
+            modes.append({"id": m.get("id"), "state": m.get("state") or "waiting",
+                          "checks_done": int(m.get("checks_done") or 0),
+                          "checks_total": int(m.get("checks_total") or 0)})
+    active_mode = next((m["id"] for m in modes if m.get("state") == "running"), "")
+    cur = raw.get("current") if isinstance(raw.get("current"), dict) else {}
+    now_text = progress_now_text(kind, mode, cur, modes, active_mode)
+    eta_s = progress_eta_seconds(checks_done, checks_total, timed_checks, timed_seconds) \
+        if state == "running" else None
+    eta_txt = progress_eta_text(eta_s, timed_checks) if state == "running" else ""
+    stalled = state == "running" and age_s >= PROGRESS_STALL_S
+    stall_text = ""
+    if stalled:
+        mins = max(1, int(age_s // 60))
+        stall_text = f"no update for {mins} min. Last reported: {now_text}"
+    finish_text = ""
+    if state == "complete":
+        finish_text = f"Done: {checks_passed} of {checks_total} checks passed"
+    elif state == "stopped":
+        err = str(raw.get("error") or "").strip()
+        if not err:
+            finish_text = "Stopped"
+        elif err.lower().startswith("stopped"):
+            finish_text = err
+        else:
+            finish_text = "Stopped: " + err
+    elif state == "failed":
+        finish_text = "Failed: " + str(raw.get("error") or "the run did not finish")
+    run_file = raw.get("run_file") or ""
+    results_dir = str(Path(run_file).parent) if run_file else ""
+    modes_note = ""
+    if kind == "full_system" and len(modes) > 1:
+        modes_note = ("Between modes: llama-swap unloads the last mode's models and loads the next mode's, "
+                      "so the bar can pause for a minute.")
+    return {
+        "run_id": raw.get("run_id"), "kind": kind, "mode": mode,
+        "dry_run": bool(raw.get("dry_run")), "model": raw.get("model") or "",
+        "label": raw.get("label") or "", "state": state, "active": bool(active),
+        "checks_done": checks_done, "checks_total": checks_total,
+        "checks_passed": checks_passed, "percent": percent,
+        "timed_checks": timed_checks, "timed_seconds": round(timed_seconds, 3),
+        "eta_seconds": eta_s, "eta_text": eta_txt,
+        "elapsed_s": round(elapsed_s, 1), "elapsed_text": progress_span_text(elapsed_s),
+        "current": dict(cur), "now_text": now_text,
+        "modes": modes, "active_mode": active_mode, "modes_note": modes_note,
+        "age_s": round(age_s, 1),
+        "stall": {"stalled": stalled, "age_s": round(age_s, 1), "text": stall_text},
+        "finish_text": finish_text,
+        "results_dir": results_dir, "run_file": run_file,
+        "markdown_file": raw.get("markdown_file") or "",
+        "error": raw.get("error"),
+    }
+
+
+def progress_add_checks(progress, mode_id, test_info, passed, count, elapsed_s=None,
+                        check_no=None, check_total=None):
+    """One small helper so every full-system test reports its finished checks the same way."""
+    if progress is None:
+        return
+    info = test_info or {}
+    progress.add_checks(
+        passed, count, elapsed_s=elapsed_s, mode=mode_id, test_no=info.get("test_no"),
+        test_count=info.get("test_count"), test_id=info.get("test_id"),
+        test_title=info.get("test_title"), check_no=check_no, check_total=check_total)
+
+
+class RunProgress:
+    """Small live status file (progress.json) written as each check finishes.
+
+    Every run kind writes the same shape: checks done and planned (from the
+    runner's own catalog or mode totals), the current test and check, each
+    mode step for a full-system run, measured check times for the estimate, and
+    a final state of complete, stopped or failed. The page polls this file; a
+    progress write failure never breaks the run.
+    """
+
+    def __init__(self, run_dir, run_id, kind, checks_total, tests_total, modes=None, mode="",
+                 dry_run=False, model="", label=""):
+        self.run_dir = Path(run_dir)
+        self.run_id = run_id
+        self.kind = kind
+        self.mode = mode or ""
+        self.dry_run = bool(dry_run)
+        self.model = model or ""
+        self.label = label or ""
+        self.checks_total = int(checks_total or 0)
+        self.tests_total = int(tests_total or 0)
+        self.checks_done = 0
+        self.checks_passed = 0
+        self.tests_done = 0
+        self.timed_checks = 0
+        self.timed_seconds = 0.0
+        self.current = {}
+        self.modes = [{"id": mid, "state": "waiting", "checks_done": 0,
+                       "checks_total": int(total or 0)} for mid, total in (modes or [])]
+        self.state = "running"
+        self.error = None
+        self.started_epoch = time.time()
+        self.updated_epoch = self.started_epoch
+        self.run_file = str(self.run_dir / "run.json")
+        self.markdown_file = str(self.run_dir / "run.md")
+        self._lock = threading.Lock()
+        self.write()
+
+    def record(self):
+        return {
+            "format": PROGRESS_FORMAT, "run_id": self.run_id, "kind": self.kind,
+            "mode": self.mode, "dry_run": self.dry_run, "model": self.model, "label": self.label,
+            "state": self.state, "error": self.error,
+            "started": datetime.fromtimestamp(self.started_epoch).isoformat(timespec="seconds"),
+            "updated": datetime.fromtimestamp(self.updated_epoch).isoformat(timespec="seconds"),
+            "started_epoch": round(self.started_epoch, 3),
+            "updated_epoch": round(self.updated_epoch, 3),
+            "checks_done": self.checks_done, "checks_total": self.checks_total,
+            "checks_passed": self.checks_passed, "tests_done": self.tests_done,
+            "tests_total": self.tests_total, "timed_checks": self.timed_checks,
+            "timed_seconds": round(self.timed_seconds, 3),
+            "current": dict(self.current), "modes": [dict(m) for m in self.modes],
+            "active_mode": next((m["id"] for m in self.modes if m["state"] == "running"), ""),
+            "run_file": self.run_file, "markdown_file": self.markdown_file,
+        }
+
+    def write(self):
+        for _ in range(3):
+            try:
+                self.run_dir.mkdir(parents=True, exist_ok=True)
+                atomic_json(self.run_dir / PROGRESS_FILE, self.record())
+                return
+            except Exception:
+                time.sleep(0.02)
+
+    def _touch(self):
+        self.updated_epoch = time.time()
+
+    def _mode_state(self, mode_id, state):
+        for m in self.modes:
+            if m.get("id") == mode_id:
+                m["state"] = state
+                return
+
+    def start_mode(self, mode_id, phase="loading"):
+        with self._lock:
+            self._mode_state(mode_id, "running")
+            self.current = {"mode": mode_id, "phase": phase, "test_no": 0, "test_count": 0,
+                            "test_id": "", "test_title": "", "check_no": 0, "check_total": 0}
+            self._touch()
+            self.write()
+
+    def set_phase(self, phase, mode=None):
+        with self._lock:
+            cur = dict(self.current or {})
+            if mode:
+                cur["mode"] = mode
+            cur["phase"] = phase
+            self.current = cur
+            self._touch()
+            self.write()
+
+    def begin_test(self, test_no, test_count, test_id, test_title, check_total=0, mode=None):
+        with self._lock:
+            m = mode or (self.current or {}).get("mode") or ""
+            total = int(check_total or 0)
+            self.current = {"mode": m, "phase": "running", "test_no": int(test_no),
+                            "test_count": int(test_count), "test_id": test_id or "",
+                            "test_title": test_title or test_id or "", "check_no": 1 if total > 0 else 0,
+                            "check_total": total}
+            self._touch()
+            self.write()
+
+    def add_checks(self, passed, count, elapsed_s=None, mode=None, test_no=None, test_count=None,
+                   test_id=None, test_title=None, check_no=None, check_total=None):
+        with self._lock:
+            try:
+                count = max(0, int(count or 0))
+                passed = max(0, min(count, int(passed or 0)))
+            except Exception:
+                count, passed = 0, 0
+            self.checks_done += count
+            self.checks_passed += passed
+            if elapsed_s is not None and count > 0:
+                try:
+                    secs = max(0.0, float(elapsed_s))
+                except Exception:
+                    secs = 0.0
+                self.timed_checks += count
+                self.timed_seconds += secs
+            if mode:
+                for m in self.modes:
+                    if m.get("id") == mode:
+                        total = m.get("checks_total") or 0
+                        nc = (m.get("checks_done") or 0) + count
+                        m["checks_done"] = min(total, nc) if total else nc
+            cur = dict(self.current or {})
+            if mode:
+                cur["mode"] = mode
+            for key, val in (("test_no", test_no), ("test_count", test_count), ("test_id", test_id),
+                             ("test_title", test_title), ("check_no", check_no),
+                             ("check_total", check_total)):
+                if val is not None:
+                    cur[key] = val
+            cur["phase"] = "running"
+            self.current = cur
+            self._touch()
+            self.write()
+
+    def test_finished(self):
+        with self._lock:
+            self.tests_done += 1
+            self._touch()
+            self.write()
+
+    def finish_mode(self, mode_id):
+        with self._lock:
+            self._mode_state(mode_id, "done")
+            self._touch()
+            self.write()
+
+    def finish(self, state, error=None):
+        """Final state; safe to call twice (the first terminal state wins)."""
+        with self._lock:
+            if self.state != "running":
+                return
+            self.state = state if state in ("complete", "stopped", "failed") else "failed"
+            self.error = error
+            for m in self.modes:
+                if m.get("state") == "running":
+                    m["state"] = "done" if self.state == "complete" else "stopped"
+            self._touch()
+            self.write()
+
+
 def clip_text(text, n):
     s = str(text or "")
     return s if len(s) <= n else s[:max(0, n - 3)] + "..."
@@ -896,7 +1254,80 @@ class BenchmarkService:
                     fixed.append(rec.get("run_id") or d.name)
                 except Exception:
                     pass
+                prog_path = d / PROGRESS_FILE
+                pr = read_json(prog_path)
+                if isinstance(pr, dict) and pr.get("state") == "running":
+                    pr["state"] = "stopped"
+                    pr["error"] = rec["error"]
+                    for m in pr.get("modes") or []:
+                        if isinstance(m, dict) and m.get("state") == "running":
+                            m["state"] = "stopped"
+                    try:
+                        atomic_json(prog_path, pr)
+                    except Exception:
+                        pass
         return fixed
+
+    def progress_state(self, run_id=None, now=None):
+        """Live progress for the active run (or the newest run with progress.json).
+
+        Reads the small progress.json file the runner writes. If the file still
+        says running but the run is not active (site restarted mid-run), the
+        saved run.json terminal state is used, or the run is reported stopped
+        and the file is rewritten so the bar never stays at running.
+        """
+        now = time.time() if now is None else float(now)
+        d = self._progress_dir_for(run_id)
+        raw = None
+        if d is not None:
+            for _ in range(3):
+                raw = read_json(d / PROGRESS_FILE)
+                if isinstance(raw, dict):
+                    break
+                time.sleep(0.02)
+        if not isinstance(raw, dict):
+            return {"ok": True, "active": False, "progress": None}
+        rid = raw.get("run_id") or d.name
+        with self._active_cond:
+            active = rid in self._active
+        if raw.get("state") == "running" and not active:
+            rec = read_json(d / "run.json")
+            if isinstance(rec, dict) and rec.get("state") in ("complete", "stopped", "failed"):
+                raw["state"] = rec["state"]
+                raw["error"] = rec.get("error")
+            else:
+                raw["state"] = "stopped"
+                raw["error"] = raw.get("error") or (
+                    "Stopped: the website closed before this benchmark run finished. Partial results kept.")
+            mode_end = "done" if raw.get("state") == "complete" else "stopped"
+            for m in raw.get("modes") or []:
+                if isinstance(m, dict) and m.get("state") == "running":
+                    m["state"] = mode_end
+            raw["active_mode"] = next((m.get("id") for m in raw.get("modes") or []
+                                       if isinstance(m, dict) and m.get("state") == "running"), "")
+            try:
+                atomic_json(d / PROGRESS_FILE, raw)
+            except Exception:
+                pass
+        return {"ok": True, "active": bool(active),
+                "progress": build_progress_view(raw, active=active, now=now)}
+
+    def _progress_dir_for(self, run_id=None):
+        if run_id:
+            return self.runs_dir / run_id
+        with self._active_cond:
+            active = sorted(self._active, reverse=True)
+        if active:
+            for rid in active:
+                d = self.runs_dir / rid
+                if d.is_dir():
+                    return d
+            return None
+        if self.runs_dir.is_dir():
+            for d in sorted(self.runs_dir.iterdir(), key=lambda x: x.name, reverse=True):
+                if d.is_dir() and RUN_ID_RE.match(d.name) and (d / PROGRESS_FILE).is_file():
+                    return d
+        return None
 
     def cancel_active(self, reason="Stopped when the website closed; partial results kept."):
         """Ask active benchmark runs to stop and reject new runs from now on."""
@@ -1396,8 +1827,9 @@ class BenchmarkService:
             final = ""
         return {"final": final or "", "events": events, "rounds": rounds, "truncated": truncated}
 
-    def _check_full_memory(self, mode_id, primary, timings, session):
+    def _check_full_memory(self, mode_id, primary, timings, session, progress=None, test_info=None):
         import phase5_memory_tests as p5
+        t0 = time.perf_counter()
         fact = p5.RECALL_FACTS[0]
         q = p5.RECALL_QUERIES[0]
         fact_text = str(fact.get("text") or "The launch code is cedar-42.")
@@ -1426,10 +1858,15 @@ class BenchmarkService:
         details = {"fact_saved": fact_text, "question": question, "expected": expect,
                    "tool_sequence": [e.get("tool") for e in events], "rounds": chat["rounds"],
                    "final": clip_text(final, 1000)}
+        total = len(checks)
+        progress_add_checks(progress, mode_id, test_info, sum(1 for c in checks if c["passed"]), total,
+                            elapsed_s=round(time.perf_counter() - t0, 3), check_no=total,
+                            check_total=total)
         return checks, details
 
-    def _check_full_jspace(self, mode_id, primary, timings, session):
+    def _check_full_jspace(self, mode_id, primary, timings, session, progress=None, test_info=None):
         import phase6_matrix as p6
+        t0 = time.perf_counter()
         write = self._full_tool_chat("jspace", primary, p6.JSPACE_SYSTEM, p6.JSPACE_TASK, 10, 1024, timings)
         ev = write["events"]
         opens = [e for e in ev if e.get("tool") == "jspace_open" and e.get("http_status") == 200
@@ -1480,10 +1917,15 @@ class BenchmarkService:
                    "write_rounds": write["rounds"], "readback_tool_sequence": [e.get("tool") for e in rb_ev],
                    "readback_rounds": rb.get("rounds") or [], "write_final": clip_text(write.get("final") or "", 800),
                    "readback_final": clip_text(rb.get("final") or "", 800)}
+        total = len(checks)
+        progress_add_checks(progress, mode_id, test_info, sum(1 for c in checks if c["passed"]), total,
+                            elapsed_s=round(time.perf_counter() - t0, 3), check_no=total,
+                            check_total=total)
         return checks, details
 
-    def _check_full_graph(self, mode_id, primary, timings, session):
+    def _check_full_graph(self, mode_id, primary, timings, session, progress=None, test_info=None):
         import phase7_plan as p7
+        t0 = time.perf_counter()
         gbase = self._base_url("graph")
         notes_status = []
         for n in p7.NOTES:
@@ -1532,13 +1974,21 @@ class BenchmarkService:
         ]
         details = {"notes_status": notes_status, "direct_best_path": best, "expected_path": p7.EXPECTED_PATH,
                    "tool_sequence": seq, "rounds": chat["rounds"], "final": clip_text(final, 1000)}
+        total = len(checks)
+        progress_add_checks(progress, mode_id, test_info, sum(1 for c in checks if c["passed"]), total,
+                            elapsed_s=round(time.perf_counter() - t0, 3), check_no=total,
+                            check_total=total)
         return checks, details
 
-    def _check_full_catalog(self, mode_id, primary, cid, timings, session):
+    def _check_full_catalog(self, mode_id, primary, cid, timings, session, progress=None, test_info=None):
         t = self.tests_by_id.get(cid)
         if t is None:
             raise ValueError(f"benchmark test catalog has no test {cid!r} needed by the full-system run")
         checks = []
+        total_checks = len(t["checks"])
+        info = dict(test_info or {})
+        info.setdefault("test_id", cid)
+        info.setdefault("test_title", t.get("title") or cid)
         for i, check in enumerate(t["checks"], 1):
             self._check_cancel()
             prompt = check.get("prompt") or ""
@@ -1550,13 +2000,19 @@ class BenchmarkService:
             ok = evaluate_answer(answer, check)
             checks.append({"name": f"check_{i}", "passed": bool(ok), "detail": clip_text(answer, 240),
                            "prompt": prompt, "answer": clip_text(answer, 1000)})
+            progress_add_checks(progress, mode_id, info, 1 if ok else 0, 1,
+                                check_no=(i + 1 if i < total_checks else i), check_total=total_checks)
         return checks, {"test_id": cid, "prompt_count": len(t["checks"])}
 
-    def _check_full_router(self, mode_id, defs, spec=None):
+    def _check_full_router(self, mode_id, defs, spec=None, progress=None, test_info=None):
         prompts = self.router_prompts()
         has_slot = self._mode_has_slot(mode_id, defs)
         if spec is None:
             spec = next((s for s in self.full_check_specs() if s.get("id") == "router_picks"), {})
+        info = dict(test_info or {})
+        info.setdefault("test_id", spec.get("id") or "router_picks")
+        info.setdefault("test_title", spec.get("title") or "Router picks")
+        scored_total = len(self._spec_rules_for_mode(spec, mode_id, defs))
         needs_map = {}
         for r in spec.get("rules") or []:
             if r.get("name"):
@@ -1601,6 +2057,11 @@ class BenchmarkService:
                                "detail": f"expected mode {expected['mode']} rule {expected['rule']}",
                                "prompt": p.get("text") or "", "answer": clip_text(summary, 1000),
                                "elapsed_s": round(elapsed_ms / 1000, 3)})
+                n_checks = len(checks)
+                progress_add_checks(progress, mode_id, info, 1 if ok else 0, 1,
+                                    elapsed_s=round(elapsed_ms / 1000.0, 3),
+                                    check_no=(n_checks + 1 if n_checks < scored_total else n_checks),
+                                    check_total=scored_total or n_checks)
         not_scored = [r["tag"] for r in results if not r["scored"]]
         if has_slot:
             slot_note = (f"Mode {mode_id} loads a slot model; all {len(results)} router prompts are scored against "
@@ -1665,13 +2126,15 @@ class BenchmarkService:
         os.replace(tmp, path)
         return path
 
-    def _run_full_mode(self, letter, defs, specs, record, run_dir, emit, stack):
+    def _run_full_mode(self, letter, defs, specs, record, run_dir, emit, stack, progress=None):
         mode_def = defs["modes"][letter]
         primary = mode_def["primary"]
         detail = {"mode": letter, "name": mode_def["name"], "group": mode_def["group"],
                   "primary": primary, "parts": mode_def["parts"], "state": "running", "error": None,
                   "swap": {}, "resources": {}, "router": {}, "tests": [], "average_score": None}
         record["full_run"]["modes"].append(detail)
+        if progress is not None:
+            progress.start_mode(letter, "loading")
         self._save_run(run_dir, record)
         timings = []
         session = f"full-{record['run_id']}-{letter}"
@@ -1718,23 +2181,37 @@ class BenchmarkService:
             r1 = self._read_ram() or {}
             gpu_points.append(g1.get("used_mib") if isinstance(g1.get("used_mib"), (int, float)) else None)
             ram_points.append(r1.get("used_gb") if isinstance(r1.get("used_gb"), (int, float)) else None)
-            for spec in specs:
+            for spec_no, spec in enumerate(specs, 1):
                 self._check_cancel()
+                info = {"test_no": spec_no, "test_count": len(specs), "test_id": spec["id"],
+                        "test_title": spec.get("title") or spec["id"]}
+                rules_for_mode = self._spec_rules_for_mode(spec, letter, defs)
+                check_total = len(rules_for_mode) if spec["id"] == "router_picks" \
+                    else int(spec.get("checks_total") or 0)
+                if progress is not None:
+                    progress.begin_test(spec_no, len(specs), spec["id"], info["test_title"],
+                                        check_total=check_total, mode=letter)
                 if spec["id"] == "router_picks":
-                    checks, details = self._check_full_router(letter, defs, spec)
+                    checks, details = self._check_full_router(letter, defs, spec, progress=progress, test_info=info)
                 elif spec["id"] == "memory_recall_tool":
-                    checks, details = self._check_full_memory(letter, primary, timings, session)
+                    checks, details = self._check_full_memory(letter, primary, timings, session,
+                                                              progress=progress, test_info=info)
                 elif spec["id"] == "jspace_tool_task":
-                    checks, details = self._check_full_jspace(letter, primary, timings, session)
+                    checks, details = self._check_full_jspace(letter, primary, timings, session,
+                                                              progress=progress, test_info=info)
                 elif spec["id"] == "graph_two_hop":
-                    checks, details = self._check_full_graph(letter, primary, timings, session)
+                    checks, details = self._check_full_graph(letter, primary, timings, session,
+                                                             progress=progress, test_info=info)
                 else:
-                    checks, details = self._check_full_catalog(letter, primary, spec.get("catalog_id"), timings, session)
+                    checks, details = self._check_full_catalog(letter, primary, spec.get("catalog_id"), timings,
+                                                               session, progress=progress, test_info=info)
+                if progress is not None:
+                    progress.test_finished()
                 total = len(checks)
                 passed = sum(1 for c in checks if c["passed"])
                 score = round(100.0 * passed / max(1, total), 1)
                 item = self._full_item(letter, spec, checks, passed, total, score, False, details,
-                                       rules=self._spec_rules_for_mode(spec, letter, defs))
+                                       rules=rules_for_mode)
                 record["tests"].append(item)
                 record["scores"][item["id"]] = score
                 detail["tests"].append(item["id"])
@@ -1757,6 +2234,8 @@ class BenchmarkService:
                 self._update_totals(record)
                 record["updated"] = now_iso()
                 self._save_run(run_dir, record)
+            if progress is not None:
+                progress.set_phase("speed", letter)
             speed = self._full_speed_probe(primary, timings)
             g1 = self._read_gpu() or {}
             r1 = self._read_ram() or {}
@@ -1789,6 +2268,8 @@ class BenchmarkService:
             }
             detail["timings"] = timings
             detail["state"] = "complete"
+            if progress is not None:
+                progress.finish_mode(letter)
         except BenchmarkCancelled as e:
             try:
                 sampler.stop()
@@ -1840,6 +2321,8 @@ class BenchmarkService:
         except Exception as e:
             raise ValueError(str(e))
         mode_ids = list(FULL_MODE_ORDER) if mode_key == "all" else [mode_key]
+        mode_totals = {letter: self._mode_checks_total(letter, defs, specs) for letter in mode_ids}
+        checks_total = sum(mode_totals.values())
         stack = None
         if not dry_run:
             stack = self.full_stack_state(mode_ids)
@@ -1894,11 +2377,16 @@ class BenchmarkService:
             "note": FULL_DRY_NOTE if dry_run else FULL_REAL_NOTE,
             "catalog": str(self.config_path),
         }
+        prog = RunProgress(run_dir, run_id, "full_system", checks_total, len(specs),
+                           modes=[(letter, mode_totals[letter]) for letter in mode_ids],
+                           mode=mode_key, dry_run=dry_run, model=model_label, label=label)
         try:
             if dry_run:
                 responses = []
                 for letter in mode_ids:
                     self._check_cancel()
+                    if prog is not None:
+                        prog.start_mode(letter, "loading")
                     mode_def = defs["modes"][letter]
                     detail = {"mode": letter, "name": mode_def["name"], "group": mode_def["group"],
                               "primary": mode_def["primary"], "parts": mode_def["parts"],
@@ -1907,9 +2395,12 @@ class BenchmarkService:
                               "resources": full_resources_sample(),
                               "router": {"sample_data": True}, "tests": [], "average_score": None,
                               "state": "complete"}
-                    for spec in specs:
+                    for spec_no, spec in enumerate(specs, 1):
                         rules = self._spec_rules_for_mode(spec, letter, defs)
                         total = len(rules) if spec["id"] == "router_picks" else int(spec["checks_total"])
+                        if prog is not None:
+                            prog.begin_test(spec_no, len(specs), spec["id"], spec["title"],
+                                            check_total=total, mode=letter)
                         score, passed, checks = dry_score(mode_def["primary"], variant,
                                                           {"id": f"{letter}_{spec['id']}"}, total)
                         item = self._full_item(letter, spec, checks, passed, total, score, True,
@@ -1934,11 +2425,18 @@ class BenchmarkService:
                                               "answer": "sample data (dry run; no model or service was called)",
                                               "passed": bool(checks[i - 1]["passed"]),
                                               "note": "Dry run sample line; no model was called."})
+                        if prog is not None:
+                            prog.add_checks(passed, total, mode=letter, test_no=spec_no,
+                                            test_count=len(specs), test_id=spec["id"],
+                                            test_title=spec["title"], check_no=total, check_total=total)
+                            prog.test_finished()
                     detail["average_score"] = self._full_mode_avg(record, letter)
                     record["full_run"]["modes"].append(detail)
                     self._update_totals(record)
                     record["updated"] = now_iso()
                     self._save_run(run_dir, record)
+                    if prog is not None:
+                        prog.finish_mode(letter)
                 record["state"] = "complete"
                 self._update_totals(record)
                 record["elapsed_s"] = round(time.perf_counter() - t0, 3)
@@ -1954,7 +2452,7 @@ class BenchmarkService:
                         resp_f.flush()
                     for letter in mode_ids:
                         self._check_cancel()
-                        self._run_full_mode(letter, defs, specs, record, run_dir, emit, stack)
+                        self._run_full_mode(letter, defs, specs, record, run_dir, emit, stack, progress=prog)
                         record["updated"] = now_iso()
                         self._save_run(run_dir, record)
                 record["state"] = "complete"
@@ -1977,13 +2475,15 @@ class BenchmarkService:
             record["updated"] = now_iso()
             self._save_run(run_dir, record)
         finally:
+            if prog is not None:
+                prog.finish(record["state"], record.get("error"))
             with self._active_cond:
                 self._active.discard(run_id)
                 self._active_gpu.discard(run_id)
                 self._active_cond.notify_all()
         out = {"ok": record["state"] == "complete", "run": record,
                "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md"),
-               "kind": FULL_KIND}
+               "kind": FULL_KIND, "progress": self.progress_state(run_id=run_id).get("progress")}
         if record["state"] != "complete":
             out["stopped"] = record["state"] == "stopped"
             out["upstream_error"] = record["state"] == "failed"
@@ -2072,18 +2572,28 @@ class BenchmarkService:
             "note": DRY_NOTE if dry_run else REAL_NOTE,
             "catalog": str(self.config_path),
         }
+        prog = RunProgress(run_dir, run_id, "per_part", sum(len(t["checks"]) for t in tests),
+                           len(tests), mode="", dry_run=dry_run, model=model, label=label)
         try:
             if dry_run:
-                for t in tests:
+                for t_idx, t in enumerate(tests, 1):
                     if self._shutdown_event.is_set():
                         raise BenchmarkCancelled(self._cancel_reason())
                     checks_total = len(t["checks"])
+                    t_title = t.get("title") or t["id"]
+                    if prog is not None:
+                        prog.begin_test(t_idx, len(tests), t["id"], t_title, check_total=checks_total)
                     score, passed, checks = dry_score(model, variant, t, checks_total)
                     item = test_public_def(t)
                     item.update({"score": score, "checks_passed": passed, "checks_total": checks_total,
                                  "checks": checks, "rules": test_rules(t), "dry_run": True})
                     record["tests"].append(item)
                     record["scores"][t["id"]] = score
+                    if prog is not None:
+                        prog.add_checks(passed, checks_total, test_no=t_idx, test_count=len(tests),
+                                        test_id=t["id"], test_title=t_title, check_no=checks_total,
+                                        check_total=checks_total)
+                        prog.test_finished()
                 record["state"] = "complete"
                 self._update_totals(record)
                 record["elapsed_s"] = round(time.perf_counter() - t0, 3)
@@ -2096,10 +2606,14 @@ class BenchmarkService:
                 responses_path = run_dir / "responses.jsonl"
                 try:
                     with open(responses_path, "a", encoding="utf-8") as resp_f:
-                        for t in tests:
+                        for t_idx, t in enumerate(tests, 1):
                             if self._shutdown_event.is_set():
                                 raise BenchmarkCancelled(self._cancel_reason())
                             item = test_public_def(t)
+                            t_title = t.get("title") or t["id"]
+                            if prog is not None:
+                                prog.begin_test(t_idx, len(tests), t["id"], t_title,
+                                                check_total=len(t["checks"]))
                             checks = []
                             passed = 0
                             for i, check in enumerate(t["checks"], 1):
@@ -2133,6 +2647,15 @@ class BenchmarkService:
                                                          "elapsed_s": round(res["elapsed_ms"] / 1000, 2)},
                                                         ensure_ascii=False) + "\n")
                                 resp_f.flush()
+                                if prog is not None:
+                                    prog.add_checks(1 if ok else 0, 1,
+                                                    elapsed_s=round(res["elapsed_ms"] / 1000.0, 3),
+                                                    test_no=t_idx, test_count=len(tests), test_id=t["id"],
+                                                    test_title=t_title,
+                                                    check_no=(i + 1 if i < len(t["checks"]) else i),
+                                                    check_total=len(t["checks"]))
+                            if prog is not None:
+                                prog.test_finished()
                             total = len(t["checks"])
                             score = round(100.0 * passed / max(1, total), 1)
                             item.update({"score": score, "checks_passed": passed, "checks_total": total,
@@ -2161,12 +2684,15 @@ class BenchmarkService:
             record["updated"] = now_iso()
             self._save_run(run_dir, record)
         finally:
+            if prog is not None:
+                prog.finish(record["state"], record.get("error"))
             with self._active_cond:
                 self._active.discard(run_id)
                 self._active_gpu.discard(run_id)
                 self._active_cond.notify_all()
         out = {"ok": record["state"] == "complete", "run": record,
-               "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md")}
+               "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md"),
+               "progress": self.progress_state(run_id=run_id).get("progress")}
         if record["state"] != "complete":
             out["stopped"] = record["state"] == "stopped"
             out["upstream_error"] = record["state"] == "failed"

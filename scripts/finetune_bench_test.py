@@ -238,6 +238,7 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
     extra_models = []
     running_models = []
     pause_warmup_s = 0.0
+    pause_chat_s = 0.0
 
     def log_message(self, *args):
         return
@@ -315,6 +316,8 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
         model = body.get("model")
         if model and model not in FakeSwapHandler.running_models:
             FakeSwapHandler.running_models.append(model)
+        if FakeSwapHandler.pause_chat_s:
+            time.sleep(FakeSwapHandler.pause_chat_s)
         if FakeSwapHandler.fail_marker and FakeSwapHandler.fail_marker in prompt:
             self._send_json(500, {"error": "fake failure for test"})
             return
@@ -4907,6 +4910,712 @@ def main():
                 try:
                     if _logf70 is not None:
                         _logf70.close()
+                except Exception:
+                    pass
+
+        # ---------- Pass 71: Benchmark progress bar ----------
+        # Reads the real runner's progress.json through the new helpers and
+        # through a real temp-port website route, with a fake llama-swap and
+        # fake tool services (no model, no GPU). A slow fake chat proves live
+        # progress, mode steps, ETA after two timed checks, stall, finish
+        # states and reload truth from the status file.
+        _p71 = TEST_DIR / "pass71"
+        if _p71.exists():
+            shutil.rmtree(_p71, ignore_errors=True)
+        _p71.mkdir(parents=True, exist_ok=True)
+        _s71 = []
+        _orig71 = (FakeSwapHandler.fail_marker, FakeSwapHandler.calls, list(FakeSwapHandler.extra_models),
+                   list(FakeSwapHandler.running_models), FakeSwapHandler.pause_warmup_s,
+                   FakeSwapHandler.pause_chat_s)
+        try:
+            FakeSwapHandler.fail_marker = None
+            FakeSwapHandler.calls = 0
+            FakeSwapHandler.extra_models = ["bubba-4b", "bubba-slot", "bubba-4b-coding", "bubba-9b",
+                                            "bubba-9b-long", "bubba-4b-256k", "bubba-slot-256k"]
+            FakeSwapHandler.running_models = []
+            FakeSwapHandler.pause_warmup_s = 0.0
+            FakeSwapHandler.pause_chat_s = 0.0
+            _swap71, _swap71_url = start_fake_server(FakeSwapHandler)
+            _s71.append(_swap71)
+            _mem71, _mem71_url = start_fake_server(MemoryHandler)
+            _js71s, _js71_url = start_fake_server(JspaceHandler)
+            _gr71, _gr71_url = start_fake_server(GraphHandler)
+            _s71 += [_mem71, _js71s, _gr71]
+            _up71 = {"llama_swap": _swap71_url, "memory": _mem71_url, "jspace": _js71_url, "graph": _gr71_url}
+
+            def _ready71():
+                return {"ready": True, "reasons": [], "message": "GPU ready (proof stub).",
+                        "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                        "llama_swap_online": True, "llama_swap_url": _swap71_url}
+
+            _gpu71 = {"v": 5000}
+            _ram71 = {"v": 12.0}
+
+            def _read_gpu71():
+                _gpu71["v"] = min(5200, _gpu71["v"] + 25)
+                return {"ok": True, "used_mib": _gpu71["v"], "total_mib": 12288,
+                        "free_mib": 12288 - _gpu71["v"], "util_pct": 40}
+
+            def _read_ram71():
+                _ram71["v"] = min(12.5, _ram71["v"] + 0.05)
+                return {"ok": True, "total_gb": 31.94, "avail_gb": round(31.94 - _ram71["v"], 2),
+                        "used_gb": round(_ram71["v"], 2)}
+
+            def _fake_decide71(p, ask_model=True):
+                return {"mode": p.get("expected_mode"), "rule": p.get("expected_rule"),
+                        "targets": list(p.get("expected_targets") or []), "available": True,
+                        "slot": {"error": None}, "slot_label": None}
+
+            def _svc71(tag):
+                s = bm.BenchmarkService(ROOT, _p71 / ("data-" + tag), _up71, chat_models=[],
+                                        finetune_service=None,
+                                        config_path=ROOT / "config" / "benchmark-tests.json", ram_limit_gb=19.2)
+                s.gpu_wait_state = _ready71
+                s._read_gpu = _read_gpu71
+                s._read_ram = _read_ram71
+                s._router_decide = _fake_decide71
+                return s
+
+            # 71a. Pure helpers: percent, ETA words, span words and the estimating phase.
+            ck("bp71_helpers_percent_eta_span",
+               bm.progress_percent(36, 39) == 92.3 and bm.progress_percent(142, 142) == 100.0
+               and bm.progress_percent(0, 0) == 0.0 and bm.progress_percent(5, 2) == 100.0
+               and bm.progress_eta_seconds(2, 10, 2, 60.0) == 240.0
+               and bm.progress_eta_text(240.0, 2) == "about 4 min left"
+               and bm.progress_eta_seconds(2, 10, 1, 60.0) is None
+               and bm.progress_eta_text(None, 0) == "estimating..."
+               and bm.progress_eta_text(None, 1) == "estimating..."
+               and bm.progress_eta_text(45.0, 2) == "about 45 s left"
+               and bm.progress_eta_text(7500.0, 2) == "about 2 h 5 min left"
+               and bm.progress_span_text(0) == "0 s" and bm.progress_span_text(42) == "42 s"
+               and bm.progress_span_text(80) == "1 min 20 s" and bm.progress_span_text(3600) == "1 h"
+               and bm.progress_span_text(3660) == "1 h 1 min",
+               {"eta": bm.progress_eta_text(240.0, 2), "pct": bm.progress_percent(36, 39)})
+
+            # 71b. Per-part dry run through the real runner: shape and true total.
+            _svc71a = _svc71("main")
+            _catalog_checks71 = sum(len(t["checks"]) for t in _svc71a._selected_tests({}))
+            _dry_part71 = _svc71a.start_run({"model": "bubba-4b", "variant": "base", "dry_run": True})
+            _dp71 = _dry_part71.get("progress") or {}
+            _dp71_run = _dry_part71.get("run") or {}
+            _dp71_dir = _svc71a.runs_dir / str(_dp71_run.get("run_id"))
+            _dp71_disk = bm.read_json(_dp71_dir / "progress.json") or {}
+            _dp71_size = (_dp71_dir / "progress.json").stat().st_size if (_dp71_dir / "progress.json").is_file() else 0
+            _dp71_tests = _dp71_run.get("tests") or []
+            _dp71_passed = sum(int(t.get("checks_passed") or 0) for t in _dp71_tests)
+            ck("bp71_per_part_progress_shape_true_total",
+               _dry_part71.get("ok") is True and _dp71.get("kind") == "per_part"
+               and _dp71.get("state") == "complete" and _dp71.get("active") is False
+               and _dp71.get("checks_total") == _catalog_checks71 == 16
+               and _dp71.get("checks_done") == 16 and _dp71.get("checks_passed") == _dp71_passed
+               and _dp71.get("percent") == 100.0
+               and _dp71.get("finish_text") == f"Done: {_dp71_passed} of 16 checks passed"
+               and _dp71.get("modes") == [] and _dp71.get("eta_text") == ""
+               and _dp71.get("eta_seconds") is None
+               and (_dp71.get("stall") or {}).get("stalled") is False
+               and bool(_dp71.get("elapsed_text")) and bool(_dp71.get("now_text"))
+               and _dp71.get("run_file") == str(_dp71_dir / "run.json")
+               and _dp71.get("markdown_file") == str(_dp71_dir / "run.md")
+               and _dp71.get("results_dir") == str(_dp71_dir)
+               and _dp71_disk.get("state") == "complete" and _dp71_disk.get("checks_total") == 16
+               and _dp71_disk.get("format") == bm.PROGRESS_FORMAT
+               and 0 < _dp71_size < 4000,
+               {"checks": _dp71.get("checks_done"), "total": _dp71.get("checks_total"),
+                "finish": _dp71.get("finish_text"), "bytes": _dp71_size})
+
+            # 71c. Full-system dry runs: totals read from the runner for A, B, C, D and all four.
+            _defs71 = _svc71a.mode_defs()
+            _specs71 = _svc71a.full_check_specs()
+            _tot71 = {L: _svc71a._mode_checks_total(L, _defs71, _specs71) for L in ("A", "B", "C", "D")}
+            _dry_modes71 = {}
+            for _L in ("A", "B", "C", "D"):
+                _dry_modes71[_L] = _svc71a.start_full_run({"mode": _L, "variant": "base", "dry_run": True})
+            _single_ok = True
+            _single_detail = {}
+            for _L in ("A", "B", "C", "D"):
+                _rr = _dry_modes71[_L].get("run") or {}
+                _vv = _dry_modes71[_L].get("progress") or {}
+                _md = _vv.get("modes") or []
+                _good = (_dry_modes71[_L].get("ok") is True and _vv.get("kind") == "full_system"
+                         and _vv.get("mode") == _L and _vv.get("state") == "complete"
+                         and _vv.get("checks_total") == _tot71[_L] and _vv.get("checks_done") == _tot71[_L]
+                         and _vv.get("percent") == 100.0
+                         and str(_vv.get("finish_text", "")).startswith("Done: ")
+                         and str(_vv.get("finish_text", "")).endswith(f" of {_tot71[_L]} checks passed")
+                         and len(_md) == 1 and _md[0].get("id") == _L and _md[0].get("state") == "done"
+                         and _md[0].get("checks_done") == _tot71[_L] and _md[0].get("checks_total") == _tot71[_L]
+                         and _vv.get("modes_note") == "" and _vv.get("checks_passed") == sum(
+                             int(t.get("checks_passed") or 0) for t in (_rr.get("tests") or [])))
+                _single_ok = _single_ok and _good
+                _single_detail[_L] = {"total": _vv.get("checks_total"), "runner": _tot71[_L],
+                                      "finish": _vv.get("finish_text"), "modes": _md}
+            ck("bp71_full_single_modes_true_totals",
+               _single_ok and _tot71 == {"A": 39, "B": 32, "C": 32, "D": 39},
+               _single_detail)
+            _dry_all71 = _svc71a.start_full_run({"mode": "all", "variant": "base", "dry_run": True})
+            _va71 = _dry_all71.get("progress") or {}
+            _va71_modes = _va71.get("modes") or []
+            _va71_run = _dry_all71.get("run") or {}
+            _va71_passed = sum(int(t.get("checks_passed") or 0) for t in (_va71_run.get("tests") or []))
+            ck("bp71_full_all_four_progress_shape",
+               _dry_all71.get("ok") is True and _va71.get("kind") == "full_system" and _va71.get("mode") == "all"
+               and _va71.get("checks_total") == sum(_tot71.values()) == 142
+               and _va71.get("checks_done") == 142 and _va71.get("checks_passed") == _va71_passed
+               and _va71.get("percent") == 100.0
+               and _va71.get("finish_text") == f"Done: {_va71_passed} of 142 checks passed"
+               and [m.get("id") for m in _va71_modes] == ["A", "B", "C", "D"]
+               and [m.get("state") for m in _va71_modes] == ["done", "done", "done", "done"]
+               and [m.get("checks_done") for m in _va71_modes] == [39, 32, 32, 39]
+               and [m.get("checks_total") for m in _va71_modes] == [39, 32, 32, 39]
+               and "Between modes" in str(_va71.get("modes_note")) and "unloads" in str(_va71.get("modes_note")),
+               {"total": _va71.get("checks_total"), "modes": _va71_modes,
+                "finish": _va71.get("finish_text")})
+
+            # 71d. Unit views on a real RunProgress state machine: estimating, ETA from measured
+            # pace, mode steps, unload wording, stall after 60 s, terminal states.
+            _base71 = 1800000000.0
+            _u71 = bm.RunProgress(_p71 / "unit", "bm-20261225-120000-abcdef", "full_system", 142, 7,
+                                  modes=[("A", 39), ("B", 32), ("C", 32), ("D", 39)], mode="all",
+                                  model="Full system \u00b7 All four modes (A, B, C, D)")
+
+            def _u_view(offset=0.0, active=True):
+                raw = _u71.record()
+                raw["started_epoch"] = _base71
+                raw["updated_epoch"] = _base71 + 10.0
+                return bm.build_progress_view(raw, active=active, now=_base71 + 10.0 + float(offset))
+
+            _u71.start_mode("A", "loading")
+            _u0 = _u_view(0)
+            _u71.begin_test(1, 7, "memory_recall_tool", "Memory recall with the memory tool",
+                            check_total=2, mode="A")
+            _u1 = _u_view(1)
+            _u71.add_checks(1, 1, elapsed_s=1.5, mode="A", check_no=2, check_total=2)
+            _u1b = _u_view(2)
+            _u71.add_checks(1, 1, elapsed_s=2.5, mode="A", check_no=2, check_total=2)
+            _u2 = _u_view(3)
+            _u71.test_finished()
+            _u71.finish_mode("A")
+            _u71.start_mode("B", "loading")
+            _u3 = _u_view(0)
+            _u71.begin_test(1, 7, "memory_recall_tool", "Memory recall with the memory tool",
+                            check_total=2, mode="B")
+            _u4 = _u_view(0)
+            _u59 = _u_view(59)
+            _u60 = _u_view(60)
+            _u125 = _u_view(125)
+            _q_raw = _u71.record()
+            _q_raw.update({"kind": "per_part", "mode": "", "modes": [], "state": "running",
+                           "started_epoch": _base71, "updated_epoch": _base71 + 10.0,
+                           "checks_done": 2, "checks_total": 10, "checks_passed": 2, "timed_checks": 2,
+                           "timed_seconds": 60.0, "current": {"phase": "running", "test_no": 1, "test_count": 5,
+                                                                    "test_title": "Code fix", "check_no": 2, "check_total": 2}})
+            _q_view = bm.build_progress_view(_q_raw, active=True, now=_base71 + 10.0)
+            ck("bp71_estimating_then_eta_after_two_checks",
+               _u0.get("eta_text") == "estimating..." and _u0.get("eta_seconds") is None
+               and _u1b.get("checks_done") == 1 and _u1b.get("timed_checks") == 1
+               and _u1b.get("eta_text") == "estimating..." and _u1b.get("eta_seconds") is None
+               and _u2.get("checks_done") == 2 and _u2.get("timed_checks") == 2
+               and _u2.get("timed_seconds") == 4.0
+               and _u2.get("eta_seconds") == round((142 - 2) * (1.5 + 2.5) / 2, 1) == 280.0
+               and _u2.get("eta_text") == "about 5 min left"
+               and _u2.get("percent") == round(100.0 * 2 / 142, 1) == 1.4
+               and _u1.get("now_text") == "Mode A, test 1 of 7: Memory recall with the memory tool, check 1 of 2"
+               and _q_view.get("eta_seconds") == round((10 - 2) * 60.0 / 2, 1) == 240.0
+               and _q_view.get("eta_text") == "about 4 min left",
+               {"u1b": _u1b.get("eta_text"), "u2": _u2.get("eta_text"), "q": _q_view.get("eta_text"),
+                "eta_s": _u2.get("eta_seconds")})
+
+            ck("bp71_mode_steps_done_running_waiting_and_unload",
+               [(m.get("id"), m.get("state")) for m in _u0.get("modes") or []]
+               == [("A", "running"), ("B", "waiting"), ("C", "waiting"), ("D", "waiting")]
+               and _u0.get("active_mode") == "A"
+               and _u0.get("now_text") == "Mode A: loading its models through llama-swap (warm-up call per part)."
+               and "Between modes" in str(_u0.get("modes_note")) and "unloads" in str(_u0.get("modes_note"))
+               and [(m.get("id"), m.get("state")) for m in _u3.get("modes") or []]
+               == [("A", "done"), ("B", "running"), ("C", "waiting"), ("D", "waiting")]
+               and _u3.get("active_mode") == "B"
+               and _u3.get("now_text") == "Switching to Mode B: llama-swap unloads Mode A's models and loads Mode B's parts (warm-up call per part)."
+               and [_m.get("checks_done") for _m in _u3.get("modes") or []] == [2, 0, 0, 0]
+               and _u4.get("now_text") == "Mode B, test 1 of 7: Memory recall with the memory tool, check 1 of 2"
+               and _u3.get("percent") == round(100.0 * 2 / 142, 1),
+               {"u0": _u0.get("modes"), "u3": _u3.get("modes"), "now": _u3.get("now_text")})
+
+            ck("bp71_stall_line_after_60s_names_last_report",
+               (_u59.get("stall") or {}).get("stalled") is False and (_u59.get("stall") or {}).get("text") == ""
+               and (_u60.get("stall") or {}).get("stalled") is True
+               and (_u60.get("stall") or {}).get("age_s") == 60.0
+               and (_u60.get("stall") or {}).get("text")
+               == "no update for 1 min. Last reported: " + str(_u4.get("now_text"))
+               and (_u125.get("stall") or {}).get("text")
+               == "no update for 2 min. Last reported: " + str(_u4.get("now_text")),
+               {"u59": _u59.get("stall"), "u60": _u60.get("stall")})
+
+            _t71 = bm.RunProgress(_p71 / "unit-done", "bm-20261225-120003-cccccc", "per_part", 10, 5,
+                                  model="proof-model")
+            _t71.begin_test(1, 5, "t1", "Test one", check_total=10)
+            _t71.add_checks(7, 10, elapsed_s=30.0, test_no=1, test_count=5, test_id="t1",
+                            test_title="Test one", check_no=10, check_total=10)
+            _t71.test_finished()
+            _t71.finish("complete")
+            _t71.finish("failed")
+            _td_raw = _t71.record()
+            _td_raw["started_epoch"] = _base71
+            _td_raw["updated_epoch"] = _base71 + 10.0
+            _td_view = bm.build_progress_view(_td_raw, active=False, now=_base71 + 500.0)
+            _td_view_again = bm.build_progress_view(_td_raw, active=False, now=_base71 + 4000.0)
+            _fail_raw = dict(_td_raw, state="failed", error="RuntimeError: boom", checks_done=7)
+            _fail_view = bm.build_progress_view(_fail_raw, active=False, now=_base71 + 20.0)
+            _stop_raw = dict(_td_raw, state="stopped", error=None)
+            _stop_view = bm.build_progress_view(_stop_raw, active=False, now=_base71 + 20.0)
+            _stop_raw2 = dict(_td_raw, state="stopped", error="Stopped: the website closed before this benchmark run finished.")
+            _stop_view2 = bm.build_progress_view(_stop_raw2, active=False, now=_base71 + 20.0)
+            ck("bp71_finish_states_done_stopped_failed",
+               _td_view.get("state") == "complete" and _td_raw.get("state") == "complete"
+               and _td_view.get("finish_text") == "Done: 7 of 10 checks passed"
+               and _td_view.get("percent") == 100.0 and _td_view.get("eta_text") == ""
+               and _td_view.get("elapsed_text") == "10 s"
+               and (_td_view.get("stall") or {}).get("stalled") is False
+               and (_td_view_again.get("stall") or {}).get("stalled") is False
+               and (_td_view_again.get("stall") or {}).get("text") == ""
+               and _fail_view.get("state") == "failed" and _fail_view.get("percent") == 70.0
+               and _fail_view.get("finish_text") == "Failed: RuntimeError: boom"
+               and _stop_view.get("state") == "stopped" and _stop_view.get("finish_text") == "Stopped"
+               and _stop_view2.get("finish_text") == "Stopped: the website closed before this benchmark run finished.",
+               {"done": _td_view.get("finish_text"), "failed": _fail_view.get("finish_text"),
+                "stopped": _stop_view.get("finish_text")})
+
+            # 71e. Real per-part runs through the fake swap: done, failed and stopped.
+            FakeSwapHandler.running_models = []
+            _done71 = _svc71a.start_run({"model": "bubba-4b", "variant": "base", "dry_run": False,
+                                         "tests": ["instruction_format"], "label": "progress done proof"})
+            _done71_run = _done71.get("run") or {}
+            _done71_p = _done71.get("progress") or {}
+            _done71_dir = _svc71a.runs_dir / str(_done71_run.get("run_id"))
+            _done71_disk = bm.read_json(_done71_dir / "progress.json") or {}
+            ck("bp71_real_per_part_done_progress",
+               _done71.get("ok") is True and _done71_run.get("state") == "complete"
+               and _done71_p.get("kind") == "per_part" and _done71_p.get("state") == "complete"
+               and _done71_p.get("checks_done") == 2 and _done71_p.get("checks_total") == 2
+               and _done71_p.get("checks_passed") == 2
+               and _done71_p.get("finish_text") == "Done: 2 of 2 checks passed"
+               and _done71_p.get("percent") == 100.0 and _done71_p.get("timed_checks") == 2
+               and float(_done71_p.get("timed_seconds") or 0) > 0
+               and _done71_p.get("eta_text") == "" and _done71_p.get("active") is False
+               and _done71_disk.get("state") == "complete" and _done71_disk.get("checks_done") == 2,
+               {"state": _done71_p.get("state"), "finish": _done71_p.get("finish_text"),
+                "timed": _done71_p.get("timed_checks")})
+
+            FakeSwapHandler.fail_marker = "Name three rivers"
+            _fail71 = _svc71a.start_run({"model": "bubba-4b", "variant": "base", "dry_run": False,
+                                         "tests": ["long_read_4k", "instruction_format"], "label": "progress failed proof"})
+            FakeSwapHandler.fail_marker = None
+            _fail71_run = _fail71.get("run") or {}
+            _fail71_p = _fail71.get("progress") or {}
+            _fail71_dir = _svc71a.runs_dir / str(_fail71_run.get("run_id"))
+            _fail71_disk = bm.read_json(_fail71_dir / "progress.json") or {}
+            ck("bp71_real_per_part_failed_progress",
+               _fail71.get("ok") is False and _fail71.get("upstream_error") is True
+               and _fail71_run.get("state") == "failed"
+               and _fail71_p.get("state") == "failed" and _fail71_p.get("active") is False
+               and _fail71_p.get("checks_done") == 2 and _fail71_p.get("checks_total") == 4
+               and _fail71_p.get("checks_passed") == 2 and _fail71_p.get("percent") == 50.0
+               and str(_fail71_p.get("finish_text", "")).startswith("Failed: RuntimeError")
+               and "HTTP 500" in str(_fail71_p.get("finish_text"))
+               and (_fail71_p.get("stall") or {}).get("stalled") is False
+               and _fail71_disk.get("state") == "failed"
+               and _fail71_disk.get("checks_done") == 2,
+               {"state": _fail71_p.get("state"), "finish": str(_fail71_p.get("finish_text"))[:120],
+                "percent": _fail71_p.get("percent")})
+
+            _stop71_svc = _svc71("stop")
+            FakeSwapHandler.running_models = []
+            FakeSwapHandler.pause_chat_s = 0.25
+            _stop71_holder = {}
+
+            def _run_stop71():
+                _stop71_holder["res"] = _stop71_svc.start_run({"model": "bubba-4b", "variant": "base",
+                                                               "dry_run": False, "tests": ["long_read_4k"],
+                                                               "label": "progress stop proof"})
+
+            _stop71_th = threading.Thread(target=_run_stop71, daemon=True)
+            _stop71_th.start()
+
+            def _stop71_running():
+                _st = _stop71_svc.progress_state()
+                _pv = _st.get("progress") or {}
+                return _st if (_pv.get("state") == "running" and int(_pv.get("checks_done") or 0) >= 1) else None
+
+            _stop71_seen = wait_for(_stop71_running, timeout=10)
+            _stop71_ids = _stop71_svc.cancel_active("the test stopped this run") if _stop71_seen else []
+            _stop71_th.join(timeout=20)
+            FakeSwapHandler.pause_chat_s = 0.0
+            _stop71_res = _stop71_holder.get("res") or {}
+            _stop71_run = _stop71_res.get("run") or {}
+            _stop71_p = _stop71_res.get("progress") or {}
+            _stop71_dir = _stop71_svc.runs_dir / str(_stop71_run.get("run_id"))
+            _stop71_disk = bm.read_json(_stop71_dir / "progress.json") or {}
+            ck("bp71_real_per_part_stopped_progress",
+               bool(_stop71_seen) and len(_stop71_ids) == 1 and _stop71_res.get("stopped") is True
+               and _stop71_run.get("state") == "stopped"
+               and _stop71_p.get("state") == "stopped" and _stop71_p.get("active") is False
+               and _stop71_p.get("checks_total") == 2 and 1 <= int(_stop71_p.get("checks_done") or 0) < 2
+               and float(_stop71_p.get("percent") or 0) < 100.0
+               and _stop71_p.get("finish_text") == "Stopped: the test stopped this run"
+               and _stop71_p.get("eta_text") == ""
+               and (_stop71_p.get("stall") or {}).get("stalled") is False
+               and _stop71_disk.get("state") == "stopped"
+               and ((_stop71_res.get("progress") or {}).get("state") != "running"),
+               {"seen": bool(_stop71_seen), "finish": _stop71_p.get("finish_text"),
+                "done": _stop71_p.get("checks_done"), "total": _stop71_p.get("checks_total")})
+
+            # 71f. Real slow all-four run: A steps, ETA after two timed checks, unload step
+            # "Switching to Mode B", then stop; the bar must not stay running.
+            _live71 = _svc71("live")
+            FakeSwapHandler.running_models = []
+            FakeSwapHandler.pause_chat_s = 0.02
+            FakeSwapHandler.pause_warmup_s = 0.4
+            _live71_holder = {}
+
+            def _run_live71():
+                _live71_holder["res"] = _live71.start_full_run({"mode": "all", "variant": "base",
+                                                                "dry_run": False, "label": "progress live proof"})
+
+            _live71_th = threading.Thread(target=_run_live71, daemon=True)
+            _live71_th.start()
+            _live71_views = []
+            _live71_eta = None
+            _live71_b = None
+            _t_live71 = time.perf_counter()
+            while time.perf_counter() - _t_live71 < 45 and _live71_th.is_alive():
+                _st71 = _live71.progress_state()
+                _vp71 = _st71.get("progress")
+                if _vp71 and _vp71.get("state") == "running":
+                    _live71_views.append(_vp71)
+                    if (_live71_eta is None and int(_vp71.get("checks_done") or 0) >= 2
+                            and int(_vp71.get("timed_checks") or 0) >= 2
+                            and _vp71.get("eta_seconds") is not None
+                            and str(_vp71.get("eta_text", "")).startswith("about ")):
+                        _live71_eta = _vp71
+                    if (_vp71.get("active_mode") == "B"
+                            and str(_vp71.get("now_text", "")).startswith("Switching to Mode B")):
+                        _live71_b = _vp71
+                        break
+                time.sleep(0.01)
+            _live71_ids = _live71.cancel_active("the test stopped the live run") if _live71_th.is_alive() else []
+            _live71_th.join(timeout=30)
+            FakeSwapHandler.pause_chat_s = 0.0
+            FakeSwapHandler.pause_warmup_s = 0.0
+            _live71_res = _live71_holder.get("res") or {}
+            _live71_run = _live71_res.get("run") or {}
+            _live71_p = _live71_res.get("progress") or {}
+            _live71_dir = _live71.runs_dir / str(_live71_run.get("run_id"))
+            _live71_disk = bm.read_json(_live71_dir / "progress.json") or {}
+            _live71_disk_size = (_live71_dir / "progress.json").stat().st_size if (_live71_dir / "progress.json").is_file() else 0
+            _live_a_load = next((v for v in _live71_views if [(m.get("id"), m.get("state")) for m in v.get("modes") or []][:1] == [("A", "running")]
+                                 and str(v.get("now_text", "")).startswith("Mode A:")), None)
+            _live_a_test = next((v for v in _live71_views if str(v.get("now_text", "")).startswith("Mode A, test ")), None)
+            _live_eta_ok = False
+            if _live71_eta:
+                _done_e = int(_live71_eta.get("checks_done") or 0)
+                _tc_e = int(_live71_eta.get("timed_checks") or 0)
+                _ts_e = float(_live71_eta.get("timed_seconds") or 0.0)
+                _want_e = round((142 - _done_e) * (_ts_e / _tc_e), 1)
+                _live_eta_ok = (2 <= _done_e < 142 and _tc_e >= 2 and _ts_e > 0
+                                and abs(float(_live71_eta.get("eta_seconds") or 0) - _want_e) <= 0.2
+                                and _done_e * 100.0 / 142 - 0.06 <= float(_live71_eta.get("percent") or 0)
+                                <= _done_e * 100.0 / 142 + 0.06)
+            _live_steps_ok = (
+                _live_a_load is not None
+                and [(m.get("id"), m.get("state")) for m in _live_a_load.get("modes") or []]
+                == [("A", "running"), ("B", "waiting"), ("C", "waiting"), ("D", "waiting")]
+                and _live_a_load.get("now_text") == "Mode A: loading its models through llama-swap (warm-up call per part)."
+                and "Between modes" in str(_live_a_load.get("modes_note"))
+                and _live_a_test is not None
+                and _live71_b is not None
+                and [(m.get("id"), m.get("state")) for m in _live71_b.get("modes") or []]
+                == [("A", "done"), ("B", "running"), ("C", "waiting"), ("D", "waiting")]
+                and (_live71_b.get("modes") or [])[0].get("checks_done") == 39
+                and (_live71_b.get("modes") or [])[0].get("checks_total") == 39
+                and _live71_b.get("now_text") == "Switching to Mode B: llama-swap unloads Mode A's models and loads Mode B's parts (warm-up call per part)."
+                and _live71_b.get("checks_total") == 142 and _live71_b.get("active_mode") == "B")
+            ck("bp71_live_all_four_steps_eta_and_stopped",
+               bool(_live71_views) and _live_steps_ok and _live71_eta is not None and _live_eta_ok
+               and bool(_live71_ids) and _live71_res.get("stopped") is True
+               and _live71_run.get("state") == "stopped"
+               and _live71_p.get("state") == "stopped" and _live71_p.get("active") is False
+               and _live71_p.get("kind") == "full_system" and _live71_p.get("mode") == "all"
+               and _live71_p.get("checks_total") == 142 and 39 <= int(_live71_p.get("checks_done") or 0) < 142
+               and _live71_p.get("finish_text") == "Stopped: the test stopped the live run"
+               and str(_live71_p.get("eta_text")) == ""
+               and (_live71_p.get("stall") or {}).get("stalled") is False
+               and _live71_disk.get("state") == "stopped" and 0 < _live71_disk_size < 4000
+               and all(m.get("state") != "running" for m in _live71_p.get("modes") or []),
+               {"views": len(_live71_views), "steps": _live_steps_ok, "eta": _live71_eta.get("eta_text") if _live71_eta else None,
+                "eta_ok": _live_eta_ok, "b": bool(_live71_b), "finish": _live71_p.get("finish_text"),
+                "done": _live71_p.get("checks_done"), "state": _live71_p.get("state")})
+
+            # 71g. Reload truth from the status file: a fresh service (as after a site restart)
+            # reads the stopped live run and the completed site dry run without any in-memory state.
+            _reload71 = _svc71("live")
+            _rel_state = _reload71.progress_state()
+            _rel_view = _rel_state.get("progress") or {}
+            _rel_by_id = (_reload71.progress_state(run_id=str(_live71_run.get("run_id"))).get("progress") or {})
+            _stale_site71 = None
+            ck("bp71_progress_survives_reload_from_status_file",
+               _rel_state.get("ok") is True and _rel_state.get("active") is False
+               and _rel_view.get("run_id") == _live71_run.get("run_id")
+               and _rel_view.get("state") == "stopped"
+               and _rel_view.get("finish_text") == "Stopped: the test stopped the live run"
+               and _rel_view.get("checks_done") == _live71_p.get("checks_done")
+               and _rel_view.get("checks_total") == 142
+               and _rel_by_id.get("state") == "stopped"
+               and all(m.get("state") != "running" for m in _rel_view.get("modes") or []),
+               {"run": _rel_view.get("run_id"), "finish": _rel_view.get("finish_text"),
+                "done": _rel_view.get("checks_done")})
+
+            # 71h. Site restart with a status file that still says running: the new service
+            # marks the run and its status file stopped (bar never left at running).
+            _stale_svc = _svc71("stale")
+            _sid1 = "bm-20261225-120010-dddddd"
+            _sd1 = _stale_svc.runs_dir / _sid1
+            _sd1.mkdir(parents=True, exist_ok=True)
+            bm.atomic_json(_sd1 / "run.json", {"format": "bubba-benchmark-run-v1", "run_id": _sid1,
+                                                "kind": "full_system", "state": "running", "mode": "all",
+                                                "created": bm.now_iso(), "updated": bm.now_iso(),
+                                                "tests": [], "scores": {}})
+            _stale_raw = {"format": bm.PROGRESS_FORMAT, "run_id": _sid1, "kind": "full_system", "mode": "all",
+                          "dry_run": False, "model": "Full system", "label": "", "state": "running", "error": None,
+                          "started_epoch": time.time() - 120, "updated_epoch": time.time() - 30,
+                          "checks_done": 40, "checks_total": 142, "checks_passed": 30, "tests_done": 7,
+                          "tests_total": 7, "timed_checks": 10, "timed_seconds": 20.0,
+                          "current": {"mode": "B", "phase": "running", "test_no": 2, "test_count": 7,
+                                      "test_id": "jspace_tool_task", "test_title": "J-Space write and read back",
+                                      "check_no": 3, "check_total": 10},
+                          "modes": [{"id": "A", "state": "done", "checks_done": 39, "checks_total": 39},
+                                    {"id": "B", "state": "running", "checks_done": 1, "checks_total": 32},
+                                    {"id": "C", "state": "waiting", "checks_done": 0, "checks_total": 32},
+                                    {"id": "D", "state": "waiting", "checks_done": 0, "checks_total": 39}],
+                          "active_mode": "B", "run_file": str(_sd1 / "run.json"),
+                          "markdown_file": str(_sd1 / "run.md")}
+            bm.atomic_json(_sd1 / "progress.json", _stale_raw)
+            _st1 = _stale_svc.progress_state(run_id=_sid1)
+            _sv1 = _st1.get("progress") or {}
+            _sd1_disk = bm.read_json(_sd1 / "progress.json") or {}
+            _sid2 = "bm-20261225-120011-ddddd2"
+            _sd2 = _stale_svc.runs_dir / _sid2
+            _sd2.mkdir(parents=True, exist_ok=True)
+            bm.atomic_json(_sd2 / "run.json", {"format": "bubba-benchmark-run-v1", "run_id": _sid2,
+                                                "kind": "full_system", "state": "complete", "mode": "all",
+                                                "created": bm.now_iso(), "updated": bm.now_iso(),
+                                                "tests": [], "scores": {}})
+            _stale_raw2 = dict(_stale_raw, run_id=_sid2, state="running", checks_done=142, checks_passed=120,
+                               modes=[dict(m, state="running" if m.get("id") == "D" else "done") for m in _stale_raw["modes"]],
+                               run_file=str(_sd2 / "run.json"), markdown_file=str(_sd2 / "run.md"))
+            bm.atomic_json(_sd2 / "progress.json", _stale_raw2)
+            _st2 = _stale_svc.progress_state(run_id=_sid2)
+            _sv2 = _st2.get("progress") or {}
+            _stale_pre = _svc71("stale2")
+            _sid3 = "bm-20261225-120012-ddddd3"
+            _sd3 = _stale_pre.runs_dir / _sid3
+            _sd3.mkdir(parents=True, exist_ok=True)
+            bm.atomic_json(_sd3 / "run.json", {"format": "bubba-benchmark-run-v1", "run_id": _sid3,
+                                                "kind": "per_part", "state": "running", "created": bm.now_iso(),
+                                                "updated": bm.now_iso(), "tests": [], "scores": {}})
+            _stale_raw3 = dict(_stale_raw, run_id=_sid3, kind="per_part", mode="", modes=[], active_mode="",
+                               current={"phase": "running", "test_no": 1, "test_count": 8, "test_id": "code_fix",
+                                        "test_title": "Code fix", "check_no": 1, "check_total": 2},
+                               checks_done=0, checks_total=16, checks_passed=0, tests_done=0, tests_total=8,
+                               run_file=str(_sd3 / "run.json"), markdown_file=str(_sd3 / "run.md"))
+            bm.atomic_json(_sd3 / "progress.json", _stale_raw3)
+            _stale_fresh = _svc71("stale2")
+            _st3 = _stale_fresh.progress_state(run_id=_sid3)
+            _sv3 = _st3.get("progress") or {}
+            _sd3_disk = bm.read_json(_sd3 / "progress.json") or {}
+            _sd3_run = bm.read_json(_sd3 / "run.json") or {}
+            ck("bp71_bar_never_left_running_stale_files",
+               _st1.get("active") is False and _sv1.get("state") == "stopped"
+               and _sv1.get("finish_text") == "Stopped: the website closed before this benchmark run finished. Partial results kept."
+               and _sv1.get("checks_done") == 40 and _sv1.get("checks_total") == 142
+               and _sv1.get("percent") == round(100.0 * 40 / 142, 1) == 28.2
+               and _sv1.get("active") is False and _sv1.get("eta_text") == ""
+               and (_sv1.get("stall") or {}).get("stalled") is False
+               and [(m.get("id"), m.get("state")) for m in _sv1.get("modes") or []]
+               == [("A", "done"), ("B", "stopped"), ("C", "waiting"), ("D", "waiting")]
+               and _sd1_disk.get("state") == "stopped"
+               and [m.get("state") for m in _sd1_disk.get("modes") or []] == ["done", "stopped", "waiting", "waiting"]
+               and _sv2.get("state") == "complete" and _sv2.get("percent") == 100.0
+               and _sv2.get("finish_text") == "Done: 120 of 142 checks passed"
+               and _sv2.get("eta_text") == "" and _sv2.get("active") is False
+               and all(m.get("state") == "done" for m in _sv2.get("modes") or [])
+               and _sv3.get("state") == "stopped" and _st3.get("active") is False
+               and str(_sv3.get("finish_text", "")).startswith("Stopped: ")
+               and _sd3_disk.get("state") == "stopped" and _sd3_run.get("state") == "stopped"
+               and _sv3.get("checks_done") == 0 and _sv3.get("checks_total") == 16,
+               {"st1": _sv1.get("state"), "finish1": _sv1.get("finish_text"), "st2": _sv2.get("state"),
+                "st3": _sv3.get("state"), "st3_disk": _sd3_disk.get("state")})
+
+            # 71i. Real website route /api/benchmarks/progress through the temp-port site,
+            # with dry runs saved to the site's temp data folder, plus /docs and reload.
+            _st_fp, _fp_full = client.req("POST", "/api/benchmarks/run",
+                                          {"kind": "full_system", "mode": "all", "variant": "base", "dry_run": True})
+            _st_pp, _fp_part = client.req("POST", "/api/benchmarks/run",
+                                          {"model": "bubba-4b", "variant": "base", "dry_run": True, "tests": ["code_fix"]})
+            _fp_full_run = _fp_full.get("run") or {}
+            _fp_part_run = _fp_part.get("run") or {}
+            _fp_full_p = _fp_full.get("progress") or {}
+            _fp_part_p = _fp_part.get("progress") or {}
+            _fp_part_id = str(_fp_part_run.get("run_id") or "")
+            _fp_full_id = str(_fp_full_run.get("run_id") or "")
+            _gp_full_st, _gp_full = client.req("GET", "/api/benchmarks/progress?run=" + _fp_full_id)
+            _gp_part_st, _gp_part = client.req("GET", "/api/benchmarks/progress?run=" + _fp_part_id)
+            _gp_def_st, _gp_def = client.req("GET", "/api/benchmarks/progress")
+            _gp_bad_st, _gp_bad = client.req("GET", "/api/benchmarks/progress?run=../not-a-run")
+            _docs_st71, _docs71 = client.req("GET", "/docs")
+            _site_data71 = Path(str(_fp_part.get("run_file") or "")).parents[3] if _fp_part.get("run_file") else None
+            _reload_site71 = (bm.BenchmarkService(ROOT, _site_data71, _up71, chat_models=[], finetune_service=None,
+                                                  config_path=ROOT / "config" / "benchmark-tests.json")
+                              if _site_data71 else None)
+            _site_rel = (_reload_site71.progress_state(run_id=_fp_part_id).get("progress") or {}) if _reload_site71 else {}
+            _site_rel_all = (_reload_site71.progress_state().get("progress") or {}) if _reload_site71 else {}
+            ck("bp71_website_progress_route_docs_and_reload",
+               _st_fp == 200 and _st_pp == 200 and _fp_full.get("ok") is True and _fp_part.get("ok") is True
+               and _fp_full_p.get("kind") == "full_system" and _fp_full_p.get("checks_total") == 142
+               and _fp_full_p.get("state") == "complete" and _fp_full_p.get("percent") == 100.0
+               and [(m.get("id"), m.get("state")) for m in _fp_full_p.get("modes") or []]
+               == [("A", "done"), ("B", "done"), ("C", "done"), ("D", "done")]
+               and str(_fp_full_p.get("finish_text", "")).startswith("Done: ")
+               and str(_fp_full_p.get("finish_text", "")).endswith(" of 142 checks passed")
+               and _fp_part_p.get("kind") == "per_part" and _fp_part_p.get("checks_total") == 2
+               and _fp_part_p.get("checks_done") == 2 and _fp_part_p.get("state") == "complete"
+               and str(_fp_part_p.get("finish_text", "")).endswith(" of 2 checks passed")
+               and _gp_full_st == 200 and (_gp_full.get("progress") or {}).get("run_id") == _fp_full_id
+               and (_gp_full.get("progress") or {}).get("checks_total") == 142
+               and (_gp_full.get("active")) is False
+               and _gp_part_st == 200 and (_gp_part.get("progress") or {}).get("run_id") == _fp_part_id
+               and (_gp_part.get("progress") or {}).get("checks_total") == 2
+               and (_gp_part.get("progress") or {}).get("finish_text") == _fp_part_p.get("finish_text")
+               and (_gp_part.get("active")) is False
+               and _gp_def_st == 200 and (_gp_def.get("progress") or {}).get("run_id") in (_fp_full_id, _fp_part_id)
+               and (_gp_def.get("progress") or {}).get("state") == "complete"
+               and _gp_bad_st == 400 and "not valid" in str(_gp_bad.get("error", "")).lower()
+               and _docs_st71 == 200 and "/api/benchmarks/progress" in (_docs71.get("endpoints") or [])
+               and _site_rel.get("run_id") == _fp_part_id and _site_rel.get("state") == "complete"
+               and _site_rel.get("checks_total") == 2 and _site_rel.get("finish_text") == _fp_part_p.get("finish_text")
+               and _site_rel_all.get("state") == "complete" and _site_rel_all.get("state") != "running",
+               {"full_status": _st_fp, "part_status": _st_pp, "bad": _gp_bad_st,
+                "full_total": _fp_full_p.get("checks_total"), "part_total": _fp_part_p.get("checks_total"),
+                "reload": _site_rel.get("state"), "data": str(_site_data71)})
+
+            # 71j. Page block, one light poll (1500 ms, only on the Benchmarks tab), plain words,
+            # no em dash or external URL in the new UI text.
+            _idx71 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            _js71 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            _css71 = (ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+            _bi71 = _idx71.find('id="bm-progress"')
+            _bf71 = _idx71.find('<form id="bm-form"', _bi71)
+            _pblock71 = _idx71[_bi71:_bf71] if _bi71 >= 0 and _bf71 > _bi71 else ""
+            _jf71 = _js71.find("function bmProgressTitle")
+            _je71 = _js71.find("function bmModelValue", _jf71)
+            _jblock71 = _js71[_jf71:_je71] if _jf71 >= 0 and _je71 > _jf71 else ""
+            _need_ids71 = ["bm-progress", "bm-progress-title", "bm-progress-pill", "bm-progress-bar",
+                           "bm-progress-fill", "bm-progress-now", "bm-progress-count", "bm-progress-meta",
+                           "bm-progress-modes", "bm-progress-switch", "bm-progress-stall",
+                           "bm-progress-finish", "bm-progress-saved"]
+            _poll71 = _js71.find("loadBmProgress();")
+            _poll_js71 = _js71[_js71.find("setInterval(() => {", _js71.find("loadFtRunDetail(state.ftSelected, true)")):]
+            _new_text71 = _pblock71 + _jblock71 + "one small poll every 1.5 s"
+            ck("bp71_page_block_poll_and_plain_text",
+               bool(_pblock71) and all(('id="%s"' % _i) in _pblock71 for _i in _need_ids71)
+               and 'role="progressbar"' in _pblock71 and 'aria-valuenow="0"' in _pblock71
+               and 'role="status"' in _pblock71
+               and _idx71.count('id="bm-progress"') == 1
+               and "one small poll every 1.5 s" in _idx71
+               and "fetchJson('/api/benchmarks/progress'" in _js71
+               and _js71.count("fetchJson('/api/benchmarks/progress'") == 1
+               and _js71.find("function initBenchmarks") < _jf71
+               and "loadBmProgress();" in _js71[_js71.find("function initBenchmarks"):_jf71]
+               and "bmProgressBusy" in _jblock71 and "state.siteClosing" in _jblock71
+               and "estimating..." in _jblock71 and "stall.text" in _jblock71
+               and "Done: " not in _jblock71 and "p.finish_text" in _jblock71 and "p.results_dir" in _jblock71
+               and "bmProgressFromResponse(res)" in _js71[_js71.find("async function bmFullStart"):_js71.find("async function loadBenchmarkRuns")]
+               and _js71[_js71.find("async function bmFullStart"):_js71.find("async function loadBenchmarkRuns")].count("bmProgressFromResponse(") >= 2
+               and "state.activeTab !== 'benchmarks'" in _poll_js71 and "}, 1500);" in _poll_js71
+               and "loadBmProgress();" in _poll_js71
+               and ".bm-progress-bar" in _css71 and ".bm-progress-step" in _css71 and ".bm-progress-stall" in _css71
+               and "\u2014" not in _new_text71 and "http://" not in _new_text71 and "https://" not in _new_text71
+               and site_external_urls(_idx71) == [] and site_external_urls(_js71) == []
+               and "\u2014" not in _pblock71,
+               {"block": len(_pblock71), "js": len(_jblock71), "ids": sum(1 for _i in _need_ids71 if ('id="%s"' % _i) in _pblock71),
+                "runs": _js71.count("fetchJson('/api/benchmarks/progress'")})
+
+            # 71k. A .fail copy for the new progress check (bad = status still says running
+            # with no finish text, so the progress check fails and writes the .fail record).
+            _proof71 = _p71 / "progress_fail_proof.py"
+            _proof71.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "import benchmark_service as bm\n"
+                "import service_guard as sg\n"
+                "out = sys.argv[2]\n"
+                "mode = sys.argv[3]\n"
+                "run_dir = Path(out).parent / ('pass71-proof-run-' + mode)\n"
+                "prog = bm.RunProgress(run_dir, 'bm-20261225-120020-eeeeee', 'per_part', 16, 8, model='proof-model')\n"
+                "prog.begin_test(1, 8, 't1', 'Test one', check_total=2)\n"
+                "prog.add_checks(2, 2, elapsed_s=1.0, test_no=1, test_count=8, test_id='t1',\n"
+                "                test_title='Test one', check_no=2, check_total=2)\n"
+                "prog.test_finished()\n"
+                "if mode != 'bad':\n"
+                "    prog.finish('complete')\n"
+                "raw = prog.record()\n"
+                "raw['started_epoch'] = 1800000000.0\n"
+                "raw['updated_epoch'] = 1800000000.0\n"
+                "view = bm.build_progress_view(raw, active=(mode == 'bad'), now=1800000000.0 + 120.0)\n"
+                "res = {'started': 'proof', 'finished': 'proof', 'checks': {}}\n"
+                "res['checks']['bp71_progress_check'] = bool(\n"
+                "    view['state'] == 'complete' and str(view.get('finish_text', '')).startswith('Done: ')\n"
+                "    and view['percent'] == 100.0 and view['stall']['stalled'] is False)\n"
+                "res['pass'] = all(v is True for v in res['checks'].values())\n"
+                "if not res['pass']:\n"
+                "    res['failure_summary'] = sg.check_failure_summary(res)\n"
+                "res['exit_code'] = 0 if res['pass'] else 1\n"
+                "sg.write_log(out, json.dumps(res, indent=2), failed=not res['pass'])\n"
+                "sys.exit(res['exit_code'])\n", encoding="utf-8")
+            _proof71_out = LOGS / "pass71-progress-fail-proof.json"
+            for _old71 in [_proof71_out] + list(LOGS.glob("pass71-progress-fail-proof.fail-*.json")):
+                try:
+                    _old71.unlink()
+                except Exception:
+                    pass
+            _p71_ok = subprocess.run([sys.executable, "-B", str(_proof71), str(ROOT / "scripts"),
+                                      str(_proof71_out), "good"], capture_output=True, text=True, timeout=60)
+            _fails71_before = set(LOGS.glob("pass71-progress-fail-proof.fail-*.json"))
+            _p71_bad = subprocess.run([sys.executable, "-B", str(_proof71), str(ROOT / "scripts"),
+                                       str(_proof71_out), "bad"], capture_output=True, text=True, timeout=60)
+            _fails71_after = sorted(set(LOGS.glob("pass71-progress-fail-proof.fail-*.json")) - _fails71_before)
+            _bad71_rec = {}
+            if _fails71_after:
+                try:
+                    _bad71_rec = json.loads(_fails71_after[-1].read_text(encoding="utf-8"))
+                except Exception:
+                    _bad71_rec = {}
+            ck("bp71_progress_fail_copy",
+               _p71_ok.returncode == 0 and _p71_bad.returncode == 1 and bool(_fails71_after)
+               and _bad71_rec.get("exit_code") == 1
+               and "bp71_progress_check: FAILED" in str(_bad71_rec.get("failure_summary") or ""),
+               {"ok_rc": _p71_ok.returncode, "bad_rc": _p71_bad.returncode,
+                "stderr": (_p71_ok.stderr or "")[-300:],
+                "fail_copy": str(_fails71_after[-1]) if _fails71_after else None})
+        finally:
+            FakeSwapHandler.fail_marker, FakeSwapHandler.calls = _orig71[0], _orig71[1]
+            FakeSwapHandler.extra_models = list(_orig71[2])
+            FakeSwapHandler.running_models = list(_orig71[3])
+            FakeSwapHandler.pause_warmup_s = _orig71[4]
+            FakeSwapHandler.pause_chat_s = _orig71[5]
+            for _srv71 in _s71:
+                try:
+                    _srv71.shutdown()
+                    _srv71.server_close()
                 except Exception:
                     pass
 
