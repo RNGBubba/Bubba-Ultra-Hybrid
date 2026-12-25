@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2486,6 +2486,7 @@ def pb77_guard_diagnostic_unit_checks(checks):
     cat = dg.suite_catalog()
     by_no = {s["no"]: s for s in cat}
     s3 = dg.suite_by_id("s3_tools") or {}
+    s2 = dg.suite_by_id("s2_coding") or {}
     order = [s["no"] for s in cat]
     want_counts = {"S1": (12, 60), "S2": (6, 30), "S3": (10, 40), "S4": (12, 50),
                    "S5": (12, 50), "S6": (6, 20), "S7": (9, 36), "S8": (10, 40)}
@@ -2495,8 +2496,10 @@ def pb77_guard_diagnostic_unit_checks(checks):
         and all(s.get("title") and s.get("summary") and s.get("scorer_id") for s in cat)
         and s3.get("built") is True and by_no["S3"].get("id") == dg.S3_SUITE_ID
         and by_no["S3"].get("scorer_id") == dg.SCORER_S3_ID
-        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S1", "S2", "S4", "S5", "S6", "S7", "S8"))
-        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S1", "S2", "S4", "S5", "S6", "S7", "S8"))
+        and s2.get("built") is True and by_no["S2"].get("id") == dg.S2_SUITE_ID
+        and by_no["S2"].get("scorer_id") == dg.SCORER_S2_ID
+        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S1", "S4", "S5", "S6", "S7", "S8"))
+        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S1", "S4", "S5", "S6", "S7", "S8"))
         and len([j for j in s3.get("jobs") or []]) == 5
         and all((j["quick"], j["full"]) == (2, 8) for j in s3.get("jobs") or []))
     q1 = dg.build_items(dg.S3_SUITE_ID, "quick", 424242)
@@ -2677,6 +2680,194 @@ def pb77_guard_diagnostic_unit_checks(checks):
         and "start_diagnostic_run" in bsvc and "diagnostic_bench_state" in bsvc
         and ".dg-part { grid-template-columns: minmax(0, 1fr)" in css
         and "\u2014" not in (js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""))
+
+
+def pb79_guard_s2_unit_checks(checks):
+    """Pass 79: S2 coding that runs: items, real temp-folder test runner, timeout kill, scorer, page."""
+    import diagnostic_bench as dg
+    import benchmark_service as bm  # noqa: F401
+
+    cat = dg.suite_catalog()
+    by_no = {s["no"]: s for s in cat}
+    s2 = dg.suite_by_id(dg.S2_SUITE_ID) or {}
+    s2_jobs = s2.get("jobs") or []
+    checks["pb79_guard_registry_s2_built_rest_not_built"] = (
+        s2.get("built") is True and s2.get("no") == "S2" and s2.get("title") == "Coding that runs"
+        and (s2.get("quick"), s2.get("full")) == (6, 30)
+        and sum(j["quick"] for j in s2_jobs) == 6 and sum(j["full"] for j in s2_jobs) == 30
+        and len(s2_jobs) == 5
+        and sorted(j["id"] for j in s2_jobs) == sorted(dg.S2_JOB_QUICK_FULL)
+        and s2.get("scorer_id") == dg.SCORER_S2_ID and "not built yet" not in str(s2.get("note", "")).lower()
+        and "tests" in str(s2.get("pass_rule", "")).lower()
+        and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
+                for n in ("S1", "S4", "S5", "S6", "S7", "S8"))
+        and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and "model_coding" in dg.COMPONENTS and "instruction" in dg.COMPONENTS
+        and all(c in s2.get("failure_components", []) for c in ("model_coding", "instruction", "tool_service")))
+
+    q1 = dg.build_items(dg.S2_SUITE_ID, "quick", 790001)
+    q2 = dg.build_items(dg.S2_SUITE_ID, "quick", 790001)
+    q3 = dg.build_items(dg.S2_SUITE_ID, "quick", 790002)
+    full = dg.build_items(dg.S2_SUITE_ID, "full", 790001)
+    jobs_q = sorted({i["job"] for i in q1})
+    checks["pb79_guard_s2_items_quick_full_seed_and_format"] = (
+        len(q1) == 6 and len(full) == 30 and q1 == q2 and q1 != q3
+        and len({i["id"] for i in q1}) == 6 and len({i["id"] for i in full}) == 30
+        and jobs_q == sorted(dg.S2_JOB_QUICK_FULL)
+        and all(i["suite"] == dg.S2_SUITE_ID and i.get("prompt") and i.get("test_files")
+                and "tests/test_hidden.py" in i["test_files"] and i.get("reference_files", {}).get("solution.py")
+                and i.get("gold", {}).get("new_tests", 0) >= 1
+                and "### FILE: solution.py" in i["prompt"]
+                and "class NewTests" not in i["prompt"] and "test_hidden" not in i["prompt"]
+                for i in q1 + full)
+        and all(i.get("protected_functions") and i.get("forbidden_files")
+                for i in q1 if i["job"] == "keep_unchanged"))
+
+    tmp_root = bp.LOGS / "tmp" / f"pb79-guard-{os.getpid()}"
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    real_ok = True
+    starter_ok = True
+    evidence = []
+    try:
+        for it in q1:
+            r = dg.self_test_s2_item(it, temp_root=tmp_root)
+            good = (r["ref_passed"] is True and r["ref_score"] == 100.0 and r["bad_passed"] is False
+                    and r["bad_score"] == 0.0 and r["bad_component"] in ("model_coding", "instruction")
+                    and (r["ref_tests"] or 0) >= 3)
+            real_ok = real_ok and good
+            line = (f"{r['item_id']}: good answer passed={r['ref_passed']} ({r['ref_tests']} tests), "
+                    f"bad answer passed={r['bad_passed']} component={r['bad_component']}")
+            print("pb79 real S2 test run | " + line)
+            evidence.append(line)
+            if it["job"] != "write_function":
+                ex = dg.run_s2_tests(it, [], temp_root=tmp_root)
+                st = bool(ex.get("ran") and (ex.get("existing") or {}).get("ok") is True
+                          and (ex.get("new") or {}).get("ok") is False)
+                starter_ok = starter_ok and st and ex.get("temp_removed") is True
+                print(f"pb79 real S2 starter run | {it['id']}: unfixed starter fails the new tests: {st}")
+        leftover = [p.name for p in tmp_root.iterdir() if p.name.startswith("pb79-s2-")]
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+    checks["pb79_guard_s2_real_reference_passes_and_wrong_fails"] = (
+        real_ok and starter_ok and leftover == [] and len(evidence) == 6)
+
+    # Timeout kill, output cap, syntax error before run, missing code, forbidden and protected diff.
+    k_item = next(i for i in q1 if i["job"] == "keep_unchanged")
+    tmp_root2 = bp.LOGS / "tmp" / f"pb79-guard2-{os.getpid()}"
+    tmp_root2.mkdir(parents=True, exist_ok=True)
+    try:
+        spin_item = {"id": "s2-synthetic-spin", "suite": dg.S2_SUITE_ID, "job": "write_function",
+                     "starter_files": {}, "forbidden_files": {}, "allowed_files": ["solution.py"],
+                     "main_file": "solution.py", "test_files": {"tests/test_hidden.py": dg._tests_file(
+                         "", "    def test_spin(self):\n        self.assertEqual(solution.spin(), 1)\n")}}
+        t_spin = time.perf_counter()
+        ex_spin = dg.run_s2_tests(spin_item, [{"name": "solution.py",
+                                              "code": "def spin():\n    while True:\n        pass\n"}],
+                                  temp_root=tmp_root2, timeout=1.0)
+        spin_s = time.perf_counter() - t_spin
+        noisy_item = dict(spin_item, id="s2-synthetic-noise", test_files={"tests/test_hidden.py": dg._tests_file(
+            "", "    def test_ok(self):\n        self.assertEqual(solution.spin(), 1)\n")})
+        ex_noise = dg.run_s2_tests(noisy_item, [{"name": "solution.py",
+                                                 "code": "def spin():\n    print('x' * 100000)\n    return 1\n"}],
+                                   temp_root=tmp_root2, timeout=10.0)
+        ex_syn = dg.run_s2_tests(spin_item, [{"name": "solution.py", "code": "def spin(:\n    pass\n"}],
+                                  temp_root=tmp_root2, timeout=5.0)
+        ref_k = (k_item.get("reference_files") or {}).get("solution.py") or ""
+        pf = (k_item.get("protected_functions") or [{}])[0]
+        old_seg = dg._func_source(ref_k, pf.get("name")) or ""
+        new_seg = old_seg.replace("return ", "return 'changed' or ", 1)
+        bad_k = ref_k.replace(old_seg, new_seg) if old_seg else ref_k
+        ans_k = ("### FILE: solution.py\n```python\n" + bad_k + "\n```\n"
+                 "### FILE: notes.txt\n```\nchanged\n```\n")
+        ev_k = dg.evaluate_s2_item(k_item, ans_k, temp_root=tmp_root2)
+        sc_k = dg.score_s2_item(k_item, {"configuration": "full_stack", "answer": ans_k, "s2": ev_k})
+        no_code = dg.evaluate_s2_item(k_item, "I cannot write code for this.", temp_root=tmp_root2)
+        sc_no = dg.score_s2_item(k_item, {"configuration": "full_stack", "answer": "x", "s2": no_code})
+        left2 = [p.name for p in tmp_root2.iterdir() if p.name.startswith("pb79-s2-")]
+    finally:
+        shutil.rmtree(tmp_root2, ignore_errors=True)
+    checks["pb79_guard_s2_timeout_kill_cap_syntax_and_diffs"] = (
+        ex_spin["timed_out"] is True and ex_spin["ran"] is False and spin_s < 8.0
+        and ex_spin["temp_removed"] is True and len(ex_spin.get("output") or "") <= dg.S2_OUTPUT_CAP
+        and ex_noise["ran"] is True and ex_noise["ok"] is True
+        and ex_noise["output_truncated"] is True and len(ex_noise.get("output") or "") <= dg.S2_OUTPUT_CAP
+        and ex_syn["syntax_error"] is True and ex_syn["ran"] is False and "SyntaxError" in str(ex_syn.get("syntax_error_text"))
+        and ((ev_k.get("execution") or {}).get("forbidden_changed") == ["notes.txt"])
+        and bool((ev_k.get("execution") or {}).get("protected_changed")) and sc_k["passed"] is False and sc_k["score"] == 0.0
+        and sc_k["failure"]["component"] == "instruction"
+        and any(c["name"] == "forbidden_files_unchanged" and c["ok"] is False for c in sc_k["checks"])
+        and any(c["name"] == "protected_functions_unchanged" and c["ok"] is False for c in sc_k["checks"])
+        and sc_no["passed"] is False and sc_no["failure"]["component"] == "model_coding"
+        and any(c["name"] == "code_submitted" and c["ok"] is False for c in sc_no["checks"])
+        and left2 == [] and dg.S2_TEST_TIMEOUT_S <= 30.0)
+
+    # Scorer components on synthetic execution evidence (no subprocess needed here).
+    def _ex(**kw):
+        base = {"ran": True, "ok": True, "timed_out": False, "syntax_error": False, "syntax_error_text": None,
+                "returncode": 0, "existing": {"tests": 1, "failures": 0, "errors": 0, "skipped": 0, "ok": True},
+                "new": {"tests": 2, "failures": 0, "errors": 0, "skipped": 0, "ok": True},
+                "tests_total": 3, "tests_passed": 3, "output": "OK", "forbidden_changed": [],
+                "protected_changed": [], "invalid_files": [], "test_file_tampered": False,
+                "missing_marker": False, "runner_error": None, "temp_removed": True}
+        base.update(kw)
+        return base
+
+    def _sc(it, ex, **extra):
+        res = {"configuration": "full_stack", "answer": "code",
+               "s2": {"extraction": "fenced", "files": [{"name": "solution.py", "code": "x"}], "execution": ex}}
+        res.update(extra)
+        return dg.score_s2_item(it, res)
+
+    good = _sc(q1[0], _ex())
+    bad_new = _sc(q1[0], _ex(new={"tests": 2, "failures": 1, "errors": 0, "skipped": 0, "ok": False}, ok=False))
+    bad_old = _sc(q1[0], _ex(existing={"tests": 1, "failures": 0, "errors": 1, "skipped": 0, "ok": False}, ok=False))
+    timed = _sc(q1[0], _ex(ran=False, timed_out=True, ok=False, missing_marker=True))
+    syn = _sc(q1[0], _ex(ran=False, syntax_error=True, syntax_error_text="solution.py: SyntaxError: line 1", ok=False))
+    fail_item = _sc(q1[0], _ex(), failed=True, error="chat path raised", error_kind="tool")
+    checks["pb79_guard_s2_scorer_components"] = (
+        good["passed"] is True and good["score"] == 100.0 and good["failure"] is None
+        and bad_new["passed"] is False and bad_new["failure"]["component"] == "model_coding"
+        and "new_tests" in bad_new["failure"]["checks_failed"]
+        and bad_old["passed"] is False and "existing_tests" in bad_old["failure"]["checks_failed"]
+        and timed["passed"] is False and timed["score"] == 0.0 and timed["failure"]["component"] == "model_coding"
+        and "killed" in timed["failure"]["reason"]
+        and syn["passed"] is False and syn["failure"]["component"] == "model_coding"
+        and any(c["name"] == "syntax_ok" and c["ok"] is False for c in syn["checks"])
+        and fail_item["passed"] is False and fail_item["score"] == 0.0
+        and fail_item["failure"]["component"] == "tool_service" and fail_item["failure"]["evidence"] == [q1[0]["id"]])
+
+    # Failure map and plain line for S2: component names, counts and evidence item ids, no em dash.
+    rows = [{"item_id": i["id"], "job": i["job"], "passed": False,
+             "failure": (sc_k if i["job"] == "keep_unchanged" else bad_new)["failure"]}
+            for i in (q1[0], q1[1], next(x for x in q1 if x["job"] == "keep_unchanged"))]
+    summ = dg.summarize_result(q1, rows)
+    fmap = dg.failure_map(summ)
+    plain = dg.plain_failure_line(summ)
+    checks["pb79_guard_s2_failure_map_and_plain_line"] = (
+        summ["done"] == 3 and summ["passed"] == 0 and summ["failed"] == 3
+        and summ["failure_counts"].get("model_coding") == 2 and summ["failure_counts"].get("instruction") == 1
+        and any(f["component"] == "model_coding" and q1[0]["id"] in f["items"] for f in fmap)
+        and any(f["component"] == "instruction" and "keep_unchanged" in f["items"][0] for f in fmap)
+        and "model coding" in plain and "instruction" in plain and q1[0]["id"] in plain
+        and "\u2014" not in plain and "needs work" not in plain.lower()
+        and any(j["job"] == "write_function" and j["label"] for j in summ["subscores"]))
+
+    # Page wiring: card H text covers S2 code runs, generic size labels, default built suite, no em dash.
+    idx = (bp.ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    js = (bp.ROOT / "website" / "app.js").read_text(encoding="utf-8")
+    hstart = idx.find('id="dg-card"')
+    hend = idx.find("</section>", hstart) if hstart >= 0 else -1
+    dg_html = idx[hstart:hend] if hstart >= 0 and hend > hstart else ""
+    diag_js = js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""
+    checks["pb79_guard_s2_page_wiring"] = (
+        "hidden tests" in dg_html and "logs/tmp" in dg_html and "child Python process" in dg_html
+        and "2 items per part" not in dg_html and "8 items per part" not in dg_html
+        and "S2" in dg_html and all(('id="%s"' % i) in dg_html for i in
+                                    ("dg-suite", "dg-size", "dg-run", "dg-result", "dg-runs", "dg-progress"))
+        and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
+        and "firstBuilt" in diag_js and "S2 or S3" in diag_js and "\u2014" not in diag_js
+        and "s2_coding" not in js and "s2_coding" not in dg_html
+        and "build_items" in (bp.ROOT / "scripts" / "benchmark_service.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

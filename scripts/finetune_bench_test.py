@@ -8681,6 +8681,205 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             ck("pb77_no_exception", False, {"error": f"{type(e77).__name__}: {e77}"})
             res["pb77_traceback"] = traceback.format_exc()
 
+        # ===== pass 79: diagnostic suite S2 coding that runs (fake model replies, real temp-folder test runs) =====
+        try:
+            import diagnostic_bench as dg79
+            _p79 = TEST_DIR / "pb79"
+            _p79.mkdir(parents=True, exist_ok=True)
+
+            def _mk79(tag, chat79):
+                s = bm.BenchmarkService(
+                    ROOT, _p79 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p79 / ("pdata-" + tag),
+                    public_runs_dir=_p79 / ("runs-" + tag),
+                    stack_chat=chat79,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test", "primary": "bubba-4b",
+                          "members": ["bubba-4b", "bubba-slot"], "group": "main-4k"}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                return s
+
+            def _resp79(reply, calls=None, service=None, auto_reason="", attached=None):
+                return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": calls or [],
+                        "tool_service": service, "tool_note": "", "auto_reason": auto_reason,
+                        "tools_attached": attached or [], "round_count": 1,
+                        "max_rounds_reached": False, "thinking": True, "cache_prompt": True,
+                        "max_tokens": dg79.S2_MAX_TOKENS, "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+
+            def _fenced79(code, name="solution.py"):
+                return "### FILE: " + name + "\n```python\n" + str(code).rstrip("\n") + "\n```\n"
+
+            items79 = dg79.build_items(dg79.S2_SUITE_ID, "quick", 790101)
+            ref79 = {it["prompt"]: (it.get("reference_files") or {}).get("solution.py", "") for it in items79}
+            keep79 = next(it for it in items79 if it["job"] == "keep_unchanged")
+            keep_ref79 = (keep79.get("reference_files") or {}).get("solution.py", "")
+            pf79 = (keep79.get("protected_functions") or [{}])[0]
+            seg79 = dg79._func_source(keep_ref79, pf79.get("name")) or ""
+            keep_bad_src79 = keep_ref79.replace(seg79, seg79.replace("return ", "return 'changed' or ", 1))
+            calls79 = {"n": 0}
+
+            def _chat79_pass(body):
+                calls79["n"] += 1
+                return _resp79(_fenced79(ref79.get(str(body.get("message") or ""), "")))
+
+            def _chat79_bad(body):
+                calls79["n"] += 1
+                return _resp79(_fenced79("def wrong_name():\n    return None\n"))
+
+            def _chat79_mixed(body):
+                calls79["n"] += 1
+                msg = str(body.get("message") or "")
+                if msg == keep79["prompt"]:
+                    return _resp79(_fenced79(keep_bad_src79) + _fenced79("changed", "notes.txt"))
+                return _resp79(_fenced79(ref79.get(msg, "")))
+
+            # 1. Fake model gives the reference code for each item: real subprocess tests pass all 6.
+            s79a = _mk79("pass", _chat79_pass)
+            r79a = s79a.start_diagnostic_run({"suite": "s2_coding", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 790101})
+            rec79a = r79a.get("run") or {}
+            rd79a = s79a.public_runs_dir / str(rec79a.get("run_id"))
+            lines79a = [json.loads(x) for x in (rd79a / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            for row in lines79a:
+                ex = row.get("execution") or {}
+                print(f"pb79 real S2 run | good answer {row.get('item_id')}: passed={row.get('passed')} "
+                      f"tests {ex.get('tests_passed')} of {ex.get('tests_total')} score={row.get('score')}")
+            ck("pb79_s2_good_fake_answers_pass_real_tests",
+               r79a.get("ok") is True and rec79a.get("state") == "complete"
+               and rec79a.get("items_done") == 6 and rec79a.get("score") == 100.0 and len(lines79a) == 6
+               and all(r.get("passed") is True and r.get("score") == 100.0 and r.get("failure") is None
+                       and isinstance(r.get("execution"), dict) and r["execution"].get("ran") is True
+                       and r["execution"].get("ok") is True and r["execution"].get("tests_total") >= 3
+                       and r["execution"].get("tests_passed") == r["execution"].get("tests_total")
+                       and r["execution"].get("temp_removed") is True
+                       and isinstance(r.get("test_output"), str) and r.get("test_output")
+                       and any(c.get("name") == "new_tests" and c.get("ok") is True for c in r.get("checks") or [])
+                       for r in lines79a),
+               {"score": rec79a.get("score"), "rows": len(lines79a)})
+
+            # 2. Fake model gives wrong code: every item fails for real, test output kept as evidence.
+            s79b = _mk79("bad", _chat79_bad)
+            r79b = s79b.start_diagnostic_run({"suite": "s2_coding", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 790101})
+            rec79b = r79b.get("run") or {}
+            rd79b = s79b.public_runs_dir / str(rec79b.get("run_id"))
+            lines79b = [json.loads(x) for x in (rd79b / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            for row in lines79b[:2]:
+                print(f"pb79 real S2 run | bad answer {row.get('item_id')}: passed={row.get('passed')} "
+                      f"component={(row.get('failure') or {}).get('component')} "
+                      f"output_tail={str(row.get('test_output') or '')[-120:]!r}")
+            ck("pb79_s2_bad_fake_answers_fail_with_test_output_evidence",
+               r79b.get("ok") is True and rec79b.get("state") == "complete"
+               and rec79b.get("score") == 0.0 and len(lines79b) == 6
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") in ("model_coding", "instruction")
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and isinstance(r.get("execution"), dict) and r["execution"].get("ran") is True
+                       and r["execution"].get("ok") is False
+                       and isinstance(r.get("test_output"), str) and len(r.get("test_output") or "") > 20
+                       for r in lines79b),
+               {"score": rec79b.get("score"),
+                "components": [(r.get("failure") or {}).get("component") for r in lines79b][:3]})
+
+            # 3. Mixed: 5 reference answers pass; keep_unchanged changes a protected function and a forbidden file,
+            # so even with correct target code the instruction checks fail first and name the component.
+            s79c = _mk79("mixed", _chat79_mixed)
+            r79c = s79c.start_diagnostic_run({"suite": "s2_coding", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 790101})
+            rec79c = r79c.get("run") or {}
+            rd79c = s79c.public_runs_dir / str(rec79c.get("run_id"))
+            lines79c = [json.loads(x) for x in (rd79c / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            krow79 = next(r for r in lines79c if r.get("item_id") == keep79["id"])
+            kfail79 = krow79.get("failure") or {}
+            md79c = (rd79c / "run.md").read_text(encoding="utf-8") if (rd79c / "run.md").is_file() else ""
+            ck("pb79_s2_protected_function_and_forbidden_file_diff_caught",
+               r79c.get("ok") is True and rec79c.get("state") == "complete"
+               and rec79c.get("passed") == 5 and rec79c.get("score") == 83.33
+               and krow79.get("passed") is False and kfail79.get("component") == "instruction"
+               and "forbidden_files_unchanged" in (kfail79.get("checks_failed") or [])
+               and "protected_functions_unchanged" in (kfail79.get("checks_failed") or [])
+               and krow79.get("execution", {}).get("forbidden_changed") == ["notes.txt"]
+               and bool(krow79.get("execution", {}).get("protected_changed"))
+               and kfail79.get("evidence") == [keep79["id"]]
+               and "Where it failed" in md79c and "| instruction |" in md79c and keep79["id"] in md79c
+               and all(r.get("passed") is True for r in lines79c if r.get("item_id") != keep79["id"]),
+               {"score": rec79c.get("score"), "keep_component": kfail79.get("component"),
+                "keep_checks": kfail79.get("checks_failed")})
+
+            # 4. Run record carries the S2 scorer id, real settings, hidden tests and no diagnostic score in public state.
+            rec_file79 = json.loads((rd79a / "run.json").read_text(encoding="utf-8")) if (rd79a / "run.json").is_file() else {}
+            items_txt79 = (rd79a / "items.json").read_text(encoding="utf-8") if (rd79a / "items.json").is_file() else ""
+            st79 = s79a.diagnostic_bench_state()
+            ck("pb79_s2_run_record_scorer_settings_and_state",
+               rec_file79.get("format") == dg79.RUN_FORMAT and rec_file79.get("kind") == "diagnostic"
+               and rec_file79.get("suite") == dg79.S2_SUITE_ID and rec_file79.get("suite_no") == "S2"
+               and rec_file79.get("configuration") == "full_stack" and rec_file79.get("mode") == "A"
+               and rec_file79.get("scorer", {}).get("id") == dg79.SCORER_S2_ID
+               and rec_file79.get("settings", {}).get("max_tokens") == dg79.S2_MAX_TOKENS
+               and rec_file79.get("settings", {}).get("code_test_timeout_s") == dg79.S2_TEST_TIMEOUT_S
+               and rec_file79.get("settings", {}).get("code_test_output_cap_chars") == dg79.S2_OUTPUT_CAP
+               and "hidden tests" in str(rec_file79.get("scorer", {}).get("note", ""))
+               and "temp folder" in str(rec_file79.get("diagnostic", {}).get("scratch_note", ""))
+               and "test_hidden" in items_txt79 and "reference_files" in items_txt79
+               and (_rd79p := (rd79a / "progress.json")).is_file()
+               and str(json.loads(_rd79p.read_text(encoding="utf-8")).get("kind")) == "diagnostic"
+               and json.loads(_rd79p.read_text(encoding="utf-8")).get("public", {}).get("suite") == dg79.S2_SUITE_ID
+               and any(x.get("no") == "S2" and x.get("built") is True and x.get("quick") == 6 and x.get("full") == 30
+                       for x in (st79.get("suites") or []))
+               and any(x.get("no") == "S1" and x.get("built") is False for x in (st79.get("suites") or []))
+               and any(x.get("no") == "S3" and x.get("built") is True for x in (st79.get("suites") or []))
+               and st79.get("not_public") is True
+               and "A" in (((st79.get("latest") or {}).get(dg79.S2_SUITE_ID)) or {}),
+               {"scorer": rec_file79.get("scorer", {}).get("id"), "suite": rec_file79.get("suite")})
+
+            # 5. Resume by item id: stop after 2 of 6 items, resume skips them and calls the model only 4 more times.
+            calls79["n"] = 0
+            s79d = _mk79("resume", _chat79_pass)
+            _orig_cancel79 = s79d._check_cancel
+            _cnt79 = {"n": 0}
+
+            def _cancel79():
+                _cnt79["n"] += 1
+                if _cnt79["n"] >= 4:
+                    raise bm.BenchmarkCancelled("stopped by pb79 test")
+
+            s79d._check_cancel = _cancel79
+            r79d1 = s79d.start_diagnostic_run({"suite": "s2_coding", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 790102})
+            rec79d1 = r79d1.get("run") or {}
+            rid79d = rec79d1.get("run_id")
+            _rd79d = s79d.public_runs_dir / str(rid79d)
+            l79d1 = [json.loads(x) for x in (_rd79d / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            calls_after79 = calls79["n"]
+            s79d._check_cancel = _orig_cancel79
+            r79d2 = s79d.start_diagnostic_run({"suite": "s2_coding", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "resume_run_id": rid79d})
+            rec79d2 = r79d2.get("run") or {}
+            l79d2 = [json.loads(x) for x in (_rd79d / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            ids79d = [r.get("item_id") for r in l79d2]
+            ck("pb79_s2_resume_by_item_id_skips_done_items",
+               r79d1.get("ok") is False and rec79d1.get("state") == "stopped" and len(l79d1) == 2
+               and rec79d1.get("score") is None
+               and r79d2.get("ok") is True and rec79d2.get("state") == "complete"
+               and rec79d2.get("run_id") == rid79d and rec79d2.get("resumed_from") == 2
+               and len(l79d2) == 6 and len(set(ids79d)) == 6
+               and [r.get("item_id") for r in l79d1] == ids79d[:2]
+               and (calls79["n"] - calls_after79) == 4 and rec79d2.get("score") == 100.0,
+               {"stopped_rows": len(l79d1), "final_rows": len(l79d2),
+                "resume_calls": calls79["n"] - calls_after79})
+        except Exception as e79:
+            ck("pb79_no_exception", False, {"error": f"{type(e79).__name__}: {e79}"})
+            res["pb79_traceback"] = traceback.format_exc()
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)
