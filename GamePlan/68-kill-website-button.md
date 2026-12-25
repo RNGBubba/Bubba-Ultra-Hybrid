@@ -97,7 +97,7 @@ The stack running before this work was stopped with the launcher's own stop path
 
 ## 9. Commits and concurrent work
 
-- Commits as MrBubba (no push): (1) code, site, this report, `GamePlan\README.md` and the vault notes; (2) a small follow-up records the code commit hash here and in the README pass 68 row.
+- Commits as MrBubba (no push): (1) code, site, this report, `GamePlan\README.md` and the vault notes — commit `ccfb9bf` (14 files); (2) a small follow-up records the commit hash here and in the README pass 68 row.
 - `GamePlan\README.md` stays 80 lines and 6 `##` sections: the pass 64/65 and 66/67 rows were combined into one row ("sweeps and controls 64 to 67") and the pass 68 row was added.
 - Left for a later pass (outside this pass's scope): finding F1 in `scripts\benchmark_service.py` (plain `OK` health), finding F2 in root `README.md`, and moving `SiteCloser` to its own module beside `FrontDoor`.
 
