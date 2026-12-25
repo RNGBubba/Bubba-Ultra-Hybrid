@@ -18,6 +18,20 @@ Kinds:
                      captions file (one line per image: file name, then caption);
                      every image is opened with Pillow, and the output JSONL has
                      image, prompt and answer rows for scripts/bubba_vision_trainer.py.
+  tool-chat          convert rows {"query", "tools", "answers"} (tools and answers
+                     are JSON strings or lists; xLAM shape) into prompt text rows
+                     with a TOOLS block, the user request and the assistant tool call.
+  chat-messages      convert rows {"messages": [...]} (OpenAI role list; optional
+                     tool_calls and tool role) into plain chat transcript text.
+  commit-edit        convert rows {"old_file", "new_file", "old_contents",
+                     "new_contents", "subject", "message"} (CommitPackFT shape)
+                     into a code-edit task text; duplicate edits and rows longer
+                     than --max-chars are skipped.
+  subagent-pair      convert rows {"brief", "report"} into a delegated task text
+                     plus the sub-agent report.
+  reasoning-cot      convert rows {"question", "solution", "deepseek_thinking_trajectory",
+                     "deepseek_attempt"} (s1K shape) into question + reasoning +
+                     final answer text.
 
 Output: JSONL in the datasets folder (never overwrites: adds -2, -3, ...).
 Light: stdlib only; no torch, no GPU, no model load.
@@ -27,8 +41,13 @@ CLI:
   python -B scripts/trainer_data.py --kind router --out router-labels.jsonl
   python -B scripts/trainer_data.py --kind format-classification --in rows.jsonl --out fmt.jsonl
   python -B scripts/trainer_data.py --kind vision --images-dir training/data/vision-sample --captions training/data/vision-sample/captions.txt --out vision-sample.jsonl
+  python -B scripts/trainer_data.py --kind tool-chat --in raw/xlam.json --out xlam.jsonl --max-examples 5000
+  python -B scripts/trainer_data.py --kind chat-messages --in raw/train.jsonl --out memory-notes.jsonl --max-examples 3000
+  python -B scripts/trainer_data.py --kind commit-edit --in raw/data-python.jsonl --out commit-edit.jsonl --max-examples 4000
+  python -B scripts/trainer_data.py --kind subagent-pair --in raw/pairs.train.jsonl --out subagent-pairs.jsonl
+  python -B scripts/trainer_data.py --kind reasoning-cot --in raw/rows.jsonl --out reasoning.jsonl
 Design: GamePlan/49-trainer-sidecars-design.md, GamePlan/52-trainer-sidecars-build.md,
-GamePlan/54-mtp-vision-lora-and-sharded-merge.md.
+GamePlan/54-mtp-vision-lora-and-sharded-merge.md, GamePlan/66-finetuning-datasets.md.
 """
 import argparse
 import json
@@ -304,9 +323,225 @@ def build_router_rows(decisions_log, fixed_prompts, max_examples=5000):
     return rows[:int(max_examples)]
 
 
+def load_input_rows(path):
+    """Read a JSONL file or a JSON array of row objects (stdlib only)."""
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"input file not found: {p}")
+    text = p.read_text(encoding="utf-8-sig")
+    if p.suffix.lower() == ".json":
+        try:
+            data = json.loads(text)
+        except Exception as e:
+            raise ValueError(f"input JSON is not valid: {e}")
+        if isinstance(data, dict):
+            data = data.get("rows") or data.get("data") or [data]
+        if not isinstance(data, list):
+            raise ValueError("input JSON must be an array of row objects")
+        return [x for x in data if isinstance(x, dict)]
+    rows = []
+    for i, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except Exception as e:
+            raise ValueError(f"input line {i} is not valid JSON: {e}")
+        if not isinstance(item, dict):
+            raise ValueError(f"input line {i} must be a JSON object")
+        rows.append(item)
+    return rows
+
+
+def _maybe_json(value, where, name):
+    """Accept a list or a JSON string that holds a list."""
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return []
+        try:
+            value = json.loads(s)
+        except Exception as e:
+            raise ValueError(f"{where} {name} is not valid JSON: {e}")
+    if not isinstance(value, list):
+        raise ValueError(f"{where} {name} must be a list")
+    return value
+
+
+def build_tool_chat_rows(path, max_examples=2000):
+    """xLAM-shape rows (query, tools, answers) -> prompt text rows."""
+    rows, skipped, skipped_dup, seen = [], 0, 0, set()
+    for i, item in enumerate(load_input_rows(path), 1):
+        where = f"row {i}"
+        query = item.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError(f"{where} has no query text")
+        tools = _maybe_json(item.get("tools"), where, "tools")
+        answers = _maybe_json(item.get("answers"), where, "answers")
+        if not tools or not answers:
+            skipped += 1
+            continue
+        if not all(isinstance(t, dict) for t in tools):
+            raise ValueError(f"{where} tools entries must be JSON objects")
+        if not all(isinstance(a, dict) for a in answers):
+            raise ValueError(f"{where} answers entries must be JSON objects")
+        text = ("TOOLS:\n" + json.dumps(tools, ensure_ascii=False) + "\n\nUSER: " + query.strip()
+                + "\n\nASSISTANT TOOL CALLS: " + json.dumps(answers, ensure_ascii=False))
+        key = __import__("hashlib").sha256(text.encode("utf-8")).hexdigest()
+        if key in seen:
+            skipped_dup += 1
+            continue
+        seen.add(key)
+        rows.append({"text": text})
+        if len(rows) >= int(max_examples):
+            break
+    if not rows:
+        raise ValueError("no usable tool-chat rows (need query, tools and answers)")
+    return rows, {"skipped_empty": skipped, "skipped_duplicate": skipped_dup}
+
+
+def _chat_content_text(content):
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                t = block.get("text")
+                if isinstance(t, str):
+                    parts.append(t)
+                else:
+                    parts.append(json.dumps(block, ensure_ascii=False))
+        return "\n".join(p for p in parts if p).strip()
+    return json.dumps(content, ensure_ascii=False)
+
+
+def build_chat_message_rows(path, max_examples=2000):
+    """OpenAI-style role message rows -> plain chat transcript text rows."""
+    rows = []
+    for i, item in enumerate(load_input_rows(path), 1):
+        where = f"row {i}"
+        raw_msgs = item.get("messages")
+        if isinstance(raw_msgs, str):
+            msgs = _maybe_json(raw_msgs, where, "messages")
+        else:
+            msgs = raw_msgs
+        if not isinstance(msgs, list) or not msgs:
+            raise ValueError(f"{where} has no messages list")
+        lines, has_assistant = [], False
+        for j, msg in enumerate(msgs, 1):
+            if not isinstance(msg, dict):
+                raise ValueError(f"{where} message {j} must be a JSON object")
+            role = str(msg.get("role") or "").strip().lower()
+            if role not in ("system", "user", "assistant", "tool"):
+                raise ValueError(f"{where} message {j} has unknown role {role!r}")
+            content = _chat_content_text(msg.get("content"))
+            calls = msg.get("tool_calls")
+            if calls:
+                content = (content + "\n" if content else "") + "TOOL_CALLS: " + json.dumps(calls, ensure_ascii=False)
+            if role == "assistant" and content:
+                has_assistant = True
+            if not content:
+                continue
+            head = role.upper()
+            if role == "tool" and msg.get("name"):
+                head += f" ({msg.get('name')})"
+            lines.append(head + ": " + content)
+        if not has_assistant or not lines:
+            raise ValueError(f"{where} has no assistant text or tool call")
+        rows.append({"text": "\n\n".join(lines)})
+        if len(rows) >= int(max_examples):
+            break
+    if not rows:
+        raise ValueError("no usable chat-messages rows")
+    return rows
+
+
+def build_commit_edit_rows(path, max_examples=2000, max_chars=12000):
+    """CommitPackFT rows -> code-edit task text rows; skip duplicates and long rows."""
+    rows, seen, skipped_dup, skipped_long, skipped_bad = [], set(), 0, 0, 0
+    for item in load_input_rows(path):
+        old = item.get("old_contents")
+        new = item.get("new_contents")
+        msg = item.get("message") or item.get("subject")
+        old_file = item.get("old_file") or ""
+        new_file = item.get("new_file") or old_file
+        if not isinstance(old, str) or not isinstance(new, str) or not isinstance(msg, str) or not msg.strip():
+            skipped_bad += 1
+            continue
+        if old == new:
+            skipped_bad += 1
+            continue
+        key = __import__("hashlib").sha256((old + "\x00" + new + "\x00" + msg.strip()).encode("utf-8")).hexdigest()
+        if key in seen:
+            skipped_dup += 1
+            continue
+        seen.add(key)
+        target = old_file if old_file == new_file else f"{old_file} -> {new_file}"
+        text = ("TASK: " + msg.strip() + "\nFILE: " + target + "\n\nCURRENT CODE:\n" + old
+                + "\n\nUPDATED CODE:\n" + new)
+        if len(text) > int(max_chars):
+            skipped_long += 1
+            continue
+        rows.append({"text": text})
+        if len(rows) >= int(max_examples):
+            break
+    if not rows:
+        raise ValueError("no usable commit-edit rows")
+    return rows, {"skipped_duplicate": skipped_dup, "skipped_long": skipped_long, "skipped_bad": skipped_bad}
+
+
+def build_subagent_pair_rows(path, max_examples=2000):
+    """Rows with brief and report -> delegated task text rows."""
+    rows = []
+    for i, item in enumerate(load_input_rows(path), 1):
+        brief = item.get("brief")
+        report = item.get("report")
+        if not isinstance(brief, str) or not brief.strip() or not isinstance(report, str) or not report.strip():
+            raise ValueError(f"row {i} needs brief and report text")
+        text = "DELEGATED TASK:\n" + brief.strip() + "\n\nSUB-AGENT REPORT:\n" + report.strip()
+        rows.append({"text": text})
+        if len(rows) >= int(max_examples):
+            break
+    if not rows:
+        raise ValueError("no usable subagent-pair rows")
+    return rows
+
+
+def build_reasoning_rows(path, max_examples=2000):
+    """s1K-shape rows -> question + reasoning + final answer text rows."""
+    rows = []
+    for i, item in enumerate(load_input_rows(path), 1):
+        q = item.get("question")
+        ans = item.get("solution")
+        if not isinstance(q, str) or not q.strip() or not isinstance(ans, str) or not ans.strip():
+            raise ValueError(f"row {i} needs question and solution text")
+        think = item.get("deepseek_thinking_trajectory") if isinstance(item.get("deepseek_thinking_trajectory"), str) else ""
+        attempt = item.get("deepseek_attempt") if isinstance(item.get("deepseek_attempt"), str) else ""
+        parts = ["QUESTION:\n" + q.strip()]
+        if think.strip():
+            parts.append("REASONING:\n" + think.strip())
+        if attempt.strip():
+            parts.append("RESPONSE:\n" + attempt.strip())
+        parts.append("FINAL ANSWER: " + ans.strip())
+        rows.append({"text": "\n\n".join(parts)})
+        if len(rows) >= int(max_examples):
+            break
+    if not rows:
+        raise ValueError("no usable reasoning-cot rows")
+    return rows
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build fine-tuner datasets from local BubbaAI data")
-    ap.add_argument("--kind", required=True, choices=("memory", "router", "format-classification", "images", "vision"))
+    ap.add_argument("--kind", required=True, choices=("memory", "router", "format-classification", "images", "vision",
+                                                      "tool-chat", "chat-messages", "commit-edit", "subagent-pair",
+                                                      "reasoning-cot"))
     ap.add_argument("--out", required=True, help="output JSONL file or name inside the datasets folder")
     ap.add_argument("--in", dest="inp", default="", help="input JSONL for format-classification or images")
     ap.add_argument("--images-dir", default="", help="folder of images for --kind vision")
@@ -316,6 +551,7 @@ def main(argv=None):
     ap.add_argument("--logs", default=str(ROOT / "logs" / "router-decisions.jsonl"))
     ap.add_argument("--fixed", default=str(ROOT / "config" / "router-fixed-prompts.json"))
     ap.add_argument("--max-examples", type=int, default=2000)
+    ap.add_argument("--max-chars", type=int, default=12000, help="skip commit-edit rows longer than this")
     ap.add_argument("--holdout-text", action="append", default=[], help="text to keep out of training")
     ap.add_argument("--datasets-dir", default=str(ROOT / "website" / "data" / "finetune" / "datasets"))
     args = ap.parse_args(argv)
@@ -349,6 +585,38 @@ def main(argv=None):
         img_rows = load_image_rows(args.inp)
         lines = [json.dumps(r, ensure_ascii=False) for r in img_rows]
         note = f"{len(img_rows)} image + caption rows validated; image paths resolved to absolute"
+    elif args.kind == "tool-chat":
+        if not args.inp:
+            raise SystemExit("--in is required for tool-chat")
+        tc_rows, tc_info = build_tool_chat_rows(args.inp, args.max_examples)
+        lines = [json.dumps(r, ensure_ascii=False) for r in tc_rows]
+        note = (f"{len(tc_rows)} tool-chat rows from {args.inp}; skipped {tc_info['skipped_empty']} rows with empty "
+                f"tools or answers, {tc_info['skipped_duplicate']} duplicates")
+    elif args.kind == "chat-messages":
+        if not args.inp:
+            raise SystemExit("--in is required for chat-messages")
+        cm_rows = build_chat_message_rows(args.inp, args.max_examples)
+        lines = [json.dumps(r, ensure_ascii=False) for r in cm_rows]
+        note = f"{len(cm_rows)} chat-message rows from {args.inp} formatted as role transcript text"
+    elif args.kind == "commit-edit":
+        if not args.inp:
+            raise SystemExit("--in is required for commit-edit")
+        ce_rows, ce_info = build_commit_edit_rows(args.inp, args.max_examples, args.max_chars)
+        lines = [json.dumps(r, ensure_ascii=False) for r in ce_rows]
+        note = (f"{len(ce_rows)} commit-edit rows from {args.inp} (max chars {args.max_chars}); skipped "
+                f"{ce_info['skipped_duplicate']} duplicates, {ce_info['skipped_long']} long, {ce_info['skipped_bad']} bad")
+    elif args.kind == "subagent-pair":
+        if not args.inp:
+            raise SystemExit("--in is required for subagent-pair")
+        sp_rows = build_subagent_pair_rows(args.inp, args.max_examples)
+        lines = [json.dumps(r, ensure_ascii=False) for r in sp_rows]
+        note = f"{len(sp_rows)} subagent-pair rows from {args.inp}"
+    elif args.kind == "reasoning-cot":
+        if not args.inp:
+            raise SystemExit("--in is required for reasoning-cot")
+        rc_rows = build_reasoning_rows(args.inp, args.max_examples)
+        lines = [json.dumps(r, ensure_ascii=False) for r in rc_rows]
+        note = f"{len(rc_rows)} reasoning-cot rows from {args.inp}"
     else:
         if not args.inp:
             raise SystemExit("--in is required for format-classification")

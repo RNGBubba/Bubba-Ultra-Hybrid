@@ -3184,6 +3184,577 @@ def main():
            {"busy": [_v65_busy[0], str(_v65_busy[1])[:120]], "busy_already": _v65_busy_res[0],
             "quiet": _v65_quiet[0], "pass": _v65_pass[0]})
 
+        # ---------- Pass 66: fine-tuning dataset converters and downloaded set folders ----------
+
+        def _p66_run(kind, inp, out, extra=None):
+            cmd = [train_py, "-B", str(ROOT / "scripts" / "trainer_data.py"), "--kind", kind,
+                   "--in", str(inp), "--out", str(out)] + list(extra or [])
+            pr = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            rows_out = []
+            if Path(out).is_file():
+                rows_out = [json.loads(x) for x in Path(out).read_text(encoding="utf-8").splitlines() if x.strip()]
+            try:
+                jj = json.loads(pr.stdout) if pr.returncode == 0 else {}
+            except Exception:
+                jj = {}
+            return pr, jj, rows_out
+
+        p66_dir = TEST_DIR / "p66"
+        p66_dir.mkdir(parents=True, exist_ok=True)
+        tool_in = p66_dir / "tool.json"
+        tool_row = {"id": 1, "query": "Get the rate for USD to EUR",
+                    "tools": json.dumps([{"name": "get_rate", "description": "rate",
+                                          "parameters": {"from": "str", "to": "str"}}]),
+                    "answers": json.dumps([{"name": "get_rate", "arguments": {"from": "USD", "to": "EUR"}}])}
+        tool_bad = {"id": 2, "query": "No tools here", "tools": "[]", "answers": "[]"}
+        tool_in.write_text(json.dumps([tool_row, tool_row, tool_bad]), encoding="utf-8")
+        p_tc, j_tc, r_tc = _p66_run("tool-chat", tool_in, p66_dir / "tool.jsonl", ["--max-examples", "10"])
+        tool_bad_in = p66_dir / "tool-bad.json"
+        tool_bad_in.write_text(json.dumps([{"tools": "[]", "answers": "[]"}]), encoding="utf-8")
+        p_tc_bad, j_tc_bad, _ = _p66_run("tool-chat", tool_bad_in, p66_dir / "tool-bad.jsonl")
+        ck("ft66_tool_chat_converter",
+           p_tc.returncode == 0 and j_tc.get("count") == 1 and len(r_tc) == 1
+           and r_tc[0]["text"].startswith("TOOLS:\n")
+           and "USER: Get the rate for USD to EUR" in r_tc[0]["text"]
+           and "get_rate" in r_tc[0]["text"] and "ASSISTANT TOOL CALLS:" in r_tc[0]["text"]
+           and "1 duplicates" in str(j_tc.get("note")) and "1 rows with empty" in str(j_tc.get("note"))
+           and p_tc_bad.returncode != 0 and "no query" in (p_tc_bad.stdout + p_tc_bad.stderr),
+           {"rc": p_tc.returncode, "json": j_tc, "bad_rc": p_tc_bad.returncode,
+            "bad": (p_tc_bad.stdout + p_tc_bad.stderr)[-160:]})
+
+        msg_in = p66_dir / "messages.jsonl"
+        msg_rows = [
+            {"messages": [{"role": "system", "content": "Use only the notes."},
+                          {"role": "user", "content": "What is the code?"},
+                          {"role": "assistant", "content": None,
+                           "tool_calls": [{"id": "c1", "type": "function",
+                                           "function": {"name": "search",
+                                                        "arguments": json.dumps({"q": "code"})}}]},
+                          {"role": "tool", "tool_call_id": "c1", "name": "search", "content": "code is cedar-42"},
+                          {"role": "assistant", "content": "The code is cedar-42."}]},
+        ]
+        msg_in.write_text("\n".join(json.dumps(x) for x in msg_rows) + "\n", encoding="utf-8")
+        msg_bad = p66_dir / "messages-bad.jsonl"
+        msg_bad.write_text(json.dumps({"messages": [{"role": "wizard", "content": "bad role"}]}) + "\n", encoding="utf-8")
+        p_cm, j_cm, r_cm = _p66_run("chat-messages", msg_in, p66_dir / "messages-out.jsonl", ["--max-examples", "10"])
+        p_cm_bad, _, _ = _p66_run("chat-messages", msg_bad, p66_dir / "messages-bad-out.jsonl")
+        commit_in = p66_dir / "commit.jsonl"
+        c1 = {"old_file": "a.py", "new_file": "a.py", "old_contents": "x = 1\n", "new_contents": "x = 2\n",
+              "subject": "Change x to 2", "message": "Change x to 2\n"}
+        c_long = {"old_file": "b.py", "new_file": "b.py", "old_contents": "a" * 400, "new_contents": "b" * 400,
+                  "subject": "Too long", "message": "Too long\n"}
+        c_same = {"old_file": "c.py", "new_file": "c.py", "old_contents": "same", "new_contents": "same",
+                  "subject": "No change", "message": "No change\n"}
+        commit_in.write_text("\n".join(json.dumps(x) for x in [c1, c1, c_long, c_same]) + "\n", encoding="utf-8")
+        p_ce, j_ce, r_ce = _p66_run("commit-edit", commit_in, p66_dir / "commit-out.jsonl",
+                                     ["--max-examples", "10", "--max-chars", "300"])
+        ck("ft66_chat_and_commit_converters",
+           p_cm.returncode == 0 and j_cm.get("count") == 1 and len(r_cm) == 1
+           and "SYSTEM: Use only the notes." in r_cm[0]["text"] and "TOOL_CALLS:" in r_cm[0]["text"]
+           and "TOOL (search): code is cedar-42" in r_cm[0]["text"]
+           and r_cm[0]["text"].strip().endswith("The code is cedar-42.")
+           and p_cm_bad.returncode != 0 and "unknown role" in (p_cm_bad.stdout + p_cm_bad.stderr)
+           and p_ce.returncode == 0 and j_ce.get("count") == 1 and len(r_ce) == 1
+           and r_ce[0]["text"].startswith("TASK: Change x to 2\nFILE: a.py\n\nCURRENT CODE:\nx = 1")
+           and "UPDATED CODE:\nx = 2" in r_ce[0]["text"]
+           and "1 duplicates" in str(j_ce.get("note")) and "1 long" in str(j_ce.get("note"))
+           and "1 bad" in str(j_ce.get("note")),
+           {"cm": j_cm.get("count"), "ce": j_ce, "ce_bad": p_ce.stderr[-120:]})
+
+        pair_in = p66_dir / "pairs.jsonl"
+        pair_in.write_text(json.dumps({"brief": "Check the logs", "report": "All clear."}) + "\n", encoding="utf-8")
+        rs_in = p66_dir / "reason.jsonl"
+        rs_in.write_text(json.dumps({"question": "What is 2+2?", "solution": "4",
+                                     "deepseek_thinking_trajectory": "Two plus two is four.",
+                                     "deepseek_attempt": "4"}) + "\n", encoding="utf-8")
+        pair_bad = p66_dir / "pairs-bad.jsonl"
+        pair_bad.write_text(json.dumps({"brief": "only brief"}) + "\n", encoding="utf-8")
+        p_sp, j_sp, r_sp = _p66_run("subagent-pair", pair_in, p66_dir / "pairs-out.jsonl")
+        p_sp_bad, _, _ = _p66_run("subagent-pair", pair_bad, p66_dir / "pairs-bad-out.jsonl")
+        p_rc, j_rc, r_rc = _p66_run("reasoning-cot", rs_in, p66_dir / "reason-out.jsonl")
+        ck("ft66_subagent_and_reasoning_converters",
+           p_sp.returncode == 0 and j_sp.get("count") == 1 and len(r_sp) == 1
+           and r_sp[0]["text"].startswith("DELEGATED TASK:\nCheck the logs")
+           and "SUB-AGENT REPORT:\nAll clear." in r_sp[0]["text"]
+           and p_sp_bad.returncode != 0 and "needs brief and report" in (p_sp_bad.stdout + p_sp_bad.stderr)
+           and p_rc.returncode == 0 and j_rc.get("count") == 1 and len(r_rc) == 1
+           and r_rc[0]["text"].startswith("QUESTION:\nWhat is 2+2?")
+           and "REASONING:\nTwo plus two is four." in r_rc[0]["text"]
+           and r_rc[0]["text"].strip().endswith("FINAL ANSWER: 4"),
+           {"sp": j_sp, "rc": j_rc, "bad": (p_sp_bad.stdout + p_sp_bad.stderr)[-120:]})
+
+        p66_sets = ["commitpackft-python", "xlam-tool-calling", "memory-notes-sft", "s1k-reasoning",
+                    "codex-agent-trajectories", "codex-subagent-pairs"]
+        p66_ok, p66_detail = True, {}
+        for s66 in p66_sets:
+            f66 = ROOT / "training" / "data" / s66
+            mpath = f66 / "manifest.json"
+            try:
+                m66 = json.loads(mpath.read_text(encoding="utf-8"))
+                tra66 = [json.loads(x) for x in (f66 / "train.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+                samp66 = (f66 / "sample.txt").read_text(encoding="utf-8")
+                ok66 = (m66.get("specialty") and m66.get("license") and m66.get("source", {}).get("repo")
+                        and m66.get("source", {}).get("revision") and m66.get("rows") == len(tra66)
+                        and m66.get("trainer_data", {}).get("kind") and m66.get("files")
+                        and (f66 / "README.md").is_file() and samp66.count("=" * 72) >= 2
+                        and all("text" in r for r in tra66[:5]))
+            except Exception as e:
+                ok66 = False
+                m66 = {"error": f"{type(e).__name__}: {e}"}
+            p66_detail[s66] = {"ok": bool(ok66), "rows": m66.get("rows"), "error": m66.get("error")}
+            p66_ok = p66_ok and bool(ok66)
+        ck("ft66_downloaded_sets_manifest_sample_rows", p66_ok, p66_detail)
+
+        # ---------- Pass 67: Front door (llama-swap) start, stop, status and refusals ----------
+        # No real llama-swap: a tiny temp Python stub stands in for it on a free test
+        # port. The stub answers /health with plain "OK" (the llama-swap v284 reply),
+        # /running with {"running": []} and /v1/models with the seven model IDs from a
+        # fake config. The real FrontDoor code spawns it with the launcher command
+        # shape (the build_command test seam swaps the exe for the Python stub),
+        # records the PID in a temp bubba-pids.json, and Stop applies the Stop-Bubba
+        # ownership checks to that record. Nothing touches port 8080, the live PID
+        # file, the stack or a model.
+        import service_guard as sg
+        import stop_bubba as sb
+        import website_service as web
+
+        _p67 = TEST_DIR / "p67"
+        _p67.mkdir(parents=True, exist_ok=True)
+        _fd_ids = ["bubba-4b", "bubba-slot", "bubba-4b-256k", "bubba-slot-256k",
+                   "bubba-4b-coding", "bubba-9b", "bubba-9b-long"]
+        _fd_stub = _p67 / "fake_swap.py"
+        _fd_stub.write_text(
+            "import json, sys, time\n"
+            "from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler\n"
+            "def arg(name, default=None):\n"
+            "    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default\n"
+            "cfg = arg('-config'); listen = arg('-listen', '127.0.0.1:0')\n"
+            "port = int(listen.rsplit(':', 1)[1]); mode = arg('--mode', 'ok'); reqlog = arg('--log')\n"
+            "models = list((json.load(open(cfg, encoding='utf-8')).get('models') or {}).keys()) if cfg else []\n"
+            "if mode == 'silent':\n"
+            "    time.sleep(120)\n"
+            "    sys.exit(0)\n"
+            "class H(BaseHTTPRequestHandler):\n"
+            "    def log_message(self, *a): pass\n"
+            "    def _send(self, code, body, ctype='application/json'):\n"
+            "        raw = body if isinstance(body, bytes) else json.dumps(body).encode('utf-8')\n"
+            "        self.send_response(code); self.send_header('Content-Type', ctype)\n"
+            "        self.send_header('Content-Length', str(len(raw))); self.end_headers()\n"
+            "        try: self.wfile.write(raw)\n"
+            "        except Exception: pass\n"
+            "    def do_GET(self):\n"
+            "        if reqlog: open(reqlog, 'a', encoding='utf-8').write(self.path + '\\n')\n"
+            "        if self.path == '/health': self._send(200, b'OK', 'text/plain')\n"
+            "        elif self.path == '/running': self._send(200, {'running': []})\n"
+            "        elif self.path == '/v1/models':\n"
+            "            self._send(200, {'object': 'list', 'data': [{'id': m, 'status': {'value': 'unloaded'}} for m in models]})\n"
+            "        else: self._send(404, {'error': 'not found'})\n"
+            "ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()\n",
+            encoding="utf-8")
+        _fd_foreign = _p67 / "foreign_server.py"
+        _fd_foreign.write_text(
+            "import json, sys\n"
+            "from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler\n"
+            "port = int(sys.argv[1])\n"
+            "class H(BaseHTTPRequestHandler):\n"
+            "    def log_message(self, *a): pass\n"
+            "    def do_GET(self):\n"
+            "        raw = json.dumps({'hello': 'not llama-swap'}).encode('utf-8')\n"
+            "        self.send_response(200); self.send_header('Content-Type', 'application/json')\n"
+            "        self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)\n"
+            "ThreadingHTTPServer(('127.0.0.1', port), H).serve_forever()\n",
+            encoding="utf-8")
+        _fd_hold = _p67 / "hold_worker.py"
+        _fd_hold.write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
+
+        def _fd_port(*used):
+            for _ in range(40):
+                p = pick_port()
+                if p not in used and not sg.port_open(p, "127.0.0.1", timeout=0.2):
+                    return p
+            raise RuntimeError("could not pick a free front-door test port")
+
+        def _fd_make(port, tag, mode="ok", timeout=10.0):
+            root = _p67 / ("root-" + tag)
+            binp = root / "tools" / "llama-swap" / "v284" / "llama-swap.exe"
+            binp.parent.mkdir(parents=True, exist_ok=True)
+            binp.write_bytes(b"fake llama-swap placeholder; the test runs fake_swap.py instead")
+            cfgp = root / "config" / "llama-swap.yaml"
+            cfgp.parent.mkdir(parents=True, exist_ok=True)
+            cfgp.write_text(json.dumps({"models": {m: {} for m in _fd_ids}}), encoding="utf-8")
+            pidf = root / "logs" / "bubba-pids.json"
+            logp = root / "logs" / "fake-llama-swap.out"
+            reqlog = root / "fd-requests.txt"
+
+            def _cmd(_bin, cfg, prt):
+                return [sys.executable, "-B", str(_fd_stub), "-config", cfg, "-listen", f"127.0.0.1:{prt}",
+                        "--mode", mode, "--log", str(reqlog)]
+
+            fd = web.FrontDoor(root, port=port, swap_bin=binp, config_path=cfgp, pid_file=pidf,
+                               log_path=logp, start_timeout_s=timeout, build_command=_cmd)
+            return fd, root, cfgp, pidf, reqlog
+
+        def _fd_pids(pidf):
+            try:
+                return json.loads(Path(pidf).read_text(encoding="utf-8"))
+            except Exception:
+                return {}
+
+        _fd_procs = []
+        fd_server = None
+        _fsite = _fd_port()
+        _fdfd = _fd_port(_fsite)
+        _fd_cfg = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+        _fd_cfg["service"]["port"] = _fsite
+        _fd_cfg["service"]["data_dir"] = str(_p67 / "site-data")
+        _fd_cfg["service"]["log_file"] = str(_p67 / "site-service.log")
+        _fd_cfg["service"]["request_log"] = str(_p67 / "site-requests.jsonl")
+        _fd_cfg_path = _p67 / "site.json"
+        _fd_cfg_path.write_text(json.dumps(_fd_cfg, indent=2), encoding="utf-8")
+        try:
+            # 67a. Default wiring: port 8080, the launcher binary, config and PID file,
+            # and the exact start_bubba.py command and flags.
+            _fd_real = web.FrontDoor(ROOT)
+            ck("fd67_default_launcher_command",
+               _fd_real.port == 8080
+               and _fd_real.swap_bin == ROOT / "tools" / "llama-swap" / "v284" / "llama-swap.exe"
+               and _fd_real.swap_bin.is_file()
+               and _fd_real.config_path == ROOT / "config" / "llama-swap.yaml"
+               and _fd_real.config_path.is_file()
+               and _fd_real.pid_file == ROOT / "logs" / "bubba-pids.json"
+               and _fd_real.version == "v284"
+               and _fd_real.argv() == [str(_fd_real.swap_bin.resolve()), "-config",
+                                       str(_fd_real.config_path.resolve()), "-listen", "127.0.0.1:8080"],
+               {"argv": _fd_real.argv()})
+
+            # 67b. Tab markup and JS present (no old "Start llama-swap with config..." line).
+            st_js2, js2 = client.req("GET", "/app.js")
+            st_css2, css2 = client.req("GET", "/styles.css")
+            ck("fd67_tab_markup_and_js",
+               all(x in html for x in ('id="front-door"', 'id="fd-start"', 'id="fd-stop"', 'id="fd-detail"',
+                                       'id="fd-pill-text"', ">Start llama-swap<", ">Stop llama-swap<",
+                                       "one address the site and apps talk to"))
+               and all(x in js2 for x in ("/api/llama-swap/status", "/api/llama-swap/start",
+                                          "/api/llama-swap/stop", "renderFrontDoor", "handleFrontDoorStart",
+                                          "handleFrontDoorStop"))
+               and "Start llama-swap with config/llama-swap.yaml to see all seven" not in js2
+               and ".front-door" in css2 and st_js2 == 200 and st_css2 == 200,
+               {"html_ok": 'id="front-door"' in html, "js_len": len(js2 or "")})
+            st_docs, docs = client.req("GET", "/docs")
+            ck("fd67_docs_lists_routes",
+               st_docs == 200 and all(x in ((docs or {}).get("endpoints") or []) for x in
+                                      ("/api/llama-swap/status", "/api/llama-swap/start", "/api/llama-swap/stop")))
+
+            # 67c. In-process website service + FrontDoor pointed at the fake stub port.
+            fd_svc = web.WebsiteService(_fd_cfg_path, data_dir=str(_p67 / "site-data"),
+                                        log_file=str(_p67 / "site-service.log"),
+                                        request_log=str(_p67 / "site-requests.jsonl"))
+            fd, fd_root, fd_cfgp, fd_pidf, fd_reqlog = _fd_make(_fdfd, "main")
+            fd.finetune = fd_svc.finetune
+            fd_svc.front_door = fd
+            fd_svc.upstreams["llama_swap"] = f"http://127.0.0.1:{_fdfd}"
+            fd_server = sg.LocalHTTPServer(("127.0.0.1", _fsite), web.make_handler(fd_svc))
+            fd_server.daemon_threads = True
+            threading.Thread(target=fd_server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+            fd_client = Client(_fsite)
+
+            def _fd_raw(method, path, body=None, headers=None):
+                conn = http.client.HTTPConnection("127.0.0.1", _fsite, timeout=20)
+                conn.request(method, path, body=body, headers=headers or {})
+                resp = conn.getresponse()
+                raw = resp.read()
+                conn.close()
+                try:
+                    parsed = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    parsed = None
+                return resp.status, parsed
+
+            # 67d. Guard style: JSON content type and Origin are required like the model routes.
+            _g1, _g1b = _fd_raw("POST", "/api/llama-swap/start", body="{}", headers={"Content-Type": "text/plain"})
+            _g2, _g2b = _fd_raw("POST", "/api/llama-swap/start", body="{}",
+                                headers={"Content-Type": "application/json", "Origin": "http://evil.example"})
+            _g3, _g3b = _fd_raw("GET", "/api/llama-swap/status", headers={"Origin": "http://evil.example"})
+            _g4, _g4b = _fd_raw("POST", "/api/llama-swap/stop", body="{}",
+                                headers={"Content-Type": "application/json", "Origin": "http://evil.example"})
+            ck("fd67_routes_guard_style",
+               _g1 == 415 and "Content-Type: application/json" in str((_g1b or {}).get("error"))
+               and _g2 == 403 and "cross-origin" in str((_g2b or {}).get("error"))
+               and _g3 == 403 and "cross-origin" in str((_g3b or {}).get("error"))
+               and _g4 == 403 and "cross-origin" in str((_g4b or {}).get("error")),
+               {"ctype": _g1, "origin_post": _g2, "origin_get": _g3, "origin_stop": _g4})
+
+            # 67e. Stopped state before any start.
+            st_s0, s0 = fd_client.req("GET", "/api/llama-swap/status")
+            f0 = (s0 or {}).get("front_door") or {}
+            ck("fd67_status_stopped",
+               st_s0 == 200 and f0.get("state") == "stopped" and f0.get("online") is False
+               and f0.get("port_open") is False and f0.get("port") == _fdfd
+               and f0.get("version") == "v284" and f0.get("model_count") == 0
+               and "not running" in str(f0.get("message")).lower()
+               and not _fd_pids(fd_pidf).get("llama_swap"),
+               {"state": f0.get("state"), "message": f0.get("message")})
+
+            # 67f. Start refused while a fine-tune run is active; no process starts.
+            _run67 = "ft-20261225-120000-abc123"
+            _run67_dir = fd_svc.finetune.runs_dir / _run67
+            _run67_dir.mkdir(parents=True, exist_ok=True)
+            _hold67 = subprocess.Popen([sys.executable, "-B", str(_fd_hold)], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+            _fd_procs.append(_hold67)
+            (_run67_dir / "run.json").write_text(json.dumps({
+                "format": "bubba-finetune-run-v1", "run_id": _run67, "name": "fake training run",
+                "created": "2026-12-25T12:00:00", "updated": "2026-12-25T12:00:00",
+                "engine": "local", "dry_run": False, "target": "main_4b", "state": "running",
+                "worker_pid": _hold67.pid, "target_steps": 10,
+                "checkpoints_dir": str(_run67_dir / "checkpoints"), "sessions": []}), encoding="utf-8")
+            (_run67_dir / "progress.json").write_text(json.dumps({
+                "state": "running", "step": 3, "target_steps": 10, "updated": "2026-12-25T12:00:03"}),
+                encoding="utf-8")
+            st_tr, tr = fd_client.req("POST", "/api/llama-swap/start", {}, timeout=30)
+            ck("fd67_start_refused_while_training_run",
+               st_tr == 409 and (tr or {}).get("ok") is False and (tr or {}).get("busy") is True
+               and "Cannot start llama-swap while" in str((tr or {}).get("error"))
+               and _run67 in str((tr or {}).get("error")) and "training" in str((tr or {}).get("error"))
+               and not sg.port_open(_fdfd, "127.0.0.1", timeout=0.3)
+               and not _fd_pids(fd_pidf).get("llama_swap"),
+               {"status": st_tr, "error": (tr or {}).get("error")})
+            # Mark the fake run stopped so the next checks can start the front door.
+            for _pname, _pstate in (("run.json", "stopped"), ("progress.json", "stopped")):
+                _pj = _run67_dir / _pname
+                _pd = json.loads(_pj.read_text(encoding="utf-8"))
+                _pd["state"] = _pstate
+                _pj.write_text(json.dumps(_pd), encoding="utf-8")
+            _hold67.kill()
+            _hold67.wait(timeout=5)
+
+            # 67g. Start refused while an export lock is held (a manual export, auto-export,
+            # rollback or embedder switch is using the export lock).
+            _held67 = threading.Event()
+            _release67 = threading.Event()
+
+            def _hold_export67():
+                with fd_svc.finetune._export_lock:
+                    _held67.set()
+                    _release67.wait(15)
+
+            _th67 = threading.Thread(target=_hold_export67, daemon=True)
+            _th67.start()
+            _held67.wait(5)
+            st_ex, ex = fd_client.req("POST", "/api/llama-swap/start", {}, timeout=30)
+            _release67.set()
+            _th67.join(5)
+            ck("fd67_start_refused_while_export_running",
+               st_ex == 409 and (ex or {}).get("ok") is False and (ex or {}).get("busy") is True
+               and "Cannot start llama-swap while" in str((ex or {}).get("error"))
+               and "export" in str((ex or {}).get("error"))
+               and not sg.port_open(_fdfd, "127.0.0.1", timeout=0.3)
+               and not _fd_pids(fd_pidf).get("llama_swap"),
+               {"status": st_ex, "error": (ex or {}).get("error")})
+
+            # 67h. Start on the fake llama-swap stub: healthy, seven model IDs, PID recorded
+            # with the launcher's entry shape, and no model load request (no inference path).
+            st_st, st_res = fd_client.req("POST", "/api/llama-swap/start", {}, timeout=60)
+            _st67 = st_res or {}
+            _stfd = _st67.get("front_door") or {}
+            _stpid = _st67.get("pid")
+            _entry67 = (_fd_pids(fd_pidf) or {}).get("llama_swap") or {}
+            ck("fd67_start_fake_swap_and_record_pid",
+               st_st == 200 and _st67.get("ok") is True and _st67.get("started") is True
+               and _st67.get("already_running") is False and bool(_stpid)
+               and sb.pid_alive(_stpid)
+               and _entry67.get("pid") == _stpid and _entry67.get("port") == _fdfd
+               and _entry67.get("image") == str(Path(sys.executable).resolve())
+               and _entry67.get("config") == str(fd_cfgp.resolve())
+               and _entry67.get("log") == str(fd.log_path)
+               and _stfd.get("state") == "running" and _stfd.get("online") is True
+               and _stfd.get("version") == "v284"
+               and _stfd.get("owned") is True and _stfd.get("recorded_pid") == _stpid
+               and _stfd.get("owner_pid") == _stpid and _stfd.get("port") == _fdfd,
+               {"status": st_st, "pid": _stpid, "entry": _entry67,
+                "fd": {k: _stfd.get(k) for k in
+                       ("state", "online", "version", "owned", "model_count", "recorded_pid", "owner_pid")},
+                "error": _st67.get("error")})
+            _fd_procs.append(_stpid if isinstance(_stpid, int) else None)
+            _reqs67 = fd_reqlog.read_text(encoding="utf-8").splitlines() if fd_reqlog.is_file() else []
+            ck("fd67_start_loads_no_model",
+               all(p in ("/health", "/running", "/v1/models") for p in _reqs67)
+               and not any("chat/completions" in p or "completion" in p or "embeddings" in p for p in _reqs67)
+               and _stfd.get("running_count") == 0 and _stfd.get("running_ids") == [],
+               {"requests": _reqs67[:12]})
+            ck("fd67_running_seven_model_ids",
+               _stfd.get("model_count") == 7 and sorted(_stfd.get("model_ids") or []) == sorted(_fd_ids),
+               {"count": _stfd.get("model_count"), "ids": _stfd.get("model_ids")})
+            st_a, a_res = fd_client.req("GET", "/api/status?fresh=1", timeout=20)
+            _aswap = (a_res or {}).get("llama_swap") or {}
+            ck("fd67_site_state_online_with_seven_models",
+               st_a == 200 and _aswap.get("online") is True
+               and sorted(m.get("id") for m in (_aswap.get("models") or [])) == sorted(_fd_ids)
+               and all((m.get("status") or "") == "unloaded" for m in (_aswap.get("models") or []))
+               and _aswap.get("running_ids") == [],
+               {"online": _aswap.get("online"), "models": len(_aswap.get("models") or []),
+                "errors": _aswap.get("errors")})
+            st_s1, s1 = fd_client.req("GET", "/api/llama-swap/status")
+            _f1 = (s1 or {}).get("front_door") or {}
+            ck("fd67_status_route_running",
+               st_s1 == 200 and _f1.get("state") == "running" and _f1.get("online") is True
+               and _f1.get("model_count") == 7 and _f1.get("running_count") == 0
+               and "v284" in str(_f1.get("message")) and "running" in str(_f1.get("message")).lower(),
+               {"state": _f1.get("state"), "message": _f1.get("message")})
+            # Starting again while our recorded front door is healthy reports already running.
+            st_ar, ar = fd_client.req("POST", "/api/llama-swap/start", {}, timeout=30)
+            ck("fd67_start_again_reports_already_running",
+               st_ar == 200 and (ar or {}).get("ok") is True and (ar or {}).get("already_running") is True
+               and (ar or {}).get("pid") == _stpid,
+               {"status": st_ar, "already_running": (ar or {}).get("already_running")})
+
+            # 67i. Stop stops only the recorded stub, closes the port and clears the PID entry.
+            st_sp, sp = fd_client.req("POST", "/api/llama-swap/stop", {}, timeout=40)
+            _spfd = (sp or {}).get("front_door") or {}
+            _gone67 = wait_for(lambda: not sb.pid_alive(_stpid), timeout=8)
+            ck("fd67_stop_owned_stub_closes_port",
+               st_sp == 200 and (sp or {}).get("ok") is True and (sp or {}).get("stopped") is True
+               and (sp or {}).get("pid") == _stpid and bool(_gone67)
+               and not sg.port_open(_fdfd, "127.0.0.1", timeout=0.3)
+               and not _fd_pids(fd_pidf).get("llama_swap")
+               and _spfd.get("state") == "stopped" and _spfd.get("online") is False,
+               {"status": st_sp, "gone": bool(_gone67), "fd_state": _spfd.get("state"),
+                "error": (sp or {}).get("error")})
+            st_sp2, sp2 = fd_client.req("POST", "/api/llama-swap/stop", {}, timeout=30)
+            ck("fd67_stop_again_reports_already_stopped",
+               st_sp2 == 200 and (sp2 or {}).get("ok") is True and (sp2 or {}).get("already_stopped") is True)
+
+            # 67j. Port taken by a foreign program: Start refuses with the PID in one line,
+            # Stop refuses to touch it (no record, wrong config, wrong image), and the
+            # foreign process stays alive throughout.
+            _fport = _fd_port(_fsite, _fdfd)
+            _foreign = subprocess.Popen([sys.executable, "-B", str(_fd_foreign), str(_fport)],
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _fd_procs.append(_foreign)
+            wait_for(lambda: sg.port_open(_fport, "127.0.0.1", timeout=0.3), timeout=8)
+            fd_pt, fd_pt_root, fd_pt_cfg, fd_pt_pidf, fd_pt_req = _fd_make(_fport, "taken")
+            fd_pt.finetune = fd_svc.finetune
+            fd_svc.front_door = fd_pt
+            fd_svc.upstreams["llama_swap"] = f"http://127.0.0.1:{_fport}"
+            st_pt, pt = fd_client.req("POST", "/api/llama-swap/start", {}, timeout=30)
+            _pterr = str((pt or {}).get("error") or "")
+            ck("fd67_port_taken_refusal",
+               st_pt == 409 and (pt or {}).get("ok") is False
+               and f"Port {_fport} on 127.0.0.1 is already in use by pid" in _pterr
+               and "(not llama-swap)" in _pterr and "was not started" in _pterr
+               and _foreign.poll() is None and sg.port_open(_fport, "127.0.0.1", timeout=0.3)
+               and not _fd_pids(fd_pt_pidf).get("llama_swap"),
+               {"status": st_pt, "error": _pterr})
+            st_pt_s, pt_s = fd_client.req("GET", "/api/llama-swap/status")
+            _ptfd = (pt_s or {}).get("front_door") or {}
+            ck("fd67_status_port_taken",
+               st_pt_s == 200 and _ptfd.get("state") == "port_taken" and _ptfd.get("online") is False
+               and _ptfd.get("port_open") is True and _ptfd.get("owner_pid") == _foreign.pid
+               and "not llama-swap" in str(_ptfd.get("message")),
+               {"state": _ptfd.get("state"), "owner": _ptfd.get("owner_pid"), "pid": _foreign.pid})
+
+            st_fs, fs = fd_client.req("POST", "/api/llama-swap/stop", {}, timeout=30)
+            _fserr = str((fs or {}).get("error") or "")
+            ck("fd67_stop_refuses_unrecorded_foreign",
+               st_fs == 409 and (fs or {}).get("ok") is False and "no llama-swap is recorded" in _fserr
+               and "stopped nothing" in _fserr and _foreign.poll() is None
+               and sg.port_open(_fport, "127.0.0.1", timeout=0.3),
+               {"status": st_fs, "error": _fserr})
+            # A wrong record that points at the foreign PID with the right image (python.exe)
+            # but a config path not in its command line must still be refused.
+            fd_pt_pidf.parent.mkdir(parents=True, exist_ok=True)
+            fd_pt_pidf.write_text(json.dumps({"llama_swap": {
+                "pid": _foreign.pid, "port": _fport, "log": str(fd_pt.log_path),
+                "image": str(Path(sys.executable).resolve()), "config": str(fd_pt_cfg.resolve())}}),
+                encoding="utf-8")
+            st_fs2, fs2 = fd_client.req("POST", "/api/llama-swap/stop", {}, timeout=30)
+            _fs2err = str((fs2 or {}).get("error") or "")
+            ck("fd67_stop_refuses_foreign_with_wrong_config",
+               st_fs2 == 409 and (fs2 or {}).get("ok") is False
+               and "was not started by this launcher" in _fs2err
+               and "command line does not contain config" in _fs2err
+               and "not stopped" in _fs2err and _foreign.poll() is None
+               and sg.port_open(_fport, "127.0.0.1", timeout=0.3),
+               {"status": st_fs2, "error": _fs2err})
+            fd_pt_pidf.write_text(json.dumps({"llama_swap": {
+                "pid": _foreign.pid, "port": _fport, "log": str(fd_pt.log_path),
+                "image": "C:/Windows/System32/not-llama-swap.exe", "config": str(fd_pt_cfg.resolve())}}),
+                encoding="utf-8")
+            st_fs3, fs3 = fd_client.req("POST", "/api/llama-swap/stop", {}, timeout=30)
+            _fs3err = str((fs3 or {}).get("error") or "")
+            ck("fd67_stop_refuses_foreign_with_wrong_image",
+               st_fs3 == 409 and (fs3 or {}).get("ok") is False
+               and "was not started by this launcher" in _fs3err and "image is" in _fs3err
+               and _foreign.poll() is None,
+               {"status": st_fs3, "error": _fs3err})
+            fd_pt_pidf.write_text("{}", encoding="utf-8")
+            _foreign.kill()
+            _foreign.wait(timeout=5)
+            wait_for(lambda: not sg.port_open(_fport, "127.0.0.1", timeout=0.2), timeout=5)
+
+            # 67k. Timeout: a stub that never answers /health (silent) times out with a clear
+            # message; the process is recorded, status shows starting, Stop then stops it.
+            _tport = _fd_port(_fsite, _fdfd, _fport)
+            fd_to, fd_to_root, fd_to_cfg, fd_to_pidf, fd_to_req = _fd_make(_tport, "timeout", mode="silent",
+                                                                          timeout=1.2)
+            fd_to.finetune = fd_svc.finetune
+            fd_svc.front_door = fd_to
+            fd_svc.upstreams["llama_swap"] = f"http://127.0.0.1:{_tport}"
+            _t0 = time.perf_counter()
+            st_to, to = fd_client.req("POST", "/api/llama-swap/start", {}, timeout=30)
+            _to_secs = round(time.perf_counter() - _t0, 2)
+            _toerr = str((to or {}).get("error") or "")
+            _topid = (to or {}).get("pid")
+            ck("fd67_start_timeout_clear_message",
+               st_to == 504 and (to or {}).get("ok") is False and (to or {}).get("timeout") is True
+               and "did not answer healthy" in _toerr and "within 1.2 s" in _toerr
+               and "Press Stop llama-swap" in _toerr and bool(_topid) and sb.pid_alive(_topid)
+               and _to_secs >= 1.1 and _to_secs <= 15
+               and ((_fd_pids(fd_to_pidf) or {}).get("llama_swap") or {}).get("pid") == _topid,
+               {"status": st_to, "seconds": _to_secs, "error": _toerr, "pid": _topid})
+            _fd_procs.append(_topid if isinstance(_topid, int) else None)
+            st_ts, ts = fd_client.req("GET", "/api/llama-swap/status")
+            _tfd = (ts or {}).get("front_door") or {}
+            ck("fd67_status_after_timeout_is_starting",
+               st_ts == 200 and _tfd.get("state") == "starting" and _tfd.get("online") is False
+               and _tfd.get("recorded_pid") == _topid and _tfd.get("owned") is True,
+               {"state": _tfd.get("state"), "owned": _tfd.get("owned")})
+            st_tp, tp = fd_client.req("POST", "/api/llama-swap/stop", {}, timeout=40)
+            _tgone = wait_for(lambda: not sb.pid_alive(_topid), timeout=8)
+            ck("fd67_stop_after_timeout_stops_started_process",
+               st_tp == 200 and (tp or {}).get("ok") is True and (tp or {}).get("stopped") is True
+               and bool(_tgone) and not _fd_pids(fd_to_pidf).get("llama_swap")
+               and not sg.port_open(_tport, "127.0.0.1", timeout=0.3),
+               {"status": st_tp, "gone": bool(_tgone), "error": (tp or {}).get("error")})
+        finally:
+            try:
+                if fd_server is not None:
+                    fd_server.shutdown()
+                    fd_server.server_close()
+            except Exception:
+                pass
+            for _pidf in _p67.rglob("bubba-pids.json"):
+                _pd = _fd_pids(_pidf)
+                _le = _pd.get("llama_swap") if isinstance(_pd, dict) else None
+                if isinstance(_le, dict) and _le.get("pid"):
+                    try:
+                        sb.taskkill_pid(_le["pid"], tree=True)
+                    except Exception:
+                        pass
+            for _pr in _fd_procs:
+                if isinstance(_pr, int):
+                    try:
+                        if sb.pid_alive(_pr):
+                            sb.taskkill_pid(_pr, tree=True)
+                    except Exception:
+                        pass
+                elif _pr is not None:
+                    try:
+                        if _pr.poll() is None:
+                            _pr.kill()
+                    except Exception:
+                        pass
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)
