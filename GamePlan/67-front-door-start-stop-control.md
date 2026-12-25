@@ -98,7 +98,7 @@ New Pass 67 section at the end of `main()`, 23 checks with the prefix `fd67_`. N
 ## 7. Concurrent work, commits and findings
 
 - Commits as MrBubba (no push): (1) code and docs — `scripts\website_service.py`, `website\index.html`, `website\app.js`, `website\styles.css`, this report, `GamePlan\README.md`, and the vault notes (commit `30baf33`, 11 files); (2) a small follow-up commit records the hash in this report.
-- The Pass 67 test section was already in `scripts\finetune_bench_test.py` when Chat 1's pass 66 code commit `f20f072` (19:34:35) took the whole file (571 added lines: this pass's 450-line section plus 121 lines of pass 66 checks). The tests are therefore in `f20f072`; the audit follow-up in section 8 later changed the stub logging, and that test-file change is in the follow-up commit.
+- The Pass 67 test section was already in `scripts\finetune_bench_test.py` when Chat 1's pass 66 code commit `f20f072` (19:34:35) took the whole file (571 added lines: this pass's 450-line section plus 121 lines of pass 66 checks). The tests are therefore in `f20f072`; the audit follow-up in section 8 later changed the stub logging, and that test-file change is in commit `1cafd2c`.
 - Finding F1 (out of scope): `scripts\benchmark_service.py` `gpu_wait_state` still requires JSON `/health` with `status == "ok"`. Real llama-swap v284 returns plain `OK`, so the 08 Benchmarks tab and full-system readiness report "llama-swap is not running at ..." whenever llama-swap is live. It needs the same plain-`OK` acceptance that `swap_health_ok` got in `scripts\website_service.py`.
 - Finding F2 (out of scope): root `README.md` section 5 step 2 says `http://127.0.0.1:8080/health` returns `{"status":"ok"}`; real llama-swap v284 returns HTTP 200 with plain `OK`. Root README was not edited because the tab steps did not change.
 - Finding F3: `scripts\launcher_check.py` `live_website_data_untouched` fails while the live website runs (first `/api/status` call creates `website\data\finetune`).
@@ -106,7 +106,7 @@ New Pass 67 section at the end of `main()`, 23 checks with the prefix `fd67_`. N
 
 ## 8. Read-only audit and follow-up fixes
 
-One read-only audit ran after the first two commits and scored Spec 9/10, Design 5/10, Correctness 6/10, Quality 6/10. It confirmed the routes, guards, fake-stub start and stop, refusals and the 23 checks by reading the code and by running its own temp-port probes, and named these gaps; the in-scope ones were fixed in commit `<H2>`:
+One read-only audit ran after the first two commits and scored Spec 9/10, Design 5/10, Correctness 6/10, Quality 6/10. It confirmed the routes, guards, fake-stub start and stop, refusals and the 23 checks by reading the code and by running its own temp-port probes, and named these gaps; the in-scope ones were fixed in commit `1cafd2c`:
 
 - **Stale message in the box:** a refusal or result line stayed in the box across the 5 s polls. `loadStatus` in `website\app.js` now clears the box message on a normal poll and keeps it only for the refresh right after a Start or Stop action (`keepFdMessage`), so a training-busy line does not outlive the run.
 - **No-model-load check could miss a POST:** the fake stub logged only `do_GET`. It now logs the method and path of every request, and `POST`, `PUT` and `DELETE` answer 501 and are logged; `fd67_start_loads_no_model` now requires every logged line to be a `GET` to `/health`, `/running` or `/v1/models`.
