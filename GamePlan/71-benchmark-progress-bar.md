@@ -110,7 +110,7 @@ Two small fixes came from looking at the screenshots: the done state no longer r
 
 ## 7. Commits and concurrent work
 
-- Commit (1) as MrBubba (no push): runner, route, page files, tests, this report, `GamePlan\README.md` and the vault notes — COMMIT_PLACEHOLDER_1. Commit (2) records that hash here and in the README pass 71 row — COMMIT_PLACEHOLDER_2. Only files from this pass were staged; other chat work was not touched.
+- Commit (1) as MrBubba (no push): runner, route, page files, tests, this report, `GamePlan\README.md` and the vault notes — commit `2c2489a`. Commit (2) records that hash here and in the README pass 71 row. Only files from this pass were staged; other chat work was not touched.
 
 ## 8. What waits for the owner
 
