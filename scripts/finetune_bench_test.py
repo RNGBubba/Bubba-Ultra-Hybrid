@@ -8210,6 +8210,477 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 except Exception:
                     pass
 
+        # ===== pass 76: fine-tuner honesty audit checks =====
+        try:
+            import trainer_common as tc76
+            import trainer_data as td76
+            # 1. held-out split has zero overlap with train (row id and content hash)
+            rows76 = [f"pass76 row {i}: distinct text for split check number {i * i + 7}" for i in range(31)]
+            tr76, ev76, meta76 = tc76.make_heldout_split(rows76, seed=42, holdout_fraction=0.2)
+            ver76 = tc76.verify_split_no_overlap(tr76, ev76, meta76["train_row_ids"], meta76["eval_row_ids"])
+            ck("ft76_heldout_split_zero_overlap",
+               len(tr76) + len(ev76) == 31 and len(ev76) >= 1 and meta76["overlap_row_ids"] == 0
+               and meta76["overlap_content_sha256"] == 0 and ver76["ok"] is True
+               and not (set(meta76["train_row_ids"]) & set(meta76["eval_row_ids"]))
+               and not (set(meta76["train_content_sha256"]) & set(meta76["eval_content_sha256"])),
+               {"train": len(tr76), "eval": len(ev76), "overlap": meta76["overlap_content_sha256"]})
+            # 2. no-overlap check catches an injected duplicate row (content hash)
+            dup_caught = False
+            try:
+                tc76.verify_eval_disjoint(tr76 + [ev76[0]], ev76)
+            except ValueError as e76:
+                dup_caught = "overlap" in str(e76).lower() and "content" in str(e76).lower()
+            ck("ft76_overlap_check_catches_injected_duplicate", dup_caught)
+            # 3. benchmark-overlap check catches an injected benchmark prompt (custom benchmark dir)
+            bdir76 = TEST_DIR / "p76-bench"
+            (bdir76 / "mmlu_pro").mkdir(parents=True, exist_ok=True)
+            bench_q76 = "What is the capital city of the country of France in Europe?"
+            (bdir76 / "mmlu_pro" / "test.jsonl").write_text(json.dumps({"question": bench_q76}) + "\n", encoding="utf-8")
+            g76 = td76.build_benchmark_guard(bdir76)
+            hit76 = td76.find_benchmark_overlap("QUESTION:\n" + bench_q76 + "\n\nREASONING:\nIt is Paris.\n\nFINAL ANSWER: Paris", g76)
+            benign76 = td76.find_benchmark_overlap("QUESTION:\nDescribe how a local file cache keeps copies on disk.\n\nREASONING:\nx", g76)
+            ck("ft76_benchmark_guard_catches_injected_prompt",
+               g76["prompts_total"] == 1 and bool(hit76) and hit76.get("kind") == "exact"
+               and hit76.get("benchmark") == "mmlu_pro" and benign76 is None,
+               {"hit": (hit76 or {}).get("kind"), "prompts": g76["prompts_total"]})
+            # 4. the converter itself skips an injected benchmark prompt and counts it
+            raw76 = TEST_DIR / "p76-raw.jsonl"
+            raw76.write_text("\n".join([
+                json.dumps({"question": bench_q76, "solution": "Paris is the capital of France.",
+                            "deepseek_thinking_trajectory": "The question asks for the capital of France, which is Paris.",
+                            "deepseek_attempt": "Paris"}),
+                json.dumps({"question": "Explain how a photo gallery sorts images by date.", "solution": "Read the date tags.",
+                            "deepseek_thinking_trajectory": "Check each file date and sort them in order.",
+                            "deepseek_attempt": "Sort by date"}),
+            ]) + "\n", encoding="utf-8")
+            crows76, cinfo76 = td76.build_reasoning_rows(raw76, 10, guard=g76)
+            ck("ft76_converter_skips_benchmark_row",
+               len(crows76) == 1 and cinfo76.get("skipped_benchmark") == 1
+               and "photo gallery" in crows76[0]["text"], {"rows": len(crows76), "info": cinfo76})
+            # 5. the six on-disk training sets have zero overlap with public benchmark prompts
+            gfull76 = td76.build_benchmark_guard(ROOT / "benchmarks" / "data")
+            overlap76 = {}
+            for sname76 in ("commitpackft-python", "xlam-tool-calling", "memory-notes-sft", "s1k-reasoning",
+                            "codex-agent-trajectories", "codex-subagent-pairs"):
+                p76 = ROOT / "training" / "data" / sname76 / "train.jsonl"
+                n76 = 0
+                if p76.is_file():
+                    for line in p76.read_text(encoding="utf-8").splitlines():
+                        if not line.strip():
+                            continue
+                        try:
+                            t76 = json.loads(line).get("text") or ""
+                        except Exception:
+                            t76 = ""
+                        if td76.find_benchmark_overlap(t76, gfull76):
+                            n76 += 1
+                overlap76[sname76] = n76
+            ck("ft76_six_training_sets_zero_benchmark_overlap",
+               all(v == 0 for v in overlap76.values()) and any(v is not None for v in overlap76.values()),
+               overlap76)
+            # 6. service run writes train/held-out split files with no overlap, labels dry-run eval honestly
+            p76data = TEST_DIR / "p76-data"
+            p76cfg = TEST_DIR / "p76-config.json"
+            p76cfg.write_text(json.dumps({"runs_subdir": "finetune/runs", "datasets_subdir": "finetune/datasets",
+                                          "models_dir": "models", "auto_merge": False,
+                                          "local_trainer_command": [], "targets": {}}), encoding="utf-8")
+            p76svc = ft.FinetuneService(ROOT, p76data, config_path=p76cfg)
+            p76ds = TEST_DIR / "p76-dataset.txt"
+            p76ds.write_text("\n\n".join(rows76), encoding="utf-8")
+            p76run = (p76svc.start_run({"target": "main_4b", "dataset": str(p76ds), "engine": "dry_run",
+                                       "model": str(ROOT / "models" / "Qwen3.5-4B-Q4_K_M.gguf"),
+                                       "context": 4096, "settings": {"target_steps": 3, "checkpoint_every": 2,
+                                                                      "dry_run_step_delay_ms": 5}})).get("run") or {}
+            p76rd = Path(p76run.get("run_dir") or "")
+            sp76 = json.loads((p76rd / "split.json").read_text(encoding="utf-8")) if (p76rd / "split.json").is_file() else {}
+            trfile76 = Path(sp76.get("train_path") or "")
+            evfile76 = Path(sp76.get("eval_path") or "")
+            trrows76 = [json.loads(x) for x in trfile76.read_text(encoding="utf-8").splitlines() if x.strip()] if trfile76.is_file() else []
+            evrows76 = [json.loads(x) for x in evfile76.read_text(encoding="utf-8").splitlines() if x.strip()] if evfile76.is_file() else []
+            trh76 = {tc76.content_sha256(x) for x in trrows76}
+            evh76 = {tc76.content_sha256(x) for x in evrows76}
+            ck("ft76_service_split_files_zero_overlap",
+               bool(sp76) and sp76.get("overlap_row_ids") == 0 and sp76.get("overlap_content_sha256") == 0
+               and sp76.get("train_rows") == len(trrows76) and sp76.get("eval_rows") == len(evrows76)
+               and bool(evrows76) and not (trh76 & evh76),
+               {"split": sp76.get("train_rows"), "eval": sp76.get("eval_rows")})
+            dryview76 = p76svc.get_run(p76run.get("run_id")).get("run") or {}
+            dryeval76 = dryview76.get("eval") or {}
+            ck("ft76_dry_run_no_heldout_number_and_marked_sample",
+               dryeval76.get("status") == "dry_run" and "before_loss" not in dryeval76
+               and "not a measurement" in str(dryeval76.get("note", "")).lower()
+               and "sample data only" in str(dryeval76.get("note", "")).lower(),
+               {"status": dryeval76.get("status")})
+            # 7. completed run held-out eval + before/after comparison uses identical rows/scorer/settings
+            p76rec = json.loads((p76rd / "run.json").read_text(encoding="utf-8"))
+            p76rec["engine"] = "local"
+            p76rec["dry_run"] = False
+            p76rec["state"] = "completed"
+            p76rec["auto_merge"] = False
+            (p76rd / "run.json").write_text(json.dumps(p76rec, indent=2), encoding="utf-8")
+            (p76rd / "progress.json").write_text(json.dumps({"state": "completed", "step": 3, "target_steps": 3,
+                                                               "loss": 1.11, "avg_step_time_s": 1.234, "measured_steps": 3,
+                                                               "updated": "2026-12-25T00:00:00"}), encoding="utf-8")
+            he76 = {"format": "bubba-heldout-eval-v1", "target": "main_4b", "before_loss": 3.0, "after_loss": 2.25,
+                    "train_loss": 1.11, "rows": len(evrows76), "tokens": 123, "scorer": "mean token cross-entropy loss on held-out rows",
+                    "settings": dict(p76rec.get("settings") or {}), "disjoint_check": ver76,
+                    "updated": "2026-12-25T00:00:00"}
+            (p76rd / "heldout_eval.json").write_text(json.dumps(he76, indent=2), encoding="utf-8")
+            doneview76 = p76svc.get_run(p76run.get("run_id")).get("run") or {}
+            dev76 = doneview76.get("eval") or {}
+            cmp76path = p76data / "finetune" / "comparisons" / "main_4b" / (str(p76run.get("run_id")) + ".json")
+            cmp76 = json.loads(cmp76path.read_text(encoding="utf-8")) if cmp76path.is_file() else {}
+            ck("ft76_completed_run_reports_heldout_loss_and_gain",
+               dev76.get("status") == "measured" and dev76.get("before_loss") == 3.0 and dev76.get("after_loss") == 2.25
+               and dev76.get("gain") == 0.75 and dev76.get("train_loss") == 1.11
+               and dev76.get("overlap_row_ids") == 0 and dev76.get("overlap_content_sha256") == 0,
+               {"before": dev76.get("before_loss"), "after": dev76.get("after_loss"), "train": dev76.get("train_loss")})
+            ck("ft76_before_after_comparison_identical_settings_and_rows",
+               bool(cmp76) and cmp76.get("run_id") == p76run.get("run_id") and len(cmp76.get("stages") or []) == 2
+               and (cmp76.get("stages") or [{}])[0].get("loss") == 3.0 and (cmp76.get("stages") or [{}, {}])[1].get("loss") == 2.25
+               and (cmp76.get("protocol") or {}).get("same_rows_scorer_settings") is True
+               and (cmp76.get("protocol") or {}).get("rows") == len(evrows76)
+               and (cmp76.get("protocol") or {}).get("settings") == (p76rec.get("settings") or {})
+               and (cmp76.get("train_loss") or {}).get("value") == 1.11
+               and "not held-out" in str((cmp76.get("train_loss") or {}).get("label", "")).lower(),
+               {"cmp_run": cmp76.get("run_id"), "settings_same": (cmp76.get("protocol") or {}).get("same_rows_scorer_settings")})
+            mods76 = p76svc.models_state()
+            m76 = (mods76.get("targets") or {}).get("main_4b") or {}
+            ck("ft76_models_state_lists_comparison_per_part",
+               (m76.get("latest_comparison") or {}).get("run_id") == p76run.get("run_id")
+               and len(m76.get("comparisons") or []) >= 1, {"count": len(m76.get("comparisons") or [])})
+            # 8. measured step time honesty: from a real recorded run only; dry run ignored
+            stbefore76 = ft.FinetuneService(ROOT, TEST_DIR / "p76-empty-data", config_path=p76cfg).step_time_summary()
+            stnow76 = p76svc.step_time_summary()
+            ck("ft76_step_time_only_from_measured_run_no_total_time",
+               stbefore76.get("measured") is False and stbefore76.get("seconds_per_step") is None
+               and "no step time was measured yet" in str(stbefore76.get("note", "")).lower()
+               and stnow76.get("measured") is True and stnow76.get("seconds_per_step") == 1.234
+               and "total time" not in str(stnow76.get("note", "")).lower(),
+               {"before": stbefore76.get("measured"), "now": stnow76.get("seconds_per_step")})
+            # 9. old run without a held-out split says so and invents no number
+            oldid76 = "ft-20260101-000000-0d0001"
+            oldrd76 = p76data / "finetune" / "runs" / oldid76
+            oldrd76.mkdir(parents=True, exist_ok=True)
+            (oldrd76 / "run.json").write_text(json.dumps({"format": "bubba-finetune-run-v1", "run_id": oldid76,
+                                                           "target": "main_4b", "engine": "local", "state": "completed",
+                                                           "settings": {}, "created": "2026-01-01T00:00:00"}), encoding="utf-8")
+            (oldrd76 / "progress.json").write_text(json.dumps({"state": "completed", "step": 5, "target_steps": 5,
+                                                                "loss": 1.5}), encoding="utf-8")
+            oldview76 = p76svc.get_run(oldid76).get("run") or {}
+            oldeval76 = oldview76.get("eval") or {}
+            ck("ft76_old_run_without_split_no_invented_loss",
+               oldeval76.get("status") == "none" and "no held-out split" in str(oldeval76.get("note", "")).lower()
+               and "before_loss" not in oldeval76 and "after_loss" not in oldeval76,
+               {"status": oldeval76.get("status")})
+            # 10. auto-merge: pre-merge backup, merged base for next run, rollback restores file byte for byte
+            p76root = TEST_DIR / "p76-merge-root"
+            (p76root / "models").mkdir(parents=True, exist_ok=True)
+            (p76root / "config").mkdir(parents=True, exist_ok=True)
+            active76 = p76root / "models" / "Qwen3.5-4B-Q4_K_M.gguf"
+            old76 = b"OLD-BASE-WEIGHTS-BYTES-pass76"
+            active76.write_bytes(old76)
+            oldsha76 = sha_file(active76)
+            merged76 = p76root / "training" / "merged" / "Qwen3.5-4B-FT-p76"
+            merged76.mkdir(parents=True, exist_ok=True)
+            (merged76 / "config.json").write_text("{}", encoding="utf-8")
+            (merged76 / "model.safetensors").write_bytes(b"merged-weights-fixture")
+            run76dir = p76root / "runs" / "20261225-120000-p76001"
+            (run76dir / "checkpoints" / "adapter_final").mkdir(parents=True, exist_ok=True)
+            (run76dir / "checkpoints" / "adapter_final" / "adapter_config.json").write_text("{}", encoding="utf-8")
+            (run76dir / "checkpoints" / "adapter_final" / "adapter_model.safetensors").write_bytes(b"lora-fixture")
+            (run76dir / "run.json").write_text(json.dumps({
+                "format": "bubba-finetune-run-v1", "run_id": "20261225-120000-p76001", "target": "main_4b",
+                "engine": "local", "state": "completed", "auto_merge": True, "base_hf": str(p76root / "training" / "base"),
+                "checkpoints_dir": str(run76dir / "checkpoints"), "settings": {}, "created": "2026-12-25T12:00:00"
+            }), encoding="utf-8")
+            snap_before_export76 = []
+
+            def fake_exporter76(rd):
+                snaps76 = am.list_snapshots(p76root, "main_4b")
+                snap_before_export76.append((len(snaps76), bool(snaps76 and snaps76[0].get("previously_present")
+                                                             and Path(snaps76[0]["folder"]).joinpath("previous", active76.name).is_file())))
+                produced76 = p76root / "training" / "gguf" / "new-pass76.gguf"
+                produced76.parent.mkdir(parents=True, exist_ok=True)
+                produced76.write_bytes(b"GGUF" + b"\x00" * 4 + (3).to_bytes(4, "little") + b"NEW-WEIGHTS-pass76")
+                return {"ok": True, "produced": str(produced76), "cleanup": str(produced76), "merged_dir": str(merged76)}
+
+            rec76 = am.auto_export(p76root, run76dir, cfg={"auto_merge": True}, exporter=fake_exporter76, regenerate=False)
+            ck("ft76_auto_merge_backup_exists_before_merge",
+               rec76.get("status") == "done" and snap_before_export76 == [(1, True)]
+               and sha_file(active76) != oldsha76, {"snaps_at_export": snap_before_export76})
+            ck("ft76_auto_merge_next_run_trains_from_merged_base",
+               rec76.get("next_run_base_hf") == str(merged76)
+               and am.active_base_hf(p76root, "main_4b") == str(merged76), {"next": rec76.get("next_run_base_hf")})
+            rb76 = am.rollback(p76root, "main_4b", snapshot_id=rec76.get("snapshot_id"), regenerate=False)
+            ck("ft76_rollback_restores_file_byte_for_byte_and_base_pointer",
+               rb76.get("ok") is True and rb76.get("restored_file") is True and sha_file(active76) == oldsha76
+               and am.active_base_hf(p76root, "main_4b") is None, {"sha": sha_file(active76), "restored": rb76.get("restored_file")})
+            # failed exporter leaves the old file and snapshot count unchanged (no stray pre-merge snapshot)
+            nsnap76 = len(am.list_snapshots(p76root, "main_4b"))
+            run76b = p76root / "runs" / "20261225-120001-p76002"
+            (run76b / "checkpoints" / "adapter_final").mkdir(parents=True, exist_ok=True)
+            (run76b / "checkpoints" / "adapter_final" / "adapter_config.json").write_text("{}", encoding="utf-8")
+            (run76b / "checkpoints" / "adapter_final" / "adapter_model.safetensors").write_bytes(b"x")
+            (run76b / "run.json").write_text(json.dumps({"run_id": "20261225-120001-p76002", "target": "main_4b",
+                                                           "engine": "local", "state": "completed", "auto_merge": True,
+                                                           "checkpoints_dir": str(run76b / "checkpoints"), "settings": {}}), encoding="utf-8")
+            fail76 = am.auto_export(p76root, run76b, cfg={"auto_merge": True}, exporter=lambda rd: {"ok": False, "error": "fake export fail"}, regenerate=False)
+            ck("ft76_failed_export_no_snapshot_no_change",
+               fail76.get("status") == "failed" and len(am.list_snapshots(p76root, "main_4b")) == nsnap76
+               and sha_file(active76) == oldsha76, {"snaps": len(am.list_snapshots(p76root, "main_4b")), "before": nsnap76})
+            # 11. pure-Python merge fixture: LoRA delta lands, other base tensors stay untouched
+            base_t76 = {"lora_target": [1.0, 2.0, 3.0], "other.weight": [9.0, 8.0], "other.bias": [0.25]}
+            merged_t76, untouched_before76 = tc76.merge_lora_fixture(base_t76, {"lora_target": [0.5, -0.5, 1.0]})
+            ck("ft76_merge_fixture_keeps_lora_gain_and_other_tensors",
+               merged_t76["lora_target"] == [1.5, 1.5, 4.0]
+               and merged_t76["other.weight"] == base_t76["other.weight"]
+               and merged_t76["other.bias"] == base_t76["other.bias"]
+               and untouched_before76 == {"other.weight": [9.0, 8.0], "other.bias": [0.25]},
+               {"merged": merged_t76})
+            # 12. page/config show no unmarked placeholder numbers and label estimate vs measured
+            js76 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            html76 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            cfg76t = json.loads((ROOT / "config" / "finetune.json").read_text(encoding="utf-8"))
+            main76 = (cfg76t.get("targets") or {}).get("main_4b") or {}
+            ck("ft76_page_labels_dry_loss_estimate_and_no_step_time",
+               "dry-run sample loss (not measured)" in js76
+               and "No step time was measured yet on this GPU." in js76
+               and "estimated ~" in js76 and "Held-out evaluation (rows the model did not train on)" in js76
+               and "el('span', {}, `loss ${p.loss" not in js76
+               and "~${fmtNum((run.dataset || {}).estimated_tokens)} tokens`" not in js76,
+               {"dry_label": "dry-run sample loss (not measured)" in js76})
+            ck("ft76_config_marks_estimates_and_uses_measured_sizes",
+               "Plan estimate" in str(main76.get("runs_on_pc_note", ""))
+               and "not measured" in str(main76.get("runs_on_pc_note", "")).lower()
+               and "639,150,592 bytes" in str(((cfg76t.get("targets") or {}).get("embedder_06b") or {}).get("export", {}).get("files", ""))
+               and "639,153,184 bytes" in str(((cfg76t.get("targets") or {}).get("reranker_06b") or {}).get("export", {}).get("files", ""))
+               and cfg76t.get("local_trainer_command", [])[:10].count("{base}") == 1
+               and "--eval-data" in (cfg76t.get("local_trainer_command") or [])
+               and "--eval-data" in ((cfg76t.get("target_trainer_commands") or {}).get("mtp_4b") or []),
+               {"note": str(main76.get("runs_on_pc_note", ""))[:70]})
+            ck("ft76_page_mentions_merged_base_rollback_and_next_run",
+               "next run for that part trains from" in html76.lower()
+               and "rollback" in html76.lower() and "byte for byte" in html76.lower()
+               and "held-out loss" in html76.lower(), {})
+        except Exception as e76:
+            ck("ft76_no_exception", False, {"error": f"{type(e76).__name__}: {e76}"})
+            res["ft76_traceback"] = traceback.format_exc()
+
+        # ===== pass 77: diagnostic suite S3 runner checks (fakes only, no model load, no GPU) =====
+        try:
+            import diagnostic_bench as dg77
+            _p77 = TEST_DIR / "pb77"
+            _p77.mkdir(parents=True, exist_ok=True)
+
+            def _mk77(tag, chat77):
+                s = bm.BenchmarkService(
+                    ROOT, _p77 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p77 / ("pdata-" + tag),
+                    public_runs_dir=_p77 / ("runs-" + tag),
+                    stack_chat=chat77,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test", "primary": "bubba-4b",
+                          "members": ["bubba-4b", "bubba-slot"], "group": "main-4k"}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_seed_item = lambda item: {"ok": True, "id": item.get("seed_id"), "title": item.get("seed_title")}
+                s._diag_verify_loop = lambda item: {"ok": False, "evidence": "fake model did not run the loop"}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                return s
+
+            def _resp77(reply, calls, service, auto_reason, attached):
+                return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": calls,
+                        "tool_service": service, "tool_note": "", "auto_reason": auto_reason,
+                        "tools_attached": attached, "round_count": (1 + len(calls)) if calls else 1,
+                        "max_rounds_reached": False, "thinking": True, "cache_prompt": True,
+                        "max_tokens": 512, "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+
+            def _chat77_no_tool(body):
+                msg = str(body.get("message") or "")
+                if "multiplied by" in msg:
+                    nums = re.findall(r"\d+", msg)
+                    ans = str(int(nums[0]) * int(nums[1])) if len(nums) >= 2 else "0"
+                else:
+                    m = re.search(r"[a-z]+-\d{4}", msg)
+                    ans = m.group(0) if m else "I cannot answer."
+                return _resp77(ans, [], None, "", [])
+
+            _calls77 = {"n": 0}
+
+            def _chat77_good(body):
+                _calls77["n"] += 1
+                msg = str(body.get("message") or "")
+                low = msg.lower()
+                codes = re.findall(r"[a-z]+-\d{4}", msg)
+                if "work in steps" in low:
+                    return _resp77("0", [], "graph", "keyword:graph", ["graph_search", "graph_add_note"])
+                if "read the note with id" in low:
+                    mid = re.findall(r"id '([^']+)'", msg)[0]
+                    calls = [{"round": 1, "name": "graph_get", "arguments": {"entity": mid},
+                              "http_status": 404, "ok": False, "response_preview": "not found"}]
+                    return _resp77("TOOL FAILED - " + mid, calls, "graph", "keyword:graph", ["graph_get"])
+                if "multiplied by" in low:
+                    nums = re.findall(r"\d+", msg)
+                    return _resp77(str(int(nums[0]) * int(nums[1])), [], None, "", [])
+                if "save two facts in the same reply" in low:
+                    calls = [{"round": 1, "name": "memory_save", "arguments": {"text": "fact " + c},
+                              "http_status": 200, "ok": True, "response_preview": "{}"} for c in codes[:2]]
+                    return _resp77(f"{codes[0]} then {codes[1]}", calls, "memory", "keyword:memory", ["memory_save"])
+                if "add two graph notes in the same reply" in low:
+                    titles = re.findall(r"titled '([^']+)'", msg)
+                    calls = [{"round": 1, "name": "graph_add_note",
+                              "arguments": {"title": titles[i], "text": "marker " + codes[i]},
+                              "http_status": 200, "ok": True, "response_preview": "{}"} for i in range(2)]
+                    return _resp77(f"{codes[0]} then {codes[1]}", calls, "graph", "keyword:graph", ["graph_add_note"])
+                if "save this fact" in low:
+                    calls = [{"round": 1, "name": "memory_save", "arguments": {"text": msg},
+                              "http_status": 200, "ok": True, "response_preview": "{}"}]
+                    return _resp77(codes[0], calls, "memory", "keyword:memory", ["memory_save"])
+                if "add a graph note titled" in low:
+                    title = re.findall(r"titled '([^']+)'", msg)[0]
+                    calls = [{"round": 1, "name": "graph_add_note",
+                              "arguments": {"title": title, "text": "marker " + codes[0]},
+                              "http_status": 200, "ok": True, "response_preview": "{}"}]
+                    return _resp77(codes[0], calls, "graph", "keyword:graph", ["graph_add_note"])
+                return _resp77("0", [], "graph", "keyword:graph", [])
+
+            # 1. Fake model that never calls a tool: every tool item is a real zero; only irrelevance passes.
+            s77a = _mk77("notool", _chat77_no_tool)
+            r77a = s77a.start_diagnostic_run({"suite": "s3_tools", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 777001})
+            rec77a = r77a.get("run") or {}
+            _rd77a = Path(rec77a.get("responses_file", str(_p77 / "none"))).parent
+            _resp_txt77a = (_rd77a / "responses.jsonl").read_text(encoding="utf-8") if (_rd77a / "responses.jsonl").is_file() else ""
+            lines77a = [json.loads(x) for x in _resp_txt77a.splitlines() if x.strip()]
+            tool_rows77a = [r for r in lines77a if r.get("job") != "irrelevance"]
+            irr_rows77a = [r for r in lines77a if r.get("job") == "irrelevance"]
+            ck("pb77_no_tool_fake_scores_real_zero_on_tool_items",
+               r77a.get("ok") is True and rec77a.get("state") == "complete"
+               and rec77a.get("items_done") == 10 and len(lines77a) == 10
+               and len(tool_rows77a) == 8 and all(r.get("passed") is False and r.get("score") == 0.0
+                                                  and isinstance(r.get("failure"), dict)
+                                                  and r.get("failure", {}).get("component") in
+                                                  ("tool_call_format", "tool_picker", "tool_service", "loop_controller")
+                                                  for r in tool_rows77a)
+               and len(irr_rows77a) == 2 and all(r.get("passed") is True and r.get("score") == 100.0 for r in irr_rows77a)
+               and rec77a.get("score") == 20.0,
+               {"score": rec77a.get("score"),
+                "components": [r.get("failure", {}).get("component") for r in tool_rows77a][:5]})
+
+            # 2. Run record carries configuration, mode, exact settings, seed and scorer id.
+            rec_file77a = json.loads((_rd77a / "run.json").read_text(encoding="utf-8")) if (_rd77a / "run.json").is_file() else {}
+            st77a = s77a.diagnostic_bench_state()
+            ck("pb77_run_record_configuration_mode_settings_scorer",
+               rec_file77a.get("format") == dg77.RUN_FORMAT and rec_file77a.get("kind") == "diagnostic"
+               and rec_file77a.get("configuration") == "full_stack" and rec_file77a.get("mode") == "A"
+               and rec_file77a.get("mode_model") == "bubba-4b" and str(rec_file77a.get("run_id", "")).startswith("dg-")
+               and rec_file77a.get("seed") == 777001
+               and rec_file77a.get("settings", {}).get("thinking") is True
+               and rec_file77a.get("settings", {}).get("temperature") == 0
+               and rec_file77a.get("settings", {}).get("max_tokens") == 512
+               and str(rec_file77a.get("settings", {}).get("tool_selection", "")).startswith("auto")
+               and rec_file77a.get("settings", {}).get("chat_path") == "WebsiteService.chat"
+               and rec_file77a.get("scorer", {}).get("id") == dg77.SCORER_S3_ID
+               and rec_file77a.get("configuration_label") and rec_file77a.get("run_label")
+               and (_rd77a / "run.md").is_file() and (_rd77a / "items.json").is_file()
+               and (_rd77a / "progress.json").is_file()
+               and st77a.get("ok") is True and st77a.get("not_public") is True
+               and any(x.get("run_id") == rec77a.get("run_id") for x in (st77a.get("runs") or []))
+               and any(x.get("no") == "S3" and x.get("built") is True for x in (st77a.get("suites") or []))
+               and any(x.get("no") == "S1" and x.get("built") is False for x in (st77a.get("suites") or [])),
+               {"run_id": rec77a.get("run_id"), "settings": sorted((rec_file77a.get("settings") or {}).keys())[:8]})
+
+            # 3. Every scored item has a saved transcript, and not-built suites refuse without a run folder.
+            _before77 = sorted(p.name for p in s77a.public_runs_dir.iterdir()) if s77a.public_runs_dir.is_dir() else []
+            refused77 = False
+            try:
+                s77a.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                                           "configuration": "full_stack", "mode": "A"})
+            except ValueError as e:
+                refused77 = "not built yet" in str(e)
+            _after77 = sorted(p.name for p in s77a.public_runs_dir.iterdir()) if s77a.public_runs_dir.is_dir() else []
+            ck("pb77_every_scored_item_has_saved_transcript",
+               len(lines77a) == 10 and len({r.get("item_id") for r in lines77a}) == 10
+               and all(isinstance(r.get("checks"), list) and r.get("checks")
+                       and isinstance(r.get("tool_calls"), list) and isinstance(r.get("stack"), dict)
+                       and str(r.get("stack", {}).get("chat_path") or "") == "WebsiteService.chat"
+                       and isinstance(r.get("cleanup"), dict) and r.get("item_id")
+                       for r in lines77a)
+               and all(r.get("failure") is None for r in lines77a if r.get("passed") is True)
+               and all(isinstance(r.get("failure"), dict) and r.get("failure", {}).get("component")
+                       and r.get("failure", {}).get("evidence") == [r.get("item_id")]
+                       for r in lines77a if r.get("passed") is False)
+               and refused77 and _before77 == _after77,
+               {"rows": len(lines77a), "refused": refused77})
+
+            # 4. One run at a time: the shared GPU lock refuses a second diagnostic run with no new folder.
+            s77b = _mk77("busy", _chat77_good)
+            s77b._register_run("other77-busy", False)
+            try:
+                r77b = s77b.start_diagnostic_run({"suite": "s3_tools", "size": "quick",
+                                                  "configuration": "full_stack", "mode": "A", "seed": 777002})
+            finally:
+                with s77b._active_cond:
+                    s77b._active.discard("other77-busy")
+                    s77b._active_gpu.discard("other77-busy")
+            busy_dirs = sorted(p.name for p in s77b.public_runs_dir.iterdir()) if s77b.public_runs_dir.is_dir() else []
+            ck("pb77_one_run_at_a_time_enforced",
+               r77b.get("ok") is False and r77b.get("busy") is True
+               and "already using the GPU" in str(r77b.get("error"))
+               and busy_dirs == [],
+               {"busy": r77b.get("busy"), "dirs": busy_dirs})
+
+            # 5. Resume by item id: stop after 4 items, resume rebuilds the same items and skips done ids.
+            _calls77["n"] = 0
+            s77c = _mk77("resume", _chat77_good)
+            _orig_cancel77 = s77c._check_cancel
+            _cnt77 = {"n": 0}
+
+            def _cancel_after4():
+                _cnt77["n"] += 1
+                if _cnt77["n"] >= 6:
+                    raise bm.BenchmarkCancelled("stopped by pb77 test")
+
+            s77c._check_cancel = _cancel_after4
+            r77c1 = s77c.start_diagnostic_run({"suite": "s3_tools", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 777003})
+            rec77c1 = r77c1.get("run") or {}
+            rid77c = rec77c1.get("run_id")
+            _rd77c = s77c.public_runs_dir / str(rid77c)
+            _t1 = (_rd77c / "responses.jsonl").read_text(encoding="utf-8") if (_rd77c / "responses.jsonl").is_file() else ""
+            l1 = [json.loads(x) for x in _t1.splitlines() if x.strip()]
+            items77c = json.loads((_rd77c / "items.json").read_text(encoding="utf-8")) if (_rd77c / "items.json").is_file() else []
+            calls_after_stop = _calls77["n"]
+            s77c._check_cancel = _orig_cancel77
+            r77c2 = s77c.start_diagnostic_run({"suite": "s3_tools", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "resume_run_id": rid77c})
+            rec77c2 = r77c2.get("run") or {}
+            _t2 = (_rd77c / "responses.jsonl").read_text(encoding="utf-8") if (_rd77c / "responses.jsonl").is_file() else ""
+            l2 = [json.loads(x) for x in _t2.splitlines() if x.strip()]
+            ids2 = [r.get("item_id") for r in l2]
+            ck("pb77_resume_by_item_id_skips_done_items",
+               r77c1.get("ok") is False and rec77c1.get("state") == "stopped" and len(l1) == 4
+               and rec77c1.get("score") is None and len(items77c) == 10
+               and r77c2.get("ok") is True and rec77c2.get("state") == "complete"
+               and rec77c2.get("run_id") == rid77c and rec77c2.get("resumed_from") == 4
+               and len(l2) == 10 and len(set(ids2)) == 10
+               and [r.get("item_id") for r in l1] == ids2[:4]
+               and (_calls77["n"] - calls_after_stop) == 6
+               and rec77c2.get("items_done") == 10,
+               {"stopped_rows": len(l1), "final_rows": len(l2),
+                "resume_calls": _calls77["n"] - calls_after_stop})
+        except Exception as e77:
+            ck("pb77_no_exception", False, {"error": f"{type(e77).__name__}: {e77}"})
+            res["pb77_traceback"] = traceback.format_exc()
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)

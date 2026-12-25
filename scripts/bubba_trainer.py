@@ -102,6 +102,7 @@ def parse_args(argv=None):
     ap.add_argument("--loss-chunk", type=int, default=256,
                     help="tokens per cross-entropy slice (0 = full logits; needs much more VRAM)")
     ap.add_argument("--min-free-mb", type=int, default=0, help="override the free-VRAM guard (MiB)")
+    ap.add_argument("--eval-data", default="", help="held-out JSONL/rows to measure base and after loss on")
     return ap.parse_args(argv)
 
 
@@ -165,13 +166,15 @@ def main(argv=None):
         print("TRAINER_FAILED: " + message, file=sys.stderr, flush=True)
         return 1
 
-    def write_progress(state, step, loss, elapsed, message, last_checkpoint, vram, percent=None):
+    def write_progress(state, step, loss, elapsed, message, last_checkpoint, vram, percent=None, extra=None):
         prog = {"state": state, "step": int(step), "target_steps": int(args.steps),
                 "percent": round(100.0 * step / max(1, args.steps), 1) if percent is None else percent,
                 "loss": loss, "elapsed_s": round(elapsed, 2), "session": session,
                 "updated": now_iso(), "message": message, "last_checkpoint": last_checkpoint}
         if vram:
             prog.update(vram)
+        if extra:
+            prog.update(extra)
         atomic_json(progress_path, prog)
 
     resume_path = Path(args.resume).expanduser() if args.resume and str(args.resume).strip() else None
@@ -190,6 +193,7 @@ def main(argv=None):
         from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from finetune_service import load_dataset_text
+        import trainer_common as tc
     except Exception as e:
         return fail(f"import failed: {type(e).__name__}: {e}")
 
@@ -269,6 +273,52 @@ def main(argv=None):
         optimizer = torch.optim.AdamW([p for _n, p in trainable], lr=float(args.lr), betas=(0.9, 0.999),
                                       weight_decay=0.0, foreach=False)
 
+        # Held-out loss: same rows, tokenizer, scorer and settings before and after training.
+        eval_examples, eval_chunks, eval_seq, eval_disjoint = [], [], min(seq, 1024), None
+        eval_path = Path(args.eval_data) if args.eval_data and str(args.eval_data).strip() else None
+
+        def eval_loss():
+            if not eval_chunks:
+                return None
+            was_training = model.training
+            model.eval()
+            total_sum, total_n = 0.0, 0
+            with torch.no_grad():
+                for ch in eval_chunks:
+                    ids = torch.tensor([ch], dtype=torch.long, device="cuda")
+                    attn = torch.ones_like(ids)
+                    out = model(input_ids=ids, attention_mask=attn, labels=ids)
+                    n_tok = max(1, len(ch) - 1)
+                    total_sum += float(out.loss.detach().float().item()) * n_tok
+                    total_n += n_tok
+                    del ids, attn, out
+            if was_training:
+                model.train()
+            return round(total_sum / max(1, total_n), 4)
+
+        if eval_path is not None:
+            if not eval_path.is_file():
+                return fail(f"eval data file not found: {eval_path}", 0)
+            eval_examples = load_dataset_text(eval_path)
+            try:
+                eval_disjoint = tc.verify_eval_disjoint(examples, eval_examples)
+                split_info = tc.read_json(run_dir / "split.json", {}) or {}
+                if isinstance(split_info.get("train_row_ids"), list) and isinstance(split_info.get("eval_row_ids"), list):
+                    shared_ids = set(split_info["train_row_ids"]) & set(split_info["eval_row_ids"])
+                    if shared_ids:
+                        raise ValueError(f"held-out row id overlap: {len(shared_ids)}")
+                    eval_disjoint["row_id_check"] = {"overlap_row_ids": 0,
+                                                       "train_ids": len(split_info["train_row_ids"]),
+                                                       "eval_ids": len(split_info["eval_row_ids"])}
+            except Exception as e:
+                return fail(f"held-out disjoint check failed: {e}", 0)
+            if eval_seq != seq:
+                eval_chunks = build_chunks([x[:eval_seq * 4] for x in eval_examples], tokenizer, eval_seq)
+            else:
+                eval_chunks = build_chunks(eval_examples, tokenizer, eval_seq)
+            print(f"heldout eval: rows={len(eval_examples)} chunks={len(eval_chunks)} seq={eval_seq} "
+                  f"overlap_row_ids=0 overlap_content_sha256=0", flush=True)
+        eval_before = eval_loss() if eval_chunks else None
         start_step = int(args.step or 0)
         data_pos = 0
         if resume_path is not None:
@@ -415,9 +465,11 @@ def main(argv=None):
         model.train()
         step = start_step
         loss_val = None
+        step_times = []
         print(f"training loop: step {step + 1}..{args.steps}, lr warmup {warmup} steps", flush=True)
         while step < args.steps:
             next_step = step + 1
+            step_t0 = time.perf_counter()
             cur_lr = current_lr(step)
             for group in optimizer.param_groups:
                 group["lr"] = cur_lr
@@ -470,8 +522,13 @@ def main(argv=None):
             loss_val = round(acc_loss, 4)
             elapsed = elapsed0 + (time.perf_counter() - started)
             vram = vram_snapshot()
+            step_s = round(time.perf_counter() - step_t0, 3)
+            step_times.append(step_s)
+            timing = {"last_step_time_s": step_s,
+                      "avg_step_time_s": round(sum(step_times) / len(step_times), 3),
+                      "measured_steps": len(step_times), "first_step_started": start_step < args.steps}
             print(f"step={step} loss={loss_val} lr={cur_lr:.7f} elapsed_s={elapsed:.1f} "
-                  f"peak_alloc_mb={vram['peak_alloc_mb'] if vram else -1}", flush=True)
+                  f"step_s={step_s} peak_alloc_mb={vram['peak_alloc_mb'] if vram else -1}", flush=True)
             control = read_json(control_path, {}) or {}
             action = str(control.get("action") or "").strip().lower()
             if action in ("pause", "stop"):
@@ -484,16 +541,36 @@ def main(argv=None):
                 return 0
             if step % max(1, int(args.checkpoint_every)) == 0 and step < args.steps:
                 saved = save_checkpoint(step, loss_val, elapsed, "step")
-                write_progress("running", step, loss_val, elapsed, f"Step {step} of {args.steps}", saved, vram)
+                write_progress("running", step, loss_val, elapsed, f"Step {step} of {args.steps}", saved, vram, extra=timing)
             elif step == args.steps:
                 saved = save_checkpoint(step, loss_val, elapsed, "final")
                 adir = ckdir / "adapter_final"
                 adir.mkdir(parents=True, exist_ok=True)
                 model.save_pretrained(str(adir))
                 tokenizer.save_pretrained(str(adir))
-                write_progress("completed", step, loss_val, elapsed, f"Completed {args.steps} steps", saved, vram)
+                extra_done = dict(timing)
+                if eval_chunks:
+                    eval_after = eval_loss()
+                    hdoc = {
+                        "format": "bubba-heldout-eval-v1", "target": "main_4b", "updated": now_iso(),
+                        "before_loss": eval_before, "after_loss": eval_after,
+                        "train_loss": loss_val, "rows": len(eval_examples), "tokens": int(sum(len(c) for c in eval_chunks)),
+                        "scorer": ("mean token cross-entropy loss on held-out rows (same loss as training; "
+                                   f"sequence cap {eval_seq})"),
+                        "settings": {"base": str(base_dir), "rank": int(args.rank), "lr": float(args.lr),
+                                     "batch": int(args.batch), "grad_accum": int(args.grad_accum),
+                                     "seq": int(seq), "eval_seq": int(eval_seq), "seed": int(args.seed),
+                                     "steps": int(args.steps), "method": args.method},
+                        "disjoint_check": eval_disjoint,
+                        "labels": {"before_loss": "Base model before training (held-out loss)",
+                                   "after_loss": "After training, LoRA weights merged into base weights (held-out loss; before GGUF quantization)",
+                                   "train_loss": "Training loss (last step, training split only; not held-out)"},
+                    }
+                    tc.write_heldout_eval(run_dir, hdoc)
+                    extra_done["heldout_status"] = "measured"
+                write_progress("completed", step, loss_val, elapsed, f"Completed {args.steps} steps", saved, vram, extra=extra_done)
             else:
-                write_progress("running", step, loss_val, elapsed, f"Step {step} of {args.steps}", last_checkpoint, vram)
+                write_progress("running", step, loss_val, elapsed, f"Step {step} of {args.steps}", last_checkpoint, vram, extra=timing)
         vram = vram_snapshot() or {}
         summary = {"ok": True, "state": "completed", "steps": step, "final_loss": loss_val,
                    "session": session, "adapter": str(ckdir / "adapter_final"),

@@ -1,5 +1,5 @@
 {
-  "_comment": "Settings for the website Fine-tuner tab (scripts/finetune_service.py, scripts/finetune_worker.py). All folder values are relative to the install root from config/paths.json or to the website data folder; no drive letter is hardcoded. A run records its job on disk under the website data folder (runs_subdir). Any local folder on any drive can be chosen for checkpoints. The built-in engine is a dry run: it loads no model and does no GPU work. The local engine runs local_trainer_command (scripts/bubba_trainer.py in E:/venvs/bubba) and needs the GPU. The trainer polls control.json between micro-batches, saves its checkpoint and exits on pause or stop; the worker waits up to 30 s before it ends the process. Resume passes the last saved checkpoint as {resume_checkpoint}. --max-seq 2048 caps the training sequence so a QLoRA step fits a 12 GB card; raise it only after a VRAM check. Placeholders: {model} {dataset} {context} {rank} {lr} {batch} {grad_accum} {steps} {step} {checkpoint_every} {checkpoint_dir} {resume_checkpoint} {run_dir} {ram_pct} {target} {base} {method}. Targets: one entry per trainable part under targets; target_trainer_commands holds the trainer command per target; main_4b keeps using local_trainer_command. No trainer starts a run by itself: the owner starts every run from the website.",
+  "_comment": "Settings for the website Fine-tuner tab (scripts/finetune_service.py, scripts/finetune_worker.py). All folder values are relative to the install root from config/paths.json or to the website data folder; no drive letter is hardcoded. A run records its job on disk under the website data folder (runs_subdir). Any local folder on any drive can be chosen for checkpoints. The built-in engine is a dry run: it loads no model and does no GPU work. The local engine runs local_trainer_command (scripts/bubba_trainer.py in E:/venvs/bubba) and needs the GPU. The trainer polls control.json between micro-batches, saves its checkpoint and exits on pause or stop; the worker waits up to 30 s before it ends the process. Resume passes the last saved checkpoint as {resume_checkpoint}. --max-seq 2048 caps the training sequence so a QLoRA step fits a 12 GB card; raise it only after a VRAM check. Placeholders: {model} {dataset} {context} {rank} {lr} {batch} {grad_accum} {steps} {step} {checkpoint_every} {checkpoint_dir} {resume_checkpoint} {run_dir} {ram_pct} {target} {base} {method} {eval_dataset}. Targets: one entry per trainable part under targets; target_trainer_commands holds the trainer command per target; main_4b keeps using local_trainer_command. No trainer starts a run by itself: the owner starts every run from the website.",
   "runs_subdir": "finetune/runs",
   "datasets_subdir": "finetune/datasets",
   "models_dir": "models",
@@ -68,7 +68,7 @@
     "-B",
     "E:/Bubba/scripts/bubba_trainer.py",
     "--base",
-    "E:/Bubba/training/base/Qwen3.5-4B",
+    "{base}",
     "--site-model",
     "{model}",
     "--dataset",
@@ -98,7 +98,9 @@
     "--run-dir",
     "{run_dir}",
     "--ram-pct",
-    "{ram_pct}"
+    "{ram_pct}",
+    "--eval-data",
+    "{eval_dataset}"
   ],
   "default_target": "main_4b",
   "targets": {
@@ -109,9 +111,9 @@
       "base_download_bytes": 9319828096,
       "base_url": "https://huggingface.co/Qwen/Qwen3.5-4B",
       "method": "qlora",
-      "method_note": "QLoRA (4-bit NF4 base, LoRA rank 16); --max-seq 2048 first, 4096 only after a VRAM check.",
+      "method_note": "QLoRA (4-bit NF4 base, LoRA rank 16); --max-seq 2048 first, 4096 only after a VRAM check. The 7 to 8.5 GB peak is a plan estimate, not a measurement.",
       "runs_on_pc": true,
-      "runs_on_pc_note": "Fits the 12 GB card with QLoRA; expected peak 7 to 8.5 GB at 2,048 tokens.",
+      "runs_on_pc_note": "Plan estimate (not measured on this GPU yet): expected peak 7 to 8.5 GB at 2,048 tokens.",
       "use_global_context": true,
       "context_min": 4096,
       "context_max": 262144,
@@ -170,7 +172,7 @@
         "tool": "export_trainer_target.py",
         "quant": "Q8_0",
         "implemented": true,
-        "files": "models/embed-<tag>-Q8_0.gguf (new name) after merge, convert and quantize; current embed file is 639 MB",
+        "files": "models/embed-<tag>-Q8_0.gguf (new name) after merge, convert and quantize. Current embed file measured on disk: 639,150,592 bytes.",
         "install": "Merge the adapter into the bf16 base on the CPU, convert to GGUF with the Qwen3 embedding converter, quantize Q8_0, copy into models/ under a new name, set config/memory.json models.embed.path to the new file, restart the memory service (embed child, port 8085, alias bubba-embed, 1024 numbers), then back up memory/memory.db and re-embed every chunk.",
         "switch_back": "Set config/memory.json models.embed.path back to the old file, restart the memory service and restore the memory database backup.",
         "needs_reembed": true,
@@ -208,7 +210,7 @@
         "tool": "export_trainer_target.py",
         "quant": "Q8_0",
         "implemented": true,
-        "files": "models/rerank-<tag>-Q8_0.gguf (new name) after merge, convert and quantize; current rerank file is 639 MB",
+        "files": "models/rerank-<tag>-Q8_0.gguf (new name) after merge, convert and quantize. Current rerank file measured on disk: 639,153,184 bytes.",
         "install": "Merge the adapter into the bf16 base on the CPU, convert to GGUF with the Qwen3 reranker converter (the GGUF must keep the classifier head; check cls.output.weight, rank pooling and yes/no labels), quantize Q8_0, copy into models/ under a new name, set config/memory.json models.rerank.path to the new file, restart the memory service (rerank child, port 8086, alias bubba-rerank). No re-embed needed.",
         "switch_back": "Set config/memory.json models.rerank.path back to the old file and restart the memory service.",
         "needs_reembed": false,
@@ -299,7 +301,7 @@
       "method": "qlora",
       "method_note": "QLoRA only, 512 to 1024 tokens (bf16 LoRA needs 22 to 24 GB and does not fit).",
       "runs_on_pc": false,
-      "runs_on_pc_note": "Tight: QLoRA only at 512 to 1024 tokens; bf16 LoRA does not fit. The normal CPU merge needs about 38.6 GB RAM, so export uses a LoRA GGUF adapter (llama-server --lora, now set through config/ornith.json lora) or the sharded merge plan, never a normal bf16 merge on this PC.",
+      "runs_on_pc_note": "Tight: QLoRA only at 512 to 1024 tokens; bf16 LoRA does not fit. The normal CPU merge plan estimate: needs about 38.6 GB RAM (not measured here), so export uses a LoRA GGUF adapter (llama-server --lora, now set through config/ornith.json lora) or the sharded merge plan, never a normal bf16 merge on this PC.",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 1024,
@@ -319,7 +321,7 @@
         "type": "lora_gguf",
         "title": "LoRA GGUF adapter (llama-server --lora) or sharded merge",
         "tool": "export_trainer_target.py",
-        "quant": "f16 adapter (about 50 to 100 MB) or Q4_K_M after a sharded merge",
+        "quant": "f16 adapter (estimate about 50 to 100 MB; no adapter file exists yet) or Q4_K_M after a sharded merge",
         "implemented": true,
         "routes": [
           "lora_gguf_adapter: convert the adapter with training/llama.cpp/convert_lora_to_gguf.py <adapter_final> --base <base> --outtype f16 --outfile training/gguf/<tag>-lora.gguf, copy it into models/, then set the Ornith lora key with python -B scripts/phase3_slot_config.py --ornith-lora models/<file> and restart llama-swap; the site then loads bubba-9b and bubba-9b-long as Ornith base GGUF plus adapter (llama-server --lora)",
@@ -450,7 +452,9 @@
       "--run-dir",
       "{run_dir}",
       "--output-dir",
-      "{checkpoint_dir}/adapter_final"
+      "{checkpoint_dir}/adapter_final",
+      "--eval-data",
+      "{eval_dataset}"
     ],
     "reranker_06b": [
       "E:/venvs/bubba/Scripts/python.exe",
@@ -483,7 +487,9 @@
       "--run-dir",
       "{run_dir}",
       "--output-dir",
-      "{checkpoint_dir}/adapter_final"
+      "{checkpoint_dir}/adapter_final",
+      "--eval-data",
+      "{eval_dataset}"
     ],
     "drafter_08b": [
       "E:/venvs/bubba/Scripts/python.exe",
@@ -522,7 +528,9 @@
       "--ram-pct",
       "{ram_pct}",
       "--method",
-      "qlora"
+      "qlora",
+      "--eval-data",
+      "{eval_dataset}"
     ],
     "drafter_2b": [
       "E:/venvs/bubba/Scripts/python.exe",
@@ -561,7 +569,9 @@
       "--ram-pct",
       "{ram_pct}",
       "--method",
-      "qlora"
+      "qlora",
+      "--eval-data",
+      "{eval_dataset}"
     ],
     "sidecar_9b": [
       "E:/venvs/bubba/Scripts/python.exe",
@@ -600,7 +610,9 @@
       "--ram-pct",
       "{ram_pct}",
       "--method",
-      "qlora"
+      "qlora",
+      "--eval-data",
+      "{eval_dataset}"
     ],
     "mtp_4b": [
       "E:/venvs/bubba/Scripts/python.exe",
@@ -633,7 +645,9 @@
       "--run-dir",
       "{run_dir}",
       "--ram-pct",
-      "{ram_pct}"
+      "{ram_pct}",
+      "--eval-data",
+      "{eval_dataset}"
     ],
     "vision_4b": [
       "E:/venvs/bubba/Scripts/python.exe",
@@ -666,7 +680,13 @@
       "--run-dir",
       "{run_dir}",
       "--ram-pct",
-      "{ram_pct}"
+      "{ram_pct}",
+      "--eval-data",
+      "{eval_dataset}"
     ]
+  },
+  "six_set_plan": {
+    "total_steps_plan": 3510,
+    "note": "Owner plan: about 3,510 steps across the six training sets. Plan only; no step time was measured yet on this GPU, so no total time is shown or estimated."
   }
 }

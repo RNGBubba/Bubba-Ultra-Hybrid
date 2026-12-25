@@ -11,9 +11,12 @@ Same contract as scripts/bubba_trainer.py:
   - prints step=N loss=X lines for the worker log scan
 Design: GamePlan/49-trainer-sidecars-design.md, GamePlan/52-trainer-sidecars-build.md.
 """
+import hashlib
 import json
 import os
+import re
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -79,7 +82,7 @@ class Progress:
     def elapsed(self):
         return round(self.elapsed0 + (time.perf_counter() - self.t0), 2)
 
-    def write(self, state, step, loss, message, vram=None, percent=None):
+    def write(self, state, step, loss, message, vram=None, percent=None, extra=None):
         prog = {
             "state": state, "step": int(step), "target_steps": self.target_steps,
             "percent": round(100.0 * step / max(1, self.target_steps), 1) if percent is None else percent,
@@ -88,6 +91,8 @@ class Progress:
         }
         if vram:
             prog.update(vram)
+        if extra:
+            prog.update(extra)
         atomic_json(self.path, prog)
 
     def fail(self, message, step=0, extra=None):
@@ -236,3 +241,134 @@ def build_token_chunks(examples, tokenizer, seq):
 
 def format_seconds(seconds):
     return f"{seconds:.1f} s"
+
+
+# ---------- held-out split and evaluation helpers (pass 76) ----------
+
+def normalize_text(value):
+    """Case, unicode and whitespace normalization used for content hashes and matching."""
+    s = unicodedata.normalize("NFKC", str(value or "")).lower()
+    s = re.sub(r"[^\w\s]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def row_content_text(row):
+    """One canonical text per row for the content hash (text, triples and image rows)."""
+    if isinstance(row, str):
+        return row
+    if isinstance(row, dict):
+        if isinstance(row.get("text"), str):
+            return row["text"]
+        if isinstance(row.get("query"), str):
+            pos = row.get("positives") or row.get("positive") or ""
+            if isinstance(pos, list):
+                pos = pos[0] if pos else ""
+            negs = row.get("negatives") or []
+            return json.dumps([row.get("query"), pos, negs], ensure_ascii=False, sort_keys=True)
+        if isinstance(row.get("image"), str) or isinstance(row.get("prompt"), str):
+            return json.dumps([row.get("image"), row.get("prompt"), row.get("answer")], ensure_ascii=False, sort_keys=True)
+    return json.dumps(row, ensure_ascii=False, sort_keys=True)
+
+
+def content_sha256(row):
+    return hashlib.sha256(normalize_text(row_content_text(row)).encode("utf-8")).hexdigest()
+
+
+def make_heldout_split(rows, seed=42, holdout_fraction=0.1):
+    """Deterministic held-out split by row id and content hash, no overlap.
+
+    Duplicate content rows always stay on the same side. The split is made
+    before training. Returns (train_rows, eval_rows, meta); meta lists the row
+    ids and content hashes of both sides and the overlap counts (must be 0).
+    """
+    items = list(rows)
+    n = len(items)
+    if n < 2:
+        raise ValueError("held-out split needs at least 2 rows")
+    tagged = [{"row_id": f"r{i:05d}", "content_sha256": content_sha256(r), "row": r}
+              for i, r in enumerate(items, 1)]
+    groups = {}
+    for t in tagged:
+        groups.setdefault(t["content_sha256"], []).append(t)
+    order = sorted(groups, key=lambda h: hashlib.sha256(f"{int(seed)}|{h}".encode("utf-8")).hexdigest())
+    want = max(1, int(round(n * float(holdout_fraction))))
+    want = min(want, n - 1)
+    eval_hashes, taken = set(), 0
+    for h in order:
+        if taken >= want:
+            break
+        if taken + len(groups[h]) >= n:
+            continue
+        eval_hashes.add(h)
+        taken += len(groups[h])
+    if not eval_hashes:
+        eval_hashes.add(order[0])
+    train = [t for t in tagged if t["content_sha256"] not in eval_hashes]
+    evals = [t for t in tagged if t["content_sha256"] in eval_hashes]
+    if not train or not evals:
+        raise ValueError("could not make a non-empty held-out split")
+    meta = {
+        "format": "bubba-heldout-split-v1", "seed": int(seed), "holdout_fraction": float(holdout_fraction),
+        "rows_total": n, "train_rows": len(train), "eval_rows": len(evals),
+        "train_row_ids": [t["row_id"] for t in train], "eval_row_ids": [t["row_id"] for t in evals],
+        "train_content_sha256": [t["content_sha256"] for t in train],
+        "eval_content_sha256": [t["content_sha256"] for t in evals],
+        "overlap_row_ids": 0, "overlap_content_sha256": 0,
+        "method": ("deterministic by sha256(seed|content_sha256); all rows with the same content hash stay on one "
+                   "side; row ids are the original 1-based line ids r00001..."),
+    }
+    return [t["row"] for t in train], [t["row"] for t in evals], meta
+
+
+def verify_split_no_overlap(train_rows, eval_rows, train_ids=None, eval_ids=None):
+    """Check again that train and eval share no row id and no content hash.
+
+    Raises ValueError on any overlap. Returns a small plain evidence dict.
+    """
+    train_rows, eval_rows = list(train_rows), list(eval_rows)
+    tids = list(train_ids) if train_ids is not None else [f"r{i:05d}" for i in range(1, len(train_rows) + 1)]
+    eids = list(eval_ids) if eval_ids is not None else [f"r{i:05d}" for i in range(len(train_rows) + 1, len(train_rows) + len(eval_rows) + 1)]
+    hashes_t = {content_sha256(r) for r in train_rows}
+    hashes_e = {content_sha256(r) for r in eval_rows}
+    id_overlap = sorted(set(tids) & set(eids))
+    hash_overlap = sorted(hashes_t & hashes_e)
+    if id_overlap or hash_overlap:
+        raise ValueError(f"held-out overlap: {len(id_overlap)} shared row id(s), {len(hash_overlap)} shared content hash(es)")
+    return {"ok": True, "train_rows": len(train_rows), "eval_rows": len(eval_rows),
+            "overlap_row_ids": 0, "overlap_content_sha256": 0,
+            "train_content_sha256": sorted(hashes_t), "eval_content_sha256": sorted(hashes_e)}
+
+
+def verify_eval_disjoint(train_rows, eval_rows):
+    """Eval-time disjointness check (called by the trainers right before measuring held-out loss)."""
+    return verify_split_no_overlap(train_rows, eval_rows)
+
+
+def write_heldout_eval(run_dir, doc):
+    doc = dict(doc)
+    doc.setdefault("format", "bubba-heldout-eval-v1")
+    doc.setdefault("updated", now_iso())
+    atomic_json(Path(run_dir) / "heldout_eval.json", doc)
+    return doc
+
+
+def merge_lora_fixture(base_tensors, lora_deltas):
+    """Pure-Python fixture check for merge arithmetic (no torch, no model).
+
+    Adds each LoRA delta to its target tensor and leaves every other base tensor
+    untouched. Returns (merged, untouched) where untouched is a copy of the base
+    tensors that had no delta. This proves the fixture arithmetic only; the real
+    merge runs in scripts/export_finetune_model.py / export_trainer_target.py
+    on the owner's PC.
+    """
+    merged = {k: list(v) for k, v in base_tensors.items()}
+    for k, delta in (lora_deltas or {}).items():
+        if k not in base_tensors:
+            raise KeyError(f"LoRA delta targets an unknown tensor: {k}")
+        b = list(base_tensors[k])
+        d = list(delta)
+        if len(b) != len(d):
+            raise ValueError(f"LoRA delta size mismatch for {k}: {len(d)} vs {len(b)}")
+        merged[k] = [float(x) + float(y) for x, y in zip(b, d)]
+    untouched = {k: list(v) for k, v in base_tensors.items() if k not in (lora_deltas or {})}
+    return merged, untouched

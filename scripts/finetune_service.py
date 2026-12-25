@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import auto_merge as am  # noqa: E402
+import trainer_common as tc  # noqa: E402
 
 CONTEXT_MIN = 4096
 CONTEXT_MAX = 262144
@@ -283,6 +284,7 @@ class FinetuneService:
             cfg = {}
         self.runs_dir = self.data_dir / str(cfg.get("runs_subdir") or "finetune/runs")
         self.datasets_dir = self.data_dir / str(cfg.get("datasets_subdir") or "finetune/datasets")
+        self.comparisons_dir = self.data_dir / "finetune" / "comparisons"
         models_value = cfg.get("models_dir") or "models"
         mp = Path(str(models_value))
         self.models_dir = mp if mp.is_absolute() else (self.root / mp)
@@ -479,6 +481,55 @@ class FinetuneService:
             })
         return out
 
+    def effective_base_hf(self, target_id, tcfg=None):
+        """Base HF folder for the next run: the merged auto-merge base when one is active, else the config base."""
+        tcfg = tcfg if isinstance(tcfg, dict) else (self.targets_cfg.get(target_id) or {})
+        configured = self._base_folder(tcfg)
+        configured_s = str(configured) if configured else ""
+        active = am.active_base_hf(self.root, target_id)
+        if active:
+            p = Path(active)
+            try:
+                if p.is_dir() and (p / "config.json").is_file() and any(p.glob("*.safetensors")):
+                    return str(p), configured_s, "merged base from the last auto-merge"
+            except OSError:
+                pass
+        return configured_s, configured_s, "configured base"
+
+    def step_time_summary(self):
+        """Measured step time from real non-dry runs only; otherwise say plainly none was measured."""
+        by_target = {}
+        runs = []
+        if self.runs_dir.is_dir():
+            for d in sorted(self.runs_dir.iterdir(), key=lambda x: x.name, reverse=True):
+                if not d.is_dir() or not RUN_ID_RE.match(d.name):
+                    continue
+                run = read_json(d / RUN_FILE, {}) or {}
+                if run.get("engine") == "dry_run" or run.get("dry_run"):
+                    continue
+                prog = read_json(d / "progress.json", {}) or {}
+                sec = prog.get("avg_step_time_s")
+                if sec is None:
+                    sec = prog.get("last_step_time_s")
+                try:
+                    sec = float(sec) if sec is not None else None
+                except Exception:
+                    sec = None
+                if sec is None or sec <= 0:
+                    continue
+                item = {"run_id": d.name, "target": run.get("target") or "main_4b",
+                        "seconds_per_step": round(sec, 3), "measured_steps": prog.get("measured_steps")}
+                runs.append(item)
+                by_target.setdefault(item["target"], item)
+        if runs:
+            latest = runs[0]
+            return {"measured": True, "seconds_per_step": latest["seconds_per_step"],
+                    "run_id": latest["run_id"], "target": latest["target"], "by_target": by_target,
+                    "note": "Measured on this GPU from a real local run (elapsed step time)."}
+        return {"measured": False, "seconds_per_step": None, "run_id": None, "target": None,
+                "by_target": {},
+                "note": "No step time was measured yet on this GPU. No total time is shown or estimated."}
+
     def options(self):
         sysinfo = {"gpu": gpu_status(), "ram": ram_status()}
         local_ok = bool(self.local_command)
@@ -502,6 +553,8 @@ class FinetuneService:
                         "presets": self.context_presets, "default": self.default_context},
             "ram_budget": {"default_pct": self.ram_default_pct, "max_pct": self.ram_max_pct},
             "auto_merge": self.auto_merge_on(),
+            "step_time": self.step_time_summary(),
+            "plan": (read_json(self.config_path, {}) or {}).get("six_set_plan") or {},
             "models_state": self.models_state(),
             "default_output_dir": str(self.data_dir),
             "settings_defaults": settings_defaults(4 * 1024 ** 3, self.default_context, sysinfo["gpu"]),
@@ -814,6 +867,57 @@ class FinetuneService:
             return s, texts
         raise ValueError(f"{target_title}: dataset format '{fmt}' is not supported yet (placeholder target)")
 
+    def _write_split(self, run_dir, fmt, rows, seed):
+        """Write the held-out split made before training (train and eval files plus split.json)."""
+        rows = list(rows or [])
+        if len(rows) < 2:
+            train_path = run_dir / "train_split.jsonl"
+            eval_path = run_dir / "heldout.jsonl"
+
+            def dump_small(rows_in, path):
+                lines = []
+                for r in rows_in:
+                    lines.append({"text": r} if isinstance(r, str) else r)
+                path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + ("\n" if lines else ""),
+                                encoding="utf-8")
+            dump_small(rows, train_path)
+            dump_small([], eval_path)
+            split = {"format": "bubba-heldout-split-v1", "status": "too_small", "dataset_format": fmt,
+                     "seed": int(seed), "rows_total": len(rows), "train_rows": len(rows), "eval_rows": 0,
+                     "overlap_row_ids": 0, "overlap_content_sha256": 0,
+                     "train_path": str(train_path), "eval_path": "",
+                     "note": "Too few rows for a held-out split (need at least 2). No held-out loss is possible.",
+                     "created": now_iso()}
+            atomic_json(run_dir / "split.json", split)
+            return split
+        train_rows, eval_rows, meta = tc.make_heldout_split(rows, seed=seed, holdout_fraction=0.1)
+        evidence = tc.verify_split_no_overlap(train_rows, eval_rows, meta.get("train_row_ids"), meta.get("eval_row_ids"))
+
+        def dump(rows_in, path):
+            lines = []
+            for r in rows_in:
+                if isinstance(r, str):
+                    lines.append({"text": r})
+                elif isinstance(r, dict) and "query" in r and "positives" in r:
+                    lines.append({"query": r["query"], "positive": r["positives"][0],
+                                  "negatives": list(r.get("negatives") or [])})
+                else:
+                    lines.append(r)
+            path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
+            return len(lines)
+
+        train_path = run_dir / "train_split.jsonl"
+        eval_path = run_dir / "heldout.jsonl"
+        dump(train_rows, train_path)
+        dump(eval_rows, eval_path)
+        split = dict(meta)
+        split.update({"format": "bubba-heldout-split-v1", "dataset_format": fmt, "train_path": str(train_path),
+                      "eval_path": str(eval_path), "train_file_bytes": train_path.stat().st_size,
+                      "eval_file_bytes": eval_path.stat().st_size,
+                      "checked_again": evidence, "created": now_iso()})
+        atomic_json(run_dir / "split.json", split)
+        return split
+
     def start_run(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
@@ -838,10 +942,12 @@ class FinetuneService:
             raise ValueError(f"Local trainer for {target_title} is not set up: {why}. Use the dry run now, or add the command when the trainer is installed.")
         trainer_texts = None
         fmt = "text"
+        source_rows = None
         if is_main:
             model_path, model_bytes = self.resolve_model(body.get("model"))
             dataset_path = self.resolve_dataset(body.get("dataset"))
-            summary = dataset_summary(dataset_path)
+            source_rows = load_dataset_text(dataset_path)
+            summary = dataset_summary(dataset_path, examples=source_rows)
         else:
             base = self._base_status(tcfg)
             if not base["present"]:
@@ -856,6 +962,16 @@ class FinetuneService:
             dataset_path = self.resolve_dataset(body.get("dataset"))
             fmt = str(tcfg.get("dataset_format") or "text")
             summary, trainer_texts = self._prepare_target_dataset(dataset_path, fmt, target_title)
+        if source_rows is None:
+            if fmt == "text":
+                source_rows = load_dataset_text(dataset_path)
+            elif fmt == "classification":
+                source_rows = list(trainer_texts or [])
+            elif fmt == "triples":
+                source_rows = tc.load_triples(dataset_path)
+            elif fmt == "image":
+                import trainer_data as td
+                source_rows = td.load_image_rows(dataset_path)
         try:
             default_ctx = self.default_context if is_main else self._target_context(tcfg)[2]
             context = int(body.get("context", default_ctx))
@@ -886,21 +1002,33 @@ class FinetuneService:
         for extra_key in ("triple_groups", "positive_pairs", "negatives", "classification_rows", "label_counts", "image_rows"):
             if extra_key in summary:
                 dataset_rec[extra_key] = summary[extra_key]
-        if trainer_texts is not None:
-            fmt_path = run_dir / "dataset_for_trainer.jsonl"
-            fmt_path.write_text("\n".join(json.dumps({"text": t}, ensure_ascii=False) for t in trainer_texts) + "\n",
-                                encoding="utf-8")
-            dataset_rec["trainer_path"] = str(fmt_path)
+        split = self._write_split(run_dir, fmt, source_rows, settings["seed"])
+        dataset_rec["source_path"] = str(dataset_path)
+        dataset_rec["trainer_path"] = split["train_path"]
+        dataset_rec["heldout_path"] = split.get("eval_path") or ""
+        dataset_rec["train_rows"] = split["train_rows"]
+        dataset_rec["heldout_rows"] = split["eval_rows"]
         trainer_command = None
         if engine == "local":
             trainer_command = self.local_command if is_main else target_command
         export_plan = dict(tcfg.get("export") or {})
+        base_effective, base_configured, base_source = self.effective_base_hf(target_id, tcfg) if tcfg else ("", "", "no target config")
         run = {
             "format": "bubba-finetune-run-v1",
             "run_id": run_id, "name": name, "created": now_iso(), "updated": now_iso(),
             "engine": engine, "dry_run": engine == "dry_run",
             "target": target_id, "target_title": target_title,
-            "base_hf": str(self._base_folder(tcfg)) if tcfg else None,
+            "base_hf": base_effective or None, "base_configured_hf": base_configured or None,
+            "base_source": base_source,
+            "heldout": {"format": "bubba-heldout-split-v1", "seed": settings["seed"],
+                        "train_rows": split["train_rows"], "eval_rows": split["eval_rows"],
+                        "train_path": split["train_path"], "eval_path": split.get("eval_path") or "",
+                        "status": split.get("status") or "ready",
+                        "overlap_row_ids": 0, "overlap_content_sha256": 0,
+                        "source": "split made before training; row id and content hash checked again at eval time"},
+            "eval_protocol": {"rows": split["eval_rows"], "scorer": "mean token cross-entropy loss on held-out rows (same loss as training)",
+                             "context": context, "seed": settings["seed"], "settings": dict(settings)},
+            "heldout_eval_path": str(run_dir / "heldout_eval.json"),
             "method": str(tcfg.get("method") or ("qlora" if is_main else "")),
             "dataset_format": fmt, "export_plan": export_plan,
             "model": {"path": str(model_path), "name": model_path.name, "bytes": model_bytes},
@@ -1007,6 +1135,84 @@ class FinetuneService:
                         pass
         return out
 
+    def _eval_view(self, run_dir, run, split, he):
+        dry = run.get("engine") == "dry_run" or bool(run.get("dry_run"))
+        if not isinstance(split, dict) or not split:
+            return {"status": "none",
+                    "note": ("No held-out split exists for this run (it started before held-out evaluation was added). "
+                             "No held-out loss is invented or shown.")}
+        if split.get("status") == "too_small":
+            return {"status": "too_small", "split_rows": split.get("rows_total"),
+                    "note": split.get("note") or "Too few rows for a held-out split; no held-out loss is possible."}
+        base = {"split_rows": split.get("rows_total"), "train_rows": split.get("train_rows"),
+                "eval_rows": split.get("eval_rows"), "seed": split.get("seed"),
+                "overlap_row_ids": split.get("overlap_row_ids"),
+                "overlap_content_sha256": split.get("overlap_content_sha256")}
+        if dry:
+            return {**base, "status": "dry_run",
+                    "note": ("Dry run: no model was loaded, so no held-out loss was measured. "
+                             "The dry-run loss is sample data only, not a measurement.")}
+        if isinstance(he, dict) and he.get("before_loss") is not None and he.get("after_loss") is not None:
+            before = float(he["before_loss"])
+            after = float(he["after_loss"])
+            return {**base, "status": "measured",
+                    "before_loss": before, "after_loss": after, "gain": round(before - after, 4),
+                    "train_loss": he.get("train_loss"), "tokens": he.get("tokens"),
+                    "rows": he.get("rows"), "scorer": he.get("scorer"),
+                    "settings": he.get("settings") or run.get("settings"),
+                    "disjoint_check": he.get("disjoint_check"),
+                    "labels": he.get("labels"), "measured_at": he.get("updated"),
+                    "note": ("Held-out loss measured on rows the model did not train on. Base loss was measured before "
+                             "training; after loss was measured with the trained LoRA weights applied to the base "
+                             "(the merged weights before GGUF quantization). Same rows, scorer and settings.")}
+        return {**base, "status": "not_measured",
+                "note": ("This run has a held-out split, but the trainer did not record a held-out loss. "
+                         "Only the training loss is available; no held-out number is shown.")}
+
+    def _record_comparison(self, run_dir, run):
+        """Store the before/after loss for this run side by side per part (never carried over unlabeled)."""
+        run_dir = Path(run_dir)
+        split = read_json(run_dir / "split.json")
+        he = read_json(run_dir / "heldout_eval.json")
+        if not isinstance(split, dict) or not isinstance(he, dict):
+            return None
+        if he.get("before_loss") is None or he.get("after_loss") is None:
+            return None
+        target = str(run.get("target") or "main_4b")
+        doc = {
+            "format": "bubba-before-after-v1", "target": target, "target_title": run.get("target_title"),
+            "run_id": run.get("run_id") or run_dir.name, "created": now_iso(), "scope": "this run only",
+            "stages": [
+                {"stage": "before_training_base", "loss": float(he["before_loss"]),
+                 "label": "Base model, before training (held-out loss)"},
+                {"stage": "after_training_merged_weights", "loss": float(he["after_loss"]),
+                 "label": "After training, merged weights (held-out loss; before GGUF quantization)"},
+            ],
+            "gain": round(float(he["before_loss"]) - float(he["after_loss"]), 4),
+            "train_loss": {"value": he.get("train_loss"),
+                           "label": "Training loss (last step, training split only; not held-out)"},
+            "protocol": {"rows": he.get("rows") or split.get("eval_rows"), "tokens": he.get("tokens"),
+                         "scorer": he.get("scorer"), "settings": he.get("settings") or run.get("settings"),
+                         "context": run.get("context"), "split_sha256": am.sha256_file(run_dir / "split.json"),
+                         "disjoint_check": he.get("disjoint_check"),
+                         "same_rows_scorer_settings": True},
+            "source_files": {"split": str(run_dir / "split.json"), "eval": str(run_dir / "heldout_eval.json")},
+        }
+        out = self.comparisons_dir / target / f"{doc['run_id']}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(out, doc)
+        return doc
+
+    def _comparisons_for(self, target):
+        out = []
+        d = self.comparisons_dir / target
+        if d.is_dir():
+            for p in sorted(d.glob("*.json"), key=lambda x: x.name, reverse=True):
+                item = read_json(p)
+                if isinstance(item, dict):
+                    out.append(item)
+        return out
+
     def _build_view(self, run_dir, run):
         progress = read_json(run_dir / "progress.json", {}) or {}
         view = dict(run)
@@ -1016,6 +1222,16 @@ class FinetuneService:
         view["checkpoints"] = self._checkpoint_list(run)
         view["checkpoint_count"] = len(view["checkpoints"])
         view["run_dir"] = str(run_dir)
+        split = read_json(run_dir / "split.json")
+        he = read_json(run_dir / "heldout_eval.json")
+        view["heldout"] = ({"train_rows": split.get("train_rows"), "eval_rows": split.get("eval_rows"),
+                            "seed": split.get("seed"), "train_path": split.get("train_path"),
+                            "eval_path": split.get("eval_path"),
+                            "overlap_row_ids": split.get("overlap_row_ids"),
+                            "overlap_content_sha256": split.get("overlap_content_sha256")}
+                           if isinstance(split, dict) else run.get("heldout"))
+        view["eval"] = self._eval_view(run_dir, run, split, he)
+        view["compare_before_after"] = self._comparisons_for(str(run.get("target") or "main_4b"))[:1]
         view["events_tail"] = self._events_tail(run_dir)
         return view
 
@@ -1058,6 +1274,7 @@ class FinetuneService:
                 self._update_run(run_dir, run)
         if run.get("state") == "completed":
             try:
+                self._record_comparison(run_dir, run)
                 self._maybe_auto_export(run_dir, run)
             except Exception:
                 pass
@@ -1156,6 +1373,14 @@ class FinetuneService:
         cfg = read_json(self.config_path, {}) or {}
         st = am.models_state(self.root, cfg)
         st["auto_merge"] = self.auto_merge_on()
+        st["step_time"] = self.step_time_summary()
+        for tid, item in (st.get("targets") or {}).items():
+            eff, configured, source = self.effective_base_hf(tid, (cfg.get("targets") or {}).get(tid) or {})
+            item["next_run_base_hf"] = eff or None
+            item["configured_base_hf"] = configured or None
+            item["base_source"] = source
+            item["comparisons"] = self._comparisons_for(tid)
+            item["latest_comparison"] = item["comparisons"][0] if item["comparisons"] else None
         return st
 
     def rollback_model(self, body):

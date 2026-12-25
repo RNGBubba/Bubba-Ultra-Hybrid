@@ -71,6 +71,7 @@ def parse_args(argv=None):
     ap.add_argument("--loss-chunk", type=int, default=256)
     ap.add_argument("--min-free-mb", type=int, default=0)
     ap.add_argument("--check", action="store_true", help="validate base and dataset only; no torch, no GPU")
+    ap.add_argument("--eval-data", default="", help="held-out rows to measure base and after MTP loss on")
     return ap.parse_args(argv)
 
 
@@ -180,6 +181,24 @@ def main(argv=None):
         if not chunks:
             return fail("dataset has no usable text tokens for this context length")
         print(f"dataset: examples={len(examples)} chunks={len(chunks)} seq={seq}", flush=True)
+        eval_examples, eval_chunks, eval_seq, eval_disjoint = [], [], min(seq, 1024), None
+        eval_path = Path(args.eval_data) if args.eval_data and str(args.eval_data).strip() else None
+        if eval_path is not None:
+            if not eval_path.is_file():
+                return fail(f"eval data file not found: {eval_path}", 0)
+            eval_examples = tc.load_text_examples(eval_path)
+            try:
+                eval_disjoint = tc.verify_eval_disjoint(examples, eval_examples)
+                split_info = tc.read_json(run_dir / "split.json", {}) or {}
+                if isinstance(split_info.get("train_row_ids"), list) and isinstance(split_info.get("eval_row_ids"), list):
+                    if set(split_info["train_row_ids"]) & set(split_info["eval_row_ids"]):
+                        raise ValueError("held-out row id overlap")
+                    eval_disjoint["row_id_check"] = {"overlap_row_ids": 0}
+            except Exception as e:
+                return fail(f"held-out disjoint check failed: {e}", 0)
+            eval_chunks = tc.build_token_chunks([x[:eval_seq * 4] for x in eval_examples], tokenizer, eval_seq)
+            if not eval_chunks:
+                return fail("held-out eval rows have no usable tokens", 0)
         torch.manual_seed(args.seed)
         bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                                  bnb_4bit_compute_dtype=torch.bfloat16, bnb_4bit_use_double_quant=True)
@@ -395,13 +414,59 @@ def main(argv=None):
             tc.atomic_json(out_dir / "mtp_head.json", meta)
             print(f"final MTP head saved: {out_dir / 'mtp_head.safetensors'} ({len(tensors)} tensors)", flush=True)
 
+        def eval_loss():
+            if not eval_chunks:
+                return None
+            total_sum, total_n = 0.0, 0
+            head.eval()
+            with torch.no_grad():
+                for ch in eval_chunks:
+                    ids = torch.tensor([ch], dtype=torch.long, device="cuda")
+                    attn = torch.ones_like(ids)
+                    width = ids.shape[1]
+                    if width < 4:
+                        continue
+                    hs = text_model(input_ids=ids, attention_mask=attn, use_cache=False).last_hidden_state
+                    embeds_next = embed_tokens(ids[:, 1:])
+                    pos = torch.arange(width, device=ids.device).view(1, 1, -1).expand(4, 1, -1)
+                    head_h = hs[:, :-1]
+                    pos_emb = text_model.rotary_emb(head_h, pos[1:, :, :-1])
+                    text_pos_ids = pos[0, :, :-1]
+                    mask = create_causal_mask(config=text_cfg, inputs_embeds=head_h,
+                                              attention_mask=attn[:, :-1], cache=None,
+                                              position_ids=text_pos_ids)
+                    y = head(head_h, embeds_next, pos_emb, mask, text_pos_ids)[:, :width - 2]
+                    tgt = ids[:, 2:]
+                    valid = (tgt != pad_id) & (attn[:, 2:] == 1)
+                    nv = int(valid.sum().item())
+                    if nv == 0:
+                        continue
+                    tgt_masked = tgt.masked_fill(~valid, -100)
+                    for s in range(0, width - 2, loss_chunk):
+                        e = min(s + loss_chunk, width - 2)
+                        logits = torch.nn.functional.linear(y[:, s:e], lm_weight).float()
+                        total_sum += float(torch.nn.functional.cross_entropy(
+                            logits.reshape(-1, logits.size(-1)), tgt_masked[:, s:e].reshape(-1),
+                            ignore_index=-100, reduction="sum").item())
+                        del logits
+                    total_n += nv
+                    del ids, attn, hs, y
+            head.train()
+            return round(total_sum / max(1, total_n), 4)
+
+        eval_before = eval_loss() if eval_chunks else None
+        if eval_chunks:
+            print(f"heldout eval: rows={len(eval_examples)} chunks={len(eval_chunks)} seq={eval_seq} "
+                  f"before_loss={eval_before} overlap_row_ids=0 overlap_content_sha256=0", flush=True)
         torch.cuda.reset_peak_memory_stats(0)
         step = start_step
         loss_val = None
+        step_times = []
         micro_total = max(1, int(args.grad_accum))
         print(f"training loop: step {step + 1}..{args.steps}", flush=True)
         while step < args.steps:
             next_step = step + 1
+            step_t0 = time.perf_counter()
             cur_lr = current_lr(step)
             for group in optimizer.param_groups:
                 group["lr"] = cur_lr
@@ -443,8 +508,13 @@ def main(argv=None):
             step = next_step
             loss_val = round(acc_loss, 4)
             vram = vram_snapshot()
+            step_s = round(time.perf_counter() - step_t0, 3)
+            step_times.append(step_s)
+            timing = {"last_step_time_s": step_s,
+                      "avg_step_time_s": round(sum(step_times) / len(step_times), 3),
+                      "measured_steps": len(step_times)}
             print(f"step={step} loss={loss_val} lr={cur_lr:.7f} elapsed_s={prog.elapsed():.1f} "
-                  f"peak_alloc_mb={vram['peak_alloc_mb'] if vram else -1}", flush=True)
+                  f"step_s={step_s} peak_alloc_mb={vram['peak_alloc_mb'] if vram else -1}", flush=True)
             action = tc.control_action(run_dir)
             if action in ("pause", "stop"):
                 state = "paused" if action == "pause" else "stopped"
@@ -456,13 +526,32 @@ def main(argv=None):
                 return 0
             if step % max(1, int(args.checkpoint_every)) == 0 and step < args.steps:
                 saved = save_checkpoint(step, loss_val, "step")
-                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram)
+                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram, extra=timing)
             elif step == args.steps:
                 saved = save_checkpoint(step, loss_val, "final")
                 save_final(step, loss_val)
-                prog.write("completed", step, loss_val, f"Completed {args.steps} steps", vram)
+                extra_done = dict(timing)
+                if eval_chunks:
+                    eval_after = eval_loss()
+                    tc.write_heldout_eval(run_dir, {
+                        "format": "bubba-heldout-eval-v1", "target": "mtp_4b", "updated": tc.now_iso(),
+                        "before_loss": eval_before, "after_loss": eval_after,
+                        "train_loss": loss_val, "rows": len(eval_examples),
+                        "tokens": int(sum(len(c) for c in eval_chunks)),
+                        "scorer": ("mean MTP head token cross-entropy loss on held-out rows (same loss as training; "
+                                   f"sequence cap {eval_seq})"),
+                        "settings": {"base": str(base_dir), "lr": float(args.lr), "batch": int(args.batch),
+                                     "grad_accum": int(args.grad_accum), "seq": int(seq), "eval_seq": int(eval_seq),
+                                     "seed": int(args.seed), "steps": int(args.steps)},
+                        "disjoint_check": eval_disjoint,
+                        "labels": {"before_loss": "Base MTP head before training (held-out loss)",
+                                   "after_loss": "After training, MTP head weights (held-out loss; merged into a copy of the base at export)",
+                                   "train_loss": "Training loss (last step, training split only; not held-out)"},
+                    })
+                    extra_done["heldout_status"] = "measured"
+                prog.write("completed", step, loss_val, f"Completed {args.steps} steps", vram, extra=extra_done)
             else:
-                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram)
+                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram, extra=timing)
         vram = vram_snapshot() or {}
         summary = {"ok": True, "state": "completed", "target": "mtp_4b", "steps": step,
                    "final_loss": loss_val, "session": session, "adapter": str(out_dir),

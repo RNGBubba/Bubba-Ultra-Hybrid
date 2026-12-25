@@ -52,6 +52,7 @@ def parse_args(argv=None):
     ap.add_argument("--keep-checkpoints", type=int, default=3)
     ap.add_argument("--min-free-mb", type=int, default=0)
     ap.add_argument("--check", action="store_true", help="validate inputs and dataset only; no torch, no GPU")
+    ap.add_argument("--eval-data", default="", help="held-out triples to measure base and after InfoNCE loss on")
     return ap.parse_args(argv)
 
 
@@ -199,6 +200,46 @@ def main(argv=None):
             loss = torch.nn.functional.cross_entropy(logits, labels)
             return loss, float(torch.nn.functional.cross_entropy(logits.detach(), labels).item())
 
+        eval_rows = []
+        eval_before = None
+        eval_disjoint = None
+        eval_path = Path(args.eval_data) if args.eval_data and str(args.eval_data).strip() else None
+        if eval_path is not None:
+            if not eval_path.is_file():
+                return fail(f"eval data file not found: {eval_path}", 0)
+            try:
+                eval_rows = tc.load_triples(eval_path)
+                eval_disjoint = tc.verify_eval_disjoint(rows, eval_rows)
+                split_info = tc.read_json(run_dir / "split.json", {}) or {}
+                if isinstance(split_info.get("train_row_ids"), list) and isinstance(split_info.get("eval_row_ids"), list):
+                    if set(split_info["train_row_ids"]) & set(split_info["eval_row_ids"]):
+                        raise ValueError("held-out row id overlap")
+                    eval_disjoint["row_id_check"] = {"overlap_row_ids": 0}
+            except Exception as e:
+                return fail(f"held-out check failed: {e}", 0)
+
+        def eval_loss():
+            if not eval_rows:
+                return None
+            was_training = model.training
+            model.eval()
+            total, n = 0.0, 0
+            with torch.no_grad():
+                for r in eval_rows:
+                    q = encode([r["query"]])
+                    cands = [r["positives"][0]] + [d for d in r["negatives"] if d != r["positives"][0]][:7]
+                    c = encode(cands)
+                    logits = torch.matmul(q, c.t()) * LOSS_SCALE
+                    total += float(torch.nn.functional.cross_entropy(logits, torch.zeros(1, dtype=torch.long, device=q.device)).item())
+                    n += 1
+            if was_training:
+                model.train()
+            return round(total / max(1, n), 4)
+
+        eval_before = eval_loss() if eval_rows else None
+        if eval_rows:
+            print(f"heldout eval: rows={len(eval_rows)} before_loss={eval_before} overlap=0", flush=True)
+
         def current_lr(step):
             warmup = max(1, int(0.03 * args.steps))
             if step < warmup:
@@ -247,10 +288,12 @@ def main(argv=None):
         model.train()
         step = start_step
         loss_val = None
+        step_times = []
         micro_total = max(1, int(args.grad_accum))
         print(f"training loop: step {step + 1}..{args.steps}", flush=True)
         while step < args.steps:
             next_step = step + 1
+            step_t0 = time.perf_counter()
             cur_lr = current_lr(step)
             for group in optimizer.param_groups:
                 group["lr"] = cur_lr
@@ -292,8 +335,13 @@ def main(argv=None):
             step = next_step
             loss_val = round(acc_loss, 4)
             vram = vram_snapshot()
+            step_s = round(time.perf_counter() - step_t0, 3)
+            step_times.append(step_s)
+            timing = {"last_step_time_s": step_s,
+                      "avg_step_time_s": round(sum(step_times) / len(step_times), 3),
+                      "measured_steps": len(step_times)}
             print(f"step={step} loss={loss_val} lr={cur_lr:.7f} elapsed_s={prog.elapsed():.1f} "
-                  f"peak_alloc_mb={vram['peak_alloc_mb'] if vram else -1}", flush=True)
+                  f"step_s={step_s} peak_alloc_mb={vram['peak_alloc_mb'] if vram else -1}", flush=True)
             action = tc.control_action(run_dir)
             if action in ("pause", "stop"):
                 state = "paused" if action == "pause" else "stopped"
@@ -305,15 +353,32 @@ def main(argv=None):
                 return 0
             if step % max(1, int(args.checkpoint_every)) == 0 and step < args.steps:
                 saved = save_checkpoint(step, loss_val, "step")
-                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram)
+                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram, extra=timing)
             elif step == args.steps:
                 saved = save_checkpoint(step, loss_val, "final")
                 out_dir.mkdir(parents=True, exist_ok=True)
                 model.save_pretrained(str(out_dir))
                 tokenizer.save_pretrained(str(out_dir))
-                prog.write("completed", step, loss_val, f"Completed {args.steps} steps", vram)
+                extra_done = dict(timing)
+                if eval_rows:
+                    eval_after = eval_loss()
+                    tc.write_heldout_eval(run_dir, {
+                        "format": "bubba-heldout-eval-v1", "target": "embedder_06b", "updated": tc.now_iso(),
+                        "before_loss": eval_before, "after_loss": eval_after, "train_loss": loss_val,
+                        "rows": len(eval_rows), "tokens": None,
+                        "scorer": "mean InfoNCE loss (scale 20) on held-out query/positive groups",
+                        "settings": {"base": str(base_dir), "rank": int(args.rank), "lr": float(args.lr),
+                                     "batch": int(args.batch), "grad_accum": int(args.grad_accum),
+                                     "seq": int(seq), "seed": int(args.seed), "steps": int(args.steps)},
+                        "disjoint_check": eval_disjoint,
+                        "labels": {"before_loss": "Base embedder before training (held-out InfoNCE loss)",
+                                   "after_loss": "After training, merged embedder weights (held-out InfoNCE loss)",
+                                   "train_loss": "Training loss (last step, training split only; not held-out)"},
+                    })
+                    extra_done["heldout_status"] = "measured"
+                prog.write("completed", step, loss_val, f"Completed {args.steps} steps", vram, extra=extra_done)
             else:
-                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram)
+                prog.write("running", step, loss_val, f"Step {step} of {args.steps}", vram, extra=timing)
         vram = vram_snapshot() or {}
         summary = {"ok": True, "state": "completed", "target": "embedder_06b", "steps": step,
                    "final_loss": loss_val, "session": session, "adapter": str(out_dir),

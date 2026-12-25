@@ -909,6 +909,14 @@ function renderFtModels(data) {
       el('div', {}, el('strong', {}, t.title || id), el('small', {}, `${id} · ${t.kind || ''}`)),
       el('span', { class: 'ft-tag' }, t.active_present ? `${fmtBytes(t.active_bytes)} active` : 'file missing')));
     card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Current merged file'), el('strong', {}, t.active_rel || '—')));
+    card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Next run trains from'), el('strong', {}, `${t.next_run_base_hf || '—'} (${t.base_source || 'base folder'})`)));
+    const cmp = t.latest_comparison || null;
+    if (cmp && Array.isArray(cmp.stages)) {
+      const stText = cmp.stages.map(s => `${s.label}: ${s.loss}`).join(' · ');
+      card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Before / after (this part, latest run)'), el('strong', {}, `${stText} · run ${cmp.run_id} · same rows, scorer and settings`)));
+    } else {
+      card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Before / after (this part)'), el('strong', {}, 'No held-out before/after comparison yet.')));
+    }
     card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Auto-merge does'), el('strong', {}, t.auto || '—')));
     if (!t.needs_embedder_switch) {
       card.append(el('div', { class: 'ft-target-row' }, el('span', {}, 'Where it stops'), el('strong', {}, t.owner || '—')));
@@ -1124,7 +1132,7 @@ function renderFtTargetInfo() {
   const rows = [
     ['Base weights', `${t.base_hf || '—'} · ${t.base_present ? 'present on disk' : 'weights not downloaded yet (' + (t.base_status || 'missing') + ')'}`],
     ['Status', `${t.status || '—'}${(t.blockers && t.blockers.length) ? ' · blocked: ' + t.blockers.join('; ') : ''}`],
-    ['Download', t.base_download_gb ? `${t.base_download_gb} GB from ${t.base_url || 'Hugging Face'}` : 'included in the base on disk (0 GB extra)'],
+    ['Download size (config source listing, not measured here)', t.base_download_gb ? `${t.base_download_gb} GB listed for ${t.base_url || 'Hugging Face'}` : 'included in the base on disk (0 GB extra)'],
     ['Method on this PC', `${t.method || '—'} · ${t.method_note || ''}`],
     ['Runs on this PC', `${t.runs_on_pc ? 'yes' : 'no'} · ${t.runs_on_pc_note || ''}`],
     ['Data format', `${t.dataset_format || 'text'} · ${t.dataset_hint || ''}`],
@@ -1132,6 +1140,15 @@ function renderFtTargetInfo() {
     ['Export', `${exp.title || '—'} · ${exp.implemented ? 'built' : 'placeholder plan only'} · ${exp.produces || exp.files || ''}`],
     ['After export', exp.install || '—'],
     ['Switch back', exp.switch_back || '—'],
+    ['Measured step time on this GPU', (() => {
+      const st = (state.ftOptions && state.ftOptions.step_time) || {};
+      const bt = (st.by_target || {})[t.id];
+      return bt ? `${bt.seconds_per_step} s per step (measured in run ${bt.run_id}${bt.measured_steps ? ', ' + bt.measured_steps + ' steps' : ''})` : 'No step time was measured yet on this GPU.';
+    })()],
+    ['Plan steps across six sets', (() => {
+      const pl = (state.ftOptions && state.ftOptions.plan) || {};
+      return pl.total_steps_plan ? `${fmtNum(pl.total_steps_plan)} steps (plan only; no total time is shown because no step time was measured yet)` : 'No step plan recorded.';
+    })()],
   ];
   for (const [k, v] of rows) {
     card.append(el('div', { class: 'ft-target-row' }, el('span', {}, k), el('strong', {}, String(v))));
@@ -1326,7 +1343,7 @@ function renderFtRuns() {
     );
     const line = el('div', { class: 'ft-run-line' },
       el('span', {}, `step ${fmtNum(p.step || 0)} / ${fmtNum(run.target_steps || p.target_steps || 0)}`),
-      el('span', {}, `loss ${p.loss != null ? p.loss : '—'}`),
+      el('span', {}, run.engine === 'dry_run' ? `dry-run sample loss (not measured) ${p.loss != null ? p.loss : '—'}` : `training loss ${p.loss != null ? p.loss : '—'}`),
       el('span', {}, `${run.checkpoint_count || 0} checkpoint(s)`),
       el('span', {}, fmtWhen(run.created))
     );
@@ -1375,8 +1392,9 @@ function renderFtDetail(run) {
     el('div', {}, el('span', {}, 'Run id'), el('strong', {}, run.run_id)),
     el('div', {}, el('span', {}, 'Target'), el('strong', {}, run.target_title || run.target || 'Main model (Bubba 4B)')),
     el('div', {}, el('span', {}, 'Engine'), el('strong', {}, FT_ENGINE_LABEL[run.engine] || run.engine)),
-    el('div', {}, el('span', {}, 'Base model'), el('strong', {}, (run.model && run.model.path) || '—')),
-    el('div', {}, el('span', {}, 'Dataset'), el('strong', {}, `${(run.dataset && run.dataset.name) || '—'} · ${fmtNum((run.dataset || {}).examples_count)} example(s) · ~${fmtNum((run.dataset || {}).estimated_tokens)} tokens`)),
+    el('div', {}, el('span', {}, 'Base model (website pick)'), el('strong', {}, (run.model && run.model.path) || '—')),
+    el('div', {}, el('span', {}, 'Base weights used for training'), el('strong', {}, `${run.base_hf || '—'} (${run.base_source || 'configured base'})`)),
+    el('div', {}, el('span', {}, 'Dataset'), el('strong', {}, `${(run.dataset && run.dataset.name) || '—'} · ${fmtNum((run.dataset || {}).examples_count)} example(s) · estimated ~${fmtNum((run.dataset || {}).estimated_tokens)} tokens (estimate)`)),
     el('div', {}, el('span', {}, 'Context'), el('strong', {}, `${fmtNum(run.context)} tokens`)),
     el('div', {}, el('span', {}, 'Checkpoints folder'), el('strong', {}, run.checkpoints_dir || '—')),
     el('div', {}, el('span', {}, 'Created'), el('strong', {}, fmtWhen(run.created))),
@@ -1389,17 +1407,39 @@ function renderFtDetail(run) {
   );
   const line = el('div', { class: 'ft-run-line' },
     el('span', {}, `step ${fmtNum(p.step || 0)} / ${fmtNum(run.target_steps || p.target_steps || 0)}`),
-    el('span', {}, `loss ${p.loss != null ? p.loss : '—'}`),
+    el('span', {}, run.engine === 'dry_run' ? `dry-run sample loss (not measured) ${p.loss != null ? p.loss : '—'}` : `training loss ${p.loss != null ? p.loss : '—'}`),
     el('span', {}, `elapsed ${p.elapsed_s != null ? p.elapsed_s + ' s' : '—'}`),
     el('span', {}, `session ${p.session || run.current_session || 1}`)
   );
   box.append(bar, line);
   if (p.message) box.append(el('p', { class: 'ft-hint' }, p.message));
+  const ev = run.eval || {};
+  const evBlock = el('div', { class: 'ft-detail-block', id: 'ft-heldout' }, el('h4', {}, 'Held-out evaluation (rows the model did not train on)'));
+  if (ev.status === 'measured') {
+    evBlock.append(el('div', { class: 'ft-run-line' },
+      el('span', {}, `before training (base) held-out loss ${ev.before_loss}`),
+      el('span', {}, `after training (merged weights) held-out loss ${ev.after_loss}`),
+      el('span', {}, `gain ${ev.gain}`),
+      el('span', {}, `training loss ${ev.train_loss != null ? ev.train_loss : '—'} (training split only)`)
+    ));
+    evBlock.append(el('p', { class: 'ft-hint' }, (ev.note || '') + ` Rows: ${ev.rows || ev.eval_rows || '—'}; split train ${ev.train_rows || '—'} / held-out ${ev.eval_rows || '—'}; scorer: ${ev.scorer || '—'}; overlap row ids ${ev.overlap_row_ids != null ? ev.overlap_row_ids : 0}, content hashes ${ev.overlap_content_sha256 != null ? ev.overlap_content_sha256 : 0}.`));
+  } else {
+    evBlock.append(el('p', { class: 'ft-hint' }, ev.note || 'No held-out evaluation is available for this run.'));
+  }
+  box.append(evBlock);
+  const cmp = Array.isArray(run.compare_before_after) ? run.compare_before_after[0] : null;
+  if (cmp && Array.isArray(cmp.stages)) {
+    const cmpBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, 'Before / after stored side by side for this part'));
+    for (const s of cmp.stages) cmpBlock.append(el('p', { class: 'ft-hint' }, `${s.label}: ${s.loss}`));
+    cmpBlock.append(el('p', { class: 'ft-hint' }, `Run ${cmp.run_id} only; same held-out rows, scorer and settings (${JSON.stringify((cmp.protocol || {}).settings || {})}).`));
+    box.append(cmpBlock);
+  }
   const auto = run.auto_export || {};
   if (auto.status) {
     const autoBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, 'Auto-merge after training'));
     const label = auto.status === 'done' ? 'Merged and active' : (auto.status === 'failed' ? 'Trained, export failed' : (auto.status === 'running' ? 'Auto-merge running' : auto.status));
     autoBlock.append(el('p', { class: 'ft-hint' }, `${label}${auto.error ? ' · ' + auto.error : ''}${auto.snapshot_id ? ' · snapshot ' + auto.snapshot_id : ''}`));
+    if (auto.merged_base_hf || auto.next_run_base_hf) autoBlock.append(el('p', { class: 'ft-hint' }, 'Merged HF folder for the next run: ' + (auto.merged_base_hf || auto.next_run_base_hf)));
     if (auto.owner_action) autoBlock.append(el('p', { class: 'ft-hint' }, 'Owner step: ' + auto.owner_action));
     box.append(autoBlock);
   }

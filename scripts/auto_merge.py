@@ -186,6 +186,78 @@ def list_snapshots(root, target=None):
     return out
 
 
+def active_base_hf(root, target):
+    """Merged HF folder the next run for this target must train from, if an active merge exists."""
+    amap = read_json(snapshots_root(root) / "active.json", {}) or {}
+    entry = amap.get(target) if isinstance(amap, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    merged = entry.get("merged_base_hf")
+    if not merged:
+        return None
+    p = Path(str(merged))
+    if p.is_dir() and (p / "config.json").is_file() and any(p.glob("*.safetensors")):
+        return str(p)
+    return None
+
+
+def create_pre_merge_snapshot(root, target, run_id="", note=""):
+    """Copy the active model file and config lines BEFORE the exporter merges/trains, so a backup
+    exists before the merge. Returns the snapshot folder (state.json written)."""
+    root = Path(root)
+    sp = spec_for(target)
+    if not sp.get("active"):
+        return None
+    active = resolve(root, sp["active"])
+    cfg_changes = []
+    for rel, key in sp.get("config") or []:
+        cpath = resolve(root, rel)
+        data = read_json(cpath, {}) or {}
+        old = dotted_get(data, key)
+        existed = True
+        cur = data
+        for part in str(key).split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                existed = False
+                break
+            cur = cur[part]
+        cfg_changes.append({"file": rel, "key": key, "old": old, "new": sp["active"], "existed": existed})
+    base_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + (str(run_id)[-6:] or "manual") + "-premerge"
+    snap_dir = snapshots_root(root) / target / base_id
+    n = 1
+    while snap_dir.exists():
+        n += 1
+        snap_dir = snapshots_root(root) / target / f"{base_id}-{n}"
+    snap_dir.mkdir(parents=True, exist_ok=False)
+    (snap_dir / "previous").mkdir(parents=True, exist_ok=True)
+    (snap_dir / "config").mkdir(parents=True, exist_ok=True)
+    prev_present = active.is_file()
+    prev_sha = None
+    old_bytes = active.stat().st_size if prev_present else 0
+    if prev_present:
+        shutil.copy2(active, snap_dir / "previous" / active.name)
+        prev_sha = sha256_file(snap_dir / "previous" / active.name)
+        if prev_sha != sha256_file(active):
+            shutil.rmtree(snap_dir, ignore_errors=True)
+            return None
+    for c in cfg_changes:
+        cpath = resolve(root, c["file"])
+        if cpath.is_file():
+            shutil.copy2(cpath, snap_dir / "config" / c["file"].replace("/", "__"))
+    state = {
+        "format": "bubba-auto-merge-snapshot-v1", "snapshot_id": snap_dir.name, "target": target,
+        "kind": sp.get("kind"), "created": now_iso(), "run_id": run_id or "",
+        "active_rel": sp["active"], "active_path": str(active),
+        "previously_present": prev_present, "previous_bytes": old_bytes,
+        "previous_sha256": prev_sha, "previous_file": ("previous/" + active.name) if prev_present else "",
+        "new_bytes": None, "new_sha256": None, "pre_merge": True,
+        "verified": [], "config": cfg_changes, "note": note or sp.get("owner", ""),
+        "rolled_back_at": None,
+    }
+    atomic_json(snap_dir / "state.json", state)
+    return snap_dir
+
+
 def models_state(root, cfg=None):
     """Current merged file per target plus snapshot history (no file hashing here)."""
     root = Path(root)
@@ -340,9 +412,12 @@ def _prune_snapshots(root, target, keep=KEEP_SNAPSHOTS_PER_TARGET):
     return [Path(p).name for p in res["deleted"]]
 
 
-def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=None, produced_is_final_rel=False):
+def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=None, produced_is_final_rel=False,
+                      pre_snapshot_dir=None, merged_base_dir=None):
     """Verify produced, snapshot old active + config lines, swap in one step, apply config.
 
+    When pre_snapshot_dir is given (created before the merge by create_pre_merge_snapshot),
+    that snapshot is reused and its copy of the old file is checked before the swap.
     Returns (ok, record). On any failure the old file and config stay as they were.
     """
     root = Path(root)
@@ -370,53 +445,71 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
             cur = cur[part]
         # The active file is fixed per part, so the config key always points at it.
         cfg_changes.append({"file": rel, "key": key, "old": old, "new": sp["active"], "existed": existed})
-    snap_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + (str(run_id)[-6:] or "manual")
-    snap_dir = snapshots_root(root) / target / snap_id
-    base_id = snap_id
-    n_same = 1
-    while snap_dir.exists():
-        # Two snapshots in the same second for the same run id must not collide.
-        n_same += 1
-        snap_id = f"{base_id}-{n_same}"
-        snap_dir = snapshots_root(root) / target / snap_id
-    backups_dir = root / "backups"
-    old_bytes = active.stat().st_size if active.is_file() else 0
     new_bytes = produced.stat().st_size
-    total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
-    if total + old_bytes + new_bytes > MAX_BACKUPS_BYTES:
-        # Free space by rotating old auto-merge snapshots (never backups/main or slot folders).
-        rotate_snapshots(root, keep=KEEP_SNAPSHOTS_PER_TARGET, max_bytes=MAX_BACKUPS_BYTES,
-                         reserve_bytes=old_bytes + new_bytes)
+    new_sha = sha256_file(produced)
+    if pre_snapshot_dir is not None and Path(pre_snapshot_dir).is_dir() and (Path(pre_snapshot_dir) / "state.json").is_file():
+        snap_dir = Path(pre_snapshot_dir)
+        state = read_json(snap_dir / "state.json", {}) or {}
+        snap_id = state.get("snapshot_id") or snap_dir.name
+        prev_present = bool(state.get("previously_present"))
+        prev_sha = state.get("previous_sha256")
+        old_bytes = int(state.get("previous_bytes") or 0)
+        if prev_present:
+            prev_file = snap_dir / (state.get("previous_file") or "")
+            if not prev_file.is_file() or sha256_file(prev_file) != prev_sha:
+                return False, {"ok": False, "error": "pre-merge snapshot copy check failed; old model untouched",
+                               "stage": "snapshot"}
+        state.update({"new_bytes": new_bytes, "new_sha256": new_sha, "verified": ver["checks"],
+                      "config": cfg_changes, "note": note or sp.get("owner", ""), "pre_merge": False})
+    else:
+        snap_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + (str(run_id)[-6:] or "manual")
+        snap_dir = snapshots_root(root) / target / snap_id
+        base_id = snap_id
+        n_same = 1
+        while snap_dir.exists():
+            # Two snapshots in the same second for the same run id must not collide.
+            n_same += 1
+            snap_id = f"{base_id}-{n_same}"
+            snap_dir = snapshots_root(root) / target / snap_id
+        backups_dir = root / "backups"
+        old_bytes = active.stat().st_size if active.is_file() else 0
         total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
-    if total + old_bytes + new_bytes > MAX_BACKUPS_BYTES:
-        return False, {"ok": False, "error": (f"snapshot would take backups over the 400 GB cap "
-                                               f"({total + old_bytes + new_bytes} bytes)")}
-    snap_dir.mkdir(parents=True, exist_ok=False)
-    (snap_dir / "previous").mkdir(parents=True, exist_ok=True)
-    (snap_dir / "config").mkdir(parents=True, exist_ok=True)
-    prev_present = active.is_file()
-    prev_sha = None
-    if prev_present:
-        shutil.copy2(active, snap_dir / "previous" / active.name)
-        prev_sha = sha256_file(snap_dir / "previous" / active.name)
-        if prev_sha != sha256_file(active):
-            shutil.rmtree(snap_dir, ignore_errors=True)
-            return False, {"ok": False, "error": "snapshot copy check failed; old model untouched"}
-    for c in cfg_changes:
-        cpath = resolve(root, c["file"])
-        if cpath.is_file():
-            flat = c["file"].replace("/", "__")
-            shutil.copy2(cpath, snap_dir / "config" / flat)
-    state = {
-        "format": "bubba-auto-merge-snapshot-v1", "snapshot_id": snap_id, "target": target,
-        "kind": sp.get("kind"), "created": now_iso(), "run_id": run_id or "",
-        "active_rel": sp["active"], "active_path": str(active),
-        "previously_present": prev_present, "previous_bytes": old_bytes,
-        "previous_sha256": prev_sha, "previous_file": ("previous/" + active.name) if prev_present else "",
-        "new_bytes": new_bytes, "new_sha256": sha256_file(produced),
-        "verified": ver["checks"], "config": cfg_changes, "note": note or sp.get("owner", ""),
-        "rolled_back_at": None,
-    }
+        if total + old_bytes + new_bytes > MAX_BACKUPS_BYTES:
+            # Free space by rotating old auto-merge snapshots (never backups/main or slot folders).
+            rotate_snapshots(root, keep=KEEP_SNAPSHOTS_PER_TARGET, max_bytes=MAX_BACKUPS_BYTES,
+                             reserve_bytes=old_bytes + new_bytes)
+            total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
+        if total + old_bytes + new_bytes > MAX_BACKUPS_BYTES:
+            return False, {"ok": False, "error": (f"snapshot would take backups over the 400 GB cap "
+                                                   f"({total + old_bytes + new_bytes} bytes)")}
+        snap_dir.mkdir(parents=True, exist_ok=False)
+        (snap_dir / "previous").mkdir(parents=True, exist_ok=True)
+        (snap_dir / "config").mkdir(parents=True, exist_ok=True)
+        prev_present = active.is_file()
+        prev_sha = None
+        if prev_present:
+            shutil.copy2(active, snap_dir / "previous" / active.name)
+            prev_sha = sha256_file(snap_dir / "previous" / active.name)
+            if prev_sha != sha256_file(active):
+                shutil.rmtree(snap_dir, ignore_errors=True)
+                return False, {"ok": False, "error": "snapshot copy check failed; old model untouched"}
+        for c in cfg_changes:
+            cpath = resolve(root, c["file"])
+            if cpath.is_file():
+                flat = c["file"].replace("/", "__")
+                shutil.copy2(cpath, snap_dir / "config" / flat)
+        state = {
+            "format": "bubba-auto-merge-snapshot-v1", "snapshot_id": snap_id, "target": target,
+            "kind": sp.get("kind"), "created": now_iso(), "run_id": run_id or "",
+            "active_rel": sp["active"], "active_path": str(active),
+            "previously_present": prev_present, "previous_bytes": old_bytes,
+            "previous_sha256": prev_sha, "previous_file": ("previous/" + active.name) if prev_present else "",
+            "new_bytes": new_bytes, "new_sha256": new_sha,
+            "verified": ver["checks"], "config": cfg_changes, "note": note or sp.get("owner", ""),
+            "rolled_back_at": None,
+        }
+    if merged_base_dir:
+        state["merged_base_hf"] = str(merged_base_dir)
     if extra_state:
         state.update(extra_state)
     atomic_json(snap_dir / "state.json", state)
@@ -469,8 +562,14 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
     # Active-model registry for lineage (next run for this part trains from the merged file).
     active_map_path = snapshots_root(root) / "active.json"
     active_map = read_json(active_map_path, {}) or {}
+    prev_entry = active_map.get(target) if isinstance(active_map.get(target), dict) else {}
+    previous_base = prev_entry.get("merged_base_hf") or None
+    state["previous_base_hf"] = previous_base
+    atomic_json(snap_dir / "state.json", state)
     active_map[target] = {"active_rel": sp["active"], "snapshot_id": snap_id, "run_id": run_id or "",
-                          "updated": now_iso(), "sha256": state["new_sha256"], "bytes": new_bytes}
+                          "updated": now_iso(), "sha256": state["new_sha256"], "bytes": new_bytes,
+                          "merged_base_hf": state.get("merged_base_hf"),
+                          "previous_base_hf": previous_base}
     atomic_json(active_map_path, active_map)
     rot = rotate_snapshots(root, target=target, family="model", keep=KEEP_SNAPSHOTS_PER_TARGET,
                            max_bytes=MAX_BACKUPS_BYTES)
@@ -478,7 +577,8 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
     return True, {"ok": True, "target": target, "snapshot_id": snap_id, "active_path": str(active),
                   "active_rel": sp["active"], "verified": ver["checks"], "config": cfg_changes,
                   "pruned_old_snapshots": removed, "pruned_deleted": rot["deleted"],
-                  "note": sp.get("owner", ""), "error": None}
+                  "note": sp.get("owner", ""), "error": None,
+                  "merged_base_hf": state.get("merged_base_hf"), "previous_base_hf": previous_base}
 
 
 def rollback(root, target, snapshot_id=None, regenerate=True):
@@ -544,12 +644,14 @@ def rollback(root, target, snapshot_id=None, regenerate=True):
     active_map_path = snapshots_root(root) / "active.json"
     amap = read_json(active_map_path, {}) or {}
     amap[target] = {"active_rel": state.get("active_rel"), "snapshot_id": None, "run_id": "",
-                    "updated": now_iso(), "rolled_back_from": chosen["snapshot_id"]}
+                    "updated": now_iso(), "rolled_back_from": chosen["snapshot_id"],
+                    "merged_base_hf": state.get("previous_base_hf"), "previous_base_hf": None}
     atomic_json(active_map_path, amap)
     regen = regenerate_llama_swap(root) if regenerate else {"ok": True, "skipped": True}
     regen_ok = bool(regen.get("ok", True))
     return {"ok": regen_ok, "target": target, "snapshot_id": chosen["snapshot_id"],
             "restored_file": restored_file, "configs": state.get("config") or [], "regenerate": regen,
+            "restored_base_hf": state.get("previous_base_hf"), "restored_merged_base_hf": state.get("merged_base_hf"),
             "error": None if regen_ok else ("file and configs restored, but llama-swap.yaml was not regenerated: "
                                             + str(regen.get("error")))}
 
@@ -616,7 +718,9 @@ def default_exporter(root, run_dir):
         if not m:
             return {"ok": False, "error": "export finished but copied_to was not found in the output"}
         copied = m.group(1).encode("utf-8").decode("unicode_escape").replace("\\\\", "\\")
-        return {"ok": True, "produced": copied, "cleanup": copied}
+        mm = re.search(r'"merged_dir":\s*"((?:[^"\\]|\\.)*)"', tail)
+        merged = mm.group(1).encode("utf-8").decode("unicode_escape").replace("\\\\", "\\") if mm else ""
+        return {"ok": True, "produced": copied, "cleanup": copied, "merged_dir": merged}
     script = root / "scripts" / "export_trainer_target.py"
     proc = subprocess.run([str(py), "-B", str(script), "--run-dir", str(run_dir)], capture_output=True,
                           text=True, cwd=str(root), timeout=6 * 3600)
@@ -624,7 +728,14 @@ def default_exporter(root, run_dir):
     if proc.returncode != 0 or not rec.get("ok") or not rec.get("copied_to"):
         msg = rec.get("message") or (proc.stderr or proc.stdout or "export failed").strip()[-600:]
         return {"ok": False, "error": str(msg)[-600:]}
-    return {"ok": True, "produced": rec["copied_to"], "cleanup": rec["copied_to"]}
+    plan = rec.get("plan") if isinstance(rec.get("plan"), dict) else {}
+    merged = plan.get("merged_dir") or plan.get("output") or ""
+    if not merged:
+        for st in plan.get("steps") or []:
+            if isinstance(st, dict) and st.get("kind") == "merge" and st.get("output"):
+                merged = st["output"]
+                break
+    return {"ok": True, "produced": rec["copied_to"], "cleanup": rec["copied_to"], "merged_dir": merged}
 
 
 def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True):
@@ -662,17 +773,30 @@ def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True):
         return {"status": "skipped", "reason": "auto-merge is off", "time": now_iso(), "target": target}
     run["auto_export"] = {"status": "running", "time": now_iso(), "target": target}
     atomic_json(run_dir / "run.json", run)
+    # Snapshot the active model BEFORE the exporter merges/trains, so a backup exists before the merge.
+    pre_snap = create_pre_merge_snapshot(root, target, run_id=str(run.get("run_id") or run_dir.name),
+                                         note=sp.get("owner", ""))
     exp = exporter or (lambda rd: default_exporter(root, rd))
     try:
         res = exp(run_dir)
     except Exception as e:
+        if pre_snap is not None:
+            shutil.rmtree(pre_snap, ignore_errors=True)
         return fail(f"{type(e).__name__}: {e}", "export")
     if not isinstance(res, dict) or not res.get("ok") or not res.get("produced"):
+        if pre_snap is not None:
+            shutil.rmtree(pre_snap, ignore_errors=True)
         return fail((res or {}).get("error") if isinstance(res, dict) else "exporter failed", "export")
     produced = Path(str(res["produced"]))
+    merged_dir = res.get("merged_dir") or ""
     ok, sw = snapshot_and_swap(root, target, produced, run_id=str(run.get("run_id") or run_dir.name),
-                               note=sp.get("owner", ""), extra_state={"auto_merge": True})
+                               note=sp.get("owner", ""), extra_state={"auto_merge": True},
+                               pre_snapshot_dir=pre_snap, merged_base_dir=merged_dir)
     if not ok:
+        if pre_snap is not None and Path(pre_snap).is_dir():
+            st = read_json(Path(pre_snap) / "state.json", {}) or {}
+            if not st.get("swapped_at"):
+                shutil.rmtree(pre_snap, ignore_errors=True)
         return fail(sw.get("error") or "swap failed", sw.get("stage") or "swap")
     cleanup = res.get("cleanup")
     if cleanup:
@@ -686,6 +810,10 @@ def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True):
     rec = {"status": "done", "time": now_iso(), "target": target, "snapshot_id": sw["snapshot_id"],
            "active_rel": sw["active_rel"], "active_path": sw["active_path"], "verified": sw["verified"],
            "note": sw["note"], "config": sw["config"], "regenerate": regen,
+           "merged_dir": sw.get("merged_base_hf") or merged_dir,
+           "merged_base_hf": sw.get("merged_base_hf") or merged_dir,
+           "previous_base_hf": sw.get("previous_base_hf"),
+           "next_run_base_hf": sw.get("merged_base_hf") or merged_dir or run.get("base_hf"),
            "owner_action": sp.get("owner", ""), "error": None}
     run["auto_export"] = rec
     run["state"] = "completed"

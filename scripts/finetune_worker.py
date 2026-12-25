@@ -275,6 +275,7 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
         "step": int(progress.get("step") or 0), "checkpoint_dir": str(cdir),
         "resume_checkpoint": resume_path, "run_dir": str(run_dir),
         "ram_pct": run["settings"].get("ram_budget_pct", 60),
+        "eval_dataset": (run.get("heldout") or {}).get("eval_path") or run["dataset"].get("heldout_path") or "",
     }
     try:
         cmd = build_trainer_command(template, values)
@@ -363,10 +364,14 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
         message = (final_progress.get("message") if isinstance(final_progress, dict) else None) \
             or f"Trainer exited with code {proc.returncode}; see {log_path.name}."
     progress = dict(final_progress) if isinstance(final_progress, dict) else {}
+    heldout_file = run_dir / "heldout_eval.json"
+    heldout_expected = bool((run.get("heldout") or {}).get("eval_path") or run["dataset"].get("heldout_path"))
+    heldout_status = "measured" if (heldout_file.is_file() and heldout_expected) else ("not_measured" if heldout_expected else "none")
     progress.update({"state": state, "step": step, "target_steps": target,
                 "percent": round(100.0 * min(step, target) / max(1, target), 1),
                 "loss": loss, "elapsed_s": elapsed, "session": session,
-                "updated": now_iso(), "message": message, "last_checkpoint": last_checkpoint})
+                "updated": now_iso(), "message": message, "last_checkpoint": last_checkpoint,
+                "heldout_status": heldout_status})
     atomic_json(run_dir / "progress.json", progress)
     append_event(run_dir, {"event": "session_end", "session": session, "state": state,
                            "step": step, "returncode": proc.returncode})

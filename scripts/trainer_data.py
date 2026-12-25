@@ -50,9 +50,13 @@ Design: GamePlan/49-trainer-sidecars-design.md, GamePlan/52-trainer-sidecars-bui
 GamePlan/54-mtp-vision-lora-and-sharded-merge.md, GamePlan/66-finetuning-datasets.md.
 """
 import argparse
+import csv
+import hashlib
 import json
+import re
 import sqlite3
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -66,6 +70,164 @@ MODE_TO_LABEL = {
 }
 CLASSIFY_PROMPT = ("Classify the user request into exactly one label from this list: "
                    + ", ".join(ROUTER_LABELS) + ".\nRequest: ")
+
+# ---------- public benchmark leakage guard (pass 76) ----------
+# No row that matches a public benchmark prompt (GPQA Diamond, MMLU-Pro,
+# MMLU-Redux, SuperGPQA, IFEval, HMMT Feb/Nov) may enter a training set.
+_BENCH_GUARD_CACHE = {}
+
+
+def normalize_for_match(text):
+    s = unicodedata.normalize("NFKC", str(text or "")).lower()
+    s = re.sub(r"[^\w\s]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _shingles(tokens, n=8):
+    return {hashlib.sha256(" ".join(tokens[i:i + n]).encode("utf-8")).hexdigest()[:20]
+            for i in range(max(0, len(tokens) - n + 1))}
+
+
+def _load_benchmark_prompts(bench_dir):
+    d = Path(bench_dir)
+    out = []
+
+    def add(bench, q):
+        if isinstance(q, str) and q.strip():
+            out.append((bench, q))
+
+    p = d / "gpqa_diamond" / "gpqa_diamond.csv"
+    if p.is_file():
+        try:
+            with open(p, "r", encoding="utf-8", newline="") as f:
+                for row in csv.DictReader(f):
+                    add("gpqa_diamond", row.get("Question") or row.get("Pre-Revision Question") or "")
+        except Exception:
+            pass
+    for bench, rel, key in (("mmlu_pro", "mmlu_pro/test.jsonl", "question"),
+                            ("mmlu_redux", "mmlu_redux/test.jsonl", "question"),
+                            ("supergpqa", "supergpqa/SuperGPQA-all.jsonl", "question"),
+                            ("ifeval", "ifeval/ifeval_input_data.jsonl", "prompt")):
+        p = d / rel
+        if p.is_file():
+            try:
+                for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except Exception:
+                        continue
+                    if isinstance(item, dict):
+                        add(bench, item.get(key))
+            except Exception:
+                pass
+    for bench in ("hmmt_feb_2025", "hmmt_nov_2025"):
+        p = d / bench / "problems.json"
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                for item in raw if isinstance(raw, list) else []:
+                    if isinstance(item, dict):
+                        add(bench, item.get("problem"))
+            except Exception:
+                pass
+    return out
+
+
+def build_benchmark_guard(bench_dir=None):
+    """Normalized benchmark prompt index for exact, near and containment checks."""
+    base = Path(bench_dir) if bench_dir else (ROOT / "benchmarks" / "data")
+    key = str(base)
+    if key in _BENCH_GUARD_CACHE:
+        return _BENCH_GUARD_CACHE[key]
+    guard = {"exact": {}, "first8": {}, "items": [], "shingle_index": {},
+             "prompts_total": 0, "source": key}
+    prompt_list = _load_benchmark_prompts(base) if base.is_dir() else []
+    items = []
+    for bench, q in prompt_list:
+        n = normalize_for_match(q)
+        if len(n) < 20:
+            continue
+        h = hashlib.sha256(n.encode("utf-8")).hexdigest()
+        info = {"benchmark": bench, "prompt": q.strip()[:160], "sha256": h}
+        guard["exact"].setdefault(h, info)
+        tokens = n.split()
+        idx = len(items)
+        sh = _shingles(tokens) if len(tokens) >= 10 else set()
+        items.append({"info": info, "tokens": tokens, "shingles": sh})
+        if len(tokens) >= 8:
+            guard["first8"].setdefault(" ".join(tokens[:8]), []).append(idx)
+        for shh in sh:
+            guard["shingle_index"].setdefault(shh, set()).add(idx)
+    guard["items"] = items
+    guard["prompts_total"] = len(items)
+    _BENCH_GUARD_CACHE[key] = guard
+    return guard
+
+
+def find_benchmark_overlap(text, guard):
+    """Return a match dict when text matches a public benchmark prompt, else None.
+
+    Exact: normalized prompt hash of the whole text or its question/user/task part.
+    Near: token-shingle Jaccard >= 0.85 on the question/user/task part.
+    Containment: the full normalized benchmark prompt appears inside the text.
+    """
+    if not guard or not guard.get("prompts_total") or not isinstance(text, str):
+        return None
+    candidates = [text]
+    for pat in (r"QUESTION:\s*\n?(.*?)\n\nREASONING:", r"USER:\s*(.*?)\n\n(?:ASSISTANT|TOOL)",
+                r"TASK:\s*(.*?)\n", r"DELEGATED TASK:\s*\n?(.*?)\n\nSUB-AGENT REPORT:"):
+        m = re.search(pat, text, re.S)
+        if m and m.group(1).strip():
+            candidates.append(m.group(1))
+    for cand in candidates:
+        nc = normalize_for_match(cand)
+        if len(nc) < 20:
+            continue
+        hit = guard["exact"].get(hashlib.sha256(nc.encode("utf-8")).hexdigest())
+        if hit:
+            return {"kind": "exact", **hit}
+    # containment of a full benchmark prompt in the row text
+    nt = normalize_for_match(text)
+    tokens = nt.split()
+    first8 = guard.get("first8") or {}
+    items = guard.get("items") or []
+    if len(tokens) >= 8:
+        for j in range(len(tokens) - 7):
+            idxs = first8.get(" ".join(tokens[j:j + 8]))
+            if not idxs:
+                continue
+            for idx in idxs:
+                bt = items[idx]["tokens"]
+                if tokens[j:j + len(bt)] == bt:
+                    return {"kind": "contains", **items[idx]["info"]}
+    # near-match on candidates (short question/user/task parts)
+    shingle_index = guard.get("shingle_index") or {}
+    for cand in candidates:
+        nc = normalize_for_match(cand)
+        if len(nc) < 40:
+            continue
+        ct = nc.split()
+        if len(ct) < 10 or len(ct) > 3000:
+            continue
+        cs = _shingles(ct)
+        if not cs:
+            continue
+        votes = {}
+        for shh in cs:
+            for idx in shingle_index.get(shh, ()):
+                votes[idx] = votes.get(idx, 0) + 1
+        for idx, cnt in votes.items():
+            bsh = items[idx]["shingles"]
+            if cnt < 0.8 * min(len(cs), len(bsh)):
+                continue
+            union = len(cs | bsh)
+            jac = (cnt / union) if union else 0.0
+            if jac >= 0.85:
+                return {"kind": "near", "jaccard": round(jac, 3), **items[idx]["info"]}
+    return None
 
 
 def now_iso():
@@ -369,9 +531,10 @@ def _maybe_json(value, where, name):
     return value
 
 
-def build_tool_chat_rows(path, max_examples=2000):
+def build_tool_chat_rows(path, max_examples=2000, guard=None, benchmarks_dir=None):
     """xLAM-shape rows (query, tools, answers) -> prompt text rows."""
-    rows, skipped, skipped_dup, seen = [], 0, 0, set()
+    guard = guard if guard is not None else build_benchmark_guard(benchmarks_dir)
+    rows, skipped, skipped_dup, skipped_bench, seen = [], 0, 0, 0, set()
     for i, item in enumerate(load_input_rows(path), 1):
         where = f"row {i}"
         query = item.get("query")
@@ -388,6 +551,9 @@ def build_tool_chat_rows(path, max_examples=2000):
             raise ValueError(f"{where} answers entries must be JSON objects")
         text = ("TOOLS:\n" + json.dumps(tools, ensure_ascii=False) + "\n\nUSER: " + query.strip()
                 + "\n\nASSISTANT TOOL CALLS: " + json.dumps(answers, ensure_ascii=False))
+        if find_benchmark_overlap(text, guard):
+            skipped_bench += 1
+            continue
         key = __import__("hashlib").sha256(text.encode("utf-8")).hexdigest()
         if key in seen:
             skipped_dup += 1
@@ -398,7 +564,8 @@ def build_tool_chat_rows(path, max_examples=2000):
             break
     if not rows:
         raise ValueError("no usable tool-chat rows (need query, tools and answers)")
-    return rows, {"skipped_empty": skipped, "skipped_duplicate": skipped_dup}
+    return rows, {"skipped_empty": skipped, "skipped_duplicate": skipped_dup,
+                  "skipped_benchmark": skipped_bench}
 
 
 def _chat_content_text(content):
@@ -421,9 +588,10 @@ def _chat_content_text(content):
     return json.dumps(content, ensure_ascii=False)
 
 
-def build_chat_message_rows(path, max_examples=2000):
+def build_chat_message_rows(path, max_examples=2000, guard=None, benchmarks_dir=None):
     """OpenAI-style role message rows -> plain chat transcript text rows."""
-    rows = []
+    guard = guard if guard is not None else build_benchmark_guard(benchmarks_dir)
+    rows, skipped_bench = [], 0
     for i, item in enumerate(load_input_rows(path), 1):
         where = f"row {i}"
         raw_msgs = item.get("messages")
@@ -454,17 +622,22 @@ def build_chat_message_rows(path, max_examples=2000):
             lines.append(head + ": " + content)
         if not has_assistant or not lines:
             raise ValueError(f"{where} has no assistant text or tool call")
-        rows.append({"text": "\n\n".join(lines)})
+        text = "\n\n".join(lines)
+        if find_benchmark_overlap(text, guard):
+            skipped_bench += 1
+            continue
+        rows.append({"text": text})
         if len(rows) >= int(max_examples):
             break
     if not rows:
         raise ValueError("no usable chat-messages rows")
-    return rows
+    return rows, {"skipped_benchmark": skipped_bench}
 
 
-def build_commit_edit_rows(path, max_examples=2000, max_chars=12000):
+def build_commit_edit_rows(path, max_examples=2000, max_chars=12000, guard=None, benchmarks_dir=None):
     """CommitPackFT rows -> code-edit task text rows; skip duplicates and long rows."""
-    rows, seen, skipped_dup, skipped_long, skipped_bad = [], set(), 0, 0, 0
+    guard = guard if guard is not None else build_benchmark_guard(benchmarks_dir)
+    rows, seen, skipped_dup, skipped_long, skipped_bad, skipped_bench = [], set(), 0, 0, 0, 0
     for item in load_input_rows(path):
         old = item.get("old_contents")
         new = item.get("new_contents")
@@ -488,34 +661,43 @@ def build_commit_edit_rows(path, max_examples=2000, max_chars=12000):
         if len(text) > int(max_chars):
             skipped_long += 1
             continue
+        if find_benchmark_overlap(text, guard):
+            skipped_bench += 1
+            continue
         rows.append({"text": text})
         if len(rows) >= int(max_examples):
             break
     if not rows:
         raise ValueError("no usable commit-edit rows")
-    return rows, {"skipped_duplicate": skipped_dup, "skipped_long": skipped_long, "skipped_bad": skipped_bad}
+    return rows, {"skipped_duplicate": skipped_dup, "skipped_long": skipped_long,
+                  "skipped_bad": skipped_bad, "skipped_benchmark": skipped_bench}
 
 
-def build_subagent_pair_rows(path, max_examples=2000):
+def build_subagent_pair_rows(path, max_examples=2000, guard=None, benchmarks_dir=None):
     """Rows with brief and report -> delegated task text rows."""
-    rows = []
+    guard = guard if guard is not None else build_benchmark_guard(benchmarks_dir)
+    rows, skipped_bench = [], 0
     for i, item in enumerate(load_input_rows(path), 1):
         brief = item.get("brief")
         report = item.get("report")
         if not isinstance(brief, str) or not brief.strip() or not isinstance(report, str) or not report.strip():
             raise ValueError(f"row {i} needs brief and report text")
         text = "DELEGATED TASK:\n" + brief.strip() + "\n\nSUB-AGENT REPORT:\n" + report.strip()
+        if find_benchmark_overlap(text, guard):
+            skipped_bench += 1
+            continue
         rows.append({"text": text})
         if len(rows) >= int(max_examples):
             break
     if not rows:
         raise ValueError("no usable subagent-pair rows")
-    return rows
+    return rows, {"skipped_benchmark": skipped_bench}
 
 
-def build_reasoning_rows(path, max_examples=2000):
+def build_reasoning_rows(path, max_examples=2000, guard=None, benchmarks_dir=None):
     """s1K-shape rows -> question + reasoning + final answer text rows."""
-    rows = []
+    guard = guard if guard is not None else build_benchmark_guard(benchmarks_dir)
+    rows, skipped_bench = [], 0
     for i, item in enumerate(load_input_rows(path), 1):
         q = item.get("question")
         ans = item.get("solution")
@@ -529,12 +711,16 @@ def build_reasoning_rows(path, max_examples=2000):
         if attempt.strip():
             parts.append("RESPONSE:\n" + attempt.strip())
         parts.append("FINAL ANSWER: " + ans.strip())
-        rows.append({"text": "\n\n".join(parts)})
+        text = "\n\n".join(parts)
+        if find_benchmark_overlap(text, guard):
+            skipped_bench += 1
+            continue
+        rows.append({"text": text})
         if len(rows) >= int(max_examples):
             break
     if not rows:
         raise ValueError("no usable reasoning-cot rows")
-    return rows
+    return rows, {"skipped_benchmark": skipped_bench}
 
 
 def main(argv=None):
@@ -552,6 +738,10 @@ def main(argv=None):
     ap.add_argument("--fixed", default=str(ROOT / "config" / "router-fixed-prompts.json"))
     ap.add_argument("--max-examples", type=int, default=2000)
     ap.add_argument("--max-chars", type=int, default=12000, help="skip commit-edit rows longer than this")
+    ap.add_argument("--benchmarks-dir", default=str(ROOT / "benchmarks" / "data"),
+                    help="public benchmark data folder for the leakage guard")
+    ap.add_argument("--no-benchmark-filter", action="store_true",
+                    help="turn off the public benchmark leakage guard (tests only)")
     ap.add_argument("--holdout-text", action="append", default=[], help="text to keep out of training")
     ap.add_argument("--datasets-dir", default=str(ROOT / "website" / "data" / "finetune" / "datasets"))
     args = ap.parse_args(argv)
@@ -588,35 +778,47 @@ def main(argv=None):
     elif args.kind == "tool-chat":
         if not args.inp:
             raise SystemExit("--in is required for tool-chat")
-        tc_rows, tc_info = build_tool_chat_rows(args.inp, args.max_examples)
+        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
+        tc_rows, tc_info = build_tool_chat_rows(args.inp, args.max_examples, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in tc_rows]
         note = (f"{len(tc_rows)} tool-chat rows from {args.inp}; skipped {tc_info['skipped_empty']} rows with empty "
-                f"tools or answers, {tc_info['skipped_duplicate']} duplicates")
+                f"tools or answers, {tc_info['skipped_duplicate']} duplicates, "
+                f"{tc_info['skipped_benchmark']} benchmark-overlap")
     elif args.kind == "chat-messages":
         if not args.inp:
             raise SystemExit("--in is required for chat-messages")
-        cm_rows = build_chat_message_rows(args.inp, args.max_examples)
+        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
+        cm_rows = build_chat_message_rows(args.inp, args.max_examples, guard=guard)
+        cm_info = {}
+        # build_chat_message_rows returns (rows, info); keep the note plain
+        if isinstance(cm_rows, tuple):
+            cm_rows, cm_info = cm_rows
         lines = [json.dumps(r, ensure_ascii=False) for r in cm_rows]
-        note = f"{len(cm_rows)} chat-message rows from {args.inp} formatted as role transcript text"
+        note = (f"{len(cm_rows)} chat-message rows from {args.inp} formatted as role transcript text; "
+                f"skipped {cm_info.get('skipped_benchmark', 0)} benchmark-overlap")
     elif args.kind == "commit-edit":
         if not args.inp:
             raise SystemExit("--in is required for commit-edit")
-        ce_rows, ce_info = build_commit_edit_rows(args.inp, args.max_examples, args.max_chars)
+        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
+        ce_rows, ce_info = build_commit_edit_rows(args.inp, args.max_examples, args.max_chars, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in ce_rows]
         note = (f"{len(ce_rows)} commit-edit rows from {args.inp} (max chars {args.max_chars}); skipped "
-                f"{ce_info['skipped_duplicate']} duplicates, {ce_info['skipped_long']} long, {ce_info['skipped_bad']} bad")
+                f"{ce_info['skipped_duplicate']} duplicates, {ce_info['skipped_long']} long, {ce_info['skipped_bad']} bad, "
+                f"{ce_info['skipped_benchmark']} benchmark-overlap")
     elif args.kind == "subagent-pair":
         if not args.inp:
             raise SystemExit("--in is required for subagent-pair")
-        sp_rows = build_subagent_pair_rows(args.inp, args.max_examples)
+        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
+        sp_rows, sp_info = build_subagent_pair_rows(args.inp, args.max_examples, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in sp_rows]
-        note = f"{len(sp_rows)} subagent-pair rows from {args.inp}"
+        note = f"{len(sp_rows)} subagent-pair rows from {args.inp}; skipped {sp_info['skipped_benchmark']} benchmark-overlap"
     elif args.kind == "reasoning-cot":
         if not args.inp:
             raise SystemExit("--in is required for reasoning-cot")
-        rc_rows = build_reasoning_rows(args.inp, args.max_examples)
+        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
+        rc_rows, rc_info = build_reasoning_rows(args.inp, args.max_examples, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in rc_rows]
-        note = f"{len(rc_rows)} reasoning-cot rows from {args.inp}"
+        note = f"{len(rc_rows)} reasoning-cot rows from {args.inp}; skipped {rc_info['skipped_benchmark']} benchmark-overlap"
     else:
         if not args.inp:
             raise SystemExit("--in is required for format-classification")
