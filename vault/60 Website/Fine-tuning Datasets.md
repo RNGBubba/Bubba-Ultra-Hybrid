@@ -23,13 +23,15 @@ Each folder holds:
 | `commitpackft-python` | coding | `bigcode/commitpackft` (MIT) | MIT | 56,025 | 4,000 | 143,767,977 |
 | `xlam-tool-calling` | tool usage | `lockon/xlam-function-calling-60k` (CC-BY-4.0, mirror of Salesforce) | CC-BY-4.0 | 60,000 | 5,000 | 104,231,899 |
 | `memory-notes-sft` | memory (explicit facts recall) | `WhitehatD/ministral-cortex-memory-sft` | Apache-2.0 | 20,432 | 3,000 | 735,609,645 |
-| `s1k-reasoning` | reasoning with verifiable answers | `simplescaling/s1K-1.1` | MIT | 1,000 | 1,000 | 99,486,386 |
+| `s1k-reasoning` | reasoning with verifiable answers | `simplescaling/s1K-1.1` | MIT | 1,000 | 958 in `train.jsonl` (1,000 before the guard) | 99,486,386 |
 | `codex-agent-trajectories` | agentic workflow (tool loops) | `israellaguan/codex-tool-use-trajectories` | MIT | 403 | 403 | 81,876,089 |
 | `codex-subagent-pairs` | sub-agents (brief and report) | `israellaguan/codex-tool-use-trajectories` | MIT | 284 | 284 | 2,633,947 |
 
 Total download is about 939 MB of raw files and about 1.17 GB with the clean files, well under the 40 GB budget.
 
 Caps: the first three sets are big on Hugging Face, so `train.jsonl` takes a capped slice (4,000 / 5,000 / 3,000 rows) and keeps the whole raw file on disk. The last three sets are small and use all their train rows. `s1k-reasoning` keeps the original parquet and a `raw\rows.jsonl` extracted from it with pyarrow in the training Python (no torch).
+
+Pass 80 rebuilt `s1k-reasoning/train.jsonl` from raw to 958 rows (961 before; old rows 381, 472 and 677 removed as SuperGPQA prompt or answer overlaps; 42 benchmark-overlap rows skipped). Backup: `backups\pre-pass80-training-data\s1k-reasoning\train.jsonl`. The manifest, README and sample are updated. A scan with the stronger guard (prompts and answers, underscore-insensitive, near and coverage checks) finds 0 hits in all six sets (`logs\pass80-final-leakage-scan.txt`). The other five sets are unchanged in row count and scan clean.
 
 ## The new converters in `scripts\trainer_data.py`
 
@@ -59,7 +61,7 @@ Every set is text rows (`{"text": "..."}`). They fit **Main model (Bubba 4B)**, 
 
 | Folder | Specialty | Clean rows | Suggestions for main 4B |
 | --- | --- | ---: | --- |
-| `s1k-reasoning` | reasoning | 1,000 | **First run: 60 steps** (about 480 examples, half an epoch). Smallest set, short verifiable answers. |
+| `s1k-reasoning` | reasoning | 958 | **First run: 60 steps** (about 480 examples, half an epoch). Smallest set, short verifiable answers. |
 | `xlam-tool-calling` | tool usage | 5,000 | 60 steps (about 480 examples). Check tool call JSON shape. |
 | `memory-notes-sft` | memory | 3,000 | 60 steps. Ask the 18-check recall set afterwards. |
 | `commitpackft-python` | coding | 4,000 | 60 to 80 steps. Check one small code edit. |
