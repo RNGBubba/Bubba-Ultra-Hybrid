@@ -2880,21 +2880,47 @@ class BenchmarkService:
         return str(content), elapsed_ms, tm
 
     def _active_mode(self, defs=None):
-        """The serving mode that is loaded (or was loaded last), from llama-swap /running; empty string when none matches."""
+        """The serving mode whose every part is loaded now, from llama-swap /running; empty string when no mode is fully loaded."""
         defs = defs if defs is not None else self.mode_defs()
         if not isinstance(defs, dict) or not defs.get("ok"):
             return ""
         try:
-            running = set(self._swap_running_ids())
+            running = set(self._swap_running_ids() or [])
         except Exception:
             running = set()
         if not running:
             return ""
         for letter in FULL_MODE_ORDER:
             members = set((defs.get("modes") or {}).get(letter, {}).get("members") or [])
-            if running & members:
+            if members and members.issubset(running):
                 return letter
         return ""
+
+    def _warm_stack_mode(self, mode, mode_def, timings=None):
+        """Load every part of the chosen mode through llama-swap, like the full-system runner, then check /running lists them all."""
+        primary = mode_def["primary"]
+        members = list(mode_def.get("members") or [primary])
+        order = [m for m in members if m != primary] + [primary]
+        running_before = self._swap_running_ids()
+        loaded = []
+        for mid in order:
+            t0 = time.perf_counter()
+            body = self._full_chat(mid, [{"role": "user", "content": "Reply with OK."}], 4,
+                                   timings if timings is not None else [], timeout=420)
+            dt = round(time.perf_counter() - t0, 3)
+            ch = (body.get("choices") or [{}])[0]
+            reply = ((ch.get("message") or {}).get("content") or "")[:80]
+            loaded.append({"model": mid, "load_seconds": dt, "http_status": 200, "reply_preview": reply})
+        running_after = self._swap_running_ids()
+        if running_after is not None:
+            missing = [m for m in members if m not in running_after]
+            if missing:
+                raise RuntimeError(f"llama-swap did not report model(s) {', '.join(missing)} as running for Mode {mode}")
+        already = bool(running_before) and set(members).issubset(set(running_before or []))
+        return {"mode": mode, "group": mode_def.get("group") or "", "members": members, "warm_order": order,
+                "loaded": loaded, "running_before": running_before, "running_after": running_after,
+                "already_loaded": already,
+                "note": "One tiny warm-up chat per part through llama-swap, then /running checked for every part of the mode."}
 
     def _public_stack_chat(self, model, messages, max_tokens, timings, mode, session):
         """One item through the real full-stack chat path: self.stack_chat, which is WebsiteService.chat in the real site.
@@ -2966,7 +2992,7 @@ class BenchmarkService:
             for letter in FULL_MODE_ORDER:
                 m = defs["modes"][letter]
                 info = pm.get(letter) or {}
-                modes.append({"id": letter, "label": f"Mode {letter}: {m['parts_label']}", "name": m["name"],
+                modes.append({"id": letter, "label": m["name"], "name": m["name"],
                               "group": m["group"], "primary": m["primary"], "members": list(m["members"]),
                               "active": letter == active_mode, "ready": bool(info.get("ready")),
                               "reasons": list(info.get("reasons") or []), "message": info.get("message") or ""})
@@ -3227,6 +3253,14 @@ class BenchmarkService:
         try:
             self._save_public_run(run_dir, record)
             prog.begin_test(1, 1, bench_id, test_title, check_total=len(picked))
+            if full_stack:
+                try:
+                    record["stack_load"] = self._warm_stack_mode(mode, mode_def, record["timings"])
+                except Exception as e:
+                    raise RuntimeError(f"full stack run failed for Mode {mode} while loading its parts: {type(e).__name__}: {e}. "
+                                       "The run stopped here and did not fall back to the bare model.")
+                record["updated"] = now_iso()
+                self._save_public_run(run_dir, record)
             if prior_done:
                 prog.add_checks(prior_correct, prior_done, test_no=1, test_count=1, test_id=bench_id,
                                 test_title=test_title, check_no=prior_done, check_total=len(picked))

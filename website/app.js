@@ -2382,12 +2382,12 @@ function renderPublicRuns() {
       item.append(el('div', { class: 'pb-run-meta pb-run-config' },
         `full stack, Mode ${run.mode || '?'} (${modeName}): model ${run.mode_model || run.model || ''}, parts ${(run.mode_parts || []).join(' + ') || 'none'} | context: ${(run.context || {}).note || ''}`));
       item.append(el('div', { class: 'pb-run-meta pb-run-settings' },
-        `settings: thinking on, temperature 0, seed 42, pass@1, max_tokens ${s.max_tokens || samp.max_tokens || ''}, site chat path, tool pick ${s.tool_selection || 'auto'}, cache_prompt ${s.cache_prompt === true ? 'true' : 'false'}, max_tool_rounds ${s.max_tool_rounds === null || s.max_tool_rounds === undefined ? '' : s.max_tool_rounds}, no history`));
+        `settings (exact): thinking on, temperature 0, seed 42, pass@1 (one answer per item), max_tokens ${s.max_tokens || samp.max_tokens || ''} (most tokens the model may write), site chat path, tool pick ${s.tool_selection || 'auto'}, cache_prompt ${s.cache_prompt === true ? 'true' : 'false'} (llama-swap prompt cache reused), max_tool_rounds ${s.max_tool_rounds === null || s.max_tool_rounds === undefined ? '' : s.max_tool_rounds} (most tool rounds per item), no history`));
     } else {
       item.append(el('div', { class: 'pb-run-meta pb-run-config' },
         `model only: bare model ${run.model || ''} through llama-swap | context: ${(run.context || {}).note || ''}`));
       item.append(el('div', { class: 'pb-run-meta pb-run-settings' },
-        `settings: thinking on, temperature 0, seed 42, pass@1, max_tokens ${s.max_tokens || samp.max_tokens || ''}, llama-swap directly, no tools, no system prompt, cache_prompt false, no history`));
+        `settings (exact): thinking on, temperature 0, seed 42, pass@1 (one answer per item), max_tokens ${s.max_tokens || samp.max_tokens || ''} (most tokens the model may write), llama-swap directly, no tools, no system prompt, cache_prompt false, no history`));
     }
     const use = run.tool_use;
     if (isFull && use) {
@@ -2479,7 +2479,7 @@ function renderPublicReady() {
       ready = Boolean(data.stack_ready && mi && mi.ready && data.stack_chat_connected);
       if (ready) {
         strong = `Full stack looks ready for Mode ${mode}.`;
-        span = ` A full stack run sends each item through the site chat path with Mode ${mode}: llama-swap, memory, J-Space, graph, the router and the GPU. One run at a time: training or another run using the GPU makes this run wait.`;
+        span = ` A full stack run first loads every part of Mode ${mode} through llama-swap (a tiny warm-up chat per part) and checks they are all running, then sends each item through the site chat path: llama-swap with the mode's model parts, memory, J-Space, graph and the GPU. One run at a time: training or another run using the GPU makes this run wait.`;
       } else {
         strong = `Full stack runs wait for the stack and the GPU (Mode ${mode || '?'}).`;
         const why = [];

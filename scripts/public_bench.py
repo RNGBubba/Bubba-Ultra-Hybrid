@@ -818,6 +818,12 @@ def render_public_markdown(rec):
         parts = ", ".join(str(x) for x in rec.get("mode_parts") or [])
         extra.append(f"- Mode: Mode {rec.get('mode')} ({rec.get('mode_name')}); model {rec.get('mode_model')}; "
                      f"parts {parts or 'none'}; group {rec.get('mode_group')}")
+        load = rec.get("stack_load")
+        if isinstance(load, dict) and load.get("loaded"):
+            done_parts = ", ".join(str(x.get("model")) for x in load.get("loaded") or [] if isinstance(x, dict))
+            after_run = ", ".join(str(x) for x in load.get("running_after") or []) or "not readable"
+            extra.append(f"- Parts loaded: {done_parts} (one warm-up chat per part through llama-swap; "
+                         f"/running after load: {after_run})")
     settings = rec.get("settings")
     if isinstance(settings, dict) and settings:
         extra.append("- Settings: " + json.dumps(settings, ensure_ascii=False, sort_keys=True))
