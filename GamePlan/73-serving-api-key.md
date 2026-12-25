@@ -67,7 +67,7 @@ Code commit as MrBubba (no push), made after every check passed:
 
 1. `af0dbd1` — Serving box, API key store and runtime config, key routes and restart, key-aware probes and chat, launcher config, page and tests.
 
-2. Doc commit `<doc hash>` — this report, the `GamePlan\README.md` row and the vault notes.
+2. Doc commit `b40c659` — this report, the `GamePlan\README.md` row and the vault notes.
 
 Only files from this pass were staged. A small follow-up commit records the doc commit hash in this report and the README row, the same way pass 72 records its doc commit.
 
