@@ -1528,7 +1528,11 @@ def main():
             exported.append(run.get("run_id"))
             out = am_root / "models" / f"produced-{run.get('run_id')}.gguf"
             am_gguf(out, b"NEW-" + str(run.get("run_id")).encode())
-            return {"ok": True, "produced": str(out), "cleanup": str(out)}
+            md = am_root / "training" / "merged" / f"m-{run.get('run_id')}"
+            md.mkdir(parents=True, exist_ok=True)
+            (md / "config.json").write_text("{}", encoding="utf-8")
+            (md / "model.safetensors").write_bytes(b"merged-fixture")
+            return {"ok": True, "produced": str(out), "cleanup": str(out), "merged_dir": str(md)}
 
         am_svc.auto_exporter = am_fake_exporter
         ck("ft57_auto_merge_switch_default_on", am_svc.auto_merge_on() is True
@@ -1589,7 +1593,11 @@ def main():
         def am_bad_magic(rd):
             p = am_root / "models" / "bad-prod.gguf"
             p.write_bytes(b"NOTGGUF" + b"\x00" * 40)
-            return {"ok": True, "produced": str(p), "cleanup": str(p)}
+            md = am_root / "training" / "merged" / "bad-magic"
+            md.mkdir(parents=True, exist_ok=True)
+            (md / "config.json").write_text("{}", encoding="utf-8")
+            (md / "model.safetensors").write_bytes(b"merged-fixture")
+            return {"ok": True, "produced": str(p), "cleanup": str(p), "merged_dir": str(md)}
 
         am_svc.auto_exporter = am_bad_magic
         rec_magic = am_svc.run_auto_export("ft-20261227-000007-aaaab0")
@@ -1612,10 +1620,14 @@ def main():
         lora_active = am_root / "models" / "Ornith-1.5-9B-lora.gguf"
         rb_lora = am_svc.rollback_model({"target": "sidecar_9b"})
         orn_back = json.loads((am_root / "config" / "ornith.json").read_text(encoding="utf-8"))
-        ck("ft57_lora_swap_sets_config_and_rollback", rec_lora.get("status") == "done"
+        # No old active lora file existed: rollback must refuse, say what is left, and leave config lines unchanged.
+        ck("ft57_lora_swap_sets_config_and_absent_file_rollback_refuses", rec_lora.get("status") == "done"
            and lora_active.is_file() and lora_active.read_bytes().endswith(b"LORA-ADAPTER")
            and orn_after.get("lora") == "models/Ornith-1.5-9B-lora.gguf"
-           and rb_lora.get("ok") is True and orn_back.get("lora") == ""
+           and rb_lora.get("ok") is False and rb_lora.get("restored_file") is False
+           and "no active file existed" in str(rb_lora.get("error", "")) and lora_active.name in str(rb_lora.get("error", ""))
+           and rb_lora.get("left_active_present") is True and lora_active.read_bytes().endswith(b"LORA-ADAPTER")
+           and orn_back.get("lora") == "models/Ornith-1.5-9B-lora.gguf"
            and any(c.get("key") == "lora" and c.get("old") == "" for c in (rec_lora.get("config") or [])),
            {"rec": rec_lora, "orn_after": orn_after, "rb": rb_lora})
         # embedder switch: backup first, recall failure rolls back config and memory.db
@@ -2575,7 +2587,11 @@ def main():
             time.sleep(0.25)
             out = r61a / "models" / f"prod-{rid}.gguf"
             _p61_gguf(out, b"NEW-" + rid.encode())
-            return {"ok": True, "produced": str(out), "cleanup": str(out)}
+            md = r61a / "training" / "merged" / f"m-{rid}"
+            md.mkdir(parents=True, exist_ok=True)
+            (md / "config.json").write_text("{}", encoding="utf-8")
+            (md / "model.safetensors").write_bytes(b"merged-fixture")
+            return {"ok": True, "produced": str(out), "cleanup": str(out), "merged_dir": str(md)}
 
         svc61a.auto_exporter = _exp61a
         rd_ok61 = _p61_make_run(svc61a, "ft-20261228-000001-a61a01")
@@ -2619,9 +2635,13 @@ def main():
             time.sleep(0.3)
             out = r61b / "models" / f"prod-{rd.name}.gguf"
             _p61_gguf(out, b"NEW-" + rd.name.encode())
+            md = r61b / "training" / "merged" / f"m-{rd.name}"
+            md.mkdir(parents=True, exist_ok=True)
+            (md / "config.json").write_text("{}", encoding="utf-8")
+            (md / "model.safetensors").write_bytes(b"merged-fixture")
             with lock61b:
                 live61b["now"] -= 1
-            return {"ok": True, "produced": str(out), "cleanup": str(out)}
+            return {"ok": True, "produced": str(out), "cleanup": str(out), "merged_dir": str(md)}
 
         svc61b.auto_exporter = _exp61b
         _p61_make_run(svc61b, "ft-20261228-000201-b61b01", target="main_4b")
@@ -8680,6 +8700,567 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         except Exception as e77:
             ck("pb77_no_exception", False, {"error": f"{type(e77).__name__}: {e77}"})
             res["pb77_traceback"] = traceback.format_exc()
+
+        # ===== pass 80: fix pass for the pass 78 outsider audit of fine-tuner honesty =====
+        try:
+            import trainer_data as td80
+            import trainer_common as tc80
+            import auto_merge as am80
+            _p80 = TEST_DIR / "pb80"
+            _p80.mkdir(parents=True, exist_ok=True)
+            real_bench80 = ROOT / "benchmarks" / "data"
+            g80 = td80.build_benchmark_guard(real_bench80)
+
+            # Fault 1: the rebuilt s1k set has 958 rows, the old 961-row file is backed up, and the new scan finds 0 hits
+            s1k80 = ROOT / "training" / "data" / "s1k-reasoning"
+            man80 = json.loads((s1k80 / "manifest.json").read_text(encoding="utf-8"))
+            fix80 = man80.get("pass80_leakage_fix") or {}
+            raw80 = (s1k80 / "train.jsonl").read_bytes()
+            rows80 = [json.loads(l) for l in raw80.decode("utf-8").splitlines() if l.strip()]
+            hits80 = td80.scan_rows_for_benchmark_overlap(rows80, guard=g80)
+            bak80 = ROOT / "backups" / "pre-pass80-training-data" / "s1k-reasoning" / "train.jsonl"
+            bak_rows80 = [json.loads(l) for l in bak80.read_text(encoding="utf-8").splitlines() if l.strip()] if bak80.is_file() else []
+            ck("pb80_s1k_rebuilt_958_rows_backup_and_zero_hits",
+               len(rows80) == 958 and len(bak_rows80) == 961
+               and hashlib.sha256(raw80).hexdigest() == (fix80.get("after") or {}).get("sha256")
+               and hashlib.sha256(bak80.read_bytes()).hexdigest() == (fix80.get("before") or {}).get("sha256")
+               and fix80.get("removed_rows_1_based") == [381, 472, 677]
+               and len(hits80) == 0 and man80.get("rows_in_train") == 958
+               and (man80.get("benchmark_guard") or {}).get("skipped") == 42,
+               {"rows": len(rows80), "backup_rows": len(bak_rows80), "hits": len(hits80),
+                "sha": hashlib.sha256(raw80).hexdigest()[:12]})
+
+            # Fault 1: the stronger guard catches the exact prompt, the near prompt and the answer-only leak in the old rows
+            old381 = str(bak_rows80[380].get("text", "")) if len(bak_rows80) > 472 else ""
+            old472 = str(bak_rows80[471].get("text", "")) if len(bak_rows80) > 472 else ""
+            old677 = str(bak_rows80[676].get("text", "")) if len(bak_rows80) > 677 else ""
+            h381 = td80.find_benchmark_overlap(old381, g80) if old381 else None
+            h472 = td80.find_benchmark_overlap(old472, g80) if old472 else None
+            h677 = td80.find_benchmark_overlap(old677, g80) if old677 else None
+            benign80 = td80.find_benchmark_overlap(
+                "QUESTION:\nDescribe how a local file cache keeps copies on disk.\n\nREASONING:\n"
+                "A cache stores copies in a folder and checks file dates.\n\nFINAL ANSWER: Use a cache.", g80)
+            ck("pb80_guard_catches_old_prompt_near_prompt_and_answer_leaks",
+               bool(h381) and h381.get("benchmark") == "supergpqa" and h381.get("field") == "prompt"
+               and bool(h472) and h472.get("benchmark") == "supergpqa" and h472.get("field") == "prompt"
+               and bool(h677) and h677.get("benchmark") == "supergpqa" and h677.get("field") == "answer"
+               and benign80 is None,
+               {"h381": (h381 or {}).get("kind"), "h472": (h472 or {}).get("kind"),
+                "h677": (h677 or {}).get("kind"), "answer_field": (h677 or {}).get("field")})
+
+            # Fault 7/13/14: guard fails closed on empty, missing, corrupt and unusable benchmark folders; CLI defaults on, off switch works
+            b80 = _p80 / "bench-fail"
+            (b80 / "empty").mkdir(parents=True, exist_ok=True)
+            (b80 / "corrupt" / "supergpqa").mkdir(parents=True, exist_ok=True)
+            (b80 / "corrupt" / "supergpqa" / "SuperGPQA-all.jsonl").write_text("{not json at all\n", encoding="utf-8")
+            (b80 / "nouse" / "supergpqa").mkdir(parents=True, exist_ok=True)
+            (b80 / "nouse" / "supergpqa" / "SuperGPQA-all.jsonl").write_text(
+                json.dumps({"question": "too short", "answer": "tiny"}) + "\n", encoding="utf-8")
+            fail_ok80 = {}
+            for tag80, path80, want80 in (("empty", b80 / "empty", "no public benchmark files"),
+                                          ("missing", b80 / "no-such-dir", "benchmark folder not found"),
+                                          ("corrupt", b80 / "corrupt", "cannot read"),
+                                          ("nouse", b80 / "nouse", "no usable")):
+                try:
+                    td80.build_benchmark_guard(path80)
+                    fail_ok80[tag80] = False
+                except ValueError as e80:
+                    fail_ok80[tag80] = want80 in str(e80)
+            ck("pb80_guard_fail_closed_on_bad_benchmark_folder", all(fail_ok80.values()), fail_ok80)
+            cli_bench80 = b80 / "cli-bench" / "supergpqa"
+            cli_bench80.mkdir(parents=True, exist_ok=True)
+            q_cli80 = "Which statement about the development of medieval liturgical music is correct according to the passage?"
+            a_cli80 = "The correct answer is the third statement, because the tradition changed slowly across several centuries of practice."
+            (cli_bench80 / "SuperGPQA-all.jsonl").write_text(
+                json.dumps({"question": q_cli80, "answer": a_cli80}) + "\n", encoding="utf-8")
+            cli_in80 = _p80 / "cli-in.jsonl"
+            cli_in80.write_text("\n".join([
+                json.dumps({"question": q_cli80, "solution": "The third statement is correct because the tradition changed slowly.",
+                            "deepseek_thinking_trajectory": "Compare each statement with the passage and pick the one the passage supports with reasons.",
+                            "deepseek_attempt": "third"}),
+                json.dumps({"question": "How does a local photo gallery sort images by date?",
+                            "solution": "Read the date tag on each image file and sort them in order.",
+                            "deepseek_thinking_trajectory": "Open the folder, read each image date, then arrange them from oldest to newest for display.",
+                            "deepseek_attempt": "Sort by date"}),
+            ]) + "\n", encoding="utf-8")
+
+            def _run80(args80):
+                return subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "trainer_data.py")] + args80,
+                                      cwd=str(ROOT), capture_output=True, text=True, timeout=180)
+
+            def _count80(path80):
+                return len([l for l in Path(path80).read_text(encoding="utf-8").splitlines() if l.strip()]) if Path(path80).is_file() else 0
+
+            out_def80 = _p80 / "cli-out-default.jsonl"
+            out_no80 = _p80 / "cli-out-nofilter.jsonl"
+            r_def80 = _run80(["--kind", "reasoning-cot", "--in", str(cli_in80), "--out", str(out_def80),
+                              "--benchmarks-dir", str(b80 / "cli-bench")])
+            r_no80 = _run80(["--kind", "reasoning-cot", "--in", str(cli_in80), "--out", str(out_no80),
+                             "--benchmarks-dir", str(b80 / "cli-bench"), "--no-benchmark-filter"])
+            r_emp80 = _run80(["--kind", "reasoning-cot", "--in", str(cli_in80), "--out", str(_p80 / "cli-out-emp.jsonl"),
+                              "--benchmarks-dir", str(b80 / "empty")])
+            r_mis80 = _run80(["--kind", "reasoning-cot", "--in", str(cli_in80), "--out", str(_p80 / "cli-out-mis.jsonl"),
+                              "--benchmarks-dir", str(b80 / "missing-cli")])
+            r_cor80 = _run80(["--kind", "reasoning-cot", "--in", str(cli_in80), "--out", str(_p80 / "cli-out-cor.jsonl"),
+                              "--benchmarks-dir", str(b80 / "corrupt")])
+            ck("pb80_cli_guard_default_filters_and_no_filter_switch_works",
+               r_def80.returncode == 0 and _count80(out_def80) == 1
+               and "skipped 1 benchmark-overlap" in str(r_def80.stdout)
+               and r_no80.returncode == 0 and _count80(out_no80) == 2
+               and r_emp80.returncode != 0 and "error:" in r_emp80.stderr and "no public benchmark files" in r_emp80.stderr
+               and r_mis80.returncode != 0 and "error:" in r_mis80.stderr and "benchmark folder not found" in r_mis80.stderr
+               and r_cor80.returncode != 0 and "error:" in r_cor80.stderr and "cannot read" in r_cor80.stderr,
+               {"default": _count80(out_def80), "nofilter": _count80(out_no80), "emp_rc": r_emp80.returncode,
+                "mis_rc": r_mis80.returncode, "cor_rc": r_cor80.returncode})
+
+            # Fault 7: website save_dataset and start_run pass the benchmark guard and refuse with a plain reason
+            svc_root80 = _p80 / "webroot"
+            (svc_root80 / "models").mkdir(parents=True, exist_ok=True)
+            (svc_root80 / "benchmarks" / "data" / "supergpqa").mkdir(parents=True, exist_ok=True)
+            (svc_root80 / "benchmarks" / "data" / "supergpqa" / "SuperGPQA-all.jsonl").write_text(
+                json.dumps({"question": q_cli80, "answer": a_cli80}) + "\n", encoding="utf-8")
+            web_cfg80 = _p80 / "web-config.json"
+            web_cfg80.write_text(json.dumps({"runs_subdir": "finetune/runs", "datasets_subdir": "finetune/datasets",
+                                             "models_dir": "models", "auto_merge": False,
+                                             "local_trainer_command": [], "targets": {}}), encoding="utf-8")
+            web_data80 = _p80 / "web-data"
+            svc_web80 = ft.FinetuneService(svc_root80, web_data80, config_path=web_cfg80)
+            leak_refused80 = ""
+            try:
+                svc_web80.save_dataset({"name": "leakname", "content": "A benign intro about local file caches.\n\nQUESTION:\n"
+                                        + q_cli80 + "\n\nREASONING:\nIt is the third statement.\n\nFINAL ANSWER: third"})
+            except ValueError as e80:
+                leak_refused80 = str(e80)
+            ans_refused80 = ""
+            try:
+                svc_web80.save_dataset({"name": "leakanswer", "content": "Notes on music history. " + a_cli80 + " End of notes."})
+            except ValueError as e80:
+                ans_refused80 = str(e80)
+            clean_saved80 = svc_web80.save_dataset({"name": "clean-notes", "content":
+                "Local file cache notes: a cache keeps copies on disk and checks file dates.\n\nA second clean paragraph about sorting photos by date."})
+            ds_files80 = [p.name for p in (web_data80 / "finetune" / "datasets").glob("*")] if (web_data80 / "finetune" / "datasets").is_dir() else []
+            ck("pb80_website_save_dataset_guard_refuses_prompt_and_answer_leaks",
+               "public benchmark" in leak_refused80 and "not saved" in leak_refused80
+               and "public benchmark" in ans_refused80 and "answer" in ans_refused80
+               and bool(clean_saved80.get("ok")) and any(n.startswith("clean-notes") for n in ds_files80)
+               and not any(n.startswith("leakname") or n.startswith("leakanswer") for n in ds_files80),
+               {"prompt_refused": leak_refused80[:120], "answer_refused": ans_refused80[:120], "files": ds_files80})
+            wmodel80 = svc_root80 / "models" / "base-test.gguf"
+            wmodel80.write_bytes(b"GGUF" + b"0" * 64)
+            leak_ds80 = _p80 / "leak-run-ds.txt"
+            leak_ds80.write_text(q_cli80 + "\n\nExtra line about something else entirely.\n", encoding="utf-8")
+            run_refused80 = ""
+            try:
+                svc_web80.start_run({"target": "main_4b", "dataset": str(leak_ds80), "engine": "dry_run",
+                                     "model": str(wmodel80), "context": 4096,
+                                     "settings": {"target_steps": 2, "checkpoint_every": 1}})
+            except ValueError as e80:
+                run_refused80 = str(e80)
+            runs_after80 = list((web_data80 / "finetune" / "runs").glob("*")) if (web_data80 / "finetune" / "runs").is_dir() else []
+            svc_root2_80 = _p80 / "webroot2"
+            (svc_root2_80 / "models").mkdir(parents=True, exist_ok=True)
+            svc_web2_80 = ft.FinetuneService(svc_root2_80, _p80 / "web-data2", config_path=web_cfg80)
+            miss_save80 = ""
+            try:
+                svc_web2_80.save_dataset({"name": "clean2", "content": "A clean note about local caches and dates."})
+            except ValueError as e80:
+                miss_save80 = str(e80)
+            clean_ds80 = _p80 / "clean-run-ds.txt"
+            clean_ds80.write_text("A clean note about local caches and dates.\n\nAnother clean line about sorting files.\n", encoding="utf-8")
+            wmodel2_80 = svc_root2_80 / "models" / "base-test.gguf"
+            wmodel2_80.write_bytes(b"GGUF" + b"0" * 64)
+            miss_run80 = ""
+            try:
+                svc_web2_80.start_run({"target": "main_4b", "dataset": str(clean_ds80), "engine": "dry_run",
+                                       "model": str(wmodel2_80), "context": 4096,
+                                       "settings": {"target_steps": 2, "checkpoint_every": 1}})
+            except ValueError as e80:
+                miss_run80 = str(e80)
+            ck("pb80_website_start_run_refuses_leak_and_missing_guard_fails_closed",
+               "public benchmark" in run_refused80 and "run was not started" in run_refused80 and runs_after80 == []
+               and "leakage guard could not run" in miss_save80 and "benchmark folder not found" in miss_save80
+               and "leakage guard could not run" in miss_run80 and "run was not started" in miss_run80,
+               {"run_refused": run_refused80[:130], "miss_save": miss_save80[:110], "miss_run": miss_run80[:110]})
+
+            # Fault 2/5/6/8: auto-merge snapshot survival, cap-before-snapshot, invalid merged dir refusal, absent-file rollback
+            am_root80 = _p80 / "am"
+            am_root80.mkdir(parents=True, exist_ok=True)
+
+            def gguf80(path, tag):
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_bytes(b"GGUF" + b"\x00" * 4 + (3).to_bytes(4, "little") + b"\x00" * 40 + tag)
+                return Path(path)
+
+            def mkroot80(name, target="main_4b", active=True):
+                root = am_root80 / name
+                (root / "models").mkdir(parents=True, exist_ok=True)
+                (root / "config").mkdir(parents=True, exist_ok=True)
+                (root / "backups" / "main" / "2026-12-18").mkdir(parents=True, exist_ok=True)
+                (root / "backups" / "main" / "2026-12-18" / "x.txt").write_text("main", encoding="utf-8")
+                act = root / am80.TARGET_SPECS[target]["active"]
+                if active:
+                    gguf80(act, b"OLD-" + name.encode())
+                return root, act
+
+            def mkrun80(root, rid, target="main_4b"):
+                rd = root / "runs" / rid
+                ad = rd / "checkpoints" / "adapter_final"
+                ad.mkdir(parents=True, exist_ok=True)
+                (ad / "adapter_config.json").write_text("{}", encoding="utf-8")
+                w = "mtp_head.safetensors" if target == "mtp_4b" else ("projector.safetensors" if target == "vision_4b" else "adapter_model.safetensors")
+                (ad / w).write_bytes(b"w")
+                (rd / "run.json").write_text(json.dumps({"run_id": rid, "target": target, "engine": "local",
+                                                           "state": "completed", "auto_merge": True,
+                                                           "checkpoints_dir": str(rd / "checkpoints"), "settings": {}}), encoding="utf-8")
+                return rd
+
+            def merged80(root, name):
+                d = root / "training" / "merged" / name
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "config.json").write_text("{}", encoding="utf-8")
+                (d / "model.safetensors").write_bytes(b"m")
+                return d
+
+            old_max80 = am80.MAX_BACKUPS_BYTES
+            # 8a. cap reached: export stops before the exporter, active file unchanged, no stray snapshot
+            root_cap, act_cap = mkroot80("capfail")
+            old_cap = act_cap.read_bytes()
+            calls_cap = []
+            am80.MAX_BACKUPS_BYTES = 1
+            try:
+                rec_cap = am80.auto_export(root_cap, mkrun80(root_cap, "r-cap"), cfg={"auto_merge": True}, regenerate=False,
+                                           exporter=lambda rd: calls_cap.append(1) or {"ok": True, "produced": str(gguf80(root_cap / "p-cap.gguf", b"NEW"))})
+                snaps_cap = am80.list_snapshots(root_cap, "main_4b")
+            finally:
+                am80.MAX_BACKUPS_BYTES = old_max80
+            # 8b. copy check failure on the pre-merge snapshot also stops export
+            root_sf, act_sf = mkroot80("snapfail")
+            old_sf = act_sf.read_bytes()
+            calls_sf = []
+            orig_copy80 = am80.shutil.copy2
+
+            def bad_copy80(src, dst):
+                orig_copy80(src, dst)
+                if str(dst).endswith(".gguf") and "previous" in str(dst).replace("\\", "/"):
+                    Path(dst).write_bytes(b"corrupted")
+
+            am80.shutil.copy2 = bad_copy80
+            try:
+                rec_sf = am80.auto_export(root_sf, mkrun80(root_sf, "r-sf"), cfg={"auto_merge": True}, regenerate=False,
+                                           exporter=lambda rd: calls_sf.append(1) or {"ok": True, "produced": str(gguf80(root_sf / "p-sf.gguf", b"NEW-SF")),
+                                                                                      "merged_dir": str(merged80(root_sf, "m-sf"))})
+                snaps_sf = am80.list_snapshots(root_sf, "main_4b")
+            finally:
+                am80.shutil.copy2 = orig_copy80
+            ck("pb80_merge_snapshot_failure_stops_export_before_changes",
+               rec_cap.get("status") == "failed" and rec_cap.get("stage") == "snapshot" and len(calls_cap) == 0
+               and act_cap.read_bytes() == old_cap and len(snaps_cap) == 0
+               and rec_sf.get("status") == "failed" and rec_sf.get("stage") == "snapshot" and len(calls_sf) == 0
+               and act_sf.read_bytes() == old_sf and len(snaps_sf) == 0,
+               {"cap": (rec_cap.get("status"), rec_cap.get("stage"), len(calls_cap), len(snaps_cap)),
+                "copy": (rec_sf.get("status"), rec_sf.get("stage"), len(calls_sf), len(snaps_sf))})
+
+            # 2. tight cap with old snapshots: old ones rotate first, the new swap snapshot survives, rollback restores old bytes
+            root_rot, act_rot = mkroot80("caprot")
+            old_rot = act_rot.read_bytes()
+            for i in range(7):
+                d = root_rot / "backups" / "auto-merge" / "main_4b" / f"2026010{i}-000000-old{i:03d}"
+                (d / "previous").mkdir(parents=True, exist_ok=True)
+                (d / "previous" / act_rot.name).write_bytes(b"X" * 50)
+                (d / "state.json").write_text(json.dumps({"snapshot_id": d.name, "target": "main_4b",
+                                                            "previously_present": True, "previous_bytes": 50,
+                                                            "created": "2026-01-01", "kind": "chat"}), encoding="utf-8")
+            total_rot = am80.dir_bytes(root_rot / "backups")
+            am80.MAX_BACKUPS_BYTES = total_rot + len(old_rot) + 20
+            try:
+                mdir_rot = merged80(root_rot, "m-rot")
+                rec_rot = am80.auto_export(root_rot, mkrun80(root_rot, "r-rot"), cfg={"auto_merge": True}, regenerate=False,
+                                           exporter=lambda rd: {"ok": True, "produced": str(gguf80(root_rot / "p-rot.gguf", b"NEW-ROT")),
+                                                                "merged_dir": str(mdir_rot)})
+                snaps_rot = am80.list_snapshots(root_rot, "main_4b")
+                snap_ids_rot = [s["snapshot_id"] for s in snaps_rot]
+                rb_rot = am80.rollback(root_rot, "main_4b", snapshot_id=rec_rot.get("snapshot_id"), regenerate=False)
+            finally:
+                am80.MAX_BACKUPS_BYTES = old_max80
+            main_keep80 = (root_rot / "backups" / "main" / "2026-12-18" / "x.txt").is_file()
+            ck("pb80_merge_cap_rotation_keeps_swap_snapshot_and_rollback_works",
+               rec_rot.get("status") == "done" and rec_rot.get("snapshot_id") in snap_ids_rot
+               and len(snap_ids_rot) < 8 and main_keep80
+               and rec_rot.get("next_run_base_hf") == str(mdir_rot)
+               and am80.active_base_hf(root_rot, "main_4b") is None
+               and rb_rot.get("ok") is True and rb_rot.get("restored_file") is True
+               and act_rot.read_bytes() == old_rot,
+               {"status": rec_rot.get("status"), "snapshot_id": rec_rot.get("snapshot_id"),
+                "snaps_left": len(snap_ids_rot), "pruned": rec_rot.get("pruned_old_snapshots"),
+                "rollback_ok": rb_rot.get("ok"), "old_restored": act_rot.read_bytes() == old_rot})
+
+            # 6. exporter returns no valid merged_dir (empty, missing, incomplete): refuse switch, old file and pointer stay
+            nomerge_ok80 = {}
+            for tag, md in (("empty", ""), ("missing", str(am_root80 / "no-such-merged")), ("incomplete", str(am_root80 / "incomplete-merged"))):
+                if tag == "incomplete":
+                    (am_root80 / "incomplete-merged").mkdir(parents=True, exist_ok=True)
+                    (am_root80 / "incomplete-merged" / "config.json").write_text("{}", encoding="utf-8")
+                root_nm, act_nm = mkroot80("nomerge-" + tag)
+                old_nm = act_nm.read_bytes()
+                rec_nm = am80.auto_export(root_nm, mkrun80(root_nm, "r-nm-" + tag), cfg={"auto_merge": True}, regenerate=False,
+                                           exporter=lambda rd, md=md, root_nm=root_nm, tag=tag: {
+                                               "ok": True, "produced": str(gguf80(root_nm / ("p-nm-" + tag + ".gguf"), b"NEW-NM")),
+                                               "merged_dir": md})
+                snaps_nm = am80.list_snapshots(root_nm, "main_4b")
+                cfg_nm = am80.active_base_hf(root_nm, "main_4b")
+                nomerge_ok80[tag] = (rec_nm.get("status") == "failed" and rec_nm.get("stage") == "merged_base"
+                                     and "merged" in str(rec_nm.get("error", "")).lower()
+                                     and act_nm.read_bytes() == old_nm and len(snaps_nm) == 0 and cfg_nm is None)
+            root_lo, act_lo = mkroot80("lora", target="sidecar_9b")
+            (root_lo / "config" / "ornith.json").write_text(json.dumps({"lora": "models/old-lora.gguf"}), encoding="utf-8")
+            rec_lo = am80.auto_export(root_lo, mkrun80(root_lo, "r-lo", "sidecar_9b"), cfg={"auto_merge": True}, regenerate=False,
+                                       exporter=lambda rd: {"ok": True, "produced": str(gguf80(root_lo / "p-lo.gguf", b"NEW-LO"))})
+            ck("pb80_merge_invalid_merged_dir_refused_and_lora_exempt",
+               all(nomerge_ok80.values()) and rec_lo.get("status") == "done" and bool(rec_lo.get("merged_base_note")),
+               {"cases": nomerge_ok80, "lora": (rec_lo.get("status"), rec_lo.get("merged_base_note"))})
+
+            # 5. rollback of a swap where no old active file existed: fails, says what is left, nothing changed
+            root_ab, act_ab = mkroot80("absent", target="embedder_06b", active=False)
+            (root_ab / "config" / "memory.json").write_text(json.dumps({"models": {"embed": {"path": "models/old.gguf"}}}), encoding="utf-8")
+            mdir_ab = merged80(root_ab, "m-ab")
+            rec_ab = am80.auto_export(root_ab, mkrun80(root_ab, "r-ab", "embedder_06b"), cfg={"auto_merge": True}, regenerate=False,
+                                       exporter=lambda rd: {"ok": True, "produced": str(gguf80(root_ab / "p-ab.gguf", b"NEW-AB")),
+                                                            "merged_dir": str(mdir_ab)})
+            new_bytes_ab = act_ab.read_bytes() if act_ab.is_file() else b""
+            rb_ab = am80.rollback(root_ab, "embedder_06b", snapshot_id=rec_ab.get("snapshot_id"), regenerate=False)
+            cfg_ab = json.loads((root_ab / "config" / "memory.json").read_text(encoding="utf-8"))
+            ck("pb80_rollback_absent_file_fails_and_says_what_left",
+               rec_ab.get("status") == "done" and rb_ab.get("ok") is False and rb_ab.get("restored_file") is False
+               and "no active file existed" in str(rb_ab.get("error", "")) and act_ab.name in str(rb_ab.get("error", ""))
+               and rb_ab.get("left_active_present") is True and rb_ab.get("left_active_bytes") == len(new_bytes_ab)
+               and act_ab.is_file() and act_ab.read_bytes() == new_bytes_ab
+               and cfg_ab["models"]["embed"]["path"] == am80.TARGET_SPECS["embedder_06b"]["active"],
+               {"ok": rb_ab.get("ok"), "err": str(rb_ab.get("error", ""))[:170],
+                "left": rb_ab.get("left_active_path"), "left_bytes": rb_ab.get("left_active_bytes")})
+
+            # Fault 3/4/9: held-out record validation, comparison tied to own run, resumed run labelled honestly
+            svc80_cfg = _p80 / "svc-config.json"
+            svc80_cfg.write_text(json.dumps({"runs_subdir": "finetune/runs", "datasets_subdir": "finetune/datasets",
+                                             "models_dir": "models", "auto_merge": False,
+                                             "local_trainer_command": [], "targets": {}}), encoding="utf-8")
+            svc80_data = _p80 / "svc-data"
+            svc80 = ft.FinetuneService(ROOT, svc80_data, config_path=svc80_cfg)
+            comp_dir80 = svc80_data / "finetune" / "comparisons" / "main_4b"
+
+            def _svc_run80(rid, engine="local", dry=False, rows=10, step_time=False):
+                rd = svc80.runs_dir / rid
+                rd.mkdir(parents=True, exist_ok=True)
+                s = {"lora_rank": 16, "learning_rate": 0.0002, "batch_size": 1, "grad_accum": 8,
+                     "target_steps": 20, "checkpoint_every": 10, "seed": 42, "dry_run_step_delay_ms": 5}
+                run = {"format": "bubba-finetune-run-v1", "run_id": rid, "name": rid, "target": "main_4b",
+                       "engine": engine, "dry_run": dry or engine == "dry_run", "state": "completed",
+                       "auto_merge": False, "settings": s, "context": 4096, "created": "2026-12-25T00:00:00"}
+                (rd / "run.json").write_text(json.dumps(run, indent=1), encoding="utf-8")
+                prog = {"state": "completed", "step": 20, "target_steps": 20, "loss": 1.11}
+                if step_time:
+                    prog.update({"avg_step_time_s": 0.5, "measured_steps": 1, "session": 2})
+                (rd / "progress.json").write_text(json.dumps(prog), encoding="utf-8")
+                split = {"format": "bubba-heldout-split-v1", "dataset_format": "text", "rows_total": 100, "train_rows": 100 - rows,
+                         "eval_rows": rows, "train_row_ids": [f"r{i:05d}" for i in range(1, 101 - rows)],
+                         "eval_row_ids": [f"r{i:05d}" for i in range(101 - rows, 101)], "overlap_row_ids": 0,
+                         "overlap_content_sha256": 0, "seed": 42, "status": "ready",
+                         "near_duplicate_check": {"cross_pairs": 0},
+                         "train_path": str(rd / "train_split.jsonl"), "eval_path": str(rd / "heldout.jsonl")}
+                (rd / "split.json").write_text(json.dumps(split), encoding="utf-8")
+                return rd, run
+
+            def _he80(run, rows=10, **over):
+                doc = {"format": "bubba-heldout-eval-v1", "target": "main_4b", "updated": "2026-12-25T01:00:00",
+                       "before_loss": 3.0, "after_loss": 2.25, "train_loss": 1.11, "rows": rows,
+                       "tokens": 123, "scorer": "mean token cross-entropy loss on held-out rows",
+                       "settings": {"base": "x", "rank": 16, "lr": 0.0002, "batch": 1, "grad_accum": 8, "seed": 42, "steps": 20},
+                       "disjoint_check": {"ok": True, "overlap_row_ids": 0, "overlap_content_sha256": 0,
+                                          "near_duplicate_cross_pairs": 0, "near_duplicate_check": {"cross_pairs": 0}},
+                       "labels": {"before_loss": "Base model before training (held-out loss)",
+                                  "after_loss": "After training, merged weights (held-out loss; before GGUF quantization)"}}
+                doc.update(over)
+                return doc
+
+            rd_a80, run_a80 = _svc_run80("ft-20261225-000001-aa0001", step_time=True)
+            (rd_a80 / "heldout_eval.json").write_text(json.dumps(_he80(run_a80)), encoding="utf-8")
+            view_a80 = svc80.get_run("ft-20261225-000001-aa0001").get("run") or {}
+            ev_a80 = view_a80.get("eval") or {}
+            cmp_a80 = view_a80.get("compare_before_after") or []
+            ck("pb80_valid_heldout_measured_and_comparison_is_own_run",
+               ev_a80.get("status") == "measured" and ev_a80.get("before_loss") == 3.0 and ev_a80.get("after_loss") == 2.25
+               and ev_a80.get("before_kind") == "base" and ev_a80.get("same_rows_scorer_settings") is True
+               and len(cmp_a80) == 1 and cmp_a80[0].get("run_id") == "ft-20261225-000001-aa0001"
+               and (cmp_a80[0].get("stages") or [{}])[0].get("stage") == "before_training_base"
+               and (cmp_a80[0].get("protocol") or {}).get("same_rows_scorer_settings") is True
+               and (cmp_a80[0].get("protocol") or {}).get("rows") == 10,
+               {"status": ev_a80.get("status"), "own": [c.get("run_id") for c in cmp_a80]})
+
+            # a dry run never attaches the other run's comparison and writes none of its own
+            rd_b80, run_b80 = _svc_run80("ft-20261225-000002-aa0002", engine="dry_run", dry=True)
+            (rd_b80 / "heldout_eval.json").write_text(json.dumps(_he80(run_b80)), encoding="utf-8")
+            view_b80 = svc80.get_run("ft-20261225-000002-aa0002").get("run") or {}
+            ev_b80 = view_b80.get("eval") or {}
+            cmp_b80 = view_b80.get("compare_before_after") or []
+            ck("pb80_dry_run_shows_no_other_run_comparison",
+               ev_b80.get("status") == "dry_run" and "before_loss" not in ev_b80
+               and cmp_b80 == [] and not (comp_dir80 / "ft-20261225-000002-aa0002.json").exists()
+               and (comp_dir80 / "ft-20261225-000001-aa0001.json").is_file(),
+               {"status": ev_b80.get("status"), "attached": [c.get("run_id") for c in cmp_b80]})
+
+            bad_cases80 = {
+                "disjoint_false": ("ft-20261225-000003-aa0003", {"disjoint_check": {"ok": False}}, "disjoint"),
+                "disjoint_missing": ("ft-20261225-000004-aa0004", {"disjoint_check": None}, "disjoint"),
+                "wrong_rows": ("ft-20261225-000005-aa0005", {"rows": 7}, "7 rows but the split has 10"),
+                "wrong_settings": ("ft-20261225-000006-aa0006", {"settings": {"seed": 999, "lr": 0.0002}}, "seed"),
+                "bad_loss": ("ft-20261225-000007-aa0007", {"before_loss": "3.0"}, "before_loss"),
+                "no_scorer": ("ft-20261225-000008-aa0008", {"scorer": ""}, "scorer"),
+                "wrong_format": ("ft-20261225-000009-aa0009", {"format": "made-up"}, "format"),
+            }
+            bad_view80 = {}
+            for tag80, (rid80, over80, want80) in bad_cases80.items():
+                rd80, run80_ = _svc_run80(rid80)
+                doc80 = _he80(run80_)
+                for k80, v80 in over80.items():
+                    if v80 is None:
+                        doc80.pop(k80, None)
+                    else:
+                        doc80[k80] = v80
+                (rd80 / "heldout_eval.json").write_text(json.dumps(doc80), encoding="utf-8")
+                v80 = (svc80.get_run(rid80).get("run") or {}).get("eval") or {}
+                bad_view80[tag80] = (v80.get("status") == "not_measured" and "before_loss" not in v80 and "after_loss" not in v80
+                                     and want80 in str(v80.get("record_error", ""))
+                                     and not (comp_dir80 / (rid80 + ".json")).exists()
+                                     and "not accepted as measured" in str(v80.get("note", "")))
+                if tag80 == "disjoint_false":
+                    df_view80 = v80
+            ck("pb80_invalid_heldout_records_surface_as_not_measured",
+               all(bad_view80.values()) and not (view_b80.get("compare_before_after") or []),
+               {"cases": bad_view80, "disjoint_false_note": str(df_view80.get("note", ""))[:140]})
+
+            rid_h80 = "ft-20261225-000010-aa0010"
+            rd_h80, run_h80 = _svc_run80(rid_h80)
+            before_lab80 = "Resumed checkpoint at step 10 before this session (held-out loss; not the base model)"
+            after_lab80 = "After this session, merged weights (held-out loss; training started from the resumed checkpoint)"
+            he_h80 = _he80(run_h80, before_kind="resumed_checkpoint", before_resumed=True, before_step=10, before_session=2,
+                           before_label=before_lab80, after_label=after_lab80,
+                           labels={"before_loss": before_lab80, "after_loss": after_lab80})
+            (rd_h80 / "heldout_eval.json").write_text(json.dumps(he_h80), encoding="utf-8")
+            view_h80 = svc80.get_run(rid_h80).get("run") or {}
+            ev_h80 = view_h80.get("eval") or {}
+            cmp_h80 = view_h80.get("compare_before_after") or []
+            hb80 = tc80.heldout_labels("Base before", "After base", "ckpt.pt", 10)
+            hb_base80 = tc80.heldout_labels("Base before", "After base", None, 0)
+            trainer_wiring80 = {}
+            for f80 in ("bubba_embed_trainer.py", "bubba_rerank_trainer.py", "bubba_mtp_trainer.py", "bubba_vision_trainer.py"):
+                txt80 = (ROOT / "scripts" / f80).read_text(encoding="utf-8")
+                trainer_wiring80[f80] = "tc.heldout_labels(" in txt80 and "resume_path, start_step" in txt80
+            main_txt80 = (ROOT / "scripts" / "bubba_trainer.py").read_text(encoding="utf-8")
+            ck("pb80_resumed_target_run_labelled_not_as_base",
+               ev_h80.get("status") == "measured" and ev_h80.get("before_kind") == "resumed_checkpoint"
+               and "Resumed checkpoint" in str(ev_h80.get("before_label", "")) and "not the base model" in str(ev_h80.get("before_label", ""))
+               and "not on the base model" in str(ev_h80.get("note", "")) and ev_h80.get("before_step") == 10
+               and len(cmp_h80) == 1 and (cmp_h80[0].get("stages") or [{}])[0].get("stage") == "before_resume_checkpoint"
+               and "not the base model" in str((cmp_h80[0].get("stages") or [{}])[0].get("label", ""))
+               and cmp_h80[0].get("before_kind") == "resumed_checkpoint"
+               and hb80.get("before_kind") == "resumed_checkpoint" and hb80.get("before_resumed") is True
+               and hb80.get("before_step") == 10 and "not the base model" in hb80.get("before_label", "")
+               and "resumed checkpoint" in hb80.get("after_label", "").lower()
+               and hb_base80.get("before_kind") == "base" and hb_base80.get("before_resumed") is False
+               and all(trainer_wiring80.values()) and "None, 0)" in main_txt80,
+               {"kind": ev_h80.get("before_kind"), "label": ev_h80.get("before_label"), "wiring": trainer_wiring80})
+
+            # Fault 10/11: tiny triple split loads; near-duplicate rows stay on one side of the held-out split
+            triple80 = {"query": "How do I list files in a folder?", "positives": ["Use the ls command in a shell."],
+                        "negatives": ["Delete every file in the folder.", "Turn off the computer."]}
+            tdir80 = _p80 / "triple"
+            tdir80.mkdir(parents=True, exist_ok=True)
+            sp_t80 = svc80._write_split(tdir80, "triples", [triple80], 42)
+            t_line80 = json.loads((tdir80 / "train_split.jsonl").read_text(encoding="utf-8").splitlines()[0])
+            t_loaded80 = tc80.load_triples(tdir80 / "train_split.jsonl")
+            rows_nd80 = [f"pass80 held out split row {i}: distinct text about topic number {i * 3 + 5} with words alpha{i} beta{i}" for i in range(31)]
+            near80 = rows_nd80[0] + " today"
+            rows_nd80b = [rows_nd80[0], near80] + rows_nd80[2:]
+            tr_nd80, ev_nd80, meta_nd80 = tc80.make_heldout_split(rows_nd80b, seed=42, holdout_fraction=0.2)
+            nd_meta80 = meta_nd80.get("near_duplicate_check") or {}
+            nd_same_side80 = ((rows_nd80[0] in tr_nd80) and (near80 in tr_nd80)) or ((rows_nd80[0] in ev_nd80) and (near80 in ev_nd80))
+            nd_cross_caught80 = False
+            try:
+                tc80.verify_split_no_overlap([rows_nd80[0]], [near80])
+            except ValueError as e80:
+                nd_cross_caught80 = "near-duplicate" in str(e80).lower()
+            nd_all_same_raised80 = False
+            try:
+                tc80.make_heldout_split([rows_nd80[0] for _ in range(6)], seed=42, holdout_fraction=0.2)
+            except ValueError as e80:
+                nd_all_same_raised80 = "near duplicates" in str(e80).lower() or "non-empty" in str(e80).lower()
+            ck("pb80_tiny_triple_split_loads",
+               sp_t80.get("status") == "too_small" and t_line80.get("positive") == "Use the ls command in a shell."
+               and "positives" not in t_line80 and len(t_loaded80) == 1,
+               {"line": t_line80, "split": sp_t80.get("status")})
+            ck("pb80_near_duplicate_rows_stay_on_one_side_of_split",
+               len(tr_nd80) + len(ev_nd80) == 31 and bool(ev_nd80) and nd_same_side80
+               and nd_meta80.get("cross_pairs") == 0 and "clusters_merged" in nd_meta80
+               and nd_cross_caught80 and nd_all_same_raised80,
+               {"same_side": nd_same_side80, "meta": nd_meta80, "cross_caught": nd_cross_caught80})
+
+            # Fault 12/15: capacity numbers labelled as estimates; page notes, defaults, own-run labels and reports corrected
+            cfg80t = json.loads((ROOT / "config" / "finetune.json").read_text(encoding="utf-8"))
+            cfg_raw80 = (ROOT / "config" / "finetune.json").read_text(encoding="utf-8")
+            tg80 = cfg80t.get("targets") or {}
+            cap_notes80 = {}
+            for k80 in ("main_4b", "embedder_06b", "reranker_06b", "drafter_08b", "drafter_2b", "sidecar_9b", "mtp_4b", "vision_4b"):
+                for f80 in ("method_note", "runs_on_pc_note"):
+                    n80 = str((tg80.get(k80) or {}).get(f80, ""))
+                    if any(u80 in n80 for u80 in (" GB", " MB", "VRAM")):
+                        cap_notes80[k80 + "." + f80] = ("estimate" in n80.lower() or "not measured" in n80.lower()
+                                                        or "measured on disk" in n80.lower())
+            side_quant80 = str(((tg80.get("sidecar_9b") or {}).get("export") or {}).get("quant", ""))
+            side_note80 = str(((tg80.get("sidecar_9b") or {}).get("export") or {}).get("note", ""))
+            js80 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            html80 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            st80 = svc80.step_time_summary()
+            ck("pb80_config_capacity_notes_labelled_and_exact_file_sizes",
+               all(cap_notes80.values()) and len(cap_notes80) >= 10
+               and "estimate" in side_quant80.lower() and "not measured" in side_note80.lower()
+               and "436,417,984 bytes, measured on disk" in str(((tg80.get("mtp_4b") or {}).get("export") or {}).get("files", ""))
+               and "366,894,560 bytes, measured on disk" in str(((tg80.get("vision_4b") or {}).get("export") or {}).get("files", ""))
+               and "436 MB" not in cfg_raw80 and "367 MB" not in cfg_raw80
+               and "fits the 12 GB card easily" not in cfg_raw80,
+               {"notes": cap_notes80})
+            ck("pb80_page_labels_resumed_session_plan_row_and_defaults",
+               "config source listing, not measured here" in js80
+               and "measured in the latest session of run" in js80 and "step time counts only that session" in js80
+               and "a step time for one part was measured, but no total time is shown for the six-set plan" in js80
+               and "stMeasured" in js80 and "cmp.run_id === run.run_id" in js80
+               and "ev.before_kind === 'resumed_checkpoint'" in js80 and "ev.before_label" in js80
+               and "ft-compare" in js80 and "Settings suggestion did not load" in js80
+               and 'id="ft-steps" type="number" min="1" max="100000" step="1" value="120"' in html80
+               and 'id="ft-every" type="number" min="1" max="10000" step="1" value="20"' in html80
+               and "If that pre-merge snapshot fails, the export does not run" in html80
+               and "never deleted by rotation" in html80
+               and "when none existed, it refuses and says which file is left in place" in html80
+               and "on a resumed target run the before loss is measured on the resumed checkpoint and labelled so, not as the base" in html80
+               and "public benchmark guard" in html80
+               and st80.get("measured") is True and (st80.get("by_target") or {}).get("main_4b", {}).get("session") == 2
+               and "latest session" in str(st80.get("note", "")),
+               {"session": (st80.get("by_target") or {}).get("main_4b", {}).get("session"),
+                "note": str(st80.get("note", ""))[:90]})
+            r76_80 = (ROOT / "GamePlan" / "76-finetuner-honesty-audit.md").read_text(encoding="utf-8")
+            r80_80 = (ROOT / "GamePlan" / "80-fix-pass-outside-audit.md").read_text(encoding="utf-8")
+            readme80 = (ROOT / "GamePlan" / "README.md").read_text(encoding="utf-8")
+            vault80 = (ROOT / "vault" / "60 Website" / "Fine-tuner and Benchmarks.md").read_text(encoding="utf-8")
+            ck("pb80_reports_readme_and_vault_corrected",
+               "78-outsider-audit-of-fine-tuner-honesty.md" in r76_80 and "80-fix-pass-outside-audit.md" in r76_80
+               and "Correction (pass 80)" in r76_80 and "958" in r76_80 and "961" in r76_80
+               and all(f"| {i} |" in r80_80 for i in range(1, 16))
+               and "80-fix-pass-outside-audit.md" in readme80
+               and "Pass 80" in vault80 and "958" in vault80 and "estimate" in vault80.lower()
+               and "no active file existed" in vault80.lower(),
+               {"r76": "Correction (pass 80)" in r76_80, "r80_rows": sum(f"| {i} |" in r80_80 for i in range(1, 16)),
+                "vault": "Pass 80" in vault80})
+        except Exception as e80:
+            ck("pb80_no_exception", False, {"error": f"{type(e80).__name__}: {e80}"})
+            res["pb80_traceback"] = traceback.format_exc()
 
         # ===== pass 79: diagnostic suite S2 coding that runs (fake model replies, real temp-folder test runs) =====
         try:
