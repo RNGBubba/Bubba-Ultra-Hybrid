@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import finetune_service as ft  # noqa: E402
+import public_bench as pb  # noqa: E402
 import service_guard as sg  # noqa: E402
 
 RUN_ID_RE = re.compile(r"^bm-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
@@ -206,6 +207,11 @@ def progress_now_text(kind, mode, cur, modes, active_mode):
     test_count = int(cur.get("test_count") or 0)
     check_no = int(cur.get("check_no") or 0)
     check_total = int(cur.get("check_total") or 0)
+    if kind == "public_bench":
+        name = title or "public benchmark"
+        if check_no and check_total:
+            return f"Item {check_no} of {check_total}: {name}"
+        return f"{name}: starting the items."
     if title and test_no:
         if kind == "full_system" and m:
             head = f"Mode {m}, test {test_no} of {test_count}: {title}"
@@ -1021,13 +1027,16 @@ def test_public_def(t):
 
 class BenchmarkService:
     def __init__(self, root, data_dir, upstreams, chat_models=None, finetune_service=None, config_path=None,
-                 ram_limit_gb=19.2):
+                 ram_limit_gb=19.2, public_data_dir=None, public_runs_dir=None):
         self.root = Path(root)
         self.data_dir = Path(data_dir)
         self.upstreams = dict(upstreams or {})
         self.chat_models = list(chat_models or [])
         self.finetune = finetune_service
         self.ram_limit_gb = float(ram_limit_gb or 19.2)
+        self.public_data_dir = Path(public_data_dir) if public_data_dir else (self.root / "benchmarks" / "data")
+        self.public_runs_dir = Path(public_runs_dir) if public_runs_dir else (self.root / "benchmarks" / "runs")
+        self._git_commit_cache = None
         self.config_path = Path(config_path) if config_path else (self.root / "config" / "benchmark-tests.json")
         cfg = read_json(self.config_path)
         if not isinstance(cfg, dict) or not isinstance(cfg.get("tests"), list) or not cfg["tests"]:
@@ -1236,13 +1245,13 @@ class BenchmarkService:
                 return rid
         raise RuntimeError("could not make a unique benchmark run id")
 
-    def _mark_stale_running(self):
-        """Mark runs left as running by an earlier closed website as stopped."""
+    def _mark_stale_dir(self, base, id_re, saver=None):
         fixed = []
-        if not self.runs_dir.is_dir():
+        if not base.is_dir():
             return fixed
-        for d in sorted(self.runs_dir.iterdir(), key=lambda x: x.name):
-            if not d.is_dir() or not RUN_ID_RE.match(d.name):
+        save = saver or self._save_run
+        for d in sorted(base.iterdir(), key=lambda x: x.name):
+            if not d.is_dir() or not id_re.match(d.name):
                 continue
             rec = read_json(d / "run.json")
             if isinstance(rec, dict) and rec.get("state") == "running":
@@ -1250,7 +1259,7 @@ class BenchmarkService:
                 rec["error"] = "Stopped: the website closed before this benchmark run finished. Partial results kept."
                 rec["updated"] = now_iso()
                 try:
-                    self._save_run(d, rec)
+                    save(d, rec)
                     fixed.append(rec.get("run_id") or d.name)
                 except Exception:
                     pass
@@ -1267,6 +1276,11 @@ class BenchmarkService:
                     except Exception:
                         pass
         return fixed
+
+    def _mark_stale_running(self):
+        """Mark runs left as running by an earlier closed website as stopped (system and public folders)."""
+        return (self._mark_stale_dir(self.runs_dir, RUN_ID_RE)
+                + self._mark_stale_dir(self.public_runs_dir, pb.PB_RUN_ID_RE, saver=self._save_public_run))
 
     def progress_state(self, run_id=None, now=None):
         """Live progress for the active run (or the newest run with progress.json).
@@ -1313,21 +1327,40 @@ class BenchmarkService:
                 "progress": build_progress_view(raw, active=active, now=now)}
 
     def _progress_dir_for(self, run_id=None):
+        bases = (self.runs_dir, self.public_runs_dir)
         if run_id:
+            for base in bases:
+                d = base / run_id
+                if (d / PROGRESS_FILE).is_file() or (d / "run.json").is_file():
+                    return d
             return self.runs_dir / run_id
         with self._active_cond:
             active = sorted(self._active, reverse=True)
         if active:
             for rid in active:
-                d = self.runs_dir / rid
-                if d.is_dir():
-                    return d
+                for base in bases:
+                    d = base / rid
+                    if d.is_dir() and (d / PROGRESS_FILE).is_file():
+                        return d
             return None
-        if self.runs_dir.is_dir():
-            for d in sorted(self.runs_dir.iterdir(), key=lambda x: x.name, reverse=True):
-                if d.is_dir() and RUN_ID_RE.match(d.name) and (d / PROGRESS_FILE).is_file():
-                    return d
-        return None
+        best = None
+        best_m = -1.0
+        for base in bases:
+            if not base.is_dir():
+                continue
+            for d in base.iterdir():
+                if not d.is_dir() or not (RUN_ID_RE.match(d.name) or pb.PB_RUN_ID_RE.match(d.name)):
+                    continue
+                p = d / PROGRESS_FILE
+                if not p.is_file():
+                    continue
+                try:
+                    m = p.stat().st_mtime
+                except Exception:
+                    continue
+                if m > best_m:
+                    best_m, best = m, d
+        return best
 
     def cancel_active(self, reason="Stopped when the website closed; partial results kept."):
         """Ask active benchmark runs to stop and reject new runs from now on."""
@@ -2763,3 +2796,279 @@ class BenchmarkService:
                 "rows": rows,
                 "average_base": avg_b, "average_fine_tuned": avg_f, "average_delta": avg_delta,
                 "any_dry_run": any_dry, "note": note}
+
+    # ---------- public benchmarks: compare to published models ----------
+
+    def _git_commit(self):
+        if self._git_commit_cache is None:
+            commit = ""
+            try:
+                import subprocess
+                r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(self.root),
+                                   capture_output=True, text=True, timeout=8)
+                if r.returncode == 0:
+                    commit = (r.stdout or "").strip()
+            except Exception:
+                commit = ""
+            self._git_commit_cache = commit or "unknown"
+        return self._git_commit_cache
+
+    def _new_public_run_id(self):
+        for _ in range(20):
+            rid = "pb-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+            if not (self.public_runs_dir / rid).exists():
+                return rid
+        raise RuntimeError("could not make a unique public benchmark run id")
+
+    def _save_public_run(self, run_dir, record):
+        run_dir.mkdir(parents=True, exist_ok=True)
+        atomic_json(run_dir / "run.json", record)
+        md = pb.render_public_markdown(record)
+        tmp = run_dir / f"run.md.tmp{os.getpid()}"
+        tmp.write_text(md, encoding="utf-8")
+        os.replace(tmp, run_dir / "run.md")
+        return record
+
+    def _public_chat(self, model, messages, max_tokens, timings, timeout=1800):
+        """One chat call through the real stack (llama-swap front door) with thinking mode on."""
+        payload = {"model": model, "messages": messages, "temperature": 0, "seed": 42,
+                   "max_tokens": int(max_tokens), "cache_prompt": False,
+                   "chat_template_kwargs": {"enable_thinking": True}}
+        res = self._post_chat_with_cancel(payload, timeout)
+        if res["status"] != 200 or not isinstance(res["body"], dict):
+            raise RuntimeError(f"llama-swap returned HTTP {res['status']} for model {model}: "
+                               f"{clip_text(str(res.get('error') or res.get('body')), 240)}")
+        body = res["body"]
+        tm = body.get("timings") if isinstance(body.get("timings"), dict) else {}
+        msg = ((body.get("choices") or [{}])[0].get("message") or {})
+        content = msg.get("content") or ""
+        if isinstance(content, list):
+            content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+        elapsed_ms = int(res.get("elapsed_ms") or 0)
+        timings.append({"model": model, "predicted_per_second": tm.get("predicted_per_second"),
+                        "prompt_per_second": tm.get("prompt_per_second"),
+                        "predicted_n": tm.get("predicted_n"), "prompt_n": tm.get("prompt_n"),
+                        "elapsed_s": round(elapsed_ms / 1000.0, 3)})
+        return str(content), elapsed_ms, tm
+
+    def public_bench_state(self):
+        """Reference table, official-dataset status, saved public runs and measured scores for the page."""
+        runs = pb.list_public_runs(self.public_runs_dir)
+        ref = pb.reference_payload(self.root, self.public_data_dir)
+        measured = pb.measured_by_benchmark(runs)
+        for b in ref["benchmarks"]:
+            b["measured"] = measured.get(b["id"])
+        wait = self.gpu_wait_state()
+        return {"ok": True, "time": now_iso(), "reference": ref, "runs": runs,
+                "runs_dir": str(self.public_runs_dir), "data_dir": str(self.public_data_dir),
+                "models": self.known_models(), "ready": bool(wait.get("ready")),
+                "gpu_ready": bool(wait.get("ready")), "gpu_message": wait.get("message"),
+                "reasons": wait.get("reasons") or [], "gpu": wait.get("gpu"),
+                "note": "Public benchmarks use official datasets and official scoring rules. Runs are saved under "
+                        "benchmarks/runs in their own folders; old runs are never overwritten."}
+
+    def start_public_run(self, body):
+        """Start (or resume) one public benchmark run through llama-swap with thinking mode on."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        bench_id = str(body.get("benchmark") or "").strip()
+        bench = pb.benchmark_by_id(bench_id)
+        if not bench.get("runnable"):
+            raise ValueError(f"{bench['title']} cannot run on this PC: {bench.get('reason')}")
+        size = str(body.get("size") or "quick").strip().lower()
+        if size not in ("quick", "full"):
+            raise ValueError("size must be quick or full")
+        model = str(body.get("model") or "").strip()[:120]
+        if not model:
+            raise ValueError("pick a model id from the front door list")
+        raw_label = body.get("label")
+        label = raw_label.strip()[:160] if isinstance(raw_label, str) else ""
+        variant = norm_variant(body.get("variant"))
+        resume_id = body.get("resume_run_id")
+        resume_id = str(resume_id).strip() if resume_id not in (None, "") else None
+        if resume_id and not pb.PB_RUN_ID_RE.match(resume_id):
+            raise ValueError("resume_run_id is not valid")
+        dstat = pb.dataset_status(self.public_data_dir).get(bench_id) or {}
+        if not dstat.get("present"):
+            raise ValueError(f"the {bench['title']} dataset is not on disk; "
+                             f"run python -B scripts/fetch_public_benchmarks.py --only {bench_id}")
+        items = pb.load_items(bench_id, self.public_data_dir)
+        if not items:
+            raise ValueError(f"the {bench['title']} dataset has no items")
+        picked, sample_info = pb.sample_items(bench_id, items, size)
+        resume_rec = None
+        done_ids = set()
+        prior_done = 0
+        prior_correct = 0
+        if resume_id:
+            rd = self.public_runs_dir / resume_id
+            resume_rec = read_json(rd / "run.json")
+            if not isinstance(resume_rec, dict) or resume_rec.get("kind") != "public_bench":
+                raise FileNotFoundError(f"public benchmark run not found: {resume_id}")
+            if resume_rec.get("state") not in ("stopped", "failed"):
+                raise ValueError("only a stopped or failed public benchmark run can be resumed")
+            if (resume_rec.get("benchmark") != bench_id or resume_rec.get("size") != size
+                    or resume_rec.get("model") != model):
+                raise ValueError("resume needs the same benchmark, size and model as the saved run")
+            try:
+                with open(rd / "responses.jsonl", "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        row = json.loads(line)
+                        iid = row.get("item_id")
+                        if iid and iid not in done_ids:
+                            done_ids.add(iid)
+                            prior_done += 1
+                            prior_correct += 1 if row.get("correct") else 0
+            except FileNotFoundError:
+                pass
+        wait = self.gpu_wait_state()
+        if not wait.get("ready"):
+            return {"ok": False, "stack_not_ready": True, "busy": False, "error": wait.get("message"),
+                    "reasons": wait.get("reasons") or [wait.get("message") or "GPU is not ready"],
+                    "gpu": wait.get("gpu"), "dry_run_available": False,
+                    "note": "Nothing ran and no run record was made."}
+        listed = self.known_models()
+        if model not in listed:
+            err = (f"model {model!r} is not in the llama-swap model list"
+                   + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
+                   + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab.")
+            return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                    "note": "Nothing ran and no run record was made."}
+        self.public_runs_dir.mkdir(parents=True, exist_ok=True)
+        if resume_rec:
+            run_id = resume_id
+            run_dir = self.public_runs_dir / run_id
+            created = resume_rec.get("created") or now_iso()
+        else:
+            run_id = self._new_public_run_id()
+            run_dir = self.public_runs_dir / run_id
+            created = now_iso()
+        try:
+            self._register_run(run_id, False)
+        except BenchmarkBusy as e:
+            return {"ok": False, "busy": True,
+                    "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                             "nothing ran and no run record was made.",
+                    "reasons": [str(e)], "dry_run_available": False,
+                    "note": "Nothing ran and no run record was made."}
+        t0 = time.perf_counter()
+        created_iso = now_iso()
+        man_sha = ""
+        try:
+            man_sha = hashlib.sha256((self.public_data_dir / bench_id / "manifest.json").read_bytes()).hexdigest()
+        except Exception:
+            man_sha = ""
+        fresh_items = [it for it in picked if it["id"] not in done_ids]
+        if bench_id == "ifeval":
+            scorer_name = "IFEval official strict prompt-level accuracy (google-research instruction_following_eval)"
+        elif bench_id.startswith("hmmt_"):
+            scorer_name = "HMMT boxed final answer match"
+        else:
+            scorer_name = "multiple-choice answer letter exact match"
+        record = {
+            "format": "bubba-public-benchmark-run-v2", "kind": "public_bench",
+            "run_id": run_id, "created": created, "updated": created_iso, "date": created_iso.replace("T", " "),
+            "benchmark": bench_id, "benchmark_title": bench["title"], "category": bench.get("category") or "",
+            "size": size, "sample": dict(sample_info),
+            "model": model, "variant": variant, "quant": None,
+            "quant_note": "llama-swap serves the configured model file for this model id; the runner does not load or inspect the file.",
+            "thinking": True,
+            "sampling": {"temperature": 0, "seed": 42, "pass_at": 1,
+                         "max_tokens": pb.max_tokens_for(bench_id), "top_p": "model default",
+                         "chat_template_kwargs": {"enable_thinking": True}},
+            "prompt_style": "zero-shot with the answer-format line recommended on the Qwen model card",
+            "context": {"sent": None,
+                        "note": "No context override is sent; llama-swap applies the context size configured for its model group."},
+            "scorer": {"name": scorer_name, "version": pb.SCORER_VERSION, "official": True,
+                       "note": bench.get("scoring") or ""},
+            "project_commit": self._git_commit(),
+            "dataset": {"revision": dstat.get("revision") or "", "manifest_sha256": man_sha,
+                        "item_count": len(items), "source_url": dstat.get("source_url") or "",
+                        "licence": dstat.get("licence") or ""},
+            "label": label, "resumed_from": prior_done if resume_rec else 0,
+            "state": "running", "error": None,
+            "items_done": prior_done, "items_total": len(picked), "correct": prior_correct,
+            "score": None,
+            "partial_score": round(100.0 * prior_correct / max(1, len(picked)), 2) if prior_done else None,
+            "score_note": ("Quick sample: not comparable with the leaderboard." if sample_info.get("is_sample") else ""),
+            "responses_file": str(run_dir / "responses.jsonl"), "progress_file": str(run_dir / "progress.json"),
+            "elapsed_s": None, "timings": [],
+        }
+        test_title = f"{bench['title']} ({pb.size_label(size)}, {len(picked)} items)"
+        prog = RunProgress(run_dir, run_id, "public_bench", len(picked), 1, modes=[], mode="",
+                           dry_run=False, model=model, label=label)
+        state = "failed"
+        try:
+            self._save_public_run(run_dir, record)
+            prog.begin_test(1, 1, bench_id, test_title, check_total=len(picked))
+            if prior_done:
+                prog.add_checks(prior_correct, prior_done, test_no=1, test_count=1, test_id=bench_id,
+                                test_title=test_title, check_no=prior_done, check_total=len(picked))
+            responses_path = run_dir / "responses.jsonl"
+            done = prior_done
+            correct = prior_correct
+            with open(responses_path, "a", encoding="utf-8") as resp_f:
+                for it in fresh_items:
+                    self._check_cancel()
+                    messages = pb.build_messages(bench_id, it)
+                    content, elapsed_ms, _tm = self._public_chat(model, messages, pb.max_tokens_for(bench_id),
+                                                                 record["timings"])
+                    ok, detail = pb.score_item(bench_id, it, content, self.root)
+                    done += 1
+                    correct += 1 if ok else 0
+                    row = {"item_no": done, "item_id": it["id"], "correct": bool(ok),
+                           "elapsed_ms": elapsed_ms, "answer": str(content)[:4000]}
+                    row.update(detail or {})
+                    resp_f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    resp_f.flush()
+                    prog.add_checks(1 if ok else 0, 1, elapsed_s=round(elapsed_ms / 1000.0, 3),
+                                    test_no=1, test_count=1, test_id=bench_id, test_title=test_title,
+                                    check_no=done, check_total=len(picked))
+                    record["items_done"] = done
+                    record["correct"] = correct
+                    record["partial_score"] = round(100.0 * correct / max(1, len(picked)), 2)
+                    record["updated"] = now_iso()
+                    record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+                    self._save_public_run(run_dir, record)
+                    if self._shutdown_event.is_set():
+                        raise BenchmarkCancelled(self._cancel_reason())
+            prog.test_finished()
+            record["state"] = "complete"
+            record["score"] = round(100.0 * correct / max(1, len(picked)), 2)
+            record["error"] = None
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            self._save_public_run(run_dir, record)
+            state = "complete"
+        except BenchmarkCancelled as e:
+            record["state"] = "stopped"
+            record["error"] = str(e) or self._cancel_reason()
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            self._save_public_run(run_dir, record)
+            state = "stopped"
+        except Exception as e:
+            record["state"] = "failed"
+            record["error"] = f"{type(e).__name__}: {e}"
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            self._save_public_run(run_dir, record)
+            state = "failed"
+        finally:
+            prog.finish(record["state"], record.get("error"))
+            with self._active_cond:
+                self._active.discard(run_id)
+                self._active_gpu.discard(run_id)
+                self._active_cond.notify_all()
+        out = {"ok": state == "complete", "run": record, "run_file": str(run_dir / "run.json"),
+               "markdown_file": str(run_dir / "run.md"), "kind": "public_bench",
+               "progress": self.progress_state(run_id=run_id).get("progress")}
+        if state != "complete":
+            out["stopped"] = state == "stopped"
+            out["upstream_error"] = state == "failed"
+            out["error"] = (f"Public benchmark run stopped and saved: {record.get('error')}" if state == "stopped"
+                            else f"Public benchmark run failed and was saved as failed: {record.get('error')}")
+        return out
