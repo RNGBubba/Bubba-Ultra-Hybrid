@@ -1,0 +1,757 @@
+#!/usr/bin/env python3
+"""Public benchmarks: official datasets, official scorers, published-model reference table.
+
+This module holds no model, loads no torch and starts no GPU work. It provides:
+  - the catalog of public benchmarks the published models report on, with the
+    exact published score, mode, source URL and fetch date for each model
+    (blank where the official card publishes no number);
+  - dataset loaders for the benchmarks that can run offline on this PC;
+  - prompt builders and scorers (official IFEval scorer from google-research is
+    vendored under benchmarks/vendor; multiple-choice and integer-answer rules
+    follow the benchmark's own published answer format);
+  - helpers for Quick samples, measured-score lookup and the compare payload.
+
+The per-part tests and the Full system run on the site are separate: they are
+the project's own system checks and stay as they are.
+"""
+import csv
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCORER_VERSION = "pb72-1"
+REFERENCE_FETCHED = "2026-12-25"
+QUICK_SEED = 20261225
+PB_RUN_ID_RE = re.compile(r"^pb-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
+LETTERS = "ABCDEFGHIJ"
+
+# ---------------------------------------------------------------------------
+# Models on the graph. Order follows the owner's request: our model first,
+# then the base model and its neighbours, then the previous generation.
+# ---------------------------------------------------------------------------
+MODELS = [
+    {"id": "bubba", "label": "Bubba 4B (this PC)", "ours": True},
+    {"id": "qwen3.5-4b", "label": "Qwen3.5-4B (base)", "ours": False},
+    {"id": "qwen3.5-9b", "label": "Qwen3.5-9B", "ours": False},
+    {"id": "qwen3.5-2b", "label": "Qwen3.5-2B", "ours": False},
+    {"id": "qwen3.5-0.8b", "label": "Qwen3.5-0.8B", "ours": False},
+    {"id": "ornith-1.5-9b", "label": "Ornith-1.5-9B", "ours": False},
+    {"id": "qwen3-4b-2507", "label": "Qwen3-4B-2507 (thinking)", "ours": False},
+]
+MODEL_IDS = [m["id"] for m in MODELS]
+
+# Official model cards and launch pages the numbers were read from (fetched 2026-12-25).
+SOURCES = {
+    "qwen3.5-4b": {"label": "huggingface.co/Qwen/Qwen3.5-4B", "url": "https://huggingface.co/Qwen/Qwen3.5-4B",
+                   "what": "Qwen3.5-4B model card"},
+    "qwen3.5-9b": {"label": "huggingface.co/Qwen/Qwen3.5-9B", "url": "https://huggingface.co/Qwen/Qwen3.5-9B",
+                   "what": "Qwen3.5-9B model card"},
+    "qwen3.5-2b": {"label": "huggingface.co/Qwen/Qwen3.5-2B", "url": "https://huggingface.co/Qwen/Qwen3.5-2B",
+                   "what": "Qwen3.5-2B model card"},
+    "qwen3.5-0.8b": {"label": "huggingface.co/Qwen/Qwen3.5-0.8B", "url": "https://huggingface.co/Qwen/Qwen3.5-0.8B",
+                     "what": "Qwen3.5-0.8B model card"},
+    "qwen3.5-2b-qwen3-4b": {"label": "huggingface.co/Qwen/Qwen3.5-2B (Qwen3-4B-2507 column)",
+                            "url": "https://huggingface.co/Qwen/Qwen3.5-2B",
+                            "what": "Qwen3.5-2B model card, Qwen3-4B-2507 column (Thinking rows)"},
+    "qwen3-4b-thinking": {"label": "huggingface.co/Qwen/Qwen3-4B-Thinking-2507",
+                          "url": "https://huggingface.co/Qwen/Qwen3-4B-Thinking-2507",
+                          "what": "Qwen3-4B-Thinking-2507 model card"},
+    "ornith-card": {"label": "huggingface.co/ornith-ai/Ornith-1.5-9B",
+                    "url": "https://huggingface.co/ornith-ai/Ornith-1.5-9B",
+                    "what": "Ornith-1.5-9B model card"},
+}
+
+MODE_THINKING = "thinking"
+MODE_THINKING_UNLABELLED = "thinking (default; card table does not label the mode)"
+MODE_NOT_STATED = "not stated on the card"
+
+MODE_NOTE_QWEN35 = ("The Qwen3.5-4B and Qwen3.5-9B cards do not label the mode of their language table. "
+                    "The cards say Qwen3.5 thinks by default, so their rows are shown as thinking.")
+MODE_NOTE_ORNITH = ("The Ornith-1.5-9B card gives harness settings (for example OpenHands with temperature 1.0 for coding rows) "
+                    "and averages five runs; it does not state a thinking mode.")
+
+
+def _score(text, mode, source, note=""):
+    """One published score. text is the exact string printed on the card; never rounded or estimated."""
+    return {"score": float(text), "display": str(text), "mode": mode, "source": source, "note": note}
+
+
+# ---------------------------------------------------------------------------
+# Published scores. Every non-empty entry is copied from the official card, with
+# the card's exact number string. Benchmarks the card does not publish stay out
+# of the dict and render as blank ("not published").
+# ---------------------------------------------------------------------------
+REFERENCE = {
+    "gpqa_diamond": {
+        "qwen3.5-4b": _score("76.2", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("81.7", MODE_THINKING_UNLABELLED, "qwen3.5-9b",
+                              "The Ornith-1.5-9B card's Qwen3.5-9B column agrees (81.7)."),
+        "qwen3.5-2b": _score("51.6", MODE_THINKING, "qwen3.5-2b",
+                              "The card row is labelled GPQA (Thinking), not GPQA Diamond; the HF evaluation-results "
+                              "box on the same card page shows GPQA Diamond 44.95 (linked community result). Both are shown."),
+        "qwen3.5-0.8b": _score("11.9", MODE_THINKING, "qwen3.5-0.8b"),
+        "ornith-1.5-9b": _score("86.4", MODE_NOT_STATED, "ornith-card",
+                                 "The model card and the ornith.ai blog agree (86.4)."),
+        "qwen3-4b-2507": _score("65.8", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Qwen3-4B-2507 column, Thinking row; the Qwen3-4B-Thinking-2507 card agrees (65.8)."),
+    },
+    "mmlu_pro": {
+        "qwen3.5-4b": _score("79.1", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("82.5", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("66.5", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("42.3", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("74.0", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row; the Qwen3-4B-Thinking-2507 card agrees (74.0). The Qwen3-4B-Instruct-2507 "
+                                 "card (non-thinking) shows 69.6."),
+    },
+    "mmlu_redux": {
+        "qwen3.5-4b": _score("88.8", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("91.1", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("79.6", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("59.5", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("86.1", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row; the Qwen3-4B-Instruct-2507 card (non-thinking) shows 84.2."),
+    },
+    "supergpqa": {
+        "qwen3.5-4b": _score("52.9", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("58.2", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("37.5", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("21.3", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("47.8", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row; the Qwen3-4B-Instruct-2507 card (non-thinking) shows 42.8."),
+    },
+    "ifeval": {
+        "qwen3.5-4b": _score("89.8", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("91.5", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("78.6", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("44.0", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("87.4", MODE_THINKING, "qwen3-4b-thinking",
+                                 "Thinking-2507 card; the Qwen3-4B-Instruct-2507 card (non-thinking) shows 83.4."),
+    },
+    "hmmt_feb_2025": {
+        "qwen3.5-4b": _score("74.0", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("83.2", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("22.9", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3-4b-2507": _score("57.5", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row, HMMT Feb 25. The Qwen3-4B-Thinking-2507 card reports HMMT25 55.5 overall "
+                                 "(a different aggregation). Both are shown."),
+    },
+    "hmmt_nov_2025": {
+        "qwen3.5-4b": _score("76.8", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("82.9", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("19.6", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3-4b-2507": _score("69.6", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row, HMMT Nov 25. The Qwen3-4B-Thinking-2507 card reports HMMT25 55.5 overall "
+                                 "(a different aggregation). Both are shown."),
+    },
+    "aa_lcr": {
+        "qwen3.5-4b": _score("57.0", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("63.0", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("25.6", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("4.7", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("32.0", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row on the Qwen3.5-2B card (Qwen3-4B-2507 column)."),
+    },
+    "longbench_v2": {
+        "qwen3.5-4b": _score("50.0", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("55.2", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("38.7", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("26.1", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("42.8", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row on the Qwen3.5-2B card (Qwen3-4B-2507 column)."),
+    },
+    "ifbench": {
+        "qwen3.5-4b": _score("59.2", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("64.5", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("41.3", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("21.0", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("50.4", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row on the Qwen3.5-2B card (Qwen3-4B-2507 column)."),
+    },
+    "multichallenge": {
+        "qwen3.5-4b": _score("49.0", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("54.5", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("33.7", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("18.9", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("41.7", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row on the Qwen3.5-2B card (Qwen3-4B-2507 column)."),
+    },
+    "livecodebench_v6": {
+        "qwen3.5-4b": _score("55.8", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("65.6", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3-4b-2507": _score("55.2", MODE_THINKING, "qwen3-4b-thinking",
+                                 "Thinking-2507 card, labelled LiveCodeBench v6 (25.02-25.05). The Qwen3-4B-Instruct-2507 "
+                                 "card (non-thinking) shows 35.1."),
+    },
+    "ojbench": {
+        "qwen3.5-4b": _score("24.1", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("29.2", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3-4b-2507": _score("17.9", MODE_THINKING, "qwen3-4b-thinking",
+                                 "Thinking-2507 card."),
+    },
+    "bfcl_v4": {
+        "qwen3.5-4b": _score("50.3", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("66.1", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("43.6", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("25.3", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("39.9", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row on the Qwen3.5-2B card (Qwen3-4B-2507 column). The Qwen3-4B-Thinking-2507 "
+                                 "card lists BFCL-v3 71.2 instead (a different version)."),
+    },
+    "tau2_bench": {
+        "qwen3.5-4b": _score("79.9", MODE_THINKING_UNLABELLED, "qwen3.5-4b"),
+        "qwen3.5-9b": _score("79.1", MODE_THINKING_UNLABELLED, "qwen3.5-9b"),
+        "qwen3.5-2b": _score("48.8", MODE_THINKING, "qwen3.5-2b"),
+        "qwen3.5-0.8b": _score("11.6", MODE_THINKING, "qwen3.5-0.8b"),
+        "qwen3-4b-2507": _score("43.2", MODE_THINKING, "qwen3.5-2b-qwen3-4b",
+                                 "Thinking row on the Qwen3.5-2B card (Qwen3-4B-2507 column). The Qwen3-4B-Thinking-2507 "
+                                 "card splits TAU2 into retail 53.5, airline 58.0 and telecom 27.2."),
+    },
+    "hle": {
+        "qwen3.5-9b": _score("14.7", MODE_NOT_STATED, "ornith-card",
+                              "Qwen3.5-9B column of the Ornith-1.5-9B model card (HLE no tools; with tools 24.5)."),
+        "ornith-1.5-9b": _score("20.2", MODE_NOT_STATED, "ornith-card",
+                                 "HLE (no tools); the card also reports HLE with tools 30.5. HLE was used with Claude 4.6 Opus as judge."),
+    },
+    "swe_bench_verified": {
+        "qwen3.5-9b": _score("53.2", MODE_NOT_STATED, "ornith-card",
+                              "Qwen3.5-9B column of the Ornith-1.5-9B model card."),
+        "ornith-1.5-9b": _score("70.6", MODE_NOT_STATED, "ornith-card",
+                                 "Evaluated with the OpenHands harness (temperature 1.0, top_p 0.95, 256k context)."),
+    },
+    "terminal_bench_2_1": {
+        "qwen3.5-9b": _score("21.3", MODE_NOT_STATED, "ornith-card",
+                              "Qwen3.5-9B column of the Ornith-1.5-9B model card, Terminus-2 harness (Claude Code harness 18.9)."),
+        "ornith-1.5-9b": _score("46.2", MODE_NOT_STATED, "ornith-card",
+                                 "Terminus-2 harness; the card also reports 47 with the Claude Code harness."),
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Benchmark catalog. Runnable benchmarks have an official public dataset and a
+# scorer that works offline here. The rest say in plain words why not.
+# ---------------------------------------------------------------------------
+BENCHMARKS = [
+    {"id": "gpqa_diamond", "title": "GPQA Diamond", "category": "Science questions", "runnable": True,
+     "quick_n": 50, "full_expected": 198, "licence": "CC BY 4.0",
+     "source_label": "github.com/idavidrein/gpqa", "source_url": "https://github.com/idavidrein/gpqa",
+     "scoring": "4-way multiple choice. The answer letter must match the gold option. The gold answer sits at a fixed "
+                "position per question (a hash of the question text), the same mix as the paper's randomized order.",
+     "data_note": "Official dataset.zip (gpqa_diamond.csv, 198 rows) from the pinned commit."},
+    {"id": "mmlu_pro", "title": "MMLU-Pro", "category": "Knowledge and reasoning", "runnable": True,
+     "quick_n": 100, "full_expected": 12032, "licence": "MIT",
+     "source_label": "huggingface.co/datasets/TIGER-Lab/MMLU-Pro",
+     "source_url": "https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro",
+     "scoring": "Multiple choice with up to 10 options. The answer letter must match the gold option.",
+     "data_note": "Official test split parquet, 12,032 questions."},
+    {"id": "mmlu_redux", "title": "MMLU-Redux 2.0", "category": "Knowledge", "runnable": True,
+     "quick_n": 100, "full_expected": 5700, "licence": "CC BY 4.0",
+     "source_label": "huggingface.co/datasets/edinburgh-dawg/mmlu-redux-2.0",
+     "source_url": "https://huggingface.co/datasets/edinburgh-dawg/mmlu-redux-2.0",
+     "scoring": "4-way multiple choice. The answer letter must match the gold option.",
+     "data_note": "Official corrected MMLU-Redux 2.0 release, 57 subjects, 5,700 questions."},
+    {"id": "supergpqa", "title": "SuperGPQA", "category": "Graduate knowledge", "runnable": True,
+     "quick_n": 100, "full_expected": 26529, "licence": "ODC-BY",
+     "source_label": "huggingface.co/datasets/m-a-p/SuperGPQA",
+     "source_url": "https://huggingface.co/datasets/m-a-p/SuperGPQA",
+     "scoring": "10-way multiple choice. The answer letter must match the gold option.",
+     "data_note": "Official SuperGPQA-all.jsonl, 26,529 questions across 285 disciplines."},
+    {"id": "ifeval", "title": "IFEval", "category": "Instruction following", "runnable": True,
+     "quick_n": 100, "full_expected": 541, "licence": "Apache-2.0",
+     "source_label": "huggingface.co/datasets/google/IFEval",
+     "source_url": "https://huggingface.co/datasets/google/IFEval",
+     "scoring": "Official google-research IFEval scorer (vendored at a pinned commit): strict prompt-level accuracy, "
+                "so every verifiable instruction in the prompt must pass. The prompt is sent verbatim.",
+     "data_note": "Official 541 prompts; 25 instruction types checked by the official scorer."},
+    {"id": "hmmt_feb_2025", "title": "HMMT February 2025", "category": "Competition math", "runnable": True,
+     "quick_n": 10, "full_expected": 30, "licence": "CC BY-NC-SA 4.0",
+     "source_label": "huggingface.co/datasets/MathArena/hmmt_feb_2025",
+     "source_url": "https://huggingface.co/datasets/MathArena/hmmt_feb_2025",
+     "scoring": "Final answer in \\boxed{} must equal the gold answer (integer or exact text after simple cleanup).",
+     "data_note": "MathArena public set: the 30 HMMT February 2025 problems with gold answers."},
+    {"id": "hmmt_nov_2025", "title": "HMMT November 2025", "category": "Competition math", "runnable": True,
+     "quick_n": 10, "full_expected": 30, "licence": "CC BY-NC-SA 4.0",
+     "source_label": "huggingface.co/datasets/MathArena/hmmt_nov_2025",
+     "source_url": "https://huggingface.co/datasets/MathArena/hmmt_nov_2025",
+     "scoring": "Final answer in \\boxed{} must equal the gold answer (integer or exact text after simple cleanup).",
+     "data_note": "MathArena public set: the 30 HMMT November 2025 problems with gold answers."},
+    {"id": "aa_lcr", "title": "AA-LCR", "category": "Long context", "runnable": False,
+     "source_label": "Artificial Analysis AA-LCR", "source_url": "",
+     "reason": "Each task carries about 100k tokens of documents. That does not fit beside a 4B Q4 model on a 12 GB "
+               "card, so it cannot run at the published setting."},
+    {"id": "longbench_v2", "title": "LongBench v2", "category": "Long context", "runnable": False,
+     "source_label": "LongBench v2 (THUDM)", "source_url": "",
+     "reason": "Questions carry very long documents (average over 100k tokens, up to about 2M words). That does not "
+               "fit beside the model on a 12 GB card, so it cannot run at the published setting."},
+    {"id": "ifbench", "title": "IFBench", "category": "Instruction following", "runnable": False,
+     "source_label": "IFBench (AllenAI)", "source_url": "",
+     "reason": "The official IFBench checker package (AllenAI) is not installed here and its extra instruction "
+               "checkers need more setup; it was not run in this pass."},
+    {"id": "multichallenge", "title": "MultiChallenge",
+     "category": "Conversation", "runnable": False,
+     "source_label": "MultiChallenge", "source_url": "",
+     "reason": "Official scoring uses an LLM judge (GPT-4). There is no paid API and no local judge model is used, "
+               "so it cannot run locally."},
+    {"id": "livecodebench_v6", "title": "LiveCodeBench v6", "category": "Coding", "runnable": False,
+     "source_label": "LiveCodeBench v6", "source_url": "",
+     "reason": "Needs sandboxed code execution against the official test cases with time and memory limits. The "
+               "official harness is built for Linux and containers (no Docker here), so it cannot run locally."},
+    {"id": "ojbench", "title": "OJBench", "category": "Coding", "runnable": False,
+     "source_label": "OJBench", "source_url": "",
+     "reason": "Needs sandboxed execution of competitive-programming solutions against official test cases (a Linux "
+               "judge, no Docker here), so it cannot run locally."},
+    {"id": "bfcl_v4", "title": "BFCL-V4", "category": "Tool calling", "runnable": False,
+     "source_label": "Berkeley Function Calling Leaderboard V4", "source_url": "",
+     "reason": "BFCL V4 runs multi-turn tool calling against live tool environments and stateful APIs, and its "
+               "agentic parts need web search. It cannot run offline here."},
+    {"id": "tau2_bench", "title": "TAU2-Bench", "category": "Agents", "runnable": False,
+     "source_label": "TAU2-Bench", "source_url": "",
+     "reason": "Needs a user-simulator model (a second LLM that plays the customer) and domain tool servers. One "
+               "local model cannot play both sides, so it cannot run locally."},
+    {"id": "hle", "title": "HLE (no tools)", "category": "Expert questions", "runnable": False,
+     "source_label": "Humanity's Last Exam", "source_url": "",
+     "reason": "The official dataset (cais/hle) is gated on Hugging Face (login and access approval) and the card's "
+               "own run used an LLM judge; it cannot run locally."},
+    {"id": "swe_bench_verified", "title": "SWE-bench Verified", "category": "Coding agent", "runnable": False,
+     "source_label": "SWE-bench Verified", "source_url": "",
+     "reason": "Needs Docker, a repository image per task and an agent harness with many GB of images and long "
+               "runs. There is no Docker here, so it cannot run locally."},
+    {"id": "terminal_bench_2_1", "title": "Terminal-Bench 2.1", "category": "Coding agent", "runnable": False,
+     "source_label": "Terminal-Bench 2.1", "source_url": "",
+     "reason": "Needs Docker, a 4-hour agent run per task and a harness (Terminus-2 or Claude Code). There is no "
+               "Docker here, so it cannot run locally."},
+]
+BENCH_BY_ID = {b["id"]: b for b in BENCHMARKS}
+RUNNABLE = [b["id"] for b in BENCHMARKS if b.get("runnable")]
+
+CHART_NOTES = [
+    "Published numbers come from the official model cards in thinking mode at full precision.",
+    "Our number is a Bubba 4B Q4_K_M file on a 12 GB RTX 3060 with its own context limit, so the bars are a guide, not an official leaderboard result.",
+    "A Quick run is a fixed-seed sample: its score is shown as a sample and is not leaderboard comparable.",
+    "Blank means the official card publishes no score for that model and benchmark. Nothing is estimated or filled in.",
+]
+
+
+def benchmark_by_id(bench_id):
+    b = BENCH_BY_ID.get(str(bench_id or "").strip())
+    if not b:
+        raise ValueError(f"unknown public benchmark {bench_id!r}")
+    return b
+
+
+def size_label(size):
+    return "Quick sample" if size == "quick" else "Full set"
+
+
+def reference_rows(bench_id):
+    """One row per model in MODELS order. Missing published scores are None (blank, never zero)."""
+    ref = REFERENCE.get(bench_id) or {}
+    rows = []
+    for m in MODELS:
+        if m["ours"]:
+            rows.append({"model": m["id"], "label": m["label"], "ours": True, "published": False,
+                         "score": None, "display": "", "mode": "", "note": "",
+                         "source_label": "", "source_url": ""})
+            continue
+        e = ref.get(m["id"])
+        if isinstance(e, dict):
+            src = SOURCES.get(e["source"], {})
+            rows.append({"model": m["id"], "label": m["label"], "ours": False, "published": True,
+                         "score": e["score"], "display": e["display"], "mode": e["mode"],
+                         "note": e.get("note") or "", "source_label": src.get("label", ""),
+                         "source_url": src.get("url", ""),
+                         "source_what": src.get("what", "")})
+        else:
+            rows.append({"model": m["id"], "label": m["label"], "ours": False, "published": False,
+                         "score": None, "display": "", "mode": "", "note": "",
+                         "source_label": "", "source_url": ""})
+    return rows
+
+
+def dataset_status(data_dir):
+    """Presence and manifest facts for each runnable dataset (reads manifest.json only)."""
+    data_dir = Path(data_dir)
+    out = {}
+    for b in BENCHMARKS:
+        bid = b["id"]
+        if not b.get("runnable"):
+            out[bid] = {"present": False, "runnable": False, "items": None}
+            continue
+        d = data_dir / bid
+        man_path = d / "manifest.json"
+        try:
+            man = json.loads(man_path.read_text(encoding="utf-8"))
+        except Exception:
+            man = None
+        files = (man or {}).get("files") or {}
+        present = bool(man) and all((d / name).is_file() for name in files)
+        out[bid] = {
+            "present": present, "runnable": True,
+            "items": int(man.get("item_count") or 0) if man else None,
+            "items_expected": b.get("full_expected"),
+            "revision": (man or {}).get("revision") or "",
+            "licence": (man or {}).get("licence") or b.get("licence") or "",
+            "downloaded": (man or {}).get("downloaded") or "",
+            "source_url": (man or {}).get("source_url") or "",
+            "files": sorted(files.keys()),
+        }
+    return out
+
+
+def reference_payload(root, data_dir):
+    """Everything the page needs for the compare chart and table (no measured scores here)."""
+    root = Path(root)
+    status = dataset_status(data_dir)
+    benches = []
+    for b in BENCHMARKS:
+        bid = b["id"]
+        st = status.get(bid) or {}
+        benches.append({
+            "id": bid, "title": b["title"], "category": b["category"], "runnable": bool(b.get("runnable")),
+            "reason": b.get("reason") or "", "quick_n": b.get("quick_n"), "full_expected": b.get("full_expected"),
+            "licence": b.get("licence") or "", "scoring": b.get("scoring") or "", "data_note": b.get("data_note") or "",
+            "source_label": b.get("source_label") or "", "source_url": b.get("source_url") or "",
+            "data_present": bool(st.get("present")), "items": st.get("items"),
+            "revision": st.get("revision") or "", "downloaded": st.get("downloaded") or "",
+            "rows": reference_rows(bid),
+        })
+    return {"fetched": REFERENCE_FETCHED, "scorer_version": SCORER_VERSION,
+            "models": MODELS, "sources": SOURCES, "benchmarks": benches,
+            "notes": list(CHART_NOTES), "mode_notes": {"qwen": MODE_NOTE_QWEN35, "ornith": MODE_NOTE_ORNITH}}
+
+
+# ---------------------------------------------------------------------------
+# Dataset loaders (offline; files in benchmarks/data/<benchmark>/)
+# ---------------------------------------------------------------------------
+
+def _read_jsonl(path):
+    out = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                out.append(json.loads(line))
+    return out
+
+
+def load_items(bench_id, data_dir):
+    """Load the official items into one common shape: id, question/prompt, choices, gold answer."""
+    bench = benchmark_by_id(bench_id)
+    if not bench.get("runnable"):
+        raise ValueError(f"{bench['title']} cannot run on this PC: {bench.get('reason')}")
+    d = Path(data_dir) / bench_id
+    if bench_id == "gpqa_diamond":
+        path = d / "gpqa_diamond.csv"
+        items = []
+        with open(path, "r", encoding="utf-8", newline="") as f:
+            for i, r in enumerate(csv.DictReader(f), 1):
+                q = (r.get("Question") or "").strip()
+                correct = (r.get("Correct Answer") or "").strip()
+                wrong = [(r.get("Incorrect Answer 1") or "").strip(), (r.get("Incorrect Answer 2") or "").strip(),
+                         (r.get("Incorrect Answer 3") or "").strip()]
+                pos = int(hashlib.sha256(q.encode("utf-8")).hexdigest()[:8], 16) % 4
+                choices = []
+                wi = 0
+                for k in range(4):
+                    if k == pos:
+                        choices.append(correct)
+                    else:
+                        choices.append(wrong[wi])
+                        wi += 1
+                items.append({"id": f"gpqa-{i:03d}", "question": q, "choices": choices, "answer_index": pos,
+                              "category": (r.get("Subdomain") or "").strip()})
+        return items
+    if bench_id == "mmlu_pro":
+        items = []
+        for r in _read_jsonl(d / "test.jsonl"):
+            items.append({"id": f"mmlu-pro-{r.get('question_id')}", "question": r.get("question"),
+                          "choices": list(r.get("options") or []), "answer_index": int(r.get("answer_index")),
+                          "category": r.get("category") or ""})
+        return items
+    if bench_id == "mmlu_redux":
+        items = []
+        for r in _read_jsonl(d / "test.jsonl"):
+            items.append({"id": f"mmlu-redux-{r.get('subject')}-{int(r.get('no') or 0):03d}",
+                          "question": r.get("question"), "choices": list(r.get("choices") or []),
+                          "answer_index": int(r.get("answer")), "category": r.get("subject") or ""})
+        return items
+    if bench_id == "supergpqa":
+        items = []
+        for r in _read_jsonl(d / "SuperGPQA-all.jsonl"):
+            letter = str(r.get("answer_letter") or "").strip().upper()
+            ans = LETTERS.find(letter[:1]) if letter else -1
+            if ans < 0:
+                ans = int(r.get("answer_index", -1))
+            items.append({"id": f"supergpqa-{r.get('uuid')}", "question": r.get("question"),
+                          "choices": list(r.get("options") or []), "answer_index": ans,
+                          "category": r.get("discipline") or ""})
+        return items
+    if bench_id == "ifeval":
+        items = []
+        for r in _read_jsonl(d / "ifeval_input_data.jsonl"):
+            items.append({"id": f"ifeval-{r.get('key')}", "key": r.get("key"), "prompt": r.get("prompt"),
+                          "instruction_id_list": list(r.get("instruction_id_list") or []),
+                          "kwargs": list(r.get("kwargs") or [])})
+        return items
+    if bench_id in ("hmmt_feb_2025", "hmmt_nov_2025"):
+        raw = json.loads((d / "problems.json").read_text(encoding="utf-8"))
+        items = []
+        for r in raw:
+            items.append({"id": f"{bench_id}-{int(r.get('problem_idx')):02d}", "problem": r.get("problem"),
+                          "answer": str(r.get("answer") if r.get("answer") is not None else "").strip(),
+                          "category": ", ".join(r.get("problem_type") or []) if isinstance(r.get("problem_type"), list)
+                          else str(r.get("problem_type") or "")})
+        return items
+    raise ValueError(f"no loader for benchmark {bench_id}")
+
+
+def sample_items(bench_id, items, size, seed=QUICK_SEED):
+    """Full keeps every item. Quick takes a fixed-seed sample of quick_n items and marks it as a sample."""
+    bench = benchmark_by_id(bench_id)
+    if size not in ("quick", "full"):
+        raise ValueError("size must be quick or full")
+    if size == "full":
+        picked = list(items)
+    else:
+        n = min(int(bench.get("quick_n") or 100), len(items))
+        order = {it["id"]: i for i, it in enumerate(items)}
+        ranked = sorted(items, key=lambda it: hashlib.sha256(f"{int(seed)}:{it['id']}".encode("utf-8")).hexdigest())
+        picked = sorted(ranked[:n], key=lambda it: order[it["id"]])
+    info = {"size": size, "is_sample": size == "quick", "n": len(picked), "of": len(items),
+            "seed": int(seed) if size == "quick" else None,
+            "label": ("Quick sample" if size == "quick" else "Full set")}
+    if size == "quick" and len(picked) == len(items):
+        info["note"] = "The whole set is smaller than one Quick sample; this Quick run uses every item and is still shown as a sample."
+    return picked, info
+
+
+# ---------------------------------------------------------------------------
+# Prompts and scorers
+# ---------------------------------------------------------------------------
+
+def max_tokens_for(bench_id):
+    return 4096 if bench_id == "ifeval" else 8192
+
+
+def build_messages(bench_id, item):
+    """Prompt for one item. Multiple choice and math use the answer-format line from the Qwen model card."""
+    bench = benchmark_by_id(bench_id)
+    if bench_id == "ifeval":
+        return [{"role": "user", "content": item["prompt"]}]
+    if bench_id in ("hmmt_feb_2025", "hmmt_nov_2025"):
+        text = (str(item.get("problem") or "") + "\n\nPlease reason step by step, and put your final answer within \\boxed{}.")
+        return [{"role": "user", "content": text}]
+    lines = ["Answer the following multiple-choice question.", "", f"Question: {item.get('question')}", ""]
+    for i, c in enumerate(item.get("choices") or []):
+        lines.append(f"{LETTERS[i]}. {c}")
+    lines.append("")
+    lines.append('Please show your choice in the `answer` field with only the choice letter, e.g., `"answer": "C"`.')
+    return [{"role": "user", "content": "\n".join(lines)}]
+
+
+def extract_choice(text, n_choices):
+    """Pull the answer letter out of a reply. Returns a 0-based index or None."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    letters = LETTERS[:max(1, min(int(n_choices or 0), len(LETTERS)))]
+    cls = "[" + letters + "]"
+    t = text.strip()
+    patterns = [
+        r'"answer"\s*:\s*["\']?\s*\(?\s*(' + cls + r')\s*\)?\s*["\']?',
+        r"\\boxed\{\s*\(?\s*(" + cls + r")\s*\)?\s*\}",
+        r"\*\*answer\*\*\s*[:\-]?\s*\(?\s*(" + cls + r")\b",
+        r"(?:final\s+)?(?:answer|choice|option)\s*(?:is|:)\s*\(?\s*(" + cls + r")\b",
+        r"^\s*\(?\s*(" + cls + r")\s*\)?\s*[\.\)]?\s*$",
+    ]
+    for pat in patterns:
+        found = re.findall(pat, t, flags=re.IGNORECASE if pat.startswith(r'"answer"') else 0)
+        if found:
+            return LETTERS.find(found[-1].upper())
+    # Last resort: the last standalone option letter in the text.
+    found = re.findall(r"(?<![A-Za-z])(" + cls + r")(?![A-Za-z])", t)
+    if found:
+        return LETTERS.find(found[-1])
+    return None
+
+
+def score_mcq(item, text):
+    idx = extract_choice(text, len(item.get("choices") or []))
+    return idx is not None and idx == int(item.get("answer_index"))
+
+
+def extract_boxed(text):
+    """Return the inside of the last \\boxed{...} (balanced braces), or None."""
+    if not isinstance(text, str):
+        return None
+    pos = text.rfind("\\boxed")
+    while pos >= 0:
+        i = pos + len("\\boxed")
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i < len(text) and text[i] == "{":
+            depth = 0
+            j = i
+            while j < len(text):
+                if text[j] == "{":
+                    depth += 1
+                elif text[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        return text[i + 1:j].strip()
+                j += 1
+            return None
+        pos = text.rfind("\\boxed", 0, pos)
+    return None
+
+
+def normalize_math(text):
+    s = str(text or "").strip()
+    s = s.replace("$", "").replace("\\,", "").replace("\\!", "").replace("\\ ", " ")
+    s = s.replace("\\left", "").replace("\\right", "")
+    s = re.sub(r"\\text\{([^{}]*)\}", r"\1", s)
+    s = s.replace(",", "")
+    s = re.sub(r"\s+", "", s)
+    s = s.rstrip(".")
+    if s.startswith("+"):
+        s = s[1:]
+    return s
+
+
+def _as_int(s):
+    if re.fullmatch(r"[+-]?\d+", s):
+        return int(s)
+    m = re.fullmatch(r"([+-]?\d+)/(\d+)", s)
+    if m and int(m.group(2)) != 0 and int(m.group(1)) % int(m.group(2)) == 0:
+        return int(m.group(1)) // int(m.group(2))
+    m = re.fullmatch(r"([+-]?\d+)\.0+", s)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def score_math(item, text):
+    """Compare the final boxed answer with the gold answer (integers, or cleaned text)."""
+    boxed = extract_boxed(text)
+    if boxed is None:
+        return False
+    gold = normalize_math(item.get("answer"))
+    got = normalize_math(boxed)
+    gi = _as_int(gold)
+    xi = _as_int(got)
+    if gi is not None:
+        return xi is not None and xi == gi
+    return got.lower() == gold.lower() and bool(gold)
+
+
+_IFE_CACHE = {}
+
+
+def _ifeval_lib(root):
+    root = Path(root)
+    key = str(root.resolve())
+    if key in _IFE_CACHE:
+        return _IFE_CACHE[key]
+    vendor = root / "benchmarks" / "vendor"
+    if not (vendor / "instruction_following_eval" / "evaluation_lib.py").is_file():
+        raise RuntimeError("official IFEval scorer is not vendored under benchmarks/vendor; "
+                           "run python -B scripts/fetch_public_benchmarks.py --only ifeval")
+    if str(vendor) not in sys.path:
+        sys.path.insert(0, str(vendor))
+    import nltk
+    nd = str(vendor / "nltk_data")
+    if nd not in nltk.data.path:
+        nltk.data.path.insert(0, nd)
+    from langdetect import DetectorFactory
+    DetectorFactory.seed = 0
+    from instruction_following_eval import evaluation_lib
+    _IFE_CACHE[key] = evaluation_lib
+    return evaluation_lib
+
+
+def score_ifeval_item(item, response, root):
+    """Official IFEval strict check for one prompt: every instruction in the prompt must pass."""
+    lib = _ifeval_lib(root)
+    inp = lib.InputExample(key=item.get("key"), instruction_id_list=list(item.get("instruction_id_list") or []),
+                           prompt=item.get("prompt") or "", kwargs=list(item.get("kwargs") or []))
+    out = lib.test_instruction_following_strict(inp, {inp.prompt: str(response or "")})
+    return bool(out.follow_all_instructions), [bool(x) for x in out.follow_instruction_list]
+
+
+def score_item(bench_id, item, response, root):
+    """Score one reply. Returns (correct, detail) where detail is optional extra data."""
+    if bench_id == "ifeval":
+        ok, per = score_ifeval_item(item, response, root)
+        return ok, {"instruction_checks": per}
+    if bench_id in ("hmmt_feb_2025", "hmmt_nov_2025"):
+        return score_math(item, response), {}
+    return score_mcq(item, response), {}
+
+
+# ---------------------------------------------------------------------------
+# Public benchmark run folder helpers
+# ---------------------------------------------------------------------------
+
+def list_public_runs(runs_dir):
+    runs_dir = Path(runs_dir)
+    runs = []
+    if runs_dir.is_dir():
+        for d in sorted(runs_dir.iterdir(), key=lambda x: x.name, reverse=True):
+            if not d.is_dir() or not PB_RUN_ID_RE.match(d.name):
+                continue
+            try:
+                rec = json.loads((d / "run.json").read_text(encoding="utf-8"))
+            except Exception:
+                rec = None
+            if isinstance(rec, dict):
+                runs.append(rec)
+    return runs
+
+
+def pick_measured(runs, bench_id):
+    """Best saved measure for a benchmark: newest complete full run, else newest complete quick run."""
+    complete = [r for r in runs if isinstance(r, dict) and r.get("benchmark") == bench_id
+                and r.get("state") == "complete" and isinstance(r.get("score"), (int, float))]
+    full = [r for r in complete if r.get("size") == "full"]
+    pool = full or complete
+    if not pool:
+        return None
+    r = sorted(pool, key=lambda x: (x.get("created") or "", x.get("run_id") or ""), reverse=True)[0]
+    return {"run_id": r.get("run_id"), "score": r.get("score"), "correct": r.get("correct"),
+            "items_total": r.get("items_total"), "size": r.get("size"), "is_sample": bool(r.get("sample", {}).get("is_sample")),
+            "model": r.get("model"), "date": r.get("date") or r.get("created"), "label": r.get("label") or ""}
+
+
+def measured_by_benchmark(runs):
+    return {b["id"]: pick_measured(runs, b["id"]) for b in BENCHMARKS if b.get("runnable")}
+
+
+def render_public_markdown(rec):
+    b = benchmark_by_id(rec.get("benchmark")) if rec.get("benchmark") in BENCH_BY_ID else {"title": rec.get("benchmark")}
+    sample = rec.get("sample") or {}
+    lines = [
+        f"# Public benchmark run: {b.get('title')}",
+        "",
+        f"- Run id: {rec.get('run_id')}",
+        f"- Date: {rec.get('date')}",
+        f"- Benchmark: {b.get('title')} ({rec.get('benchmark')})",
+        f"- Size: {sample.get('label') or rec.get('size')} ({rec.get('items_total')} items, quick seed {sample.get('seed')})",
+        f"- Model: {rec.get('model')} ({rec.get('variant')})",
+        f"- State: {rec.get('state')}" + (f" ({rec.get('error')})" if rec.get("error") else ""),
+        f"- Items done: {rec.get('items_done')} of {rec.get('items_total')}",
+        f"- Correct: {rec.get('correct')}",
+        f"- Score: {rec.get('score')}" if rec.get("score") is not None else "- Score: not finished",
+        f"- Thinking: {rec.get('thinking')}; sampling: temperature {rec.get('sampling', {}).get('temperature')}, "
+        f"seed {rec.get('sampling', {}).get('seed')}, pass@1, max_tokens {rec.get('sampling', {}).get('max_tokens')}",
+        f"- Context: {rec.get('context', {}).get('note')}",
+        f"- Quant: {rec.get('quant_note')}",
+        f"- Scorer: {rec.get('scorer', {}).get('name')} (version {rec.get('scorer', {}).get('version')})",
+        f"- Dataset revision: {rec.get('dataset', {}).get('revision')} (manifest sha256 {rec.get('dataset', {}).get('manifest_sha256')})",
+        f"- Project commit: {rec.get('project_commit')}",
+        "",
+        "Per-item replies are in responses.jsonl. Every run has its own folder and old runs are never overwritten.",
+        "",
+    ]
+    return "\n".join(lines)

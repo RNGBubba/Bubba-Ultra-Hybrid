@@ -25,3 +25,8 @@ GamePlan/.obsidian/
 config/phase*-snapshots/
 .cloud-attachments/
 .freebuff/
+
+# Public benchmark data, vendor packages and run folders stay local (E: only).
+/benchmarks/data/
+/benchmarks/vendor/
+/benchmarks/runs/
