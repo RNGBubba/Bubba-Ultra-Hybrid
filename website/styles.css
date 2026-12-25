@@ -1431,8 +1431,8 @@ select {
 .pb-chart-head strong { font-family: var(--serif); font-size: 17px; font-weight: 600; }
 .pb-legend { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .pb-key { display: inline-block; width: 12px; height: 12px; border: 1px solid var(--ink); margin-left: 8px; vertical-align: -1px; }
-.pb-key-ours { background: var(--vermilion); border-color: var(--vermilion-deep); }
-.pb-key-pub { background: var(--ink-soft); }
+.pb-key-ours { background: repeating-linear-gradient(45deg, var(--pb-bench, var(--vermilion)) 0 3px, var(--paper) 3px 5px); border-color: var(--pb-bench, var(--vermilion)); }
+.pb-key-pub { background: var(--pb-bench, var(--ink-soft)); }
 .pb-rows { display: flex; flex-direction: column; }
 .pb-row { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr) minmax(0, 132px); gap: 10px; align-items: center; padding: 6px 0; border-top: 1px dashed var(--line); }
 .pb-row:first-child { border-top: 0; }
@@ -1442,8 +1442,8 @@ select {
 .pb-row-label small { font-size: 11px; color: var(--muted); }
 .pb-row-track { height: 20px; background: var(--paper-2); border: 1px solid var(--line); display: flex; align-items: stretch; overflow: hidden; }
 .pb-bar { display: block; height: 100%; }
-.pb-bar.is-ours { background: var(--vermilion); }
-.pb-bar.is-pub { background: var(--ink-soft); }
+.pb-bar.is-ours { background: repeating-linear-gradient(45deg, var(--pb-bench, var(--vermilion)) 0 5px, var(--paper) 5px 9px); border: 1px solid var(--pb-bench, var(--vermilion)); }
+.pb-bar.is-pub { background: var(--pb-bench, var(--ink-soft)); }
 .pb-bar-empty { display: block; padding: 1px 6px; font-size: 11px; color: var(--muted); font-style: italic; line-height: 16px; white-space: nowrap; }
 .pb-row-value { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
 .pb-row-value strong { font-family: var(--mono); font-size: 13px; }
@@ -1530,11 +1530,31 @@ select {
 /* Pass 74: public benchmark runs through the full BubbaAI stack or model only. */
 .pb-run-card .ft-field[hidden] { display: none !important; }
 #pb-run-config-note { margin: 0 0 4px; }
-.pb-row.is-ours .pb-bar.is-stack { background: var(--vermilion); }
-.pb-row.is-ours .pb-bar.is-model { background: var(--vermilion-deep); opacity: 0.6; }
+.pb-row.is-ours .pb-bar.is-stack { background: repeating-linear-gradient(45deg, var(--pb-bench, var(--vermilion)) 0 6px, var(--paper) 6px 9px); border: 1px solid var(--pb-bench, var(--vermilion)); }
+.pb-row.is-ours .pb-bar.is-model { background: repeating-linear-gradient(-45deg, var(--pb-bench, var(--vermilion-deep)) 0 3px, var(--paper) 3px 8px); border: 1px solid var(--pb-bench, var(--vermilion-deep)); opacity: 0.85; }
 .pb-run-item .pb-run-what { font-weight: 600; }
 .pb-run-item .pb-run-config, .pb-run-item .pb-run-settings, .pb-run-item .pb-run-tools { overflow-wrap: anywhere; }
 .pb-run-card .ft-form-actions { padding-bottom: 6px; }
 @media (max-width: 560px) {
   .pb-run-item .pb-run-config, .pb-run-item .pb-run-settings { font-size: 11px; line-height: 1.45; }
+}
+
+/* Pass 75: All-benchmark compare chart, one fixed colour per benchmark, public progress bar and all-four-modes sweep. */
+.pb-swatch { display: inline-block; width: 12px; height: 12px; border: 1px solid var(--ink); flex: 0 0 auto; vertical-align: -1px; margin-right: 6px; }
+.pb-legend-list { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 2px 0 10px; font-size: 12px; color: var(--ink-soft); }
+.pb-legend-item { display: inline-flex; align-items: center; white-space: nowrap; }
+.pb-all-groups { display: flex; flex-direction: column; gap: 12px; }
+.pb-group { border-top: 1px dashed var(--line); padding-top: 8px; }
+.pb-group:first-child { border-top: 0; padding-top: 0; }
+.pb-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; margin-bottom: 2px; }
+.pb-group-head strong { font-family: var(--serif); font-size: 15px; font-weight: 600; }
+.pb-group-head small { font-size: 11px; color: var(--muted); }
+.pb-group .pb-row { grid-template-columns: minmax(0, 240px) minmax(0, 1fr) minmax(0, 132px); }
+.pb-run-head .pb-swatch { align-self: center; }
+.pb-progress { margin: 0 0 12px; }
+.pb-run-result { font-weight: 600; }
+@media (max-width: 560px) {
+  .pb-group .pb-row { grid-template-columns: minmax(0, 1fr) minmax(0, 84px); gap: 4px 8px; }
+  .pb-group .pb-row-label { grid-column: 1 / -1; }
+  .pb-legend-item { white-space: normal; }
 }

@@ -210,10 +210,19 @@ def progress_now_text(kind, mode, cur, modes, active_mode):
     check_total = int(cur.get("check_total") or 0)
     if kind == "public_bench":
         name = title or "public benchmark"
-        mode_bit = f"Mode {mode}, " if mode else ""
+        pmode = str(cur.get("mode") or (mode if mode and mode != "all" else "") or "")
+        mname = str(cur.get("mode_name") or "").strip()
+        sweep_i = int(cur.get("sweep_index") or 0)
+        sweep_t = int(cur.get("sweep_total") or 0)
+        if sweep_i and sweep_t and pmode:
+            mode_bit = f"Mode {pmode} of {sweep_t}" + (f" ({mname})" if mname else "") + ", "
+        elif pmode:
+            mode_bit = f"Mode {pmode}" + (f" ({mname})" if mname else "") + ", "
+        else:
+            mode_bit = ""
         if check_no and check_total:
             return f"{mode_bit}Item {check_no} of {check_total}: {name}"
-        return f"{name}: starting the items."
+        return f"{mode_bit}{name}: starting the items."
     if title and test_no:
         if kind == "full_system" and m:
             head = f"Mode {m}, test {test_no} of {test_count}: {title}"
@@ -283,7 +292,26 @@ def build_progress_view(raw, active=False, now=None):
     if kind == "full_system" and len(modes) > 1:
         modes_note = ("Between modes: llama-swap unloads the last mode's models and loads the next mode's, "
                       "so the bar can pause for a minute.")
+    pub = raw.get("public") if isinstance(raw.get("public"), dict) else {}
+    if kind == "public_bench" and pub.get("sweep"):
+        modes_note = ("Between modes: llama-swap unloads the last mode's models and the run checks /running is "
+                      "empty (GPU clear) before the next mode starts, so the bar can pause for a minute.")
+    avg_item_s = None
+    avg_item_text = ""
+    finish_at_text = ""
+    eta_kind = ""
+    if kind == "public_bench" and state == "running":
+        if timed_checks >= PROGRESS_ETA_MIN_CHECKS and timed_seconds > 0:
+            avg_item_s = round(timed_seconds / timed_checks, 2)
+            avg_item_text = f"measured average {avg_item_s} s per item from {timed_checks} items"
+            eta_kind = "measured"
+            if eta_s is not None:
+                finish_at_text = time.strftime("%H:%M", time.localtime(now + eta_s))
+        else:
+            eta_kind = "estimating"
     return {
+        "public": pub, "avg_item_s": avg_item_s, "avg_item_text": avg_item_text,
+        "finish_at_text": finish_at_text, "eta_kind": eta_kind,
         "run_id": raw.get("run_id"), "kind": kind, "mode": mode,
         "dry_run": bool(raw.get("dry_run")), "model": raw.get("model") or "",
         "label": raw.get("label") or "", "state": state, "active": bool(active),
@@ -326,7 +354,7 @@ class RunProgress:
     """
 
     def __init__(self, run_dir, run_id, kind, checks_total, tests_total, modes=None, mode="",
-                 dry_run=False, model="", label=""):
+                 dry_run=False, model="", label="", extra=None):
         self.run_dir = Path(run_dir)
         self.run_id = run_id
         self.kind = kind
@@ -334,6 +362,7 @@ class RunProgress:
         self.dry_run = bool(dry_run)
         self.model = model or ""
         self.label = label or ""
+        self.extra = dict(extra) if isinstance(extra, dict) else {}
         self.checks_total = int(checks_total or 0)
         self.tests_total = int(tests_total or 0)
         self.checks_done = 0
@@ -354,7 +383,7 @@ class RunProgress:
         self.write()
 
     def record(self):
-        return {
+        rec = {
             "format": PROGRESS_FORMAT, "run_id": self.run_id, "kind": self.kind,
             "mode": self.mode, "dry_run": self.dry_run, "model": self.model, "label": self.label,
             "state": self.state, "error": self.error,
@@ -370,6 +399,9 @@ class RunProgress:
             "active_mode": next((m["id"] for m in self.modes if m["state"] == "running"), ""),
             "run_file": self.run_file, "markdown_file": self.markdown_file,
         }
+        if self.extra:
+            rec["public"] = dict(self.extra)
+        return rec
 
     def write(self):
         for _ in range(3):
@@ -407,14 +439,29 @@ class RunProgress:
             self._touch()
             self.write()
 
-    def begin_test(self, test_no, test_count, test_id, test_title, check_total=0, mode=None):
+    def begin_test(self, test_no, test_count, test_id, test_title, check_total=0, mode=None, mode_name=""):
         with self._lock:
             m = mode or (self.current or {}).get("mode") or ""
             total = int(check_total or 0)
+            prev = dict(self.current or {})
             self.current = {"mode": m, "phase": "running", "test_no": int(test_no),
                             "test_count": int(test_count), "test_id": test_id or "",
                             "test_title": test_title or test_id or "", "check_no": 1 if total > 0 else 0,
                             "check_total": total}
+            if mode_name:
+                self.current["mode_name"] = mode_name
+            for k in ("sweep_index", "sweep_total", "sweep_modes"):
+                if k in prev:
+                    self.current[k] = prev[k]
+            self._touch()
+            self.write()
+
+    def set_current(self, updates):
+        """Merge extra fields into the current step (sweep index, mode name) and write."""
+        with self._lock:
+            cur = dict(self.current or {})
+            cur.update(updates or {})
+            self.current = cur
             self._touch()
             self.write()
 
@@ -463,6 +510,13 @@ class RunProgress:
     def finish_mode(self, mode_id):
         with self._lock:
             self._mode_state(mode_id, "done")
+            self._touch()
+            self.write()
+
+    def mark_mode(self, mode_id, state):
+        """Set one mode step to a named state (running, done, failed, stopped) and write."""
+        with self._lock:
+            self._mode_state(mode_id, state)
             self._touch()
             self.write()
 
@@ -1049,6 +1103,8 @@ class BenchmarkService:
         # Pass 74: the real full-stack chat path (WebsiteService.chat) and its exact settings.
         self.stack_chat = stack_chat
         self.stack_meta = dict(stack_meta or {})
+        # Pass 75: how long the all-four-modes sweep waits for /running to empty between modes.
+        self.public_sweep_unload_wait_s = 20.0
         self.data_dir = Path(data_dir)
         self.upstreams = dict(upstreams or {})
         self.chat_models = list(chat_models or [])
@@ -2978,6 +3034,7 @@ class BenchmarkService:
             m = measured.get(b["id"]) or {}
             b["measured"] = m.get("model_only")
             b["measured_configs"] = {"full_stack": m.get("full_stack"), "model_only": m.get("model_only")}
+            b["measured_modes"] = pb.pick_measured_by_mode(runs, b["id"])
         wait = self.gpu_wait_state()
         defs = self.mode_defs()
         modes = []
@@ -3002,7 +3059,9 @@ class BenchmarkService:
         else:
             stack_message = defs.get("error") or "mode definitions are missing"
             stack_reasons = [stack_message]
+        compare_all = pb.all_chart(ref["benchmarks"])
         return {"ok": True, "time": now_iso(), "reference": ref, "runs": runs,
+                "compare_all": compare_all,
                 "runs_dir": str(self.public_runs_dir), "data_dir": str(self.public_data_dir),
                 "models": self.known_models(), "ready": bool(wait.get("ready")),
                 "gpu_ready": bool(wait.get("ready")), "gpu_message": wait.get("message"),
@@ -3014,6 +3073,387 @@ class BenchmarkService:
                 "stack_chat_connected": callable(self.stack_chat),
                 "note": "Public benchmarks use official datasets and official scoring rules. Runs are saved under "
                         "benchmarks/runs in their own folders; old runs are never overwritten."}
+
+    def _public_sweep_unload(self, prev_mode, next_mode, wait_s=20.0):
+        """Between sweep modes: unload the last mode's models through llama-swap, then confirm /running is empty."""
+        base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
+        post_status = None
+        post_error = None
+        try:
+            r = http_json("POST", base + "/api/models/unload", {}, timeout=10.0, headers=self._swap_headers())
+            post_status = r["status"]
+            if post_status != 200:
+                post_error = clip_text(str(r.get("error") or r.get("body")), 200)
+        except Exception as e:
+            post_error = f"{type(e).__name__}: {e}"
+        t0 = time.perf_counter()
+        running = self._swap_running_ids()
+        while not (isinstance(running, list) and len(running) == 0) and time.perf_counter() - t0 < wait_s:
+            self._check_cancel()
+            time.sleep(0.1)
+            running = self._swap_running_ids()
+        waited = round(time.perf_counter() - t0, 2)
+        confirmed = isinstance(running, list) and len(running) == 0
+        gpu = self._read_gpu() or {}
+        return {"from_mode": prev_mode, "next_mode": next_mode, "post_status": post_status,
+                "post_ok": post_status == 200, "post_error": post_error,
+                "waited_s": waited, "running_after": running, "confirmed_clear": confirmed,
+                "gpu_ok": bool(gpu.get("ok")), "gpu_used_mib": gpu.get("used_mib"),
+                "gpu_free_mib": gpu.get("free_mib"),
+                "note": "llama-swap /api/models/unload is called, then /running is polled until it lists no model. "
+                        "The GPU is clear when /running is readable and empty."}
+
+    def _run_public_sweep(self, bench, bench_id, size, defs, picked, sample_info, dstat, items,
+                          man_sha, scorer_name, bench_max, label, variant, resume_rec,
+                          run_id, run_dir, created, t0):
+        """One public benchmark run through Mode A, then B, then C, then D, in one run folder.
+
+        Between modes llama-swap unloads the last mode's models and /running must be empty before the next
+        mode loads. A mode that fails to load is marked failed with the plain reason and the sweep carries on.
+        One result per mode is saved in the same run; every item is resumable per mode and per item.
+        """
+        letters = list(FULL_MODE_ORDER)
+        n = len(picked)
+        created_iso = now_iso()
+        meta = dict(self.stack_meta or {})
+        done_ids_by_mode = {l: set() for l in letters}
+        prior_done_by_mode = {l: {"done": 0, "correct": 0} for l in letters}
+        prior_tools = {"items": 0, "items_attached": 0, "items_called": 0, "calls": 0}
+        prior_mode_states = {}
+        if resume_rec:
+            sw_prev = resume_rec.get("sweep") if isinstance(resume_rec.get("sweep"), dict) else {}
+            for m in sw_prev.get("modes") or []:
+                if isinstance(m, dict) and m.get("mode") in letters:
+                    prior_mode_states[m["mode"]] = dict(m)
+            try:
+                with open(run_dir / "responses.jsonl", "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        row = json.loads(line)
+                        l = str(row.get("mode") or "")
+                        iid = row.get("item_id")
+                        if l in letters and iid and iid not in done_ids_by_mode[l]:
+                            done_ids_by_mode[l].add(iid)
+                            prior_done_by_mode[l]["done"] += 1
+                            prior_done_by_mode[l]["correct"] += 1 if row.get("correct") else 0
+                            st_row = row.get("stack") if isinstance(row.get("stack"), dict) else None
+                            if st_row is not None:
+                                prior_tools["items"] += 1
+                                if st_row.get("tools_attached"):
+                                    prior_tools["items_attached"] += 1
+                                if st_row.get("tool_call_count"):
+                                    prior_tools["items_called"] += 1
+                                prior_tools["calls"] += int(st_row.get("tool_call_count") or 0)
+            except FileNotFoundError:
+                pass
+        prior_done = sum(v["done"] for v in prior_done_by_mode.values())
+        prior_correct = sum(v["correct"] for v in prior_done_by_mode.values())
+        run_label = "Bubba 4B, full stack, all four modes (A, B, C, D)"
+        settings = {
+            "configuration": "full_stack", "mode": "all", "modes": letters,
+            "mode_names": {l: defs["modes"][l]["name"] for l in letters},
+            "mode_order": letters,
+            "models": {l: defs["modes"][l]["primary"] for l in letters},
+            "mode_parts": {l: list(defs["modes"][l]["members"]) for l in letters},
+            "mode_groups": {l: defs["modes"][l]["group"] for l in letters},
+            "between_modes": "llama-swap /api/models/unload, then /running polled until empty (GPU clear)",
+            "thinking": True, "temperature": 0, "seed": 42, "pass_at": 1, "max_tokens": bench_max,
+            "top_p": "model default", "tool_selection": "auto (the same keyword pick the chat box uses)",
+            "max_tool_rounds": meta.get("max_tool_rounds"), "cache_prompt": meta.get("cache_prompt"),
+            "history": "none", "session": f"public-bench-{run_id}-<mode>",
+            "chat_path": meta.get("path") or "WebsiteService.chat",
+            "system_prompt_source": meta.get("prompts_file") or "config/website-prompts.json",
+        }
+        prompt_style = ("The official benchmark prompt as the user message through the site chat path (its system "
+                        "prompt, tools and memory recall apply) with the answer-format line recommended on the Qwen model card")
+        ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
+                    "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
+                    "auto-picked, that service's tool schemas and tool results to the messages.")
+        sweep_modes = []
+        for l in letters:
+            ld = defs["modes"][l]
+            pd = prior_done_by_mode[l]
+            sweep_modes.append({
+                "mode": l, "mode_name": ld["name"], "mode_model": ld["primary"],
+                "mode_parts": list(ld["members"]), "mode_group": ld["group"],
+                "state": "waiting", "error": None, "stack_load": None, "unload_before": None,
+                "items_total": n, "items_done": pd["done"], "correct": pd["correct"],
+                "score": None, "partial_score": round(100.0 * pd["correct"] / max(1, n), 2) if pd["done"] else None,
+                "result": None,
+            })
+        record = {
+            "format": "bubba-public-benchmark-run-v2", "kind": "public_bench",
+            "run_id": run_id, "created": created, "updated": created_iso, "date": created_iso.replace("T", " "),
+            "benchmark": bench_id, "benchmark_title": bench["title"], "category": bench.get("category") or "",
+            "size": size, "sample": dict(sample_info),
+            "configuration": "full_stack", "configuration_label": pb.CONFIG_LABELS["full_stack"],
+            "run_label": run_label,
+            "mode": "all", "mode_name": "All four modes (A, B, C, D)", "mode_model": "all four modes",
+            "mode_parts": [], "mode_group": "", "active_mode": "",
+            "model": "all four modes", "variant": variant, "quant": None,
+            "quant_note": "llama-swap serves the configured model file for each mode's model id; the runner does not load or inspect the file.",
+            "thinking": True,
+            "sampling": {"temperature": 0, "seed": 42, "pass_at": 1, "max_tokens": bench_max,
+                         "top_p": "model default", "cache_prompt": bool(settings.get("cache_prompt")),
+                         "chat_template_kwargs": {"enable_thinking": True}},
+            "settings": settings, "prompt_style": prompt_style,
+            "context": {"sent": None, "note": ctx_note},
+            "scorer": {"name": scorer_name, "version": pb.SCORER_VERSION, "official": True,
+                       "note": bench.get("scoring") or ""},
+            "project_commit": self._git_commit(),
+            "dataset": {"revision": dstat.get("revision") or "", "manifest_sha256": man_sha,
+                        "item_count": len(items), "source_url": dstat.get("source_url") or "",
+                        "licence": dstat.get("licence") or ""},
+            "label": label, "resumed_from": prior_done if resume_rec else 0,
+            "state": "running", "error": None,
+            "items_done": prior_done, "items_total": n * len(letters), "correct": prior_correct,
+            "score": None,
+            "partial_score": round(100.0 * prior_correct / max(1, n * len(letters)), 2) if prior_done else None,
+            "score_note": ("Quick sample: not comparable with the leaderboard." if sample_info.get("is_sample") else ""),
+            "tool_use": prior_tools,
+            "responses_file": str(run_dir / "responses.jsonl"), "progress_file": str(run_dir / "progress.json"),
+            "elapsed_s": None, "timings": [],
+            "sweep": {"order": letters, "modes": sweep_modes, "results": [],
+                      "note": "Mode A, then B, then C, then D in one run. Between modes the last mode's models are "
+                              "unloaded through llama-swap and /running is checked empty (GPU clear) before the next "
+                              "mode loads. One result per mode is saved in this run; a failed mode is marked "
+                              "failed with its plain reason and the sweep carries on."},
+            "results": [],
+        }
+
+        def _entry(l):
+            return next(e for e in record["sweep"]["modes"] if e["mode"] == l)
+
+        def _sync_totals():
+            tot_done = sum(int(e.get("items_done") or 0) for e in record["sweep"]["modes"])
+            tot_correct = sum(int(e.get("correct") or 0) for e in record["sweep"]["modes"])
+            record["items_done"] = tot_done
+            record["correct"] = tot_correct
+            record["partial_score"] = (round(100.0 * tot_correct / max(1, n * len(letters)), 2)
+                                       if tot_done else None)
+            if isinstance(record.get("tool_use"), dict):
+                record["tool_use"]["items"] = tot_done
+
+        def _set_result(e, st, err):
+            e["result"] = {
+                "mode": e["mode"], "mode_name": e.get("mode_name") or "",
+                "run_label": f"Bubba 4B, full stack, Mode {e['mode']}",
+                "mode_label": f"Bubba 4B, full stack, Mode {e['mode']}",
+                "benchmark": bench_id, "benchmark_title": bench["title"], "size": size,
+                "configuration": "full_stack", "configuration_label": pb.CONFIG_LABELS["full_stack"],
+                "state": st, "score": e.get("score"), "correct": int(e.get("correct") or 0),
+                "items_done": int(e.get("items_done") or 0), "items_total": n,
+                "error": err,
+            }
+            record["sweep"]["results"] = [dict(x["result"]) for x in record["sweep"]["modes"] if x.get("result")]
+            record["results"] = [dict(x["result"]) for x in record["sweep"]["modes"] if x.get("result")]
+
+        prog = RunProgress(run_dir, run_id, "public_bench", n * len(letters), len(letters),
+                           modes=[(l, n) for l in letters], mode="all", dry_run=False,
+                           model="all four modes", label=label,
+                           extra={"benchmark": bench_id, "benchmark_title": bench["title"],
+                                  "size": size, "size_label": pb.size_label(size),
+                                  "configuration": "full_stack",
+                                  "configuration_label": pb.CONFIG_LABELS["full_stack"],
+                                  "mode": "all", "mode_label": "All four modes (A, B, C, D)",
+                                  "mode_names": {l: defs["modes"][l]["name"] for l in letters},
+                                  "sweep": True})
+        state = "failed"
+        try:
+            self._save_public_run(run_dir, record)
+            for l in letters:
+                pd = prior_done_by_mode[l]
+                if pd["done"]:
+                    prog.add_checks(pd["correct"], pd["done"], mode=l, check_no=pd["done"], check_total=n)
+                    if ((prior_mode_states.get(l) or {}).get("result") or {}).get("state") == "complete":
+                        prog.mark_mode(l, "done")
+            completed_any = False
+            prev_letter = ""
+            for idx, l in enumerate(letters, 1):
+                self._check_cancel()
+                entry = _entry(l)
+                prior = prior_mode_states.get(l) or {}
+                prior_res = prior.get("result") if isinstance(prior.get("result"), dict) else {}
+                # A mode already complete in the saved run keeps its real result and is not run again.
+                if (resume_rec and prior_res.get("state") == "complete"
+                        and isinstance(prior_res.get("score"), (int, float))
+                        and int(prior_res.get("items_done") or 0) >= n):
+                    entry["state"] = "complete"
+                    entry["error"] = None
+                    entry["items_done"] = int(prior_res.get("items_done") or n)
+                    entry["correct"] = int(prior_res.get("correct") or 0)
+                    entry["score"] = float(prior_res["score"])
+                    entry["partial_score"] = float(prior_res["score"])
+                    entry["result"] = dict(prior_res)
+                    record["sweep"]["results"] = [dict(x["result"]) for x in record["sweep"]["modes"] if x.get("result")]
+                    record["results"] = [dict(x["result"]) for x in record["sweep"]["modes"] if x.get("result")]
+                    completed_any = True
+                    prev_letter = l
+                    _sync_totals()
+                    record["updated"] = now_iso()
+                    self._save_public_run(run_dir, record)
+                    continue
+                # Between modes: unload the last mode's models and confirm the GPU is clear.
+                if prev_letter:
+                    prog.start_mode(l, "loading")
+                    unload = self._public_sweep_unload(prev_letter, l, wait_s=self.public_sweep_unload_wait_s)
+                    entry["unload_before"] = unload
+                    if not unload.get("confirmed_clear"):
+                        err = (f"Mode {l} did not start: the models of Mode {prev_letter} were not confirmed unloaded "
+                               f"before the next mode (llama-swap unload status {unload.get('post_status')}; "
+                               f"/running after wait: {unload.get('running_after')}). The sweep carried on.")
+                        entry["state"] = "failed"
+                        entry["error"] = err
+                        _set_result(entry, "failed", err)
+                        prog.mark_mode(l, "failed")
+                        record["updated"] = now_iso()
+                        self._save_public_run(run_dir, record)
+                        prev_letter = l
+                        continue
+                prog.start_mode(l, "loading")
+                try:
+                    entry["stack_load"] = self._warm_stack_mode(l, defs["modes"][l], record["timings"])
+                except BenchmarkCancelled:
+                    raise
+                except Exception as e:
+                    err = (f"full stack run failed for Mode {l} while loading its parts: {type(e).__name__}: {e}. "
+                           "This mode failed and did not fall back to the bare model; the sweep carried on to the next mode.")
+                    entry["state"] = "failed"
+                    entry["error"] = err
+                    _set_result(entry, "failed", err)
+                    prog.mark_mode(l, "failed")
+                    record["updated"] = now_iso()
+                    self._save_public_run(run_dir, record)
+                    prev_letter = l
+                    continue
+                mode_def = defs["modes"][l]
+                model_l = str(mode_def["primary"])
+                done_l = prior_done_by_mode[l]["done"]
+                correct_l = prior_done_by_mode[l]["correct"]
+                entry["state"] = "running"
+                entry["error"] = None
+                entry["items_done"] = done_l
+                entry["correct"] = correct_l
+                fresh = [it for it in picked if it["id"] not in done_ids_by_mode[l]]
+                title_l = f"{bench['title']} ({pb.size_label(size)}, {n} items)"
+                prog.begin_test(idx, len(letters), bench_id, title_l, check_total=n, mode=l,
+                                mode_name=mode_def["name"])
+                prog.set_current({"sweep_index": idx, "sweep_total": len(letters), "sweep_modes": letters,
+                                  "check_no": (done_l + 1 if done_l < n else done_l)})
+                mode_err = None
+                with open(run_dir / "responses.jsonl", "a", encoding="utf-8") as resp_f:
+                    for it in fresh:
+                        self._check_cancel()
+                        messages = pb.build_messages(bench_id, it)
+                        try:
+                            content, elapsed_ms, row_stack = self._public_stack_chat(
+                                model_l, messages, bench_max, record["timings"], l, f"public-bench-{run_id}-{l}")
+                        except BenchmarkCancelled:
+                            raise
+                        except Exception as e:
+                            mode_err = (f"full stack chat failed for Mode {l}: {e} "
+                                        "The sweep carried on to the next mode.")
+                            break
+                        ok, detail = pb.score_item(bench_id, it, content, self.root)
+                        done_l += 1
+                        correct_l += 1 if ok else 0
+                        row = {"item_no": done_l, "mode_item_no": done_l, "item_id": it["id"],
+                               "correct": bool(ok), "elapsed_ms": elapsed_ms,
+                               "answer": str(content)[:4000], "configuration": "full_stack", "mode": l}
+                        if row_stack is not None:
+                            row["stack"] = row_stack
+                        row.update(detail or {})
+                        resp_f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                        resp_f.flush()
+                        prog.add_checks(1 if ok else 0, 1, elapsed_s=round(elapsed_ms / 1000.0, 3),
+                                        mode=l, test_no=idx, test_count=len(letters), test_id=bench_id,
+                                        test_title=title_l, check_no=done_l, check_total=n)
+                        entry["items_done"] = done_l
+                        entry["correct"] = correct_l
+                        entry["partial_score"] = round(100.0 * correct_l / max(1, n), 2)
+                        if row_stack is not None:
+                            tu = record["tool_use"]
+                            if row_stack.get("tools_attached"):
+                                tu["items_attached"] += 1
+                            if row_stack.get("tool_call_count"):
+                                tu["items_called"] += 1
+                            tu["calls"] += int(row_stack.get("tool_call_count") or 0)
+                        _sync_totals()
+                        record["updated"] = now_iso()
+                        record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+                        self._save_public_run(run_dir, record)
+                        if self._shutdown_event.is_set():
+                            raise BenchmarkCancelled(self._cancel_reason())
+                if mode_err:
+                    entry["state"] = "failed"
+                    entry["error"] = mode_err
+                    entry["score"] = None
+                    _set_result(entry, "failed", mode_err)
+                    prog.mark_mode(l, "failed")
+                else:
+                    entry["state"] = "complete"
+                    entry["error"] = None
+                    entry["score"] = round(100.0 * correct_l / max(1, n), 2)
+                    entry["partial_score"] = entry["score"]
+                    _set_result(entry, "complete", None)
+                    prog.test_finished()
+                    prog.finish_mode(l)
+                    completed_any = True
+                _sync_totals()
+                record["updated"] = now_iso()
+                record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+                self._save_public_run(run_dir, record)
+                prev_letter = l
+            failed_modes = [e["mode"] for e in record["sweep"]["modes"] if e["state"] != "complete"]
+            if not failed_modes:
+                record["state"] = "complete"
+                record["score"] = round(100.0 * record["correct"] / max(1, n * len(letters)), 2)
+                record["error"] = None
+                state = "complete"
+            else:
+                record["state"] = "failed"
+                record["score"] = None
+                if completed_any:
+                    record["error"] = ("Mode(s) " + ", ".join(failed_modes) + " failed; the other modes were saved. "
+                                       "Resume this run to finish only the failed mode(s).")
+                else:
+                    record["error"] = ("No mode could load or finish: " + "; ".join(
+                        f"Mode {e['mode']}: {e.get('error')}" for e in record["sweep"]["modes"] if e.get("error")))
+                state = "failed"
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_public_run(run_dir, record)
+        except BenchmarkCancelled as e:
+            record["state"] = "stopped"
+            record["error"] = str(e) or self._cancel_reason()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_public_run(run_dir, record)
+            state = "stopped"
+        except Exception as e:
+            record["state"] = "failed"
+            record["error"] = f"{type(e).__name__}: {e}"
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_public_run(run_dir, record)
+            state = "failed"
+        finally:
+            prog.finish(record["state"], record.get("error"))
+            with self._active_cond:
+                self._active.discard(run_id)
+                self._active_gpu.discard(run_id)
+                self._active_cond.notify_all()
+        out = {"ok": state == "complete", "run": record, "run_file": str(run_dir / "run.json"),
+               "markdown_file": str(run_dir / "run.md"), "kind": "public_bench",
+               "progress": self.progress_state(run_id=run_id).get("progress")}
+        if state != "complete":
+            out["stopped"] = state == "stopped"
+            out["upstream_error"] = state == "failed"
+            out["error"] = (f"Public benchmark run stopped and saved: {record.get('error')}" if state == "stopped"
+                            else f"Public benchmark run failed and was saved as failed: {record.get('error')}")
+        return out
 
     def start_public_run(self, body):
         """Start (or resume) one public benchmark run: full BubbaAI stack or model only, thinking mode on."""
@@ -3051,17 +3491,32 @@ class BenchmarkService:
                 if not active_letter:
                     raise ValueError("no serving mode is active right now and no mode was chosen; pick Mode A, B, C or D")
                 mode = active_letter
+            elif m_txt.lower() == "all":
+                mode = "all"
             elif len(m_txt) == 1 and m_txt.upper() in FULL_MODE_ORDER:
                 mode = m_txt.upper()
             else:
                 raise ValueError(f"mode must be A, B, C or D for a full stack run, got {raw_mode!r}")
-            mode_def = defs["modes"][mode]
-            model = str(mode_def["primary"])
-            if self.chat_models and model not in self.chat_models:
-                err = (f"model {model} for Mode {mode} is not in the site chat model list ({', '.join(self.chat_models)}). "
-                       "Next step: check website.json chat_models and config/llama-swap.yaml, then restart the stack.")
-                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
-                        "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+            if mode == "all":
+                mode_def = None
+                model = "all four modes"
+                if self.chat_models:
+                    bad = [defs["modes"][l]["primary"] for l in FULL_MODE_ORDER
+                           if defs["modes"][l]["primary"] not in self.chat_models]
+                    if bad:
+                        err = (f"model(s) {', '.join(bad)} for the all-four-modes run are not in the site chat model list "
+                               f"({', '.join(self.chat_models)}). Next step: check website.json chat_models and "
+                               "config/llama-swap.yaml, then restart the stack.")
+                        return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                                "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+            else:
+                mode_def = defs["modes"][mode]
+                model = str(mode_def["primary"])
+                if self.chat_models and model not in self.chat_models:
+                    err = (f"model {model} for Mode {mode} is not in the site chat model list ({', '.join(self.chat_models)}). "
+                           "Next step: check website.json chat_models and config/llama-swap.yaml, then restart the stack.")
+                    return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                            "dry_run_available": False, "note": "Nothing ran and no run record was made."}
         else:
             model = str(body.get("model") or "").strip()[:120]
             if not model:
@@ -3129,7 +3584,7 @@ class BenchmarkService:
                        "Next step: start the stack with Start-Bubba.cmd and open the site from it.")
                 return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
                         "dry_run_available": False, "note": "Nothing ran and no run record was made."}
-            stack = self.full_stack_state([mode])
+            stack = self.full_stack_state(list(FULL_MODE_ORDER) if mode == "all" else [mode])
             if not stack.get("ready"):
                 return {"ok": False, "stack_not_ready": True, "busy": bool(stack.get("busy")),
                         "error": stack.get("message"), "reasons": stack.get("reasons") or [stack.get("message") or "the stack is not ready"],
@@ -3180,6 +3635,12 @@ class BenchmarkService:
         else:
             scorer_name = "multiple-choice answer letter exact match"
         bench_max = pb.max_tokens_for(bench_id)
+        if full_stack and mode == "all":
+            return self._run_public_sweep(
+                bench=bench, bench_id=bench_id, size=size, defs=defs, picked=picked,
+                sample_info=sample_info, dstat=dstat, items=items, man_sha=man_sha,
+                scorer_name=scorer_name, bench_max=bench_max, label=label, variant=variant,
+                resume_rec=resume_rec, run_id=run_id, run_dir=run_dir, created=created_iso, t0=t0)
         if full_stack:
             meta = dict(self.stack_meta or {})
             run_label = f"Bubba 4B, full stack, Mode {mode}"
@@ -3248,11 +3709,21 @@ class BenchmarkService:
         }
         test_title = f"{bench['title']} ({pb.size_label(size)}, {len(picked)} items)"
         prog = RunProgress(run_dir, run_id, "public_bench", len(picked), 1, modes=[], mode=(mode if full_stack else ""),
-                           dry_run=False, model=model, label=label)
+                           dry_run=False, model=model, label=label,
+                           extra={"benchmark": bench_id, "benchmark_title": bench["title"],
+                                  "size": size, "size_label": pb.size_label(size),
+                                  "configuration": configuration,
+                                  "configuration_label": pb.CONFIG_LABELS[configuration],
+                                  "mode": mode if full_stack else "",
+                                  "mode_name": (mode_def["name"] if full_stack and mode_def else ""),
+                                  "mode_label": (f"Mode {mode}: {mode_def['name']}" if full_stack and mode_def else "Model only"),
+                                  "mode_names": {}, "sweep": False})
         state = "failed"
         try:
             self._save_public_run(run_dir, record)
-            prog.begin_test(1, 1, bench_id, test_title, check_total=len(picked))
+            prog.begin_test(1, 1, bench_id, test_title, check_total=len(picked),
+                            mode=(mode if full_stack else ""),
+                            mode_name=(mode_def["name"] if full_stack and mode_def else ""))
             if full_stack:
                 try:
                     record["stack_load"] = self._warm_stack_mode(mode, mode_def, record["timings"])

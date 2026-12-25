@@ -40,6 +40,25 @@ CONFIGURATIONS = [
 ]
 CONFIG_LABELS = {"full_stack": "Full BubbaAI stack", "model_only": "Model only"}
 
+# Pass 75: one fixed, muted colour per benchmark. The same benchmark has the
+# same colour on every chart on the page (single benchmark view, All view,
+# legend and saved run list). Published bars are solid; Bubba bars are hatched
+# in the same colour so the two are always told apart without neon or a library.
+BENCH_COLORS = {
+    "gpqa_diamond": "#2f5d50", "mmlu_pro": "#b5532e", "mmlu_redux": "#3c5f8a",
+    "supergpqa": "#7a4f8f", "ifeval": "#a67c1a", "hmmt_feb_2025": "#2d7f80",
+    "hmmt_nov_2025": "#8a5a3a", "aa_lcr": "#55606b", "longbench_v2": "#6b7f3a",
+    "ifbench": "#9a4a6a", "multichallenge": "#4b6ea8", "livecodebench_v6": "#4f7a52",
+    "ojbench": "#8a6a2f", "bfcl_v4": "#5d5a8c", "tau2_bench": "#a0563f",
+    "hle": "#6a5a4a", "swe_bench_verified": "#3f7466", "terminal_bench_2_1": "#7c5a72",
+}
+DEFAULT_BENCH_COLOR = "#5a564a"
+
+
+def bench_color(bench_id):
+    """The one fixed colour for a benchmark id (never per run, never random)."""
+    return BENCH_COLORS.get(str(bench_id or ""), DEFAULT_BENCH_COLOR)
+
 # ---------------------------------------------------------------------------
 # Models on the graph. Order follows the owner's request: our model first,
 # then the base model and its neighbours, then the previous generation.
@@ -778,10 +797,166 @@ def pick_measured(runs, bench_id, configuration="model_only"):
 
 
 def measured_by_benchmark(runs):
-    """Best saved measure for each runnable benchmark, kept apart for full stack and model only."""
-    return {b["id"]: {"full_stack": pick_measured(runs, b["id"], "full_stack"),
-                      "model_only": pick_measured(runs, b["id"], "model_only")}
+    """Best saved measure for each runnable benchmark, kept apart for full stack and model only.
+
+    A full-stack best also counts the complete modes saved inside an all-four-modes run (pass 75).
+    """
+    pool = []
+    for r in runs or []:
+        if not isinstance(r, dict):
+            continue
+        pool.append(r)
+        if run_configuration(r) == "full_stack" and sweep_results(r):
+            pool.extend(sweep_bars(r))
+    return {b["id"]: {"full_stack": pick_measured(pool, b["id"], "full_stack"),
+                      "model_only": pick_measured(pool, b["id"], "model_only")}
             for b in BENCHMARKS if b.get("runnable")}
+
+
+def sweep_results(rec):
+    """Per-mode results saved in one all-four-modes run. Empty list for every other run."""
+    rec = rec if isinstance(rec, dict) else {}
+    out = []
+    sw = rec.get("sweep") if isinstance(rec.get("sweep"), dict) else {}
+    modes = sw.get("modes") if isinstance(sw.get("modes"), list) else []
+    for m in modes:
+        if not isinstance(m, dict):
+            continue
+        letter = str(m.get("mode") or "").strip()
+        if letter not in ("A", "B", "C", "D"):
+            continue
+        res = m.get("result") if isinstance(m.get("result"), dict) else {}
+        out.append({
+            "mode": letter, "mode_name": m.get("mode_name") or "",
+            "mode_model": m.get("mode_model") or "", "mode_parts": list(m.get("mode_parts") or []),
+            "mode_group": m.get("mode_group") or "",
+            "state": res.get("state") or m.get("state") or "waiting",
+            "score": res.get("score"), "correct": res.get("correct") or 0,
+            "items_done": res.get("items_done") or 0, "items_total": res.get("items_total") or 0,
+            "error": res.get("error") or m.get("error"),
+            "run_label": f"Bubba 4B, full stack, Mode {letter}",
+            "label": rec.get("label") or "", "date": rec.get("date") or rec.get("created"),
+            "run_id": rec.get("run_id"), "benchmark": rec.get("benchmark"),
+            "size": rec.get("size"), "sample": dict(rec.get("sample") or {}),
+        })
+    return out
+
+
+def sweep_bars(rec):
+    """Virtual full-stack run records for the complete modes of an all-four-modes run (for per-mode bars)."""
+    out = []
+    if not isinstance(rec, dict):
+        return out
+    for r in sweep_results(rec):
+        if r.get("state") != "complete" or not isinstance(r.get("score"), (int, float)):
+            continue
+        out.append({
+            "run_id": rec.get("run_id"), "benchmark": rec.get("benchmark"), "state": "complete",
+            "size": rec.get("size"), "score": r.get("score"), "correct": r.get("correct"),
+            "items_total": r.get("items_total"), "model": r.get("mode_model"),
+            "mode": r.get("mode"), "mode_name": r.get("mode_name"), "mode_model": r.get("mode_model"),
+            "configuration": "full_stack", "run_label": r.get("run_label"),
+            "sample": r.get("sample") or {}, "created": rec.get("created"),
+            "date": rec.get("date") or rec.get("created"), "label": rec.get("label") or "",
+        })
+    return out
+
+
+def pick_measured_by_mode(runs, bench_id):
+    """Best complete full-stack score for each mode (A to D) plus model only, from single-mode and sweep runs.
+
+    One entry per full-stack mode that has a result, in A, B, C, D order, then model only.
+    """
+    pool = []
+    for r in runs:
+        if not isinstance(r, dict) or r.get("benchmark") != bench_id:
+            continue
+        if run_configuration(r) == "full_stack" and sweep_results(r):
+            pool.extend(sweep_bars(r))
+        else:
+            pool.append(r)
+    out = []
+    for letter in ("A", "B", "C", "D"):
+        cands = [r for r in pool if r.get("state") == "complete" and isinstance(r.get("score"), (int, float))
+                 and run_configuration(r) == "full_stack" and str(r.get("mode") or "") == letter]
+        if not cands:
+            continue
+        full = [r for r in cands if r.get("size") == "full"]
+        picked = sorted(full or cands, key=lambda x: (x.get("created") or "", x.get("run_id") or ""), reverse=True)[0]
+        m = pick_measured([picked], bench_id, "full_stack")
+        if m:
+            m["run_label"] = f"Bubba 4B, full stack, Mode {letter}"
+            m["mode"] = letter
+            out.append(m)
+    mo = pick_measured(pool, bench_id, "model_only")
+    if mo:
+        out.append(mo)
+    return out
+
+
+def all_chart(reference_benches):
+    """Data for the All view of the compare card: one group per benchmark that has at least one Bubba run.
+
+    Every bar carries its benchmark name, model (or run label with configuration and mode) and score.
+    Published bars are only made for published numbers; a blank cell stays blank and is listed in
+    not_published. Bubba bars exist only for complete runs that exist. One fixed colour per benchmark.
+    """
+    groups = []
+    for b in reference_benches or []:
+        bid = b.get("id")
+        title = b.get("title") or bid
+        color = bench_color(bid)
+        ours = []
+        for m in b.get("measured_modes") or []:
+            if not m or not isinstance(m.get("score"), (int, float)):
+                continue
+            cfg = m.get("configuration") or "model_only"
+            mode = str(m.get("mode") or "")
+            run_label = m.get("run_label") or run_label_from(m)
+            display = f"{round(float(m['score']), 2):g}%"
+            ours.append({
+                "kind": "ours", "benchmark": bid, "benchmark_title": title, "color": color,
+                "model": m.get("mode_model") or m.get("model") or "", "model_label": run_label,
+                "configuration": cfg, "configuration_label": CONFIG_LABELS.get(cfg, cfg),
+                "mode": mode, "label": f"{run_label} \u00b7 {title}",
+                "score": float(m["score"]), "display": display,
+                "is_sample": bool(m.get("is_sample")), "size": m.get("size") or "",
+                "correct": m.get("correct"), "items_total": m.get("items_total"),
+                "run_id": m.get("run_id") or "", "date": m.get("date") or "",
+            })
+        if not ours:
+            continue
+        bars = list(ours)
+        not_published = []
+        for row in b.get("rows") or []:
+            if row.get("ours"):
+                continue
+            model_label = row.get("label") or row.get("model") or ""
+            if row.get("published") and isinstance(row.get("score"), (int, float)):
+                disp = str(row.get("display") or row["score"]) + "%"
+                bars.append({
+                    "kind": "published", "benchmark": bid, "benchmark_title": title, "color": color,
+                    "model": row.get("model") or "", "model_label": model_label,
+                    "configuration": "published", "configuration_label": "published on the official card",
+                    "mode": row.get("mode") or "", "label": f"{model_label} \u00b7 {title}",
+                    "score": float(row["score"]), "display": disp, "is_sample": False,
+                    "size": "", "correct": None, "items_total": None, "run_id": "", "date": "",
+                })
+            else:
+                not_published.append(model_label)
+        groups.append({"id": bid, "title": title, "color": color, "bars": bars,
+                       "ours_count": len(ours), "not_published": not_published,
+                       "published_count": len(bars) - len(ours)})
+    return {"groups": groups, "colors": {b["id"]: bench_color(b["id"]) for b in BENCHMARKS},
+            "count": len(groups)}
+
+
+def run_label_from(m):
+    """Fallback plain run label when a measured entry has no saved run_label."""
+    m = m if isinstance(m, dict) else {}
+    if m.get("configuration") == "full_stack":
+        return "Bubba 4B, full stack" + (f", Mode {m.get('mode')}" if m.get("mode") else "")
+    return "Bubba 4B, model only"
 
 
 def render_public_markdown(rec):
@@ -831,6 +1006,21 @@ def render_public_markdown(rec):
     if isinstance(use, dict) and use:
         extra.append(f"- Tool use: {use.get('items_attached', 0)} of {use.get('items', 0)} items had tools attached, "
                      f"{use.get('items_called', 0)} items made tool calls, {use.get('calls', 0)} tool calls in total")
+    if isinstance(rec.get("sweep"), dict) and (rec.get("sweep") or {}).get("modes"):
+        extra.append(f"- All four modes: {', '.join(str(x) for x in (rec.get('sweep') or {}).get('order') or [])}; "
+                     "each mode ran in order with an unload and a GPU-clear check between modes.")
     if extra:
         lines[tail:tail] = extra
+    results = rec.get("results") or sweep_results(rec)
+    if results:
+        lines += ["## Results per mode", "",
+                  "| Mode | Run label | State | Score | Correct | Items done | Error |",
+                  "| --- | --- | --- | --- | --- | --- | --- |"]
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            lines.append(f"| {r.get('mode') or ''} | {r.get('run_label') or run_label_from(r)} | {r.get('state') or ''} | "
+                         f"{r.get('score') if r.get('score') is not None else 'not scored'} | {r.get('correct') or 0} | "
+                         f"{r.get('items_done') or 0} of {r.get('items_total') or 0} | {r.get('error') or ''} |")
+        lines.append("")
     return "\n".join(lines)

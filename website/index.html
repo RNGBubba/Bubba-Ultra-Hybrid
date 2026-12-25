@@ -583,11 +583,11 @@
       </div>
       <div class="ledger-card pb-compare-card" id="pb-compare">
         <div class="card-head"><span class="card-no">E</span><h3>Compare to published models</h3><span class="card-note">Public benchmarks, published scores</span></div>
-        <p class="pb-lede">Bubba 4B beside Qwen3.5-4B (its base), Qwen3.5-9B, Qwen3.5-2B, Qwen3.5-0.8B, Ornith-1.5-9B and Qwen3-4B-2507 on public benchmarks. Every published number is copied from the official model cards. Each run here uses the official dataset and the official scoring rule. Bubba shows two bars when both runs exist: full stack (the whole system: serving mode, system prompt, tools and memory recall) and model only (the bare model, the same base line as the published numbers). Bubba shows "not run yet" until you run that benchmark on this PC.</p>
+        <p class="pb-lede">Bubba 4B beside Qwen3.5-4B (its base), Qwen3.5-9B, Qwen3.5-2B, Qwen3.5-0.8B, Ornith-1.5-9B and Qwen3-4B-2507 on public benchmarks. Every published number is copied from the official model cards. Each run here uses the official dataset and the official scoring rule. Bubba shows two bars when both runs exist: full stack (the whole system: serving mode, system prompt, tools and memory recall) and model only (the bare model, the same base line as the published numbers). A bar appears only for a run that exists. Bubba shows "not run yet" until you run that benchmark on this PC. <strong>All benchmarks</strong> is the default view: every benchmark with a Bubba run is shown in one chart, each benchmark has one fixed colour, and every bar is labeled with its benchmark, model and run setup. Each bar label says what it is; the chart key in words says hatched bars are Bubba 4B measured and solid bars are published on the official card. Pick one benchmark in the list for a close look.</p>
         <div class="pb-pick-row">
           <div class="ft-field">
-            <label for="pb-pick">Benchmark</label>
-            <select id="pb-pick"><option value="">Reading benchmarks...</option></select>
+            <label for="pb-pick">Benchmark <small>All shows every benchmark that has a Bubba run</small></label>
+            <select id="pb-pick"><option value="all">All benchmarks</option></select>
           </div>
           <p id="pb-pick-note" class="ft-hint"></p>
         </div>
@@ -609,6 +609,21 @@
       <div class="ledger-card pb-run-card" id="pb-run">
         <div class="card-head"><span class="card-no">F</span><h3>Run a public benchmark</h3><span class="card-note">Official data, official scorer</span></div>
         <div id="pb-ready" class="pb-ready" role="status">Reading public benchmark setup...</div>
+        <div id="pb-progress" class="bm-progress pb-progress" role="status" aria-live="polite" hidden>
+          <div class="bm-progress-top">
+            <strong id="pb-progress-title">Public benchmark progress</strong>
+            <span id="pb-progress-pill" class="bm-progress-pill">running</span>
+          </div>
+          <div id="pb-progress-bar" class="bm-progress-bar" role="progressbar" aria-label="Public benchmark items done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="pb-progress-fill"></span></div>
+          <p id="pb-progress-now" class="bm-progress-now"></p>
+          <p id="pb-progress-count" class="bm-progress-count"></p>
+          <p id="pb-progress-meta" class="bm-progress-meta"></p>
+          <ol id="pb-progress-modes" class="bm-progress-modes" aria-label="Mode steps" hidden></ol>
+          <p id="pb-progress-note" class="bm-progress-switch" hidden></p>
+          <p id="pb-progress-stall" class="bm-progress-stall" hidden></p>
+          <p id="pb-progress-finish" class="bm-progress-finish" hidden></p>
+          <p id="pb-progress-saved" class="bm-progress-saved" hidden></p>
+        </div>
         <form id="pb-form" class="ft-form" autocomplete="off">
           <div class="ft-grid-2">
             <div class="ft-field">
@@ -632,7 +647,7 @@
               </select>
             </div>
             <div class="ft-field" id="pb-run-mode-field">
-              <label for="pb-run-mode">Mode <small>serving mode for a full stack run</small></label>
+              <label for="pb-run-mode">Mode <small>one mode, or all four modes in order A, B, C, D</small></label>
               <select id="pb-run-mode"><option value="">Reading modes...</option></select>
             </div>
           </div>
@@ -653,7 +668,7 @@
             <span id="pb-run-status" class="ft-hint"></span>
           </div>
         </form>
-        <p class="ft-hint">One benchmark run at a time. A full stack run sends each item through the same chat path the chat box uses: the chosen mode's model (A, B, C or D), the site's system prompt, and the tools and memory recall it picks for the prompt. A model only run sends each item straight to the bare model through llama-swap, like the published numbers. Both use the same official prompt and scorer, with thinking on, temperature 0, seed 42 and pass@1. Each run writes its own folder under <code>benchmarks/runs</code> (run.json, run.md, responses.jsonl, progress.json), shows true item counts in the progress bar above, records what it ran through, the mode, the context and the exact settings, and can be resumed after a stop or restart. Old runs are never overwritten.</p>
+        <p class="ft-hint">One benchmark run at a time. A full stack run sends each item through the same chat path the chat box uses: the chosen mode's model (A, B, C or D), the site's system prompt, and the tools and memory recall it picks for the prompt. A model only run sends each item straight to the bare model through llama-swap, like the published numbers. Both use the same official prompt and scorer, with thinking on, temperature 0, seed 42 and pass@1. Each run writes its own folder under <code>benchmarks/runs</code> (run.json, run.md, responses.jsonl, progress.json), shows true item counts in the progress bar above, records what it ran through, the mode, the context and the exact settings, and can be resumed after a stop or restart. Old runs are never overwritten. Pick All four modes (A, B, C, D) to run the same benchmark and size through Mode A, then B, then C, then D in one run: between modes the last mode's models are unloaded and the run checks the GPU is clear (llama-swap /running is empty) before the next mode loads. Each mode saves its own result in the same run, labeled with its mode; a mode that fails to load is marked failed with its plain reason and the sweep carries on. The progress bar in this card shows items done out of the true total for the run, the benchmark, the mode name, elapsed time, and a time-left estimate from measured item times: it says estimating until 2 items finish, then shows the measured average per item and the finish time.</p>
         <div class="pb-runs-head"><h4 class="pb-sub">Saved public benchmark runs</h4><span id="pb-runs-count" class="card-note">0 on disk</span></div>
         <div id="pb-runs" class="bm-runs"><p class="ft-empty">No public benchmark runs yet.</p></div>
       </div>

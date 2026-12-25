@@ -241,6 +241,9 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
     pause_chat_s = 0.0
     reply_hook = None
     requests = []
+    unloads = []
+    unload_headers = []
+    unload_fail = False
 
     def log_message(self, *args):
         return
@@ -303,6 +306,21 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
         return None
 
     def do_POST(self):
+        if self.path == "/api/models/unload":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n:
+                try:
+                    self.rfile.read(n)
+                except Exception:
+                    pass
+            FakeSwapHandler.unloads.append(list(FakeSwapHandler.running_models))
+            FakeSwapHandler.unload_headers.append(self.headers.get("Authorization") or "")
+            if FakeSwapHandler.unload_fail:
+                self._send_json(500, {"error": "fake unload failure"})
+                return
+            FakeSwapHandler.running_models = []
+            self._send_json(200, {"ok": True, "running": []})
+            return
         if self.path != "/v1/chat/completions":
             self._send_json(404, {"error": "not found"})
             return
@@ -324,7 +342,8 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
                 "tool_names": [((tc.get("function") or {}).get("name")) for tc in (body.get("tools") or [])
                                if isinstance(tc, dict)],
                 "system": str(next((m.get("content") for m in msgs
-                                    if isinstance(m, dict) and m.get("role") == "system"), "") or "")[:80]})
+                                    if isinstance(m, dict) and m.get("role") == "system"), "") or "")[:80],
+                "auth": self.headers.get("Authorization") or ""})
             if len(FakeSwapHandler.requests) > 80:
                 del FakeSwapHandler.requests[:-80]
         except Exception:
@@ -7457,6 +7476,737 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 try:
                     _srv74.shutdown()
                     _srv74.server_close()
+                except Exception:
+                    pass
+
+        # ---------- Pass 75: All-benchmark compare chart, public progress bar, all-four-modes sweep ----------
+        _p75 = TEST_DIR / "p75"
+        if _p75.exists():
+            shutil.rmtree(_p75, ignore_errors=True)
+        _p75.mkdir(parents=True, exist_ok=True)
+        _pub75 = _p75 / "pubdata"
+        _runs75 = _p75 / "pubruns"
+        _cfg75dir = _p75 / "config"
+        _cfg75dir.mkdir(parents=True, exist_ok=True)
+        _s75 = []
+        _pb75 = bm.pb
+        _orig75 = (FakeSwapHandler.fail_marker, FakeSwapHandler.calls, list(FakeSwapHandler.extra_models),
+                   list(FakeSwapHandler.running_models), FakeSwapHandler.reply_hook, list(FakeSwapHandler.requests),
+                   list(FakeSwapHandler.unloads), list(FakeSwapHandler.unload_headers), FakeSwapHandler.unload_fail)
+        _orig_gpu75 = bm.ft.gpu_status
+        try:
+            import csv as _csv75
+            import serving_auth as sa75
+
+            def _man75(d, bid, rev, lic, n):
+                files = {p.name: sha_file(p) for p in sorted(d.iterdir()) if p.is_file() and p.name != "manifest.json"}
+                (d / "manifest.json").write_text(json.dumps({
+                    "benchmark": bid, "source_url": "fixture://" + bid, "revision": rev, "licence": lic,
+                    "item_count": n, "downloaded": "2026-12-25", "files": files}, indent=2), encoding="utf-8")
+
+            _gdir75 = _pub75 / "gpqa_diamond"
+            _gdir75.mkdir(parents=True, exist_ok=True)
+            _grows75 = [
+                ("Fixture graph question one: use the graph notes to find which linked room keeps the orchid?",
+                 "Orchid Room", "Oak Room", "Pine Room", "Library", "Logic"),
+                ("Fixture plain question two: which gas do plants take in for photosynthesis?",
+                 "Carbon dioxide", "Oxygen", "Nitrogen", "Helium", "Biology"),
+                ("Fixture plain question three: what is the chemical symbol for gold?",
+                 "Au", "Ag", "Fe", "Cu", "Chemistry"),
+            ]
+            with open(_gdir75 / "gpqa_diamond.csv", "w", encoding="utf-8", newline="") as _f75:
+                _w75 = _csv75.writer(_f75)
+                _w75.writerow(["Question", "Correct Answer", "Incorrect Answer 1", "Incorrect Answer 2", "Incorrect Answer 3", "Subdomain"])
+                for _r75 in _grows75:
+                    _w75.writerow(_r75)
+            _man75(_gdir75, "gpqa_diamond", "fixture-pb75-gpqa", "CC BY 4.0", 3)
+
+            _gfix75 = _pb75.load_items("gpqa_diamond", _pub75)
+            _alpha75 = "ABCD"
+            _plain_map75 = {}
+            _graph_idx75 = None
+            for _i75, _it75 in enumerate(_gfix75):
+                if "graph" in str(_it75.get("question") or "").lower():
+                    _graph_idx75 = _i75
+                else:
+                    _plain_map75[_it75["question"][:34]] = '{"answer": "' + _alpha75[_it75["answer_index"]] + '"}'
+            _graph_wrong75 = '{"answer": "' + _alpha75[(_gfix75[_graph_idx75]["answer_index"] + 1) % 4] + '"}'
+
+            def _pb75_hook(prompt):
+                for _k75, _v75 in _plain_map75.items():
+                    if _k75 in prompt:
+                        return _v75
+                return _graph_wrong75
+
+            FakeSwapHandler.fail_marker = None
+            FakeSwapHandler.calls = 0
+            FakeSwapHandler.extra_models = ["bubba-4b", "bubba-slot", "bubba-4b-256k", "bubba-slot-256k",
+                                            "bubba-4b-coding", "bubba-9b", "bubba-9b-long"]
+            FakeSwapHandler.running_models = []
+            FakeSwapHandler.pause_warmup_s = 0.0
+            FakeSwapHandler.pause_chat_s = 0.0
+            FakeSwapHandler.reply_hook = _pb75_hook
+            FakeSwapHandler.requests = []
+            FakeSwapHandler.unloads = []
+            FakeSwapHandler.unload_headers = []
+            FakeSwapHandler.unload_fail = False
+            _swap75, _swap75_url = start_fake_server(FakeSwapHandler)
+            _mem75, _mem75_url = start_fake_server(MemoryHandler)
+            _jsp75, _jsp75_url = start_fake_server(JspaceHandler)
+            _grp75, _grp75_url = start_fake_server(GraphHandler)
+            _s75.extend([_swap75, _mem75, _jsp75, _grp75])
+            _up75 = {"llama_swap": _swap75_url, "memory": _mem75_url, "jspace": _jsp75_url, "graph": _grp75_url}
+
+            def _ready75():
+                return {"ready": True, "reasons": [], "message": "GPU ready (proof stub).",
+                        "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                        "llama_swap_online": True, "llama_swap_url": _swap75_url}
+
+            def _notready75():
+                return {"ready": False, "reasons": ["llama-swap is not online (proof stub)."],
+                        "message": "llama-swap is not online (proof stub).", "gpu": {"ok": False},
+                        "llama_swap_online": False}
+
+            def _svc75(tag, runs_dir=None, ready=True, stack_chat=None, stack_meta="default", auth_dir=None,
+                       upstreams=None):
+                s = bm.BenchmarkService(ROOT, _p75 / ("data-" + tag), upstreams or _up75, chat_models=[],
+                                        finetune_service=None,
+                                        config_path=ROOT / "config" / "benchmark-tests.json", ram_limit_gb=19.2,
+                                        public_data_dir=_pub75, public_runs_dir=runs_dir or _runs75,
+                                        auth_dir=auth_dir or _cfg75dir, stack_chat=stack_chat,
+                                        stack_meta=({"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                                    "cache_prompt": True, "prompts_file": "config/website-prompts.json",
+                                                    "tool_precedence": ["memory", "jspace", "graph"]}
+                                                   if stack_meta == "default" else stack_meta))
+                s.gpu_wait_state = _ready75 if ready else _notready75
+                return s
+
+            def _reset_swap75():
+                FakeSwapHandler.running_models = []
+                FakeSwapHandler.requests = []
+                FakeSwapHandler.unloads = []
+                FakeSwapHandler.unload_headers = []
+                FakeSwapHandler.unload_fail = False
+                FakeSwapHandler.calls = 0
+
+            def _stack75_factory(records, fail=None):
+                def fn(body):
+                    records.append(dict(body))
+                    if fail and fail(body):
+                        raise RuntimeError("fake full stack chat failure")
+                    _txt = str(body.get("message") or "")
+                    for _k75, _v75 in _plain_map75.items():
+                        if _k75 in _txt:
+                            return {"ok": True, "reply": _v75, "elapsed_s": 0.25, "tool_service": None,
+                                    "auto_reason": "no keyword match", "tool_note": "", "tools_attached": [],
+                                    "tool_calls": [], "round_count": 1, "max_rounds_reached": False,
+                                    "tool_call_count": 0, "thinking": True, "cache_prompt": True,
+                                    "max_tokens": body.get("max_tokens"), "max_tool_rounds": 8}
+                    return {"ok": True, "reply": _graph_wrong75, "elapsed_s": 0.5, "tool_service": "graph",
+                            "auto_reason": "matched keyword 'graph'", "tool_note": "",
+                            "tools_attached": ["graph_add_note", "graph_add_link", "graph_search", "graph_get"],
+                            "tool_calls": [{"name": "graph_search", "http_status": 200, "ok": True}],
+                            "round_count": 2, "max_rounds_reached": False, "tool_call_count": 1,
+                            "thinking": True, "cache_prompt": True, "max_tokens": body.get("max_tokens"),
+                            "max_tool_rounds": 8}
+                return fn
+
+            # 75a. All chart: one fixed colour per benchmark, every bar labeled with benchmark + model + configuration + mode,
+            # Bubba bars only for complete runs that exist, published blanks stay blank.
+            _ref75 = _pb75.reference_payload(ROOT, _pub75)
+            _swrec75 = {
+                "run_id": "pb-20261225-150001-222222", "benchmark": "gpqa_diamond", "state": "failed",
+                "size": "full", "configuration": "full_stack", "mode": "all",
+                "created": "2026-12-25T15:00:01", "date": "2026-12-25 15:00:01", "label": "sweep",
+                "sweep": {"order": ["A", "B", "C", "D"], "modes": [
+                    {"mode": "A", "mode_name": "Mode A: test", "mode_model": "bubba-4b", "state": "complete",
+                     "result": {"mode": "A", "run_label": "Bubba 4B, full stack, Mode A", "state": "complete",
+                                "score": 66.67, "correct": 2, "items_done": 3, "items_total": 3, "error": None}},
+                    {"mode": "B", "mode_name": "Mode B: test", "mode_model": "bubba-9b", "state": "complete",
+                     "result": {"mode": "B", "run_label": "Bubba 4B, full stack, Mode B", "state": "complete",
+                                "score": 50.0, "correct": 1, "items_done": 3, "items_total": 3, "error": None}},
+                    {"mode": "C", "mode_name": "Mode C: test", "mode_model": "bubba-9b-long", "state": "failed",
+                     "error": "fake load failure",
+                     "result": {"mode": "C", "run_label": "Bubba 4B, full stack, Mode C", "state": "failed",
+                                "score": None, "correct": 0, "items_done": 0, "items_total": 3, "error": "fake load failure"}},
+                    {"mode": "D", "mode_name": "Mode D: test", "mode_model": "bubba-4b-256k", "state": "complete",
+                     "result": {"mode": "D", "run_label": "Bubba 4B, full stack, Mode D", "state": "complete",
+                                "score": 100.0, "correct": 3, "items_done": 3, "items_total": 3, "error": None}},
+                ]}}
+            _syn75 = [
+                _swrec75,
+                {"run_id": "pb-20261225-150002-333333", "benchmark": "gpqa_diamond", "state": "complete",
+                 "size": "quick", "score": 100.0, "correct": 3, "items_total": 3, "model": "bubba-4b",
+                 "configuration": "model_only", "configuration_label": "Model only",
+                 "created": "2026-12-25T15:00:02", "date": "2026-12-25 15:00:02", "label": "",
+                 "sample": {"is_sample": True, "seed": 20261225}},
+                {"run_id": "pb-20261225-150003-444444", "benchmark": "ifeval", "state": "complete",
+                 "size": "full", "score": 78.0, "correct": 78, "items_total": 100, "model": "bubba-4b",
+                 "configuration": "model_only", "configuration_label": "Model only",
+                 "created": "2026-12-25T15:00:03", "date": "2026-12-25 15:00:03", "label": "",
+                 "sample": {"is_sample": False, "seed": None}},
+            ]
+            _ben75 = []
+            for _b75 in _ref75["benchmarks"]:
+                _b75["measured_modes"] = _pb75.pick_measured_by_mode(_syn75, _b75["id"])
+                _ben75.append(_b75)
+            _all75 = _pb75.all_chart(_ben75)
+            _ga75 = {g["id"]: g for g in _all75["groups"]}
+            _gg75 = _ga75.get("gpqa_diamond") or {}
+            _gi75 = _ga75.get("ifeval") or {}
+            _ours75 = [b for b in _gg75.get("bars") or [] if b.get("kind") == "ours"]
+            _pub75b = [b for b in _gg75.get("bars") or [] if b.get("kind") == "published"]
+            _ours75_modes = sorted(b.get("mode") for b in _ours75 if b.get("configuration") == "full_stack")
+            _ife_pub75 = [b for b in _gi75.get("bars") or [] if b.get("kind") == "published"]
+            ck("pb75_all_chart_one_color_per_benchmark_and_labels",
+               _all75.get("count") == 2 and sorted(_ga75) == ["gpqa_diamond", "ifeval"]
+               and len(_pb75.BENCH_COLORS) == 18 and len(set(_pb75.BENCH_COLORS.values())) == 18
+               and _gg75.get("color") == _pb75.BENCH_COLORS["gpqa_diamond"]
+               and _gi75.get("color") == _pb75.BENCH_COLORS["ifeval"]
+               and all(b.get("color") == _gg75.get("color") for b in _gg75.get("bars") or [])
+               and all(b.get("color") == _gi75.get("color") for b in _gi75.get("bars") or [])
+               and _ours75_modes == ["A", "B", "D"]  # failed Mode C has no bar
+               and len(_ours75) == 4 and len(_pub75b) == 6
+               and all(b.get("benchmark_title") == "GPQA Diamond" and "GPQA Diamond" in b.get("label")
+                       and "Bubba 4B" in b.get("label") for b in _ours75)
+               and any(b.get("label") == "Bubba 4B, full stack, Mode A \u00b7 GPQA Diamond" for b in _ours75)
+               and any(b.get("label") == "Bubba 4B, model only \u00b7 GPQA Diamond" for b in _ours75)
+               and all(b.get("configuration") in ("full_stack", "model_only") and b.get("configuration_label")
+                       for b in _ours75)
+               and all(b.get("mode") in ("A", "B", "D", "") for b in _ours75)
+               and any(b.get("label") == "Qwen3.5-4B (base) \u00b7 GPQA Diamond" and b.get("configuration") == "published"
+                       for b in _pub75b)
+               and all(b.get("benchmark_title") in str(b.get("label")) and b.get("score") is not None
+                       and b.get("display", "").endswith("%") for b in _pub75b)
+               and _gi75.get("not_published") == ["Ornith-1.5-9B"]
+               and len(_ife_pub75) == 5 and all("Ornith" not in str(b.get("label")) for b in _ife_pub75)
+               and all(b.get("benchmark_title") == "IFEval" and "IFEval" in b.get("label") for b in _gi75.get("bars") or [])
+               and sorted(_all75.get("colors")) == sorted(b["id"] for b in _pb75.BENCHMARKS),
+               {"count": _all75.get("count"), "groups": sorted(_ga75), "ours": [b.get("label") for b in _ours75],
+                "not_pub": _gi75.get("not_published"), "pub": len(_pub75b)})
+            # 75b. State: All chart data in the page state, single-benchmark view still works, blank cells stay blank.
+            _runs75b = _p75 / "runs-synth"
+            for _rec75 in _syn75:
+                _d75 = _runs75b / _rec75["run_id"]
+                _d75.mkdir(parents=True, exist_ok=True)
+                bm.atomic_json(_d75 / "run.json", _rec75)
+            _svc75b = _svc75("synth", runs_dir=_runs75b)
+            _st75b = _svc75b.public_bench_state()
+            _ca75 = _st75b.get("compare_all") or {}
+            _gp75s = next(b for b in _st75b["reference"]["benchmarks"] if b["id"] == "gpqa_diamond")
+            _ife75 = next(b for b in _st75b["reference"]["benchmarks"] if b["id"] == "ifeval")
+            _mp75 = next(b for b in _st75b["reference"]["benchmarks"] if b["id"] == "mmlu_pro")
+            _orn75 = next(r for r in _ife75["rows"] if r["model"] == "ornith-1.5-9b")
+            _ornmp75 = next(r for r in _mp75["rows"] if r["model"] == "ornith-1.5-9b")
+            _q4b75 = next(r for r in _gp75s["rows"] if r["model"] == "qwen3.5-4b")
+            _gife75 = next(g for g in _ca75.get("groups") or [] if g["id"] == "ifeval")
+            _gmp75 = next((g for g in _ca75.get("groups") or [] if g["id"] == "mmlu_pro"), None)
+            ck("pb75_single_benchmark_view_and_blank_cells",
+               _ca75.get("count") == 2
+               and all("measured_modes" in b for b in _st75b["reference"]["benchmarks"])
+               and _gp75s["measured"] == _gp75s["measured_configs"]["model_only"]
+               and (_gp75s["measured_configs"]["full_stack"] or {}).get("mode") in ("A", "B", "D")
+               and (_gp75s["measured_configs"]["model_only"] or {}).get("run_label") == "Bubba 4B, model only"
+               and len(_gp75s.get("measured_modes") or []) == 4
+               and _q4b75.get("published") is True and _q4b75.get("score") == 76.2 and _q4b75.get("display") == "76.2"
+               and _orn75.get("published") is False and _orn75.get("score") is None and _orn75.get("display") == ""
+               and _ornmp75.get("published") is False and _ornmp75.get("score") is None and _ornmp75.get("display") == ""
+               and _gife75.get("not_published") == ["Ornith-1.5-9B"]
+               and _gmp75 is None  # a benchmark with no Bubba run is not in the All chart
+               and all(b.get("score") is not None for g in _ca75.get("groups") or [] for b in g.get("bars") or [])
+               and all(b.get("label") and b.get("benchmark_title") in str(b.get("label"))
+                       for g in _ca75.get("groups") or [] for b in g.get("bars") or []),
+               {"count": _ca75.get("count"), "gp_modes": _gp75s.get("measured_modes"),
+                "orn": (_orn75.get("published"), _orn75.get("score"), _orn75.get("display")),
+                "ife_not_pub": _gife75.get("not_published")})
+
+            # 75c. Progress math with a fake runner: true item counts, no fake percent, estimating until 2 items,
+            # measured average and finish time after 2, and resume keeps counts.
+            _prog75 = bm.RunProgress(_p75 / "prog", "pb-20261225-160000-aaaaaa", "public_bench", 6, 1, modes=[], mode="D",
+                                     model="bubba-4b-256k", label="",
+                                     extra={"benchmark": "gpqa_diamond", "benchmark_title": "GPQA Diamond",
+                                            "size": "full", "size_label": "Full set", "configuration": "full_stack",
+                                            "configuration_label": "Full BubbaAI stack", "mode": "D",
+                                            "mode_name": "Mode D: test", "mode_label": "Mode D: test",
+                                            "mode_names": {}, "sweep": False})
+            _prog75.begin_test(1, 1, "gpqa_diamond", "GPQA Diamond (Full set, 6 items)", check_total=6,
+                               mode="D", mode_name="Mode D: test")
+            _pv75_0 = bm.build_progress_view(_prog75.record(), active=True, now=1000.0)
+            _prog75.add_checks(0, 1, elapsed_s=1.5, test_no=1, test_count=1, test_id="gpqa_diamond",
+                               test_title="GPQA Diamond (Full set, 6 items)", check_no=1, check_total=6)
+            _pv75_1 = bm.build_progress_view(_prog75.record(), active=True, now=1001.5)
+            _prog75.add_checks(1, 1, elapsed_s=1.5, test_no=1, test_count=1, test_id="gpqa_diamond",
+                               test_title="GPQA Diamond (Full set, 6 items)", check_no=2, check_total=6)
+            _pv75_2 = bm.build_progress_view(_prog75.record(), active=True, now=1003.0)
+            _prog75.test_finished()
+            _prog75.finish("complete")
+            _pv75_3 = bm.build_progress_view(_prog75.record(), active=False, now=1010.0)
+            _finish75 = time.strftime("%H:%M", time.localtime(1003.0 + 6.0))
+            ck("pb75_progress_math_fake_runner",
+               _pv75_0.get("checks_done") == 0 and _pv75_0.get("checks_total") == 6
+               and _pv75_0.get("percent") == 0.0 and _pv75_0.get("eta_kind") == "estimating"
+               and _pv75_0.get("eta_text") == "estimating..." and _pv75_0.get("avg_item_s") is None
+               and _pv75_0.get("finish_at_text") == "" and "Mode D (Mode D: test), Item 1 of 6" in str(_pv75_0.get("now_text"))
+               and _pv75_0.get("public", {}).get("benchmark_title") == "GPQA Diamond"
+               and _pv75_1.get("checks_done") == 1 and _pv75_1.get("percent") == 16.7
+               and _pv75_1.get("eta_kind") == "estimating" and _pv75_1.get("avg_item_s") is None
+               and _pv75_1.get("finish_at_text") == ""
+               and _pv75_2.get("checks_done") == 2 and _pv75_2.get("percent") == 33.3
+               and _pv75_2.get("eta_kind") == "measured" and _pv75_2.get("avg_item_s") == 1.5
+               and _pv75_2.get("eta_text") == "about 6 s left"
+               and _pv75_2.get("finish_at_text") == _finish75
+               and _pv75_2.get("avg_item_text") == "measured average 1.5 s per item from 2 items"
+               and _pv75_2.get("timed_checks") == 2
+               and _pv75_2.get("percent") == round(100.0 * _pv75_2["checks_done"] / _pv75_2["checks_total"], 1)
+               and _pv75_3.get("state") == "complete" and _pv75_3.get("percent") == 100.0,
+               {"v0": {k: _pv75_0.get(k) for k in ("percent", "eta_kind", "eta_text", "avg_item_s")},
+                "v2": {k: _pv75_2.get(k) for k in ("percent", "eta_kind", "eta_text", "avg_item_s", "finish_at_text", "avg_item_text")},
+                "now": _pv75_0.get("now_text")})
+
+            # Resume with a real fake runner: a failed model-only run resumes by item id and progress keeps the counts.
+            _reset_swap75()
+            _svc75r0 = _svc75("resume-single", runs_dir=_p75 / "runs-single")
+            FakeSwapHandler.fail_marker = "photosynthesis"
+            _rsf75 = _svc75r0.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                "configuration": "model_only", "model": "bubba-4b"})
+            _rsf_run75 = _rsf75.get("run") or {}
+            FakeSwapHandler.fail_marker = None
+            _rsf_id75 = str(_rsf_run75.get("run_id") or "")
+            _rso75 = _svc75r0.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                "configuration": "model_only", "model": "bubba-4b",
+                                                "resume_run_id": _rsf_id75})
+            _rso_run75 = _rso75.get("run") or {}
+            _rso_prog75 = _rso75.get("progress") or {}
+            _rso_pub75 = _rso_prog75.get("public") or {}
+            ck("pb75_progress_resume_keeps_counts",
+               _rsf75.get("ok") is False and _rsf_run75.get("state") == "failed"
+               and _rsf_run75.get("items_done") == 1 and _rsf_run75.get("items_total") == 3
+               and _rso75.get("ok") is True and _rso_run75.get("resumed_from") == 1
+               and _rso_run75.get("items_done") == 3 and _rso_run75.get("correct") == 2
+               and _rso_run75.get("score") == 66.67
+               and _rso_prog75.get("checks_done") == 3 and _rso_prog75.get("checks_total") == 3
+               and _rso_prog75.get("checks_passed") == 2 and _rso_prog75.get("percent") == 100.0
+               and _rso_prog75.get("timed_checks") == 2 and _rso_prog75.get("avg_item_s") is None
+               and _rso_prog75.get("eta_kind") == ""
+               and _rso_pub75.get("benchmark_title") == "GPQA Diamond"
+               and _rso_pub75.get("configuration") == "model_only" and _rso_pub75.get("mode_label") == "Model only",
+               {"first": (_rsf75.get("ok"), _rsf_run75.get("items_done")),
+                "resumed": (_rso_run75.get("resumed_from"), _rso_run75.get("items_done"), _rso_run75.get("score")),
+                "prog": {k: _rso_prog75.get(k) for k in ("checks_done", "checks_total", "checks_passed", "percent")}})
+            # 75d. Sweep runs A then B then C then D in order, with an unload and a GPU-clear check between modes,
+            # one result per mode labeled with its mode, saved in the same run.
+            _reset_swap75()
+            _calls75d = []
+            _svc75d = _svc75("sweep-main", stack_chat=_stack75_factory(_calls75d))
+            _sw75 = _svc75d.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                              "configuration": "full_stack", "mode": "all", "label": "sweep one"})
+            _swrun75 = _sw75.get("run") or {}
+            _swdir75 = _runs75 / str(_swrun75.get("run_id") or "")
+            _swmd75 = (_swdir75 / "run.md").read_text(encoding="utf-8") if (_swdir75 / "run.md").is_file() else ""
+            _swrows75 = [json.loads(x) for x in (_swdir75 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _swres75 = _swrun75.get("results") or []
+            _swmodes75 = (_swrun75.get("sweep") or {}).get("modes") or []
+            _sweep_prog75 = _sw75.get("progress") or {}
+            _warm_models75 = [r.get("model") for r in FakeSwapHandler.requests]
+            ck("pb75_sweep_runs_a_b_c_d_with_unload",
+               _sw75.get("ok") is True and _swrun75.get("state") == "complete"
+               and _swrun75.get("configuration") == "full_stack" and _swrun75.get("mode") == "all"
+               and _swrun75.get("run_label") == "Bubba 4B, full stack, all four modes (A, B, C, D)"
+               and _swrun75.get("items_done") == 12 and _swrun75.get("items_total") == 12
+               and _swrun75.get("correct") == 8 and _swrun75.get("score") == 66.67
+               and [r.get("mode") for r in _swres75] == ["A", "B", "C", "D"]
+               and all(r.get("state") == "complete" and r.get("score") == 66.67 and r.get("items_total") == 3
+                       and r.get("correct") == 2 and r.get("run_label") == f"Bubba 4B, full stack, Mode {r.get('mode')}"
+                       and r.get("benchmark") == "gpqa_diamond" and r.get("configuration") == "full_stack"
+                       for r in _swres75)
+               and [m.get("mode") for m in _swmodes75] == ["A", "B", "C", "D"]
+               and all(m.get("state") == "complete" and (m.get("stack_load") or {}).get("mode") == m.get("mode")
+                       for m in _swmodes75)
+               and _swmodes75[0].get("unload_before") is None
+               and all((m.get("unload_before") or {}).get("post_status") == 200
+                       and (m.get("unload_before") or {}).get("confirmed_clear") is True
+                       and (m.get("unload_before") or {}).get("running_after") == []
+                       and (m.get("unload_before") or {}).get("from_mode") == prev
+                       for prev, m in zip("ABC", _swmodes75[1:]))
+               and FakeSwapHandler.unloads == [["bubba-slot", "bubba-4b"],
+                                               ["bubba-4b-coding", "bubba-9b"],
+                                               ["bubba-9b-long"]]
+               and _warm_models75 == ["bubba-slot", "bubba-4b", "bubba-4b-coding", "bubba-9b",
+                                      "bubba-9b-long", "bubba-slot-256k", "bubba-4b-256k"]
+               and len(_calls75d) == 12
+               and [c.get("model") for c in _calls75d] == ["bubba-4b"] * 3 + ["bubba-9b"] * 3
+                                                          + ["bubba-9b-long"] * 3 + ["bubba-4b-256k"] * 3
+               and all(c.get("thinking") is True and c.get("tool") == "auto" and c.get("max_tokens") == 8192
+                       for c in _calls75d)
+               and len(_swrows75) == 12
+               and sorted(set((r.get("mode"), r.get("item_id")) for r in _swrows75)).__len__() == 12
+               and all(r.get("configuration") == "full_stack" for r in _swrows75)
+               and "## Results per mode" in _swmd75
+               and "| A | Bubba 4B, full stack, Mode A | complete | 66.67 | 2 | 3 of 3 |" in _swmd75
+               and "| D | Bubba 4B, full stack, Mode D | complete | 66.67 | 2 | 3 of 3 |" in _swmd75
+               and "- All four modes: A, B, C, D" in _swmd75
+               and _sweep_prog75.get("checks_done") == 12 and _sweep_prog75.get("checks_total") == 12
+               and _sweep_prog75.get("percent") == 100.0
+               and [m.get("state") for m in _sweep_prog75.get("modes") or []] == ["done", "done", "done", "done"]
+               and all((m.get("checks_done") == 3 and m.get("checks_total") == 3) for m in _sweep_prog75.get("modes") or [])
+               and (_sweep_prog75.get("public") or {}).get("sweep") is True
+               and (_sweep_prog75.get("public") or {}).get("mode_label") == "All four modes (A, B, C, D)"
+               and (_sweep_prog75.get("public") or {}).get("benchmark_title") == "GPQA Diamond",
+               {"ok": _sw75.get("ok"), "state": _swrun75.get("state"), "score": _swrun75.get("score"),
+                "modes": [r.get("mode") for r in _swres75], "unloads": FakeSwapHandler.unloads,
+                "warm": _warm_models75, "calls": len(_calls75d), "rows": len(_swrows75),
+                "err": _sw75.get("error"), "unload0": _swmodes75[1].get("unload_before") if len(_swmodes75) > 1 else None})
+            # 75e. A failed mode is marked failed with the plain reason and the sweep carries on;
+            # nothing at all loads -> failed; an unload that cannot be confirmed stops that next mode.
+            _reset_swap75()
+            _calls75e = []
+            _svc75e = _svc75("sweep-failchat", runs_dir=_p75 / "runs-failchat",
+                             stack_chat=_stack75_factory(_calls75e, fail=lambda b: b.get("model") == "bubba-9b-long"))
+            _swf75 = _svc75e.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                               "configuration": "full_stack", "mode": "all"})
+            _swf_run75 = _swf75.get("run") or {}
+            _swf_res75 = {r.get("mode"): r for r in _swf_run75.get("results") or []}
+            _swf_modes75 = {m.get("mode"): m for m in (_swf_run75.get("sweep") or {}).get("modes") or []}
+            _failchat_rows75 = [json.loads(x) for x in ((_p75 / "runs-failchat") / str(_swf_run75.get("run_id")) / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _calls75e_models = [c.get("model") for c in _calls75e]
+            ck("pb75_sweep_mode_chat_failure_carries_on",
+               _swf75.get("ok") is False and _swf_run75.get("state") == "failed"
+               and _swf_run75.get("score") is None and _swf_run75.get("items_done") == 9
+               and sorted(_swf_res75) == ["A", "B", "C", "D"]
+               and all(_swf_res75[m].get("state") == "complete" and _swf_res75[m].get("score") == 66.67 for m in "ABD")
+               and _swf_res75["C"].get("state") == "failed" and _swf_res75["C"].get("score") is None
+               and "full stack chat failed for Mode C" in str(_swf_res75["C"].get("error") or "")
+               and "carried on to the next mode" in str(_swf_res75["C"].get("error") or "")
+               and _swf_res75["C"].get("items_done") == 0
+               and "Mode(s) C failed" in str(_swf_run75.get("error") or "")
+               and "the other modes were saved" in str(_swf_run75.get("error") or "")
+               and _swf_modes75["C"].get("unload_before", {}).get("confirmed_clear") is True
+               and _swf_modes75["D"].get("unload_before", {}).get("confirmed_clear") is True
+               and _calls75e_models == ["bubba-4b"] * 3 + ["bubba-9b"] * 3 + ["bubba-9b-long"] + ["bubba-4b-256k"] * 3
+               and len(_failchat_rows75) == 9 and all(r.get("mode") in ("A", "B", "D") for r in _failchat_rows75)
+               and [_swf_res75[m].get("score") for m in "ABCD"] == [66.67, 66.67, None, 66.67],
+               {"state": _swf_run75.get("state"), "err": _swf_run75.get("error"),
+                "res": {m: (r.get("state"), r.get("score"), r.get("error")) for m, r in _swf_res75.items()},
+                "calls": _calls75e_models})
+
+            _reset_swap75()
+            _calls75l = []
+            _svc75l = _svc75("sweep-failload", runs_dir=_p75 / "runs-failload", stack_chat=_stack75_factory(_calls75l))
+            _orig_warm75 = _svc75l._warm_stack_mode
+
+            def _warm_fail75(mode, mode_def, timings=None):
+                if mode == "B":
+                    raise RuntimeError("llama-swap did not report model(s) bubba-9b as running for Mode B")
+                return _orig_warm75(mode, mode_def, timings)
+
+            _svc75l._warm_stack_mode = _warm_fail75
+            _swl75 = _svc75l.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                               "configuration": "full_stack", "mode": "all"})
+            _swl_run75 = _swl75.get("run") or {}
+            _swl_res75 = {r.get("mode"): r for r in _swl_run75.get("results") or []}
+            _svc75n = _svc75("sweep-noload", runs_dir=_p75 / "runs-noload", stack_chat=_stack75_factory([]))
+
+            def _warm_none75(mode, mode_def, timings=None):
+                raise RuntimeError("no part answered a warm-up call")
+
+            _svc75n._warm_stack_mode = _warm_none75
+            _swn75 = _svc75n.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                               "configuration": "full_stack", "mode": "all"})
+            _swn_run75 = _swn75.get("run") or {}
+            _reset_swap75()
+            _calls75u = []
+            _svc75u = _svc75("sweep-unloadfail", runs_dir=_p75 / "runs-unloadfail",
+                             stack_chat=_stack75_factory(_calls75u))
+            _svc75u.public_sweep_unload_wait_s = 0.2
+            FakeSwapHandler.unload_fail = True
+            _swu75 = _svc75u.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                               "configuration": "full_stack", "mode": "all"})
+            Factory_restore75 = FakeSwapHandler.unload_fail
+            FakeSwapHandler.unload_fail = False
+            _swu_run75 = _swu75.get("run") or {}
+            _swu_res75 = {r.get("mode"): r for r in _swu_run75.get("results") or []}
+            _swu_modes75 = {m.get("mode"): m for m in (_swu_run75.get("sweep") or {}).get("modes") or []}
+            ck("pb75_sweep_mode_load_failure_and_nothing_loads",
+               _swl75.get("ok") is False and _swl_run75.get("state") == "failed"
+               and all(_swl_res75[m].get("state") == "complete" and _swl_res75[m].get("score") == 66.67 for m in "ACD")
+               and _swl_res75["B"].get("state") == "failed" and _swl_res75["B"].get("score") is None
+               and "while loading its parts" in str(_swl_res75["B"].get("error") or "")
+               and "bubba-9b as running for Mode B" in str(_swl_res75["B"].get("error") or "")
+               and "carried on to the next mode" in str(_swl_res75["B"].get("error") or "")
+               and "Mode(s) B failed" in str(_swl_run75.get("error") or "")
+               and _swl_run75.get("items_done") == 9 and len(_calls75l) == 9
+               and _swn75.get("ok") is False and _swn_run75.get("state") == "failed"
+               and _swn_run75.get("items_done") == 0 and _swn_run75.get("correct") == 0
+               and _swn_run75.get("score") is None
+               and str(_swn_run75.get("error") or "").startswith("No mode could load or finish")
+               and len(_swn_run75.get("results") or []) == 4
+               and all(r.get("state") == "failed" and r.get("score") is None for r in _swn_run75.get("results") or [])
+               and all((m.get("result") or {}).get("score") is None for m in (_swn_run75.get("sweep") or {}).get("modes") or [])
+               and _swu75.get("ok") is False and _swu_run75.get("state") == "failed"
+               and _swu_res75["A"].get("state") == "complete" and _swu_res75["A"].get("score") == 66.67
+               and all(_swu_res75[m].get("state") == "failed" and _swu_res75[m].get("score") is None
+                       and "not confirmed unloaded" in str(_swu_res75[m].get("error") or "") for m in "BCD")
+               and all((_swu_modes75[m].get("unload_before") or {}).get("confirmed_clear") is False for m in "BCD")
+               and _swu_res75["B"].get("error") and "The sweep carried on" in str(_swu_res75["D"].get("error") or "")
+               and len(_calls75u) == 3 and _swu_run75.get("items_done") == 3,
+               {"loadfail": {m: (r.get("state"), r.get("score"), r.get("error")) for m, r in _swl_res75.items()},
+                "noload": (_swn_run75.get("state"), _swn_run75.get("error"), _swn75.get("error")),
+                "unloadfail": (_swu75.get("ok"), _swu_run75.get("state"), _swu_res75.get("B")),
+                "u_calls": len(_calls75u)})
+            # 75f. Sweep resume is per mode and per item: a completed mode is kept, a failed mode resumes at its next item,
+            # and progress keeps the true item counts.
+            _reset_swap75()
+            _calls75r = []
+            _failstate75 = {"failed": False}
+
+            def _stack75r(body):
+                _calls75r.append(dict(body))
+                if (body.get("model") == "bubba-4b" and not _failstate75["failed"]
+                        and sum(1 for c in _calls75r if c.get("model") == "bubba-4b") == 2):
+                    _failstate75["failed"] = True
+                    raise RuntimeError("fake Mode A chat failure once")
+                return _stack75_factory([])(body)
+
+            _svc75rr = _svc75("sweep-resume", runs_dir=_p75 / "runs-sweep-resume", stack_chat=_stack75r)
+            _srr75 = _svc75rr.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                "configuration": "full_stack", "mode": "all"})
+            _srr_run75 = _srr75.get("run") or {}
+            _srr_id75 = str(_srr_run75.get("run_id") or "")
+            _srr_dir75 = (_p75 / "runs-sweep-resume") / _srr_id75
+            _srr_res75 = {r.get("mode"): r for r in _srr_run75.get("results") or []}
+            _calls_after_first75 = len(_calls75r)
+            _req_after_first75 = len(FakeSwapHandler.requests)
+            _unl_after_first75 = len(FakeSwapHandler.unloads)
+            _srr2_75 = _svc75rr.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                  "configuration": "full_stack", "mode": "all",
+                                                  "resume_run_id": _srr_id75})
+            _srr2_run75 = _srr2_75.get("run") or {}
+            _srr_rows75 = [json.loads(x) for x in (_srr_dir75 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _srr_prog75 = _srr2_75.get("progress") or {}
+            _srr2_res75 = {r.get("mode"): r for r in _srr2_run75.get("results") or []}
+            _calls_resume75 = [c.get("model") for c in _calls75r[_calls_after_first75:]]
+            _req_resume75 = [r.get("model") for r in FakeSwapHandler.requests[_req_after_first75:]]
+            _unl_resume75 = FakeSwapHandler.unloads[_unl_after_first75:]
+            ck("pb75_sweep_resume_per_mode_and_item",
+               _srr75.get("ok") is False and _srr_run75.get("state") == "failed"
+               and _srr_res75["A"].get("state") == "failed" and _srr_res75["A"].get("items_done") == 1
+               and all(_srr_res75[m].get("state") == "complete" for m in "BCD")
+               and _srr_run75.get("items_done") == 10
+               and _srr2_75.get("ok") is True and _srr2_run75.get("state") == "complete"
+               and _srr2_run75.get("run_id") == _srr_id75 and _srr2_run75.get("resumed_from") == 10
+               and _srr2_run75.get("items_done") == 12 and _srr2_run75.get("correct") == 8
+               and _srr2_run75.get("score") == 66.67
+               and all(_srr2_res75[m].get("state") == "complete" and _srr2_res75[m].get("score") == 66.67
+                       for m in "ABCD")
+               and _srr2_res75["A"].get("items_done") == 3
+               and _calls_resume75 == ["bubba-4b", "bubba-4b"]  # Mode A items 2 and 3 only
+               and _req_resume75 == ["bubba-slot", "bubba-4b"]  # only Mode A is loaded again
+               and _unl_resume75 == []  # completed modes are not touched
+               and len(_srr_rows75) == 12
+               and len(set((r.get("mode"), r.get("item_id")) for r in _srr_rows75)) == 12
+               and sorted(r.get("mode_item_no") for r in _srr_rows75 if r.get("mode") == "A") == [1, 2, 3]
+               and _srr_prog75.get("checks_done") == 12 and _srr_prog75.get("checks_total") == 12
+               and _srr_prog75.get("checks_passed") == 8 and _srr_prog75.get("percent") == 100.0
+               and all((m.get("state") == "done" and m.get("checks_done") == 3)
+                       for m in _srr_prog75.get("modes") or [])
+               and _srr_prog75.get("timed_checks") >= 2,
+               {"first": {m: (r.get("state"), r.get("items_done")) for m, r in _srr_res75.items()},
+                "resume": (_srr2_run75.get("state"), _srr2_run75.get("resumed_from"), _srr2_run75.get("score")),
+                "calls": _calls_resume75, "req": _req_resume75, "unl": _unl_resume75,
+                "rows": len(_srr_rows75), "prog": {k: _srr_prog75.get(k) for k in ("checks_done", "checks_passed", "percent")}})
+
+            # 75g. Refusals with plain reasons (stack not ready, busy, bad mode), and key-aware while Serving key is ON.
+            _svc75_nostack = _svc75("sweep-nostack", runs_dir=_p75 / "runs-nostack")
+            _ns75 = _svc75_nostack.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                     "configuration": "full_stack", "mode": "all"})
+            _badup75 = dict(_up75)
+            _badup75["memory"] = "http://127.0.0.1:9"
+            _calls75g = []
+            _svc75_memon = _svc75("sweep-memon", runs_dir=_p75 / "runs-memon", stack_chat=_stack75_factory(_calls75g),
+                                  upstreams=_badup75)
+            _memon75 = _svc75_memon.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                      "configuration": "full_stack", "mode": "all"})
+            _reset_swap75()
+            _svc75_busy = _svc75("sweep-busy", runs_dir=_p75 / "runs-busy", stack_chat=_stack75_factory(_calls75g))
+            _busyid75 = "bm-20261225-170000-abc123"
+            _svc75_busy._register_run(_busyid75, False)
+            try:
+                _busy75 = _svc75_busy.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                        "configuration": "full_stack", "mode": "all"})
+            finally:
+                with _svc75_busy._active_cond:
+                    _svc75_busy._active.discard(_busyid75)
+                    _svc75_busy._active_gpu.discard(_busyid75)
+            _badmode75 = ""
+            try:
+                _svc75_busy.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                              "configuration": "full_stack", "mode": "Z"})
+            except Exception as _e75:
+                _badmode75 = type(_e75).__name__ + ": " + str(_e75)
+            _key75 = sa75.new_key()
+            _cfgkey75 = _p75 / "config-key"
+            _cfgkey75.mkdir(parents=True, exist_ok=True)
+            sa75.save_auth(_cfgkey75, True, _key75)
+            _reset_swap75()
+            _calls75k = []
+            _svc75k = _svc75("sweep-key", runs_dir=_p75 / "runs-key", stack_chat=_stack75_factory(_calls75k),
+                             auth_dir=_cfgkey75)
+            _keyrun75 = _svc75k.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                  "configuration": "full_stack", "mode": "all"})
+            _key_req_auth75 = [r.get("auth") for r in FakeSwapHandler.requests]
+            _key_unl_auth75 = list(FakeSwapHandler.unload_headers)
+
+            class _KeySwap75(FakeSwapHandler):
+                keys = set()
+
+                def _gate(self):
+                    if self.path == "/health":
+                        return True
+                    auth = self.headers.get("Authorization") or ""
+                    if self.keys and not (auth.startswith("Bearer ") and auth[7:] in self.keys):
+                        self._send_json(401, {"src": "llama-swap",
+                                              "error": {"message": "unauthorized: invalid or missing API key"}})
+                        return False
+                    return True
+
+                def do_GET(self):
+                    if not self._gate():
+                        return
+                    super().do_GET()
+
+                def do_POST(self):
+                    if not self._gate():
+                        return
+                    super().do_POST()
+
+            _ksw75, _ksw75_url = start_fake_server(_KeySwap75)
+            _s75.append(_ksw75)
+            _KeySwap75.keys = {sa75.new_key()}
+            _cfgwrong75 = _p75 / "config-wrong"
+            _cfgwrong75.mkdir(parents=True, exist_ok=True)
+            sa75.save_auth(_cfgwrong75, True, sa75.new_key())
+            _upkey75 = dict(_up75)
+            _upkey75["llama_swap"] = _ksw75_url
+            _svc75w = _svc75("sweep-wrongkey", runs_dir=_p75 / "runs-wrongkey",
+                             stack_chat=_stack75_factory([]), auth_dir=_cfgwrong75, upstreams=_upkey75)
+
+            def _ready_key75():
+                pr, _models, _ok, _empty = _svc75w._swap_wait_probe()
+                if not pr.get("online"):
+                    reason = bm.swap_online_reason(pr, _ksw75_url)
+                    return {"ready": False, "reasons": [reason],
+                            "message": "needs the full stack and the GPU; not ready now: " + reason,
+                            "gpu": {"ok": True, "free_mib": 9000, "util_pct": 1}, "llama_swap_online": False}
+                return _ready75()
+
+            _svc75w.gpu_wait_state = _ready_key75
+            _wk75 = _svc75w.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                              "configuration": "full_stack", "mode": "all"})
+            ck("pb75_sweep_refusals_busy_and_key_aware",
+               _ns75.get("ok") is False and _ns75.get("stack_not_ready") is True
+               and "full BubbaAI stack chat path is not connected" in str(_ns75.get("error") or "")
+               and "Nothing ran" in str(_ns75.get("note") or "")
+               and _memon75.get("ok") is False and _memon75.get("stack_not_ready") is True
+               and "memory service is not running" in str(_memon75.get("error") or "")
+               and _memon75.get("busy") is False and _calls75g == []
+               and _busy75.get("ok") is False and _busy75.get("stack_not_ready") is True
+               and _busy75.get("busy") is True and "already using the GPU" in str(_busy75.get("error") or "")
+               and _badmode75.startswith("ValueError") and "mode must be A, B, C or D" in _badmode75
+               and _keyrun75.get("ok") is True and (_keyrun75.get("run") or {}).get("mode") == "all"
+               and len(_key_req_auth75) == 7
+               and all(a == "Bearer " + _key75 for a in _key_req_auth75)
+               and _key_unl_auth75 == ["Bearer " + _key75] * 3
+               and _wk75.get("ok") is False and _wk75.get("stack_not_ready") is True
+               and "API key" in str(_wk75.get("error") or "")
+               and "turn the API key switch off and on again" in str(_wk75.get("error") or "")
+               and not (_p75 / "runs-wrongkey").exists(),
+               {"nostack": _ns75.get("error"), "memon": _memon75.get("error"), "busy": _busy75.get("error"),
+                "badmode": _badmode75, "key_auth": len(_key_req_auth75), "key_unl": _key_unl_auth75,
+                "wrongkey": _wk75.get("error")})
+            # 75h. Page: All is the default, fixed colour per benchmark, hatched Bubba bars and solid published bars,
+            # plain legend, labelled bars, card F progress block and the all-four-modes choice; no external URL.
+            _idx75 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            _js75 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            _css75 = (ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+            _pbh75 = _idx75[_idx75.find('<div class="ledger-card pb-compare-card"'):_idx75.find('Cards A to D are system checks')]
+            _js75a = _js75.find("/* ---------------- Public benchmarks: compare to published models ---------------- */")
+            _js75b = _js75.find("function bmResourceLine(mode)", _js75a)
+            _pbj75 = _js75[_js75a:_js75b] if _js75a >= 0 and _js75b > _js75a else ""
+            _pbc75 = _css75[_css75.find("/* Public benchmarks: compare to published models and run (pass 72) */"):]
+            _need75 = ("pb-progress", "pb-progress-title", "pb-progress-pill", "pb-progress-bar", "pb-progress-fill",
+                       "pb-progress-now", "pb-progress-count", "pb-progress-meta", "pb-progress-modes",
+                       "pb-progress-note", "pb-progress-stall", "pb-progress-finish", "pb-progress-saved")
+            ck("pb75_page_all_chart_progress_and_mode_choice",
+               bool(_pbh75) and bool(_pbj75) and bool(_pbc75)
+               and all(('id="%s"' % _i) in _idx75 and _idx75.count('id="%s"' % _i) == 1 for _i in _need75)
+               and '<option value="all">All benchmarks</option>' in _pbh75
+               and "All benchmarks</strong> is the default view" in _pbh75
+               and "each benchmark has one fixed colour" in _pbh75
+               and "hatched bars are Bubba 4B measured and solid bars are published" in _pbh75
+               and "Pick All four modes (A, B, C, D) to run the same benchmark" in _pbh75
+               and "GPU is clear" in _pbh75 and "estimating until 2 items finish" in _pbh75
+               and "pbPick: 'all'" in _js75
+               and "sel.append(el('option', { value: 'all' }, 'All benchmarks'))" in _pbj75
+               and "All four modes (A, B, C, D)" in _pbj75
+               and "if (state.pbPick === 'all') { renderPublicAll(); return; }" in _pbj75
+               and all(x in _js75 for x in ("function renderPublicAll", "function renderPublicProgress",
+                                             "function pbBenchColor", "compare_all",
+                                             "compare_all.colors", "hatched", "solid", "pb-swatch",
+                                             "Bubba 4B measured (hatched)", "published on the official card (solid)",
+                                             "p.eta_kind === 'measured'", "estimating time left",
+                                             "finish about", "measured average", "pb-progress-modes",
+                                             "unload + check GPU clear", "Mode ${bar.mode || '?'}",
+                                             "mode === 'all'"))
+               and "pbBar.labels" not in _js75 and "public_bench" in _js75
+               and "bubba slot" not in _js75.lower()
+               and all(x in _pbc75 for x in (".pb-swatch", ".pb-legend-list", ".pb-group", ".pb-all-groups",
+                                              ".pb-bar.is-ours", ".pb-bar.is-pub",
+                                              ".pb-row.is-ours .pb-bar.is-stack", ".pb-run-result",
+                                              "repeating-linear-gradient", "var(--pb-bench"))
+               and site_external_urls(_pbh75 + _pbj75 + _pbc75) == []
+               and "\u2014" not in _pbh75 and "\u2014" not in _pbj75
+               and "http://" not in _pbh75 and "https://" not in _pbh75
+               and "http://" not in _pbj75 and "https://" not in _pbj75
+               and "chart.js" not in _js75.lower() and "plotly" not in _js75.lower()
+               and "<canvas" not in _pbh75.lower() and "<svg" not in _pbh75,
+               {"html": len(_pbh75), "js": len(_pbj75), "css": len(_pbc75),
+                "ids": sum(1 for _i in _need75 if ('id="%s"' % _i) in _idx75)})
+
+            # 75i. Real temp-port site: public state carries the All chart data and the measured modes per benchmark;
+            # POST mode all on the not-ready real site refuses with a plain reason and leaves no run folder.
+            _stp75, _pubget75 = client.req("GET", "/api/benchmarks/public")
+            _runs_real75 = ROOT / "benchmarks" / "runs"
+            _before75r = sorted(p.name for p in _runs_real75.iterdir() if p.is_dir()) if _runs_real75.is_dir() else []
+            _st_all75, _all_site75 = client.req("POST", "/api/benchmarks/public/run",
+                                               {"benchmark": "gpqa_diamond", "size": "full",
+                                                "configuration": "full_stack", "mode": "all"})
+            _after75r = sorted(p.name for p in _runs_real75.iterdir() if p.is_dir()) if _runs_real75.is_dir() else []
+            ck("pb75_website_public_state_has_compare_all_and_all_route",
+               _stp75 == 200 and (_pubget75 or {}).get("ok") is True
+               and isinstance((_pubget75 or {}).get("compare_all"), dict)
+               and "groups" in ((_pubget75 or {}).get("compare_all") or {})
+               and "colors" in ((_pubget75 or {}).get("compare_all") or {})
+               and all("measured_modes" in b for b in ((_pubget75 or {}).get("reference") or {}).get("benchmarks") or [])
+               and _st_all75 in (400, 409) and (_all_site75 or {}).get("ok") is False
+               and bool(str((_all_site75 or {}).get("error") or "").strip())
+               and _after75r == _before75r,
+               {"status": _stp75, "all_status": _st_all75, "all_err": (_all_site75 or {}).get("error"),
+                "compare_all": list(((_pubget75 or {}).get("compare_all") or {}).keys())})
+            # pb75-end
+        finally:
+            bm.ft.gpu_status = _orig_gpu75
+            FakeSwapHandler.fail_marker, FakeSwapHandler.calls = _orig75[0], _orig75[1]
+            FakeSwapHandler.extra_models = list(_orig75[2])
+            FakeSwapHandler.running_models = list(_orig75[3])
+            FakeSwapHandler.reply_hook = _orig75[4]
+            FakeSwapHandler.requests = list(_orig75[5])
+            FakeSwapHandler.unloads = list(_orig75[6])
+            FakeSwapHandler.unload_headers = list(_orig75[7])
+            FakeSwapHandler.unload_fail = _orig75[8]
+            for _srv75 in _s75:
+                try:
+                    _srv75.shutdown()
+                    _srv75.server_close()
                 except Exception:
                     pass
 

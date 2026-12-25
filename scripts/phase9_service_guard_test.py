@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2188,6 +2188,142 @@ def main():
         print("FAILED_RUN_LOG:", failed_copy)
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
     return 0 if res["pass"] else 1
+
+
+def pb75_guard_public_bench_unit_checks(checks):
+    """Pass 75: one fixed colour per benchmark, labelled All-chart bars, progress ETA math, sweep helpers, page text."""
+    import public_bench as pb
+    import benchmark_service as bm
+
+    # One fixed colour per benchmark, readable hex colours, a stable fallback for unknown ids.
+    cols = list(pb.BENCH_COLORS.values())
+    checks["pb75_guard_all_chart_colors_and_labels"] = (
+        len(pb.BENCH_COLORS) == 18 and len(set(cols)) == 18
+        and all(isinstance(c, str) and len(c) == 7 and c.startswith("#") for c in cols)
+        and all(pb.bench_color(b["id"]) == pb.BENCH_COLORS[b["id"]] for b in pb.BENCHMARKS)
+        and pb.bench_color("not-a-benchmark") == pb.DEFAULT_BENCH_COLOR
+        and pb.bench_color("gpqa_diamond") == pb.bench_color("gpqa_diamond"))
+    rec = {"run_id": "pb-20261225-150001-222222", "benchmark": "gpqa_diamond", "state": "failed",
+           "size": "full", "configuration": "full_stack", "mode": "all", "created": "2026-12-25T15:00:01",
+           "date": "2026-12-25 15:00:01", "label": "sweep", "sweep": {"order": ["A", "B", "C", "D"], "modes": [
+               {"mode": "A", "mode_name": "Mode A: test", "mode_model": "bubba-4b", "state": "complete",
+                "result": {"mode": "A", "run_label": "Bubba 4B, full stack, Mode A", "state": "complete",
+                           "score": 66.67, "correct": 2, "items_done": 3, "items_total": 3}},
+               {"mode": "C", "mode_name": "Mode C: test", "mode_model": "bubba-9b-long", "state": "failed",
+                "error": "load failed", "result": {"mode": "C", "run_label": "Bubba 4B, full stack, Mode C",
+                                                       "state": "failed", "score": None, "correct": 0,
+                                                       "items_done": 0, "items_total": 3, "error": "load failed"}},
+           ]}}
+    ref = pb.reference_payload(bp.ROOT, bp.DATA / "benchmarks" / "data") if (bp.DATA / "benchmarks" / "data").is_dir() else None
+    if ref is None:
+        ref = pb.reference_payload(bp.ROOT, bp.ROOT / "benchmarks" / "data")
+    runs = [rec, {"run_id": "pb-20261225-150002-333333", "benchmark": "gpqa_diamond", "state": "complete",
+                  "size": "quick", "score": 100.0, "correct": 3, "items_total": 3, "model": "bubba-4b",
+                  "configuration": "model_only", "created": "2026-12-25T15:00:02", "sample": {"is_sample": True}}]
+    ben = []
+    for b in ref["benchmarks"]:
+        b["measured_modes"] = pb.pick_measured_by_mode(runs, b["id"])
+        ben.append(b)
+    chart = pb.all_chart(ben)
+    grp = next((g for g in chart["groups"] if g["id"] == "gpqa_diamond"), {})
+    ours = [x for x in grp.get("bars") or [] if x.get("kind") == "ours"]
+    pub = [x for x in grp.get("bars") or [] if x.get("kind") == "published"]
+    checks["pb75_guard_all_chart_bars_and_labels"] = (
+        chart["count"] == 1 and grp.get("color") == pb.BENCH_COLORS["gpqa_diamond"]
+        and len(ours) == 2 and [x.get("mode") for x in ours] == ["A", ""]
+        and ours[0]["label"] == "Bubba 4B, full stack, Mode A \u00b7 GPQA Diamond"
+        and ours[1]["label"] == "Bubba 4B, model only \u00b7 GPQA Diamond"
+        and all(x.get("model_label") and x.get("configuration_label") and x.get("benchmark_title") == "GPQA Diamond"
+                and x.get("model") and x.get("color") == grp.get("color") for x in ours)
+        and all(x.get("score") is not None and x.get("kind") == "published" and "GPQA Diamond" in x["label"]
+                for x in pub)
+        and all(x.get("configuration") == "published"
+                and x.get("configuration_label") == "published on the official card"
+                and x.get("color") == grp.get("color") and isinstance(x.get("mode"), str) for x in pub))
+    sb = pb.sweep_bars(rec)
+    sr = pb.sweep_results(rec)
+    checks["pb75_guard_sweep_record_helpers"] = (
+        len(sr) == 2 and [x.get("mode") for x in sr] == ["A", "C"]
+        and len(sb) == 1 and sb[0].get("mode") == "A" and sb[0].get("run_label") == "Bubba 4B, full stack, Mode A"
+        and sb[0].get("configuration") == "full_stack" and sb[0].get("score") == 66.67
+        and pb.run_configuration(rec) == "full_stack"
+        and pb.run_label({"configuration": "full_stack", "mode": "B"}) == "Bubba 4B, full stack, Mode B"
+        and pb.run_label({"run_label": "Bubba 4B, full stack, all four modes (A, B, C, D)"})
+            == "Bubba 4B, full stack, all four modes (A, B, C, D)")
+
+    # Progress ETA math: true percentage from counts, estimating before 2 timed items, measured average after 2.
+    now = 1000.0
+    raw0 = {"kind": "public_bench", "run_id": "pb-20261225-160000-aaaaaa", "state": "running", "mode": "all",
+            "checks_done": 0, "checks_total": 6, "checks_passed": 0, "timed_checks": 0, "timed_seconds": 0.0,
+            "started_epoch": now - 5, "updated_epoch": now, "modes": [
+                {"id": "A", "state": "running", "checks_done": 0, "checks_total": 3},
+                {"id": "B", "state": "waiting", "checks_done": 0, "checks_total": 3}],
+            "current": {"test_no": 1, "tests_total": 2, "check_no": 1, "check_total": 6,
+                        "test_title": "GPQA Diamond (Full set, 3 items)", "mode": "A",
+                        "mode_name": "Mode A: test", "sweep_index": 1, "sweep_total": 2},
+            "public": {"benchmark": "gpqa_diamond", "benchmark_title": "GPQA Diamond", "size": "full",
+                       "configuration": "full_stack", "configuration_label": "Full BubbaAI stack",
+                       "mode": "all", "mode_label": "All four modes (A, B, C, D)", "sweep": True}}
+    v0 = bm.build_progress_view(raw0, active=True, now=now)
+    raw1 = dict(raw0, checks_done=2, checks_passed=2, timed_checks=2, timed_seconds=3.0)
+    raw1["modes"] = [{"id": "A", "state": "running", "checks_done": 2, "checks_total": 3},
+                     {"id": "B", "state": "waiting", "checks_done": 0, "checks_total": 3}]
+    v1 = bm.build_progress_view(raw1, active=True, now=now)
+    raw2 = dict(raw0, checks_done=1, timed_checks=1, timed_seconds=4.0)
+    v2 = bm.build_progress_view(raw2, active=True, now=now)
+    checks["pb75_guard_progress_eta_and_avg_fields"] = (
+        v0.get("percent") == 0.0 and v0.get("eta_kind") == "estimating" and v0.get("avg_item_s") is None
+        and v0.get("eta_text") == "estimating..." and v0.get("finish_at_text") == ""
+        and v0.get("public", {}).get("sweep") is True
+        and "Mode A of 2 (Mode A: test), Item 1 of 6:" in str(v0.get("now_text"))
+        and v2.get("eta_kind") == "estimating" and v2.get("avg_item_s") is None
+        and v1.get("percent") == 33.3 and v1.get("timed_checks") == 2 and v1.get("avg_item_s") == 1.5
+        and v1.get("eta_kind") == "measured" and v1.get("eta_text") == "about 6 s left"
+        and v1.get("finish_at_text") == time.strftime("%H:%M", time.localtime(now + 6.0))
+        and "measured average 1.5 s per item from 2 items" == v1.get("avg_item_text")
+        and bm.progress_percent(1, 3) == 33.3 and bm.progress_percent(0, 3) == 0.0
+        and bm.progress_percent(3, 3) == 100.0 and bm.progress_percent(5, 3) == 100.0)
+
+    # RunProgress extra public dict lands in the saved record; build_progress_view exposes it.
+    gdir = TEST_DIR / "pb75_guard"
+    if gdir.exists():
+        shutil.rmtree(gdir, ignore_errors=True)
+    gdir.mkdir(parents=True, exist_ok=True)
+    try:
+        rp = bm.RunProgress(gdir, "pb-20261225-160001-bbbbbb", "public_bench", 3, 1, modes=[], mode="all",
+                            model="all four modes", label="",
+                            extra={"benchmark": "gpqa_diamond", "benchmark_title": "GPQA Diamond",
+                                   "configuration": "full_stack", "mode": "all",
+                                   "mode_label": "All four modes (A, B, C, D)", "sweep": True})
+        rp.begin_test(1, 1, "gpqa_diamond", "GPQA Diamond", check_total=3, mode="A", mode_name="Mode A: test")
+        rp.add_checks(1, 1, elapsed_s=2.0, test_no=1, test_count=1, test_id="gpqa_diamond",
+                      test_title="GPQA Diamond", check_no=1, check_total=3)
+        saved = json.loads((gdir / "progress.json").read_text(encoding="utf-8"))
+        pv = bm.build_progress_view(saved, active=True, now=time.time())
+        checks["pb75_guard_progress_public_extra_saved"] = (
+            saved.get("public", {}).get("mode_label") == "All four modes (A, B, C, D)"
+            and saved.get("public", {}).get("sweep") is True
+            and pv.get("public", {}).get("benchmark_title") == "GPQA Diamond"
+            and pv.get("checks_done") == 1 and pv.get("checks_total") == 3 and pv.get("percent") == 33.3
+            and "Mode A (Mode A: test), Item 1 of 3" in str(pv.get("now_text")))
+    finally:
+        shutil.rmtree(gdir, ignore_errors=True)
+
+    idx = (bp.ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    js = (bp.ROOT / "website" / "app.js").read_text(encoding="utf-8")
+    css = (bp.ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+    pbh = idx[idx.find('<div class="ledger-card pb-compare-card"'):idx.find('Cards A to D are system checks')]
+    checks["pb75_guard_page_all_default_progress_and_sweep"] = (
+        bool(pbh) and '<option value="all">All benchmarks</option>' in pbh
+        and "All benchmarks</strong> is the default view" in pbh
+        and all(('id="%s"' % i) in idx for i in ("pb-progress", "pb-progress-bar", "pb-progress-fill",
+                                                 "pb-progress-meta", "pb-progress-modes", "pb-progress-finish"))
+        and "All four modes (A, B, C, D)" in js and "pbPick: 'all'" in js
+        and "function renderPublicAll" in js and "function renderPublicProgress" in js
+        and "estimating time left" in js and "measured average" in js
+        and "hatched" in pbh and "solid" in pbh
+        and "repeating-linear-gradient" in css and "var(--pb-bench" in css
+        and "\u2014" not in pbh and "http://" not in pbh and "https://" not in pbh)
 
 
 def serving_auth_unit_checks(checks):
