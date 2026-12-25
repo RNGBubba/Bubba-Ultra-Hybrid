@@ -30,6 +30,10 @@ GRAPH_TOOL_PATHS = {
     "graph_add_link": "/tools/graph_add_link",
     "graph_search": "/tools/graph_search",
     "graph_get": "/tools/graph_get",
+    "graph_update_note": "/tools/graph_update_note",
+    "graph_update_link": "/tools/graph_update_link",
+    "graph_delete_note": "/tools/graph_delete_note",
+    "graph_delete_link": "/tools/graph_delete_link",
 }
 MEMORY_TOOL_PATHS = p6.MEMORY_TOOL_PATHS
 JSPACE_TOOL_PATHS = p6.JSPACE_TOOL_PATHS
