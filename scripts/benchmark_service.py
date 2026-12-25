@@ -3699,7 +3699,9 @@ class BenchmarkService:
         modes = []
         if defs.get("ok"):
             for l in FULL_MODE_ORDER:
-                md = defs["modes"][l]
+                md = (defs.get("modes") or {}).get(l)
+                if not isinstance(md, dict):
+                    continue
                 modes.append({"id": l, "name": md.get("name") or "", "primary": md.get("primary") or ""})
         return {"ok": True, "not_public": True, "note": dg.PLAIN_NOT_PUBLIC, "time": now_iso(),
                 "suites": dg.suite_catalog(), "runs": runs, "latest": latest,
@@ -4314,7 +4316,7 @@ class BenchmarkService:
                                     elapsed_s=round(((row or {}).get("elapsed_ms") or 0) / 1000.0, 3),
                                     test_no=letters.index(l) + 1, test_count=len(letters), test_id=suite_id,
                                     test_title=f"{suite['no']} {suite['title']} ({dg.size_label(size, n_per_mode)})",
-                                    check_no=check_no, check_total=n_per_mode, mode=k, mode_name=_mode_name(l))
+                                    check_no=check_no, check_total=n_per_mode, mode=k)
                     refresh(l)
                     if self._shutdown_event.is_set():
                         raise BenchmarkCancelled(self._cancel_reason())
