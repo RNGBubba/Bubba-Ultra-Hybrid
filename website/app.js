@@ -1121,7 +1121,7 @@ function renderFtTargetInfo() {
   const note = $('#ft-start-note');
   if (btn) btn.disabled = !t.can_start;
   if (note) {
-    if (!t.base_present) note.textContent = `Weights not downloaded yet: ${t.title} cannot start. Download ${t.base_download_gb || '?'} GB into ${t.base_hf || 'training/base'}.`;
+    if (!t.base_present) note.textContent = `Weights not downloaded yet: ${t.title} cannot start. Download ${t.base_download_gb || '?'} GB (config source listing, not measured here) into ${t.base_hf || 'training/base'}.`;
     else if (!t.can_start) note.textContent = `${t.title} is off: ${t.status}. ${(t.blockers && t.blockers.length) ? t.blockers.join('; ') + '. ' : ''}Install or fix that first, then reload.`;
     else note.textContent = 'Only you start runs from this button. Dry run loads no model; the local trainer needs the GPU and a trainer command in config/finetune.json.';
   }
@@ -1143,11 +1143,15 @@ function renderFtTargetInfo() {
     ['Measured step time on this GPU', (() => {
       const st = (state.ftOptions && state.ftOptions.step_time) || {};
       const bt = (st.by_target || {})[t.id];
-      return bt ? `${bt.seconds_per_step} s per step (measured in run ${bt.run_id}${bt.measured_steps ? ', ' + bt.measured_steps + ' steps' : ''})` : 'No step time was measured yet on this GPU.';
+      return bt ? `${bt.seconds_per_step} s per step (measured in the latest session of run ${bt.run_id}${bt.measured_steps ? ', ' + bt.measured_steps + ' steps' : ''}; step time counts only that session)` : 'No step time was measured yet on this GPU.';
     })()],
     ['Plan steps across six sets', (() => {
       const pl = (state.ftOptions && state.ftOptions.plan) || {};
-      return pl.total_steps_plan ? `${fmtNum(pl.total_steps_plan)} steps (plan only; no total time is shown because no step time was measured yet)` : 'No step plan recorded.';
+      const stMeasured = Boolean(state.ftOptions && state.ftOptions.step_time && state.ftOptions.step_time.measured);
+      if (!pl.total_steps_plan) return 'No step plan recorded.';
+      return stMeasured
+        ? `${fmtNum(pl.total_steps_plan)} steps (plan only; a step time for one part was measured, but no total time is shown for the six-set plan)`
+        : `${fmtNum(pl.total_steps_plan)} steps (plan only; no total time is shown because no step time was measured yet)`;
     })()],
   ];
   for (const [k, v] of rows) {
@@ -1200,7 +1204,7 @@ async function refreshFtSuggest(useDefaults) {
     }
     if (notes) notes.textContent = (data.notes || []).join(' ');
   } catch (e) {
-    if (notes) notes.textContent = e.message || 'Could not suggest settings.';
+    if (notes) notes.textContent = 'Settings suggestion did not load (' + (e.message || 'request failed') + '). The built-in form defaults are shown and may differ from the target defaults in config/finetune.json; reload before a real run.';
   }
   ftToggleRam();
 }
@@ -1416,9 +1420,13 @@ function renderFtDetail(run) {
   const ev = run.eval || {};
   const evBlock = el('div', { class: 'ft-detail-block', id: 'ft-heldout' }, el('h4', {}, 'Held-out evaluation (rows the model did not train on)'));
   if (ev.status === 'measured') {
+    const beforeLab = ev.before_kind === 'resumed_checkpoint'
+      ? (ev.before_label || 'resumed checkpoint before this session (held-out loss; not the base model)')
+      : (ev.before_label || 'base model before training (held-out loss)');
+    const afterLab = ev.after_label || 'after training (merged weights) held-out loss';
     evBlock.append(el('div', { class: 'ft-run-line' },
-      el('span', {}, `before training (base) held-out loss ${ev.before_loss}`),
-      el('span', {}, `after training (merged weights) held-out loss ${ev.after_loss}`),
+      el('span', {}, `before held-out loss ${ev.before_loss} (${beforeLab})`),
+      el('span', {}, `after held-out loss ${ev.after_loss} (${afterLab})`),
       el('span', {}, `gain ${ev.gain}`),
       el('span', {}, `training loss ${ev.train_loss != null ? ev.train_loss : '—'} (training split only)`)
     ));
@@ -1428,10 +1436,12 @@ function renderFtDetail(run) {
   }
   box.append(evBlock);
   const cmp = Array.isArray(run.compare_before_after) ? run.compare_before_after[0] : null;
-  if (cmp && Array.isArray(cmp.stages)) {
-    const cmpBlock = el('div', { class: 'ft-detail-block' }, el('h4', {}, 'Before / after stored side by side for this part'));
+  if (cmp && Array.isArray(cmp.stages) && cmp.run_id === run.run_id && ev.status === 'measured') {
+    const cmpBlock = el('div', { class: 'ft-detail-block', id: 'ft-compare' }, el('h4', {}, `Before / after for this run only (run ${run.run_id})`));
     for (const s of cmp.stages) cmpBlock.append(el('p', { class: 'ft-hint' }, `${s.label}: ${s.loss}`));
-    cmpBlock.append(el('p', { class: 'ft-hint' }, `Run ${cmp.run_id} only; same held-out rows, scorer and settings (${JSON.stringify((cmp.protocol || {}).settings || {})}).`));
+    cmpBlock.append(el('p', { class: 'ft-hint' }, (cmp.before_kind === 'resumed_checkpoint'
+      ? 'The before loss is the resumed checkpoint before this session, not the base model. '
+      : 'The before loss is the base model before training. ') + 'These are this run\'s own held-out rows, scorer and settings; no numbers from another run or a dry run are shown here. ' + `Settings (${JSON.stringify((cmp.protocol || {}).settings || {})}).`));
     box.append(cmpBlock);
   }
   const auto = run.auto_export || {};

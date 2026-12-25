@@ -519,14 +519,16 @@ class FinetuneService:
                 if sec is None or sec <= 0:
                     continue
                 item = {"run_id": d.name, "target": run.get("target") or "main_4b",
-                        "seconds_per_step": round(sec, 3), "measured_steps": prog.get("measured_steps")}
+                        "seconds_per_step": round(sec, 3), "measured_steps": prog.get("measured_steps"),
+                        "session": prog.get("session")}
                 runs.append(item)
                 by_target.setdefault(item["target"], item)
         if runs:
             latest = runs[0]
             return {"measured": True, "seconds_per_step": latest["seconds_per_step"],
                     "run_id": latest["run_id"], "target": latest["target"], "by_target": by_target,
-                    "note": "Measured on this GPU from a real local run (elapsed step time)."}
+                    "note": ("Measured on this GPU from a real local run (elapsed step time). Step time and measured steps "
+                             "cover only the latest session of that run.")}
         return {"measured": False, "seconds_per_step": None, "run_id": None, "target": None,
                 "by_target": {},
                 "note": "No step time was measured yet on this GPU. No total time is shown or estimated."}
@@ -676,7 +678,11 @@ class FinetuneService:
 
     def _check_dataset_guard(self, rows, where="dataset", saved=False):
         """Refuse rows that match a public benchmark prompt or answer (and refuse if the guard cannot run)."""
-        td, guard = self._benchmark_guard_for_datasets()
+        try:
+            td, guard = self._benchmark_guard_for_datasets()
+        except ValueError as e:
+            tail = " The dataset was not saved." if saved else " The run was not started."
+            raise ValueError(str(e) + tail)
         hits = td.scan_rows_for_benchmark_overlap(rows, guard=guard)
         if hits:
             first = hits[0]

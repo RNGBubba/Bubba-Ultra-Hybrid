@@ -150,7 +150,7 @@
       "method": "lora",
       "method_note": "LoRA rank 16, InfoNCE contrastive loss with hard negatives, 128 to 512 tokens. Output must stay 1024 numbers.",
       "runs_on_pc": true,
-      "runs_on_pc_note": "0.6B base is 1.2 GB; fits the 12 GB card easily.",
+      "runs_on_pc_note": "Plan estimate (not measured on this GPU yet): 0.6B base is 1.2 GB (config source listing); fits the 12 GB card.",
       "use_global_context": false,
       "context_min": 128,
       "context_max": 512,
@@ -188,7 +188,7 @@
       "method": "lora",
       "method_note": "LoRA rank 16, pointwise yes/no loss (or listwise), 256 to 512 tokens.",
       "runs_on_pc": true,
-      "runs_on_pc_note": "0.6B base is 1.2 GB; fits the 12 GB card easily.",
+      "runs_on_pc_note": "Plan estimate (not measured on this GPU yet): 0.6B base is 1.2 GB (config source listing); fits the 12 GB card.",
       "use_global_context": false,
       "context_min": 256,
       "context_max": 512,
@@ -226,7 +226,7 @@
       "method": "qlora",
       "method_note": "QLoRA (default) or bf16 LoRA (--method lora) fits too; rank 16, 512 to 2048 tokens.",
       "runs_on_pc": true,
-      "runs_on_pc_note": "0.8B base is 1.75 GB; QLoRA and bf16 LoRA both fit the 12 GB card.",
+      "runs_on_pc_note": "Plan estimate (not measured on this GPU yet): 0.8B base is 1.75 GB (config source listing); QLoRA and bf16 LoRA both fit the 12 GB card.",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 2048,
@@ -264,7 +264,7 @@
       "method": "qlora",
       "method_note": "QLoRA (default) or bf16 LoRA; rank 16, 512 to 2048 tokens.",
       "runs_on_pc": true,
-      "runs_on_pc_note": "2B base is 4.55 GB; QLoRA fits the 12 GB card easily.",
+      "runs_on_pc_note": "Plan estimate (not measured on this GPU yet): 2B base is 4.55 GB (config source listing); QLoRA fits the 12 GB card.",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 2048,
@@ -299,9 +299,9 @@
       "base_download_bytes": 19306303864,
       "base_url": "https://huggingface.co/ornith-ai/Ornith-1.5-9B",
       "method": "qlora",
-      "method_note": "QLoRA only, 512 to 1024 tokens (bf16 LoRA needs 22 to 24 GB and does not fit).",
+      "method_note": "QLoRA only, 512 to 1024 tokens. Plan estimate (not measured here): bf16 LoRA needs 22 to 24 GB and does not fit the 12 GB card.",
       "runs_on_pc": false,
-      "runs_on_pc_note": "Tight: QLoRA only at 512 to 1024 tokens; bf16 LoRA does not fit. The normal CPU merge plan estimate: needs about 38.6 GB RAM (not measured here), so export uses a LoRA GGUF adapter (llama-server --lora, now set through config/ornith.json lora) or the sharded merge plan, never a normal bf16 merge on this PC.",
+      "runs_on_pc_note": "Tight: QLoRA only at 512 to 1024 tokens; bf16 LoRA does not fit (plan estimate, not measured here). The normal CPU merge plan estimate: needs about 38.6 GB RAM (not measured here), so export uses a LoRA GGUF adapter (llama-server --lora, now set through config/ornith.json lora) or the sharded merge plan, never a normal bf16 merge on this PC.",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 1024,
@@ -321,7 +321,7 @@
         "type": "lora_gguf",
         "title": "LoRA GGUF adapter (llama-server --lora) or sharded merge",
         "tool": "export_trainer_target.py",
-        "quant": "f16 adapter (estimate about 50 to 100 MB; no adapter file exists yet) or Q4_K_M after a sharded merge",
+        "quant": "f16 adapter (plan estimate about 50 to 100 MB; no adapter file exists yet) or Q4_K_M after a sharded merge",
         "implemented": true,
         "routes": [
           "lora_gguf_adapter: convert the adapter with training/llama.cpp/convert_lora_to_gguf.py <adapter_final> --base <base> --outtype f16 --outfile training/gguf/<tag>-lora.gguf, copy it into models/, then set the Ornith lora key with python -B scripts/phase3_slot_config.py --ornith-lora models/<file> and restart llama-swap; the site then loads bubba-9b and bubba-9b-long as Ornith base GGUF plus adapter (llama-server --lora)",
@@ -331,7 +331,7 @@
         "install": "Run the export (convert_lora_to_gguf.py -> adapter in models/), then python -B scripts/phase3_slot_config.py --ornith-lora models/<adapter>.gguf and restart llama-swap; the site loads bubba-9b / bubba-9b-long as base plus adapter. Fallback: sharded merge script, convert, quantize, then a new Ornith entry.",
         "switch_back": "Run python -B scripts/phase3_slot_config.py --ornith-lora off (or restore the old config/ornith.json) and regenerate llama-swap.yaml.",
         "needs_reembed": false,
-        "note": "Never a normal bf16 merge on this PC (about 38.6 GB RAM needed for base plus merged copy). Primary route: convert_lora_to_gguf.py (training/llama.cpp, llama.cpp b13435 scripts, pass 56) -> LoRA GGUF adapter in models/ -> python -B scripts/phase3_slot_config.py --ornith-lora models/<adapter>.gguf (llama-server --lora). Fallback: scripts/merge_lora_sharded.py, convert, quantize Q4_K_M, new Ornith entry."
+        "note": "Never a normal bf16 merge on this PC (plan estimate: about 38.6 GB RAM needed for base plus merged copy, not measured here). Primary route: convert_lora_to_gguf.py (training/llama.cpp, llama.cpp b13435 scripts, pass 56) -> LoRA GGUF adapter in models/ -> python -B scripts/phase3_slot_config.py --ornith-lora models/<adapter>.gguf (llama-server --lora). Fallback: scripts/merge_lora_sharded.py, convert, quantize Q4_K_M, new Ornith entry."
       }
     },
     "mtp_4b": {
@@ -342,9 +342,9 @@
       "base_download_bytes": 0,
       "base_url": "https://huggingface.co/Qwen/Qwen3.5-4B",
       "method": "mtp_head",
-      "method_note": "Train only the 15 MTP head tensors (mtp.*) on top of the frozen 4B base. The 15 tensors are inside the 4B base safetensors, so the head is separable; the base runs frozen in 4-bit (about 3 GB VRAM) and the head trains in fp32 with AdamW. Teacher-forced MTP loss: hidden state t + embedding of token t+1 predict token t+2 (one full-attention layer).",
+      "method_note": "Train only the 15 MTP head tensors (mtp.*) on top of the frozen 4B base. The 15 tensors are inside the 4B base safetensors, so the head is separable; the base runs frozen in 4-bit (plan estimate: about 3 GB VRAM, not measured here) and the head trains in fp32 with AdamW. Teacher-forced MTP loss: hidden state t + embedding of token t+1 predict token t+2 (one full-attention layer).",
       "runs_on_pc": true,
-      "runs_on_pc_note": "Uses the 4B base on disk; no extra download. About 4.5 GB free VRAM needed (4-bit frozen base plus the small head). Needs a 2-step smoke test before a full run.",
+      "runs_on_pc_note": "Uses the 4B base on disk; no extra download. Plan estimate (not measured on this GPU yet): about 4.5 GB free VRAM needed (4-bit frozen base plus the small head). Needs a 2-step smoke test before a full run.",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 2048,
@@ -366,7 +366,7 @@
         "tool": "export_trainer_target.py",
         "quant": "Q4_0",
         "implemented": true,
-        "files": "models/mtp-<tag>-Q4_0.gguf (new name; the current head file mtp-Qwen3.5-4B-Q4_0.gguf is 436 MB)",
+        "files": "models/mtp-<tag>-Q4_0.gguf (new name; the current head file mtp-Qwen3.5-4B-Q4_0.gguf is 436,417,984 bytes, measured on disk)",
         "install": "Patch the 15 trained mtp.* tensors into a copy of the 4B safetensors folder, convert with convert_hf_to_gguf.py --mtp, quantize the head to Q4_0, copy to models/ under a new name, set config/drafter.json drafting.mtp_head to the new file, run python -B scripts/phase3_slot_config.py and restart. llama-server loads the head on bubba-4b with --spec-type draft-mtp --spec-draft-model <head> --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0. The 4B model file itself does not change.",
         "switch_back": "Set drafting.mtp_head back to the old file (or drafting.mode to off) in config/drafter.json and run python -B scripts/phase3_slot_config.py again.",
         "needs_reembed": false,
@@ -384,7 +384,7 @@
       "method": "projector_sft",
       "method_note": "Multimodal SFT with the 4B language model and vision tower frozen: train only the vision projector (model.visual.merger, 6 tensors) on image + prompt + answer rows. The projector weights exist in the 4B base, so it is separable; only the 6 merger tensors train.",
       "runs_on_pc": true,
-      "runs_on_pc_note": "Uses the 4B base on disk; no extra download. Projector runs fit 12 GB with the 4-bit frozen base (about 6.5 GB free VRAM). Pillow is installed in the training Python (13.0.0, pass 55); start with the 2-image sample set in training/data/vision-sample, then the owner adds real images.",
+      "runs_on_pc_note": "Uses the 4B base on disk; no extra download. Plan estimate (not measured on this GPU yet): projector runs fit 12 GB with the 4-bit frozen base (about 6.5 GB free VRAM). Pillow is installed in the training Python (13.0.0, pass 55); start with the 2-image sample set in training/data/vision-sample, then the owner adds real images.",
       "use_global_context": false,
       "context_min": 512,
       "context_max": 2048,
@@ -406,7 +406,7 @@
         "tool": "export_trainer_target.py",
         "quant": "Q8_0",
         "implemented": true,
-        "files": "models/mmproj-<tag>-Q8_0.gguf (new name; the current projector file mmproj-Qwen3.5-4B-Q8_0.gguf is 367 MB)",
+        "files": "models/mmproj-<tag>-Q8_0.gguf (new name; the current projector file mmproj-Qwen3.5-4B-Q8_0.gguf is 366,894,560 bytes, measured on disk)",
         "install": "Patch the 6 trained model.visual.merger.* tensors into a copy of the 4B safetensors folder, convert with convert_hf_to_gguf.py --mmproj, copy to models/ under a new name, then add --mmproj models/<new file> to the model entry that should accept images (no live entry passes --mmproj now), regenerate llama-swap.yaml and restart. The site then loads that model with the new projector and accepts image questions. Test one image question first.",
         "switch_back": "Remove the --mmproj flag from the model entry (or point it at the old mmproj file), regenerate llama-swap.yaml and restart.",
         "needs_reembed": false,
@@ -687,6 +687,6 @@
   },
   "six_set_plan": {
     "total_steps_plan": 3510,
-    "note": "Owner plan: about 3,510 steps across the six training sets. Plan only; no step time was measured yet on this GPU, so no total time is shown or estimated."
+    "note": "Owner plan: about 3,510 steps across the six training sets. Plan only; no total time is shown or estimated."
   }
 }
