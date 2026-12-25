@@ -77,7 +77,7 @@ Checked in the page: zero console errors; innerWidth equals scrollWidth at 1280 
 
 Code commit as MrBubba (no push), made after every check passed: `fba1f67` (full stack or model only choice, mode wiring, records, page, tests).
 
-Doc commit: `DOC_COMMIT_PENDING` (this report, the `GamePlan\README.md` row and the vault notes).
+Doc commit: `bc46215` (this report, the `GamePlan\README.md` row and the vault notes).
 
 Follow-ups record the doc and audit hashes in this report and the row, the same way pass 73 records its doc commit.
 
