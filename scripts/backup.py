@@ -138,10 +138,9 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
         return fail(f"refusing to write into the main backup folder {main_dir}")
     slot_dir = BACKUPS / slot_name
     dest = slot_dir / date
-    if dest.exists():
+    same_day_rotate = action == "rotate-oldest" and date in old_dates
+    if dest.exists() and not same_day_rotate:
         return fail(f"{dest} already exists; choose another date or slot")
-    if action == "rotate-oldest" and date in old_dates:
-        return fail(f"{slot_name} already holds a {date} backup; choose another date or slot")
 
     src_sizes = {}
     src_total = 0
