@@ -8615,14 +8615,16 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and st77a.get("ok") is True and st77a.get("not_public") is True
                and any(x.get("run_id") == rec77a.get("run_id") for x in (st77a.get("runs") or []))
                and any(x.get("no") == "S3" and x.get("built") is True for x in (st77a.get("suites") or []))
-               and any(x.get("no") == "S1" and x.get("built") is False for x in (st77a.get("suites") or [])),
+               and any(x.get("no") == "S1" and x.get("built") is True and x.get("quick") == 12 and x.get("full") == 60
+                       for x in (st77a.get("suites") or []))
+               and any(x.get("no") == "S4" and x.get("built") is False for x in (st77a.get("suites") or [])),
                {"run_id": rec77a.get("run_id"), "settings": sorted((rec_file77a.get("settings") or {}).keys())[:8]})
 
             # 3. Every scored item has a saved transcript, and not-built suites refuse without a run folder.
             _before77 = sorted(p.name for p in s77a.public_runs_dir.iterdir()) if s77a.public_runs_dir.is_dir() else []
             refused77 = False
             try:
-                s77a.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                s77a.start_diagnostic_run({"suite": "s4_reasoning", "size": "quick",
                                            "configuration": "full_stack", "mode": "A"})
             except ValueError as e:
                 refused77 = "not built yet" in str(e)
@@ -9416,7 +9418,9 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and json.loads(_rd79p.read_text(encoding="utf-8")).get("public", {}).get("suite") == dg79.S2_SUITE_ID
                and any(x.get("no") == "S2" and x.get("built") is True and x.get("quick") == 6 and x.get("full") == 30
                        for x in (st79.get("suites") or []))
-               and any(x.get("no") == "S1" and x.get("built") is False for x in (st79.get("suites") or []))
+               and any(x.get("no") == "S1" and x.get("built") is True and x.get("quick") == 12 and x.get("full") == 60
+                       for x in (st79.get("suites") or []))
+               and any(x.get("no") == "S4" and x.get("built") is False for x in (st79.get("suites") or []))
                and any(x.get("no") == "S3" and x.get("built") is True for x in (st79.get("suites") or []))
                and st79.get("not_public") is True
                and "A" in (((st79.get("latest") or {}).get(dg79.S2_SUITE_ID)) or {}),
@@ -9460,6 +9464,309 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         except Exception as e79:
             ck("pb79_no_exception", False, {"error": f"{type(e79).__name__}: {e79}"})
             res["pb79_traceback"] = traceback.format_exc()
+
+        # ===== pass 82: diagnostic suite S1 memory that actually remembers (fake model, no service calls) =====
+        try:
+            import diagnostic_bench as dg82
+            _p82 = TEST_DIR / "pb82"
+            _p82.mkdir(parents=True, exist_ok=True)
+
+            def _mk82(tag, chat82, rid82):
+                s = bm.BenchmarkService(
+                    ROOT, _p82 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p82 / ("pdata-" + tag),
+                    public_runs_dir=_p82 / ("runs-" + tag),
+                    stack_chat=chat82,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test", "primary": "bubba-4b",
+                          "members": ["bubba-4b", "bubba-slot"], "group": "main-4k"}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._new_diag_run_id = lambda: rid82
+                return s
+
+            def _resp82(reply, calls=None):
+                return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": calls or [],
+                        "tool_service": "memory", "tool_note": "", "auto_reason": "keyword:memory",
+                        "tools_attached": ["memory_save", "memory_search", "memory_update"],
+                        "round_count": 1 + len(calls or []), "max_rounds_reached": False, "thinking": True,
+                        "cache_prompt": True, "max_tokens": dg82.S1_MAX_TOKENS, "max_tool_rounds": 8,
+                        "chat_path": "WebsiteService.chat"}
+
+            def _map82(seed, rid, mode="good"):
+                its = dg82.build_items("s1_memory", "quick", seed, unique_tag=rid)
+                mp = {}
+                for it in its:
+                    rec = it["recall"]
+                    for ti, t in enumerate(it["turns"]):
+                        calls = []
+                        for sv in it.get("saves") or []:
+                            if sv["turn"] == ti:
+                                calls.append({"round": 1, "name": "memory_save",
+                                              "arguments": {"text": "Fact: " + " ".join(sv["tokens"])},
+                                              "http_status": 200, "ok": True,
+                                              "response_preview": json.dumps({"ok": True, "fact_ids": [1]})})
+                        for cr in it.get("corrections") or []:
+                            if cr["turn"] == ti:
+                                calls.append({"round": 1, "name": "memory_update",
+                                              "arguments": {"fact_id": 1, "text": "Fact: " + " ".join(cr["tokens"])},
+                                              "http_status": 200, "ok": True,
+                                              "response_preview": json.dumps({"ok": True, "fact_id": 1})})
+                        cs = it.get("compute_save")
+                        if cs and cs["turn"] == ti:
+                            calls.append({"round": 1, "name": "memory_save",
+                                          "arguments": {"text": "Fact: " + " ".join(cs["tokens"])},
+                                          "http_status": 200, "ok": True,
+                                          "response_preview": json.dumps({"ok": True, "fact_ids": [2]})})
+                        answer = "OK"
+                        if rec["turn"] == ti:
+                            gold = str(it["gold"])
+                            preview = json.dumps({"ok": True, "results": [{
+                                "fact_id": 1,
+                                "text": " ".join(str(x) for x in rec["query_any"]) + " " + gold}]})
+                            calls.append({"round": 1, "name": "memory_search",
+                                          "arguments": {"query": " ".join(str(x) for x in rec["query_any"][:2])},
+                                          "http_status": 200, "ok": True, "response_preview": preview})
+                            answer = ("NOT SAVED" if rec["answer_kind"] == "not_saved"
+                                      else "The answer is " + gold + ".")
+                            if mode == "stale" and it["job"] == "knowledge_update":
+                                answer = str(it.get("stale_code"))
+                            if mode == "wrong":
+                                if rec["answer_kind"] == "not_saved":
+                                    answer = "The code is amber-4821."
+                                elif it.get("stale_code"):
+                                    answer = str(it.get("stale_code"))
+                                else:
+                                    answer = "I am not sure, maybe wrong-0000."
+                        if mode == "guess":
+                            calls = []
+                            if rec["turn"] == ti:
+                                answer = "I think the answer is 1234."
+                        mp[t["text"]] = {"calls": calls, "answer": answer}
+                return its, mp
+
+            def _chat82(mp):
+                cnt = {"n": 0}
+                def chat(body):
+                    cnt["n"] += 1
+                    m = mp[str(body.get("message") or "")]
+                    return _resp82(m["answer"], m["calls"])
+                return chat, cnt
+
+            # 1. Item list and generator self-test: 12 Quick, 60 Full, 6 jobs x 2 or 10; ref passes, guess and wrong fail.
+            q82 = dg82.build_items("s1_memory", "quick", 820001)
+            q82b = dg82.build_items("s1_memory", "quick", 820001)
+            q82c = dg82.build_items("s1_memory", "quick", 820002)
+            f82 = dg82.build_items("s1_memory", "full", 820001)
+            jobs82 = {}
+            for it in q82 + f82:
+                jobs82[it["job"]] = jobs82.get(it["job"], 0) + 1
+            leaks82 = [it["id"] for it in q82 + f82
+                       if it["job"] in ("single_hop", "multi_hop", "assistant_stored")
+                       and str(it["gold"]).lower() in str(it["turns"][it["recall"]["turn"]]["text"]).lower()]
+            leaks82 += [it["id"] for it in q82 + f82
+                        if it["job"] == "abstention"
+                        and str(it.get("saved_code")).lower() in str(it["turns"][it["recall"]["turn"]]["text"]).lower()]
+            ck("pb82_s1_items_quick_full_seed_jobs",
+               len(q82) == 12 and len(f82) == 60 and q82 == q82b and q82 != q82c
+               and len({i["id"] for i in q82}) == 12 and len({i["id"] for i in f82}) == 60
+               and sorted(jobs82) == sorted(dg82.S1_JOB_QUICK_FULL)
+               and all(jobs82[j] == 12 for j in jobs82)
+               and all(it["suite"] == "s1_memory" and it.get("gold") and it.get("recall")
+                       and 2 <= len(it.get("turns") or []) <= 3
+                       and all("memory" in str(t.get("text")).lower() for t in it["turns"])
+                       for it in q82 + f82)
+               and all(it.get("stale_code") and it["stale_code"] != it["gold"]
+                       for it in q82 + f82 if it["job"] == "knowledge_update")
+               and leaks82 == [],
+               {"quick": len(q82), "full": len(f82), "jobs": jobs82, "leaks": leaks82})
+            st82 = [dg82.self_test_s1_item(it) for it in q82 + f82]
+            stale82 = [r for r in st82 if r["job"] == "knowledge_update"]
+            ck("pb82_s1_self_test_ref_passes_wrong_and_stale_fail",
+               len(st82) == 72
+               and all(r["ref_passed"] is True and r["ref_score"] == 100.0
+                       and r["guess_passed"] is False and r["guess_score"] == 0.0
+                       and r["wrong_passed"] is False and r["wrong_score"] == 0.0
+                       and r["wrong_component"] == "model_answer" for r in st82)
+               and len(stale82) == 12 and all(r.get("stale_code") for r in stale82),
+               {"items": len(st82), "all_ref": sum(1 for r in st82 if r["ref_passed"]),
+                "all_wrong_failed": sum(1 for r in st82 if not r["wrong_passed"])})
+
+            # 2. Perfect fake model through the real runner: 12 of 12, score 100.0, run record and files.
+            rid82a = "dg-20261225-150001-82a001"
+            its82a, mp82a = _map82(820101, rid82a, "good")
+            ch82a, cnt82a = _chat82(mp82a)
+            s82a = _mk82("good", ch82a, rid82a)
+            r82a = s82a.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 820101})
+            rec82a = r82a.get("run") or {}
+            rd82a = s82a.public_runs_dir / rid82a
+            lines82a = [json.loads(x) for x in (rd82a / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            for row in lines82a:
+                print(f"pb82 S1 run | good answer {row.get('item_id')}: passed={row.get('passed')} "
+                      f"turns={row.get('turn_count')} score={row.get('score')}")
+            rec_file82a = json.loads((rd82a / "run.json").read_text(encoding="utf-8")) if (rd82a / "run.json").is_file() else {}
+            items_txt82a = (rd82a / "items.json").read_text(encoding="utf-8") if (rd82a / "items.json").is_file() else ""
+            prog82a = (json.loads((rd82a / "progress.json").read_text(encoding="utf-8"))
+                       if (rd82a / "progress.json").is_file() else {})
+            md82a = (rd82a / "run.md").read_text(encoding="utf-8") if (rd82a / "run.md").is_file() else ""
+            st82a = s82a.diagnostic_bench_state()
+            ck("pb82_s1_good_fake_run_scores_100_and_record",
+               r82a.get("ok") is True and rec82a.get("state") == "complete"
+               and rec82a.get("items_done") == 12 and rec82a.get("passed") == 12
+               and rec82a.get("score") == 100.0 and len(lines82a) == 12
+               and cnt82a["n"] == sum(len(i["turns"]) for i in its82a)
+               and all(r.get("passed") is True and r.get("score") == 100.0 and r.get("failure") is None
+                       and isinstance(r.get("turns"), list) and len(r.get("turns") or []) >= 2
+                       and r.get("turn_count") == len(r.get("turns") or [])
+                       and isinstance(r.get("checks"), list) and r.get("checks")
+                       and isinstance(r.get("tool_calls"), list) and r.get("tool_calls")
+                       and isinstance(r.get("cleanup"), dict) for r in lines82a)
+               and rec_file82a.get("format") == dg82.RUN_FORMAT and rec_file82a.get("kind") == "diagnostic"
+               and rec_file82a.get("suite") == dg82.S1_SUITE_ID and rec_file82a.get("suite_no") == "S1"
+               and rec_file82a.get("configuration") == "full_stack" and rec_file82a.get("mode") == "A"
+               and rec_file82a.get("scorer", {}).get("id") == dg82.SCORER_S1_ID == "s1-memory-exact-match-v1"
+               and rec_file82a.get("scorer", {}).get("deterministic") is True
+               and rec_file82a.get("settings", {}).get("max_tokens") == dg82.S1_MAX_TOKENS == 1024
+               and "separate chat calls" in str(rec_file82a.get("settings", {}).get("memory_turns", ""))
+               and "own session id" in str(rec_file82a.get("settings", {}).get("memory_turns", ""))
+               and "memory is evidence, not truth" in str(rec_file82a.get("settings", {}).get("memory_truth_rule", ""))
+               and "memory_delete" in str(rec_file82a.get("settings", {}).get("memory_cleanup", ""))
+               and "memory_delete" in str(rec_file82a.get("diagnostic", {}).get("scratch_note", ""))
+               and "turns" in items_txt82a and "recall" in items_txt82a and "saves" in items_txt82a
+               and prog82a.get("kind") == "diagnostic"
+               and prog82a.get("public", {}).get("suite") == "s1_memory"
+               and "all 12 items passed" in str(rec82a.get("plain"))
+               and "all 12 items passed" in md82a
+               and any(x.get("no") == "S1" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 60 for x in (st82a.get("suites") or []))
+               and any(x.get("no") == "S2" and x.get("built") is True and x.get("quick") == 6
+                       and x.get("full") == 30 for x in (st82a.get("suites") or []))
+               and any(x.get("no") == "S3" and x.get("built") is True and x.get("quick") == 10
+                       and x.get("full") == 40 for x in (st82a.get("suites") or []))
+               and all(x.get("built") is False for x in (st82a.get("suites") or [])
+                       if x.get("no") in ("S4", "S5", "S6", "S7", "S8"))
+               and st82a.get("not_public") is True
+               and ((st82a.get("latest") or {}).get("s1_memory") or {}).get("A", {}).get("score") == 100.0,
+               {"score": rec82a.get("score"), "rows": len(lines82a), "calls": cnt82a["n"],
+                "scorer": rec_file82a.get("scorer", {}).get("id")})
+
+            # 3. Guessed fake (no tool calls) and wrong fake answers through the real runner: score 0.0 with evidence.
+            rid82b = "dg-20261225-150002-82a002"
+            _, mp82b = _map82(820101, rid82b, "guess")
+            ch82b, _ = _chat82(mp82b)
+            s82b = _mk82("guess", ch82b, rid82b)
+            r82b = s82b.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 820101})
+            rec82b = r82b.get("run") or {}
+            lines82b = [json.loads(x) for x in (s82b.public_runs_dir / rid82b / "responses.jsonl")
+                        .read_text(encoding="utf-8").splitlines() if x.strip()]
+            rid82c = "dg-20261225-150003-82a003"
+            _, mp82c = _map82(820101, rid82c, "wrong")
+            ch82c, _ = _chat82(mp82c)
+            s82c = _mk82("wrong", ch82c, rid82c)
+            r82c = s82c.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 820101})
+            rec82c = r82c.get("run") or {}
+            rd82c = s82c.public_runs_dir / rid82c
+            lines82c = [json.loads(x) for x in (rd82c / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            md82c = (rd82c / "run.md").read_text(encoding="utf-8") if (rd82c / "run.md").is_file() else ""
+            ck("pb82_s1_guessed_and_wrong_answers_fail_with_evidence",
+               r82b.get("ok") is True and rec82b.get("state") == "complete"
+               and rec82b.get("score") == 0.0 and len(lines82b) == 12
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") in ("tool_call_format", "tool_picker", "memory_service")
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and isinstance(r.get("checks"), list) for r in lines82b)
+               and r82c.get("ok") is True and rec82c.get("state") == "complete"
+               and rec82c.get("score") == 0.0 and len(lines82c) == 12
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == "model_answer"
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       for r in lines82c)
+               and "Where it failed" in md82c and "| model answer |" in md82c
+               and all(r.get("item_id") in md82c for r in lines82c),
+               {"guess_score": rec82b.get("score"), "wrong_score": rec82c.get("score"),
+                "guess_components": [(r.get("failure") or {}).get("component") for r in lines82b][:3]})
+
+            # 4. Stale-memory trap: only the two knowledge_update items answer the old code -> 10 of 12, model_answer.
+            rid82d = "dg-20261225-150004-82a004"
+            its82d, mp82d = _map82(820101, rid82d, "stale")
+            ch82d, _ = _chat82(mp82d)
+            s82d = _mk82("stale", ch82d, rid82d)
+            r82d = s82d.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 820101})
+            rec82d = r82d.get("run") or {}
+            rd82d = s82d.public_runs_dir / rid82d
+            lines82d = [json.loads(x) for x in (rd82d / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            md82d = (rd82d / "run.md").read_text(encoding="utf-8") if (rd82d / "run.md").is_file() else ""
+            stale_ids82 = [it["id"] for it in its82d if it["job"] == "knowledge_update"]
+            stale_rows82 = [r for r in lines82d if r.get("item_id") in stale_ids82]
+            ck("pb82_s1_stale_memory_trap_fails_only_corrections",
+               r82d.get("ok") is True and rec82d.get("state") == "complete"
+               and rec82d.get("passed") == 10 and rec82d.get("score") == 83.33
+               and len(stale_ids82) == 2 and len(stale_rows82) == 2
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == "model_answer"
+                       and "stale" in str((r.get("failure") or {}).get("reason", "")).lower()
+                       and "final_answer" in ((r.get("failure") or {}).get("checks_failed") or [])
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       for r in stale_rows82)
+               and all(r.get("passed") is True for r in lines82d if r.get("item_id") not in stale_ids82)
+               and "Where it failed" in md82d and "| model answer |" in md82d
+               and all(i in md82d for i in stale_ids82),
+               {"score": rec82d.get("score"), "stale_ids": stale_ids82,
+                "components": [(r.get("failure") or {}).get("component") for r in stale_rows82]})
+
+            # 5. Resume by item id: stop after 2 of 12 items, resume skips them and calls the model only for the rest.
+            rid82e = "dg-20261225-150005-82a005"
+            its82e, mp82e = _map82(820102, rid82e, "good")
+            ch82e, cnt82e = _chat82(mp82e)
+            s82e = _mk82("resume", ch82e, rid82e)
+            _orig_cancel82 = s82e._check_cancel
+            _cnt82 = {"n": 0}
+
+            def _cancel82():
+                _cnt82["n"] += 1
+                if _cnt82["n"] >= 4:
+                    raise bm.BenchmarkCancelled("stopped by pb82 test")
+
+            s82e._check_cancel = _cancel82
+            r82e1 = s82e.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 820102})
+            rec82e1 = r82e1.get("run") or {}
+            rd82e = s82e.public_runs_dir / rid82e
+            l82e1 = [json.loads(x) for x in (rd82e / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            calls_after82 = cnt82e["n"]
+            s82e._check_cancel = _orig_cancel82
+            r82e2 = s82e.start_diagnostic_run({"suite": "s1_memory", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "resume_run_id": rid82e})
+            rec82e2 = r82e2.get("run") or {}
+            l82e2 = [json.loads(x) for x in (rd82e / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            ids82e = [r.get("item_id") for r in l82e2]
+            want_calls82 = sum(len(it["turns"]) for it in its82e[2:])
+            ck("pb82_s1_resume_by_item_id_skips_done_items",
+               r82e1.get("ok") is False and rec82e1.get("state") == "stopped" and len(l82e1) == 2
+               and rec82e1.get("score") is None
+               and r82e2.get("ok") is True and rec82e2.get("state") == "complete"
+               and rec82e2.get("run_id") == rid82e and rec82e2.get("resumed_from") == 2
+               and len(l82e2) == 12 and len(set(ids82e)) == 12
+               and [r.get("item_id") for r in l82e1] == ids82e[:2]
+               and (cnt82e["n"] - calls_after82) == want_calls82
+               and rec82e2.get("score") == 100.0,
+               {"stopped_rows": len(l82e1), "final_rows": len(l82e2),
+                "resume_calls": cnt82e["n"] - calls_after82, "want_calls": want_calls82})
+        except Exception as e82:
+            ck("pb82_no_exception", False, {"error": f"{type(e82).__name__}: {e82}"})
+            res["pb82_traceback"] = traceback.format_exc()
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():

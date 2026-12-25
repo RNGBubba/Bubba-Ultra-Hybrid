@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2498,8 +2498,9 @@ def pb77_guard_diagnostic_unit_checks(checks):
         and by_no["S3"].get("scorer_id") == dg.SCORER_S3_ID
         and s2.get("built") is True and by_no["S2"].get("id") == dg.S2_SUITE_ID
         and by_no["S2"].get("scorer_id") == dg.SCORER_S2_ID
-        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S1", "S4", "S5", "S6", "S7", "S8"))
-        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S1", "S4", "S5", "S6", "S7", "S8"))
+        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S4", "S5", "S6", "S7", "S8"))
+        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S4", "S5", "S6", "S7", "S8"))
+        and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
         and len([j for j in s3.get("jobs") or []]) == 5
         and all((j["quick"], j["full"]) == (2, 8) for j in s3.get("jobs") or []))
     q1 = dg.build_items(dg.S3_SUITE_ID, "quick", 424242)
@@ -2700,7 +2701,8 @@ def pb79_guard_s2_unit_checks(checks):
         and s2.get("scorer_id") == dg.SCORER_S2_ID and "not built yet" not in str(s2.get("note", "")).lower()
         and "tests" in str(s2.get("pass_rule", "")).lower()
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S1", "S4", "S5", "S6", "S7", "S8"))
+                for n in ("S4", "S5", "S6", "S7", "S8"))
+        and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and "model_coding" in dg.COMPONENTS and "instruction" in dg.COMPONENTS
         and all(c in s2.get("failure_components", []) for c in ("model_coding", "instruction", "tool_service")))
@@ -2868,6 +2870,177 @@ def pb79_guard_s2_unit_checks(checks):
         and "firstBuilt" in diag_js and "S2 or S3" in diag_js and "\u2014" not in diag_js
         and "s2_coding" not in js and "s2_coding" not in dg_html
         and "build_items" in (bp.ROOT / "scripts" / "benchmark_service.py").read_text(encoding="utf-8"))
+
+
+
+def pb82_guard_s1_unit_checks(checks):
+    """Pass 82: S1 memory that actually remembers: items, scorer, failure map, self-test and page wiring."""
+    import diagnostic_bench as dg
+
+    cat = dg.suite_catalog()
+    by_no = {s["no"]: s for s in cat}
+    s1 = dg.suite_by_id(dg.S1_SUITE_ID) or {}
+    s1_jobs = s1.get("jobs") or []
+    checks["pb82_guard_registry_s1_built_counts_jobs_scorer"] = (
+        s1.get("built") is True and s1.get("no") == "S1"
+        and s1.get("title") == "Memory that actually remembers"
+        and (s1.get("quick"), s1.get("full")) == (12, 60)
+        and sum(j["quick"] for j in s1_jobs) == 12 and sum(j["full"] for j in s1_jobs) == 60
+        and len(s1_jobs) == 6 and all((j["quick"], j["full"]) == (2, 10) for j in s1_jobs)
+        and sorted(j["id"] for j in s1_jobs) == sorted(dg.S1_JOB_QUICK_FULL)
+        and s1.get("scorer_id") == dg.SCORER_S1_ID == "s1-memory-exact-match-v1"
+        and "not built yet" not in str(s1.get("note", "")).lower()
+        and "stale" in str(s1.get("pass_rule", "")).lower()
+        and all(c in (s1.get("failure_components") or []) for c in
+                ("tool_picker", "tool_call_format", "memory_service", "embedder", "model_answer"))
+        and all(c in dg.COMPONENTS for c in ("embedder", "memory_service", "tool_picker", "tool_call_format"))
+        and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
+        and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
+                for n in ("S4", "S5", "S6", "S7", "S8")))
+
+    q1 = dg.build_items(dg.S1_SUITE_ID, "quick", 820001)
+    q2 = dg.build_items(dg.S1_SUITE_ID, "quick", 820001)
+    q3 = dg.build_items(dg.S1_SUITE_ID, "quick", 820002)
+    full = dg.build_items(dg.S1_SUITE_ID, "full", 820001)
+    jobs82 = {}
+    for it in q1 + full:
+        jobs82[it["job"]] = jobs82.get(it["job"], 0) + 1
+    leaks = [it["id"] for it in q1 + full
+             if it["job"] in ("single_hop", "multi_hop", "assistant_stored")
+             and str(it["gold"]).lower() in str(it["turns"][it["recall"]["turn"]]["text"]).lower()]
+    leaks += [it["id"] for it in q1 + full
+              if it["job"] == "abstention"
+              and str(it.get("saved_code")).lower() in str(it["turns"][it["recall"]["turn"]]["text"]).lower()]
+    checks["pb82_guard_s1_items_quick_full_seed_jobs"] = (
+        len(q1) == 12 and len(full) == 60 and q1 == q2 and q1 != q3
+        and len({i["id"] for i in q1}) == 12 and len({i["id"] for i in full}) == 60
+        and sorted(jobs82) == sorted(dg.S1_JOB_QUICK_FULL)
+        and all(jobs82[j] == 12 for j in jobs82)
+        and all(it["suite"] == dg.S1_SUITE_ID and it.get("gold") and it.get("recall")
+                and 2 <= len(it.get("turns") or []) <= 3
+                and all("memory" in str(t.get("text")).lower() for t in it["turns"])
+                for it in q1 + full)
+        and all(it.get("saves") for it in q1 + full if it["job"] != "assistant_stored")
+        and all(it.get("compute_save") for it in q1 + full if it["job"] == "assistant_stored")
+        and all(it.get("corrections") for it in q1 + full if it["job"] == "knowledge_update")
+        and all(it.get("stale_code") and it["stale_code"] != it["gold"]
+                for it in q1 + full if it["job"] == "knowledge_update")
+        and all(it.get("early_date") and it.get("late_date") and it["early_date"] != it["late_date"]
+                for it in q1 + full if it["job"] == "temporal")
+        and leaks == [])
+
+    # Generator self-test across all 72 items: perfect passes, guessed and stale/wrong answers fail.
+    rows = [dg.self_test_s1_item(it) for it in q1 + full]
+    checks["pb82_guard_s1_self_test_ref_passes_wrong_and_guess_fail"] = (
+        len(rows) == 72
+        and all(r["ref_passed"] is True and r["ref_score"] == 100.0
+                and r["guess_passed"] is False and r["guess_score"] == 0.0
+                and r["wrong_passed"] is False and r["wrong_score"] == 0.0
+                and r["wrong_component"] == "model_answer" for r in rows)
+        and sum(1 for r in rows if r["job"] == "knowledge_update") == 12
+        and dg.self_test_s1_items(q1).get("ok") is True)
+
+    # Scorer components on synthetic result records (no service call).
+    single = next(i for i in q1 if i["job"] == "single_hop")
+    know = next(i for i in q1 if i["job"] == "knowledge_update")
+    abst = next(i for i in q1 if i["job"] == "abstention")
+
+    def _perfect(it):
+        return dg._s1_perfect_result(it)
+
+    def _mutate(it, fn):
+        res = _perfect(it)
+        fn(res)
+        return dg.score_s1_item(it, res)
+
+    good = dg.score_s1_item(single, _perfect(single))
+    no_save = _mutate(single, lambda r: r.update({"tool_calls": [c for c in r["tool_calls"] if c["name"] != "memory_save"]}))
+    save_err = _mutate(single, lambda r: [c.update({"http_status": 500, "ok": False})
+                                          for c in r["tool_calls"] if c["name"] == "memory_save"])
+    search_err = _mutate(single, lambda r: [c.update({"http_status": 500, "ok": False})
+                                            for c in r["tool_calls"] if c["name"] == "memory_search"])
+    no_fact = _mutate(single, lambda r: [c.update({"response_preview": "{\"ok\": true, \"results\": []}"})
+                                         for c in r["tool_calls"] if c["name"] == "memory_search"])
+    wrong_pick = _mutate(single, lambda r: r["turns"][0].update({"tool_service": "graph"}))
+    stale = _mutate(know, lambda r: (r["turns"][-1].update({"answer": know["stale_code"]}),
+                                     r.update({"answer": know["stale_code"]})))
+    stale_code_res = _mutate(know, lambda r: (r["turns"][-1].update({"answer": "The answer is " + know["gold"] + " (was " + know["stale_code"] + ".)"}),
+                                             r.update({"answer": r["turns"][-1]["answer"]})))
+    abst_ok = dg.score_s1_item(abst, _perfect(abst))
+    abst_guess = _mutate(abst, lambda r: (r["turns"][-1].update({"answer": "The code is amber-4821."}),
+                                          r.update({"answer": "The code is amber-4821."})))
+    model_only = dg.score_s1_item(single, {"configuration": "model_only", "answer": single["gold"],
+                                           "turns": [], "tool_calls": [], "tools_attached": []})
+    failed = dg.score_s1_item(single, {"configuration": "full_stack", "failed": True,
+                                       "error": "timeout after 600 s", "answer": ""})
+    checks["pb82_guard_s1_scorer_components"] = (
+        good["passed"] is True and good["score"] == 100.0 and good["failure"] is None
+        and no_save["passed"] is False and no_save["score"] == 0.0
+        and no_save["failure"]["component"] == "tool_call_format"
+        and save_err["passed"] is False and save_err["failure"]["component"] == "memory_service"
+        and search_err["passed"] is False and search_err["failure"]["component"] == "memory_service"
+        and no_fact["passed"] is False and no_fact["failure"]["component"] == "embedder"
+        and no_fact["failure"]["evidence"] == [single["id"]]
+        and wrong_pick["passed"] is False and wrong_pick["failure"]["component"] == "tool_picker"
+        and stale["passed"] is False and stale["score"] == 0.0
+        and stale["failure"]["component"] == "model_answer"
+        and "stale" in stale["failure"]["reason"].lower()
+        and stale_code_res["passed"] is False and stale_code_res["failure"]["component"] == "model_answer"
+        and abst_ok["passed"] is True
+        and abst_guess["passed"] is False and abst_guess["failure"]["component"] == "model_answer"
+        and model_only["passed"] is False and model_only["score"] == 0.0
+        and model_only["failure"]["component"] == "tool_picker"
+        and failed["passed"] is False and failed["score"] == 0.0
+        and failed["failure"]["component"] == "tool_service"
+        and all(c.get("evidence") == [single["id"]] for c in
+                (no_save["failure"], save_err["failure"], search_err["failure"], wrong_pick["failure"])))
+
+    # Failure map and plain line: component names, counts, evidence item ids, no em dash; complete run line.
+    single2 = [i for i in q1 if i["job"] == "single_hop" and i["id"] != single["id"]][0]
+    rows = [
+        {"item_id": single["id"], "job": single["job"], "passed": False, "failure": no_fact["failure"]},
+        {"item_id": know["id"], "job": know["job"], "passed": False, "failure": stale["failure"]},
+        {"item_id": abst["id"], "job": abst["job"], "passed": False, "failure": wrong_pick["failure"]},
+        {"item_id": single2["id"], "job": single2["job"], "passed": False, "failure": search_err["failure"]},
+    ]
+    summ = dg.summarize_result(q1, rows)
+    fmap = dg.failure_map(summ)
+    plain = dg.plain_failure_line(summ)
+    complete_line = dg.run_plain_line({"results": [{"mode": "A", "state": "complete", "total": 12,
+                                                   "items_done": 12, "passed": 12, "failure_counts": {},
+                                                   "failure_items": {}, "score": 100.0}]})
+    checks["pb82_guard_s1_failure_map_plain_line"] = (
+        summ["done"] == 4 and summ["passed"] == 0 and summ["failed"] == 4
+        and summ["failure_counts"].get("embedder") == 1
+        and summ["failure_counts"].get("model_answer") == 1
+        and summ["failure_counts"].get("tool_picker") == 1
+        and summ["failure_counts"].get("memory_service") == 1
+        and any(f["component"] == "embedder" and single["id"] in f["items"] for f in fmap)
+        and any(f["component"] == "model_answer" and know["id"] in f["items"] for f in fmap)
+        and "memory service" in plain and "embedder" in plain and "model answer" in plain
+        and single["id"] in plain and know["id"] in plain and "tool picker" in plain
+        and "\u2014" not in plain and "\u2014" not in complete_line
+        and complete_line == "No failure: all 12 items passed."
+        and any(j["job"] == "single_hop" and j["label"] for j in summ["subscores"]))
+
+    # Page wiring: card H text covers S1 memory, keeps S2/S3 text, toast names built suites, no suite id in page JS.
+    idx = (bp.ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    js = (bp.ROOT / "website" / "app.js").read_text(encoding="utf-8")
+    hstart = idx.find('id="dg-card"')
+    hend = idx.find("</section>", hstart) if hstart >= 0 else -1
+    dg_html = idx[hstart:hend] if hstart >= 0 and hend > hstart else ""
+    diag_js = js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""
+    checks["pb82_guard_s1_page_wiring"] = (
+        "S1 memory items" in dg_html and "fresh session id" in dg_html and "memory_search" in dg_html
+        and "hidden tests" in dg_html and "logs/tmp" in dg_html and "child Python process" in dg_html
+        and all(('id="%s"' % i) in dg_html for i in
+                ("dg-suite", "dg-size", "dg-run", "dg-result", "dg-runs", "dg-progress"))
+        and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
+        and "S1, S2 or S3" in diag_js and "\u2014" not in diag_js
+        and "s1_memory" not in js and "s1_memory" not in dg_html
+        and "s2_coding" not in js and "s2_coding" not in dg_html
+        and "s3_tools" not in dg_html)
 
 
 if __name__ == "__main__":
