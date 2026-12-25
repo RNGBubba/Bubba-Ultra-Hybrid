@@ -80,7 +80,7 @@ Code commit as MrBubba (no push), made after every check passed: `fba1f67` (full
 
 Doc commit `bc46215` (this report, the `GamePlan\README.md` row and the vault notes); `c2c7ac2` recorded the doc hash.
 
-Audit follow-up commit `4545588`: the audit found that a full stack run requested only the mode primary, so the other parts of the mode were not loaded, and that the page and report claimed the router runs. The fix loads every part of the chosen mode before item 1 and checks `/running` (`_warm_stack_mode`, recorded in `stack_load` and `run.md`), makes "active" mean a fully loaded mode, uses the plain mode names in the picker, removes the router claim from the ready text, glosses the settings terms in the saved runs list, and adds test coverage for all of it (bench 280/280 again). This doc update commit `DOC2_HASH_PENDING` brings the report and vault notes in line with that fix.
+Audit follow-up commit `4545588`: the audit found that a full stack run requested only the mode primary, so the other parts of the mode were not loaded, and that the page and report claimed the router runs. The fix loads every part of the chosen mode before item 1 and checks `/running` (`_warm_stack_mode`, recorded in `stack_load` and `run.md`), makes "active" mean a fully loaded mode, uses the plain mode names in the picker, removes the router claim from the ready text, glosses the settings terms in the saved runs list, and adds test coverage for all of it (bench 280/280 again). This doc update commit `f6c4807` brings the report and vault notes in line with that fix.
 
 ## 7. What waits for the owner
 
