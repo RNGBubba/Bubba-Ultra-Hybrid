@@ -67,7 +67,7 @@ Method: a temp harness started the real `WebsiteService` on a temp port with rea
 
 ## 6. Commits
 
-Code commit as MrBubba (no push): see `git log` for the pass 75 code commit (message "Pass 75: public benchmark All chart, progress bar, all-four-modes sweep"); this report, the `GamePlan\README.md` row and the vault notes are in the doc commit that follows.
+Commit `73e0c8a` as MrBubba (no push): code, tests, this report, the `GamePlan\README.md` row and the vault notes. Other chats had unstaged edits in the same working tree (fine-tuner held-out evaluation in `website\app.js`, `website\index.html` and trainer scripts, plus an untracked `GamePlan\74b-diagnostic-benchmark-design.md`); the pass 75 commit contains only the pass 75 hunks and files, and those unstaged edits were left alone (only a duplicate `const evBlock` name in the unstaged block was renamed to `evHeldBlock` so `node --check website\app.js` could pass on the shared tree; that rename is not in this commit).
 
 ## 7. What waits for the owner
 
