@@ -95,7 +95,7 @@ For the MTP head or the Ornith 9B sidecar use the same `train.jsonl`; those comm
 
 ## 7. Checks
 
-- Pre-edit backup PASS: `logs\pass66-pre-edit-backup.txt` (`backups\slot46-12-31`). Pre-commit backup PASS: `logs\pass66-pre-commit-backup.txt` (`backups\slot56-12-31`; oldest slot rotated).
+- Pre-edit backup PASS: `logs\pass66-pre-edit-backup.txt` (`backups\slot42026-12-31`). Pre-commit backup PASS: `logs\pass66-pre-commit-backup.txt` (`backups\slot52026-12-31`; oldest slot rotated).
 - `python -B -m py_compile scripts\trainer_data.py scripts\finetune_bench_test.py`: pass.
 - Converter runs on the real raw files (stdlib only): 5,000 tool-chat, 3,000 memory chat messages, 4,000 commit-edit, 403 Codex trajectories, 284 sub-agent pairs, 1,000 reasoning rows. Duplicate and empty text check: 0 duplicates and 0 empty rows in all six `train.jsonl` files (`logs\pass66-inspect.log`).
 - `python -B scripts\finetune_bench_test.py`: `logs\pass66-bench-test.txt` and `logs\finetune-bench-test.json`. All 4 new pass 66 checks pass: tool-chat; chat-messages + commit-edit; subagent-pair + reasoning-cot; all six downloaded folders have manifest, README, sample and matching row count. The overall run is 176/180: 4 old checks failed for reasons outside this pass — `no_external_urls_in_site` because uncommitted website changes from another chat added `http://127.0.0.1:8080` text to `website\index.html`, and 3 checks (`ft_worker_exited`, `bm_full_api_options_stack_down`, `bm_full_api_stack_down_409`) caused by a running llama-swap or timing. This pass did not edit `website\` or `scripts\website_service.py`; those files hold uncommitted changes from another chat and were not staged.
