@@ -65,7 +65,7 @@ const state = {
   pbRunsBusy: false,
   pbStartBusy: false,
   pbLoaded: false,
-  fd: { data: null, busy: false, kind: '', message: '', messageError: false },
+  fd: { data: null, busy: false, kind: '', message: '', messageError: false, keyBusy: false, note: '', noteError: false },
   siteClosing: false,
   siteClosed: false
 };
@@ -392,7 +392,7 @@ function renderModels(swap, models, runningIds) {
     );
     grid.append(el('article', { class: 'model-card' },
       el('div', { class: 'model-top' }, el('div', {}, el('div', { class: 'model-id' }, 'llama-swap'), el('div', { class: 'model-name' }, 'Front door not running'))),
-      el('p', { class: 'model-role' }, 'Press Start llama-swap in the Front door box above to see all seven model IDs and their live status here.')
+      el('p', { class: 'model-role' }, 'Press Start serving in the Serving box above to see all seven model IDs and their live status here.')
     ));
   } else {
     summary.append(
@@ -2582,14 +2582,95 @@ function renderBmCompare(data, box) {
   box.append(el('p', { class: 'ft-hint' }, data.note || ''));
 }
 
-/* ---------------- Front door control ---------------- */
+/* ---------------- Serving control (front door, base URL, API key) ---------------- */
 
 function fdPillText(st) {
   if (st === 'running') return 'running';
   if (st === 'starting') return 'starting';
+  if (st === 'key_mismatch') return 'key mismatch';
   if (st === 'foreign') return 'not ours';
   if (st === 'port_taken') return 'port in use';
   return 'not running';
+}
+
+function fdKeyModeText(enabled) {
+  return enabled
+    ? 'Key is ON: every request to the base URL must send this key.'
+    : 'Key is OFF: any program on this PC can call the base URL with no key.';
+}
+
+async function copyServingField(inputId, btnId, okText) {
+  const input = $('#' + inputId);
+  const btn = $('#' + btnId);
+  if (!input) return;
+  const text = String(input.value || '');
+  if (!text) return;
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch (_) { ok = false; }
+  if (!ok) {
+    try {
+      input.focus();
+      input.select();
+      ok = document.execCommand('copy');
+    } catch (_) { ok = false; }
+  }
+  if (ok) {
+    showToast(okText);
+    if (btn) {
+      const old = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = old; }, 1400);
+    }
+  } else {
+    showToast('Could not copy. Select the text in the field and press Ctrl+C.', true);
+  }
+}
+
+function renderServingExtras(d) {
+  const endpoint = $('#fd-endpoint');
+  const port = (d && d.port) || 8080;
+  if (endpoint) endpoint.value = (d && d.endpoint) || `http://127.0.0.1:${port}/v1`;
+  const idsBox = $('#fd-model-ids');
+  if (idsBox) {
+    idsBox.textContent = '';
+    const ids = (d && Array.isArray(d.model_ids)) ? d.model_ids : [];
+    if (!ids.length) idsBox.append(el('span', { class: 'fd-id-chip' }, 'no model IDs read'));
+    else ids.forEach((id) => idsBox.append(el('span', { class: 'fd-id-chip' }, id)));
+  }
+  const auth = (d && d.auth) || {};
+  const enabled = !!auth.enabled;
+  const sw = $('#key-switch');
+  const stateText = $('#key-state-text');
+  const modeText = $('#key-mode-text');
+  const keyField = $('#key-field');
+  const busy = !!(state.fd.busy || state.fd.keyBusy);
+  if (sw) {
+    sw.checked = enabled;
+    sw.disabled = !d || busy;
+  }
+  if (stateText) stateText.textContent = d ? (enabled ? 'Key is ON' : 'Key is OFF') : 'Key is unknown';
+  if (modeText) {
+    if (!d) modeText.textContent = 'The key setting could not be read. Press Refresh.';
+    else if (auth.error) modeText.textContent = 'The saved key file could not be read. ' + auth.error;
+    else modeText.textContent = fdKeyModeText(enabled);
+  }
+  if (keyField) keyField.value = (d && auth.key) ? auth.key : '';
+  const newBtn = $('#key-new');
+  if (newBtn) newBtn.disabled = !d || busy;
+  const note = $('#fd-restart-note');
+  if (note) {
+    const warn = (d && !enabled && d.state === 'key_mismatch') ? d.message
+      : ((d && d.key_warning) ? d.key_warning : '');
+    const text = state.fd.note || warn || '';
+    note.textContent = text;
+    note.hidden = !text;
+    note.className = 'serving-note' + ((state.fd.noteError || (!state.fd.note && warn)) ? ' is-error' : '');
+  }
 }
 
 function renderFrontDoor() {
@@ -2605,9 +2686,10 @@ function renderFrontDoor() {
     stopBtn.hidden = true;
     dot.className = 'dot loading';
     pill.className = 'status-pill loading';
-    pillText.textContent = state.fd.kind === 'stopping' ? 'stopping' : 'starting';
-    detail.textContent = state.fd.message || 'Working on the front door...';
+    pillText.textContent = state.fd.kind === 'stopping' ? 'stopping' : state.fd.kind === 'key' ? 'restarting' : 'starting';
+    detail.textContent = state.fd.message || 'Working on serving...';
     detail.className = 'front-door-detail';
+    renderServingExtras(state.fd.data);
     return;
   }
   const d = state.fd.data;
@@ -2617,8 +2699,9 @@ function renderFrontDoor() {
     pillText.textContent = 'unknown';
     startBtn.hidden = true;
     stopBtn.hidden = true;
-    detail.textContent = 'Front door state could not be read. Press Refresh.';
+    detail.textContent = 'Serving state could not be read. Press Refresh.';
     detail.className = 'front-door-detail is-error';
+    renderServingExtras(null);
     return;
   }
   const st = d.state || 'stopped';
@@ -2626,12 +2709,13 @@ function renderFrontDoor() {
   const running = st === 'running';
   const starting = st === 'starting';
   const stopped = st === 'stopped';
-  dot.className = 'dot ' + (running ? 'online' : starting ? 'loading' : 'offline');
-  pill.className = 'status-pill ' + (running ? 'ready' : starting ? 'loading' : '');
+  const mismatch = st === 'key_mismatch';
+  dot.className = 'dot ' + (running ? 'online' : (starting ? 'loading' : 'offline'));
+  pill.className = 'status-pill ' + (running ? 'ready' : (starting ? 'loading' : ''));
   pillText.textContent = fdPillText(st);
   startBtn.hidden = !stopped;
   startBtn.disabled = !stopped;
-  stopBtn.hidden = !(running || starting);
+  stopBtn.hidden = !(running || starting || mismatch);
   stopBtn.disabled = false;
   let text;
   let isError = false;
@@ -2639,12 +2723,18 @@ function renderFrontDoor() {
     const ver = d.version && d.version !== 'unknown' ? 'version ' + d.version : 'version unknown';
     const count = Number(d.model_count || 0);
     const loaded = Number(d.running_count || 0);
-    text = `Running · llama-swap ${ver} · ${count} model${count === 1 ? '' : 's'} · ${loaded} loaded. `
+    const keyTxt = (d.auth && d.auth.enabled)
+      ? 'API key is ON: every request needs the key.'
+      : 'API key is OFF: no key is needed.';
+    text = `Serving is running · llama-swap ${ver} · ${count} model${count === 1 ? '' : 's'} · ${loaded} loaded. ${keyTxt} `
       + (count ? `${count} model ID${count === 1 ? '' : 's'} listed below with live status.` : 'No model IDs were returned by /v1/models.');
   } else if (starting) {
-    text = d.message || `llama-swap (pid ${d.recorded_pid || 'unknown'}) is running on port ${port} but does not answer healthy yet. Wait a moment and press Refresh, or press Stop llama-swap to stop it.`;
+    text = d.message || `llama-swap (pid ${d.recorded_pid || 'unknown'}) is running on port ${port} but does not answer healthy yet. Wait a moment and press Refresh, or press Stop serving to stop it.`;
   } else if (stopped) {
-    text = `${d.message || 'Front door not running.'} Press Start llama-swap to open port ${port}. No model is loaded by this step; a model loads on the first request that asks for it.`;
+    text = `${d.message || 'Serving is not running.'} Press Start serving to open port ${port}. No model is loaded by this step; a model loads on the first request that asks for it.`;
+  } else if (mismatch) {
+    text = d.message || `Serving on port ${port} asks for an API key that this site does not have. Turn the API key switch off and on again, or press Stop serving then Start serving.`;
+    isError = true;
   } else if (st === 'foreign') {
     text = d.message || `Port ${port} already answers as a llama-swap that this launcher did not start. This site will not stop it.`;
     isError = true;
@@ -2658,6 +2748,7 @@ function renderFrontDoor() {
   }
   detail.textContent = text;
   detail.className = 'front-door-detail' + (isError ? ' is-error' : '');
+  renderServingExtras(d);
 }
 
 async function handleFrontDoorStart() {
@@ -2667,8 +2758,10 @@ async function handleFrontDoorStart() {
   const waitS = d.start_timeout_s || 40;
   state.fd.busy = true;
   state.fd.kind = 'starting';
-  state.fd.message = `Starting llama-swap... waiting for 127.0.0.1:${port} to answer healthy (up to ${waitS} s).`;
+  state.fd.message = `Starting serving... waiting for 127.0.0.1:${port} to answer healthy (up to ${waitS} s).`;
   state.fd.messageError = false;
+  state.fd.note = '';
+  state.fd.noteError = false;
   renderFrontDoor();
   try {
     const res = await fetchJson('/api/llama-swap/start', {
@@ -2676,14 +2769,14 @@ async function handleFrontDoorStart() {
     }, 90000);
     state.fd.busy = false;
     if (res && res.front_door) state.fd.data = res.front_door;
-    state.fd.message = res && res.already_running ? 'llama-swap was already running.' : '';
+    state.fd.message = res && res.already_running ? 'Serving was already running.' : '';
     state.fd.messageError = false;
-    showToast(res && res.already_running ? 'llama-swap is already running.' : 'llama-swap started.');
+    showToast(res && res.already_running ? 'Serving is already running.' : 'Serving started.');
     renderFrontDoor();
     await loadStatus(true, true);
   } catch (e) {
     state.fd.busy = false;
-    state.fd.message = e.message || 'Could not start llama-swap.';
+    state.fd.message = e.message || 'Could not start serving.';
     state.fd.messageError = true;
     showToast(state.fd.message, true);
     renderFrontDoor();
@@ -2695,8 +2788,10 @@ async function handleFrontDoorStop() {
   if (state.fd.busy) return;
   state.fd.busy = true;
   state.fd.kind = 'stopping';
-  state.fd.message = 'Stopping llama-swap...';
+  state.fd.message = 'Stopping serving...';
   state.fd.messageError = false;
+  state.fd.note = '';
+  state.fd.noteError = false;
   renderFrontDoor();
   try {
     const res = await fetchJson('/api/llama-swap/stop', {
@@ -2704,16 +2799,93 @@ async function handleFrontDoorStop() {
     }, 30000);
     state.fd.busy = false;
     if (res && res.front_door) state.fd.data = res.front_door;
-    state.fd.message = res && res.already_stopped ? 'llama-swap was already stopped.' : '';
+    state.fd.message = res && res.already_stopped ? 'Serving was already stopped.' : '';
     state.fd.messageError = false;
-    showToast(res && res.already_stopped ? 'llama-swap was already stopped.' : 'llama-swap stopped.');
+    showToast(res && res.already_stopped ? 'Serving was already stopped.' : 'Serving stopped.');
     renderFrontDoor();
     await loadStatus(true, true);
   } catch (e) {
     state.fd.busy = false;
-    state.fd.message = e.message || 'Could not stop llama-swap.';
+    state.fd.message = e.message || 'Could not stop serving.';
     state.fd.messageError = true;
     showToast(state.fd.message, true);
+    renderFrontDoor();
+    try { await loadStatus(true, true); } catch (_) { /* status stays on its own error line */ }
+  }
+}
+
+async function handleServingKeyToggle(ev) {
+  if (state.fd.keyBusy) return;
+  const want = !!(ev.target && ev.target.checked);
+  if (state.fd.data && state.fd.data.auth && !!state.fd.data.auth.enabled === want) return;
+  state.fd.keyBusy = true;
+  state.fd.busy = true;
+  state.fd.kind = 'key';
+  state.fd.message = want
+    ? 'Turning the API key ON and restarting serving...'
+    : 'Turning the API key OFF and restarting serving...';
+  state.fd.messageError = false;
+  state.fd.note = '';
+  state.fd.noteError = false;
+  renderFrontDoor();
+  try {
+    const res = await fetchJson('/api/llama-swap/key', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: want })
+    }, 120000);
+    state.fd.keyBusy = false;
+    state.fd.busy = false;
+    if (res && res.front_door) state.fd.data = res.front_door;
+    state.fd.message = '';
+    state.fd.note = (res && (res.message || res.note)) || '';
+    state.fd.noteError = false;
+    showToast(state.fd.note || (want ? 'API key is ON.' : 'API key is OFF.'));
+    renderFrontDoor();
+    await loadStatus(true, true);
+  } catch (e) {
+    state.fd.keyBusy = false;
+    state.fd.busy = false;
+    state.fd.note = e.message || 'Could not change the API key switch.';
+    state.fd.noteError = true;
+    showToast(state.fd.note, true);
+    renderFrontDoor();
+    try { await loadStatus(true, true); } catch (_) { /* status stays on its own error line */ }
+  }
+}
+
+async function handleServingKeyNew() {
+  if (state.fd.keyBusy) return;
+  const cur = !!(state.fd.data && state.fd.data.auth && state.fd.data.auth.enabled);
+  const msg = cur
+    ? 'Make a new API key? Serving restarts with the new key and the old key stops working at once.'
+    : 'Make a new API key? The key switch is off, so no request needs it until you turn the switch on.';
+  if (!window.confirm(msg)) return;
+  state.fd.keyBusy = true;
+  state.fd.busy = true;
+  state.fd.kind = 'key';
+  state.fd.message = cur ? 'Making a new key and restarting serving...' : 'Making a new key...';
+  state.fd.messageError = false;
+  state.fd.note = '';
+  state.fd.noteError = false;
+  renderFrontDoor();
+  try {
+    const res = await fetchJson('/api/llama-swap/key/new', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    }, 120000);
+    state.fd.keyBusy = false;
+    state.fd.busy = false;
+    if (res && res.front_door) state.fd.data = res.front_door;
+    state.fd.message = '';
+    state.fd.note = (res && (res.message || res.note)) || 'New key made.';
+    state.fd.noteError = false;
+    showToast(state.fd.note);
+    renderFrontDoor();
+    await loadStatus(true, true);
+  } catch (e) {
+    state.fd.keyBusy = false;
+    state.fd.busy = false;
+    state.fd.note = e.message || 'Could not make a new key.';
+    state.fd.noteError = true;
+    showToast(state.fd.note, true);
     renderFrontDoor();
     try { await loadStatus(true, true); } catch (_) { /* status stays on its own error line */ }
   }
@@ -2887,6 +3059,14 @@ function bindEvents() {
   if (fdStart) fdStart.addEventListener('click', handleFrontDoorStart);
   const fdStop = $('#fd-stop');
   if (fdStop) fdStop.addEventListener('click', handleFrontDoorStop);
+  const keySwitch = $('#key-switch');
+  if (keySwitch) keySwitch.addEventListener('change', handleServingKeyToggle);
+  const keyNew = $('#key-new');
+  if (keyNew) keyNew.addEventListener('click', handleServingKeyNew);
+  const keyCopy = $('#key-copy');
+  if (keyCopy) keyCopy.addEventListener('click', () => copyServingField('key-field', 'key-copy', 'API key copied.'));
+  const epCopy = $('#fd-endpoint-copy');
+  if (epCopy) epCopy.addEventListener('click', () => copyServingField('fd-endpoint', 'fd-endpoint-copy', 'Base URL copied.'));
   const killBtn = $('#kill-website');
   if (killBtn) killBtn.addEventListener('click', handleKillWebsite);
   const killCancel = $('#kill-cancel');

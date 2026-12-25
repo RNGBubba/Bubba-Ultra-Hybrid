@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
+import serving_auth as sa  # noqa: E402
 import stop_bubba as sb  # noqa: E402
 
 ROOT, DIRS, RAW = bp.load_paths()
@@ -108,12 +109,12 @@ def wait_health(port, proc, service_name, seconds=30):
     return False
 
 
-def wait_swap_health(proc, seconds=40):
+def wait_swap_health(proc, seconds=40, api_key=None):
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < seconds:
         if proc is not None and proc.poll() is not None:
             return False
-        if sg.swap_healthy(SWAP_PORT):
+        if sg.swap_healthy(SWAP_PORT, api_key=api_key):
             return proc is None or proc.poll() is None
         time.sleep(0.2)
     return False
@@ -240,17 +241,36 @@ def main(argv=None):
             failed = True
         write_pids(pids)
     # llama-swap front door last (it loads model servers on demand).
-    if sg.swap_healthy(SWAP_PORT):
+    # Pass 73: while the API key switch is on, llama-swap starts with the
+    # gitignored runtime config that carries the key; while it is off, the
+    # tracked config is used. The key itself never lands in a tracked file.
+    try:
+        launch_cfg, start_key = sa.prepare_runtime_config(CONFIG.parent, CONFIG)
+        swap_cfg_error = None
+    except RuntimeError as e:
+        launch_cfg, start_key, swap_cfg_error = CONFIG, None, str(e)
+    launch_abs = str(Path(launch_cfg).resolve())
+    base_abs = str(CONFIG.resolve())
+    if swap_cfg_error:
+        print(f"[FAIL] llama-swap not started: {swap_cfg_error}")
+        failed = True
+    elif sg.swap_healthy(SWAP_PORT, api_key=start_key):
         print(f"[skip] llama-swap already running on 127.0.0.1:{SWAP_PORT}")
         existing = pids.get("llama_swap") or {}
         ok, _why = sb.recorded_owned(existing)
         if not ok:
             pid = sb.port_owner(SWAP_PORT)
             info = sb.process_info(pid) if pid else None
-            if pid and info and sb.matches_process(info, str(SWAP_BIN.resolve()), None, str(CONFIG.resolve()))[0]:
+            cfg_used = None
+            if pid and info:
+                for cand in ([launch_abs] if launch_abs == base_abs else [launch_abs, base_abs]):
+                    if sb.matches_process(info, str(SWAP_BIN.resolve()), None, cand)[0]:
+                        cfg_used = cand
+                        break
+            if cfg_used is not None:
                 pids["llama_swap"] = {"pid": pid, "port": SWAP_PORT,
                                       "log": str(LOGS / "bubba-llama-swap.stdout.log"),
-                                      "image": str(SWAP_BIN.resolve()), "config": str(CONFIG.resolve())}
+                                      "image": str(SWAP_BIN.resolve()), "config": cfg_used}
                 write_pids(pids)
             else:
                 pids.pop("llama_swap", None)
@@ -274,14 +294,14 @@ def main(argv=None):
             log_path = LOGS / "bubba-llama-swap.stdout.log"
             logf = open(log_path, "w", encoding="utf-8", errors="replace")
             swap_bin_abs = str(SWAP_BIN.resolve())
-            config_abs = str(CONFIG.resolve())
+            config_abs = launch_abs
             proc = subprocess.Popen([swap_bin_abs, "-config", config_abs, "-listen", f"127.0.0.1:{SWAP_PORT}"],
                                     cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             pids["llama_swap"] = {"pid": proc.pid, "port": SWAP_PORT, "log": str(log_path),
                                   "image": swap_bin_abs, "config": config_abs}
             write_pids(pids)
-            if wait_swap_health(proc):
+            if wait_swap_health(proc, api_key=start_key):
                 print(f"[ok]   llama-swap on 127.0.0.1:{SWAP_PORT} (pid {proc.pid})")
             else:
                 print(f"[FAIL] llama-swap did not answer /health and /running on 127.0.0.1:{SWAP_PORT}; see {log_path}")

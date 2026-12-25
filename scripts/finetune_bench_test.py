@@ -3548,7 +3548,7 @@ def main():
             st_css2, css2 = client.req("GET", "/styles.css")
             ck("fd67_tab_markup_and_js",
                all(x in html for x in ('id="front-door"', 'id="fd-start"', 'id="fd-stop"', 'id="fd-detail"',
-                                       'id="fd-pill-text"', ">Start llama-swap<", ">Stop llama-swap<",
+                                       'id="fd-pill-text"', ">Start serving<", ">Stop serving<",
                                        "one address the site and apps talk to"))
                and all(x in js2 for x in ("/api/llama-swap/status", "/api/llama-swap/start",
                                           "/api/llama-swap/stop", "renderFrontDoor", "handleFrontDoorStart",
@@ -3630,7 +3630,7 @@ def main():
             st_tr, tr = fd_client.req("POST", "/api/llama-swap/start", {}, timeout=30)
             ck("fd67_start_refused_while_training_run",
                st_tr == 409 and (tr or {}).get("ok") is False and (tr or {}).get("busy") is True
-               and "Cannot start llama-swap while" in str((tr or {}).get("error"))
+               and "Cannot start serving while" in str((tr or {}).get("error"))
                and _run67 in str((tr or {}).get("error")) and "training" in str((tr or {}).get("error"))
                and not sg.port_open(_fdfd, "127.0.0.1", timeout=0.3)
                and not _fd_pids(fd_pidf).get("llama_swap"),
@@ -3662,7 +3662,7 @@ def main():
             _th67.join(5)
             ck("fd67_start_refused_while_export_running",
                st_ex == 409 and (ex or {}).get("ok") is False and (ex or {}).get("busy") is True
-               and "Cannot start llama-swap while" in str((ex or {}).get("error"))
+               and "Cannot start serving while" in str((ex or {}).get("error"))
                and "export" in str((ex or {}).get("error"))
                and not sg.port_open(_fdfd, "127.0.0.1", timeout=0.3)
                and not _fd_pids(fd_pidf).get("llama_swap"),
@@ -3827,7 +3827,7 @@ def main():
             ck("fd67_start_timeout_clear_message",
                st_to == 504 and (to or {}).get("ok") is False and (to or {}).get("timeout") is True
                and "did not answer healthy" in _toerr and "within 1.2 s" in _toerr
-               and "Press Stop llama-swap" in _toerr and bool(_topid) and sb.pid_alive(_topid)
+               and "Press Stop serving" in _toerr and bool(_topid) and sb.pid_alive(_topid)
                and _to_secs >= 1.1 and _to_secs <= 15
                and ((_fd_pids(fd_to_pidf) or {}).get("llama_swap") or {}).get("pid") == _topid,
                {"status": st_to, "seconds": _to_secs, "error": _toerr, "pid": _topid})
@@ -4491,7 +4491,7 @@ def main():
             _fs_dead69 = _svc_dead69.full_system_options()
             _m_dead69 = {m.get("id"): m for m in (_fs_dead69.get("modes") or [])}
             _why_dead69 = (f"the front door (llama-swap) is not running at {_dead69}. "
-                           "Next step: open the 03 Models tab and press Start llama-swap, then come back here.")
+                           "Next step: open the 03 Models tab and press Start serving, then come back here.")
             ck("kw69_stopped_front_door_exact_text",
                (_m_dead69.get("all") or {}).get("message") ==
                "All four modes need the full stack and the GPU; not ready now: " + _why_dead69
@@ -4578,7 +4578,7 @@ def main():
             ck("kw69_model_list_bad_shape_own_text",
                _b69.get("ready") is False and len(_b69.get("reasons") or []) == 1
                and f"its model list is not readable at {_badm69}/v1/models." in _b69r
-               and "Next step: press Stop llama-swap then Start llama-swap on the 03 Models tab." in _b69r
+               and "Next step: press Stop serving then Start serving on the 03 Models tab." in _b69r
                and "not running" not in str(_b69.get("message")).lower(),
                {"message": _b69.get("message")})
 
@@ -4610,7 +4610,7 @@ def main():
                 "svc = bm.BenchmarkService(bp.ROOT, bp.ROOT / 'tmp' / 'pass69proof', {'llama_swap': base, 'memory': base, 'jspace': base, 'graph': base}, chat_models=[], finetune_service=None, config_path=bp.ROOT / 'config' / 'benchmark-tests.json')\n"
                 "msg = svc.full_stack_state(['all'])['message']\n"
                 "res = {'started': 'proof', 'finished': 'proof', 'checks': {}}\n"
-                "res['checks']['kw69_benchmark_readiness_front_door_text'] = ('the front door (llama-swap) is not running at ' in msg and 'press Start llama-swap' in msg)\n"
+                "res['checks']['kw69_benchmark_readiness_front_door_text'] = ('the front door (llama-swap) is not running at ' in msg and 'press Start serving' in msg)\n"
                 "res['checks']['kw69_benchmark_readiness_plain_words'] = ('not ready now: the front door' in msg)\n"
                 "res['pass'] = all(v is True for v in res['checks'].values())\n"
                 "if not res['pass']: res['failure_summary'] = sg.check_failure_summary(res)\n"
@@ -6259,6 +6259,518 @@ def main():
                     _srv72.server_close()
                 except Exception:
                     pass
+
+        # Pass 73: Serving box, API key switch (on/off, new key), restart on change,
+        # key-aware site probes and the gitignored key store. Fakes only: a temp
+        # fake llama-swap stub that enforces apiKeys from the config it is given,
+        # a temp FrontDoor with the build_command seam, and the real WebsiteService.
+        import serving_auth as sa73
+        _fd73 = None
+        _srv73 = None
+        try:
+            _p73 = TEST_DIR / "p73"
+            _p73.mkdir(parents=True, exist_ok=True)
+            _keys73 = []
+            _sys73 = _p73 / "fake_swap_auth.py"
+            _sys73.write_text(r'''import json, sys
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+def arg(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+cfg_path = arg("-config")
+listen = arg("-listen", "127.0.0.1:0")
+port = int(listen.rsplit(":", 1)[1])
+log_path = arg("--log")
+keys = []
+models = []
+section = None
+for line in open(cfg_path, encoding="utf-8").read().replace("\r\n", "\n").split("\n"):
+    s = line.rstrip()
+    if s and not s[0].isspace() and not s.lstrip().startswith("#"):
+        section = s.split(":", 1)[0].strip()
+        continue
+    if section == "apiKeys":
+        t = s.strip()
+        if t.startswith("-"):
+            k = t[1:].strip().strip('"').strip("'")
+            if k:
+                keys.append(k)
+    elif section == "models":
+        t = s.strip()
+        if s.startswith("  ") and not s.startswith("   ") and t.endswith(":") and not t.startswith("#"):
+            mid = t[:-1].strip().strip('"').strip("'")
+            if mid:
+                models.append(mid)
+
+def log(line):
+    if log_path:
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+log("START config=" + str(cfg_path) + " keys=" + str(len(keys)))
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        return
+    def _send(self, code, body, ctype="application/json"):
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except Exception:
+            pass
+    def _allowed(self):
+        if not keys:
+            return True
+        auth = self.headers.get("Authorization") or ""
+        if auth.startswith("Bearer ") and auth[7:] in keys:
+            return True
+        return (self.headers.get("x-api-key") or "") in keys
+    def _gate(self):
+        if self.path == "/health":
+            self._send(200, b"OK", "text/plain")
+            log("REQ " + self.command + " /health 200")
+            return False
+        if not self._allowed():
+            self._send(401, {"src": "llama-swap", "error": {"message": "unauthorized: invalid or missing API key", "type": "authentication_error", "code": "unauthorized"}})
+            log("REQ " + self.command + " " + self.path + " 401")
+            return False
+        return True
+    def do_GET(self):
+        if not self._gate():
+            return
+        if self.path == "/running":
+            self._send(200, {"running": []})
+        elif self.path == "/v1/models":
+            self._send(200, {"object": "list", "data": [{"id": m, "object": "model", "status": {"value": "unloaded"}} for m in models]})
+        else:
+            self._send(404, {"error": "not found"})
+        log("REQ GET " + self.path + " 200")
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        if not self._gate():
+            return
+        if self.path == "/api/models/unload":
+            self._send(200, {"ok": True})
+        elif self.path == "/v1/chat/completions":
+            self._send(200, {"choices": [{"message": {"role": "assistant", "content": "fake serving reply"}}], "timings": {"predicted_n": 3, "prompt_n": 5, "predicted_per_second": 10.0, "prompt_per_second": 100.0}})
+        else:
+            self._send(404, {"error": "not found"})
+        log("REQ POST " + self.path + " 200")
+
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+''', encoding="utf-8")
+            _root73 = _p73 / "root"
+            _cfgdir73 = _root73 / "config"
+            _cfgdir73.mkdir(parents=True, exist_ok=True)
+            _base73 = _cfgdir73 / "llama-swap.yaml"
+            _base_text73 = ("# fake llama-swap config for the Serving box test\n"
+                            "healthCheckTimeout: 30\n"
+                            "routing:\n"
+                            "  router:\n"
+                            "    use: group\n"
+                            "models:\n"
+                            "  \"bubba-4b\":\n"
+                            "    name: \"Fake 4B\"\n"
+                            "    cmd: \"rem fake\"\n"
+                            "  \"bubba-slot\":\n"
+                            "    name: \"Fake slot\"\n"
+                            "    cmd: \"rem fake\"\n")
+            _base73.write_text(_base_text73, encoding="utf-8")
+            _bin73 = _root73 / "tools" / "llama-swap" / "v284" / "llama-swap.exe"
+            _bin73.parent.mkdir(parents=True, exist_ok=True)
+            _bin73.write_bytes(b"fake llama-swap placeholder; the test runs the Python stub")
+            _pidf73 = _root73 / "logs" / "bubba-pids.json"
+            _log73 = _root73 / "logs" / "fake-swap.out"
+            _reqlog73 = _root73 / "logs" / "fake-swap-req.log"
+
+            def _fd_port73(*used):
+                for _ in range(40):
+                    p = pick_port()
+                    if p not in used and not sg.port_open(p, "127.0.0.1", timeout=0.2):
+                        return p
+                raise RuntimeError("could not pick a free serving test port")
+
+            _fport73 = _fd_port73()
+            _sport73 = _fd_port73(_fport73)
+
+            def _cmd73(_bin, cfg, prt):
+                return [sys.executable, "-B", str(_sys73), "-config", cfg, "-listen", f"127.0.0.1:{prt}",
+                        "--log", str(_reqlog73)]
+
+            _fd73 = web.FrontDoor(_root73, port=_fport73, swap_bin=_bin73, config_path=_base73,
+                                  pid_file=_pidf73, log_path=_log73, start_timeout_s=12.0, build_command=_cmd73)
+            _cfg73 = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+            _cfg73["service"]["port"] = _sport73
+            _cfg73["service"]["data_dir"] = str(_p73 / "site-data")
+            _cfg73["service"]["log_file"] = str(_p73 / "site.log")
+            _cfg73["service"]["request_log"] = str(_p73 / "site-requests.jsonl")
+            _cfgpath73 = _p73 / "site.json"
+            _cfgpath73.write_text(json.dumps(_cfg73, indent=2), encoding="utf-8")
+            _svc73 = web.WebsiteService(_cfgpath73, data_dir=str(_p73 / "site-data"),
+                                        log_file=str(_p73 / "site.log"),
+                                        request_log=str(_p73 / "site-requests.jsonl"),
+                                        front_door_port=_fport73)
+            _svc73.front_door = _fd73
+            _svc73.auth_dir = _cfgdir73
+            _svc73.upstreams["llama_swap"] = f"http://127.0.0.1:{_fport73}"
+            _svc73.benchmarks.auth_dir = _cfgdir73
+            _svc73.benchmarks.upstreams["llama_swap"] = f"http://127.0.0.1:{_fport73}"
+            _srv73 = sg.LocalHTTPServer(("127.0.0.1", _sport73), web.make_handler(_svc73))
+            _srv73.daemon_threads = True
+            threading.Thread(target=_srv73.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+            _c73 = Client(_sport73)
+            _fbase73 = f"http://127.0.0.1:{_fport73}"
+            _rt73 = sa73.runtime_path(_cfgdir73)
+            _ap73 = sa73.auth_path(_cfgdir73)
+
+            def _raw73(method, path, body=None, headers=None):
+                conn = http.client.HTTPConnection("127.0.0.1", _sport73, timeout=20)
+                conn.request(method, path, body=body, headers=headers or {})
+                resp = conn.getresponse()
+                raw = resp.read()
+                conn.close()
+                try:
+                    parsed = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    parsed = None
+                return resp.status, parsed
+
+            def _fget73(path, key=None, header="bearer"):
+                hd = {}
+                if key is not None:
+                    if header == "bearer":
+                        hd["Authorization"] = "Bearer " + key
+                    else:
+                        hd["x-api-key"] = key
+                rr = web.http_json("GET", _fbase73 + path, timeout=3, headers=hd)
+                return rr["status"], rr["body"]
+
+            def _rlog73():
+                return _reqlog73.read_text(encoding="utf-8").splitlines() if _reqlog73.is_file() else []
+
+            def _pid73():
+                try:
+                    return ((json.loads(_pidf73.read_text(encoding="utf-8")) or {}).get("llama_swap") or {})
+                except Exception:
+                    return {}
+
+            def _is_key73(k):
+                return isinstance(k, str) and k.startswith("sk-") and len(k) == 35 and all(c in "0123456789abcdef" for c in k[3:])
+
+            # 73a. First read: switch off, random key made on this PC, base URL and model IDs shown.
+            st0_73, s0_73 = _c73.req("GET", "/api/llama-swap/status")
+            f0_73 = (s0_73 or {}).get("front_door") or {}
+            _k0 = ((f0_73.get("auth") or {}).get("key"))
+            st0b_73, s0b_73 = _c73.req("GET", "/api/llama-swap/status")
+            _k0b = ((((s0b_73 or {}).get("front_door") or {}).get("auth") or {}).get("key"))
+            _gi73 = (ROOT / ".gitignore").read_text(encoding="utf-8")
+            _chk73 = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "config/serving-auth.json", "config/llama-swap.runtime.yaml"],
+                                    capture_output=True, text=True, timeout=20)
+            _keys73.append(_k0)
+            ck("sa73_initial_off_key_generated_and_gitignored",
+               st0_73 == 200 and f0_73.get("state") == "stopped" and f0_73.get("online") is False
+               and (f0_73.get("auth") or {}).get("enabled") is False and _is_key73(_k0) and _k0 == _k0b
+               and f0_73.get("endpoint") == f"http://127.0.0.1:{_fport73}/v1"
+               and f0_73.get("model_ids") == ["bubba-4b", "bubba-slot"]
+               and _ap73.is_file() and not _rt73.exists()
+               and "config/serving-auth.json" in _gi73 and "config/llama-swap.runtime.yaml" in _gi73
+               and _chk73.returncode == 0 and "apiKeys" not in _base73.read_text(encoding="utf-8"),
+               {"status": st0_73, "state": f0_73.get("state"), "key_fmt": _is_key73(_k0),
+                "endpoint": f0_73.get("endpoint"), "ids": f0_73.get("model_ids"), "gitignore": _chk73.returncode})
+
+            # 73b. Start serving with the switch off: base config, no apiKeys, open fake requests pass.
+            _n73 = len(_rlog73())
+            stt_73, rstart_73 = _c73.req("POST", "/api/llama-swap/start", {}, timeout=40)
+            _p_off = (rstart_73 or {}).get("pid")
+            _ent_off = _pid73()
+            _fs_off, _fb_off = _fget73("/v1/models")
+            _st1_73, _s1_73 = _c73.req("GET", "/api/llama-swap/status")
+            _f1_73 = (_s1_73 or {}).get("front_door") or {}
+            _log_off = _rlog73()[_n73:]
+            ck("sa73_start_off_fake_open_no_key",
+               stt_73 == 200 and (rstart_73 or {}).get("ok") is True and (rstart_73 or {}).get("started") is True
+               and bool(_p_off) and _ent_off.get("config") == str(_base73.resolve())
+               and _fs_off == 200 and isinstance(_fb_off, dict) and [m.get("id") for m in _fb_off.get("data") or []] == ["bubba-4b", "bubba-slot"]
+               and _f1_73.get("state") == "running" and _f1_73.get("online") is True
+               and (_f1_73.get("auth") or {}).get("enabled") is False and _f1_73.get("key_enforced") is None
+               and any(x.startswith("START config=") and x.endswith("keys=0") and "llama-swap.yaml" in x and "runtime" not in x for x in _log_off),
+               {"status": stt_73, "fs": _fs_off, "entry": _ent_off, "state": _f1_73.get("state"), "log": _log_off[:4]})
+
+            # 73c. Switch the key on: serving restarts with the runtime config, fake 401 without the key, 200 with Bearer/x-api-key.
+            _n73 = len(_rlog73())
+            ston_73, ron_73 = _c73.req("POST", "/api/llama-swap/key", {"enabled": True}, timeout=60)
+            _k1 = (ron_73 or {}).get("key")
+            _keys73.append(_k1)
+            _p_on = _pid73().get("pid")
+            _ent_on = _pid73()
+            _rt_text = _rt73.read_text(encoding="utf-8") if _rt73.is_file() else ""
+            _f401, _b401 = _fget73("/v1/models")
+            _fwrong, _ = _fget73("/v1/models", "sk-" + "0" * 32)
+            _fok, _bok = _fget73("/v1/models", _k1)
+            _fxok, _ = _fget73("/v1/models", _k1, "x-api-key")
+            _fh_no, _ = _fget73("/health")
+            _fr_no, _ = _fget73("/running")
+            _fr_ok, _ = _fget73("/running", _k1)
+            st1_73, s1_73 = _c73.req("GET", "/api/llama-swap/status")
+            _f_on = (s1_73 or {}).get("front_door") or {}
+            _log_on = _rlog73()[_n73:]
+            ck("sa73_key_on_restarts_and_fake_401_bearer_200",
+               ston_73 == 200 and (ron_73 or {}).get("ok") is True and (ron_73 or {}).get("enabled") is True
+               and (ron_73 or {}).get("restarted") is True and (ron_73 or {}).get("key") == _k0
+               and "Serving restarted with the key" in str((ron_73 or {}).get("message"))
+               and bool(_p_on) and _p_on != _p_off
+               and _ent_on.get("config") == str(_rt73.resolve())
+               and _rt73.is_file() and "apiKeys:" in _rt_text and _k1 in _rt_text
+               and "apiKeys" not in _base73.read_text(encoding="utf-8")
+               and _f401 == 401 and _fwrong == 401 and _fok == 200
+               and [m.get("id") for m in (_bok or {}).get("data") or []] == ["bubba-4b", "bubba-slot"]
+               and _fxok == 200 and _fh_no == 200 and _fr_no == 401 and _fr_ok == 200
+               and _f_on.get("state") == "running" and _f_on.get("online") is True
+               and (_f_on.get("auth") or {}).get("enabled") is True and _f_on.get("key_enforced") is True
+               and any(x.startswith("START config=") and x.endswith("keys=1") and "llama-swap.runtime.yaml" in x for x in _log_on)
+               and "REQ GET /running 200" in _log_on and "REQ GET /v1/models 200" in _log_on,
+               {"status": ston_73, "restarted": (ron_73 or {}).get("restarted"), "old_pid": _p_off, "new_pid": _p_on,
+                "entry_cfg": _ent_on.get("config"), "f401": _f401, "fok": _fok, "state": _f_on.get("state"),
+                "enforced": _f_on.get("key_enforced"), "log": _log_on[:4]})
+
+            # 73d. New key: serving restarts again, the old key stops working, the new key works.
+            stnw_73, rnw_73 = _c73.req("POST", "/api/llama-swap/key/new", {}, timeout=60)
+            _k2 = (rnw_73 or {}).get("key")
+            _keys73.append(_k2)
+            _p_new = _pid73().get("pid")
+            _old_after, _ = _fget73("/v1/models", _k1)
+            _new_ok, _ = _fget73("/v1/models", _k2)
+            _rt_text2 = _rt73.read_text(encoding="utf-8") if _rt73.is_file() else ""
+            _st2_73, _s2_73 = _c73.req("GET", "/api/llama-swap/status")
+            _f2_73 = (_s2_73 or {}).get("front_door") or {}
+            ck("sa73_key_new_rotates_old_key_fails",
+               stnw_73 == 200 and (rnw_73 or {}).get("ok") is True and _is_key73(_k2) and _k2 != _k1
+               and (rnw_73 or {}).get("regenerated") is True and (rnw_73 or {}).get("restarted") is True
+               and "old key no longer works" in str((rnw_73 or {}).get("message")).lower()
+               and bool(_p_new) and _p_new != _p_on
+               and _old_after == 401 and _new_ok == 200
+               and _k2 in _rt_text2 and _k1 not in _rt_text2
+               and (_f2_73.get("auth") or {}).get("key") == _k2 and _f2_73.get("key_enforced") is True,
+               {"status": stnw_73, "new_key_fmt": _is_key73(_k2), "old_after": _old_after, "new_ok": _new_ok,
+                "message": (rnw_73 or {}).get("message")})
+
+            # 73e. With the key on, every site-side call carries the key: probes, state, chat, benchmarks.
+            _n73 = len(_rlog73())
+            _sls = _svc73.get_llama_swap_state()
+            _bm_pr, _bm_models, _bm_ok, _bm_empty = _svc73.benchmarks._swap_wait_probe()
+            _chat73 = _svc73.chat({"message": "hello there"})
+            _rids73 = _svc73.benchmarks._swap_running_ids()
+            _fds73 = _svc73.front_door_status()
+            _log_site = _rlog73()[_n73:]
+            ck("sa73_site_probes_chat_readiness_send_key",
+               _sls.get("online") is True and _sls.get("errors") == []
+               and [m.get("id") for m in _sls.get("models") or []] == ["bubba-4b", "bubba-slot"]
+               and _bm_pr.get("online") is True and _bm_pr.get("key_sent") is True
+               and _bm_ok is True and _bm_models == ["bubba-4b", "bubba-slot"] and _bm_empty is False
+               and _chat73.get("ok") is True and _chat73.get("reply") == "fake serving reply"
+               and _rids73 == [] and _fds73.get("state") == "running" and _fds73.get("key_enforced") is True
+               and "REQ GET /running 200" in _log_site and "REQ GET /v1/models 200" in _log_site
+               and "REQ POST /v1/chat/completions 200" in _log_site and _log_site.count(" 401") <= 1,
+               {"errors": _sls.get("errors"), "pr": {k: _bm_pr.get(k) for k in ("online", "unauthorized", "key_sent", "error")},
+                "chat_ok": _chat73.get("ok"), "reply": _chat73.get("reply"), "bm_models": _bm_models, "bm_ok": _bm_ok,
+                "bm_empty": _bm_empty, "rids": _rids73, "fd_state": _fds73.get("state"),
+                "fd_enforced": _fds73.get("key_enforced"), "sls_ids": [m.get("id") for m in _sls.get("models") or []],
+                "log": _log_site[:12]})
+
+            # 73f. Site key missing or wrong: plain error with the next step in status, state, readiness and chat.
+            _good_key = _k2
+            sa73.save_auth(_cfgdir73, True, sa73.new_key())
+            _wrong_fd = _svc73.front_door_status()
+            _wrong_pr = _svc73.benchmarks._swap_wait_probe()[0]
+            _wrong_reason = bm.swap_online_reason(_wrong_pr, _fbase73)
+            _wrong_state = _svc73.get_llama_swap_state()
+            _chat_err = ""
+            try:
+                _svc73.chat({"message": "hello again"})
+            except web.UpstreamDown as e:
+                _chat_err = str(e)
+            _known_wrong = _svc73.benchmarks.known_models()
+            sa73.save_auth(_cfgdir73, True, _good_key)
+            _recovered = _svc73.front_door_status()
+            ck("sa73_site_key_mismatch_plain_error_and_next_step",
+               _wrong_fd.get("state") == "key_mismatch" and _wrong_fd.get("online") is False
+               and "API key" in str(_wrong_fd.get("message")) and "turn the API key switch off and on again" in str(_wrong_fd.get("message"))
+               and _wrong_pr.get("unauthorized") is True and _wrong_pr.get("online") is False
+               and "asked for an API key" in _wrong_reason and "Next step:" in _wrong_reason
+               and "turn the API key switch off and on again" in _wrong_reason
+               and _wrong_state.get("online") is False and _wrong_state.get("api_key_required") is True
+               and any("API key" in str(x) and "turn the API key switch off and on again" in str(x) for x in _wrong_state.get("errors") or [])
+               and "API key" in _chat_err and "turn the API key switch off and on again" in _chat_err
+               and isinstance(_known_wrong, list) and len(_known_wrong) >= 1
+               and _recovered.get("state") == "running" and _recovered.get("key_enforced") is True,
+               {"fd_state": _wrong_fd.get("state"), "fd_msg": _wrong_fd.get("message"), "reason": _wrong_reason,
+                "chat_err": _chat_err, "errors": _wrong_state.get("errors")})
+
+            # 73g. Switch the key off while serving: one restart, runtime config removed, open again.
+            _n73 = len(_rlog73())
+            stoff_73, roff_73 = _c73.req("POST", "/api/llama-swap/key", {"enabled": False}, timeout=60)
+            _p_off2 = _pid73().get("pid")
+            _ent_off2 = _pid73()
+            _f_after_off, _ = _fget73("/v1/models")
+            _st3_73, _s3_73 = _c73.req("GET", "/api/llama-swap/status")
+            _f3_73 = (_s3_73 or {}).get("front_door") or {}
+            ck("sa73_key_off_restarts_and_opens",
+               stoff_73 == 200 and (roff_73 or {}).get("ok") is True and (roff_73 or {}).get("enabled") is False
+               and (roff_73 or {}).get("restarted") is True
+               and "restarted without a key" in str((roff_73 or {}).get("message"))
+               and bool(_p_off2) and _p_off2 != _p_new and not _rt73.exists()
+               and _ent_off2.get("config") == str(_base73.resolve())
+               and _f_after_off == 200
+               and _f3_73.get("state") == "running" and (_f3_73.get("auth") or {}).get("enabled") is False
+               and _f3_73.get("key_enforced") is None
+               and "apiKeys" not in _base73.read_text(encoding="utf-8"),
+               {"status": stoff_73, "restarted": (roff_73 or {}).get("restarted"), "msg": (roff_73 or {}).get("message"),
+                "rt_exists": _rt73.exists(), "f": _f_after_off, "cfg": _ent_off2.get("config")})
+
+            # 73h. While serving is stopped the change is saved and applies at the next start (on, new key, off).
+            _stop1_73 = _c73.req("POST", "/api/llama-swap/stop", {}, timeout=40)[0]
+            _kst_73, _koff_73 = _c73.req("GET", "/api/llama-swap/status")
+            st_so_73, rso_73 = _c73.req("POST", "/api/llama-swap/key", {"enabled": True}, timeout=20)
+            _rt_made = _rt73.is_file() and _k2 in _rt73.read_text(encoding="utf-8")
+            _stopalt_73 = _c73.req("POST", "/api/llama-swap/start", {}, timeout=40)[0]
+            _f_on2, _ = _fget73("/v1/models")
+            _f_on2k, _ = _fget73("/v1/models", _k2)
+            _stopalt2_73 = _c73.req("POST", "/api/llama-swap/stop", {}, timeout=40)[0]
+            stnw2_73, rnw2_73 = _c73.req("POST", "/api/llama-swap/key/new", {}, timeout=20)
+            _k3 = (rnw2_73 or {}).get("key")
+            _keys73.append(_k3)
+            _startalt_73 = _c73.req("POST", "/api/llama-swap/start", {}, timeout=40)[0]
+            _f_new3, _ = _fget73("/v1/models")
+            _f_old3, _ = _fget73("/v1/models", _k2)
+            _f_k3, _ = _fget73("/v1/models", _k3)
+            _stop3_73 = _c73.req("POST", "/api/llama-swap/stop", {}, timeout=40)[0]
+            stoff2_73, roff2_73 = _c73.req("POST", "/api/llama-swap/key", {"enabled": False}, timeout=20)
+            _rt_gone = not _rt73.exists()
+            _startalt2_73 = _c73.req("POST", "/api/llama-swap/start", {}, timeout=40)[0]
+            _f_off3, _ = _fget73("/v1/models")
+            ck("sa73_key_change_while_stopped_applies_next_start",
+               _stop1_73 == 200 and (_koff_73.get("front_door") or {}).get("state") == "stopped"
+               and st_so_73 == 200 and (rso_73 or {}).get("ok") is True and (rso_73 or {}).get("restarted") is False
+               and (rso_73 or {}).get("applied_next_start") is True
+               and "applies at the next start" in str((rso_73 or {}).get("message")) and _rt_made
+               and _stopalt_73 == 200 and _f_on2 == 401 and _f_on2k == 200
+               and _stopalt2_73 == 200 and stnw2_73 == 200 and (rnw2_73 or {}).get("ok") is True
+               and _k3 != _k2 and (rnw2_73 or {}).get("restarted") is False
+               and _startalt_73 == 200 and _f_old3 == 401 and _f_k3 == 200
+               and _stop3_73 == 200 and stoff2_73 == 200 and (roff2_73 or {}).get("ok") is True
+               and (roff2_73 or {}).get("restarted") is False and _rt_gone
+               and _startalt2_73 == 200 and _f_off3 == 200,
+               {"rso": {k: (rso_73 or {}).get(k) for k in ("ok", "restarted", "applied_next_start", "message")},
+                "next_start": [_f_on2, _f_on2k], "new_when_stopped": [_f_old3, _f_k3], "off": [_f_off3, _rt_gone]})
+            _c73.req("POST", "/api/llama-swap/stop", {}, timeout=40)
+
+            # 73i. The key never lands in a tracked file: only the gitignored store and runtime copy hold it.
+            _grep_hits = []
+            for _kk in _keys73:
+                _gr = subprocess.run(["git", "-C", str(ROOT), "grep", "-F", "-l", _kk], capture_output=True, text=True, timeout=30)
+                _grep_hits.extend([x for x in _gr.stdout.splitlines() if x.strip()])
+            _tracked_auth = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "config/serving-auth.json"],
+                                           capture_output=True, text=True, timeout=20)
+            _tracked_rt = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "config/llama-swap.runtime.yaml"],
+                                         capture_output=True, text=True, timeout=20)
+            sa73.save_auth(_cfgdir73, True, _k3)
+            _rt_now = sa73.prepare_runtime_config(_cfgdir73, _base73)
+            _rt_holds_key = (_rt_now[0].name == "llama-swap.runtime.yaml" and _rt_now[1] == _k3
+                             and _k3 in _rt_now[0].read_text(encoding="utf-8"))
+            _base_clean = "apiKeys" not in _base73.read_text(encoding="utf-8") and all(_kk not in _base73.read_text(encoding="utf-8") for _kk in _keys73)
+            _real_swap_cfg = (ROOT / "config" / "llama-swap.yaml").read_text(encoding="utf-8")
+            ck("sa73_key_never_in_tracked_file",
+               _grep_hits == [] and _tracked_auth.returncode != 0 and _tracked_rt.returncode != 0
+               and _rt_holds_key and _base_clean
+               and "apiKeys" not in _real_swap_cfg and all(_kk not in _real_swap_cfg for _kk in _keys73)
+               and len(set(_keys73)) >= 3 and all(_is_key73(k) for k in set(_keys73)),
+               {"grep_hits": _grep_hits, "tracked_auth_rc": _tracked_auth.returncode,
+                "tracked_rt_rc": _tracked_rt.returncode, "keys": len(set(_keys73))})
+            sa73.save_auth(_cfgdir73, False, _k3)
+            sa73.prepare_runtime_config(_cfgdir73, _base73)
+
+            # 73j. Guard style on the two new mutating routes, /docs, and an invalid body.
+            _g1_73, _g1b_73 = _raw73("POST", "/api/llama-swap/key", body="{}", headers={"Content-Type": "text/plain"})
+            _g2_73, _g2b_73 = _raw73("POST", "/api/llama-swap/key", body='{"enabled": true}',
+                                       headers={"Content-Type": "application/json", "Origin": "http://evil.example"})
+            _g3_73, _g3b_73 = _raw73("POST", "/api/llama-swap/key/new", body="{}",
+                                       headers={"Content-Type": "application/json", "Origin": "http://evil.example"})
+            _g4_73, _g4b_73 = _raw73("GET", "/api/llama-swap/status", headers={"Origin": "http://evil.example"})
+            _g5_73, _g5b_73 = _raw73("POST", "/api/llama-swap/key", body='{"enabled": "yes"}',
+                                       headers={"Content-Type": "application/json"})
+            _gd_73, _docs_73 = _c73.req("GET", "/docs")
+            ck("sa73_routes_guard_style_docs_and_invalid_body",
+               _g1_73 == 415 and "Content-Type: application/json" in str((_g1b_73 or {}).get("error"))
+               and _g2_73 == 403 and "cross-origin" in str((_g2b_73 or {}).get("error"))
+               and _g3_73 == 403 and "cross-origin" in str((_g3b_73 or {}).get("error"))
+               and _g4_73 == 403 and "cross-origin" in str((_g4b_73 or {}).get("error"))
+               and _g5_73 == 400 and "enabled must be true or false" in str((_g5b_73 or {}).get("error"))
+               and _gd_73 == 200 and all(x in ((_docs_73 or {}).get("endpoints") or []) for x in
+                                           ("/api/llama-swap/key", "/api/llama-swap/key/new", "/api/llama-swap/status",
+                                            "/api/llama-swap/start", "/api/llama-swap/stop")),
+               {"ctype": _g1_73, "origin_key": _g2_73, "origin_new": _g3_73, "origin_status": _g4_73, "bad_body": _g5_73})
+
+            # 73k. Page markup and JS for the Serving box: definitions, endpoint, ids, key switch, plain words.
+            _h73, _html73 = _c73.req("GET", "/")
+            _j73, _js73 = _c73.req("GET", "/app.js")
+            _cs73, _css73 = _c73.req("GET", "/styles.css")
+            _html_ok = isinstance(_html73, str) and isinstance(_js73, str) and isinstance(_css73, str)
+            _box73 = ""
+            _js_new73 = ""
+            if _html_ok:
+                _bi = _html73.find('id="front-door"')
+                _ei = _html73.find('id="models-summary"', _bi)
+                _box73 = _html73[_bi:_ei] if _bi >= 0 and _ei > _bi else ""
+                _mi = _js73.find("Serving control (front door, base URL, API key)")
+                _mj = _js73.find("/* ---------------- Actions ---------------- */", _mi)
+                _js_new73 = _js73[_mi:_mj] if _mi >= 0 and _mj > _mi else ""
+            _ids73 = ("fd-endpoint", "fd-endpoint-copy", "fd-model-ids", "key-switch", "key-state-text",
+                      "key-mode-text", "key-field", "key-copy", "key-new", "fd-restart-note")
+            ck("sa73_page_serving_box_markup_and_js",
+               _h73 == 200 and _j73 == 200 and _cs73 == 200 and _html_ok
+               and all(x in _box73 for x in (">Serving<", ">Start serving<", ">Stop serving<",
+                                             "OpenAI-compatible</strong> means", "API key</strong> is a secret password",
+                                             "one address the site and apps talk to", "http://127.0.0.1:8080/v1"))
+               and all(f'id="{x}"' in _box73 for x in _ids73)
+               and "Start llama-swap" not in _box73 and "Stop llama-swap" not in _box73
+               and "https://" not in _box73 and 'src="http' not in _box73 and 'href="http' not in _box73
+               and "\u2014" not in _box73
+               and all(x in _js_new73 for x in ("/api/llama-swap/key", "/api/llama-swap/key/new", "handleServingKeyToggle",
+                                               "handleServingKeyNew", "copyServingField", "renderServingExtras",
+                                               "Key is ON", "Key is OFF", "key_mismatch"))
+               and "\u2014" not in _js_new73 and "https://" not in _js_new73
+               and "key-switch" in _js73 and "fd-endpoint-copy" in _js73
+               and all(x in _css73 for x in (".serving-grid", ".serving-input", ".key-switch", ".key-track",
+                                             ".serving-note", ".fd-id-chip")),
+               {"box_len": len(_box73), "js_len": len(_js_new73), "html_status": _h73})
+        finally:
+            try:
+                if _fd73 is not None:
+                    _rec73 = _fd73._recorded() or {}
+                    if _rec73.get("pid") and sb.pid_alive(int(_rec73["pid"])):
+                        _fd73.stop()
+            except Exception:
+                pass
+            try:
+                if _fd73 is not None:
+                    _rec73 = _fd73._recorded() or {}
+                    if _rec73.get("pid") and sb.pid_alive(int(_rec73["pid"])):
+                        sb.taskkill_pid(int(_rec73["pid"]), tree=True)
+            except Exception:
+                pass
+            try:
+                if _srv73 is not None:
+                    _srv73.shutdown()
+                    _srv73.server_close()
+            except Exception:
+                pass
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():

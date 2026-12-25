@@ -423,6 +423,74 @@ def main():
            {"result": shutdown_res, "state": web_rec.get("state"), "tests": web_rec.get("tests_count"),
             "partial": bool(web_partial), "error": web_rec.get("error")})
 
+        # Pass 73: the serving key store and runtime config stay out of git; the
+        # launcher modules know about them; the key store roundtrips in a temp folder.
+        import serving_auth as sa73
+        _gi73 = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        _cig73 = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "config/serving-auth.json",
+                                 "config/llama-swap.runtime.yaml"], capture_output=True, text=True, timeout=20)
+        _lfa73 = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "config/serving-auth.json"],
+                                capture_output=True, text=True, timeout=20)
+        _lfr73 = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", "config/llama-swap.runtime.yaml"],
+                                capture_output=True, text=True, timeout=20)
+        _swapcfg73 = (ROOT / "config" / "llama-swap.yaml").read_text(encoding="utf-8")
+        _sbsrc73 = (ROOT / "scripts" / "start_bubba.py").read_text(encoding="utf-8")
+        _p3src73 = (ROOT / "scripts" / "phase3_common.py").read_text(encoding="utf-8")
+        ck("serving_key_files_gitignored_and_tracked_config_clean",
+           "config/serving-auth.json" in _gi73 and "config/llama-swap.runtime.yaml" in _gi73
+           and _cig73.returncode == 0 and _lfa73.returncode != 0 and _lfr73.returncode != 0
+           and "apiKeys" not in _swapcfg73 and (ROOT / "config" / "llama-swap.yaml").is_file()
+           and "import serving_auth as sa" in _sbsrc73 and "prepare_runtime_config" in _sbsrc73
+           and "api_key" in _sbsrc73
+           and "import serving_auth as sa" in _p3src73 and "prepare_runtime_config" in _p3src73,
+           {"check_ignore": _cig73.returncode, "tracked_auth": _lfa73.returncode, "tracked_rt": _lfr73.returncode})
+
+        _sc73 = TEST_DIR / "serving73"
+        _sccfg73 = _sc73 / "config"
+        _sccfg73.mkdir(parents=True, exist_ok=True)
+        _scbase73 = _sccfg73 / "llama-swap.yaml"
+        _scbase_text73 = ("# temp base config for the Serving key store check\n"
+                          "models:\n  \"m-a\":\n    cmd: \"rem\"\n  m-b:\n    cmd: \"rem\"\n")
+        _scbase73.write_text(_scbase_text73, encoding="utf-8")
+        _a0_73 = sa73.ensure_auth(_sccfg73)
+        _a1_73 = sa73.ensure_auth(_sccfg73)
+        _rt_off73 = sa73.prepare_runtime_config(_sccfg73, _scbase73)
+        _lcp_off73 = sa73.launch_config_path(_sccfg73, _scbase73)
+        _saved73 = sa73.save_auth(_sccfg73, True, _a0_73["key"])
+        _lcp_on73 = sa73.launch_config_path(_sccfg73, _scbase73)
+        _rt_on73 = sa73.prepare_runtime_config(_sccfg73, _scbase73)
+        _rt_txt73 = _rt_on73[0].read_text(encoding="utf-8") if _rt_on73[0].is_file() else ""
+        _hdr_on73 = sa73.auth_headers(_sccfg73)
+        _cur_on73 = sa73.current_key(_sccfg73)
+        _ids73 = sa73.model_ids_from_config(_scbase73)
+        _base_after73 = _scbase73.read_text(encoding="utf-8")
+        (_sccfg73 / "serving-auth.json").write_text("{not json", encoding="utf-8")
+        _a2_73 = sa73.ensure_auth(_sccfg73)
+        _rt_rep73 = sa73.prepare_runtime_config(_sccfg73, _scbase73)
+        _rt_rep_txt73 = _rt_rep73[0].read_text(encoding="utf-8")
+        _saved73b = sa73.save_auth(_sccfg73, False, _a2_73["key"])
+        _hdr_off73 = sa73.auth_headers(_sccfg73)
+        _rt_off2_73 = sa73.prepare_runtime_config(_sccfg73, _scbase73)
+        ck("serving_auth_roundtrip_and_runtime_config",
+           _a0_73["enabled"] is False and sa73.valid_key(_a0_73["key"]) and _a1_73["key"] == _a0_73["key"]
+           and _a1_73.get("repaired") is False
+           and _rt_off73[0] == _scbase73 and _rt_off73[1] is None and not sa73.runtime_path(_sccfg73).exists()
+           and _lcp_off73 == _scbase73
+           and _saved73["enabled"] is True and _saved73["key"] == _a0_73["key"]
+           and _lcp_on73 == sa73.runtime_path(_sccfg73)
+           and _rt_on73[0] == sa73.runtime_path(_sccfg73) and _rt_on73[1] == _a0_73["key"]
+           and "apiKeys:" in _rt_txt73 and _a0_73["key"] in _rt_txt73
+           and _hdr_on73 == {"Authorization": "Bearer " + _a0_73["key"]} and _cur_on73 == _a0_73["key"]
+           and _ids73 == ["m-a", "m-b"] and _base_after73 == _scbase_text73
+           and _a2_73["enabled"] is True and _a2_73.get("repaired") is True
+           and sa73.valid_key(_a2_73["key"]) and _a2_73["key"] != _a0_73["key"]
+           and _rt_rep73[1] == _a2_73["key"] and _a2_73["key"] in _rt_rep_txt73
+           and _a2_73["key"] not in _base_after73
+           and _saved73b["enabled"] is False and _hdr_off73 == {} and _rt_off2_73 == (_scbase73, None)
+           and not sa73.runtime_path(_sccfg73).exists(),
+           {"a0": _a0_73["key"][:6], "ids": _ids73, "repaired_enabled": _a2_73["enabled"],
+            "rt_on": str(_rt_on73[0])})
+
         live_data_after = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
         ck("live_website_data_untouched", not live_data_after, {"files": live_data_after})
     except Exception as e:

@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2189,6 +2189,137 @@ def main():
     print("RESULT:", "PASS" if res["pass"] else "FAIL")
     return 0 if res["pass"] else 1
 
+
+def serving_auth_unit_checks(checks):
+    """Pass 73: key-aware swap probes, the serving key store, runtime config, git ignore rules."""
+    import tempfile
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+    import serving_auth as sa
+
+    key = sa.new_key()
+    other = sa.new_key()
+
+    class _H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            return
+
+        def _send(self, code, body, ctype="application/json"):
+            raw = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            try:
+                self.wfile.write(raw)
+            except Exception:
+                pass
+
+        def do_GET(self):
+            if self.path == "/health":
+                self._send(200, b"OK", "text/plain")
+                return
+            if (self.headers.get("Authorization") or "") != "Bearer " + key:
+                self._send(401, {"src": "llama-swap", "error": {"message": "unauthorized: invalid or missing API key"}})
+                return
+            if self.path == "/running":
+                self._send(200, {"running": []})
+            elif self.path == "/v1/models":
+                self._send(200, {"data": [{"id": "m-a"}]})
+            else:
+                self._send(404, {})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        base = f"http://127.0.0.1:{port}"
+        p_open = sg.swap_probe(base, timeout=2.0)
+        p_ok = sg.swap_probe(base, timeout=2.0, api_key=key)
+        p_bad = sg.swap_probe(base, timeout=2.0, api_key=other)
+        h_no = sg.swap_healthy(port=port, timeout=2.0)
+        h_ok = sg.swap_healthy(port=port, timeout=2.0, api_key=key)
+        checks["guard_swap_probe_sends_key_reads_401"] = (
+            p_open.get("online") is False and p_open.get("unauthorized") is True
+            and p_open.get("key_sent") is False
+            and "401" in str(p_open.get("error")) and "API key" in str(p_open.get("error"))
+            and p_ok.get("online") is True and p_ok.get("unauthorized") is False
+            and p_ok.get("key_sent") is True and p_ok.get("running") == []
+            and p_bad.get("online") is False and p_bad.get("unauthorized") is True and p_bad.get("key_sent") is True
+            and h_no is False and h_ok is True)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    with tempfile.TemporaryDirectory(prefix="bubba_guard73_", dir=str(bp.TEMP)) as td:
+        td = Path(td)
+        cfg = td / "config"
+        cfg.mkdir(parents=True, exist_ok=True)
+        basef = cfg / "llama-swap.yaml"
+        base_text = ("# temp base for the guard test\nmodels:\n  \"m-a\":\n    cmd: \"rem\"\n"
+                     "  'm-b':\n    cmd: \"rem\"\n  m-c:\n    cmd: \"rem\"\n")
+        basef.write_text(base_text, encoding="utf-8")
+        r_missing = sa.read_auth(cfg)
+        no_file_yet = not sa.auth_path(cfg).exists()
+        a0 = sa.ensure_auth(cfg)
+        a1 = sa.ensure_auth(cfg)
+        rt_off = sa.prepare_runtime_config(cfg, basef)
+        lcp_off = sa.launch_config_path(cfg, basef)
+        saved = sa.save_auth(cfg, True, a0["key"])
+        lcp_on = sa.launch_config_path(cfg, basef)
+        rt_on = sa.prepare_runtime_config(cfg, basef)
+        rt_txt = rt_on[0].read_text(encoding="utf-8")
+        hdr_on = sa.auth_headers(cfg)
+        cur_on = sa.current_key(cfg)
+        ids = sa.model_ids_from_config(basef)
+        refused_key = False
+        try:
+            sa.runtime_config_text("apiKeys:\n  - \"sk-x\"\nmodels:\n  a:\n", a0["key"])
+        except ValueError:
+            refused_key = True
+        refused_auth = False
+        try:
+            sa.runtime_config_text("auth:\n  apiKeys: []\nmodels:\n  a:\n", a0["key"])
+        except ValueError:
+            refused_auth = True
+        sa.auth_path(cfg).write_text("{broken", encoding="utf-8")
+        a2 = sa.ensure_auth(cfg)
+        rt_rep = sa.prepare_runtime_config(cfg, basef)
+        rt_rep_txt = rt_rep[0].read_text(encoding="utf-8")
+        sa.save_auth(cfg, False, a2["key"])
+        rt_off2 = sa.prepare_runtime_config(cfg, basef)
+        checks["guard_serving_auth_store_and_runtime_config"] = (
+            r_missing.get("exists") is False and r_missing.get("enabled") is False and r_missing.get("key") == ""
+            and no_file_yet and a0.get("enabled") is False and sa.valid_key(a0.get("key")) and a0["key"] != other
+            and a1.get("key") == a0["key"] and a1.get("repaired") is False
+            and rt_off == (basef, None) and not sa.runtime_path(cfg).exists() and lcp_off == basef
+            and saved.get("enabled") is True and lcp_on == sa.runtime_path(cfg)
+            and rt_on[0] == sa.runtime_path(cfg) and rt_on[1] == a0["key"]
+            and rt_txt.startswith("# temp base for the guard test") and "apiKeys:\n" in rt_txt
+            and f'  - "{a0["key"]}"' in rt_txt and "models:\n" in rt_txt
+            and hdr_on == {"Authorization": "Bearer " + a0["key"]} and cur_on == a0["key"]
+            and ids == ["m-a", "m-b", "m-c"]
+            and basef.read_text(encoding="utf-8") == base_text and a0["key"] not in basef.read_text(encoding="utf-8")
+            and refused_key and refused_auth
+            and a2.get("enabled") is True and a2.get("repaired") is True
+            and sa.valid_key(a2.get("key")) and a2["key"] != a0["key"]
+            and rt_rep[1] == a2["key"] and a2["key"] in rt_rep_txt
+            and rt_off2 == (basef, None) and not sa.runtime_path(cfg).exists() and sa.auth_headers(cfg) == {})
+
+    root = bp.ROOT
+    gi = (root / ".gitignore").read_text(encoding="utf-8")
+    cig = subprocess.run(["git", "-C", str(root), "check-ignore", "config/serving-auth.json",
+                          "config/llama-swap.runtime.yaml"], capture_output=True, text=True, timeout=20)
+    lfa = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "config/serving-auth.json"],
+                         capture_output=True, text=True, timeout=20)
+    lfr = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "config/llama-swap.runtime.yaml"],
+                         capture_output=True, text=True, timeout=20)
+    swap_cfg = (root / "config" / "llama-swap.yaml").read_text(encoding="utf-8")
+    checks["guard_serving_key_files_gitignored"] = (
+        "config/serving-auth.json" in gi and "config/llama-swap.runtime.yaml" in gi
+        and cig.returncode == 0 and lfa.returncode != 0 and lfr.returncode != 0
+        and "apiKeys" not in swap_cfg)
 
 if __name__ == "__main__":
     sys.exit(sg.run_guarded(main, OUT_JSON))

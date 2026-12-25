@@ -228,24 +228,57 @@
           <button id="unload-btn" class="btn btn-danger btn-sm" type="button">Unload llama-swap models</button>
         </div>
       </div>
-      <div id="front-door" class="front-door" role="region" aria-labelledby="front-door-title">
+      <div id="front-door" class="front-door serving-box" role="region" aria-labelledby="front-door-title">
         <div class="front-door-head">
           <div>
-            <p class="front-door-kicker">Front door · llama-swap :8080</p>
-            <h3 id="front-door-title">Front door</h3>
+            <p class="front-door-kicker">OpenAI-compatible front door · llama-swap :8080</p>
+            <h3 id="front-door-title">Serving</h3>
           </div>
           <span id="fd-pill" class="status-pill"><i class="dot offline" id="fd-dot"></i><span id="fd-pill-text">checking</span></span>
         </div>
-        <p class="front-door-plain">The front door is the one address the site and apps talk to: <code>127.0.0.1:8080</code>. llama-swap sends each request to the right local model and loads a model only when a request asks for one.</p>
-        <p id="fd-detail" class="front-door-detail">Reading front door state...</p>
+        <p class="front-door-plain">Serving opens the one address the site and apps talk to: <code>127.0.0.1:8080</code>. llama-swap sends each request to the right local model and loads a model only when a request asks for one. <strong>OpenAI-compatible</strong> means it uses the same <code>/v1</code> address and request shape as the OpenAI API, so other tools can talk to it by changing only the base URL. An <strong>API key</strong> is a secret password that every request must send while the key switch is on.</p>
+        <p id="fd-detail" class="front-door-detail">Reading serving state...</p>
+        <div class="serving-grid">
+          <div class="serving-row">
+            <label class="serving-label" for="fd-endpoint">Base URL <small>paste this into an OpenAI-compatible tool</small></label>
+            <div class="copy-row">
+              <input id="fd-endpoint" class="serving-input" type="text" readonly value="http://127.0.0.1:8080/v1" spellcheck="false" autocomplete="off">
+              <button id="fd-endpoint-copy" class="btn btn-ghost btn-sm" type="button">Copy URL</button>
+            </div>
+          </div>
+          <div class="serving-row">
+            <span class="serving-label">Model IDs <small>send one of these in the model field</small></span>
+            <div id="fd-model-ids" class="fd-id-list"><span class="fd-id-chip">reading...</span></div>
+          </div>
+          <div class="serving-row key-row">
+            <div class="key-head">
+              <span class="serving-label" id="key-switch-label">API key switch</span>
+              <label class="key-switch" for="key-switch">
+                <input id="key-switch" type="checkbox" role="switch" aria-labelledby="key-switch-label">
+                <span class="key-track" aria-hidden="true"><span class="key-knob"></span></span>
+                <span id="key-state-text" class="key-state-text">Key is OFF</span>
+              </label>
+            </div>
+            <p id="key-mode-text" class="key-mode">Loading the key setting...</p>
+          </div>
+          <div class="serving-row">
+            <label class="serving-label" for="key-field">Your API key <small>made on this PC and kept out of git</small></label>
+            <div class="copy-row">
+              <input id="key-field" class="serving-input key-input" type="text" readonly value="" spellcheck="false" autocomplete="off">
+              <button id="key-copy" class="btn btn-ghost btn-sm" type="button">Copy key</button>
+              <button id="key-new" class="btn btn-ghost btn-sm" type="button">New key</button>
+            </div>
+          </div>
+        </div>
+        <p id="fd-restart-note" class="serving-note" hidden></p>
         <div class="front-door-actions">
-          <button id="fd-start" class="btn btn-primary btn-sm" type="button" hidden>Start llama-swap</button>
-          <button id="fd-stop" class="btn btn-danger btn-sm" type="button" hidden>Stop llama-swap</button>
+          <button id="fd-start" class="btn btn-primary btn-sm" type="button" hidden>Start serving</button>
+          <button id="fd-stop" class="btn btn-danger btn-sm" type="button" hidden>Stop serving</button>
         </div>
       </div>
       <div id="models-summary" class="summary-strip">Reading llama-swap...</div>
       <div id="models-grid" class="models-grid"></div>
-      <p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code>. Chat requests load or swap the model set they need. “Unload llama-swap” calls <code>POST /api/models/unload</code>. The Front door box calls <code>GET /api/llama-swap/status</code>, <code>POST /api/llama-swap/start</code> and <code>POST /api/llama-swap/stop</code>: Start runs the same command as Start-Bubba.cmd with <code>config/llama-swap.yaml</code>, and Stop only stops a llama-swap this launcher started.</p>
+      <p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code> (all with the API key while the key switch is on). Chat requests load or swap the model set they need. “Unload llama-swap” calls <code>POST /api/models/unload</code>. The Serving box calls <code>GET /api/llama-swap/status</code>, <code>POST /api/llama-swap/start</code>, <code>POST /api/llama-swap/stop</code>, <code>POST /api/llama-swap/key</code> and <code>POST /api/llama-swap/key/new</code>: Start serving runs the same command as Start-Bubba.cmd with <code>config/llama-swap.yaml</code>, or its runtime copy while the key is on. Stop serving only stops a llama-swap this launcher started. The key and its switch live in the gitignored file <code>config/serving-auth.json</code>, and the runtime copy is the gitignored file <code>config/llama-swap.runtime.yaml</code>. Switching the key restarts serving so the change is real; while serving is stopped the change applies at the next start.</p>
     </section>
 
     <section id="services" class="section tab-panel" role="tabpanel" aria-labelledby="tab-services" tabindex="0" hidden>

@@ -36,7 +36,7 @@ import socket
 import subprocess
 import time
 import traceback
-import urllib.request
+import urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -1382,9 +1382,16 @@ def swap_health_ok(body):
     return False
 
 
-def _get_url_json(url, timeout=1.0):
+def swap_auth_headers(api_key):
+    """Headers for a llama-swap call: Bearer while the serving key is on, else none."""
+    key = str(api_key or "").strip()
+    return {"Authorization": "Bearer " + key} if key else {}
+
+
+def _get_url_json(url, timeout=1.0, api_key=None):
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        req = urllib.request.Request(url, headers=swap_auth_headers(api_key))
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             if r.status != 200:
                 return None, f"HTTP {r.status}"
             raw = r.read()
@@ -1392,27 +1399,41 @@ def _get_url_json(url, timeout=1.0):
             return json.loads(raw.decode("utf-8", errors="replace")), None
         except Exception:
             return None, "reply is not JSON"
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return None, "HTTP 401 (llama-swap asked for an API key)"
+        return None, f"HTTP {e.code}"
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
 
 
-def swap_probe(base, timeout=1.0):
+def swap_probe(base, timeout=1.0, api_key=None):
     """Probe a llama-swap base URL once; the one probe shared by FrontDoor and benchmarks.
 
     Accepts the real llama-swap v284 /health reply (plain text "OK") and the older
     JSON {"status": "ok"}. Online needs both a healthy /health reply and a /running
-    JSON object with a "running" list.
+    JSON object with a "running" list. api_key is sent as Authorization: Bearer;
+    HTTP 401 on /health sets unauthorized True and a plain error naming the key.
     """
     base = str(base or "").strip().rstrip("/")
     out = {"online": False, "base": base, "health_http": None, "running_ok": False,
-           "running": None, "error": None}
+           "running": None, "error": None, "unauthorized": False, "key_sent": bool(str(api_key or "").strip())}
     if not base:
         out["error"] = "URL is not set"
         return out
     try:
-        with urllib.request.urlopen(base + "/health", timeout=timeout) as r:
+        req = urllib.request.Request(base + "/health", headers=swap_auth_headers(api_key))
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             out["health_http"] = r.status
             raw = r.read(4096)
+    except urllib.error.HTTPError as e:
+        out["health_http"] = e.code
+        if e.code == 401:
+            out["unauthorized"] = True
+            out["error"] = "/health: HTTP 401 (llama-swap asked for an API key)"
+        else:
+            out["error"] = f"/health: HTTP {e.code} is not the llama-swap healthy reply"
+        return out
     except Exception as e:
         out["error"] = f"/health: {type(e).__name__}: {e}"
         return out
@@ -1424,18 +1445,20 @@ def swap_probe(base, timeout=1.0):
     if out["health_http"] != 200 or not swap_health_ok(body):
         out["error"] = f"/health: HTTP {out['health_http']} is not the llama-swap healthy reply"
         return out
-    rr, err = _get_url_json(base + "/running", timeout=timeout)
+    rr, err = _get_url_json(base + "/running", timeout=timeout, api_key=api_key)
     rows = rr.get("running") if isinstance(rr, dict) else None
     if err or not isinstance(rows, list):
         out["error"] = f"/running: {err or 'reply has no running list'}"
+        if err and "401" in str(err):
+            out["unauthorized"] = True
         return out
     out.update({"online": True, "running_ok": True, "running": rows})
     return out
 
 
-def swap_healthy(port=None, timeout=1.0):
+def swap_healthy(port=None, timeout=1.0, api_key=None):
     """True only when llama-swap answers /health and /running with its shapes."""
     port = PORTS["llama_swap"] if port is None else int(port)
     if not port_open(port, "127.0.0.1", timeout=timeout):
         return False
-    return bool(swap_probe(f"http://127.0.0.1:{int(port)}", timeout=timeout).get("online"))
+    return bool(swap_probe(f"http://127.0.0.1:{int(port)}", timeout=timeout, api_key=api_key).get("online"))

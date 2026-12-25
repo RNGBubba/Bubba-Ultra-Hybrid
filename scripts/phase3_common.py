@@ -16,6 +16,7 @@ from pathlib import Path as _bp_Path
 _bp_sys.path.insert(0, str(_bp_Path(__file__).resolve().parent))
 import bubba_paths as bp
 import service_guard as sg
+import serving_auth as sa
 ROOT = bp.ROOT
 LOGS = bp.LOGS
 TMP = bp.TEMP
@@ -255,18 +256,23 @@ class Swap:
                                f"pid {owner or 'another process'}; refusing to start")
         self.gpu_before = gpu_mem()
         self.ram_before = ram_status()
+        try:
+            launch_cfg, start_key = sa.prepare_runtime_config(self.config.parent, self.config)
+        except RuntimeError as e:
+            raise RuntimeError(f"llama-swap config or serving key error: {e}")
+        self.launch_config = Path(launch_cfg)
         self.logf = open(self.log_path, "w", encoding="utf-8", errors="replace")
         creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.proc = subprocess.Popen(
-            [str(SWAP_BIN), "-config", str(self.config), "-listen", f"127.0.0.1:{sg.PORTS['llama_swap']}"],
+            [str(SWAP_BIN), "-config", str(self.launch_config), "-listen", f"127.0.0.1:{sg.PORTS['llama_swap']}"],
             cwd=str(ROOT), stdout=self.logf, stderr=subprocess.STDOUT, creationflags=creation,
         )
-        _record_swap_pid(self.proc.pid, self.config, self.log_path)
+        _record_swap_pid(self.proc.pid, self.launch_config, self.log_path)
         t0 = time.perf_counter()
         while time.perf_counter() - t0 < timeout:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"llama-swap exited code={self.proc.returncode}: {tail(self.log_path, 12)}")
-            if sg.swap_healthy(sg.PORTS["llama_swap"], 0.8):
+            if sg.swap_healthy(sg.PORTS["llama_swap"], 0.8, api_key=start_key):
                 self.start_s = round(time.perf_counter() - t0, 3)
                 return self
             time.sleep(0.05)

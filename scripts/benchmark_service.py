@@ -35,6 +35,7 @@ import bubba_paths as bp  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import public_bench as pb  # noqa: E402
 import service_guard as sg  # noqa: E402
+import serving_auth as sa  # noqa: E402
 
 RUN_ID_RE = re.compile(r"^bm-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
 VARIANTS = {"base": "Base model", "fine_tuned": "Fine-tuned model"}
@@ -510,13 +511,13 @@ def norm_variant(value):
     raise ValueError("variant must be base or fine_tuned")
 
 
-def http_json(method, url, body=None, timeout=30):
+def http_json(method, url, body=None, timeout=30, headers=None):
     data = None
-    headers = {}
+    hdrs = dict(headers or {})
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -542,6 +543,19 @@ def http_json(method, url, body=None, timeout=30):
         parsed = raw.decode("utf-8", errors="replace")
     return {"status": status, "body": parsed, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
             "error": None}
+
+
+def swap_online_reason(probe, swap_base):
+    """Plain reason and next step when the shared swap probe is not online."""
+    if probe.get("unauthorized"):
+        return (f"the front door (llama-swap) at {swap_base} asked for an API key that the site did not send "
+                f"correctly. Next step: {sa.KEY_NEXT_STEP} Then come back here.")
+    err = str(probe.get("error") or "")
+    if "HTTP" in err or "/running" in err:
+        return (f"the front door (llama-swap) is answering at {swap_base} but its reply is not the llama-swap "
+                f"healthy reply ({err}). Next step: press Stop serving then Start serving on the 03 Models tab.")
+    return (f"the front door (llama-swap) is not running at {swap_base}. "
+            "Next step: open the 03 Models tab and press Start serving, then come back here.")
 
 
 def reason_text(reasons):
@@ -1027,8 +1041,9 @@ def test_public_def(t):
 
 class BenchmarkService:
     def __init__(self, root, data_dir, upstreams, chat_models=None, finetune_service=None, config_path=None,
-                 ram_limit_gb=19.2, public_data_dir=None, public_runs_dir=None):
+                 ram_limit_gb=19.2, public_data_dir=None, public_runs_dir=None, auth_dir=None):
         self.root = Path(root)
+        self.auth_dir = Path(auth_dir) if auth_dir else (self.root / "config")
         self.data_dir = Path(data_dir)
         self.upstreams = dict(upstreams or {})
         self.chat_models = list(chat_models or [])
@@ -1106,15 +1121,20 @@ class BenchmarkService:
         out.extend(training)
         return out
 
+    def _swap_headers(self):
+        """Bearer header while the serving API key switch is on, else no extra header."""
+        return sa.auth_headers(self.auth_dir)
+
     def _swap_wait_probe(self, timeout=0.8):
         """Probe the front door with the launcher's shared probe and read its model list."""
         swap_base = (self.upstreams.get("llama_swap") or "http://127.0.0.1:8080").rstrip("/")
-        pr = sg.swap_probe(swap_base, timeout=timeout)
+        hd = self._swap_headers()
+        pr = sg.swap_probe(swap_base, timeout=timeout, api_key=sa.current_key(self.auth_dir))
         models = None
         models_ok = False
         models_empty = False
         if pr.get("online"):
-            r = http_json("GET", swap_base + "/v1/models", timeout=max(timeout, 1.0))
+            r = http_json("GET", swap_base + "/v1/models", timeout=max(timeout, 1.0), headers=hd)
             body = r.get("body")
             data = body.get("data") if isinstance(body, dict) else None
             if r.get("status") == 200 and isinstance(data, list) and all(isinstance(m, dict) and m.get("id") for m in data):
@@ -1130,16 +1150,10 @@ class BenchmarkService:
         swap_online = bool(pr.get("online"))
         reasons = []
         if not swap_online:
-            err = str(pr.get("error") or "")
-            if "HTTP" in err or "/running" in err:
-                reasons.append(f"the front door (llama-swap) is answering at {swap_base} but its reply is not the llama-swap healthy reply ({err}). "
-                               "Next step: press Stop llama-swap then Start llama-swap on the 03 Models tab.")
-            else:
-                reasons.append(f"the front door (llama-swap) is not running at {swap_base}. "
-                               "Next step: open the 03 Models tab and press Start llama-swap, then come back here.")
+            reasons.append(swap_online_reason(pr, swap_base))
         elif not models_ok:
             reasons.append(f"the front door (llama-swap) is running at {swap_base} but its model list is not readable at {swap_base}/v1/models. "
-                           "Next step: press Stop llama-swap then Start llama-swap on the 03 Models tab.")
+                           "Next step: press Stop serving then Start serving on the 03 Models tab.")
         elif models_empty:
             reasons.append("the front door (llama-swap) is running but its model list is empty. "
                            "Next step: check config/llama-swap.yaml and run python -B scripts/phase3_slot_config.py, then start the stack again with Start-Bubba.cmd.")
@@ -1167,7 +1181,7 @@ class BenchmarkService:
         models = list(self.chat_models)
         swap_base = self.upstreams.get("llama_swap") or ""
         if swap_base:
-            r = http_json("GET", swap_base + "/v1/models", timeout=1.0)
+            r = http_json("GET", swap_base + "/v1/models", timeout=1.0, headers=self._swap_headers())
             if r["status"] == 200 and isinstance(r["body"], dict):
                 for m in r["body"].get("data") or []:
                     if isinstance(m, dict) and m.get("id") and str(m["id"]) not in models:
@@ -1391,13 +1405,13 @@ class BenchmarkService:
         if self._shutdown_event.is_set():
             raise BenchmarkCancelled(self._cancel_reason())
 
-    def _request_with_cancel(self, method, url, body, timeout):
+    def _request_with_cancel(self, method, url, body, timeout, headers=None):
         """Run one HTTP request in a helper thread so a stop cancels promptly."""
         box = {}
 
         def work():
             try:
-                box["res"] = http_json(method, url, body, timeout=timeout)
+                box["res"] = http_json(method, url, body, timeout=timeout, headers=headers)
             except Exception as e:
                 box["err"] = e
 
@@ -1416,7 +1430,7 @@ class BenchmarkService:
     def _post_chat_with_cancel(self, payload, timeout):
         """Run one llama-swap request in a helper thread so a stop cancels promptly."""
         url = self.upstreams["llama_swap"] + "/v1/chat/completions"
-        return self._request_with_cancel("POST", url, payload, timeout)
+        return self._request_with_cancel("POST", url, payload, timeout, headers=self._swap_headers())
 
     def _save_run(self, run_dir, record):
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -1545,7 +1559,7 @@ class BenchmarkService:
         base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
         if not base:
             return None
-        r = http_json("GET", base + "/running", timeout=2.0)
+        r = http_json("GET", base + "/running", timeout=2.0, headers=self._swap_headers())
         if r["status"] != 200 or not isinstance(r["body"], dict):
             return None
         rows = r["body"].get("running")
@@ -1786,8 +1800,11 @@ class BenchmarkService:
             payload["tool_choice"] = "auto"
         res = self._post_chat_with_cancel(payload, timeout)
         if res["status"] != 200 or not isinstance(res["body"], dict):
-            raise RuntimeError(f"llama-swap returned HTTP {res['status']} for model {model}: "
-                               f"{clip_text(str(res.get('error') or res.get('body')), 240)}")
+            _msg = (f"llama-swap returned HTTP {res['status']} for model {model}: "
+                    f"{clip_text(str(res.get('error') or res.get('body')), 240)}")
+            if res["status"] == 401:
+                _msg += ". The serving front door asked for an API key that the site did not send correctly. " + sa.KEY_NEXT_STEP
+            raise RuntimeError(_msg)
         body = res["body"]
         tm = body.get("timings") if isinstance(body.get("timings"), dict) else {}
         timings.append({"model": model, "predicted_per_second": tm.get("predicted_per_second"),
@@ -2667,8 +2684,11 @@ class BenchmarkService:
                                 if self._shutdown_event.is_set():
                                     raise BenchmarkCancelled(self._cancel_reason())
                                 if res["status"] != 200 or not isinstance(res["body"], dict):
-                                    raise RuntimeError(f"llama-swap returned HTTP {res['status']} for {t['id']} "
-                                                       f"check {i}: {str(res.get('error') or res['body'])[:200]}")
+                                    _msg = (f"llama-swap returned HTTP {res['status']} for {t['id']} "
+                                            f"check {i}: {str(res.get('error') or res['body'])[:200]}")
+                                    if res["status"] == 401:
+                                        _msg += ". The serving front door asked for an API key that the site did not send correctly. " + sa.KEY_NEXT_STEP
+                                    raise RuntimeError(_msg)
                                 choices = res["body"].get("choices") or [{}]
                                 answer = ((choices[0].get("message") or {}).get("content") or "")
                                 ok = evaluate_answer(answer, check)
@@ -2836,8 +2856,11 @@ class BenchmarkService:
                    "chat_template_kwargs": {"enable_thinking": True}}
         res = self._post_chat_with_cancel(payload, timeout)
         if res["status"] != 200 or not isinstance(res["body"], dict):
-            raise RuntimeError(f"llama-swap returned HTTP {res['status']} for model {model}: "
-                               f"{clip_text(str(res.get('error') or res.get('body')), 240)}")
+            _msg = (f"llama-swap returned HTTP {res['status']} for model {model}: "
+                    f"{clip_text(str(res.get('error') or res.get('body')), 240)}")
+            if res["status"] == 401:
+                _msg += ". The serving front door asked for an API key that the site did not send correctly. " + sa.KEY_NEXT_STEP
+            raise RuntimeError(_msg)
         body = res["body"]
         tm = body.get("timings") if isinstance(body.get("timings"), dict) else {}
         msg = ((body.get("choices") or [{}])[0].get("message") or {})

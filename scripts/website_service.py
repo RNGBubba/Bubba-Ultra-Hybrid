@@ -8,9 +8,11 @@ It serves the local static website from the website folder set in config/paths.j
   GET  /health               service health
   GET  /api/status           combined state: llama-swap models + memory/J-Space/graph + GPU/RAM
   GET  /api/models           llama-swap model state (/v1/models, /running, /health)
-  GET  /api/llama-swap/status front door (llama-swap) state, version, model count and ownership
-  POST /api/llama-swap/start  start llama-swap with the launcher command and config/llama-swap.yaml
-  POST /api/llama-swap/stop   stop only a llama-swap recorded by this launcher (Stop-Bubba rules)
+  GET  /api/llama-swap/status Serving box: front door state, base URL, model IDs, API key switch and key
+  POST /api/llama-swap/start  Start serving: run llama-swap with the launcher command (key on: runtime config)
+  POST /api/llama-swap/stop   Stop serving: stop only a llama-swap recorded by this launcher (Stop-Bubba rules)
+  POST /api/llama-swap/key    set the API key switch ({"enabled": true|false}); restarts serving on change
+  POST /api/llama-swap/key/new  make a new API key; restarts serving when the key is on
   POST /api/site/kill        close the site stack in order (same rules as Stop-Bubba.cmd); website last
   GET  /api/services         memory (8084), J-Space (8087) and graph (8088) health/stats/tools
   GET  /api/graph            read-only notes, links and the two-hop path from the graph database
@@ -75,6 +77,7 @@ import bubba_paths as bp  # noqa: E402
 import benchmark_service as bm  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import service_guard as sg  # noqa: E402
+import serving_auth as sa  # noqa: E402
 import stop_bubba as sb  # noqa: E402
 from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
 
@@ -160,9 +163,9 @@ def swap_health_ok(body):
     return sg.swap_health_ok(body)
 
 
-def swap_running_shape(base, timeout=2.0):
+def swap_running_shape(base, timeout=2.0, headers=None):
     """Return (ok, rows, reply): ok is True only for a 200 reply with a running list."""
-    rr = http_json("GET", base + "/running", timeout=timeout)
+    rr = http_json("GET", base + "/running", timeout=timeout, headers=headers)
     rows = rr["body"].get("running") if isinstance(rr["body"], dict) else None
     if rr["status"] != 200 or not isinstance(rows, list):
         return False, None, rr
@@ -205,14 +208,14 @@ def ram_status():
             "used_gb": out["used_gb"], "error": out.get("error")}
 
 
-def http_json(method, url, body=None, timeout=30):
+def http_json(method, url, body=None, timeout=30, headers=None):
     """Return dict: status (None on connection error), body, elapsed_ms, error."""
     data = None
-    headers = {}
+    hdrs = dict(headers or {})
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -293,7 +296,7 @@ def front_door_message(st):
                 f"(pid {owner or 'unknown'}). This site will not stop it.")
     if state == "starting":
         return (f"llama-swap (pid {rec}) is running but does not answer healthy on 127.0.0.1:{port} yet. "
-                f"Wait a moment, then press Refresh, or press Stop llama-swap to stop it.")
+                f"Wait a moment, then press Refresh, or press Stop serving to stop it.")
     if rec and st.get("owned"):
         return (f"Port {port} is in use by pid {owner or 'unknown'}, not the recorded llama-swap pid {rec}. "
                 f"This site will not touch that program.")
@@ -350,15 +353,33 @@ class FrontDoor:
     def url(self):
         return f"http://{SWAP_LISTEN_HOST}:{self.port}"
 
+    def endpoint(self):
+        """OpenAI-compatible base URL to copy into other tools."""
+        return f"http://{SWAP_LISTEN_HOST}:{self.port}/v1"
+
+    def auth_dir(self):
+        """The folder holding serving-auth.json and the runtime config (next to the tracked config)."""
+        return self.config_path.parent
+
+    def model_ids(self):
+        """Model IDs named in the tracked llama-swap config (shown even while serving is stopped)."""
+        return sa.model_ids_from_config(self.config_path)
+
     def argv(self):
-        """The launcher command: same binary, config and flags as start_bubba.py."""
-        return [str(self.swap_bin.resolve()), "-config", str(self.config_path.resolve()),
+        """The launcher command: same binary, config and flags as start_bubba.py.
+
+        While the API key switch is on, the config is the gitignored runtime copy
+        that carries the key; while it is off, the tracked config is used.
+        """
+        launch_cfg = sa.launch_config_path(self.auth_dir(), self.config_path)
+        return [str(self.swap_bin.resolve()), "-config", str(Path(launch_cfg).resolve()),
                 "-listen", f"{SWAP_LISTEN_HOST}:{self.port}"]
 
-    def _command(self):
+    def _command(self, config_path=None):
+        cfg = Path(config_path) if config_path is not None else sa.launch_config_path(self.auth_dir(), self.config_path)
         if self.build_command is not None:
             return [str(x) for x in self.build_command(str(self.swap_bin.resolve()),
-                                                       str(self.config_path.resolve()), self.port)]
+                                                       str(cfg.resolve()), self.port)]
         return self.argv()
 
     def _read_pids(self):
@@ -419,12 +440,21 @@ class FrontDoor:
     # ---------- state ----------
 
     def status(self):
-        """Report the front door from the port, the health calls and the PID record."""
+        """Report the serving state from the port, the key-aware health calls and the PID record."""
         port = self.port
         rec_pid, owned, owned_why, _entry = self._owned_recorded()
+        auth = sa.read_auth(self.auth_dir())
+        auth_on = bool(auth["enabled"] and sa.valid_key(auth["key"]))
+        key = auth["key"] if auth_on else None
         open_ = self._port_open()
         owner = self._owner() if open_ else None
-        answering = sg.swap_healthy(port) if open_ else False
+        probe = sg.swap_probe(self.url(), timeout=1.0, api_key=key) if open_ else None
+        answering = bool(probe and probe.get("online"))
+        unauthorized = bool(probe and probe.get("unauthorized"))
+        enforced = None
+        if answering and auth_on:
+            plain = sg.swap_probe(self.url(), timeout=1.0)
+            enforced = not bool(plain.get("online"))
         if not open_ and not owned:
             state = "stopped"
         elif not open_ and owned:
@@ -435,21 +465,37 @@ class FrontDoor:
             state = "foreign"
         elif answering and owned and owner != rec_pid:
             state = "port_taken"
+        elif unauthorized and owner == rec_pid:
+            state = "key_mismatch"
         elif owned and owner in (None, rec_pid):
             state = "starting"
+        elif unauthorized:
+            state = "foreign"
         else:
             state = "port_taken"
         out = {
             "ok": True, "port": port, "url": self.url(), "version": self.version,
             "state": state, "online": bool(state == "running"),
             "answering": bool(answering), "port_open": bool(open_),
+            "unauthorized": bool(unauthorized), "key_enforced": enforced,
             "owner_pid": owner, "recorded_pid": rec_pid,
             "owned": bool(owned), "owned_check": owned_why,
             "start_timeout_s": self.start_timeout_s,
             "swap_bin": str(self.swap_bin), "config_path": str(self.config_path),
-            "log_path": str(self.log_path),
+            "log_path": str(self.log_path), "endpoint": self.endpoint(),
+            "model_ids": self.model_ids(),
+            "auth": {"enabled": auth_on, "key": auth["key"], "stored": bool(auth["exists"]),
+                     "error": auth.get("error"), "file": str(sa.auth_path(self.auth_dir()))},
         }
-        out["message"] = front_door_message(out)
+        if state == "key_mismatch":
+            out["message"] = (f"Serving is running on 127.0.0.1:{port} but it asks for an API key that this site "
+                              f"does not have. The key switch does not match the running serving process. "
+                              + sa.KEY_NEXT_STEP)
+        else:
+            out["message"] = front_door_message(out)
+        if state == "running" and auth_on and enforced is False:
+            out["key_warning"] = (f"The API key switch is on, but the serving process on 127.0.0.1:{port} still lets "
+                                  "requests in without a key. " + sa.KEY_NEXT_STEP)
         return out
 
     # ---------- start ----------
@@ -492,16 +538,23 @@ class FrontDoor:
         busy = self._gpu_busy_reason()
         if busy:
             return {"ok": False, "http_status": 409, "busy": True,
-                    "error": (f"Cannot start llama-swap while {busy}. Wait for it to finish or stop it, "
-                              f"then press Start llama-swap again.")}
+                    "error": (f"Cannot start serving while {busy}. Wait for it to finish or stop it, "
+                              f"then press Start serving again.")}
         rec_pid, rec_owned, _why, _entry = self._owned_recorded()
         open_ = self._port_open()
         if open_:
             owner = self._owner()
-            answering = sg.swap_healthy(port)
+            key_now = sa.current_key(self.auth_dir())
+            probe = sg.swap_probe(self.url(), timeout=1.0, api_key=key_now)
+            answering = bool(probe.get("online"))
             if answering and rec_owned and owner == rec_pid:
                 return {"ok": True, "http_status": 200, "started": False, "already_running": True,
                         "pid": rec_pid}
+            if probe.get("unauthorized") and owner == rec_pid:
+                return {"ok": False, "http_status": 409,
+                        "error": (f"Serving is running on 127.0.0.1:{port} but it asks for an API key that this "
+                                  f"site does not have. The key switch does not match the running serving "
+                                  f"process. " + sa.KEY_NEXT_STEP)}
             if answering:
                 return {"ok": False, "http_status": 409,
                         "error": (f"Port {port} already answers as a llama-swap that this launcher did not start "
@@ -516,16 +569,21 @@ class FrontDoor:
         if rec_owned:
             return {"ok": False, "http_status": 409,
                     "error": (f"llama-swap (pid {rec_pid}) is already running but port {port} is not open yet. "
-                              f"Wait a moment, then press Refresh, or press Stop llama-swap to stop it.")}
+                              f"Wait a moment, then press Refresh, or press Stop serving to stop it.")}
         if not self.swap_bin.is_file():
             return {"ok": False, "http_status": 409, "error": f"llama-swap not found: {self.swap_bin}"}
         if not self.config_path.is_file():
             return {"ok": False, "http_status": 409,
                     "error": (f"llama-swap config not found: {self.config_path}. "
                               f"Run: python -B scripts/phase3_slot_config.py")}
-        cmd = self._command()
+        try:
+            launch_cfg, start_key = sa.prepare_runtime_config(self.auth_dir(), self.config_path)
+        except RuntimeError as e:
+            return {"ok": False, "http_status": 409,
+                    "error": f"Cannot start serving: {e}. Fix the file, then press Start serving again."}
+        cmd = self._command(launch_cfg)
         image = str(Path(cmd[0]).resolve())
-        config_abs = str(self.config_path.resolve())
+        config_abs = str(Path(launch_cfg).resolve())
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             logf = open(self.log_path, "w", encoding="utf-8", errors="replace")
@@ -552,7 +610,7 @@ class FrontDoor:
         while True:
             if proc.poll() is not None:
                 break
-            if sg.swap_healthy(port):
+            if sg.swap_healthy(port, api_key=start_key):
                 healthy = True
                 break
             if time.perf_counter() >= deadline:
@@ -570,7 +628,7 @@ class FrontDoor:
         return {"ok": False, "http_status": 504, "timeout": True, "pid": proc.pid,
                 "error": (f"llama-swap started (pid {proc.pid}) but did not answer healthy on 127.0.0.1:{port} "
                           f"within {self._seconds_text()} s. See {self.log_path}. "
-                          f"Press Stop llama-swap to stop it, or Refresh to check again.")}
+                          f"Press Stop serving to stop it, or Refresh to check again.")}
 
     # ---------- stop (Stop-Bubba ownership rules) ----------
 
@@ -1070,7 +1128,10 @@ class SiteCloser:
                             f"on port {p} was not stopped."),
                 })
             return step
-        rr = http_json("POST", f"http://127.0.0.1:{self.swap_port}/api/models/unload", {}, timeout=6)
+        rr = http_json("POST", f"http://127.0.0.1:{self.swap_port}/api/models/unload", {}, timeout=6,
+                       headers=sa.auth_headers(getattr(self.front_door, "config_path", None).parent
+                                               if getattr(self.front_door, "config_path", None) is not None
+                                               else self.root / "config"))
         stopped_by = []
         for p in open_ports:
             end = time.perf_counter() + self.unload_timeout_s
@@ -1260,8 +1321,9 @@ class WebsiteService:
     def __init__(self, config_path, host=None, port=None, static_dir=None, data_dir=None,
                  log_file=None, request_log=None, pid_file=None, children_file=None,
                  site_kill_log=None, kill_ports=None, front_door_port=None,
-                 kill_service_timeout=None, kill_kill_timeout=None):
+                 kill_service_timeout=None, kill_kill_timeout=None, auth_dir=None):
         self.config_path = Path(config_path)
+        self.auth_dir = Path(auth_dir) if auth_dir else None
         if not self.config_path.exists():
             raise SystemExit(f"website config file does not exist: {self.config_path}")
         raw = json.loads(self.config_path.read_text(encoding="utf-8"))
@@ -1330,13 +1392,14 @@ class WebsiteService:
             raise SystemExit("website.json tool_precedence must list memory, jspace and graph once each")
         self.tool_precedence = order
         self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
+        self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
+                                    pid_file=pid_file)
         self.benchmarks = bm.BenchmarkService(
             self.root, self.data_dir, self.upstreams, self.chat_models,
             finetune_service=self.finetune,
             config_path=self.root / "config" / "benchmark-tests.json",
-            ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)))
-        self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
-                                    pid_file=pid_file)
+            ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)),
+            auth_dir=self._serving_dir())
         closer_kw = {}
         if kill_service_timeout is not None:
             closer_kw["service_timeout_s"] = float(kill_service_timeout)
@@ -1519,21 +1582,30 @@ class WebsiteService:
 
     def get_llama_swap_state(self):
         base = self.upstreams["llama_swap"]
+        hd = self.swap_headers()
         out = {"url": base, "online": False, "health": None, "models": [], "running": [],
-               "running_ids": [], "errors": []}
-        h = http_json("GET", base + "/health", timeout=0.8)
+               "running_ids": [], "errors": [], "api_key_required": False}
+        h = http_json("GET", base + "/health", timeout=0.8, headers=hd)
         out["health"] = {"http_status": h["status"], "status": clip(h["body"], 80),
                          "elapsed_ms": h["elapsed_ms"], "error": h["error"]}
         if h["status"] != 200 or not swap_health_ok(h["body"]):
-            out["errors"].append(f"health: {h['error'] or ('HTTP ' + str(h['status']) + ' (not llama-swap)')}")
+            if h["status"] == 401:
+                out["api_key_required"] = True
+                out["errors"].append("health: HTTP 401 (llama-swap asked for an API key). " + sa.KEY_NEXT_STEP)
+            else:
+                out["errors"].append(f"health: {h['error'] or ('HTTP ' + str(h['status']) + ' (not llama-swap)')}")
             return out
-        rr = http_json("GET", base + "/running", timeout=1.5)
+        rr = http_json("GET", base + "/running", timeout=1.5, headers=hd)
         rows = rr["body"].get("running") if isinstance(rr["body"], dict) else None
         if rr["status"] != 200 or not isinstance(rows, list):
-            out["errors"].append(f"/running: {rr['error'] or ('HTTP ' + str(rr['status']) + ' (bad shape)')}")
+            if rr["status"] == 401:
+                out["api_key_required"] = True
+                out["errors"].append("/running: HTTP 401 (llama-swap asked for an API key). " + sa.KEY_NEXT_STEP)
+            else:
+                out["errors"].append(f"/running: {rr['error'] or ('HTTP ' + str(rr['status']) + ' (bad shape)')}")
             return out
         out["online"] = True
-        mr = http_json("GET", base + "/v1/models", timeout=1.5)
+        mr = http_json("GET", base + "/v1/models", timeout=1.5, headers=hd)
         if mr["status"] == 200 and isinstance(mr["body"], dict):
             for m in (mr["body"].get("data") or []):
                 if not isinstance(m, dict):
@@ -1834,12 +1906,19 @@ class WebsiteService:
         history = history[-self.max_history:] if self.max_history > 0 else []
 
         sel = self.select_tools(body, message)
-        swap_health = http_json("GET", self.upstreams["llama_swap"] + "/health", timeout=0.8)
+        hd = self.swap_headers()
+        swap_health = http_json("GET", self.upstreams["llama_swap"] + "/health", timeout=0.8, headers=hd)
+        if swap_health["status"] == 401:
+            raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                               + sa.KEY_NEXT_STEP)
         if swap_health["status"] != 200 or not swap_health_ok(swap_health["body"]):
             raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
                                f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']) + ' (not llama-swap)')})")
-        shape_ok, _rows, rr_chat = swap_running_shape(self.upstreams["llama_swap"], timeout=1.5)
+        shape_ok, _rows, rr_chat = swap_running_shape(self.upstreams["llama_swap"], timeout=1.5, headers=hd)
         if not shape_ok:
+            if rr_chat.get("status") == 401:
+                raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                                   + sa.KEY_NEXT_STEP)
             raise UpstreamDown(f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
                                f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
 
@@ -1884,9 +1963,12 @@ class WebsiteService:
             if tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
-            res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s)
+            res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s, headers=hd)
             if res["status"] is None:
                 raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({res['error']})")
+            if res["status"] == 401:
+                raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                                   + sa.KEY_NEXT_STEP)
             if res["status"] != 200 or not isinstance(res["body"], dict):
                 raise UpstreamError(f"llama-swap returned HTTP {res['status']}: {clip(res['body'], 400)}")
             resp = res["body"]
@@ -1971,17 +2053,24 @@ class WebsiteService:
 
     def unload_models(self, wait_s=20.0):
         base = self.upstreams["llama_swap"]
-        health = http_json("GET", base + "/health", timeout=0.8)
+        hd = self.swap_headers()
+        health = http_json("GET", base + "/health", timeout=0.8, headers=hd)
+        if health["status"] == 401:
+            raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                               + sa.KEY_NEXT_STEP)
         if health["status"] != 200 or not swap_health_ok(health["body"]):
             raise UpstreamDown(f"llama-swap is not reachable at {base} "
                                f"({health['error'] or ('HTTP ' + str(health['status']) + ' (not llama-swap)')})")
         # A llama-swap server also answers /running with {"running": [...]}. A foreign
         # listener that only returns {"status": "ok"} on /health must not get the POST.
-        shape_ok, _pre_rows, rr0 = swap_running_shape(base, timeout=2.0)
+        shape_ok, _pre_rows, rr0 = swap_running_shape(base, timeout=2.0, headers=hd)
         if not shape_ok:
+            if rr0.get("status") == 401:
+                raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                                   + sa.KEY_NEXT_STEP)
             raise UpstreamDown(f"llama-swap is not confirmed at {base}: /running did not return a llama-swap list "
                                f"({rr0['error'] or ('HTTP ' + str(rr0['status']))})")
-        res = http_json("POST", base + "/api/models/unload", body=None, timeout=15)
+        res = http_json("POST", base + "/api/models/unload", body=None, timeout=15, headers=hd)
         if res["status"] is None:
             raise UpstreamDown(f"llama-swap is not reachable at {base} ({res['error']})")
         post_status = res["status"]
@@ -1989,7 +2078,7 @@ class WebsiteService:
         running = None
         confirmed = False
         while time.perf_counter() - t0 < wait_s:
-            rr = http_json("GET", base + "/running", timeout=2.0)
+            rr = http_json("GET", base + "/running", timeout=2.0, headers=hd)
             rows = rr["body"].get("running") if isinstance(rr["body"], dict) else None
             if rr["status"] == 200 and isinstance(rows, list):
                 running = rows
@@ -2000,7 +2089,7 @@ class WebsiteService:
         models_after = None
         attempts = 4 if confirmed else 1
         for attempt in range(attempts):
-            mr = http_json("GET", base + "/v1/models", timeout=1.5)
+            mr = http_json("GET", base + "/v1/models", timeout=1.5, headers=hd)
             if mr["status"] == 200 and isinstance(mr["body"], dict):
                 parsed = {}
                 for m in (mr["body"].get("data") or []):
@@ -2027,11 +2116,48 @@ class WebsiteService:
         self.log(f"unload_models post_status={post_status} confirmed={confirmed} unload_s={out['unload_s']} running={running_txt}")
         return out
 
-    # ---------- front door (llama-swap) control ----------
+    # ---------- serving front door (llama-swap) control and API key ----------
+
+    def _serving_dir(self):
+        """Folder of serving-auth.json and the runtime swap config."""
+        if self.auth_dir is not None:
+            return Path(self.auth_dir)
+        fd = self.front_door
+        cp = getattr(fd, "config_path", None)
+        if cp is not None:
+            return Path(cp).parent
+        return self.root / "config"
+
+    def _serving_base_config(self):
+        fd = self.front_door
+        cp = getattr(fd, "config_path", None)
+        return Path(cp) if cp is not None else self.swap_config
+
+    def swap_headers(self):
+        """Headers for site calls to llama-swap: Bearer while the key switch is on."""
+        return sa.auth_headers(self._serving_dir())
+
+    def swap_key(self):
+        return sa.current_key(self._serving_dir())
 
     def front_door_status(self):
-        """Front door process state plus the live model count when it answers."""
+        """Serving state, base URL, model IDs, key switch and key, plus the live model count.
+
+        First read makes the key file (new random key, switch off), so the box
+        always shows a copyable key. A damaged key file is repaired by
+        ensure_auth (new key, switch stays on).
+        """
+        adir = self._serving_dir()
+        a = sa.ensure_auth(adir)
+        auth_on = bool(a["enabled"] and sa.valid_key(a["key"]))
         st = self.front_door.status()
+        st["auth"] = {"enabled": auth_on, "key": a["key"], "stored": True,
+                      "repaired": bool(a.get("repaired")), "error": None,
+                      "file": str(sa.auth_path(adir))}
+        if not st.get("endpoint"):
+            st["endpoint"] = f"http://{SWAP_LISTEN_HOST}:{st.get('port', self.swap_port)}/v1"
+        if not st.get("model_ids"):
+            st["model_ids"] = sa.model_ids_from_config(self._serving_base_config())
         if st.get("answering"):
             swap = self.get_llama_swap_state()
             ids = [str(m.get("id")) for m in (swap.get("models") or []) if m.get("id")]
@@ -2042,11 +2168,12 @@ class WebsiteService:
             st["running_count"] = len(st["running_ids"])
         else:
             st["swap_online"] = False
-            st["model_count"] = 0
-            st["model_ids"] = []
+            st["model_ids"] = [str(x) for x in (st.get("model_ids") or [])]
+            st["model_count"] = len(st["model_ids"])
             st["running_ids"] = []
             st["running_count"] = 0
-        st["message"] = front_door_message(st)
+        if st.get("state") != "key_mismatch":
+            st["message"] = front_door_message(st)
         return st
 
     def front_door_start(self):
@@ -2064,6 +2191,108 @@ class WebsiteService:
         self.log(f"front door stop ok={res.get('ok')} stopped={res.get('stopped')} "
                  f"already_stopped={res.get('already_stopped')} error={clip(res.get('error'), 160) if res.get('error') else None}")
         return res
+
+    def serving_key_set(self, body):
+        """Turn the serving API key switch on or off; body is {"enabled": true|false}."""
+        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+            raise ValueError("enabled must be true or false")
+        return self._apply_serving_key(enabled=body["enabled"], new=False)
+
+    def serving_key_new(self, body=None):
+        """Make a new serving API key. Restarts serving when the key is on and serving runs."""
+        if body is not None and not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        return self._apply_serving_key(enabled=None, new=True)
+
+    def _apply_serving_key(self, enabled=None, new=False):
+        """Save the key setting, write the runtime config, and restart serving when it runs here."""
+        adir = self._serving_dir()
+        base = self._serving_base_config()
+        cur = sa.ensure_auth(adir)
+        old_enabled = bool(cur["enabled"] and sa.valid_key(cur["key"]))
+        old_key = cur["key"]
+        key = sa.new_key() if new else old_key
+        new_enabled = old_enabled if enabled is None else bool(enabled)
+        auth = sa.save_auth(adir, new_enabled, key)
+        key = auth["key"]
+        try:
+            sa.prepare_runtime_config(adir, base)
+        except RuntimeError as e:
+            msg = (f"The key setting was saved, but serving can not use it yet: {e}. "
+                   "Fix the config file, then press Stop serving and Start serving.")
+            self.log(f"serving key saved but runtime config failed: {clip(str(e), 160)}")
+            return {"ok": False, "http_status": 409, "enabled": new_enabled, "key": key,
+                    "regenerated": bool(new), "restarted": False, "note": msg, "message": msg,
+                    "front_door": self.front_door_status()}
+        fd = self.front_door
+        st = fd.status() if fd is not None else {}
+        running_owned = bool(st.get("owned") and st.get("state") in ("running", "starting", "key_mismatch"))
+        need_restart = bool(running_owned and (new_enabled != old_enabled or (new and new_enabled)))
+        restart = {"attempted": False, "ok": None, "old_pid": st.get("recorded_pid"),
+                   "new_pid": st.get("recorded_pid"), "steps": []}
+        enabled_txt = "ON" if new_enabled else "OFF"
+        if new_enabled == old_enabled and not new:
+            note = f"The key switch was already {enabled_txt}. Nothing changed."
+        elif need_restart and fd is not None:
+            restart["attempted"] = True
+            stop_res = fd.stop()
+            restart["stop"] = {k: stop_res.get(k) for k in ("ok", "stopped", "already_stopped", "error", "pid")}
+            restart["steps"].append("stopped")
+            if not stop_res.get("ok"):
+                msg = (f"The key switch is {enabled_txt} and the new setting is saved, but serving could not be "
+                       f"stopped to apply it: {stop_res.get('error') or 'unknown error'}. "
+                       "Press Stop serving, then Start serving.")
+                self.log(f"serving key enabled={new_enabled} new={new} restart=stop_failed")
+                return {"ok": False, "http_status": 409, "enabled": new_enabled, "key": key,
+                        "regenerated": bool(new), "restarted": False, "restart": restart,
+                        "note": msg, "message": msg, "front_door": self.front_door_status()}
+            start_res = fd.start()
+            restart["start"] = {k: start_res.get(k) for k in ("ok", "started", "already_running", "error", "pid")}
+            restart["steps"].append("started")
+            restart["ok"] = bool(start_res.get("ok"))
+            fd_after = self.front_door_status()
+            restart["new_pid"] = start_res.get("pid") or fd_after.get("recorded_pid")
+            if not start_res.get("ok"):
+                msg = (f"The key switch is {enabled_txt} and the new setting is saved, but serving did not start "
+                       f"again: {start_res.get('error') or 'unknown error'}. Press Start serving.")
+                self.log(f"serving key enabled={new_enabled} new={new} restart=start_failed")
+                return {"ok": False, "http_status": 502, "enabled": new_enabled, "key": key,
+                        "regenerated": bool(new), "restarted": False, "restart": restart,
+                        "note": msg, "message": msg, "front_door": fd_after}
+            if new:
+                note = ("New key made. Serving restarted with the new key. The old key no longer works." if new_enabled
+                        else "New key made. The key switch is off, so no request needs it yet.")
+            elif new_enabled:
+                note = "Key is ON. Serving restarted with the key. Every request now needs this key."
+            else:
+                note = ("Key is OFF. Serving restarted without a key. Any program on this PC can call "
+                        "the base URL with no key.")
+            self.log(f"serving key enabled={new_enabled} new={new} restarted=True old_pid={restart['old_pid']} "
+                     f"new_pid={restart['new_pid']}")
+            return {"ok": True, "http_status": 200, "enabled": new_enabled, "key": key,
+                    "regenerated": bool(new), "restarted": True, "restart": restart,
+                    "applied_next_start": False, "note": note, "message": note, "front_door": fd_after}
+        elif running_owned and not need_restart:
+            note = ("New key made. The key switch is OFF, so serving keeps running without a key. "
+                    "Turn the key on to require the new key.")
+        else:
+            if st.get("port_open") and st.get("state") in ("foreign", "port_taken"):
+                where = ("A llama-swap that this launcher did not start holds the port. "
+                         "The change applies when this launcher starts serving.")
+            else:
+                where = "Serving is stopped. The change applies at the next start."
+            if new:
+                note = f"New key made. The key switch is {enabled_txt}. {where}"
+            elif new_enabled:
+                note = f"Key is ON. {where} Every request will need the key after that start."
+            else:
+                note = (f"Key is OFF. {where} Any program on this PC can call the base URL with no key "
+                        "after that start.")
+        self.log(f"serving key enabled={new_enabled} new={new} restarted=False state={st.get('state')}")
+        return {"ok": True, "http_status": 200, "enabled": new_enabled, "key": key,
+                "regenerated": bool(new), "restarted": False, "restart": restart,
+                "applied_next_start": True, "note": note, "message": note,
+                "front_door": self.front_door_status()}
 
     def kill_site(self):
         """Close the whole site stack (Stop-Bubba order, website last) and report each item.
@@ -2321,7 +2550,8 @@ def make_handler(service):
                                       "/api/benchmarks/run",
                                       "/api/chat", "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
-                                      "/api/llama-swap/stop", "/api/site/kill", "/admin/shutdown"],
+                                      "/api/llama-swap/stop", "/api/llama-swap/key",
+                                      "/api/llama-swap/key/new", "/api/site/kill", "/admin/shutdown"],
                         "note": "Static site and API are loopback-only. No external assets or CDNs.",
                     }, action="docs")
                 else:
@@ -2394,6 +2624,18 @@ def make_handler(service):
                     code = res.pop("http_status", 200 if res.get("ok") else 409)
                     self._send_json(code, res, action=action,
                                     extra={"fd_state": (res.get("front_door") or {}).get("state")})
+                elif path == "/api/llama-swap/key":
+                    action = "serving_key_set"
+                    res = service.serving_key_set(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 409)
+                    self._send_json(code, res, action=action,
+                                    extra={"enabled": res.get("enabled"), "restarted": res.get("restarted")})
+                elif path == "/api/llama-swap/key/new":
+                    action = "serving_key_new"
+                    res = service.serving_key_new(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 409)
+                    self._send_json(code, res, action=action,
+                                    extra={"enabled": res.get("enabled"), "restarted": res.get("restarted")})
                 elif path == "/api/site/kill":
                     action = "site_kill"
                     try:
@@ -2549,6 +2791,7 @@ def main():
     ap.add_argument("--front-door-port", type=int, default=None, help="test seam: llama-swap port for FrontDoor")
     ap.add_argument("--site-kill-service-timeout", type=float, default=None, help="test seam: service close wait seconds")
     ap.add_argument("--site-kill-kill-timeout", type=float, default=None, help="test seam: force stop wait seconds")
+    ap.add_argument("--auth-dir", default=None, help="test seam: folder for serving-auth.json and the runtime swap config (default next to llama-swap.yaml)")
     args = ap.parse_args()
     kill_ports = None
     if args.site_kill_ports:
@@ -2566,7 +2809,8 @@ def main():
                              site_kill_log=args.site_kill_log, kill_ports=kill_ports,
                              front_door_port=args.front_door_port,
                              kill_service_timeout=args.site_kill_service_timeout,
-                             kill_kill_timeout=args.site_kill_kill_timeout)
+                             kill_kill_timeout=args.site_kill_kill_timeout,
+                             auth_dir=args.auth_dir)
     atexit.register(lambda: service.log("BubbaAI website process exit"))
     sg.require_port_free(service.port, "website service", service.host)
     server = sg.LocalHTTPServer((service.host, service.port), make_handler(service))
