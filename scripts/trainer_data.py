@@ -71,14 +71,23 @@ MODE_TO_LABEL = {
 CLASSIFY_PROMPT = ("Classify the user request into exactly one label from this list: "
                    + ", ".join(ROUTER_LABELS) + ".\nRequest: ")
 
-# ---------- public benchmark leakage guard (pass 76) ----------
-# No row that matches a public benchmark prompt (GPQA Diamond, MMLU-Pro,
-# MMLU-Redux, SuperGPQA, IFEval, HMMT Feb/Nov) may enter a training set.
+# ---------- public benchmark leakage guard (pass 76, strengthened pass 80) ----------
+# No row that matches a public benchmark prompt or answer (GPQA Diamond,
+# MMLU-Pro, MMLU-Redux, SuperGPQA, IFEval, HMMT Feb/Nov) may enter a training
+# set. The guard fails closed: a missing, empty or unreadable benchmark folder
+# raises a plain ValueError instead of letting rows through unchecked.
 _BENCH_GUARD_CACHE = {}
+NO_BENCHMARK_GUARD = {"disabled": True, "prompts_total": 0, "source": "disabled", "items": []}
+_GUARD_MIN_PROMPT_CHARS = 20
+_GUARD_MIN_ANSWER_CHARS = 40
+_GUARD_NEAR_JACCARD = 0.85
+_GUARD_NEAR_COVERAGE = 0.75
 
 
 def normalize_for_match(text):
+    """Lowercase, NFKC, drop _ { } so P_0 and P_{0} match, then keep words only."""
     s = unicodedata.normalize("NFKC", str(text or "")).lower()
+    s = s.replace("_", "").replace("{", "").replace("}", "")
     s = re.sub(r"[^\w\s]", " ", s)
     return re.sub(r"\s+", " ", s).strip()
 
@@ -88,70 +97,121 @@ def _shingles(tokens, n=8):
             for i in range(max(0, len(tokens) - n + 1))}
 
 
-def _load_benchmark_prompts(bench_dir):
-    d = Path(bench_dir)
-    out = []
+def _read_jsonl_items(path, errors):
+    """Read JSONL rows and repair a row split over lines by a raw newline inside a string."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        errors.append(f"{path.name}: {e}")
+        return []
+    lines = text.splitlines()
+    items, buf, buf_start, i = [], [], 0, 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if not buf:
+            if not line.strip():
+                continue
+            buf, buf_start = [line], i
+        else:
+            buf.append(line)
+        joined = "\n".join(buf)
+        try:
+            item = json.loads(joined)
+        except Exception:
+            if len(buf) == 1:
+                continue
+            try:
+                item = json.loads("\\n".join(buf))
+            except Exception:
+                if len(buf) >= 6:
+                    errors.append(f"{path.name} line {buf_start}: not valid JSON after {len(buf)} lines")
+                    buf = []
+                continue
+        if isinstance(item, dict):
+            items.append(item)
+        else:
+            errors.append(f"{path.name} line {buf_start}: JSON row is not an object")
+        buf = []
+    if buf:
+        errors.append(f"{path.name} line {buf_start}: row did not parse (unfinished JSON)")
+    return items
 
-    def add(bench, q):
-        if isinstance(q, str) and q.strip():
-            out.append((bench, q))
+
+def _load_benchmark_entries(bench_dir):
+    """Return (entries, sources); each entry is (benchmark, field, text) for prompts and answers."""
+    d = Path(bench_dir)
+    if not d.is_dir():
+        raise ValueError(f"benchmark leakage guard cannot start: benchmark folder not found: {d}. "
+                         "Rows were not let through. Point --benchmarks-dir at the benchmark data folder, "
+                         "or use --no-benchmark-filter only in tests.")
+    out, errors, sources = [], [], []
+
+    def add(bench, field, q, min_chars):
+        if isinstance(q, str) and q.strip() and len(normalize_for_match(q)) >= min_chars:
+            out.append((bench, field, q))
 
     p = d / "gpqa_diamond" / "gpqa_diamond.csv"
     if p.is_file():
+        sources.append(p)
         try:
             with open(p, "r", encoding="utf-8", newline="") as f:
                 for row in csv.DictReader(f):
-                    add("gpqa_diamond", row.get("Question") or row.get("Pre-Revision Question") or "")
-        except Exception:
-            pass
-    for bench, rel, key in (("mmlu_pro", "mmlu_pro/test.jsonl", "question"),
-                            ("mmlu_redux", "mmlu_redux/test.jsonl", "question"),
-                            ("supergpqa", "supergpqa/SuperGPQA-all.jsonl", "question"),
-                            ("ifeval", "ifeval/ifeval_input_data.jsonl", "prompt")):
+                    add("gpqa_diamond", "prompt", row.get("Question") or row.get("Pre-Revision Question") or "",
+                        _GUARD_MIN_PROMPT_CHARS)
+                    add("gpqa_diamond", "answer", row.get("Correct Answer") or row.get("Pre-Revision Correct Answer") or "",
+                        _GUARD_MIN_ANSWER_CHARS)
+        except OSError as e:
+            errors.append(f"gpqa_diamond.csv: {e}")
+    for bench, rel, key, akey in (("mmlu_pro", "mmlu_pro/test.jsonl", "question", "answer"),
+                                  ("mmlu_redux", "mmlu_redux/test.jsonl", "question", "answer"),
+                                  ("supergpqa", "supergpqa/SuperGPQA-all.jsonl", "question", "answer"),
+                                  ("ifeval", "ifeval/ifeval_input_data.jsonl", "prompt", None)):
         p = d / rel
         if p.is_file():
-            try:
-                for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        item = json.loads(line)
-                    except Exception:
-                        continue
-                    if isinstance(item, dict):
-                        add(bench, item.get(key))
-            except Exception:
-                pass
+            sources.append(p)
+            for item in _read_jsonl_items(p, errors):
+                add(bench, "prompt", item.get(key), _GUARD_MIN_PROMPT_CHARS)
+                if akey:
+                    add(bench, "answer", item.get(akey), _GUARD_MIN_ANSWER_CHARS)
     for bench in ("hmmt_feb_2025", "hmmt_nov_2025"):
         p = d / bench / "problems.json"
         if p.is_file():
+            sources.append(p)
             try:
                 raw = json.loads(p.read_text(encoding="utf-8"))
-                for item in raw if isinstance(raw, list) else []:
-                    if isinstance(item, dict):
-                        add(bench, item.get("problem"))
-            except Exception:
-                pass
-    return out
+            except Exception as e:
+                errors.append(f"{bench}/problems.json: {type(e).__name__}: {e}")
+                raw = []
+            for item in raw if isinstance(raw, list) else []:
+                if isinstance(item, dict):
+                    add(bench, "prompt", item.get("problem"), _GUARD_MIN_PROMPT_CHARS)
+                    add(bench, "answer", item.get("answer"), _GUARD_MIN_ANSWER_CHARS)
+    if not sources:
+        raise ValueError(f"benchmark leakage guard cannot start: no public benchmark files found under {d} "
+                         "(gpqa_diamond, mmlu_pro, mmlu_redux, supergpqa, ifeval, hmmt_feb_2025, hmmt_nov_2025). "
+                         "Rows were not let through.")
+    if errors:
+        raise ValueError("benchmark leakage guard cannot read the public benchmark files under "
+                         f"{d}: " + "; ".join(errors[:3]) + ". Rows were not let through.")
+    return out, sources
 
 
 def build_benchmark_guard(bench_dir=None):
-    """Normalized benchmark prompt index for exact, near and containment checks."""
+    """Normalized benchmark prompt and answer index for exact, near and containment checks."""
     base = Path(bench_dir) if bench_dir else (ROOT / "benchmarks" / "data")
-    key = str(base)
+    key = str(base.resolve()) if base.exists() else str(base)
     if key in _BENCH_GUARD_CACHE:
         return _BENCH_GUARD_CACHE[key]
+    entry_list, sources = _load_benchmark_entries(base)
     guard = {"exact": {}, "first8": {}, "items": [], "shingle_index": {},
-             "prompts_total": 0, "source": key}
-    prompt_list = _load_benchmark_prompts(base) if base.is_dir() else []
+             "prompts_total": 0, "answers_total": 0, "source": key, "version": 2,
+             "sources": [str(s) for s in sources]}
     items = []
-    for bench, q in prompt_list:
+    for bench, field, q in entry_list:
         n = normalize_for_match(q)
-        if len(n) < 20:
-            continue
         h = hashlib.sha256(n.encode("utf-8")).hexdigest()
-        info = {"benchmark": bench, "prompt": q.strip()[:160], "sha256": h}
+        info = {"benchmark": bench, "field": field, "prompt": q.strip()[:160], "sha256": h}
         guard["exact"].setdefault(h, info)
         tokens = n.split()
         idx = len(items)
@@ -162,23 +222,61 @@ def build_benchmark_guard(bench_dir=None):
         for shh in sh:
             guard["shingle_index"].setdefault(shh, set()).add(idx)
     guard["items"] = items
-    guard["prompts_total"] = len(items)
+    guard["prompts_total"] = sum(1 for it in items if it["info"]["field"] == "prompt")
+    guard["answers_total"] = sum(1 for it in items if it["info"]["field"] == "answer")
+    if len(items) <= 0:
+        raise ValueError(f"benchmark leakage guard cannot start: the benchmark folder {base} holds no usable "
+                         "prompts or answers. Rows were not let through.")
     _BENCH_GUARD_CACHE[key] = guard
     return guard
 
 
-def find_benchmark_overlap(text, guard):
-    """Return a match dict when text matches a public benchmark prompt, else None.
+def guard_text_for_row(row):
+    """Plain text of one dataset row (text, triples, image or classification) for the guard scan."""
+    if isinstance(row, str):
+        return row
+    if isinstance(row, dict):
+        if isinstance(row.get("text"), str):
+            return row["text"]
+        if isinstance(row.get("query"), str):
+            pos = row.get("positives") or row.get("positive") or ""
+            if isinstance(pos, list):
+                pos = " ".join(str(x) for x in pos)
+            negs = row.get("negatives") or []
+            return "\n".join([row.get("query") or "", str(pos)] + [str(x) for x in negs])
+        if isinstance(row.get("prompt"), str) or isinstance(row.get("answer"), str):
+            return "\n".join([str(row.get("prompt") or ""), str(row.get("answer") or "")])
+    return json.dumps(row, ensure_ascii=False)
 
-    Exact: normalized prompt hash of the whole text or its question/user/task part.
-    Near: token-shingle Jaccard >= 0.85 on the question/user/task part.
-    Containment: the full normalized benchmark prompt appears inside the text.
+
+def scan_rows_for_benchmark_overlap(rows, guard=None, bench_dir=None):
+    """Return one hit dict per row that matches a public benchmark prompt or answer."""
+    g = guard if guard is not None else build_benchmark_guard(bench_dir)
+    hits = []
+    for i, row in enumerate(rows, 1):
+        h = find_benchmark_overlap(guard_text_for_row(row), g)
+        if h:
+            hits.append({"row": i, "kind": h.get("kind"), "benchmark": h.get("benchmark"),
+                         "field": h.get("field") or "prompt", "similarity": h.get("jaccard", h.get("coverage"))})
+    return hits
+
+
+def find_benchmark_overlap(text, guard):
+    """Return a match dict when text matches a public benchmark prompt or answer, else None.
+
+    Exact: normalized hash of the whole text or its question/user/task/answer part.
+    Containment: the full normalized benchmark prompt or answer appears inside the text.
+    Near: 8-token shingle Jaccard >= 0.85, or benchmark-shingle coverage >= 0.75
+    (shared shingles divided by the benchmark's shingles) on the text or a part of it.
     """
-    if not guard or not guard.get("prompts_total") or not isinstance(text, str):
+    if guard is NO_BENCHMARK_GUARD or (isinstance(guard, dict) and guard.get("disabled")):
+        return None
+    if not guard or not (guard.get("prompts_total") or guard.get("answers_total")) or not isinstance(text, str):
         return None
     candidates = [text]
     for pat in (r"QUESTION:\s*\n?(.*?)\n\nREASONING:", r"USER:\s*(.*?)\n\n(?:ASSISTANT|TOOL)",
-                r"TASK:\s*(.*?)\n", r"DELEGATED TASK:\s*\n?(.*?)\n\nSUB-AGENT REPORT:"):
+                r"TASK:\s*(.*?)\n", r"DELEGATED TASK:\s*\n?(.*?)\n\nSUB-AGENT REPORT:",
+                r"FINAL ANSWER:\s*(.*)"):
         m = re.search(pat, text, re.S)
         if m and m.group(1).strip():
             candidates.append(m.group(1))
@@ -189,7 +287,7 @@ def find_benchmark_overlap(text, guard):
         hit = guard["exact"].get(hashlib.sha256(nc.encode("utf-8")).hexdigest())
         if hit:
             return {"kind": "exact", **hit}
-    # containment of a full benchmark prompt in the row text
+    # containment of a full benchmark prompt or answer in the row text
     nt = normalize_for_match(text)
     tokens = nt.split()
     first8 = guard.get("first8") or {}
@@ -203,14 +301,16 @@ def find_benchmark_overlap(text, guard):
                 bt = items[idx]["tokens"]
                 if tokens[j:j + len(bt)] == bt:
                     return {"kind": "contains", **items[idx]["info"]}
-    # near-match on candidates (short question/user/task parts)
+    # near-match and coverage on the text and its parts
     shingle_index = guard.get("shingle_index") or {}
+    seen = set()
     for cand in candidates:
         nc = normalize_for_match(cand)
-        if len(nc) < 40:
+        if len(nc) < 40 or nc in seen:
             continue
+        seen.add(nc)
         ct = nc.split()
-        if len(ct) < 10 or len(ct) > 3000:
+        if len(ct) < 10:
             continue
         cs = _shingles(ct)
         if not cs:
@@ -220,13 +320,19 @@ def find_benchmark_overlap(text, guard):
             for idx in shingle_index.get(shh, ()):
                 votes[idx] = votes.get(idx, 0) + 1
         for idx, cnt in votes.items():
+            if cnt < 3:
+                continue
             bsh = items[idx]["shingles"]
-            if cnt < 0.8 * min(len(cs), len(bsh)):
+            if not bsh:
                 continue
             union = len(cs | bsh)
             jac = (cnt / union) if union else 0.0
-            if jac >= 0.85:
+            if jac >= _GUARD_NEAR_JACCARD:
                 return {"kind": "near", "jaccard": round(jac, 3), **items[idx]["info"]}
+            cov = cnt / len(bsh)
+            if cov >= _GUARD_NEAR_COVERAGE:
+                return {"kind": "near_coverage", "coverage": round(cov, 3), "jaccard": round(jac, 3),
+                        **items[idx]["info"]}
     return None
 
 
@@ -741,7 +847,7 @@ def main(argv=None):
     ap.add_argument("--benchmarks-dir", default=str(ROOT / "benchmarks" / "data"),
                     help="public benchmark data folder for the leakage guard")
     ap.add_argument("--no-benchmark-filter", action="store_true",
-                    help="turn off the public benchmark leakage guard (tests only)")
+                    help="turn off the public benchmark leakage guard (tests only; the guard fails closed without it)")
     ap.add_argument("--holdout-text", action="append", default=[], help="text to keep out of training")
     ap.add_argument("--datasets-dir", default=str(ROOT / "website" / "data" / "finetune" / "datasets"))
     args = ap.parse_args(argv)
@@ -751,6 +857,15 @@ def main(argv=None):
         out = Path(args.datasets_dir) / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
     out = unique_path(out.parent, out.name)
+
+    # Build the guard once, fail closed with a plain CLI message; --no-benchmark-filter is the explicit off switch.
+    if args.no_benchmark_filter:
+        guard = NO_BENCHMARK_GUARD
+    else:
+        try:
+            guard = build_benchmark_guard(args.benchmarks_dir)
+        except ValueError as e:
+            raise SystemExit(f"error: {e}")
 
     if args.kind == "memory":
         rows = build_memory_triples(args.db, args.max_examples, args.holdout_text)
@@ -778,7 +893,6 @@ def main(argv=None):
     elif args.kind == "tool-chat":
         if not args.inp:
             raise SystemExit("--in is required for tool-chat")
-        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
         tc_rows, tc_info = build_tool_chat_rows(args.inp, args.max_examples, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in tc_rows]
         note = (f"{len(tc_rows)} tool-chat rows from {args.inp}; skipped {tc_info['skipped_empty']} rows with empty "
@@ -787,7 +901,6 @@ def main(argv=None):
     elif args.kind == "chat-messages":
         if not args.inp:
             raise SystemExit("--in is required for chat-messages")
-        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
         cm_rows = build_chat_message_rows(args.inp, args.max_examples, guard=guard)
         cm_info = {}
         # build_chat_message_rows returns (rows, info); keep the note plain
@@ -799,7 +912,6 @@ def main(argv=None):
     elif args.kind == "commit-edit":
         if not args.inp:
             raise SystemExit("--in is required for commit-edit")
-        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
         ce_rows, ce_info = build_commit_edit_rows(args.inp, args.max_examples, args.max_chars, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in ce_rows]
         note = (f"{len(ce_rows)} commit-edit rows from {args.inp} (max chars {args.max_chars}); skipped "
@@ -808,14 +920,12 @@ def main(argv=None):
     elif args.kind == "subagent-pair":
         if not args.inp:
             raise SystemExit("--in is required for subagent-pair")
-        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
         sp_rows, sp_info = build_subagent_pair_rows(args.inp, args.max_examples, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in sp_rows]
         note = f"{len(sp_rows)} subagent-pair rows from {args.inp}; skipped {sp_info['skipped_benchmark']} benchmark-overlap"
     elif args.kind == "reasoning-cot":
         if not args.inp:
             raise SystemExit("--in is required for reasoning-cot")
-        guard = None if args.no_benchmark_filter else build_benchmark_guard(args.benchmarks_dir)
         rc_rows, rc_info = build_reasoning_rows(args.inp, args.max_examples, guard=guard)
         lines = [json.dumps(r, ensure_ascii=False) for r in rc_rows]
         note = f"{len(rc_rows)} reasoning-cot rows from {args.inp}; skipped {rc_info['skipped_benchmark']} benchmark-overlap"
