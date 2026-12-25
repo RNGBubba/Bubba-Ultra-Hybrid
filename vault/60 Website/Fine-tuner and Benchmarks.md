@@ -164,3 +164,12 @@ The first real browser look at both tabs ran on a temp port with sample dry-run 
 
 
 **Audit follow-up (same day):** a pending or failed embedder switch now keeps the procedure, rules and backup path, with the last-attempt line added below a dashed divider (commit `a1a70f1`). Pass 62 then changed the switch to stop and start the memory service itself, so the card warning, confirm dialog and footnote now give that order and no longer tell the user to restart the memory service after the export (commit `4b16fa5`, finding N1).
+
+## Fine-tuning datasets (pass 66)
+
+- Six specialty datasets now sit under `training\data\<folder>\`: `commitpackft-python` (coding, MIT, 4,000 clean rows), `xlam-tool-calling` (tool usage, CC-BY-4.0, 5,000), `memory-notes-sft` (memory, Apache-2.0, 3,000), `s1k-reasoning` (reasoning, MIT, 1,000), `codex-agent-trajectories` (agentic workflow, MIT, 403) and `codex-subagent-pairs` (sub-agents, MIT, 284). Every folder has `raw\`, `train.jsonl` (`{"text": "..."}` rows), `manifest.json`, `README.md` and `sample.txt`.
+- `scripts\trainer_data.py` adds five converters and keeps the old kinds unchanged: `tool-chat`, `chat-messages`, `commit-edit`, `subagent-pair`, `reasoning-cot`; `--max-chars` (default 12,000) limits a `commit-edit` row. The converters are stdlib only.
+- All six sets are text rows for the main 4B, the MTP head and the Ornith 9B sidecar. They are not in the triples, router-label or image shape that the embedder/reranker, drafter slot or vision projector need.
+- Suggested first run: `s1k-reasoning`, 60 steps on the main 4B (about 480 examples). Then `xlam-tool-calling` and `memory-notes-sft` at 60 steps, `commitpackft-python` at 60 to 80 steps, `codex-agent-trajectories` and `codex-subagent-pairs` at 40 to 60 steps. Pick `train.jsonl` in the dataset box or use the command in each folder `README.md`; start with a 2-step smoke.
+- Table, rejected candidates and checks: [[Fine-tuning Datasets]] and `GamePlan\66-finetuning-datasets.md`. No website file changed; the tab steps are the same.
+
