@@ -18,6 +18,7 @@ comparison can be proved without a model load or GPU work.
 import hashlib
 import json
 import os
+import random
 import re
 import secrets
 import shlex
@@ -32,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
+import diagnostic_bench as dg  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import public_bench as pb  # noqa: E402
 import service_guard as sg  # noqa: E402
@@ -208,8 +210,8 @@ def progress_now_text(kind, mode, cur, modes, active_mode):
     test_count = int(cur.get("test_count") or 0)
     check_no = int(cur.get("check_no") or 0)
     check_total = int(cur.get("check_total") or 0)
-    if kind == "public_bench":
-        name = title or "public benchmark"
+    if kind in ("public_bench", "diagnostic"):
+        name = title or ("diagnostic suite" if kind == "diagnostic" else "public benchmark")
         pmode = str(cur.get("mode") or (mode if mode and mode != "all" else "") or "")
         mname = str(cur.get("mode_name") or "").strip()
         sweep_i = int(cur.get("sweep_index") or 0)
@@ -293,14 +295,17 @@ def build_progress_view(raw, active=False, now=None):
         modes_note = ("Between modes: llama-swap unloads the last mode's models and loads the next mode's, "
                       "so the bar can pause for a minute.")
     pub = raw.get("public") if isinstance(raw.get("public"), dict) else {}
-    if kind == "public_bench" and pub.get("sweep"):
+    if kind == "diagnostic" and len(modes) > 1:
+        modes_note = ("Between modes: llama-swap unloads the last mode's models and the run checks /running is "
+                      "empty (GPU clear) before the next mode starts, so the bar can pause for a minute.")
+    if kind in ("public_bench", "diagnostic") and pub.get("sweep"):
         modes_note = ("Between modes: llama-swap unloads the last mode's models and the run checks /running is "
                       "empty (GPU clear) before the next mode starts, so the bar can pause for a minute.")
     avg_item_s = None
     avg_item_text = ""
     finish_at_text = ""
     eta_kind = ""
-    if kind == "public_bench" and state == "running":
+    if kind in ("public_bench", "diagnostic") and state == "running":
         if timed_checks >= PROGRESS_ETA_MIN_CHECKS and timed_seconds > 0:
             avg_item_s = round(timed_seconds / timed_checks, 2)
             avg_item_text = f"measured average {avg_item_s} s per item from {timed_checks} items"
@@ -1112,6 +1117,8 @@ class BenchmarkService:
         self.ram_limit_gb = float(ram_limit_gb or 19.2)
         self.public_data_dir = Path(public_data_dir) if public_data_dir else (self.root / "benchmarks" / "data")
         self.public_runs_dir = Path(public_runs_dir) if public_runs_dir else (self.root / "benchmarks" / "runs")
+        # Pass 77: diagnostic scratch (generated item lists and run tags live in each run folder).
+        self.diagnostic_dir = self.root / "benchmarks" / "diagnostic"
         self._git_commit_cache = None
         self.config_path = Path(config_path) if config_path else (self.root / "config" / "benchmark-tests.json")
         cfg = read_json(self.config_path)
@@ -1355,7 +1362,8 @@ class BenchmarkService:
     def _mark_stale_running(self):
         """Mark runs left as running by an earlier closed website as stopped (system and public folders)."""
         return (self._mark_stale_dir(self.runs_dir, RUN_ID_RE)
-                + self._mark_stale_dir(self.public_runs_dir, pb.PB_RUN_ID_RE, saver=self._save_public_run))
+                + self._mark_stale_dir(self.public_runs_dir, pb.PB_RUN_ID_RE, saver=self._save_public_run)
+                + self._mark_stale_dir(self.public_runs_dir, dg.DG_RUN_ID_RE, saver=self._save_diag_run))
 
     def progress_state(self, run_id=None, now=None):
         """Live progress for the active run (or the newest run with progress.json).
@@ -1424,7 +1432,8 @@ class BenchmarkService:
             if not base.is_dir():
                 continue
             for d in base.iterdir():
-                if not d.is_dir() or not (RUN_ID_RE.match(d.name) or pb.PB_RUN_ID_RE.match(d.name)):
+                if not d.is_dir() or not (RUN_ID_RE.match(d.name) or pb.PB_RUN_ID_RE.match(d.name)
+                                          or dg.DG_RUN_ID_RE.match(d.name)):
                     continue
                 p = d / PROGRESS_FILE
                 if not p.is_file():
@@ -3453,6 +3462,938 @@ class BenchmarkService:
             out["upstream_error"] = state == "failed"
             out["error"] = (f"Public benchmark run stopped and saved: {record.get('error')}" if state == "stopped"
                             else f"Public benchmark run failed and was saved as failed: {record.get('error')}")
+        return out
+
+    # ---------- Pass 77: diagnostic benchmarks (our own hard tests, never public scores) ----------
+
+    def _new_diag_run_id(self):
+        for _ in range(20):
+            rid = "dg-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+            if not (self.public_runs_dir / rid).exists():
+                return rid
+        raise RuntimeError("could not make a unique diagnostic run id")
+
+    def _save_diag_run(self, run_dir, record):
+        run_dir = Path(run_dir)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        atomic_json(run_dir / "run.json", record)
+        (run_dir / "run.md").write_text(dg.render_markdown(record), encoding="utf-8")
+        return record
+
+    def _diag_tool(self, service, name, args, timeout=20.0):
+        """Direct tool HTTP call (harness workspace seed, read-back and cleanup only)."""
+        base = self._base_url(service)
+        return http_json("POST", base + "/tools/" + name, args, timeout=timeout)
+
+    @staticmethod
+    def _diag_body_json(res):
+        b = res.get("body") if isinstance(res, dict) else None
+        if isinstance(b, dict):
+            return b
+        try:
+            return json.loads(b)
+        except Exception:
+            return {}
+
+    def _diag_stack_chat(self, model, messages, max_tokens, timings, mode, session):
+        """One diagnostic item through the site's own chat path (self.stack_chat = WebsiteService.chat).
+
+        Returns (content, elapsed_ms, info) where info keeps every tool call event (round, name, parsed
+        arguments, HTTP status, ok, reply preview). A chat failure raises; the caller marks the item failed
+        with a zero and never fabricates a score.
+        """
+        if not callable(self.stack_chat):
+            raise RuntimeError("the full stack chat path is not connected, so this item cannot run; "
+                               "no fallback to the bare model was made")
+        text = "\n".join(str(m.get("content") or "") for m in messages
+                         if isinstance(m, dict) and m.get("role") == "user").strip()
+        body = {"message": text, "model": model, "thinking": True, "tool": "auto",
+                "max_tokens": int(max_tokens), "session": session}
+        try:
+            out = self.stack_chat(body)
+        except Exception as e:
+            raise RuntimeError(f"full stack chat failed for Mode {mode}: {type(e).__name__}: {e}. "
+                               "The item is marked failed with a zero; no fallback to the bare model was made.")
+        if not isinstance(out, dict) or out.get("ok") is not True:
+            raise RuntimeError(f"full stack chat gave no reply for Mode {mode}. The item is marked failed with a zero.")
+        content = out.get("reply") or ""
+        if isinstance(content, list):
+            content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+        elapsed_ms = int(round(float(out.get("elapsed_s") or 0.0) * 1000))
+        calls = []
+        for e in (out.get("tool_calls") or []):
+            if not isinstance(e, dict):
+                continue
+            calls.append({"round": e.get("round"), "name": e.get("name"),
+                          "arguments": e.get("arguments") if isinstance(e.get("arguments"), dict) else {},
+                          "http_status": e.get("http_status"), "ok": e.get("ok"),
+                          "elapsed_s": e.get("elapsed_s"),
+                          "response_preview": str(e.get("response_preview") or "")})
+        info = {"chat_path": out.get("chat_path") or (self.stack_meta or {}).get("path") or "WebsiteService.chat",
+                "tool_service": out.get("tool_service"),
+                "tool_note": out.get("tool_note") or "",
+                "auto_reason": out.get("auto_reason"),
+                "tools_attached": [str(x) for x in (out.get("tools_attached") or [])],
+                "tool_calls": calls, "tool_call_count": len(calls),
+                "round_count": int(out.get("round_count") or 0),
+                "max_rounds_reached": bool(out.get("max_rounds_reached")),
+                "thinking": bool(out.get("thinking")), "cache_prompt": bool(out.get("cache_prompt")),
+                "max_tokens": out.get("max_tokens") if isinstance(out.get("max_tokens"), int) else int(max_tokens),
+                "max_tool_rounds": out.get("max_tool_rounds")}
+        timings.append({"model": model, "configuration": "full_stack", "mode": mode,
+                        "predicted_per_second": None, "prompt_per_second": None, "predicted_n": None, "prompt_n": None,
+                        "round_count": info["round_count"], "tool_calls": len(calls),
+                        "elapsed_s": round(elapsed_ms / 1000.0, 3)})
+        return str(content), elapsed_ms, info
+
+    def _diag_seed_item(self, item):
+        """Seed the scripted graph workspace for one loop item through the graph tool."""
+        if (item.get("kind") or "") != "graph_loop":
+            return None
+        title = item.get("seed_title") or ""
+        try:
+            res = self._diag_tool("graph", "graph_add_note",
+                                  {"title": title, "text": item.get("seed_text") or "", "tags": ["s3-diagnostic-seed"]})
+        except Exception as e:
+            return {"ok": False, "id": None, "title": title, "error": f"{type(e).__name__}: {e}"}
+        b = self._diag_body_json(res)
+        ok = res.get("status") == 200 and b.get("ok") is True
+        return {"ok": ok, "id": b.get("id") or item.get("seed_id"), "title": title,
+                "http_status": res.get("status"),
+                "error": None if ok else (res.get("error") or b.get("error") or f"HTTP {res.get('status')}")}
+
+    def _diag_verify_loop(self, item):
+        """Read the graph back after a loop item: the result note holds the total and links to the seed note."""
+        result_title = item.get("result_title") or ""
+        seed_title = item.get("seed_title") or ""
+        total = str(item.get("total"))
+        try:
+            s = self._diag_tool("graph", "graph_search", {"query": result_title, "hops": 2, "k": 5})
+            g = self._diag_tool("graph", "graph_get", {"entity": result_title})
+        except Exception as e:
+            return {"ok": False, "evidence": f"graph read-back failed: {type(e).__name__}: {e}"}
+        texts = []
+        for res in (s, g):
+            try:
+                texts.append(json.dumps(res.get("body"), ensure_ascii=False))
+            except Exception:
+                texts.append(str(res.get("body")))
+        blob = " ".join(texts)
+        has_note = (result_title.lower() in blob.lower())
+        has_total = has_note and (re.search(r"(?<!\d)" + re.escape(total) + r"(?!\d)", blob) is not None)
+        has_link = ("derived_from" in blob.lower()) and (seed_title.lower() in blob.lower())
+        ok = bool(has_total and has_link and s.get("status") == 200 and g.get("status") == 200)
+        return {"ok": ok, "note_found": bool(has_note), "total_found": bool(has_total),
+                "link_found": bool(has_link), "http_status": [s.get("status"), g.get("status")],
+                "evidence": clip_text(blob, 300)}
+
+    def _diag_cleanup_item(self, item, tool_calls, seed):
+        """Delete every scratch note and fact this item seeded or created, through the graph and memory tools."""
+        note_ids = []
+        fact_ids = []
+        if isinstance(seed, dict) and seed.get("id"):
+            note_ids.append(seed["id"])
+        for c in tool_calls or []:
+            if not isinstance(c, dict):
+                continue
+            try:
+                prev = json.loads(c.get("response_preview") or "{}")
+            except Exception:
+                prev = {}
+            if not isinstance(prev, dict):
+                continue
+            if c.get("name") == "graph_add_note" and prev.get("id"):
+                note_ids.append(prev["id"])
+            elif c.get("name") == "memory_save":
+                for fid in (prev.get("fact_ids") or []):
+                    fact_ids.append(fid)
+        removed = []
+        errors = []
+        seen = set()
+        for nid in note_ids:
+            if nid in seen:
+                continue
+            seen.add(nid)
+            try:
+                r = self._diag_tool("graph", "graph_delete_note", {"id": nid})
+                b = self._diag_body_json(r)
+                if r.get("status") == 200 and b.get("ok") is not False:
+                    removed.append({"graph_note": nid})
+                else:
+                    errors.append({"graph_note": nid, "error": r.get("error") or b.get("error") or f"HTTP {r.get('status')}"})
+            except Exception as e:
+                errors.append({"graph_note": nid, "error": f"{type(e).__name__}: {e}"})
+        seenf = set()
+        for fid in fact_ids:
+            if fid in seenf:
+                continue
+            seenf.add(fid)
+            try:
+                r = self._diag_tool("memory", "memory_delete", {"fact_id": fid})
+                b = self._diag_body_json(r)
+                if r.get("status") == 200 and b.get("ok") is not False:
+                    removed.append({"memory_fact": fid})
+                else:
+                    errors.append({"memory_fact": fid, "error": r.get("error") or b.get("error") or f"HTTP {r.get('status')}"})
+            except Exception as e:
+                errors.append({"memory_fact": fid, "error": f"{type(e).__name__}: {e}"})
+        return {"removed": removed, "errors": errors, "left_behind": len(errors)}
+
+    @staticmethod
+    def _diag_compact_row(row):
+        f = row.get("failure") if isinstance(row.get("failure"), dict) else None
+        return {"item_id": row.get("item_id"), "job": row.get("job"), "passed": bool(row.get("passed")),
+                "state": row.get("state"),
+                "failure": ({"component": f.get("component"), "stage": f.get("stage"), "reason": f.get("reason")}
+                            if f else None),
+                "answer": str(row.get("answer") or "")[:160]}
+
+    def _diag_make_failed_row(self, item, mode, configuration, error, error_kind="route", elapsed_ms=None):
+        suite_id = item.get("suite") or dg.S3_SUITE_ID
+        sc = dg.score_item(suite_id, item, {"configuration": configuration, "mode": mode, "failed": True,
+                                            "error": error, "error_kind": error_kind, "answer": "",
+                                            "tool_calls": [], "elapsed_ms": elapsed_ms})
+        return {"item_id": item.get("id"), "suite": suite_id, "job": item.get("job"), "kind": item.get("kind"),
+                "mode": mode, "configuration": configuration, "passed": False, "score": 0.0, "state": "failed",
+                "failed": True, "scored": False, "checks": sc["checks"], "failure": sc["failure"],
+                "attribution": sc["attribution"], "gold": sc.get("gold"), "answer": "",
+                "elapsed_ms": elapsed_ms, "error": error, "tool_calls": [], "tool_call_count": 0,
+                "stack": None, "info": sc.get("info")}
+
+    def diagnostic_bench_state(self):
+        """Diagnostic suites, saved diagnostic runs, latest result per suite and mode, and the component map."""
+        raw_runs = []
+        if self.public_runs_dir.is_dir():
+            for d in sorted(self.public_runs_dir.iterdir(), key=lambda x: x.name, reverse=True):
+                if not d.is_dir() or not dg.DG_RUN_ID_RE.match(d.name):
+                    continue
+                rec = read_json(d / "run.json")
+                if isinstance(rec, dict) and rec.get("kind") in ("diagnostic", "diagnostic_sweep"):
+                    raw_runs.append(rec)
+        runs = [self._diag_run_summary(rec) for rec in raw_runs]
+        runs.sort(key=lambda r: (r.get("created") or "", r.get("run_id") or ""), reverse=True)
+        latest = {}
+        for rec in sorted(raw_runs, key=lambda r: (r.get("created") or "", r.get("run_id") or "")):
+            suite_id = rec.get("suite")
+            for r in (rec.get("results") if isinstance(rec.get("results"), list) else []):
+                if not isinstance(r, dict) or not r.get("items_done"):
+                    continue
+                if r.get("state") not in ("complete", "stopped", "failed"):
+                    continue
+                key = (r.get("mode") or "") if rec.get("configuration") == "full_stack" else "model_only"
+                latest.setdefault(suite_id, {})[key] = {
+                    "run_id": rec.get("run_id"), "date": rec.get("date"), "suite": suite_id,
+                    "suite_no": rec.get("suite_no"), "suite_title": rec.get("suite_title"),
+                    "size": rec.get("size"), "configuration": rec.get("configuration"),
+                    "configuration_label": rec.get("configuration_label"),
+                    "mode": r.get("mode") or "", "mode_name": r.get("mode_name") or "",
+                    "state": r.get("state"), "score": r.get("score"), "passed": r.get("passed"),
+                    "total": r.get("total") or rec.get("items_per_mode") or 0,
+                    "items_done": r.get("items_done") or 0,
+                    "failure_counts": r.get("failure_counts") or {},
+                    "failure_items": r.get("failure_items") or {},
+                    "failure_map": r.get("failure_map") or [],
+                    "plain": r.get("plain") or "",
+                }
+        defs = self.mode_defs()
+        modes = []
+        if defs.get("ok"):
+            for l in FULL_MODE_ORDER:
+                md = defs["modes"][l]
+                modes.append({"id": l, "name": md.get("name") or "", "primary": md.get("primary") or ""})
+        return {"ok": True, "not_public": True, "note": dg.PLAIN_NOT_PUBLIC, "time": now_iso(),
+                "suites": dg.suite_catalog(), "runs": runs, "latest": latest,
+                "components": {k: dict(v) for k, v in dg.COMPONENTS.items()},
+                "modes": modes, "model_choices": [{"id": m} for m in (self.chat_models or [])],
+                "score_scale": "0 to 100 (percent of items passed)",
+                "failures_dir_note": "Every run is saved in its own folder under benchmarks/runs (dg-...): run.json, run.md, responses.jsonl, progress.json and items.json."}
+
+    def _diag_run_summary(self, rec):
+        results = rec.get("results") if isinstance(rec.get("results"), list) else []
+        rs = []
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            rs.append({"mode": r.get("mode") or "", "mode_name": r.get("mode_name") or "",
+                       "state": r.get("state"), "score": r.get("score"),
+                       "partial_score": r.get("partial_score"), "passed": r.get("passed"),
+                       "total": r.get("total") or rec.get("items_per_mode"),
+                       "items_done": r.get("items_done") or 0,
+                       "failure_counts": r.get("failure_counts") or {},
+                       "failure_items": r.get("failure_items") or {},
+                       "failure_map": r.get("failure_map") or [],
+                       "plain": r.get("plain") or "", "error": r.get("error"),
+                       "stack_load": bool(r.get("stack_load")), "unload_before": r.get("unload_before")})
+        rid = rec.get("run_id")
+        return {"run_id": rid, "created": rec.get("created"), "date": rec.get("date"),
+                "suite": rec.get("suite"), "suite_no": rec.get("suite_no"),
+                "suite_title": rec.get("suite_title"), "size": rec.get("size"),
+                "size_label": rec.get("size_label"), "seed": rec.get("seed"),
+                "configuration": rec.get("configuration"),
+                "configuration_label": rec.get("configuration_label"),
+                "run_label": rec.get("run_label"), "mode": rec.get("mode"),
+                "mode_name": rec.get("mode_name"), "model": rec.get("model"),
+                "variant": rec.get("variant"), "state": rec.get("state"), "error": rec.get("error"),
+                "items_done": rec.get("items_done"), "items_total": rec.get("items_total"),
+                "passed": rec.get("passed"), "score": rec.get("score"),
+                "plain": rec.get("plain") or "", "results": rs,
+                "resumable": rec.get("state") in ("stopped", "failed"),
+                "results_dir": str((self.public_runs_dir / str(rid or "")).resolve()) if rid else ""}
+
+    def start_diagnostic_run(self, body):
+        """Start (or resume) one diagnostic suite run: full stack (one mode, the active one or all four) or model only."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        suite_id = str(body.get("suite") or dg.S3_SUITE_ID).strip()
+        suite = dg.suite_by_id(suite_id)
+        if not suite:
+            raise ValueError(f"unknown diagnostic suite {suite_id!r}; registered: {', '.join(s['id'] for s in dg.SUITES)}")
+        if not suite.get("built"):
+            raise ValueError(f"diagnostic suite {suite['no']} {suite['title']} is registered but not built yet; "
+                             f"its items are not written. Nothing ran and no run record was made.")
+        size = str(body.get("size") or "quick").strip().lower()
+        if size not in ("quick", "full"):
+            raise ValueError("size must be quick or full")
+        raw_cfg = body.get("configuration")
+        if raw_cfg in (None, ""):
+            configuration = "full_stack"
+        else:
+            configuration = pb.normalize_configuration(raw_cfg)
+            if not configuration:
+                raise ValueError("configuration must be full_stack or model_only")
+        full_stack = configuration == "full_stack"
+        defs = None
+        mode = ""
+        mode_def = None
+        modes = []
+        if full_stack:
+            defs = self.mode_defs()
+            if not defs.get("ok"):
+                err = defs.get("error") or "mode definitions are missing"
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                        "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+            raw_mode = body.get("mode")
+            m_txt = str(raw_mode or "").strip()
+            if m_txt.lower() in ("", "active"):
+                active_letter = self._active_mode(defs)
+                if not active_letter:
+                    raise ValueError("no serving mode is active right now and no mode was chosen; pick Mode A, B, C or D")
+                mode = active_letter
+            elif m_txt.lower() == "all":
+                mode = "all"
+            elif len(m_txt) == 1 and m_txt.upper() in FULL_MODE_ORDER:
+                mode = m_txt.upper()
+            else:
+                raise ValueError(f"mode must be A, B, C or D (or all) for a full stack run, got {raw_mode!r}")
+            if mode == "all":
+                model = "all four modes"
+                modes = list(FULL_MODE_ORDER)
+                if self.chat_models:
+                    bad = [defs["modes"][l]["primary"] for l in FULL_MODE_ORDER
+                           if defs["modes"][l]["primary"] not in self.chat_models]
+                    if bad:
+                        err = (f"model(s) {', '.join(bad)} for the all-four-modes run are not in the site chat model list "
+                               f"({', '.join(self.chat_models)}). Next step: check website.json chat_models and "
+                               "config/llama-swap.yaml, then restart the stack.")
+                        return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                                "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+            else:
+                mode_def = defs["modes"][mode]
+                model = str(mode_def["primary"])
+                modes = [mode]
+                if self.chat_models and model not in self.chat_models:
+                    err = (f"model {model} for Mode {mode} is not in the site chat model list ({', '.join(self.chat_models)}). "
+                           "Next step: check website.json chat_models and config/llama-swap.yaml, then restart the stack.")
+                    return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                            "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+        else:
+            if str(body.get("mode") or "").strip().lower() == "all":
+                raise ValueError("mode all is only for a full stack run; for model only pick a model id")
+            model = str(body.get("model") or "").strip()[:120]
+            if not model:
+                raise ValueError("pick a model id from the front door list")
+            modes = [""]
+        raw_label = body.get("label")
+        label = raw_label.strip()[:160] if isinstance(raw_label, str) else ""
+        variant = norm_variant(body.get("variant"))
+        resume_id = body.get("resume_run_id")
+        resume_id = str(resume_id).strip() if resume_id not in (None, "") else None
+        if resume_id and not dg.DG_RUN_ID_RE.match(resume_id):
+            raise ValueError("resume_run_id is not valid")
+        seed_raw = body.get("seed")
+        seed = None
+        if seed_raw not in (None, ""):
+            try:
+                seed = int(seed_raw)
+            except Exception:
+                raise ValueError("seed must be a whole number")
+            if seed < 0 or seed > 2147483647:
+                raise ValueError("seed must be between 0 and 2147483647")
+        resume_rec = None
+        prior_rows = []
+        if resume_id:
+            rd = self.public_runs_dir / resume_id
+            resume_rec = read_json(rd / "run.json")
+            if not isinstance(resume_rec, dict) or resume_rec.get("kind") not in ("diagnostic", "diagnostic_sweep"):
+                raise FileNotFoundError(f"diagnostic run not found: {resume_id}")
+            if resume_rec.get("state") not in ("stopped", "failed"):
+                raise ValueError("only a stopped or failed diagnostic run can be resumed")
+            same = (resume_rec.get("suite") == suite_id and resume_rec.get("size") == size
+                    and pb.run_configuration(resume_rec) == configuration
+                    and resume_rec.get("model") == model
+                    and str(resume_rec.get("mode") or "") == mode)
+            if not same:
+                raise ValueError("resume needs the same suite, size, configuration, mode and model as the saved run")
+            if seed is not None and resume_rec.get("seed") is not None and int(seed) != int(resume_rec.get("seed")):
+                raise ValueError("resume needs the same seed as the saved run (leave seed blank to reuse it)")
+            seed = resume_rec.get("seed")
+            try:
+                with open(rd / "responses.jsonl", "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            try:
+                                prior_rows.append(json.loads(line))
+                            except Exception:
+                                pass
+            except FileNotFoundError:
+                pass
+        if seed is None:
+            seed = random.SystemRandom().randrange(1000000, 9999999)
+        # Readiness: same checks as a public run, nothing runs or is written when the stack is not ready.
+        if full_stack:
+            if not callable(self.stack_chat):
+                err = ("the full BubbaAI stack chat path is not connected, so a full stack run cannot start. "
+                       "Next step: start the stack with Start-Bubba.cmd and open the site from it.")
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                        "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+            stack = self.full_stack_state(modes)
+            if not stack.get("ready"):
+                return {"ok": False, "stack_not_ready": True, "busy": bool(stack.get("busy")),
+                        "error": stack.get("message"),
+                        "reasons": stack.get("reasons") or [stack.get("message") or "the stack is not ready"],
+                        "gpu": stack.get("gpu"), "services": stack.get("services"), "dry_run_available": False,
+                        "note": "Nothing ran and no run record was made."}
+        else:
+            wait = self.gpu_wait_state()
+            if not wait.get("ready"):
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": wait.get("message"),
+                        "reasons": wait.get("reasons") or [wait.get("message") or "GPU is not ready"],
+                        "gpu": wait.get("gpu"), "dry_run_available": False,
+                        "note": "Nothing ran and no run record was made."}
+            listed = self.known_models()
+            if model not in listed:
+                err = (f"model {model!r} is not in the llama-swap model list"
+                       + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
+                       + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab.")
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                        "note": "Nothing ran and no run record was made."}
+        if resume_rec:
+            run_id = resume_id
+            run_dir = self.public_runs_dir / run_id
+            created = resume_rec.get("created") or now_iso()
+            items = None
+            items_path = run_dir / "items.json"
+            if items_path.is_file():
+                try:
+                    saved_items = json.loads(items_path.read_text(encoding="utf-8"))
+                    if isinstance(saved_items, list) and saved_items:
+                        items = saved_items
+                except Exception:
+                    items = None
+            if items is None:
+                items = dg.build_items(suite_id, size, seed, unique_tag=run_id)
+        else:
+            run_id = self._new_diag_run_id()
+            run_dir = self.public_runs_dir / run_id
+            created = now_iso()
+            items = dg.build_items(suite_id, size, seed, unique_tag=run_id)
+        expected_n = suite["quick"] if size == "quick" else suite["full"]
+        if len(items) != expected_n:
+            raise RuntimeError(f"diagnostic suite {suite_id} generated {len(items)} items, expected {expected_n}")
+        try:
+            self._register_run(run_id, False)
+        except BenchmarkBusy as e:
+            return {"ok": False, "busy": True,
+                    "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                             "nothing ran and no run record was made.",
+                    "reasons": [str(e)], "dry_run_available": False,
+                    "note": "Nothing ran and no run record was made."}
+        self.public_runs_dir.mkdir(parents=True, exist_ok=True)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        t0 = time.perf_counter()
+        created_iso = now_iso()
+        items_path = run_dir / "items.json"
+        if not items_path.is_file():
+            items_path.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        meta = dict(self.stack_meta or {})
+        diag_max = 512
+        if full_stack and mode == "all":
+            mode_name = "All four modes (A, B, C, D)"
+            run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, all four modes (A, B, C, D)"
+            settings = {
+                "configuration": "full_stack", "mode": "all", "mode_name": mode_name,
+                "model": "all four modes", "thinking": True, "temperature": 0, "seed": 42, "pass_at": 1,
+                "max_tokens": diag_max, "top_p": "model default",
+                "tool_selection": "auto (the same keyword pick the chat box uses)",
+                "max_tool_rounds": meta.get("max_tool_rounds"), "cache_prompt": meta.get("cache_prompt"),
+                "history": "none", "session": f"diag-{run_id}-<mode>",
+                "chat_path": meta.get("path") or "WebsiteService.chat",
+                "system_prompt_source": meta.get("prompts_file") or "config/website-prompts.json",
+                "item_generation_seed": seed,
+                "per_mode": {l: {"mode_name": defs["modes"][l]["name"],
+                                  "primary": defs["modes"][l]["primary"],
+                                  "members": list(defs["modes"][l]["members"]),
+                                  "group": defs["modes"][l].get("group") or ""} for l in modes},
+            }
+            prompt_style = ("Each item prompt is sent through the site chat path (its system prompt, tools and memory "
+                            "recall apply) with thinking on; the same items run once per mode")
+            ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
+                        "config/llama-swap.yaml.")
+        elif full_stack:
+            mode_name = mode_def["name"]
+            run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, Mode {mode}"
+            settings = {
+                "configuration": "full_stack", "mode": mode, "mode_name": mode_name,
+                "model": model, "mode_parts": list(mode_def["members"]), "mode_group": mode_def["group"],
+                "thinking": True, "temperature": 0, "seed": 42, "pass_at": 1, "max_tokens": diag_max,
+                "top_p": "model default", "tool_selection": "auto (the same keyword pick the chat box uses)",
+                "max_tool_rounds": meta.get("max_tool_rounds"), "cache_prompt": meta.get("cache_prompt"),
+                "history": "none", "session": f"diag-{run_id}-{mode}",
+                "chat_path": meta.get("path") or "WebsiteService.chat",
+                "system_prompt_source": meta.get("prompts_file") or "config/website-prompts.json",
+                "item_generation_seed": seed,
+            }
+            prompt_style = ("Each item prompt is sent through the site chat path (its system prompt, tools and memory "
+                            "recall apply) with thinking on")
+            ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
+                        "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
+                        "auto-picked, that service's tool schemas and tool results to the messages.")
+        else:
+            mode_name = "Model only"
+            run_label = f"Diagnostic {suite['no']} {suite['title']}, model only ({model})"
+            settings = {
+                "configuration": "model_only", "model": model, "thinking": True, "temperature": 0,
+                "seed": 42, "pass_at": 1, "max_tokens": diag_max, "top_p": "model default",
+                "cache_prompt": False, "history": "none", "tools": "none",
+                "system_prompt": "none (the item prompt only)",
+                "chat_path": "llama-swap /v1/chat/completions directly",
+                "item_generation_seed": seed,
+            }
+            prompt_style = "Each item prompt is sent to the bare model with thinking on and no tools"
+            ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
+        record = {
+            "format": dg.RUN_FORMAT, "kind": ("diagnostic_sweep" if (full_stack and mode == "all") else "diagnostic"),
+            "run_id": run_id, "created": created_iso, "updated": created_iso,
+            "date": created_iso.replace("T", " "),
+            "suite": suite_id, "suite_no": suite["no"], "suite_title": suite["title"],
+            "specialty": suite.get("specialty") or "",
+            "size": size, "size_label": dg.size_label(size, len(items)),
+            "seed": seed, "seed_saved": True,
+            "items_per_mode": len(items), "items_total": len(items) * len(modes),
+            "configuration": configuration, "configuration_label": pb.CONFIG_LABELS[configuration],
+            "run_label": run_label,
+            "mode": mode if full_stack else "", "mode_name": mode_name,
+            "mode_model": model,
+            "mode_parts": (list(mode_def["members"]) if mode_def else []),
+            "mode_group": (mode_def["group"] if mode_def else ""),
+            "active_mode": (mode if full_stack and mode != "all" else ""),
+            "model": model, "variant": variant, "quant": None,
+            "quant_note": "llama-swap serves the configured model file for this model id; the runner does not load or inspect the file.",
+            "thinking": True,
+            "sampling": {"temperature": 0, "seed": 42, "pass_at": 1, "max_tokens": diag_max,
+                         "top_p": "model default",
+                         "cache_prompt": bool(full_stack and settings.get("cache_prompt")),
+                         "chat_template_kwargs": {"enable_thinking": True}},
+            "settings": settings, "prompt_style": prompt_style,
+            "context": {"sent": None, "note": ctx_note},
+            "scorer": {"id": dg.SCORER_S3_ID, "name": dg.SCORER_S3_NAME, "version": dg.VERSION,
+                       "official": False, "deterministic": True,
+                       "note": "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer."},
+            "project_commit": self._git_commit(),
+            "diagnostic": {"not_public": True, "note": dg.PLAIN_NOT_PUBLIC,
+                           "items_sha256": dg.items_sha256(items),
+                           "items_file": str(run_dir / "items.json"),
+                           "scratch_note": "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too."},
+            "label": label, "resumed_from": int(resume_rec.get("items_done") or 0) if resume_rec else 0,
+            "state": "running", "error": None,
+            "items_done": 0, "items_total": len(items) * len(modes), "passed": 0, "correct": 0,
+            "score": None, "partial_score": None,
+            "tool_use": None, "stack_load": None, "plain": "No item has finished yet.",
+            "results": [],
+            "sweep": ({"modes": list(modes), "unload_between": True} if (full_stack and mode == "all") else None),
+            "responses_file": str(run_dir / "responses.jsonl"),
+            "progress_file": str(run_dir / "progress.json"),
+            "elapsed_s": None, "timings": [],
+        }
+        if not (run_dir / "responses.jsonl").exists():
+            (run_dir / "responses.jsonl").write_text("", encoding="utf-8")
+        return self._run_diagnostic(suite, suite_id, size, seed, configuration, defs, modes, items,
+                                     label, variant, resume_rec, prior_rows, run_id, run_dir, created_iso, t0, record)
+
+    def _run_diagnostic(self, suite, suite_id, size, seed, configuration, defs, letters, items,
+                        label, variant, resume_rec, prior_rows, run_id, run_dir, created, t0, record):
+        full_stack = configuration == "full_stack"
+        sweep = len(letters) > 1
+        n_per_mode = len(items)
+        total_all = n_per_mode * len(letters)
+        model_all = record.get("mode_model") or ""
+
+        def _key(l):
+            return l if full_stack else ""
+
+        def _mode_name(l):
+            if not full_stack:
+                return "Model only"
+            return (defs.get("modes", {}).get(l) or {}).get("name") or ""
+
+        def _mode_model(l):
+            if not full_stack:
+                return model_all
+            return str((defs.get("modes", {}).get(l) or {}).get("primary") or model_all)
+
+        single_l = letters[0] if (full_stack and letters) else ""
+        mode_field = "all" if sweep else single_l
+        prog = RunProgress(run_dir, run_id, "diagnostic", total_all, len(letters),
+                           modes=[(l, n_per_mode) for l in letters] if sweep else [],
+                           mode=mode_field, dry_run=False,
+                           model=("all four modes" if sweep else _mode_model(single_l)),
+                           label=record.get("run_label") or "",
+                           extra={"diagnostic": True, "suite": suite_id, "suite_no": suite.get("no") or "",
+                                  "suite_title": suite.get("title") or "", "size": size,
+                                  "size_label": dg.size_label(size, n_per_mode),
+                                  "configuration": configuration,
+                                  "configuration_label": pb.CONFIG_LABELS.get(configuration, configuration),
+                                  "mode": mode_field, "mode_name": record.get("mode_name") or "",
+                                  "seed": seed, "sweep": sweep,
+                                  "mode_names": {l: _mode_name(l) for l in letters if l}})
+        rows_by_mode = {_key(l): [] for l in letters}
+        done_by_mode = {_key(l): set() for l in letters}
+        for row in prior_rows or []:
+            if not isinstance(row, dict) or not row.get("item_id"):
+                continue
+            k = _key(row.get("mode") or "") if full_stack else ""
+            if k in rows_by_mode and row["item_id"] not in done_by_mode[k]:
+                rows_by_mode[k].append(row)
+                done_by_mode[k].add(row["item_id"])
+        prior_results = {}
+        if resume_rec and isinstance(resume_rec.get("results"), list):
+            for r in resume_rec["results"]:
+                if isinstance(r, dict):
+                    prior_results[_key(r.get("mode") or "")] = r
+        results = []
+        result_by_mode = {}
+        for l in letters:
+            k = _key(l)
+            prior = prior_results.get(k) or {}
+            pstate = "complete" if (prior.get("state") == "complete" and len(done_by_mode[k]) >= n_per_mode) else "waiting"
+            res = {"mode": k, "mode_name": _mode_name(l), "mode_model": _mode_model(l),
+                   "label": (f"Mode {l}: {_mode_name(l)}" if full_stack else "Model only"),
+                   "state": pstate, "error": None, "score": None, "partial_score": None,
+                   "passed": 0, "total": n_per_mode, "items_done": 0, "subscores": [],
+                   "failure_counts": {}, "failure_items": {}, "failure_map": [], "plain": "",
+                   "elapsed_s": None,
+                   "stack_load": prior.get("stack_load") if pstate == "complete" else None,
+                   "unload_before": prior.get("unload_before") if pstate == "complete" else None,
+                   "rows": []}
+            results.append(res)
+            result_by_mode[k] = res
+
+        def refresh(l, state=None, error="keep", stack_load="keep", unload_before="keep"):
+            k = _key(l)
+            res = result_by_mode[k]
+            rows = rows_by_mode[k]
+            summ = dg.summarize_result(items, rows)
+            if state is not None:
+                res["state"] = state
+                if error != "keep":
+                    res["error"] = error
+            elif error != "keep":
+                res["error"] = error
+            if stack_load != "keep":
+                res["stack_load"] = stack_load
+            if unload_before != "keep":
+                res["unload_before"] = unload_before
+            res["items_done"] = summ["done"]
+            res["passed"] = summ["passed"]
+            res["total"] = summ["total"]
+            res["subscores"] = summ["subscores"]
+            res["failure_counts"] = summ["failure_counts"]
+            res["failure_items"] = summ["failure_items"]
+            res["failure_map"] = dg.failure_map(summ)
+            res["score"] = summ["score"] if res["state"] == "complete" else None
+            res["partial_score"] = summ["partial_score"]
+            if res["state"] == "waiting":
+                res["plain"] = ""
+            else:
+                res["plain"] = dg.plain_failure_line(summ, res.get("label") if sweep else "",
+                                                     error=res.get("error"))
+            by_id = {r.get("item_id"): r for r in rows if isinstance(r, dict) and r.get("item_id")}
+            res["rows"] = [self._diag_compact_row(by_id[it["id"]]) for it in items if it["id"] in by_id]
+            record["items_done"] = sum(int(x.get("items_done") or 0) for x in results)
+            record["passed"] = sum(int(x.get("passed") or 0) for x in results)
+            record["results"] = results
+            if len(results) == 1:
+                res0 = results[0]
+                record["score"] = res0["score"]
+                record["partial_score"] = res0["partial_score"]
+                record["stack_load"] = res0.get("stack_load")
+            else:
+                record["score"] = None
+                record["partial_score"] = (round(100.0 * record["passed"] / record["items_done"], 2)
+                                           if record["items_done"] else None)
+            if full_stack:
+                tu = {"items": 0, "items_attached": 0, "items_called": 0, "calls": 0, "items_failed": 0}
+                for kk in rows_by_mode:
+                    for rr in rows_by_mode[kk]:
+                        st = rr.get("stack") if isinstance(rr.get("stack"), dict) else {}
+                        tu["items"] += 1
+                        if st.get("tools_attached"):
+                            tu["items_attached"] += 1
+                        if rr.get("tool_call_count"):
+                            tu["items_called"] += 1
+                        tu["calls"] += int(rr.get("tool_call_count") or 0)
+                        if not rr.get("passed"):
+                            tu["items_failed"] += 1
+                record["tool_use"] = tu
+            else:
+                record["tool_use"] = None
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            if any(x.get("state") == "waiting" for x in results):
+                if not record["items_done"]:
+                    record["plain"] = "No item has finished yet."
+                else:
+                    all_rows = [r for kk in rows_by_mode for r in rows_by_mode[kk]]
+                    record["plain"] = ("Run in progress: " + dg.plain_failure_line(dg.summarize_result(items, all_rows), ""))
+            else:
+                record["plain"] = dg.run_plain_line(record)
+            self._save_diag_run(run_dir, record)
+
+        for l in letters:
+            refresh(l)
+        prog.write()
+        state = "running"
+        try:
+            prev_letter = None
+            for l in letters:
+                k = _key(l)
+                if result_by_mode[k].get("state") == "complete":
+                    prev_letter = l
+                    continue
+                self._check_cancel()
+                if sweep and prev_letter is not None:
+                    unload = self._public_sweep_unload(prev_letter, l, wait_s=self.public_sweep_unload_wait_s)
+                    refresh(l, unload_before=unload)
+                    if not unload.get("confirmed_clear"):
+                        prev_letter = l
+                        continue
+                if sweep:
+                    prog.start_mode(l)
+                prog.set_current({"test_no": letters.index(l) + 1, "test_count": len(letters),
+                                  "test_id": suite_id,
+                                  "test_title": f"{suite['no']} {suite['title']} ({dg.size_label(size, n_per_mode)})",
+                                  "check_no": 0, "check_total": n_per_mode, "phase": "loading",
+                                  "mode": k, "mode_name": _mode_name(l),
+                                  "sweep_index": (letters.index(l) + 1 if sweep else 0),
+                                  "sweep_total": (len(letters) if sweep else 0)})
+                if full_stack:
+                    md = defs["modes"][l]
+                    try:
+                        load_info = self._warm_stack_mode(l, md, record["timings"])
+                    except BenchmarkCancelled:
+                        raise
+                    except Exception as e:
+                        err = (f"Mode {l} failed to load: {type(e).__name__}: {e}. The mode is marked failed; "
+                               "the run did not fall back to the bare model.")
+                        refresh(l, state="failed", error=err, stack_load=None)
+                        if sweep:
+                            prog.mark_mode(l, "failed")
+                        prev_letter = l
+                        continue
+                    refresh(l, stack_load=load_info)
+                    if sweep:
+                        prog.mark_mode(l, "running")
+                model_l = _mode_model(l)
+                session = f"diag-{run_id}-{l or 'model'}"
+                check_no = int(result_by_mode[k].get("items_done") or 0)
+                for it in items:
+                    if it["id"] in done_by_mode[k]:
+                        continue
+                    self._check_cancel()
+                    prog.set_current({"test_no": letters.index(l) + 1, "test_count": len(letters),
+                                      "test_id": suite_id,
+                                      "test_title": f"{suite['no']} {suite['title']} ({dg.size_label(size, n_per_mode)})",
+                                      "check_no": check_no + 1, "check_total": n_per_mode, "phase": "running",
+                                      "mode": k, "mode_name": _mode_name(l),
+                                      "sweep_index": (letters.index(l) + 1 if sweep else 0),
+                                      "sweep_total": (len(letters) if sweep else 0)})
+                    seed_info = None
+                    result = None
+                    row = None
+                    try:
+                        if it.get("kind") == "graph_loop":
+                            seed_info = self._diag_seed_item(it)
+                            if not seed_info or not seed_info.get("ok"):
+                                err = ("the scratch note for this item could not be seeded: "
+                                       + str((seed_info or {}).get("error") or "unknown error"))
+                                row = self._diag_make_failed_row(it, k, configuration, err, error_kind="tool")
+                        if row is None:
+                            messages = [{"role": "user", "content": it["prompt"]}]
+                            if full_stack:
+                                try:
+                                    content, elapsed_ms, info = self._diag_stack_chat(
+                                        model_l, messages, 512, record["timings"], k, session)
+                                    result = {"answer": content, "tool_calls": info.get("tool_calls") or [],
+                                              "configuration": configuration, "mode": k,
+                                              "tool_service": info.get("tool_service"),
+                                              "auto_reason": info.get("auto_reason"),
+                                              "tools_attached": info.get("tools_attached"),
+                                              "round_count": info.get("round_count"),
+                                              "max_rounds_reached": bool(info.get("max_rounds_reached")),
+                                              "elapsed_ms": elapsed_ms, "info": info}
+                                except BenchmarkCancelled:
+                                    raise
+                                except Exception as e:
+                                    msg = f"{type(e).__name__}: {e}"
+                                    ek = "tool" if ("tool" in msg.lower() or "service" in msg.lower()) else "route"
+                                    row = self._diag_make_failed_row(it, k, configuration, msg, error_kind=ek)
+                            else:
+                                try:
+                                    content, elapsed_ms, _tm = self._public_chat(model_l, messages, 512, record["timings"])
+                                    result = {"answer": content, "tool_calls": [], "configuration": configuration,
+                                              "mode": "", "tool_service": None, "auto_reason": None,
+                                              "tools_attached": [], "round_count": 1,
+                                              "max_rounds_reached": False, "elapsed_ms": elapsed_ms}
+                                except BenchmarkCancelled:
+                                    raise
+                                except Exception as e:
+                                    row = self._diag_make_failed_row(it, k, configuration,
+                                                                     f"{type(e).__name__}: {e}", error_kind="route")
+                        if row is None and result is not None:
+                            if it.get("kind") == "graph_loop":
+                                result["state_check"] = self._diag_verify_loop(it)
+                            sc = dg.score_item(suite_id, it, result)
+                            info = result.get("info") if isinstance(result.get("info"), dict) else {}
+                            calls = info.get("tool_calls") or []
+                            row = {"item_id": it["id"], "suite": suite_id, "job": it.get("job"),
+                                   "kind": it.get("kind"), "mode": k, "configuration": configuration,
+                                   "passed": bool(sc["passed"]), "score": float(sc.get("score") or 0.0),
+                                   "state": "scored", "failed": False,
+                                   "scored": True, "checks": sc["checks"], "failure": sc["failure"],
+                                   "attribution": sc["attribution"], "gold": sc.get("gold"),
+                                   "answer": str(result.get("answer") or "")[:4000],
+                                   "elapsed_ms": result.get("elapsed_ms"), "tool_calls": calls,
+                                   "tool_call_count": len(calls),
+                                   "stack": {"chat_path": info.get("chat_path"),
+                                             "tool_service": info.get("tool_service"),
+                                             "auto_reason": info.get("auto_reason"),
+                                             "tool_note": info.get("tool_note"),
+                                             "tools_attached": info.get("tools_attached"),
+                                             "round_count": info.get("round_count"),
+                                             "max_rounds_reached": bool(info.get("max_rounds_reached")),
+                                             "seed": seed_info, "state_check": result.get("state_check")},
+                                   "seed": seed_info}
+                    except BenchmarkCancelled:
+                        raise
+                    except Exception as e:
+                        row = self._diag_make_failed_row(it, k, configuration,
+                                                         f"item runner error: {type(e).__name__}: {e}", error_kind="route")
+                    if row is not None:
+                        try:
+                            row["cleanup"] = self._diag_cleanup_item(it, row.get("tool_calls") or [], seed_info)
+                        except Exception as e:
+                            row["cleanup"] = {"removed": [], "errors": [{"error": f"{type(e).__name__}: {e}"}],
+                                               "left_behind": 1}
+                        with open(run_dir / "responses.jsonl", "a", encoding="utf-8") as f:
+                            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                        rows_by_mode[k].append(row)
+                        done_by_mode[k].add(it["id"])
+                    check_no += 1
+                    prog.add_checks(1 if (row and row.get("passed")) else 0, 1,
+                                    elapsed_s=round(((row or {}).get("elapsed_ms") or 0) / 1000.0, 3),
+                                    test_no=letters.index(l) + 1, test_count=len(letters), test_id=suite_id,
+                                    test_title=f"{suite['no']} {suite['title']} ({dg.size_label(size, n_per_mode)})",
+                                    check_no=check_no, check_total=n_per_mode, mode=k, mode_name=_mode_name(l))
+                    refresh(l)
+                    if self._shutdown_event.is_set():
+                        raise BenchmarkCancelled(self._cancel_reason())
+                if len(done_by_mode[k]) >= n_per_mode:
+                    refresh(l, state="complete", error=None)
+                    if sweep:
+                        prog.finish_mode(l)
+                    prog.test_finished()
+                prev_letter = l
+            states = [r.get("state") for r in results]
+            if all(s == "complete" for s in states):
+                state = "complete"
+                record["error"] = None
+            else:
+                state = "failed"
+                errs = []
+                for r in results:
+                    if r.get("state") != "complete":
+                        part = (f"Mode {r['mode']}: " if sweep else "")
+                        errs.append(part + str(r.get("error") or "the mode did not finish"))
+                record["error"] = "; ".join(errs) or "the run did not finish"
+            record["state"] = state
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["plain"] = dg.run_plain_line(record)
+            self._save_diag_run(run_dir, record)
+        except BenchmarkCancelled as e:
+            err = str(e) or self._cancel_reason()
+            for r in results:
+                prev_state = r.get("state")
+                if prev_state in ("running", "waiting"):
+                    if prev_state == "waiting" and not sweep and not r.get("items_done"):
+                        continue
+                    r["state"] = "stopped"
+                    r["error"] = err
+                    r["score"] = None
+            record["state"] = "stopped"
+            record["error"] = err
+            record["items_done"] = sum(int(x.get("items_done") or 0) for x in results)
+            record["passed"] = sum(int(x.get("passed") or 0) for x in results)
+            record["results"] = results
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            if record["items_done"]:
+                record["plain"] = "Stopped: " + err + " " + dg.run_plain_line(record)
+            else:
+                record["plain"] = "Stopped: " + err
+            self._save_diag_run(run_dir, record)
+            state = "stopped"
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+            for r in results:
+                if r.get("state") in ("running", "waiting"):
+                    r["state"] = "failed"
+                    r["error"] = err
+            record["state"] = "failed"
+            record["error"] = err
+            record["items_done"] = sum(int(x.get("items_done") or 0) for x in results)
+            record["passed"] = sum(int(x.get("passed") or 0) for x in results)
+            record["results"] = results
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["plain"] = "What is broken: the diagnostic run failed: " + clip_text(err, 200)
+            self._save_diag_run(run_dir, record)
+            state = "failed"
+        finally:
+            prog.finish(record["state"], record.get("error"))
+            with self._active_cond:
+                self._active.discard(run_id)
+                self._active_gpu.discard(run_id)
+                self._active_cond.notify_all()
+        out = {"ok": state == "complete", "run": record, "run_file": str(run_dir / "run.json"),
+               "markdown_file": str(run_dir / "run.md"), "kind": record.get("kind"),
+               "progress": self.progress_state(run_id=run_id).get("progress")}
+        if state != "complete":
+            out["stopped"] = state == "stopped"
+            out["upstream_error"] = False
+            out["error"] = (f"Diagnostic run stopped and saved: {record.get('error')}" if state == "stopped"
+                            else f"Diagnostic run failed and was saved as failed: {record.get('error')}")
         return out
 
     def start_public_run(self, body):
