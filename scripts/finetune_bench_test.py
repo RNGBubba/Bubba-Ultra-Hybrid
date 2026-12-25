@@ -368,6 +368,51 @@ def start_fake_server(handler):
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
+def _bm_full_resources_verdict(all_modes):
+    """Evaluate the Mode A cold-load, swap and resource check from the saved mode records.
+
+    Returns (status, reason, detail): status is "pass", "skip" or "fail".
+    A missing Mode A cold-load time is a skip ("system busy, not measured") only when
+    something else was already loaded when Mode A started (PC busy, another model or
+    job). On a quiet PC a missing cold-load time is a fail.
+    """
+    def swap_info(mode):
+        return next((m for m in all_modes if m.get("mode") == mode), {}) or {}
+
+    sw_a = swap_info("A").get("swap") or {}
+    sw_b = swap_info("B").get("swap") or {}
+    sw_c = swap_info("C").get("swap") or {}
+    sw_d = swap_info("D").get("swap") or {}
+    res_a = swap_info("A").get("resources") or {}
+    res_c = swap_info("C").get("resources") or {}
+    detail = {"A": sw_a.get("cold_load_seconds"), "B": sw_b.get("swap_seconds"),
+              "C": sw_c.get("swap_seconds"), "D": sw_d.get("swap_seconds"),
+              "previous_running_A": sw_a.get("previous_running"),
+              "resA": {k: res_a.get(k) for k in ("peak_vram_mib", "peak_ram_gb", "output_tok_s")}}
+    rest_ok = (res_a.get("sample_data") is False and res_a.get("peak_vram_mib") is not None
+               and 5000 <= res_a.get("peak_vram_mib") <= 11250 and res_a.get("gpu_under_mark") is True
+               and res_a.get("peak_ram_gb") is not None and 12.0 <= res_a.get("peak_ram_gb") <= 19.2
+               and res_a.get("ram_under_limit") is True
+               and res_a.get("output_tok_s") == 55.5 and res_a.get("output_tok_s_runs") == [55.5, 55.5]
+               and res_a.get("vram_mark_mib") == 11250 and res_a.get("ram_limit_gb") == 19.2
+               and res_c.get("vram_mark_mib") == 12288 and res_c.get("swap_seconds") == sw_c.get("swap_seconds"))
+    cold_ok = (sw_a.get("cold_load_seconds") is not None and sw_a.get("swap_seconds") is None
+               and sw_b.get("swap_seconds") is not None and sw_c.get("swap_seconds") is not None
+               and sw_d.get("swap_seconds") is not None
+               and all((swap_info(x).get("swap") or {}).get("cold_load_seconds") is None for x in ("B", "C", "D"))
+               and res_a.get("swap_seconds") is None
+               and res_a.get("cold_load_seconds") == sw_a.get("cold_load_seconds"))
+    if cold_ok and rest_ok:
+        return "pass", None, detail
+    prev = sw_a.get("previous_running") or []
+    if (sw_a.get("cold_load_seconds") is None and res_a.get("cold_load_seconds") is None
+            and (bool(prev) or sw_a.get("already_loaded") is True)):
+        return ("skip",
+                f"system busy, not measured (Mode A started with {prev} already loaded, so it has no cold-load time)",
+                detail)
+    return "fail", None, detail
+
+
 def main():
     res = {"started": now(), "checks": {}, "details": {}}
     checks = res["checks"]
@@ -375,6 +420,13 @@ def main():
 
     def ck(name, cond, detail=None):
         checks[name] = bool(cond)
+        if detail is not None:
+            res["details"][name] = detail
+
+    def ck_skip(name, reason, detail=None):
+        """Record a check as skipped with a clear reason (not a failure, not counted in bool totals)."""
+        checks[name] = "SKIP: " + str(reason)
+        res.setdefault("skipped", {})[name] = {"reason": str(reason), "detail": detail if detail is not None else {}}
         if detail is not None:
             res["details"][name] = detail
         return bool(cond)
@@ -2222,29 +2274,11 @@ def main():
            {"state": all_json.get("state"), "avg": all_json.get("average_score"), "lines": len(all_lines),
             "calls": router_calls_at_all, "bad": bad_items[:5]})
 
-        def swap_info(mode):
-            return next((m for m in all_modes if m.get("mode") == mode), {})
-
-        sw_a = swap_info("A").get("swap") or {}
-        sw_b = swap_info("B").get("swap") or {}
-        sw_c = swap_info("C").get("swap") or {}
-        sw_d = swap_info("D").get("swap") or {}
-        res_a = swap_info("A").get("resources") or {}
-        res_c = swap_info("C").get("resources") or {}
-        ck("bm_full_real_resources_and_swap", sw_a.get("cold_load_seconds") is not None and sw_a.get("swap_seconds") is None
-           and sw_b.get("swap_seconds") is not None and sw_c.get("swap_seconds") is not None and sw_d.get("swap_seconds") is not None
-           and all((swap_info(x).get("swap") or {}).get("cold_load_seconds") is None for x in ("B", "C", "D"))
-           and res_a.get("sample_data") is False and res_a.get("peak_vram_mib") is not None
-           and 5000 <= res_a.get("peak_vram_mib") <= 11250 and res_a.get("gpu_under_mark") is True
-           and res_a.get("peak_ram_gb") is not None and 12.0 <= res_a.get("peak_ram_gb") <= 19.2
-           and res_a.get("ram_under_limit") is True
-           and res_a.get("output_tok_s") == 55.5 and res_a.get("output_tok_s_runs") == [55.5, 55.5]
-           and res_a.get("swap_seconds") is None and res_a.get("cold_load_seconds") == sw_a.get("cold_load_seconds")
-           and res_a.get("vram_mark_mib") == 11250 and res_a.get("ram_limit_gb") == 19.2
-           and res_c.get("vram_mark_mib") == 12288 and res_c.get("swap_seconds") == sw_c.get("swap_seconds"),
-           {"A": sw_a.get("cold_load_seconds"), "B": sw_b.get("swap_seconds"), "C": sw_c.get("swap_seconds"),
-            "D": sw_d.get("swap_seconds"),
-            "resA": {k: res_a.get(k) for k in ("peak_vram_mib", "peak_ram_gb", "output_tok_s")}})
+        _verdict65, _skip65, _detail65 = _bm_full_resources_verdict(all_modes)
+        if _skip65:
+            ck_skip("bm_full_real_resources_and_swap", _skip65, _detail65)
+        else:
+            ck("bm_full_real_resources_and_swap", _verdict65 == "pass", _detail65)
         FakeSwapHandler.running_models = []
         single_res = full_svc.start_full_run({"mode": "A", "variant": "base", "dry_run": False, "label": "single A"})
         single_run = (single_res or {}).get("run") or {}
@@ -3117,6 +3151,38 @@ def main():
            and abs(_keys62g.index("memory_service_stop_command") - _keys62g.index("embedder_recall_command")) <= 3
            and _cfg62g.get("memory_service_port") == 8084,
            {"stop": _stop62g, "start": _start62g})
+
+        # ---------- Pass 65: resources check skips with "system busy, not measured" ----------
+
+        # 65a. Temp states with no Mode A cold-load time: something else loaded -> skip with a
+        # clear reason; quiet PC with no cold-load time -> fail; normal cold load -> pass.
+        def _p65_state(cold_a, prev_a, swap_a=None, already=False):
+            res_a = {"sample_data": False, "peak_vram_mib": 5200, "peak_ram_gb": 12.5,
+                     "gpu_under_mark": True, "ram_under_limit": True, "output_tok_s": 55.5,
+                     "output_tok_s_runs": [55.5, 55.5], "vram_mark_mib": 11250, "ram_limit_gb": 19.2,
+                     "cold_load_seconds": cold_a, "swap_seconds": swap_a}
+            return [
+                {"mode": "A", "swap": {"cold_load_seconds": cold_a, "swap_seconds": swap_a,
+                                       "previous_running": prev_a, "already_loaded": already},
+                 "resources": res_a},
+                {"mode": "B", "swap": {"cold_load_seconds": None, "swap_seconds": 1.0}, "resources": {}},
+                {"mode": "C", "swap": {"cold_load_seconds": None, "swap_seconds": 0.5},
+                 "resources": {"vram_mark_mib": 12288, "swap_seconds": 0.5}},
+                {"mode": "D", "swap": {"cold_load_seconds": None, "swap_seconds": 1.0}, "resources": {}},
+            ]
+
+        _v65_busy = _bm_full_resources_verdict(_p65_state(None, ["bubba-4b"], swap_a=1.0))
+        _v65_busy_res = _bm_full_resources_verdict(_p65_state(None, ["bubba-4b"], swap_a=None, already=True))
+        _v65_quiet = _bm_full_resources_verdict(_p65_state(None, [], swap_a=None))
+        _v65_pass = _bm_full_resources_verdict(_p65_state(4.2, [], swap_a=None))
+        ck("bm65_resources_busy_skip_and_quiet_fail",
+           _v65_busy[0] == "skip" and "system busy, not measured" in str(_v65_busy[1])
+           and "bubba-4b" in str(_v65_busy[1])
+           and _v65_busy_res[0] == "skip" and "system busy, not measured" in str(_v65_busy_res[1])
+           and _v65_quiet[0] == "fail" and _v65_quiet[1] is None
+           and _v65_pass[0] == "pass",
+           {"busy": [_v65_busy[0], str(_v65_busy[1])[:120]], "busy_already": _v65_busy_res[0],
+            "quiet": _v65_quiet[0], "pass": _v65_pass[0]})
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():

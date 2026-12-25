@@ -203,7 +203,8 @@ def main():
         log(f"=== Phase 7 graph smoke test done {p.now()} ===")
         OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
         p.write_json(OUT_JSON, res)
+    return 0 if res.get("pass") is True else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

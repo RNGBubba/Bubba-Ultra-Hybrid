@@ -1117,3 +1117,11 @@ First real browser look at the tab (1280 px and 375 px, temp port, stack offline
 - **Docs side**: every report file named in `GamePlan\README.md` exists (39 references, 29 unique files, 0 missing); `GamePlan\README.md` stays 6 sections and 79 lines; vault links resolve.
 - **Open (reported, not changed)**: `phase9_part3_selfaudit.py` prints one FAIL line on an old Phase 9 note wording and is not a pass/fail gate; `phase7_smoke.py` exits 0 even when its checks fail; the live suites that need llama-swap, real models or the GPU were skipped and wait for the owner.
 - Full record: `GamePlan\64-full-test-sweep.md`. Links: [[Fine-tuner and Benchmarks]], [[Trainer Sidecars Build]].
+
+## Loose ends closed after the sweep (pass 65, 2026-12-25)
+
+- **Smoke exit code**: `scripts\phase7_smoke.py` now exits 1 when a check fails and 0 on pass (same output lines). Pass run exit 0 with 14/14; a temp forced-fail copy (in `tmp`, then deleted) exited 1 with `SMOKE RESULT: FAIL`.
+- **Self-audit**: `scripts\phase9_part3_selfaudit.py` now prints 64 OK lines and 0 FAIL lines. The Phase 9 note keeps the `Status:` line right under the title so the self-audit's line check reads it; the `Plain words` line moved below it.
+- **README loop log**: rows for reports 47 to 59 added with their commits; older draft/audit and fix pass 11 to 19 detail moved to [[Start Here]] (and [[Phase 9 - Log]]); `GamePlan\README.md` stays 80 lines and 6 sections.
+- **Bench resources check**: `bm_full_real_resources_and_swap` now reports `system busy, not measured` as a skip when Mode A had no cold-load time because something else was already loaded; a missing cold-load time on a quiet PC still fails. Proven by `bm65_resources_busy_skip_and_quiet_fail` with temp mode states.
+- **Checks**: `finetune_bench_test.py` PASS 176/176; `launcher_check.py` PASS 25/25; `phase2_vault_check.py` PASS; `py_compile` pass; pre-edit backup `logs\pass65-pre-edit-backup.txt` PASS. No GPU run, no model load, no website edit. Full record: `GamePlan5-close-sweep-loose-ends.md`.

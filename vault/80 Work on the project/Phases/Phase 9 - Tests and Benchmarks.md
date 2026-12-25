@@ -6,9 +6,9 @@ aliases:
 
 # Phase 9 - Tests and Benchmarks
 
-Plain words: [[Words List]].
-
 Status: **Parts 1, 2A, 2B and 3 complete (2026-12-20); all three final parts done, one audit ran and findings were fixed, clean stop PASS**. Part 3 results are below and in [[Phase 9 - Log]] section 12. (History: Parts 1, 2A and 2B of 3 complete, 2026-12-20; Part 3 opened and finished the same day). Phase 9 of GamePlan draft 4: rerun every required benchmark row and the llama.cpp bug pre-flight on the exact final build, so every doc number comes from final files. No tuning in this pass.
+
+Plain words: [[Words List]].
 Part: Phases. Folder: `80 Work on the project\Phases\`.
 Full record: [[Phase 9 - Log]]. Rows: [[Benchmarks]]. Bug checks: [[Llama.cpp Pre-flight]].
 
