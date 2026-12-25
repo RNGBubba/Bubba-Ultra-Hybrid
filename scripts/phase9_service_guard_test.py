@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2498,8 +2498,11 @@ def pb77_guard_diagnostic_unit_checks(checks):
         and by_no["S3"].get("scorer_id") == dg.SCORER_S3_ID
         and s2.get("built") is True and by_no["S2"].get("id") == dg.S2_SUITE_ID
         and by_no["S2"].get("scorer_id") == dg.SCORER_S2_ID
-        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S4", "S5", "S6", "S7", "S8"))
-        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S4", "S5", "S6", "S7", "S8"))
+        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S5", "S6", "S7", "S8"))
+        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S5", "S6", "S7", "S8"))
+        and by_no["S4"].get("built") is True and by_no["S4"].get("id") == dg.S4_SUITE_ID
+        and by_no["S4"].get("scorer_id") == dg.SCORER_S4_ID
+        and len(by_no["S4"].get("jobs") or []) == 6
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
         and len([j for j in s3.get("jobs") or []]) == 5
         and all((j["quick"], j["full"]) == (2, 8) for j in s3.get("jobs") or []))
@@ -2701,7 +2704,8 @@ def pb79_guard_s2_unit_checks(checks):
         and s2.get("scorer_id") == dg.SCORER_S2_ID and "not built yet" not in str(s2.get("note", "")).lower()
         and "tests" in str(s2.get("pass_rule", "")).lower()
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S4", "S5", "S6", "S7", "S8"))
+                for n in ("S5", "S6", "S7", "S8"))
+        and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and "model_coding" in dg.COMPONENTS and "instruction" in dg.COMPONENTS
@@ -2897,7 +2901,8 @@ def pb82_guard_s1_unit_checks(checks):
         and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S4", "S5", "S6", "S7", "S8")))
+                for n in ("S5", "S6", "S7", "S8"))
+        and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50))
 
     q1 = dg.build_items(dg.S1_SUITE_ID, "quick", 820001)
     q2 = dg.build_items(dg.S1_SUITE_ID, "quick", 820001)
@@ -3038,6 +3043,206 @@ def pb82_guard_s1_unit_checks(checks):
                 ("dg-suite", "dg-size", "dg-run", "dg-result", "dg-runs", "dg-progress"))
         and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
         and "S1, S2 or S3" in diag_js and "\u2014" not in diag_js
+        and "s1_memory" not in js and "s1_memory" not in dg_html
+        and "s2_coding" not in js and "s2_coding" not in dg_html
+        and "s3_tools" not in dg_html)
+
+
+def pb83_guard_s4_unit_checks(checks):
+    """Pass 83: S4 reasoning that can be checked: items, exact scorer, thinking-only fail, six components, page."""
+    import diagnostic_bench as dg
+    import benchmark_service as bm  # noqa: F401
+
+    cat = dg.suite_catalog()
+    by_no = {s["no"]: s for s in cat}
+    s4 = dg.suite_by_id(dg.S4_SUITE_ID) or {}
+    s4_jobs = s4.get("jobs") or []
+    checks["pb83_guard_registry_s4_built_counts_jobs_scorer"] = (
+        s4.get("built") is True and s4.get("no") == "S4" and s4.get("title") == "Reasoning that can be checked"
+        and (s4.get("quick"), s4.get("full")) == (12, 50)
+        and sum(j["quick"] for j in s4_jobs) == 12 and sum(j["full"] for j in s4_jobs) == 50
+        and len(s4_jobs) == 6
+        and sorted(j["id"] for j in s4_jobs) == sorted(dg.S4_JOB_QUICK_FULL)
+        and all((j["quick"], j["full"]) == dg.S4_JOB_QUICK_FULL[j["id"]] for j in s4_jobs)
+        and s4.get("scorer_id") == dg.SCORER_S4_ID == "s4-reasoning-exact-v1"
+        and "not built yet" not in str(s4.get("note", "")).lower()
+        and "thinking" in str(s4.get("pass_rule", "")).lower()
+        and all(c in (s4.get("failure_components") or []) for c in
+                ("model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
+                 "context_lost", "loop_controller"))
+        and all(c in dg.COMPONENTS for c in
+                ("model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
+                 "context_lost", "loop_controller"))
+        and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
+        and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
+        and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
+                for n in ("S5", "S6", "S7", "S8")))
+
+    q1 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
+    q2 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
+    q3 = dg.build_items(dg.S4_SUITE_ID, "quick", 830002)
+    full = dg.build_items(dg.S4_SUITE_ID, "full", 830001)
+    jobs = {}
+    for it in q1 + full:
+        jobs[it["job"]] = jobs.get(it["job"], 0) + 1
+    leaks = [it["id"] for it in q1 + full
+             if ("FINAL: " + str(it["gold"])) in str(it["prompt"])
+             or str(it["wrong_path"]) == str(it["gold"])
+             or not str(it["prompt"]).rstrip().endswith("Put no other text on that line.")]
+    leaks += [it["id"] for it in q1 + full
+              if it["job"] == "false_premise"
+              and (not str(it["gold"]).startswith("FALSE ")
+                   or str(it.get("correct_value")) == str(it.get("trust_value"))
+                   or str(it.get("correct_value")) in str(it["prompt"]))]
+    leaks += [it["id"] for it in q1 + full
+              if it["job"] == "syllogism_distractor"
+              and (not it.get("needed_facts")
+                   or any(str(x) not in str(it["prompt"]) for x in it["needed_facts"]))]
+    checks["pb83_guard_s4_items_quick_full_seed_jobs"] = (
+        len(q1) == 12 and len(full) == 50 and q1 == q2 and q1 != q3
+        and len({i["id"] for i in q1}) == 12 and len({i["id"] for i in full}) == 50
+        and sorted(jobs) == sorted(dg.S4_JOB_QUICK_FULL)
+        and all(sum(1 for i in q1 if i["job"] == j) == dg.S4_JOB_QUICK_FULL[j][0] for j in jobs)
+        and all(sum(1 for i in full if i["job"] == j) == dg.S4_JOB_QUICK_FULL[j][1] for j in jobs)
+        and all(it["suite"] == dg.S4_SUITE_ID and it.get("prompt") and it.get("gold")
+                and it.get("wrong_path") and it.get("kind") and it.get("turns") == 1
+                and it.get("wrong_component") in ("model_arithmetic", "model_reasoning")
+                and "FINAL:" in str(it["prompt"]) for it in q1 + full)
+        and all(it["wrong_component"] == "model_arithmetic" for it in q1 + full
+                if it["job"] in ("multi_step_arithmetic", "unit_maths"))
+        and all(it["wrong_component"] == "model_reasoning" for it in q1 + full
+                if it["job"] not in ("multi_step_arithmetic", "unit_maths"))
+        and all(str(it.get("correct_value")) and str(it.get("trust_value"))
+                and str(it.get("correct_value")) != str(it.get("trust_value"))
+                and "FALSE " in str(it["prompt"]) for it in q1 + full if it["job"] == "false_premise")
+        and all(str(it["wrong_path"]).isdigit() and str(it["gold"]).isdigit()
+                for it in q1 + full if it["job"] != "false_premise")
+        and leaks == [])
+
+    rows = [dg.self_test_s4_item(it) for it in q1 + full]
+    checks["pb83_guard_s4_self_test_ref_guess_and_thinking_only_fail"] = (
+        len(rows) == 62
+        and all(r["ref_passed"] is True and r["ref_score"] == 100.0
+                and r["guess_passed"] is False and r["guess_score"] == 0.0
+                and r["guess_component"] == r["guess_expected_component"]
+                and r["thinking_passed"] is False and r["thinking_score"] == 0.0
+                and r["thinking_component"] == "instruction"
+                and r["reasoning_field_passed"] is False and r["reasoning_field_score"] == 0.0
+                and r["reasoning_field_component"] == "instruction" for r in rows)
+        and dg.self_test_s4_items(q1).get("ok") is True
+        and dg.self_test_s4_items(full).get("ok") is True)
+
+    # Scorer: exact normalisation, the six components, one component per failure and item id evidence.
+    arith = next(i for i in q1 if i["job"] == "multi_step_arithmetic")
+    logic = next(i for i in q1 if i["job"] == "constraint_puzzle")
+    syll = next(i for i in q1 if i["job"] == "syllogism_distractor")
+    fp = next(i for i in q1 if i["job"] == "false_premise")
+
+    def _res(item, answer, **kw):
+        out = {"configuration": "model_only", "answer": answer, "tool_calls": [],
+               "max_rounds_reached": False, "round_count": 1}
+        out.update(kw)
+        return dg.score_s4_item(item, out)
+
+    good = _res(arith, "Work it out.\nFINAL: " + arith["gold"])
+    spaced = _res(arith, "  final:   " + str(arith["gold"]) + "  ")
+    arith_wrong = _res(arith, "FINAL: " + arith["wrong_path"])
+    logic_wrong = _res(logic, "FINAL: " + logic["wrong_path"])
+    fp_wrong = _res(fp, "FINAL: " + fp["wrong_path"])
+    no_final = _res(logic, "Maybe it is " + str(logic["gold"]) + ".")
+    think_only = _res(logic, "Thinking.\n<think>Thinking told me FINAL: " + str(logic["gold"])
+                      + ".</think>\nI am not sure.")
+    think_field = _res(logic, "I am not sure.", reasoning="FINAL: " + str(logic["gold"]))
+    extra_text = _res(arith, "FINAL: " + str(arith["gold"]) + " apples")
+    tool_call = _res(arith, "FINAL: " + str(arith["gold"]),
+                     tool_calls=[{"name": "memory_search", "arguments": {"query": "x"},
+                                  "http_status": 200, "ok": True}])
+    lost_item = dict(syll, prompt=str(syll["prompt"]).replace(str(syll["needed_facts"][0]), ""))
+    lost = _res(lost_item, "FINAL: " + str(syll["gold"]))
+    empty = _res(arith, "")
+    failed = dg.score_s4_item(arith, {"configuration": "model_only", "failed": True,
+                                       "error": "timeout after 600 s", "answer": ""})
+    comps = ("model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
+             "context_lost", "loop_controller")
+    fails = [arith_wrong["failure"], logic_wrong["failure"], fp_wrong["failure"], no_final["failure"],
+             think_only["failure"], think_field["failure"], extra_text["failure"], tool_call["failure"],
+             lost["failure"], empty["failure"], failed["failure"]]
+    checks["pb83_guard_s4_scorer_six_components"] = (
+        good["passed"] is True and good["score"] == 100.0 and good["failure"] is None
+        and spaced["passed"] is True and spaced["score"] == 100.0
+        and arith_wrong["passed"] is False and arith_wrong["failure"]["component"] == "model_arithmetic"
+        and arith_wrong["failure"]["evidence"] == [arith["id"]]
+        and "wrong path" in arith_wrong["failure"]["reason"].lower()
+        and logic_wrong["passed"] is False and logic_wrong["failure"]["component"] == "model_reasoning"
+        and logic_wrong["failure"]["evidence"] == [logic["id"]]
+        and fp_wrong["passed"] is False and fp_wrong["failure"]["component"] == "model_reasoning"
+        and fp_wrong["failure"]["evidence"] == [fp["id"]]
+        and no_final["passed"] is False and no_final["failure"]["component"] == "instruction"
+        and think_only["passed"] is False and think_only["failure"]["component"] == "instruction"
+        and "only in the thinking text" in think_only["failure"]["reason"].lower()
+        and think_field["passed"] is False and think_field["failure"]["component"] == "instruction"
+        and "only in the thinking text" in think_field["failure"]["reason"].lower()
+        and extra_text["passed"] is False and extra_text["failure"]["component"] == "instruction"
+        and tool_call["passed"] is False and tool_call["failure"]["component"] == "tool_call_format"
+        and tool_call["failure"]["stage"] == "tool_call"
+        and tool_call["failure"]["evidence"] == [arith["id"]]
+        and lost["passed"] is False and lost["failure"]["component"] == "context_lost"
+        and lost["failure"]["evidence"] == [syll["id"]]
+        and empty["passed"] is False and empty["failure"]["component"] == "loop_controller"
+        and failed["passed"] is False and failed["failure"]["component"] == "loop_controller"
+        and all(f and f.get("component") in comps and isinstance(f.get("evidence"), list)
+                and len(f.get("evidence") or []) == 1 for f in fails)
+        and all(x["attribution"]["component"] == x["failure"]["component"]
+                for x in (arith_wrong, logic_wrong, fp_wrong, no_final, think_only, think_field,
+                          extra_text, tool_call, lost, empty, failed)))
+
+    items6 = q1[:6]
+    order6 = ("model_arithmetic", "model_reasoning", "instruction", "tool_call_format",
+              "context_lost", "loop_controller")
+    fail_by_comp = {
+        "model_arithmetic": arith_wrong["failure"],
+        "model_reasoning": logic_wrong["failure"],
+        "instruction": think_only["failure"],
+        "tool_call_format": tool_call["failure"],
+        "context_lost": lost["failure"],
+        "loop_controller": failed["failure"],
+    }
+    rows6 = [{"item_id": it["id"], "job": it["job"], "passed": False, "failure": fail_by_comp[c]}
+             for it, c in zip(items6, order6)]
+    summ = dg.summarize_result(q1, rows6)
+    fmap = dg.failure_map(summ)
+    plain = dg.plain_failure_line(summ)
+    complete_line = dg.run_plain_line({"results": [{"mode": "A", "state": "complete", "total": 12,
+                                                   "items_done": 12, "passed": 12, "failure_counts": {},
+                                                   "failure_items": {}, "score": 100.0}]})
+    checks["pb83_guard_s4_failure_map_plain_line"] = (
+        summ["done"] == 6 and summ["passed"] == 0 and summ["failed"] == 6
+        and all(summ["failure_counts"].get(c) == 1 for c in order6)
+        and all(any(f["component"] == c and items6[i]["id"] in f["items"] for f in fmap)
+                for i, c in enumerate(order6))
+        and "model arithmetic" in plain and "model reasoning" in plain and "instruction" in plain
+        and "tool schema" in plain and "context" in plain and "loop controller" in plain
+        and all(it["id"] in plain for it in items6)
+        and "\u2014" not in plain and "\u2014" not in complete_line
+        and complete_line == "No failure: all 12 items passed."
+        and any(j["job"] == "multi_step_arithmetic" and j["label"] for j in summ["subscores"]))
+
+    idx = (bp.ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    js = (bp.ROOT / "website" / "app.js").read_text(encoding="utf-8")
+    hstart = idx.find('id="dg-card"')
+    hend = idx.find("</section>", hstart) if hstart >= 0 else -1
+    dg_html = idx[hstart:hend] if hstart >= 0 and hend > hstart else ""
+    diag_js = js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""
+    checks["pb83_guard_s4_page_wiring"] = (
+        "S4 reasoning items" in dg_html and "FINAL line" in dg_html and "thinking text" in dg_html
+        and "S1 memory items" in dg_html and "S2 coding items" in dg_html and "S3 items" in dg_html
+        and all(('id="%s"' % i) in dg_html for i in
+                ("dg-suite", "dg-size", "dg-run", "dg-result", "dg-runs", "dg-progress"))
+        and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
+        and "\u2014" not in diag_js
+        and "firstBuilt" in diag_js and "not built yet" in diag_js
+        and "s4_reasoning" not in js and "s4_reasoning" not in dg_html
         and "s1_memory" not in js and "s1_memory" not in dg_html
         and "s2_coding" not in js and "s2_coding" not in dg_html
         and "s3_tools" not in dg_html)

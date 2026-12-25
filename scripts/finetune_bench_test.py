@@ -8617,14 +8617,15 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and any(x.get("no") == "S3" and x.get("built") is True for x in (st77a.get("suites") or []))
                and any(x.get("no") == "S1" and x.get("built") is True and x.get("quick") == 12 and x.get("full") == 60
                        for x in (st77a.get("suites") or []))
-               and any(x.get("no") == "S4" and x.get("built") is False for x in (st77a.get("suites") or [])),
+               and any(x.get("no") == "S4" and x.get("built") is True and x.get("quick") == 12 and x.get("full") == 50
+                       for x in (st77a.get("suites") or [])),
                {"run_id": rec77a.get("run_id"), "settings": sorted((rec_file77a.get("settings") or {}).keys())[:8]})
 
             # 3. Every scored item has a saved transcript, and not-built suites refuse without a run folder.
             _before77 = sorted(p.name for p in s77a.public_runs_dir.iterdir()) if s77a.public_runs_dir.is_dir() else []
             refused77 = False
             try:
-                s77a.start_diagnostic_run({"suite": "s4_reasoning", "size": "quick",
+                s77a.start_diagnostic_run({"suite": "s5_instructions", "size": "quick",
                                            "configuration": "full_stack", "mode": "A"})
             except ValueError as e:
                 refused77 = "not built yet" in str(e)
@@ -9420,7 +9421,8 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        for x in (st79.get("suites") or []))
                and any(x.get("no") == "S1" and x.get("built") is True and x.get("quick") == 12 and x.get("full") == 60
                        for x in (st79.get("suites") or []))
-               and any(x.get("no") == "S4" and x.get("built") is False for x in (st79.get("suites") or []))
+               and any(x.get("no") == "S4" and x.get("built") is True and x.get("quick") == 12 and x.get("full") == 50
+                       for x in (st79.get("suites") or []))
                and any(x.get("no") == "S3" and x.get("built") is True for x in (st79.get("suites") or []))
                and st79.get("not_public") is True
                and "A" in (((st79.get("latest") or {}).get(dg79.S2_SUITE_ID)) or {}),
@@ -9652,8 +9654,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full") == 30 for x in (st82a.get("suites") or []))
                and any(x.get("no") == "S3" and x.get("built") is True and x.get("quick") == 10
                        and x.get("full") == 40 for x in (st82a.get("suites") or []))
+               and any(x.get("no") == "S4" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 50 for x in (st82a.get("suites") or []))
                and all(x.get("built") is False for x in (st82a.get("suites") or [])
-                       if x.get("no") in ("S4", "S5", "S6", "S7", "S8"))
+                       if x.get("no") in ("S5", "S6", "S7", "S8"))
                and st82a.get("not_public") is True
                and ((st82a.get("latest") or {}).get("s1_memory") or {}).get("A", {}).get("score") == 100.0,
                {"score": rec82a.get("score"), "rows": len(lines82a), "calls": cnt82a["n"],
@@ -9767,6 +9771,278 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         except Exception as e82:
             ck("pb82_no_exception", False, {"error": f"{type(e82).__name__}: {e82}"})
             res["pb82_traceback"] = traceback.format_exc()
+
+        # ===== pass 83: diagnostic suite S4 reasoning that can be checked (fake model, no service calls) =====
+        try:
+            import diagnostic_bench as dg83
+            _p83 = TEST_DIR / "pb83"
+            _p83.mkdir(parents=True, exist_ok=True)
+
+            def _mk83(tag, chat83, rid83):
+                s = bm.BenchmarkService(
+                    ROOT, _p83 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p83 / ("pdata-" + tag),
+                    public_runs_dir=_p83 / ("runs-" + tag),
+                    stack_chat=chat83,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test", "primary": "bubba-4b",
+                          "members": ["bubba-4b", "bubba-slot"], "group": "main-4k"}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._new_diag_run_id = lambda: rid83
+                return s
+
+            def _s4_chat(its, mode):
+                mp = {}
+                for it in its:
+                    gold, wrong = str(it["gold"]), str(it["wrong_path"])
+                    if mode == "good":
+                        ans = "Work it out.\nFINAL: " + gold
+                    elif mode == "guess":
+                        ans = "I will guess.\nFINAL: " + wrong
+                    elif mode == "think":
+                        ans = "<think>Thinking told me FINAL: " + gold + ".</think>\nI am not sure."
+                    else:
+                        ans = "I am not sure."
+                    mp[str(it["prompt"])] = ans
+                cnt = {"n": 0}
+
+                def chat(body):
+                    cnt["n"] += 1
+                    msg = str(body.get("message") or "")
+                    return {"ok": True, "reply": mp[msg], "elapsed_s": 0.02, "tool_calls": [],
+                            "tool_service": None, "tool_note": "", "auto_reason": "no keyword match",
+                            "tools_attached": [], "round_count": 1, "max_rounds_reached": False,
+                            "thinking": True, "cache_prompt": True, "max_tokens": dg83.S4_MAX_TOKENS,
+                            "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+                return chat, cnt
+
+            # 1. Item list: 12 Quick, 50 Full, six jobs, fresh seed, computed gold and a different wrong path.
+            q83 = dg83.build_items("s4_reasoning", "quick", 830001)
+            q83b = dg83.build_items("s4_reasoning", "quick", 830001)
+            q83c = dg83.build_items("s4_reasoning", "quick", 830002)
+            f83 = dg83.build_items("s4_reasoning", "full", 830001)
+            jobs83 = {}
+            for it in q83 + f83:
+                jobs83[it["job"]] = jobs83.get(it["job"], 0) + 1
+            leaks83 = [it["id"] for it in q83 + f83
+                       if ("FINAL: " + str(it["gold"])) in str(it["prompt"])
+                       or str(it["wrong_path"]) == str(it["gold"])
+                       or not str(it["prompt"]).rstrip().endswith("Put no other text on that line.")]
+            leaks83 += [it["id"] for it in q83 + f83
+                        if it["job"] == "false_premise"
+                        and (not str(it["gold"]).startswith("FALSE ")
+                             or str(it.get("correct_value")) == str(it.get("trust_value"))
+                             or str(it.get("correct_value")) in str(it["prompt"]))]
+            leaks83 += [it["id"] for it in q83 + f83
+                        if it["job"] == "syllogism_distractor"
+                        and (not it.get("needed_facts")
+                             or any(str(x) not in str(it["prompt"]) for x in it["needed_facts"]))]
+            ck("pb83_s4_items_quick_full_seed_jobs",
+               len(q83) == 12 and len(f83) == 50 and q83 == q83b and q83 != q83c
+               and len({i["id"] for i in q83}) == 12 and len({i["id"] for i in f83}) == 50
+               and sorted(jobs83) == sorted(dg83.S4_JOB_QUICK_FULL)
+               and all(sum(1 for i in q83 if i["job"] == j) == dg83.S4_JOB_QUICK_FULL[j][0] for j in jobs83)
+               and all(sum(1 for i in f83 if i["job"] == j) == dg83.S4_JOB_QUICK_FULL[j][1] for j in jobs83)
+               and all(it["suite"] == "s4_reasoning" and it.get("prompt") and it.get("gold")
+                       and it.get("wrong_path") and it.get("kind") and it.get("turns") == 1
+                       and it.get("wrong_component") in ("model_arithmetic", "model_reasoning")
+                       and "FINAL:" in str(it["prompt"]) for it in q83 + f83)
+               and all(it["wrong_component"] == "model_arithmetic" for it in q83 + f83
+                       if it["job"] in ("multi_step_arithmetic", "unit_maths"))
+               and all(it["wrong_component"] == "model_reasoning" for it in q83 + f83
+                       if it["job"] not in ("multi_step_arithmetic", "unit_maths"))
+               and all(str(it.get("correct_value")) and str(it.get("trust_value"))
+                       and str(it.get("correct_value")) != str(it.get("trust_value"))
+                       and "FALSE " in str(it["prompt"]) for it in q83 + f83 if it["job"] == "false_premise")
+               and all(str(it["wrong_path"]).isdigit() and str(it["gold"]).isdigit()
+                       for it in q83 + f83 if it["job"] != "false_premise")
+               and leaks83 == [],
+               {"quick": len(q83), "full": len(f83), "jobs": jobs83, "leaks": leaks83})
+
+            # 2. Generator self-test: 62 of 62 perfect 100, guessing 0, thinking-only 0 at instruction.
+            st83 = [dg83.self_test_s4_item(it) for it in q83 + f83]
+            ck("pb83_s4_self_test_ref_guess_and_thinking_only_fail",
+               len(st83) == 62
+               and all(r["ref_passed"] is True and r["ref_score"] == 100.0
+                       and r["guess_passed"] is False and r["guess_score"] == 0.0
+                       and r["guess_component"] == r["guess_expected_component"]
+                       and r["thinking_passed"] is False and r["thinking_score"] == 0.0
+                       and r["thinking_component"] == "instruction"
+                       and r["reasoning_field_passed"] is False and r["reasoning_field_score"] == 0.0
+                       and r["reasoning_field_component"] == "instruction" for r in st83)
+               and dg83.self_test_s4_items(q83).get("ok") is True
+               and dg83.self_test_s4_items(f83).get("ok") is True,
+               {"items": len(st83), "all_ref": sum(1 for r in st83 if r["ref_passed"]),
+                "guess_failed": sum(1 for r in st83 if not r["guess_passed"]),
+                "thinking_failed": sum(1 for r in st83 if not r["thinking_passed"])})
+
+            # 3. Perfect fake model through the real runner: 12 of 12, score 100.0, run record and files.
+            rid83a = "dg-20261225-160001-83a001"
+            its83a = dg83.build_items("s4_reasoning", "quick", 830101)
+            ch83a, cnt83a = _s4_chat(its83a, "good")
+            s83a = _mk83("good", ch83a, rid83a)
+            r83a = s83a.start_diagnostic_run({"suite": "s4_reasoning", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 830101})
+            rec83a = r83a.get("run") or {}
+            rd83a = s83a.public_runs_dir / rid83a
+            lines83a = [json.loads(x) for x in (rd83a / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+            for row in lines83a:
+                print(f"pb83 S4 run | good answer {row.get('item_id')}: passed={row.get('passed')} "
+                      f"job={row.get('job')} score={row.get('score')}")
+            rec_file83a = json.loads((rd83a / "run.json").read_text(encoding="utf-8")) if (rd83a / "run.json").is_file() else {}
+            items_txt83a = (rd83a / "items.json").read_text(encoding="utf-8") if (rd83a / "items.json").is_file() else ""
+            prog83a = (json.loads((rd83a / "progress.json").read_text(encoding="utf-8"))
+                       if (rd83a / "progress.json").is_file() else {})
+            md83a = (rd83a / "run.md").read_text(encoding="utf-8") if (rd83a / "run.md").is_file() else ""
+            st83a = s83a.diagnostic_bench_state()
+            gold_by_id83 = {it["id"]: it["gold"] for it in its83a}
+            ck("pb83_s4_perfect_fake_run_scores_100_and_record",
+               r83a.get("ok") is True and rec83a.get("state") == "complete"
+               and rec83a.get("items_done") == 12 and rec83a.get("passed") == 12
+               and rec83a.get("score") == 100.0 and len(lines83a) == 12 and cnt83a["n"] == 12
+               and all(r.get("passed") is True and r.get("score") == 100.0 and r.get("failure") is None
+                       and isinstance(r.get("checks"), list) and r.get("checks")
+                       and r.get("tool_calls") == [] and r.get("tool_call_count") == 0
+                       and str(r.get("gold")) == str(gold_by_id83.get(r.get("item_id")))
+                       and ("FINAL: " + str(r.get("gold"))) in str(r.get("answer")) for r in lines83a)
+               and rec_file83a.get("format") == dg83.RUN_FORMAT and rec_file83a.get("kind") == "diagnostic"
+               and rec_file83a.get("suite") == dg83.S4_SUITE_ID == "s4_reasoning"
+               and rec_file83a.get("suite_no") == "S4"
+               and rec_file83a.get("configuration") == "full_stack" and rec_file83a.get("mode") == "A"
+               and rec_file83a.get("scorer", {}).get("id") == dg83.SCORER_S4_ID == "s4-reasoning-exact-v1"
+               and rec_file83a.get("scorer", {}).get("deterministic") is True
+               and "no-thinking-only" in str(rec_file83a.get("scorer", {}).get("note", "")).lower()
+               and rec_file83a.get("settings", {}).get("max_tokens") == dg83.S4_MAX_TOKENS == 2048
+               and "FINAL" in str(rec_file83a.get("settings", {}).get("reasoning_answer_format", ""))
+               and "thinking text" in str(rec_file83a.get("settings", {}).get("reasoning_thinking_rule", ""))
+               and "thinking-only" in str(rec_file83a.get("settings", {}).get("reasoning_self_test", ""))
+               and "No tool, file or note" in str(rec_file83a.get("diagnostic", {}).get("scratch_note", ""))
+               and "wrong_path" in items_txt83a and "needed_facts" in items_txt83a and "gold" in items_txt83a
+               and prog83a.get("kind") == "diagnostic"
+               and prog83a.get("public", {}).get("suite") == "s4_reasoning"
+               and "all 12 items passed" in str(rec83a.get("plain"))
+               and "all 12 items passed" in md83a
+               and any(x.get("no") == "S1" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 60 for x in (st83a.get("suites") or []))
+               and any(x.get("no") == "S2" and x.get("built") is True and x.get("quick") == 6
+                       and x.get("full") == 30 for x in (st83a.get("suites") or []))
+               and any(x.get("no") == "S3" and x.get("built") is True and x.get("quick") == 10
+                       and x.get("full") == 40 for x in (st83a.get("suites") or []))
+               and any(x.get("no") == "S4" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 50 and len(x.get("jobs") or []) == 6 for x in (st83a.get("suites") or []))
+               and all(x.get("built") is False for x in (st83a.get("suites") or [])
+                       if x.get("no") in ("S5", "S6", "S7", "S8"))
+               and all(c in (dg83.COMPONENTS or {}) for c in
+                       ("model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
+                        "context_lost", "loop_controller"))
+               and st83a.get("not_public") is True
+               and ((st83a.get("latest") or {}).get("s4_reasoning") or {}).get("A", {}).get("score") == 100.0,
+               {"score": rec83a.get("score"), "rows": len(lines83a), "calls": cnt83a["n"],
+                "scorer": rec_file83a.get("scorer", {}).get("id")})
+
+            # 4. Guessing fake (wrong-path value) and thinking-only fake: 0 of 12 with one component and evidence.
+            rid83b = "dg-20261225-160002-83a002"
+            its83b = dg83.build_items("s4_reasoning", "quick", 830101)
+            ch83b, _ = _s4_chat(its83b, "guess")
+            s83b = _mk83("guess", ch83b, rid83b)
+            r83b = s83b.start_diagnostic_run({"suite": "s4_reasoning", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 830101})
+            rec83b = r83b.get("run") or {}
+            rd83b = s83b.public_runs_dir / rid83b
+            lines83b = [json.loads(x) for x in (rd83b / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+            md83b = (rd83b / "run.md").read_text(encoding="utf-8") if (rd83b / "run.md").is_file() else ""
+            rid83c = "dg-20261225-160003-83a003"
+            its83c = dg83.build_items("s4_reasoning", "quick", 830101)
+            ch83c, _ = _s4_chat(its83c, "think")
+            s83c = _mk83("think", ch83c, rid83c)
+            r83c = s83c.start_diagnostic_run({"suite": "s4_reasoning", "size": "quick",
+                                              "configuration": "full_stack", "mode": "A", "seed": 830101})
+            rec83c = r83c.get("run") or {}
+            rd83c = s83c.public_runs_dir / rid83c
+            lines83c = [json.loads(x) for x in (rd83c / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+            md83c = (rd83c / "run.md").read_text(encoding="utf-8") if (rd83c / "run.md").is_file() else ""
+            wrong_comp_by_id83 = {it["id"]: it["wrong_component"] for it in its83b}
+            ck("pb83_s4_guess_and_thinking_only_fail_with_evidence",
+               r83b.get("ok") is True and rec83b.get("state") == "complete"
+               and rec83b.get("score") == 0.0 and len(lines83b) == 12
+               and (rec83b.get("results") or [{}])[0].get("failure_counts", {}).get("model_arithmetic") == 4
+               and (rec83b.get("results") or [{}])[0].get("failure_counts", {}).get("model_reasoning") == 8
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == wrong_comp_by_id83.get(r.get("item_id"))
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and "final_answer_exact" in ((r.get("failure") or {}).get("checks_failed") or [])
+                       for r in lines83b)
+               and r83c.get("ok") is True and rec83c.get("state") == "complete"
+               and rec83c.get("score") == 0.0 and len(lines83c) == 12
+               and (rec83c.get("results") or [{}])[0].get("failure_counts", {}).get("instruction") == 12
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == "instruction"
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and "only in the thinking text" in str((r.get("failure") or {}).get("reason", "")).lower()
+                       and "final_answer_format" in ((r.get("failure") or {}).get("checks_failed") or [])
+                       for r in lines83c)
+               and "Where it failed" in md83b and "| model arithmetic |" in md83b and "| model reasoning |" in md83b
+               and all(r.get("item_id") in md83b for r in lines83b)
+               and "Where it failed" in md83c and "| instruction |" in md83c
+               and all(r.get("item_id") in md83c for r in lines83c),
+               {"guess_score": rec83b.get("score"), "think_score": rec83c.get("score"),
+                "guess_components": sorted({(r.get("failure") or {}).get("component") for r in lines83b}),
+                "think_components": sorted({(r.get("failure") or {}).get("component") for r in lines83c})})
+
+            # 5. Resume by item id: stop after 2 of 12 items, resume skips them and calls the model only for the rest.
+            rid83d = "dg-20261225-160004-83a004"
+            its83d = dg83.build_items("s4_reasoning", "quick", 830102)
+            ch83d, cnt83d = _s4_chat(its83d, "good")
+            s83d = _mk83("resume", ch83d, rid83d)
+            _orig_cancel83 = s83d._check_cancel
+            _cnt83 = {"n": 0}
+
+            def _cancel83():
+                _cnt83["n"] += 1
+                if _cnt83["n"] >= 4:
+                    raise bm.BenchmarkCancelled("stopped by pb83 test")
+
+            s83d._check_cancel = _cancel83
+            r83d1 = s83d.start_diagnostic_run({"suite": "s4_reasoning", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 830102})
+            rec83d1 = r83d1.get("run") or {}
+            rd83d = s83d.public_runs_dir / rid83d
+            l83d1 = [json.loads(x) for x in (rd83d / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            calls_after83 = cnt83d["n"]
+            s83d._check_cancel = _orig_cancel83
+            r83d2 = s83d.start_diagnostic_run({"suite": "s4_reasoning", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A",
+                                               "resume_run_id": rid83d})
+            rec83d2 = r83d2.get("run") or {}
+            l83d2 = [json.loads(x) for x in (rd83d / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            ids83d = [r.get("item_id") for r in l83d2]
+            ck("pb83_s4_resume_by_item_id_skips_done_items",
+               r83d1.get("ok") is False and rec83d1.get("state") == "stopped" and len(l83d1) == 2
+               and rec83d1.get("score") is None
+               and r83d2.get("ok") is True and rec83d2.get("state") == "complete"
+               and rec83d2.get("run_id") == rid83d and rec83d2.get("resumed_from") == 2
+               and len(l83d2) == 12 and len(set(ids83d)) == 12
+               and [r.get("item_id") for r in l83d1] == ids83d[:2]
+               and (cnt83d["n"] - calls_after83) == 10 and rec83d2.get("score") == 100.0,
+               {"stopped_rows": len(l83d1), "final_rows": len(l83d2),
+                "resume_calls": cnt83d["n"] - calls_after83})
+        except Exception as e83:
+            ck("pb83_no_exception", False, {"error": f"{type(e83).__name__}: {e83}"})
+            res["pb83_traceback"] = traceback.format_exc()
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
