@@ -700,8 +700,8 @@
             <div class="ft-field">
               <label for="dg-size">Size</label>
               <select id="dg-size">
-                <option value="quick">Quick sample (fixed seed, 2 items per part)</option>
-                <option value="full">Full set (8 items per part)</option>
+                <option value="quick">Quick sample (small fixed count for the suite)</option>
+                <option value="full">Full set (larger count for the suite)</option>
               </select>
             </div>
           </div>
@@ -730,7 +730,7 @@
           </div>
           <div class="ft-field">
             <label for="dg-label">Label <small>optional</small></label>
-            <input id="dg-label" type="text" maxlength="160" placeholder="S3 tools, full stack Mode D, first run">
+            <input id="dg-label" type="text" maxlength="160" placeholder="S2 coding or S3 tools, full stack Mode D, first run">
           </div>
           <p id="dg-run-note" class="ft-hint"></p>
           <div class="ft-form-actions bm-actions">
@@ -738,7 +738,7 @@
             <span id="dg-run-status" class="ft-hint"></span>
           </div>
         </form>
-        <p class="ft-hint">One run at a time, the same lock as every other benchmark. Each run writes its own folder under <code>benchmarks/runs</code> with a <code>dg-</code> id: run.json (configuration, mode, exact settings, scorer id, per-part scores and failure map), run.md, responses.jsonl (one transcript per item), progress.json and items.json (the generated items for this seed, so resume rebuilds the same items by item id). S3 items seed a run-tagged note through the real graph tool, check the workspace after the loop, and delete the scratch note and any saved facts after each item. A failed or timed-out item is marked failed and counts zero; it is never given a made-up score.</p>
+        <p class="ft-hint">One run at a time, the same lock as every other benchmark. Each run writes its own folder under <code>benchmarks/runs</code> with a <code>dg-</code> id: run.json (configuration, mode, exact settings, scorer id, per-part scores and failure map), run.md, responses.jsonl (one transcript per item), progress.json and items.json (the generated items for this seed, so resume rebuilds the same items by item id). S2 coding items take the Python code from the model's reply, write it into a fresh temp folder under <code>logs/tmp</code>, run the item's hidden tests in a child Python process with a hard timeout (output capped, child killed on timeout, folder deleted after the item) and score a pass only when the existing tests and the new hidden tests really pass and protected files and functions are unchanged. S3 items seed a run-tagged note through the real graph tool, check the workspace after the loop, and delete the scratch note and any saved facts after each item. A failed or timed-out item is marked failed and counts zero; it is never given a made-up score.</p>
         <div class="dg-suite-head"><h4 class="pb-sub">Suites</h4><span id="dg-suites-count" class="card-note">0 registered</span></div>
         <div id="dg-suites" class="dg-suites"><p class="ft-empty">Reading diagnostic suites...</p></div>
         <div class="dg-result-head"><h4 class="pb-sub">Result and what is broken</h4><span id="dg-result-pick" class="card-note">latest run</span></div>
