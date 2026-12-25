@@ -322,7 +322,9 @@ Code commits as MrBubba (no push), each made after its checks passed:
 2. `3cfa91f` — public run engine in `BenchmarkService` and the two website routes.
 3. `adc081c` — "Compare to published models" card, run card, CSS chart and table, public page JS, and the 12 Pass 72 checks.
 
-Docs (this report, `GamePlan\README.md` row and the four vault notes) go in the commit right after `adc081c`; its hash is recorded in a follow-up commit, as in pass 71. Only files from this pass were staged.
+4. `b2d26a8` — docs: this report, the `GamePlan\README.md` row and the four vault notes.
+
+Only files from this pass were staged.
 
 ## 11. What waits for the owner
 
