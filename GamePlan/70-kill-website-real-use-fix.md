@@ -67,7 +67,7 @@ Four checks `kw70_*`; the pass 68 fake-stub checks stay:
 
 ## 7. Commits and concurrent work
 
-- Commit (1) as MrBubba (no push): code, site files, tests, this report, `GamePlan\README.md`, the two old report ref fixes and vault notes — COMMIT_PLACEHOLDER_1. Commit (2) records that hash here and in the README pass 70 row — COMMIT_PLACEHOLDER_2. Only files from this pass were staged; other chat work was not touched.
+- Commit (1) as MrBubba (no push): code, site files, tests, this report, `GamePlan\README.md`, the two old report ref fixes and vault notes — commit `3eaa886`. Commit (2) records that hash here and in the README pass 70 row. Only files from this pass were staged; other chat work was not touched.
 
 ## 8. What waits for the owner
 
