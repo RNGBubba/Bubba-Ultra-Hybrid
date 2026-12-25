@@ -1418,23 +1418,23 @@ function renderFtDetail(run) {
   box.append(bar, line);
   if (p.message) box.append(el('p', { class: 'ft-hint' }, p.message));
   const ev = run.eval || {};
-  const evBlock = el('div', { class: 'ft-detail-block', id: 'ft-heldout' }, el('h4', {}, 'Held-out evaluation (rows the model did not train on)'));
+  const evHeldBlock = el('div', { class: 'ft-detail-block', id: 'ft-heldout' }, el('h4', {}, 'Held-out evaluation (rows the model did not train on)'));
   if (ev.status === 'measured') {
     const beforeLab = ev.before_kind === 'resumed_checkpoint'
       ? (ev.before_label || 'resumed checkpoint before this session (held-out loss; not the base model)')
       : (ev.before_label || 'base model before training (held-out loss)');
     const afterLab = ev.after_label || 'after training (merged weights) held-out loss';
-    evBlock.append(el('div', { class: 'ft-run-line' },
+    evHeldBlock.append(el('div', { class: 'ft-run-line' },
       el('span', {}, `before held-out loss ${ev.before_loss} (${beforeLab})`),
       el('span', {}, `after held-out loss ${ev.after_loss} (${afterLab})`),
       el('span', {}, `gain ${ev.gain}`),
       el('span', {}, `training loss ${ev.train_loss != null ? ev.train_loss : '—'} (training split only)`)
     ));
-    evBlock.append(el('p', { class: 'ft-hint' }, (ev.note || '') + ` Rows: ${ev.rows || ev.eval_rows || '—'}; split train ${ev.train_rows || '—'} / held-out ${ev.eval_rows || '—'}; scorer: ${ev.scorer || '—'}; overlap row ids ${ev.overlap_row_ids != null ? ev.overlap_row_ids : 0}, content hashes ${ev.overlap_content_sha256 != null ? ev.overlap_content_sha256 : 0}.`));
+    evHeldBlock.append(el('p', { class: 'ft-hint' }, (ev.note || '') + ` Rows: ${ev.rows || ev.eval_rows || '—'}; split train ${ev.train_rows || '—'} / held-out ${ev.eval_rows || '—'}; scorer: ${ev.scorer || '—'}; overlap row ids ${ev.overlap_row_ids != null ? ev.overlap_row_ids : 0}, content hashes ${ev.overlap_content_sha256 != null ? ev.overlap_content_sha256 : 0}.`));
   } else {
-    evBlock.append(el('p', { class: 'ft-hint' }, ev.note || 'No held-out evaluation is available for this run.'));
+    evHeldBlock.append(el('p', { class: 'ft-hint' }, ev.note || 'No held-out evaluation is available for this run.'));
   }
-  box.append(evBlock);
+  box.append(evHeldBlock);
   const cmp = Array.isArray(run.compare_before_after) ? run.compare_before_after[0] : null;
   if (cmp && Array.isArray(cmp.stages) && cmp.run_id === run.run_id && ev.status === 'measured') {
     const cmpBlock = el('div', { class: 'ft-detail-block', id: 'ft-compare' }, el('h4', {}, `Before / after for this run only (run ${run.run_id})`));
