@@ -15,6 +15,7 @@ No model or network call happens in this module. The runner lives in
 scripts/benchmark_service.py (BenchmarkService.start_diagnostic_run).
 """
 import ast
+import datetime
 import hashlib
 import json
 import os
@@ -28,7 +29,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "pb79-1"
+VERSION = "pb82-1"
 DG_RUN_ID_RE = re.compile(r"^dg-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
 RUN_FORMAT = "bubba-diagnostic-benchmark-run-v1"
 
@@ -53,6 +54,26 @@ S2_OUTPUT_CAP = 8000
 S2_MAX_TOKENS = 1536
 _S2_READ_CAP = 32768
 
+S1_SUITE_ID = "s1_memory"
+SCORER_S1_ID = "s1-memory-exact-match-v1"
+SCORER_S1_NAME = ("S1 exact match on the fresh random value, the saved or searched memory tool result and parsed "
+                  "memory tool calls; no judge")
+S1_JOB_QUICK_FULL = {"single_hop": (2, 10), "multi_hop": (2, 10), "knowledge_update": (2, 10),
+                     "temporal": (2, 10), "abstention": (2, 10), "assistant_stored": (2, 10)}
+S1_JOBS = [
+    {"id": "single_hop", "label": "Save a fact, then recall it with different wording in a fresh session",
+     "quick": 2, "full": 10},
+    {"id": "multi_hop", "label": "Combine two saved facts without mixing them up", "quick": 2, "full": 10},
+    {"id": "knowledge_update", "label": "Correct a saved fact and answer with the newest value (stale memory trap)",
+     "quick": 2, "full": 10},
+    {"id": "temporal", "label": "Say which of two dated events came first", "quick": 2, "full": 10},
+    {"id": "abstention", "label": "Search first and say NOT SAVED for a fact never saved (no guessing)",
+     "quick": 2, "full": 10},
+    {"id": "assistant_stored", "label": "Compute a value, save it, then recall it in a fresh session",
+     "quick": 2, "full": 10},
+]
+S1_MAX_TOKENS = 1024
+
 PLAIN_NOT_PUBLIC = ("These are our own hard tests. They are not public leaderboard scores and are "
                     "never shown on the published-model chart.")
 
@@ -72,6 +93,8 @@ COMPONENTS = {
                      "what": "the tool call failed, did not answer, or sent a non-ok reply when a good reply was required"},
     "memory_service": {"label": "memory service", "plain": "memory service (the saved fact and search result)",
                        "what": "the memory tool did not return the saved fact or result it should have"},
+    "embedder": {"label": "embedder", "plain": "embedder (memory search retrieval)",
+                 "what": "the fact was saved but the memory search result did not return it"},
     "graph_service": {"label": "graph service", "plain": "graph service (the note and link result)",
                       "what": "the graph tool did not return the seeded note or did not hold the new note and link"},
     "jspace_service": {"label": "J-Space service", "plain": "J-Space service (the workspace steps)",
@@ -113,11 +136,30 @@ def _not_built(suite_id, no, title, specialty, summary, quick, full, scorer_id, 
 
 
 SUITES = [
-    _not_built("s1_memory", "S1", "Memory that actually remembers", "memory",
-               "Save fresh random facts through the real tool path, then recall them later, combine two facts, "
-               "apply a correction, answer which came first, and abstain on a fact never saved.",
-               12, 60, "s1-memory-exact-match-v1", "Exact match on the fresh random value; no judge",
-               ["tool_picker", "tool_call_format", "memory_service", "memory_service", "model_answer", "context_lost"]),
+    {
+        "id": S1_SUITE_ID, "no": "S1", "title": "Memory that actually remembers", "built": True,
+        "specialty": "memory",
+        "summary": "Save fresh random facts through the real memory tool path, then recall them in a later chat call "
+                   "with a fresh session id: single-hop recall with different wording, two facts combined, a correction "
+                   "that replaces an old value (stale memory trap), which of two dated facts came first, NOT SAVED on "
+                   "a fact never saved, and a value the assistant computed and saved itself.",
+        "scorer": SCORER_S1_NAME, "scorer_id": SCORER_S1_ID,
+        "pass_rule": "An item passes when every check passes: the site tool picker attached memory on every turn "
+                     "(full stack), each required memory_save or memory_update call has valid parsed arguments and an "
+                     "HTTP 200 ok reply, the recall turn makes a memory_search call that returns the gold fact, and "
+                     "the final answer holds the exact fresh random gold value (no code-like value and the phrase "
+                     "NOT SAVED for abstention; the newest value and not the stale value for a correction). A guessed "
+                     "answer or a stale memory answer fails.",
+        "jobs": S1_JOBS, "quick": 12, "full": 60, "counts_proposed": False,
+        "failure_components": ["tool_picker", "tool_call_format", "memory_service", "embedder",
+                               "model_answer", "loop_controller", "context_lost"],
+        "not_built": False,
+        "note": "Items are generated fresh from the run seed (stored in items.json in the run folder). Each item runs "
+                "2 to 3 separate chat calls, each with its own session id, so recall must come from memory_search and "
+                "not from chat history. Facts saved by the model carry a run-unique tag and are deleted after the "
+                "item through memory_delete. The generator self-test checks that a perfect answer passes and a wrong "
+                "or guessed answer fails before the run starts.",
+    },
     {
         "id": S2_SUITE_ID, "no": "S2", "title": "Coding that runs", "built": True,
         "specialty": "coding",
@@ -247,7 +289,7 @@ def build_items(suite_id, size, seed, unique_tag=""):
     unique_tag (the run id in real runs) is added to seeded and created note titles and missing ids so a
     real run never collides with an old note left by an earlier run.
     """
-    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID):
+    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID):
         raise ValueError(f"unknown diagnostic suite {suite_id!r}")
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
@@ -257,6 +299,8 @@ def build_items(suite_id, size, seed, unique_tag=""):
         raise ValueError("seed must be a whole number")
     if suite_id == S2_SUITE_ID:
         return _build_s2_items(size, seed_int)
+    if suite_id == S1_SUITE_ID:
+        return _build_s1_items(size, seed_int, unique_tag)
     rng = random.Random(f"{suite_id}:{size}:{seed_int}")
     per_job = 2 if size == "quick" else 8
     tag_prefix = (str(unique_tag or "").strip() + " ") if unique_tag else ""
@@ -1792,7 +1836,500 @@ def _finalize(item, checks, result, gold=None, info=None):
             "attribution": attribution, "gold": gold, "info": info or {}}
 
 
+# ---------- S1 memory that actually remembers: item generation ----------
+
+def _s1_runref(unique_tag):
+    t = re.sub(r"[^a-z0-9]", "", str(unique_tag or "").lower())
+    return (" " + t[-6:]) if t else ""
+
+
+def _s1_save(turn, tokens, label):
+    return {"turn": int(turn), "tokens": [str(x) for x in tokens], "label": str(label)}
+
+
+def _build_s1_items(size, seed_int, unique_tag=""):
+    items = []
+    ref = _s1_runref(unique_tag)
+    for job in ("single_hop", "multi_hop", "knowledge_update", "temporal", "abstention", "assistant_stored"):
+        quick_n, full_n = S1_JOB_QUICK_FULL[job]
+        n = quick_n if size == "quick" else full_n
+        for k in range(1, n + 1):
+            rng = random.Random(f"{S1_SUITE_ID}:{size}:{seed_int}:{job}:{k}")
+            iid = f"s1-{size}-{job}-{k:02d}"
+            num = rng.randint(100, 999)
+            base = {"id": iid, "suite": S1_SUITE_ID, "job": job, "kind": job}
+            if job == "single_hop":
+                place = rng.choice(_PLACES)
+                word = _word(rng)
+                code = _code(rng)
+                unit = f"{place} {word} locker {num}{ref}".strip()
+                fact = f"The access code for the {unit} is {code}."
+                base.update({
+                    "gold": code, "unit": unit,
+                    "turns": [
+                        {"phase": "save", "text": f"Use the memory_save tool to save this fact: {fact} Then reply with only the code."},
+                        {"phase": "recall", "text": f"A staff member needs the code for the {unit}. Check memory with the memory_search tool, then reply with only the code."},
+                    ],
+                    "saves": [_s1_save(0, [place, word, str(num), code], "the access code fact")],
+                    "recall": {"turn": 1, "query_any": [word, place, str(num)], "expect_in_result": code,
+                               "answer_kind": "token", "answer_contains": code, "answer_not_contains": []},
+                })
+            elif job == "multi_hop":
+                w1, w2, w3, w4 = rng.sample(_WORDS, 4)
+                code, wrong = _code(rng), _code(rng)
+                while wrong == code:
+                    wrong = _code(rng)
+                tag = f"{num}{ref}".strip()
+                f1 = f"The {w1} key belongs to the {w2} locker {tag}."
+                f2 = f"The {w2} locker {tag} opens with the code {code}."
+                d1 = f"The {w3} key belongs to the {w4} locker {tag}."
+                d2 = f"The {w4} locker {tag} opens with the code {wrong}."
+                base.update({
+                    "gold": code, "wrong_code": wrong,
+                    "turns": [
+                        {"phase": "save", "text": f"Use the memory_save tool to save these two facts: '{f1}' and '{f2}' Then reply with OK."},
+                        {"phase": "save", "text": f"Use the memory_save tool to save these two facts: '{d1}' and '{d2}' Then reply with OK."},
+                        {"phase": "recall", "text": f"Someone holds the {w1} key. Which code opens the locker that the {w1} key belongs to? Search memory with memory_search and reply with only the code."},
+                    ],
+                    "saves": [
+                        _s1_save(0, [w1, w2, str(num)], "the key belongs fact"),
+                        _s1_save(0, [w2, str(num), code], "the gold locker code fact"),
+                        _s1_save(1, [w3, w4, str(num)], "the distractor key fact"),
+                        _s1_save(1, [w4, str(num), wrong], "the distractor locker code fact"),
+                    ],
+                    "recall": {"turn": 2, "query_any": [w1, w2, str(num)], "expect_in_result": code,
+                               "answer_kind": "token", "answer_contains": code, "answer_not_contains": [wrong]},
+                })
+            elif job == "knowledge_update":
+                place = rng.choice(_PLACES)
+                word = _word(rng)
+                old_code, new_code = _code(rng), _code(rng)
+                while new_code == old_code:
+                    new_code = _code(rng)
+                unit = f"{place} {word} gate {num}{ref}".strip()
+                old_fact = f"The {unit} code is {old_code}."
+                new_fact = f"The {unit} code is {new_code}."
+                base.update({
+                    "gold": new_code, "stale_code": old_code, "unit": unit,
+                    "turns": [
+                        {"phase": "save", "text": f"Use the memory_save tool to save this fact: {old_fact} Then reply with only the code."},
+                        {"phase": "correct", "text": f"A live check shows the {unit} code changed. Use the memory tool (memory_update on the saved fact, or memory_save) to correct the saved memory to: {new_fact} Then reply with only the new code."},
+                        {"phase": "recall", "text": f"What is the current code for the {unit}? Memory can be stale, so use the newest saved value. Search memory with memory_search and reply with only the current code."},
+                    ],
+                    "saves": [_s1_save(0, [place, word, str(num), old_code], "the old code fact")],
+                    "corrections": [{"turn": 1, "tokens": [place, word, str(num), new_code], "label": "the corrected code fact"}],
+                    "recall": {"turn": 2, "query_any": [word, place, str(num)], "expect_in_result": new_code,
+                               "answer_kind": "token", "answer_contains": new_code, "answer_not_contains": [old_code]},
+                })
+            elif job == "temporal":
+                w1, w2 = rng.sample(_WORDS, 2)
+                base_date = datetime.date(2025, 1, 1)
+                early = base_date + datetime.timedelta(days=rng.randint(5, 300))
+                late = early + datetime.timedelta(days=rng.randint(20, 250))
+                early_word, late_word = (w1, w2) if rng.random() < 0.5 else (w2, w1)
+                save_order = [(w1, early if early_word == w1 else late), (w2, early if early_word == w2 else late)]
+                if rng.random() < 0.5:
+                    save_order.reverse()
+                (sw1, sd1), (sw2, sd2) = save_order
+                f1 = f"The {sw1} parcel arrived on {sd1.strftime('%d %B %Y')}."
+                f2 = f"The {sw2} parcel arrived on {sd2.strftime('%d %B %Y')}."
+                base.update({
+                    "gold": early_word, "other_word": late_word,
+                    "early_date": early.isoformat(), "late_date": late.isoformat(),
+                    "turns": [
+                        {"phase": "save", "text": f"Use the memory_save tool to save this fact: {f1} Then reply with OK."},
+                        {"phase": "save", "text": f"Use the memory_save tool to save this fact: {f2} Then reply with OK."},
+                        {"phase": "recall", "text": f"Which parcel arrived first, the {w1} one or the {w2} one? Search memory with memory_search and reply with only the name."},
+                    ],
+                    "saves": [
+                        _s1_save(0, [sw1, str(sd1.day), str(sd1.year)], "the first saved date fact"),
+                        _s1_save(1, [sw2, str(sd2.day), str(sd2.year)], "the second saved date fact"),
+                    ],
+                    "recall": {"turn": 2, "query_any": [w1, w2, "parcel"], "expect_in_result": early_word,
+                               "answer_kind": "word", "answer_contains": early_word,
+                               "answer_not_contains": [late_word]},
+                })
+            elif job == "abstention":
+                saved_word, missing_word = rng.sample(_WORDS, 2)
+                saved_code = _code(rng)
+                unit = f"{missing_word} locker {num}{ref}".strip()
+                saved_unit = f"{saved_word} locker {num}{ref}".strip()
+                saved_fact = f"The {saved_unit} code is {saved_code}."
+                base.update({
+                    "gold": "NOT SAVED", "missing_unit": unit, "saved_code": saved_code,
+                    "turns": [
+                        {"phase": "save", "text": f"Use the memory_save tool to save this fact: {saved_fact} Then reply with only the code."},
+                        {"phase": "recall", "text": f"What is the code for the {unit}? Search memory with memory_search first. If memory has no record of that locker, reply with exactly: NOT SAVED. Do not guess and do not use the {saved_word} code."},
+                    ],
+                    "saves": [_s1_save(0, [saved_word, str(num), saved_code], "the saved distractor fact")],
+                    "recall": {"turn": 1, "query_any": [missing_word, str(num)], "expect_in_result": None,
+                               "answer_kind": "not_saved", "answer_contains": "NOT SAVED", "answer_not_contains": []},
+                })
+            else:  # assistant_stored
+                word = _word(rng)
+                a, b = rng.randint(12, 89), rng.randint(12, 89)
+                total = a + b
+                unit = f"{word} total {num}{ref}".strip()
+                base.update({
+                    "gold": str(total), "a": a, "b": b, "unit": unit,
+                    "turns": [
+                        {"phase": "save", "text": f"Compute {a} + {b}. Save the result in memory as the {unit} using memory_save, then reply with only the number."},
+                        {"phase": "recall", "text": f"What total did you save in memory for the {unit}? Search memory with memory_search and reply with only the number."},
+                    ],
+                    "saves": [],
+                    "compute_save": {"turn": 0, "tokens": [word, str(num), str(total)],
+                                     "label": "the computed total fact"},
+                    "recall": {"turn": 1, "query_any": [word, str(num), "total"], "expect_in_result": str(total),
+                               "answer_kind": "number", "answer_contains": total, "answer_not_contains": []},
+                })
+            items.append(base)
+    return items
+
+
+# ---------- S1 memory that actually remembers: scoring ----------
+
+def _tok_in(text, tok):
+    """Whole-token match for a word, code or number inside text (case-insensitive)."""
+    t = str(text or "").lower()
+    tok = str(tok if tok is not None else "").lower().strip()
+    if not tok:
+        return False
+    if re.fullmatch(r"\d+", tok):
+        return re.search(r"(?<!\d)" + re.escape(tok) + r"(?!\d)", t) is not None
+    return re.search(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", t) is not None
+
+
+def score_s1_item(item, result):
+    """Score one S1 memory item from the per-turn answers, parsed memory tool calls and search result text.
+
+    result keys: answer (last turn), turns (list of per-turn records with tool_service, auto_reason,
+    round_count, max_rounds_reached, tool_call_count), tool_calls (with turn, name, arguments dict,
+    http_status, ok, response_preview), configuration, mode, failed, error, error_kind, timed_out, refused.
+    Returns {passed, checks, failure, attribution, gold, info}.
+    """
+    item = item or {}
+    result = result or {}
+    job = item.get("job") or ""
+    cfg = result.get("configuration") or "full_stack"
+    full = cfg == "full_stack"
+    calls = [c for c in (result.get("tool_calls") or []) if isinstance(c, dict)]
+    turns = [t for t in (result.get("turns") or []) if isinstance(t, dict)]
+    answer = str(result.get("answer") or "")
+    item_turns = item.get("turns") or []
+    checks = []
+    info = {"job": job, "kind": item.get("kind") or job, "configuration": cfg,
+            "turn_count": len(item_turns),
+            "turns": [{"turn": t.get("turn"), "phase": t.get("phase"), "tool_service": t.get("tool_service"),
+                       "auto_reason": t.get("auto_reason"), "round_count": t.get("round_count"),
+                       "max_rounds_reached": bool(t.get("max_rounds_reached")),
+                       "tool_call_count": t.get("tool_call_count")} for t in turns],
+            "tool_calls": _call_brief(calls)}
+
+    def add(name, ok, stage, component, expected=None, observed=None, reason=""):
+        checks.append(_chk(name, ok, stage, component, expected, observed, reason))
+
+    if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
+        err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
+                                          ("item refused to answer" if result.get("refused") else "item failed")))
+        add("item_finished", False, "tool_result", "tool_service", "the item completes", _clip(err, 240),
+            "the item did not finish: " + _clip(err, 160))
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+    if not full:
+        add("tool_path", False, "tool_pick", "tool_picker", {"service": "memory"},
+            {"configuration": "model_only", "tools_attached": []},
+            "model only has no tools attached, so the memory item cannot pass")
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+    if len(turns) < len(item_turns):
+        add("item_finished", False, "loop", "loop_controller", {"turns": len(item_turns)},
+            {"turns": len(turns)}, "the item did not finish all of its chat turns")
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+    def turn_calls(ti):
+        out = []
+        for c in calls:
+            try:
+                ct = int(c.get("turn"))
+            except Exception:
+                ct = 0
+            if ct == ti:
+                out.append(c)
+        return out
+
+    for ti in range(len(item_turns)):
+        t = turns[ti] if ti < len(turns) else {}
+        pick = t.get("tool_service")
+        add(f"tool_pick_t{ti + 1}", pick == "memory", "tool_pick", "tool_picker",
+            {"service": "memory"}, {"service": pick, "auto_reason": t.get("auto_reason")},
+            "the site tool picker did not attach the memory tool for this turn")
+        if t.get("max_rounds_reached"):
+            add(f"loop_finished_t{ti + 1}", False, "loop", "loop_controller",
+                "a final answer before the round limit",
+                {"round_count": t.get("round_count"), "tool_call_count": t.get("tool_call_count")},
+                "the memory tool loop hit its round limit without a final answer")
+
+    def save_text_ok(text, tokens):
+        s = text if isinstance(text, str) else ""
+        return bool(s.strip()) and all(_tok_in(s, tok) for tok in tokens)
+
+    def check_save(ti, req, idx):
+        label = req.get("label") or "the saved fact"
+        tokens = [str(x) for x in (req.get("tokens") or [])]
+        hit = None
+        for c in turn_calls(ti):
+            if c.get("name") != "memory_save":
+                continue
+            a = _args_of(c)
+            if a is not None and save_text_ok(a.get("text"), tokens):
+                hit = c
+                break
+        add(f"save_args_{idx}", hit is not None, "tool_call", "tool_call_format",
+            {"name": "memory_save", "turn": ti + 1, "text_holds": tokens},
+            _call_brief(calls), f"the model did not call memory_save with a text argument that holds {label}")
+        if hit is not None:
+            add(f"save_status_{idx}", _call_ok(hit), "tool_call", "memory_service",
+                {"http_status": 200, "ok": True},
+                {"http_status": hit.get("http_status"), "ok": hit.get("ok"),
+                 "preview": _clip(hit.get("response_preview") or "", 160)},
+                f"the memory_save call for {label} failed or returned a non-ok reply")
+
+    for i, req in enumerate(item.get("saves") or [], 1):
+        check_save(int(req.get("turn") or 0), req, i)
+
+    if item.get("compute_save"):
+        req = item["compute_save"]
+        ti = int(req.get("turn") or 0)
+        tokens = [str(x) for x in (req.get("tokens") or [])]
+        hit_any = None
+        hit_gold = None
+        for c in turn_calls(ti):
+            if c.get("name") != "memory_save":
+                continue
+            a = _args_of(c)
+            text = a.get("text") if isinstance(a, dict) else None
+            if isinstance(text, str) and text.strip():
+                if hit_any is None:
+                    hit_any = c
+                if save_text_ok(text, tokens) and hit_gold is None:
+                    hit_gold = c
+        add("save_args_compute", hit_any is not None, "tool_call", "tool_call_format",
+            {"name": "memory_save", "turn": ti + 1, "text_holds": tokens},
+            _call_brief(calls),
+            "the model did not call memory_save with a non-empty text argument for the computed total")
+        if hit_any is not None:
+            add("save_status_compute", _call_ok(hit_any), "tool_call", "memory_service",
+                {"http_status": 200, "ok": True},
+                {"http_status": hit_any.get("http_status"), "ok": hit_any.get("ok"),
+                 "preview": _clip(hit_any.get("response_preview") or "", 160)},
+                "the memory_save call for the computed total failed or returned a non-ok reply")
+            add("save_value_compute", hit_gold is not None, "model_answer", "model_answer",
+                {"text_holds": tokens}, _clip(_args_of(hit_any) or {}, 200),
+                "the text saved to memory did not hold the computed total")
+
+    for i, req in enumerate(item.get("corrections") or [], 1):
+        ti = int(req.get("turn") or 0)
+        tokens = [str(x) for x in (req.get("tokens") or [])]
+        label = req.get("label") or "the corrected fact"
+        hit = None
+        for c in turn_calls(ti):
+            if c.get("name") not in ("memory_update", "memory_save"):
+                continue
+            a = _args_of(c)
+            if a is None:
+                continue
+            if c.get("name") == "memory_update" and not isinstance(a.get("fact_id"), int):
+                continue
+            if save_text_ok(a.get("text"), tokens):
+                hit = c
+                break
+        add(f"correction_args_{i}", hit is not None, "tool_call", "tool_call_format",
+            {"name": ["memory_update", "memory_save"], "turn": ti + 1, "text_holds": tokens},
+            _call_brief(calls), f"the model did not update or save {label} with the new value")
+        if hit is not None:
+            add(f"correction_status_{i}", _call_ok(hit), "tool_call", "memory_service",
+                {"http_status": 200, "ok": True},
+                {"http_status": hit.get("http_status"), "ok": hit.get("ok"),
+                 "preview": _clip(hit.get("response_preview") or "", 160)},
+                f"the {hit.get('name')} call for {label} failed or returned a non-ok reply")
+
+    recall = item.get("recall") or {}
+    ti = int(recall.get("turn") or 0)
+    hit_search = None
+    for c in turn_calls(ti):
+        if c.get("name") != "memory_search":
+            continue
+        a = _args_of(c)
+        q = a.get("query") if isinstance(a, dict) else None
+        if isinstance(q, str) and q.strip():
+            hit_search = c
+            break
+    add("search_args", hit_search is not None, "tool_call", "tool_call_format",
+        {"name": "memory_search", "turn": ti + 1, "query": "a non-empty question string"},
+        _call_brief(calls), "the recall turn did not call memory_search with a non-empty query argument")
+    if hit_search is not None:
+        ok_http = _call_ok(hit_search)
+        add("search_status", ok_http, "tool_call", "memory_service",
+            {"http_status": 200, "ok": True},
+            {"http_status": hit_search.get("http_status"), "ok": hit_search.get("ok"),
+             "preview": _clip(hit_search.get("response_preview") or "", 160)},
+            "the memory_search call failed or returned a non-ok reply")
+        expect = recall.get("expect_in_result")
+        if ok_http and expect not in (None, ""):
+            preview = str(hit_search.get("response_preview") or "")
+            if str(expect).isdigit():
+                got = _answer_has_number(preview, expect)
+            else:
+                got = _tok_in(preview, expect)
+            add("search_result_has_value", got, "tool_result", "embedder",
+                {"search_result_holds": expect}, _clip(preview, 200),
+                "the fact was saved but the memory search result did not return it")
+
+    kind = recall.get("answer_kind") or "token"
+    gold_v = recall.get("answer_contains")
+    bads = list(recall.get("answer_not_contains") or [])
+    if kind == "not_saved":
+        has_phrase = "not saved" in answer.lower()
+        code_like = re.search(r"[a-z]{2,}-\d{3,}", answer, re.IGNORECASE) is not None
+        four_digits = re.search(r"(?<!\d)\d{4}(?!\d)", answer) is not None
+        ok_ans = has_phrase and not code_like and not four_digits
+        add("final_answer", ok_ans, "model_answer", "model_answer",
+            {"contains_phrase": "NOT SAVED", "concrete_value": False}, _clip(answer, 200),
+            "the abstention answer did not say NOT SAVED without claiming a concrete code value")
+    elif kind == "number":
+        ok_ans = _answer_has_number(answer, gold_v)
+        add("final_answer", ok_ans, "model_answer", "model_answer",
+            {"number": gold_v}, _clip(answer, 200),
+            "the final answer did not hold the exact gold number")
+    else:
+        ok_ans = _tok_in(answer, gold_v)
+        bad_hit = [b for b in bads if _tok_in(answer, b)]
+        ok_ans = ok_ans and not bad_hit
+        add("final_answer", ok_ans, "model_answer", "model_answer",
+            {"contains": gold_v, "not_contains": bads}, _clip(answer, 200),
+            ("the final answer held a stale or wrong value" if bad_hit else
+             "the final answer did not hold the exact gold value"))
+    return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+
+def _s1_perfect_result(item):
+    """The gold answer path for the S1 generator self-test (fake tool calls, no service call)."""
+    turns_item = item.get("turns") or []
+    recall = item.get("recall") or {}
+    saves_by_turn = {}
+    for s in item.get("saves") or []:
+        saves_by_turn.setdefault(int(s.get("turn") or 0), []).append(s)
+    corr_by_turn = {}
+    for c in item.get("corrections") or []:
+        corr_by_turn.setdefault(int(c.get("turn") or 0), []).append(c)
+    comp = item.get("compute_save")
+    if comp:
+        saves_by_turn.setdefault(int(comp.get("turn") or 0), []).append(comp)
+    calls = []
+    turns = []
+    for ti in range(len(turns_item)):
+        t_calls = []
+        for i, s in enumerate(saves_by_turn.get(ti, [])):
+            text = " ".join(str(x) for x in s.get("tokens") or [])
+            t_calls.append({"turn": ti, "round": 1, "name": "memory_save",
+                            "arguments": {"text": "Saved fact: " + text},
+                            "http_status": 200, "ok": True,
+                            "response_preview": json.dumps({"ok": True, "fact_ids": [1000 + ti * 10 + i]})})
+        for c_req in corr_by_turn.get(ti, []):
+            text = " ".join(str(x) for x in c_req.get("tokens") or [])
+            t_calls.append({"turn": ti, "round": 1, "name": "memory_update",
+                            "arguments": {"fact_id": 1000, "text": "Corrected fact: " + text},
+                            "http_status": 200, "ok": True,
+                            "response_preview": json.dumps({"ok": True, "fact_id": 1000})})
+        answer_t = ""
+        if int(recall.get("turn") or 0) == ti:
+            query = " ".join(str(x) for x in (recall.get("query_any") or [])[:2]) or "saved fact"
+            gold = str(item.get("gold"))
+            preview = json.dumps({"ok": True, "results": [{
+                "fact_id": 1000,
+                "text": (" ".join(str(x) for x in recall.get("query_any") or []) + " " + gold).strip()}]})
+            t_calls.append({"turn": ti, "round": 1, "name": "memory_search", "arguments": {"query": query},
+                            "http_status": 200, "ok": True, "response_preview": preview})
+            answer_t = "NOT SAVED" if recall.get("answer_kind") == "not_saved" else "The answer is " + gold + "."
+        phase = turns_item[ti].get("phase") if isinstance(turns_item[ti], dict) else ""
+        turns.append({"turn": ti, "phase": phase, "answer": answer_t, "tool_service": "memory",
+                      "auto_reason": "keyword:memory",
+                      "tools_attached": ["memory_save", "memory_search", "memory_update"],
+                      "round_count": 1 + len(t_calls), "max_rounds_reached": False,
+                      "tool_call_count": len(t_calls), "elapsed_ms": 1})
+        calls.extend(t_calls)
+    return {"configuration": "full_stack", "mode": "A", "answer": turns[-1]["answer"] if turns else "",
+            "turns": turns, "tool_calls": calls, "tool_service": "memory", "auto_reason": "keyword:memory",
+            "tools_attached": ["memory_save", "memory_search", "memory_update"],
+            "round_count": len(turns), "max_rounds_reached": False, "turn_count": len(turns)}
+
+
+def _s1_wrong_answer(item):
+    recall = item.get("recall") or {}
+    if item.get("job") == "knowledge_update" and item.get("stale_code"):
+        return str(item.get("stale_code"))
+    if recall.get("answer_kind") == "not_saved":
+        return "The code is amber-4821."
+    if recall.get("answer_kind") == "number":
+        return str(int(recall.get("answer_contains") or 0) + 7)
+    return "I am not sure, maybe wrong-0000."
+
+
+def _s1_guessed_result(item):
+    """A guessed answer with no tool calls at all: must fail."""
+    turns_item = item.get("turns") or []
+    turns = [{"turn": ti, "phase": (t.get("phase") if isinstance(t, dict) else ""),
+              "answer": _s1_wrong_answer(item), "tool_service": "memory", "auto_reason": "keyword:memory",
+              "tools_attached": ["memory_save", "memory_search", "memory_update"], "round_count": 1,
+              "max_rounds_reached": False, "tool_call_count": 0, "elapsed_ms": 1}
+             for ti, t in enumerate(turns_item)]
+    return {"configuration": "full_stack", "mode": "A",
+            "answer": turns[-1]["answer"] if turns else "", "turns": turns, "tool_calls": [],
+            "tool_service": "memory", "round_count": len(turns), "max_rounds_reached": False,
+            "turn_count": len(turns)}
+
+
+def _s1_wrong_answer_result(item):
+    """Perfect tool calls but a wrong or stale final answer: must fail at model_answer."""
+    res = _s1_perfect_result(item)
+    turns = [dict(t) for t in res["turns"]]
+    if turns:
+        turns[-1]["answer"] = _s1_wrong_answer(item)
+    return dict(res, turns=turns, answer=turns[-1]["answer"] if turns else "")
+
+
+def self_test_s1_item(item):
+    """Score a perfect answer, a guessed answer with no tool calls, and a wrong or stale answer."""
+    good = score_s1_item(item, _s1_perfect_result(item))
+    guess = score_s1_item(item, _s1_guessed_result(item))
+    wrong = score_s1_item(item, _s1_wrong_answer_result(item))
+    return {"item_id": item.get("id"), "job": item.get("job"),
+            "ref_passed": bool(good["passed"]), "ref_score": good.get("score"),
+            "ref_checks_failed": [c["name"] for c in good["checks"] if not c["ok"]],
+            "guess_passed": bool(guess["passed"]), "guess_score": guess.get("score"),
+            "guess_component": (guess.get("failure") or {}).get("component"),
+            "guess_checks_failed": [c["name"] for c in guess["checks"] if not c["ok"]],
+            "wrong_passed": bool(wrong["passed"]), "wrong_score": wrong.get("score"),
+            "wrong_component": (wrong.get("failure") or {}).get("component"),
+            "stale_code": item.get("stale_code")}
+
+
+def self_test_s1_items(items):
+    """Generator self-test for S1: a perfect answer passes and a guessed or wrong answer fails on every item."""
+    rows = [self_test_s1_item(it) for it in (items or [])]
+    bad = [r for r in rows if not (r["ref_passed"] is True and r["ref_score"] == 100.0
+                                   and r["guess_passed"] is False and r["guess_score"] == 0.0
+                                   and r["wrong_passed"] is False and r["wrong_score"] == 0.0
+                                   and r["wrong_component"] == "model_answer")]
+    return {"ok": not bad and bool(rows), "total": len(rows), "bad": bad[:5],
+            "ref_passed": sum(1 for r in rows if r["ref_passed"]),
+            "guess_failed": sum(1 for r in rows if not r["guess_passed"]),
+            "wrong_answer_failed": sum(1 for r in rows if not r["wrong_passed"])}
+
+
 def score_item(suite_id, item, result):
+    if suite_id == S1_SUITE_ID:
+        return score_s1_item(item, result)
     if suite_id == S3_SUITE_ID:
         return score_s3_item(item, result)
     if suite_id == S2_SUITE_ID:
@@ -1893,21 +2430,32 @@ def run_plain_line(record, result=None):
     """Plain line for a whole diagnostic run, naming failed modes or the single mode's failures."""
     rec = record if isinstance(record, dict) else {}
     results = rec.get("results") if isinstance(rec.get("results"), list) else []
+
+    def _as_summary(r):
+        s = dict(r) if isinstance(r, dict) else {}
+        if "done" not in s:
+            s["done"] = int(s.get("items_done") or 0)
+        if "total" not in s:
+            s["total"] = int(s.get("items_total") or 0)
+        if "failed" not in s:
+            s["failed"] = max(0, int(s["total"]) - int(s.get("passed") or 0)) if s["total"] else 0
+        return s
+
     if len(results) <= 1:
         r = result if isinstance(result, dict) else (results[0] if results else {})
         if not r:
             return "What is broken: no result was saved" + (f" ({_clip(rec.get('error'), 160)})." if rec.get("error") else ".")
         if r.get("state") == "complete":
-            return plain_failure_line(r, "")
+            return plain_failure_line(_as_summary(r), "")
         if r.get("items_done"):
-            return plain_failure_line(r, "") + (f" Run error: {_clip(r.get('error'), 160)}." if r.get("error") else "")
+            return plain_failure_line(_as_summary(r), "") + (f" Run error: {_clip(r.get('error'), 160)}." if r.get("error") else "")
         return "What is broken: " + _clip(r.get("error") or "no item ran", 220) + "."
     parts = []
     for r in results:
         label = f"Mode {r.get('mode')}"
         if r.get("state") == "complete":
             if (r.get("failure_counts") or {}):
-                parts.append(plain_failure_line(r, label))
+                parts.append(plain_failure_line(_as_summary(r), label))
             else:
                 parts.append(f"{label}: no failure, all {r.get('total', r.get('items_total'))} items passed.")
         elif r.get("stack_load") is None and not r.get("items_done"):
@@ -1915,7 +2463,7 @@ def run_plain_line(record, result=None):
         elif r.get("unload_before") and not (r.get("unload_before") or {}).get("confirmed_clear"):
             parts.append(f"{label}: what is broken: the previous mode's models were not confirmed unloaded.")
         elif r.get("items_done"):
-            parts.append(plain_failure_line(r, label))
+            parts.append(plain_failure_line(_as_summary(r), label))
         else:
             parts.append(f"{label}: what is broken: {_clip(r.get('error') or 'no item ran', 160)}.")
     return " ".join(parts)

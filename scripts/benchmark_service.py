@@ -3913,6 +3913,11 @@ class BenchmarkService:
         expected_n = suite["quick"] if size == "quick" else suite["full"]
         if len(items) != expected_n:
             raise RuntimeError(f"diagnostic suite {suite_id} generated {len(items)} items, expected {expected_n}")
+        if suite_id == dg.S1_SUITE_ID:
+            st_s1 = dg.self_test_s1_items(items)
+            if not st_s1.get("ok"):
+                raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
+                                   f"{st_s1.get('bad')}")
         try:
             self._register_run(run_id, False)
         except BenchmarkBusy as e:
@@ -3930,7 +3935,8 @@ class BenchmarkService:
             items_path.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
         meta = dict(self.stack_meta or {})
         is_s2 = suite_id == dg.S2_SUITE_ID
-        diag_max = dg.S2_MAX_TOKENS if is_s2 else 512
+        is_s1 = suite_id == dg.S1_SUITE_ID
+        diag_max = dg.S2_MAX_TOKENS if is_s2 else (dg.S1_MAX_TOKENS if is_s1 else 512)
         if full_stack and mode == "all":
             mode_name = "All four modes (A, B, C, D)"
             run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, all four modes (A, B, C, D)"
@@ -3953,6 +3959,9 @@ class BenchmarkService:
                             "recall apply) with thinking on; the same items run once per mode")
             if is_s2:
                 prompt_style += "; the code in each reply is run against the item's hidden tests in a fresh temp folder with a hard timeout"
+            if is_s1:
+                prompt_style += ("; each item runs 2 to 3 separate chat calls with separate session ids, so recall "
+                                 "must come from the memory tools, not chat history")
             ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
                         "config/llama-swap.yaml.")
         elif full_stack:
@@ -3973,6 +3982,9 @@ class BenchmarkService:
                             "recall apply) with thinking on")
             if is_s2:
                 prompt_style += "; the code in each reply is run against the item's hidden tests in a fresh temp folder with a hard timeout"
+            if is_s1:
+                prompt_style += ("; each item runs 2 to 3 separate chat calls with separate session ids, so recall "
+                                 "must come from the memory tools, not chat history")
             ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
                         "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
                         "auto-picked, that service's tool schemas and tool results to the messages.")
@@ -3990,6 +4002,9 @@ class BenchmarkService:
             prompt_style = "Each item prompt is sent to the bare model with thinking on and no tools"
             if is_s2:
                 prompt_style += "; the code in each reply is run against the item's hidden tests in a fresh temp folder with a hard timeout"
+            if is_s1:
+                prompt_style += ("; each item runs 2 to 3 separate chat calls with separate session ids, so recall "
+                                 "must come from the memory tools, not chat history")
             ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
         if is_s2:
             settings["code_test_timeout_s"] = dg.S2_TEST_TIMEOUT_S
@@ -3997,6 +4012,12 @@ class BenchmarkService:
             settings["code_test_folder"] = "fresh temp folder per item under logs/tmp, deleted after the item"
             settings["code_test_runner"] = "child python process (-B -E -s -X utf8), killed on timeout, output capped"
             settings["code_test_checks"] = "existing tests pass, new hidden tests pass, forbidden files unchanged, protected functions byte-identical"
+        if is_s1:
+            settings["memory_turns"] = ("each item runs 2 to 3 separate chat calls, each with its own session id, so "
+                                        "recall must come from memory_search and not chat history")
+            settings["memory_truth_rule"] = ("memory is evidence, not truth: a correction or live value beats an older "
+                                             "saved record; a fact never saved must get NOT SAVED")
+            settings["memory_cleanup"] = "memory facts the model saved are deleted after each item through the memory_delete tool"
         record = {
             "format": dg.RUN_FORMAT, "kind": ("diagnostic_sweep" if (full_stack and mode == "all") else "diagnostic"),
             "run_id": run_id, "created": created_iso, "updated": created_iso,
@@ -4029,14 +4050,19 @@ class BenchmarkService:
                                 "with a hard timeout; pass needs the existing tests, the new hidden tests, unchanged "
                                 "forbidden files and byte-identical protected functions. Not a public benchmark scorer."
                                 if is_s2 else
-                                "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer.")},
+                                ("Deterministic exact match on fresh random gold values plus parsed memory tool calls "
+                                 "and the memory search result text (no judge). Not a public benchmark scorer."
+                                 if is_s1 else
+                                 "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer."))},
             "project_commit": self._git_commit(),
             "diagnostic": {"not_public": True, "note": dg.PLAIN_NOT_PUBLIC,
                            "items_sha256": dg.items_sha256(items),
                            "items_file": str(run_dir / "items.json"),
                            "scratch_note": ("Each item's code runs against hidden tests in a fresh temp folder under logs/tmp with a hard timeout; the folder is deleted after the item. Nothing is written into the project folder."
                                             if is_s2 else
-                                            "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too.")},
+                                            ("Facts are saved through the real memory tool path with a run-unique tag; memory facts the model created are deleted after each item through memory_delete."
+                                             if is_s1 else
+                                             "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too."))},
             "label": label, "resumed_from": int(resume_rec.get("items_done") or 0) if resume_rec else 0,
             "state": "running", "error": None,
             "items_done": 0, "items_total": len(items) * len(modes), "passed": 0, "correct": 0,
@@ -4061,6 +4087,7 @@ class BenchmarkService:
         total_all = n_per_mode * len(letters)
         model_all = record.get("mode_model") or ""
         is_s2 = suite_id == dg.S2_SUITE_ID
+        is_s1 = suite_id == dg.S1_SUITE_ID
         item_max_tokens = int((record.get("settings") or {}).get("max_tokens") or 512)
 
         def _key(l):
@@ -4263,37 +4290,111 @@ class BenchmarkService:
                                        + str((seed_info or {}).get("error") or "unknown error"))
                                 row = self._diag_make_failed_row(it, k, configuration, err, error_kind="tool")
                         if row is None:
-                            messages = [{"role": "user", "content": it["prompt"]}]
-                            if full_stack:
-                                try:
-                                    content, elapsed_ms, info = self._diag_stack_chat(
-                                        model_l, messages, item_max_tokens, record["timings"], k, session)
-                                    result = {"answer": content, "tool_calls": info.get("tool_calls") or [],
-                                              "configuration": configuration, "mode": k,
-                                              "tool_service": info.get("tool_service"),
-                                              "auto_reason": info.get("auto_reason"),
-                                              "tools_attached": info.get("tools_attached"),
-                                              "round_count": info.get("round_count"),
-                                              "max_rounds_reached": bool(info.get("max_rounds_reached")),
-                                              "elapsed_ms": elapsed_ms, "info": info}
-                                except BenchmarkCancelled:
-                                    raise
-                                except Exception as e:
-                                    msg = f"{type(e).__name__}: {e}"
-                                    ek = "tool" if ("tool" in msg.lower() or "service" in msg.lower()) else "route"
-                                    row = self._diag_make_failed_row(it, k, configuration, msg, error_kind=ek)
+                            turn_list = it.get("turns") if isinstance(it.get("turns"), list) else None
+                            if turn_list:
+                                all_calls = []
+                                turn_rows = []
+                                answers = []
+                                last_info = {}
+                                total_elapsed = 0
+                                for ti, t_any in enumerate(turn_list):
+                                    t_text = t_any.get("text") if isinstance(t_any, dict) else str(t_any)
+                                    t_phase = (t_any.get("phase") if isinstance(t_any, dict) else "") or ""
+                                    t_session = f"{session}-t{ti + 1}"
+                                    t_messages = [{"role": "user", "content": str(t_text or "")}]
+                                    if full_stack:
+                                        try:
+                                            content, elapsed_ms, t_info = self._diag_stack_chat(
+                                                model_l, t_messages, item_max_tokens, record["timings"], k, t_session)
+                                        except BenchmarkCancelled:
+                                            raise
+                                        except Exception as e:
+                                            msg = f"{type(e).__name__}: {e}"
+                                            ek = "tool" if ("tool" in msg.lower() or "service" in msg.lower()) else "route"
+                                            row = self._diag_make_failed_row(it, k, configuration,
+                                                                             f"turn {ti + 1}: {msg}", error_kind=ek)
+                                            break
+                                        t_calls = []
+                                        for c in (t_info.get("tool_calls") or []):
+                                            if not isinstance(c, dict):
+                                                continue
+                                            cc = dict(c)
+                                            cc["turn"] = ti
+                                            t_calls.append(cc)
+                                            all_calls.append(cc)
+                                        t_answer = str(content)
+                                        turn_rows.append({"turn": ti, "phase": t_phase, "answer": t_answer[:1000],
+                                                          "tool_service": t_info.get("tool_service"),
+                                                          "auto_reason": t_info.get("auto_reason"),
+                                                          "tools_attached": t_info.get("tools_attached"),
+                                                          "round_count": t_info.get("round_count"),
+                                                          "max_rounds_reached": bool(t_info.get("max_rounds_reached")),
+                                                          "tool_call_count": len(t_calls), "elapsed_ms": elapsed_ms})
+                                        answers.append(t_answer)
+                                        total_elapsed += int(elapsed_ms or 0)
+                                        last_info = t_info
+                                    else:
+                                        try:
+                                            content, elapsed_ms, _tm = self._public_chat(model_l, t_messages, item_max_tokens, record["timings"])
+                                        except BenchmarkCancelled:
+                                            raise
+                                        except Exception as e:
+                                            row = self._diag_make_failed_row(it, k, configuration,
+                                                                             f"turn {ti + 1}: {type(e).__name__}: {e}",
+                                                                             error_kind="route")
+                                            break
+                                        t_answer = str(content)
+                                        turn_rows.append({"turn": ti, "phase": t_phase, "answer": t_answer[:1000],
+                                                          "tool_service": None, "auto_reason": None,
+                                                          "tools_attached": [], "round_count": 1,
+                                                          "max_rounds_reached": False, "tool_call_count": 0,
+                                                          "elapsed_ms": elapsed_ms})
+                                        answers.append(t_answer)
+                                        total_elapsed += int(elapsed_ms or 0)
+                                if row is None:
+                                    combined_info = dict(last_info) if isinstance(last_info, dict) else {}
+                                    combined_info["tool_calls"] = list(all_calls)
+                                    result = {"answer": answers[-1] if answers else "", "answers": answers,
+                                              "turns": turn_rows, "turn_count": len(turn_rows),
+                                              "tool_calls": list(all_calls), "configuration": configuration, "mode": k,
+                                              "tool_service": combined_info.get("tool_service"),
+                                              "auto_reason": combined_info.get("auto_reason"),
+                                              "tools_attached": combined_info.get("tools_attached"),
+                                              "round_count": sum(int(x.get("round_count") or 0) for x in turn_rows),
+                                              "max_rounds_reached": any(bool(x.get("max_rounds_reached")) for x in turn_rows),
+                                              "elapsed_ms": total_elapsed, "info": combined_info}
                             else:
-                                try:
-                                    content, elapsed_ms, _tm = self._public_chat(model_l, messages, item_max_tokens, record["timings"])
-                                    result = {"answer": content, "tool_calls": [], "configuration": configuration,
-                                              "mode": "", "tool_service": None, "auto_reason": None,
-                                              "tools_attached": [], "round_count": 1,
-                                              "max_rounds_reached": False, "elapsed_ms": elapsed_ms}
-                                except BenchmarkCancelled:
-                                    raise
-                                except Exception as e:
-                                    row = self._diag_make_failed_row(it, k, configuration,
-                                                                     f"{type(e).__name__}: {e}", error_kind="route")
+                                messages = [{"role": "user", "content": it["prompt"]}]
+                                if full_stack:
+                                    try:
+                                        content, elapsed_ms, info = self._diag_stack_chat(
+                                            model_l, messages, item_max_tokens, record["timings"], k, session)
+                                        result = {"answer": content, "tool_calls": info.get("tool_calls") or [],
+                                                  "configuration": configuration, "mode": k,
+                                                  "tool_service": info.get("tool_service"),
+                                                  "auto_reason": info.get("auto_reason"),
+                                                  "tools_attached": info.get("tools_attached"),
+                                                  "round_count": info.get("round_count"),
+                                                  "max_rounds_reached": bool(info.get("max_rounds_reached")),
+                                                  "elapsed_ms": elapsed_ms, "info": info}
+                                    except BenchmarkCancelled:
+                                        raise
+                                    except Exception as e:
+                                        msg = f"{type(e).__name__}: {e}"
+                                        ek = "tool" if ("tool" in msg.lower() or "service" in msg.lower()) else "route"
+                                        row = self._diag_make_failed_row(it, k, configuration, msg, error_kind=ek)
+                                else:
+                                    try:
+                                        content, elapsed_ms, _tm = self._public_chat(model_l, messages, item_max_tokens, record["timings"])
+                                        result = {"answer": content, "tool_calls": [], "configuration": configuration,
+                                                  "mode": "", "tool_service": None, "auto_reason": None,
+                                                  "tools_attached": [], "round_count": 1,
+                                                  "max_rounds_reached": False, "elapsed_ms": elapsed_ms}
+                                    except BenchmarkCancelled:
+                                        raise
+                                    except Exception as e:
+                                        row = self._diag_make_failed_row(it, k, configuration,
+                                                                         f"{type(e).__name__}: {e}", error_kind="route")
                         if row is None and result is not None:
                             if it.get("kind") == "graph_loop":
                                 result["state_check"] = self._diag_verify_loop(it)
@@ -4338,6 +4439,9 @@ class BenchmarkService:
                                                       "sha256": f.get("sha256")}
                                                      for f in (s2x.get("files") or []) if isinstance(f, dict)]
                                 row["gold"] = sc.get("gold")
+                            if is_s1:
+                                row["turns"] = result.get("turns") or []
+                                row["turn_count"] = result.get("turn_count")
                     except BenchmarkCancelled:
                         raise
                     except Exception as e:
