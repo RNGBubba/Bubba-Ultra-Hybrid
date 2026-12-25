@@ -1606,6 +1606,7 @@ function initBenchmarks() {
   loadBenchmarkRuns();
   loadBmProgress();
   loadPublicBench();
+  loadDiagBench();
 }
 
 function bmProgressTitle(p) {
@@ -1737,7 +1738,7 @@ function renderBmProgress(p) {
   const box = $('#bm-progress');
   if (!box) return;
   if (!p) { box.hidden = true; return; }
-  if (p.kind === 'public_bench') { box.hidden = true; return; }
+  if (p.kind === 'public_bench' || p.kind === 'diagnostic') { box.hidden = true; return; }
   const st = p.state || 'running';
   box.hidden = false;
   box.className = 'bm-progress is-' + st;
@@ -1841,9 +1842,14 @@ async function loadBmProgress() {
     state.bmProgress = next;
     renderBmProgress(next);
     renderPublicProgress(next);
+    renderDiagProgress(next);
     if (next && next.kind === 'public_bench' && (next.state === 'complete' || next.state === 'stopped' || next.state === 'failed')
         && (!prev || prev.run_id !== next.run_id || prev.state !== next.state)) {
       loadPublicBench(true);
+    }
+    if (next && next.kind === 'diagnostic' && (next.state === 'complete' || next.state === 'stopped' || next.state === 'failed')
+        && (!prev || prev.run_id !== next.run_id || prev.state !== next.state)) {
+      loadDiagBench(true);
     }
   } catch (e) {
     // Keep the last block drawn; the next light poll tries again.
@@ -1857,6 +1863,7 @@ function bmProgressFromResponse(res) {
     state.bmProgress = res.progress;
     renderBmProgress(res.progress);
     renderPublicProgress(res.progress);
+    renderDiagProgress(res.progress);
   }
 }
 
@@ -2876,6 +2883,442 @@ async function startPublicRun(resumeId) {
   }
 }
 
+/* ---------------- Diagnostic benchmarks (pass 77) ---------------- */
+
+function dgSuiteId() {
+  const sel = $('#dg-suite');
+  return (sel && sel.value) || state.dgSuite || 's3_tools';
+}
+
+function dgConfig() {
+  const sel = $('#dg-config');
+  return sel ? sel.value : 'full_stack';
+}
+
+function renderDiagProgress(p) {
+  const box = $('#dg-progress');
+  if (!box) return;
+  if (!p || p.kind !== 'diagnostic') { box.hidden = true; return; }
+  const st = p.state || 'running';
+  const d = p.public || {};
+  box.hidden = false;
+  box.className = 'bm-progress pb-progress dg-progress is-' + st;
+  const bits = ['Diagnostic', (d.suite_no ? d.suite_no + ' ' : '') + (d.suite_title || ''), d.size_label || d.size || ''];
+  if (d.configuration === 'full_stack') {
+    bits.push(d.mode === 'all' ? 'All four modes (A, B, C, D)' : ('Mode ' + (d.mode || '?') + (d.mode_name ? ': ' + d.mode_name : '')));
+  } else {
+    bits.push('Model only');
+  }
+  const title = $('#dg-progress-title');
+  if (title) title.textContent = bits.filter(Boolean).join(' · ') + (st === 'complete' ? ' · done' : '');
+  const pill = $('#dg-progress-pill');
+  if (pill) {
+    const names = { running: 'running', complete: 'done', stopped: 'stopped', failed: 'failed' };
+    pill.textContent = names[st] || st;
+    pill.className = 'bm-progress-pill is-' + st;
+  }
+  const pct = Math.max(0, Math.min(100, Number(p.percent || 0)));
+  const fill = $('#dg-progress-fill');
+  if (fill) fill.style.width = pct.toFixed(1) + '%';
+  const bar = $('#dg-progress-bar');
+  if (bar) {
+    bar.setAttribute('aria-valuenow', String(pct));
+    bar.className = 'bm-progress-bar is-' + st;
+  }
+  const nowEl = $('#dg-progress-now');
+  if (nowEl) {
+    nowEl.textContent = st === 'running' ? (p.now_text || '') : '';
+    nowEl.hidden = !nowEl.textContent;
+  }
+  const countEl = $('#dg-progress-count');
+  if (countEl) {
+    countEl.textContent = `${p.checks_done} of ${p.checks_total} items done`
+      + (st === 'running' ? '' : `, ${p.checks_passed} passed`);
+  }
+  const metaEl = $('#dg-progress-meta');
+  if (metaEl) {
+    const mbits = ['elapsed ' + (p.elapsed_text || '0 s')];
+    if (st === 'running') {
+      if (p.eta_kind === 'measured' && p.avg_item_s !== null && p.avg_item_s !== undefined) {
+        mbits.push('estimate: ' + (p.eta_text || '') + (p.finish_at_text ? ', finish about ' + p.finish_at_text : ''));
+        mbits.push(p.avg_item_text || ('measured average ' + p.avg_item_s + ' s per item'));
+      } else {
+        mbits.push('estimating time left: the estimate starts after 2 items finish');
+      }
+    } else if (p.avg_item_s !== null && p.avg_item_s !== undefined) {
+      mbits.push(p.avg_item_text || '');
+    }
+    metaEl.textContent = mbits.join(' · ');
+  }
+  const modesEl = $('#dg-progress-modes');
+  if (modesEl) {
+    const modes = Array.isArray(p.modes) ? p.modes : [];
+    const showModes = Boolean(d.sweep) && modes.length > 0;
+    modesEl.hidden = !showModes;
+    modesEl.textContent = '';
+    if (showModes) {
+      modes.forEach((m, i) => {
+        if (i > 0) modesEl.append(el('li', { class: 'bm-progress-step bm-progress-step-switch', 'aria-hidden': 'true' }, 'unload + check GPU clear'));
+        const ms = m.state === 'running' ? 'running' : m.state === 'done' ? 'done' : m.state === 'failed' ? 'failed' : m.state === 'stopped' ? 'stopped' : 'waiting';
+        modesEl.append(el('li', { class: 'bm-progress-step is-' + (ms === 'failed' ? 'stopped' : ms) },
+          `Mode ${m.id} ${ms} (${m.checks_done || 0} of ${m.checks_total || 0} items)`));
+      });
+    }
+  }
+  const sw = $('#dg-progress-note');
+  if (sw) {
+    const note = (d.sweep && st === 'running') ? (p.modes_note || '') : '';
+    sw.textContent = note;
+    sw.hidden = !note;
+  }
+  const stallEl = $('#dg-progress-stall');
+  if (stallEl) {
+    const stalled = Boolean(p.stall && p.stall.stalled && st === 'running');
+    stallEl.textContent = stalled ? (p.stall.text || '') : '';
+    stallEl.hidden = !stalled;
+  }
+  const fin = $('#dg-progress-finish');
+  if (fin) {
+    fin.textContent = p.finish_text || '';
+    fin.hidden = !fin.textContent;
+    fin.className = 'bm-progress-finish is-' + st;
+  }
+  const saved = $('#dg-progress-saved');
+  if (saved) {
+    const dir = p.results_dir || '';
+    if (st !== 'running' && dir) {
+      saved.textContent = `Results saved in ${dir} (run.json and run.md).`;
+      saved.hidden = false;
+    } else {
+      saved.textContent = '';
+      saved.hidden = true;
+    }
+  }
+}
+
+async function loadDiagBench() {
+  if (state.siteClosing || state.siteClosed || state.diagBusy) return;
+  state.diagBusy = true;
+  try {
+    const data = await fetchJson('/api/benchmarks/diagnostic', {}, 10000);
+    state.diag = data;
+    state.diagLoaded = true;
+    renderDiag();
+  } catch (e) {
+    const box = $('#dg-ready');
+    if (box) {
+      box.className = 'pb-ready is-wait';
+      box.textContent = 'Could not read diagnostic suites: ' + (e.message || e);
+    }
+  } finally {
+    state.diagBusy = false;
+  }
+}
+
+function dgSyncFields() {
+  const full = dgConfig() === 'full_stack';
+  const modeField = $('#dg-mode-field');
+  if (modeField) modeField.hidden = !full;
+  const modelField = $('#dg-model-field');
+  if (modelField) modelField.hidden = full;
+  const cnote = $('#dg-run-note');
+  if (cnote) {
+    cnote.textContent = full
+      ? 'Full stack: each item goes through the site chat path with the chosen mode (system prompt, keyword tool picker, tools and memory recall). Pick All four modes to run A, then B, then C, then D in one run.'
+      : 'Model only: each item goes straight to the bare model with no tools. Tool items fail honestly with the tool picker component because no tools are attached.';
+  }
+}
+
+function dgUpdateNote() {
+  const box = $('#dg-ready');
+  const data = state.diag || {};
+  const suite = (data.suites || []).find(s => s.id === dgSuiteId());
+  const runBtn = $('#dg-run');
+  if (!box || !suite) return;
+  if (suite.built === false) {
+    box.className = 'pb-ready is-wait';
+    box.textContent = '';
+    const size = $('#dg-size') ? $('#dg-size').value : 'quick';
+    box.append(el('strong', {}, `${suite.no} ${suite.title}: not built yet. `),
+      el('span', {}, `${size === 'full' ? 'Full' : 'Quick'} plan ${size === 'full' ? suite.full : suite.quick} items. ${suite.note || 'No items are written yet, so this suite cannot run.'}`));
+    if (runBtn && !state.dgRunning) runBtn.disabled = true;
+    return;
+  }
+  if (runBtn && !state.dgRunning) runBtn.disabled = false;
+  const size = $('#dg-size') ? $('#dg-size').value : 'quick';
+  const cfg = dgConfig();
+  const mode = $('#dg-mode') ? $('#dg-mode').value : '';
+  const mi = (data.modes || []).find(m => m.id === mode);
+  const n = size === 'full' ? suite.full : suite.quick;
+  let where = 'Model only';
+  if (cfg === 'full_stack') {
+    where = mode === 'all' ? 'All four modes (A, B, C, D)' : (mi ? `Mode ${mode}: ${mi.name} (model ${mi.primary})` : ('Mode ' + (mode || '?')));
+  }
+  box.className = 'pb-ready';
+  box.textContent = '';
+  box.append(el('strong', {}, `${suite.no} ${suite.title}: ${n} items (${size === 'full' ? 'Full' : 'Quick'}) `),
+    el('span', {}, `· ${where}. The Run button asks the server for the stack, GPU and one-run lock; if something is not ready the run is refused with the plain reason and nothing is saved.`));
+}
+
+function renderDiag() {
+  const data = state.diag || {};
+  const suites = data.suites || [];
+  const suiteSel = $('#dg-suite');
+  const prevSize = $('#dg-size') ? $('#dg-size').value : 'quick';
+  const prevCfg = $('#dg-config') ? $('#dg-config').value : 'full_stack';
+  const prevMode = $('#dg-mode') ? $('#dg-mode').value : '';
+  const prevModel = $('#dg-model') ? $('#dg-model').value : '';
+  if (!suites.some(s => s.id === state.dgSuite)) state.dgSuite = suites.length ? suites[0].id : '';
+  if (suiteSel) {
+    suiteSel.textContent = '';
+    for (const s of suites) {
+      suiteSel.append(el('option', { value: s.id }, `${s.no} ${s.title} (Quick ${s.quick}, Full ${s.full})` + (s.built === false ? ' - not built yet' : '')));
+    }
+    suiteSel.value = state.dgSuite;
+  }
+  const modeSel = $('#dg-mode');
+  if (modeSel) {
+    modeSel.textContent = '';
+    const modes = Array.isArray(data.modes) ? data.modes : [];
+    for (const m of modes) modeSel.append(el('option', { value: m.id }, `Mode ${m.id}: ${m.name} (${m.primary})`));
+    modeSel.append(el('option', { value: 'all' }, 'All four modes (A, B, C, D)'));
+    const keepMode = prevMode && Array.from(modeSel.options).some(o => o.value === prevMode);
+    modeSel.value = keepMode ? prevMode : (modes.some(m => m.id === 'D') ? 'D' : (modes.length ? modes[modes.length - 1].id : ''));
+  }
+  const modelSel = $('#dg-model');
+  if (modelSel) {
+    modelSel.textContent = '';
+    const choices = Array.isArray(data.model_choices) ? data.model_choices : [];
+    if (!choices.length) modelSel.append(el('option', { value: '' }, 'No models listed (start llama-swap first)'));
+    for (const m of choices) modelSel.append(el('option', { value: m.id }, m.id));
+    if (prevModel && choices.some(m => m.id === prevModel)) modelSel.value = prevModel;
+  }
+  const sizeSel = $('#dg-size');
+  if (sizeSel && (prevSize === 'quick' || prevSize === 'full')) sizeSel.value = prevSize;
+  const cfgSel = $('#dg-config');
+  if (cfgSel && (prevCfg === 'full_stack' || prevCfg === 'model_only')) cfgSel.value = prevCfg;
+  dgSyncFields();
+  dgUpdateNote();
+  renderDiagSuites();
+  renderDiagResult();
+  renderDiagRuns();
+  renderDiagProgress(state.bmProgress);
+}
+
+function renderDiagSuites() {
+  const box = $('#dg-suites');
+  if (!box) return;
+  const data = state.diag || {};
+  const suites = data.suites || [];
+  const count = $('#dg-suites-count');
+  if (count) count.textContent = suites.length + ' registered';
+  box.textContent = '';
+  if (!suites.length) { box.append(el('p', { class: 'ft-empty' }, 'No diagnostic suites are registered yet.')); return; }
+  for (const s of suites) {
+    const art = el('article', { class: 'bm-run-item dg-suite-row' });
+    art.append(el('div', { class: 'bm-run-head' },
+      el('strong', {}, `${s.no} ${s.title}`),
+      el('span', { class: 'summary-tag' }, `Quick ${s.quick} · Full ${s.full}` + (s.built === false ? ' · not built yet' : ''))));
+    art.append(el('p', { class: 'ft-hint' }, `${s.specialty}: ${s.summary}`));
+    if (s.built === false) art.append(el('p', { class: 'dg-plain' }, s.note || 'Not built yet. This suite cannot run until its items are written.'));
+    const jobs = el('div', { class: 'dg-jobs' });
+    for (const j of (s.jobs || [])) jobs.append(el('span', { class: 'ft-tag' }, `${j.label} (${j.quick}/${j.full})`));
+    art.append(jobs);
+    const latest = ((data.latest || {})[s.id]) || {};
+    const chips = el('div', { class: 'dg-latest' });
+    const order = ['A', 'B', 'C', 'D', 'model_only'];
+    let worst = null;
+    for (const k of order) {
+      const e = latest[k];
+      const label = k === 'model_only' ? 'Model only' : ('Mode ' + k);
+      if (!e) { chips.append(el('span', { class: 'dg-chip is-none' }, label + ': not run yet')); continue; }
+      const val = typeof e.score === 'number' ? pbFmt(e.score) + '%' : `${e.passed} of ${e.total} (${e.state})`;
+      chips.append(el('button', { class: 'dg-chip' + (e.state === 'complete' && !(e.failure_counts && Object.keys(e.failure_counts).length) ? ' is-ok' : ' is-bad'),
+        type: 'button', title: e.plain || '', onclick: () => { state.dgSeq = e.run_id; renderDiag(); } }, `${label}: ${val}`));
+      if (!worst && e.plain) worst = e.plain;
+    }
+    art.append(chips);
+    if (worst) art.append(el('p', { class: 'dg-plain' }, worst));
+    const acts = el('div', { class: 'dg-suite-actions' });
+    if (s.built !== false) {
+      acts.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => {
+        state.dgSuite = s.id; const sel = $('#dg-suite'); if (sel) sel.value = s.id;
+        const sz = $('#dg-size'); if (sz) sz.value = 'quick'; dgUpdateNote();
+      } }, 'Use Quick'), el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => {
+        state.dgSuite = s.id; const sel = $('#dg-suite'); if (sel) sel.value = s.id;
+        const sz = $('#dg-size'); if (sz) sz.value = 'full'; dgUpdateNote();
+      } }, 'Use Full'));
+    }
+    art.append(acts);
+    box.append(art);
+  }
+}
+
+function renderDiagResult() {
+  const box = $('#dg-result');
+  const pick = $('#dg-result-pick');
+  if (!box) return;
+  const data = state.diag || {};
+  const runs = data.runs || [];
+  let run = state.dgSeq ? runs.find(r => r.run_id === state.dgSeq) : null;
+  if (!run) run = runs[0] || null;
+  box.textContent = '';
+  if (!run) {
+    if (pick) pick.textContent = 'no run yet';
+    box.append(el('p', { class: 'ft-empty' }, 'No diagnostic run yet. Pick a suite, size and mode, then press Run diagnostic suite.'));
+    return;
+  }
+  if (pick) pick.textContent = 'showing ' + run.run_id + (run.label ? ' · ' + run.label : '');
+  box.append(el('div', { class: 'bm-run-head dg-res-head' },
+    el('strong', {}, run.run_label || run.run_id),
+    el('span', { class: 'summary-tag' }, run.state === 'complete'
+      ? (typeof run.score === 'number' ? pbFmt(run.score) + '%' : 'complete (' + (run.results || []).length + ' modes)')
+      : run.state)));
+  box.append(el('div', { class: 'ft-run-meta' },
+    el('span', { class: 'ft-tag' }, 'Run ' + run.run_id),
+    el('span', { class: 'ft-tag' }, fmtWhen(run.date)),
+    el('span', { class: 'ft-tag ' + (run.variant === 'fine_tuned' ? 'bm-variant-fine' : 'bm-variant-base') }, run.variant === 'fine_tuned' ? 'Fine-tuned' : 'Base'),
+    el('span', { class: 'ft-tag' }, run.size_label || run.size),
+    el('span', { class: 'ft-tag' }, 'seed ' + run.seed),
+    el('span', { class: 'ft-tag' }, run.configuration_label || run.configuration)));
+  const suite = (data.suites || []).find(s => s.id === run.suite) || {};
+  if (suite.pass_rule) box.append(el('p', { class: 'ft-hint' }, 'Pass rule: ' + suite.pass_rule));
+  const results = Array.isArray(run.results) ? run.results : [];
+  for (const r of results) {
+    const card = el('div', { class: 'dg-mode-result' });
+    const headBits = [r.mode ? `Mode ${r.mode}${r.mode_name ? ': ' + r.mode_name : ''}` : 'Model only'];
+    headBits.push(r.state === 'complete' ? 'complete' : r.state);
+    if (typeof r.score === 'number') headBits.push('score ' + pbFmt(r.score) + '%');
+    else if (r.items_done) headBits.push(`${r.passed} of ${r.total} items passed so far`);
+    card.append(el('div', { class: 'dg-mode-head' },
+      headBits.map((b, i) => i === 0 ? el('strong', {}, b) : el('span', { class: 'ft-tag' }, b))));
+    if (r.error && r.state !== 'complete') card.append(el('p', { class: 'dg-plain is-bad' }, 'Run error: ' + r.error));
+    const parts = r.subscores || [];
+    if (parts.length) {
+      const wrap = el('div', { class: 'dg-parts' });
+      for (const j of parts) {
+        const pct = Math.max(0, Math.min(100, Number(j.score || 0)));
+        wrap.append(el('div', { class: 'dg-part' },
+          el('span', { class: 'dg-part-label' }, j.label || j.job),
+          el('span', { class: 'dg-part-bar' }, el('span', { class: 'dg-part-fill', style: 'width:' + pct.toFixed(1) + '%' })),
+          el('span', { class: 'dg-part-val' }, `${j.passed} of ${j.total} · ${pbFmt(j.score)}%`)));
+      }
+      card.append(wrap);
+    }
+    const hasFail = Boolean(r.failure_counts && Object.keys(r.failure_counts).length);
+    if (r.plain) card.append(el('p', { class: 'dg-plain' + (hasFail ? ' is-bad' : ' is-ok') }, r.plain));
+    const fmap = Array.isArray(r.failure_map) ? r.failure_map : [];
+    if (fmap.length) {
+      const ul = el('ul', { class: 'dg-fails' });
+      for (const f of fmap) {
+        ul.append(el('li', {}, el('strong', {}, `${f.label}: ${f.count} item(s)`), ' ' + (f.what || '')
+          + ' Evidence item ids: ' + ((f.items || []).join(', ') || 'see responses.jsonl') + '.'));
+      }
+      card.append(ul);
+    }
+    box.append(card);
+  }
+  if (run.plain) box.append(el('p', { class: 'dg-plain dg-run-plain' }, run.plain));
+}
+
+function renderDiagRuns() {
+  const box = $('#dg-runs');
+  if (!box) return;
+  const runs = (state.diag && state.diag.runs) || [];
+  const count = $('#dg-runs-count');
+  if (count) count.textContent = runs.length + ' on disk';
+  box.textContent = '';
+  if (!runs.length) { box.append(el('p', { class: 'ft-empty' }, 'No diagnostic runs yet.')); return; }
+  for (const run of runs) {
+    const art = el('article', { class: 'bm-run-item dg-run-item' + (state.dgSeq === run.run_id ? ' is-picked' : '') });
+    art.append(el('div', { class: 'bm-run-head' },
+      el('strong', {}, run.run_label || run.run_id),
+      el('span', { class: 'summary-tag' }, run.state === 'complete'
+        ? (typeof run.score === 'number' ? pbFmt(run.score) + '%' : 'complete')
+        : run.state)));
+    art.append(el('div', { class: 'ft-run-meta' },
+      el('span', { class: 'ft-tag ' + (run.variant === 'fine_tuned' ? 'bm-variant-fine' : 'bm-variant-base') }, run.variant === 'fine_tuned' ? 'Fine-tuned' : 'Base'),
+      el('span', { class: 'ft-tag' }, fmtWhen(run.date)),
+      el('span', { class: 'ft-tag' }, run.size_label || run.size),
+      el('span', { class: 'ft-tag' }, 'seed ' + run.seed)));
+    for (const r of (run.results || [])) {
+      art.append(el('div', { class: 'dg-run-line' }, (r.mode ? 'Mode ' + r.mode : 'Model only') + ': ' + r.state + ' · '
+        + (typeof r.score === 'number' ? pbFmt(r.score) + '%' : (r.items_done + ' of ' + r.total + ' items done'))));
+    }
+    if (run.plain) art.append(el('p', { class: 'dg-plain' }, run.plain));
+    const acts = el('div', { class: 'dg-suite-actions' });
+    acts.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => { state.dgSeq = run.run_id; renderDiag(); } }, 'Show result'));
+    if (run.resumable) acts.append(el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => startDiagRun(run.run_id) }, 'Resume'));
+    art.append(acts);
+    box.append(art);
+  }
+}
+
+async function startDiagRun(resumeId) {
+  if (state.dgRunning) return;
+  let body;
+  if (resumeId) {
+    const run = ((state.diag && state.diag.runs) || []).find(r => r.run_id === resumeId);
+    if (!run) { showToast('That saved diagnostic run is not in the list any more.', true); return; }
+    body = { suite: run.suite, size: run.size, configuration: run.configuration, mode: run.mode || '',
+      model: run.model, label: run.label || '', variant: run.variant || 'base', resume_run_id: run.run_id };
+  } else {
+    const suite = dgSuiteId();
+    const size = $('#dg-size') ? $('#dg-size').value : 'quick';
+    const cfg = dgConfig();
+    const mode = $('#dg-mode') ? $('#dg-mode').value : '';
+    const model = $('#dg-model') ? $('#dg-model').value : '';
+    const seedRaw = $('#dg-seed') ? $('#dg-seed').value.trim() : '';
+    const label = $('#dg-label') ? $('#dg-label').value.trim() : '';
+    if (!suite) { showToast('Pick a diagnostic suite first.', true); return; }
+    const suiteInfo = ((state.diag && state.diag.suites) || []).find(s => s.id === suite);
+    if (suiteInfo && suiteInfo.built === false) { showToast(`${suiteInfo.no} ${suiteInfo.title} is not built yet. Pick a built suite such as S3.`, true); return; }
+    if (cfg === 'full_stack' && !mode) { showToast('Pick a serving mode (A, B, C or D) or all four modes first.', true); return; }
+    if (cfg === 'model_only' && !model) { showToast('Pick a model id from the llama-swap list first.', true); return; }
+    body = { suite, size, configuration: cfg, mode: cfg === 'full_stack' ? mode : '',
+      model: cfg === 'model_only' ? model : '', label, variant: 'base',
+      seed: seedRaw === '' ? null : Number(seedRaw) };
+  }
+  state.dgRunning = true;
+  const btn = $('#dg-run');
+  if (btn) btn.disabled = true;
+  const status = $('#dg-run-status');
+  if (status) status.textContent = resumeId ? 'Resuming the diagnostic run...' : 'Running the diagnostic suite. The progress bar above shows items done out of the true total.';
+  try {
+    const res = await fetchJson('/api/benchmarks/diagnostic/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    }, 6 * 3600 * 1000);
+    if (res && res.progress) {
+      state.bmProgress = res.progress;
+      renderBmProgress(res.progress);
+      renderPublicProgress(res.progress);
+      renderDiagProgress(res.progress);
+    }
+    const run = res.run || {};
+    if (run.run_id) state.dgSeq = run.run_id;
+    if (res.ok) {
+      showToast(`Diagnostic run saved: ${run.run_id} (${run.state}).`);
+      if (status) status.textContent = `Saved: ${run.run_id}`;
+    } else {
+      showToast(res.error || 'The diagnostic run did not finish; it was saved so you can resume it.', true);
+      if (status) status.textContent = res.error || 'Run did not finish.';
+    }
+  } catch (e) {
+    const data = e.data || {};
+    if (data.progress) {
+      state.bmProgress = data.progress;
+      renderDiagProgress(data.progress);
+    }
+    if (status) status.textContent = data.error || e.message || 'Diagnostic benchmark request failed.';
+    showToast(data.error || e.message || 'Diagnostic benchmark request failed.', true);
+  } finally {
+    state.dgRunning = false;
+    if (btn) btn.disabled = false;
+    await loadDiagBench();
+    try { await loadBmProgress(); } catch (err) { /* best effort */ }
+  }
+}
+
 function bmResourceLine(mode) {
   const res = (mode && mode.resources) || {};
   const bits = [];
@@ -3666,6 +4109,20 @@ function bindEvents() {
   if (pbForm) pbForm.addEventListener('submit', (ev) => ev.preventDefault());
   const pbStartBtn = $('#pb-run-start');
   if (pbStartBtn) pbStartBtn.addEventListener('click', () => startPublicRun(''));
+  const dgForm = $('#dg-form');
+  if (dgForm) dgForm.addEventListener('submit', (ev) => ev.preventDefault());
+  const dgSuiteSel = $('#dg-suite');
+  if (dgSuiteSel) dgSuiteSel.addEventListener('change', () => { state.dgSuite = dgSuiteSel.value; dgUpdateNote(); });
+  const dgSizeSel = $('#dg-size');
+  if (dgSizeSel) dgSizeSel.addEventListener('change', dgUpdateNote);
+  const dgConfigSel = $('#dg-config');
+  if (dgConfigSel) dgConfigSel.addEventListener('change', () => { dgSyncFields(); dgUpdateNote(); });
+  const dgModeSel = $('#dg-mode');
+  if (dgModeSel) dgModeSel.addEventListener('change', dgUpdateNote);
+  const dgRunBtn = $('#dg-run');
+  if (dgRunBtn) dgRunBtn.addEventListener('click', () => startDiagRun(''));
+  const dgRefreshBtn = $('#dg-refresh');
+  if (dgRefreshBtn) dgRefreshBtn.addEventListener('click', () => loadDiagBench(true));
 }
 
 async function init() {

@@ -32,10 +32,10 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/finetune/rollback    put a snapshot's previous file and config back
   POST /api/finetune/embedder/switch  back up memory.db, re-embed all chunks and run the recall check
   GET  /api/benchmarks/options  benchmark tests, saved runs, GPU wait state
-  GET  /api/benchmarks/runs     saved benchmark runs from disk; /api/benchmarks/progress live run progress; /api/benchmarks/public public benchmarks: published scores, datasets, saved runs
+  GET  /api/benchmarks/runs     saved benchmark runs from disk; /api/benchmarks/progress live run progress; /api/benchmarks/public public benchmarks: published scores, datasets, saved runs; /api/benchmarks/diagnostic diagnostic suites, saved diagnostic runs and the failure map
   GET  /api/benchmarks/runs/<id> one saved benchmark run
   GET  /api/benchmarks/compare?base=<id>&fine=<id>  base vs fine-tuned scores
-  POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark
+  POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark; /api/benchmarks/diagnostic/run start or resume a diagnostic suite
   POST /api/chat             chat through llama-swap 8080 with client-side tools
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
@@ -2562,6 +2562,8 @@ def make_handler(service):
                                     action="benchmark_progress")
                 elif path == "/api/benchmarks/public":
                     self._send_json(200, service.benchmarks.public_bench_state(), action="public_benchmark")
+                elif path == "/api/benchmarks/diagnostic":
+                    self._send_json(200, service.benchmarks.diagnostic_bench_state(), action="diagnostic_benchmark")
                 elif path in ("/docs", "/api"):
                     self._send_json(200, {
                         "service": service.name, "port": service.port, "local_only": True,
@@ -2575,6 +2577,7 @@ def make_handler(service):
                                       "/api/finetune/browse", "/api/benchmarks/options",
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
                                       "/api/benchmarks/progress", "/api/benchmarks/public", "/api/benchmarks/public/run",
+                                      "/api/benchmarks/diagnostic", "/api/benchmarks/diagnostic/run",
                                       "/api/benchmarks/run",
                                       "/api/chat", "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
@@ -2751,6 +2754,19 @@ def make_handler(service):
                 elif path == "/api/benchmarks/public/run":
                     action = "public_benchmark_run"
                     res = service.benchmarks.start_public_run(body)
+                    if res.get("ok"):
+                        status = 200
+                    elif res.get("busy") or res.get("stack_not_ready"):
+                        status = 409
+                    elif res.get("upstream_error"):
+                        status = 502
+                    else:
+                        status = 400
+                    self._send_json(status, res, action=action,
+                                    extra={"run_id": (res.get("run") or {}).get("run_id")})
+                elif path == "/api/benchmarks/diagnostic/run":
+                    action = "diagnostic_benchmark_run"
+                    res = service.benchmarks.start_diagnostic_run(body)
                     if res.get("ok"):
                         status = 200
                     elif res.get("busy") or res.get("stack_not_ready"):

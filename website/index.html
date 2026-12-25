@@ -672,6 +672,80 @@
         <div class="pb-runs-head"><h4 class="pb-sub">Saved public benchmark runs</h4><span id="pb-runs-count" class="card-note">0 on disk</span></div>
         <div id="pb-runs" class="bm-runs"><p class="ft-empty">No public benchmark runs yet.</p></div>
       </div>
+      <div class="ledger-card pb-run-card dg-card" id="dg-card">
+        <div class="card-head"><span class="card-no">H</span><h3>Diagnostic benchmarks (what to work on)</h3><span class="card-note">Our own hard tests &middot; not public scores</span></div>
+        <p class="ft-hint">Diagnostic suites are our own hard tests of this stack. Each item has a deterministic gold answer, every failed item names the component that broke with its item id, and the results are kept completely separate from the public benchmark chart. A full stack run sends each item through the same chat path the chat box uses (mode model, system prompt, tool picker, tools and memory recall); a model only run sends each item to the bare model with no tools.</p>
+        <div id="dg-ready" class="pb-ready" role="status">Reading diagnostic suites...</div>
+        <div id="dg-progress" class="bm-progress pb-progress dg-progress" role="status" aria-live="polite" hidden>
+          <div class="bm-progress-top">
+            <strong id="dg-progress-title">Diagnostic benchmark progress</strong>
+            <span id="dg-progress-pill" class="bm-progress-pill">running</span>
+          </div>
+          <div id="dg-progress-bar" class="bm-progress-bar" role="progressbar" aria-label="Diagnostic items done" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="dg-progress-fill"></span></div>
+          <p id="dg-progress-now" class="bm-progress-now"></p>
+          <p id="dg-progress-count" class="bm-progress-count"></p>
+          <p id="dg-progress-meta" class="bm-progress-meta"></p>
+          <ol id="dg-progress-modes" class="bm-progress-modes" aria-label="Mode steps" hidden></ol>
+          <p id="dg-progress-note" class="bm-progress-switch" hidden></p>
+          <p id="dg-progress-stall" class="bm-progress-stall" hidden></p>
+          <p id="dg-progress-finish" class="bm-progress-finish" hidden></p>
+          <p id="dg-progress-saved" class="bm-progress-saved" hidden></p>
+        </div>
+        <form id="dg-form" class="ft-form" autocomplete="off">
+          <div class="ft-grid-2">
+            <div class="ft-field">
+              <label for="dg-suite">Suite <small>registered diagnostic suites</small></label>
+              <select id="dg-suite"></select>
+            </div>
+            <div class="ft-field">
+              <label for="dg-size">Size</label>
+              <select id="dg-size">
+                <option value="quick">Quick sample (fixed seed, 2 items per part)</option>
+                <option value="full">Full set (8 items per part)</option>
+              </select>
+            </div>
+          </div>
+          <div class="ft-grid-2">
+            <div class="ft-field">
+              <label for="dg-config">Runs through <small>what each diagnostic item uses</small></label>
+              <select id="dg-config">
+                <option value="full_stack">Full BubbaAI stack (site chat path, tools on)</option>
+                <option value="model_only">Model only (bare model, no tools)</option>
+              </select>
+            </div>
+            <div class="ft-field" id="dg-mode-field">
+              <label for="dg-mode">Mode <small>one mode, or all four modes in order A, B, C, D</small></label>
+              <select id="dg-mode"><option value="">Reading modes...</option></select>
+            </div>
+          </div>
+          <div class="ft-grid-2">
+            <div class="ft-field" id="dg-model-field" hidden>
+              <label for="dg-model">Model id <small>for a model only run, from the llama-swap list</small></label>
+              <select id="dg-model"><option value="">Reading models...</option></select>
+            </div>
+            <div class="ft-field">
+              <label for="dg-seed">Seed <small>optional; blank makes a new seed and saves it</small></label>
+              <input id="dg-seed" type="number" min="0" max="2147483647" step="1" placeholder="blank = new seed">
+            </div>
+          </div>
+          <div class="ft-field">
+            <label for="dg-label">Label <small>optional</small></label>
+            <input id="dg-label" type="text" maxlength="160" placeholder="S3 tools, full stack Mode D, first run">
+          </div>
+          <p id="dg-run-note" class="ft-hint"></p>
+          <div class="ft-form-actions bm-actions">
+            <button id="dg-run" class="btn btn-primary btn-sm" type="button">Run diagnostic suite</button>
+            <span id="dg-run-status" class="ft-hint"></span>
+          </div>
+        </form>
+        <p class="ft-hint">One run at a time, the same lock as every other benchmark. Each run writes its own folder under <code>benchmarks/runs</code> with a <code>dg-</code> id: run.json (configuration, mode, exact settings, scorer id, per-part scores and failure map), run.md, responses.jsonl (one transcript per item), progress.json and items.json (the generated items for this seed, so resume rebuilds the same items by item id). S3 items seed a run-tagged note through the real graph tool, check the workspace after the loop, and delete the scratch note and any saved facts after each item. A failed or timed-out item is marked failed and counts zero; it is never given a made-up score.</p>
+        <div class="dg-suite-head"><h4 class="pb-sub">Suites</h4><span id="dg-suites-count" class="card-note">0 registered</span></div>
+        <div id="dg-suites" class="dg-suites"><p class="ft-empty">Reading diagnostic suites...</p></div>
+        <div class="dg-result-head"><h4 class="pb-sub">Result and what is broken</h4><span id="dg-result-pick" class="card-note">latest run</span></div>
+        <div id="dg-result" class="dg-result"><p class="ft-empty">No diagnostic run yet. Pick a suite, size and mode, then press Run diagnostic suite.</p></div>
+        <div class="pb-runs-head"><h4 class="pb-sub">Saved diagnostic runs</h4><span id="dg-runs-count" class="card-note">0 on disk</span></div>
+        <div id="dg-runs" class="bm-runs"><p class="ft-empty">No diagnostic runs yet.</p></div>
+      </div>
       <p class="footnote">Cards A to D are system checks: the project's own per-part tests and the Full system run, as before. Card E compares Bubba 4B with published models on public benchmarks and card F runs those public benchmarks through the full BubbaAI stack (the site chat path with a serving mode, system prompt, tools and memory recall) or model only (the bare model through llama-swap); their saved runs are listed in card F, apart from the system-check runs, and every run and bar says which one it was. Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
     </section>
   </main>
