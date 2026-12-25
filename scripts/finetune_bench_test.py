@@ -320,7 +320,11 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
             FakeSwapHandler.requests.append({
                 "model": model, "temperature": body.get("temperature"), "seed": body.get("seed"),
                 "max_tokens": body.get("max_tokens"), "cache_prompt": body.get("cache_prompt"),
-                "chat_template_kwargs": body.get("chat_template_kwargs")})
+                "chat_template_kwargs": body.get("chat_template_kwargs"),
+                "tool_names": [((tc.get("function") or {}).get("name")) for tc in (body.get("tools") or [])
+                               if isinstance(tc, dict)],
+                "system": str(next((m.get("content") for m in msgs
+                                    if isinstance(m, dict) and m.get("role") == "system"), "") or "")[:80]})
             if len(FakeSwapHandler.requests) > 80:
                 del FakeSwapHandler.requests[:-80]
         except Exception:
@@ -6332,37 +6336,37 @@ class H(BaseHTTPRequestHandler):
         return (self.headers.get("x-api-key") or "") in keys
     def _gate(self):
         if self.path == "/health":
-            self._send(200, b"OK", "text/plain")
             log("REQ " + self.command + " /health 200")
+            self._send(200, b"OK", "text/plain")
             return False
         if not self._allowed():
-            self._send(401, {"src": "llama-swap", "error": {"message": "unauthorized: invalid or missing API key", "type": "authentication_error", "code": "unauthorized"}})
             log("REQ " + self.command + " " + self.path + " 401")
+            self._send(401, {"src": "llama-swap", "error": {"message": "unauthorized: invalid or missing API key", "type": "authentication_error", "code": "unauthorized"}})
             return False
         return True
     def do_GET(self):
         if not self._gate():
             return
+        log("REQ GET " + self.path + " 200")
         if self.path == "/running":
             self._send(200, {"running": []})
         elif self.path == "/v1/models":
             self._send(200, {"object": "list", "data": [{"id": m, "object": "model", "status": {"value": "unloaded"}} for m in models]})
         else:
             self._send(404, {"error": "not found"})
-        log("REQ GET " + self.path + " 200")
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n:
             self.rfile.read(n)
         if not self._gate():
             return
+        log("REQ POST " + self.path + " 200")
         if self.path == "/api/models/unload":
             self._send(200, {"ok": True})
         elif self.path == "/v1/chat/completions":
             self._send(200, {"choices": [{"message": {"role": "assistant", "content": "fake serving reply"}}], "timings": {"predicted_n": 3, "prompt_n": 5, "predicted_per_second": 10.0, "prompt_per_second": 100.0}})
         else:
             self._send(404, {"error": "not found"})
-        log("REQ POST " + self.path + " 200")
 
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 ''', encoding="utf-8")
@@ -6539,7 +6543,11 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and "REQ GET /running 200" in _log_on and "REQ GET /v1/models 200" in _log_on,
                {"status": ston_73, "restarted": (ron_73 or {}).get("restarted"), "old_pid": _p_off, "new_pid": _p_on,
                 "entry_cfg": _ent_on.get("config"), "f401": _f401, "fok": _fok, "state": _f_on.get("state"),
-                "enforced": _f_on.get("key_enforced"), "log": _log_on[:4]})
+                "enforced": _f_on.get("key_enforced"), "log": _log_on[:14],
+                "msg": (ron_73 or {}).get("message"), "key_eq": (ron_73 or {}).get("key") == _k0,
+                "k_ok": _is_key73(_k1), "rt_key_lines": [x for x in _rt_text.splitlines() if x.strip().startswith("- ")][:3],
+                "rt_has_key": _k1 in _rt_text, "ids": [m.get("id") for m in (_bok or {}).get("data") or []],
+                "fxok": _fxok, "fh_no": _fh_no, "fr_no": _fr_no, "fr_ok": _fr_ok, "nf": len(_log_on)})
 
             # 73d. New key: serving restarts again, the old key stops working, the new key works.
             stnw_73, rnw_73 = _c73.req("POST", "/api/llama-swap/key/new", {}, timeout=60)
@@ -6793,6 +6801,621 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                     _srv73.server_close()
             except Exception:
                 pass
+
+        # ---------- Pass 74: public benchmarks through the full BubbaAI stack or model only ----------
+        # Full stack runs call the real site chat path (WebsiteService.chat, wired in the real
+        # service) with the full-system runner's mode wiring; model only stays the bare model
+        # through llama-swap. Fakes only: a temp fake llama-swap, fake tool services, tiny
+        # fixture datasets under TEST_DIR. Nothing is written into benchmarks/data or runs.
+        _p74 = TEST_DIR / "p74"
+        if _p74.exists():
+            shutil.rmtree(_p74, ignore_errors=True)
+        _p74.mkdir(parents=True, exist_ok=True)
+        _pub74 = _p74 / "pubdata"
+        _runs74 = _p74 / "pubruns"
+        _cfg74dir = _p74 / "config"
+        _cfg74dir.mkdir(parents=True, exist_ok=True)
+        _s74 = []
+        _pb74 = bm.pb
+        _orig74 = (FakeSwapHandler.fail_marker, FakeSwapHandler.calls, list(FakeSwapHandler.extra_models),
+                   list(FakeSwapHandler.running_models), FakeSwapHandler.pause_warmup_s,
+                   FakeSwapHandler.pause_chat_s, FakeSwapHandler.reply_hook, list(FakeSwapHandler.requests))
+        _orig_gpu74 = bm.ft.gpu_status
+        import serving_auth as sa74
+        try:
+            import csv as _csv74
+
+            def _man74(d, bid, rev, lic, n):
+                files = {p.name: sha_file(p) for p in sorted(d.iterdir()) if p.is_file() and p.name != "manifest.json"}
+                (d / "manifest.json").write_text(json.dumps({
+                    "benchmark": bid, "source_url": "fixture://" + bid, "revision": rev, "licence": lic,
+                    "item_count": n, "downloaded": "2026-12-25", "files": files}, indent=2), encoding="utf-8")
+
+            _gdir74 = _pub74 / "gpqa_diamond"
+            _gdir74.mkdir(parents=True, exist_ok=True)
+            _grows74 = [
+                ("Fixture graph question one: use the graph notes to find which linked room keeps the orchid?",
+                 "Orchid Room", "Oak Room", "Pine Room", "Library", "Logic"),
+                ("Fixture plain question two: which gas do plants take in for photosynthesis?",
+                 "Carbon dioxide", "Oxygen", "Nitrogen", "Helium", "Biology"),
+                ("Fixture plain question three: what is the chemical symbol for gold?",
+                 "Au", "Ag", "Fe", "Cu", "Chemistry"),
+            ]
+            with open(_gdir74 / "gpqa_diamond.csv", "w", encoding="utf-8", newline="") as _f74:
+                _w74 = _csv74.writer(_f74)
+                _w74.writerow(["Question", "Correct Answer", "Incorrect Answer 1", "Incorrect Answer 2", "Incorrect Answer 3", "Subdomain"])
+                for _r74 in _grows74:
+                    _w74.writerow(_r74)
+            _man74(_gdir74, "gpqa_diamond", "fixture-pb74-gpqa", "CC BY 4.0", 3)
+
+            _gfix74 = _pb74.load_items("gpqa_diamond", _pub74)
+            _alpha74 = "ABCD"
+            _plain_map74 = {}
+            _graph_idx74 = None
+            for _i74, _it74 in enumerate(_gfix74):
+                if "graph" in str(_it74.get("question") or "").lower():
+                    _graph_idx74 = _i74
+                else:
+                    _plain_map74[_it74["question"][:34]] = '{"answer": "' + _alpha74[_it74["answer_index"]] + '"}'
+            _graph_wrong74 = '{"answer": "' + _alpha74[(_gfix74[_graph_idx74]["answer_index"] + 1) % 4] + '"}'
+
+            def _pb74_hook(prompt):
+                for _k74, _v74 in _plain_map74.items():
+                    if _k74 in prompt:
+                        return _v74
+                return _graph_wrong74
+
+            FakeSwapHandler.fail_marker = None
+            FakeSwapHandler.calls = 0
+            FakeSwapHandler.extra_models = ["bubba-4b", "bubba-slot", "bubba-4b-256k", "bubba-slot-256k",
+                                            "bubba-4b-coding", "bubba-9b", "bubba-9b-long"]
+            FakeSwapHandler.running_models = []
+            FakeSwapHandler.pause_warmup_s = 0.0
+            FakeSwapHandler.pause_chat_s = 0.0
+            FakeSwapHandler.reply_hook = _pb74_hook
+            FakeSwapHandler.requests = []
+            _swap74, _swap74_url = start_fake_server(FakeSwapHandler)
+            _mem74, _mem74_url = start_fake_server(MemoryHandler)
+            _jsp74, _jsp74_url = start_fake_server(JspaceHandler)
+            _grp74, _grp74_url = start_fake_server(GraphHandler)
+            _s74.extend([_swap74, _mem74, _jsp74, _grp74])
+            _up74 = {"llama_swap": _swap74_url, "memory": _mem74_url, "jspace": _jsp74_url, "graph": _grp74_url}
+
+            def _ready74():
+                return {"ready": True, "reasons": [], "message": "GPU ready (proof stub).",
+                        "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                        "llama_swap_online": True, "llama_swap_url": _swap74_url}
+
+            def _notready74():
+                return {"ready": False, "reasons": ["llama-swap is not online (proof stub)."],
+                        "message": "llama-swap is not online (proof stub).", "gpu": {"ok": False},
+                        "llama_swap_online": False}
+
+            def _svc74(tag, data_dir=None, runs_dir=None, ready=True, stack_chat=None, stack_meta=None,
+                       chat_models=None, auth_dir=None):
+                s = bm.BenchmarkService(ROOT, _p74 / ("data-" + tag), _up74, chat_models=chat_models or [],
+                                        finetune_service=None,
+                                        config_path=ROOT / "config" / "benchmark-tests.json", ram_limit_gb=19.2,
+                                        public_data_dir=data_dir or _pub74, public_runs_dir=runs_dir or _runs74,
+                                        auth_dir=auth_dir or _cfg74dir, stack_chat=stack_chat, stack_meta=stack_meta)
+                s.gpu_wait_state = _ready74 if ready else _notready74
+                return s
+
+            def _pbruns74():
+                return sorted(p.name for p in _runs74.iterdir() if p.is_dir()) if _runs74.is_dir() else []
+
+            _meta74 = {"path": "WebsiteService.chat", "max_tool_rounds": 8, "cache_prompt": True,
+                       "prompts_file": "config/website-prompts.json", "tool_precedence": ["memory", "jspace", "graph"]}
+            _stack_calls74 = []
+
+            def _fake_stack74(body):
+                _stack_calls74.append(dict(body))
+                _txt = str(body.get("message") or "")
+                for _k74, _v74 in _plain_map74.items():
+                    if _k74 in _txt:
+                        return {"ok": True, "reply": _v74, "elapsed_s": 0.25, "tool_service": None,
+                                "auto_reason": "no keyword match", "tool_note": "", "tools_attached": [], "tool_calls": [],
+                                "round_count": 1, "max_rounds_reached": False, "tool_call_count": 0,
+                                "thinking": True, "cache_prompt": True, "max_tokens": body.get("max_tokens"),
+                                "max_tool_rounds": 8}
+                return {"ok": True, "reply": _graph_wrong74, "elapsed_s": 0.5, "tool_service": "graph",
+                        "auto_reason": "matched keyword 'graph'", "tool_note": "",
+                        "tools_attached": ["graph_add_note", "graph_add_link", "graph_search", "graph_get"],
+                        "tool_calls": [{"name": "graph_search", "http_status": 200, "ok": True}],
+                        "round_count": 2, "max_rounds_reached": False, "tool_call_count": 1,
+                        "thinking": True, "cache_prompt": True, "max_tokens": body.get("max_tokens"),
+                        "max_tool_rounds": 8}
+
+            _svc74a = _svc74("main", stack_chat=_fake_stack74, stack_meta=_meta74)
+
+            # 74a. State: modes A-D with primary/members, active mode from /running, configs, published note, readiness.
+            FakeSwapHandler.running_models = ["bubba-4b-256k"]
+            _st74 = _svc74a.public_bench_state()
+            _modes74 = {m["id"]: m for m in _st74.get("modes") or []}
+            _b74 = {b["id"]: b for b in _st74["reference"]["benchmarks"]}
+            _active_alt74 = _svc74a._active_mode()
+            FakeSwapHandler.running_models = ["bubba-9b-long"]
+            _active_c74 = _svc74a._active_mode()
+            FakeSwapHandler.running_models = []
+            _bare_note74 = next((n for n in _st74["reference"]["notes"] if "Published scores are for the bare model" in n), "")
+            ck("pb74_state_modes_configs_and_published_note",
+               _st74.get("ok") is True and _st74.get("active_mode") == "D" and _active_alt74 == "D" and _active_c74 == "C"
+               and [m["id"] for m in _st74.get("modes") or []] == ["A", "B", "C", "D"]
+               and _modes74["A"]["primary"] == "bubba-4b" and _modes74["D"]["primary"] == "bubba-4b-256k"
+               and _modes74["D"]["members"] == ["bubba-4b-256k", "bubba-slot-256k"] and _modes74["D"]["active"] is True
+               and _modes74["A"]["active"] is False and _modes74["D"]["ready"] is True and _st74.get("stack_ready") is True
+               and _st74.get("stack_chat_connected") is True
+               and [c["id"] for c in _st74.get("configurations") or []] == ["full_stack", "model_only"]
+               and all("full stack" in str(c.get("note") or "").lower() for c in _st74.get("configurations") or [] if c["id"] == "full_stack")
+               and "bare model" in _bare_note74 and "no tools" in _bare_note74 and "full stack" in _bare_note74
+               and "model only" in _bare_note74
+               and _b74["gpqa_diamond"]["measured"] is None
+               and _b74["gpqa_diamond"]["measured_configs"] == {"full_stack": None, "model_only": None}
+               and len(_st74["reference"]["notes"]) == 5,
+               {"active": _st74.get("active_mode"), "alt": _active_alt74, "c": _active_c74,
+                "modes": {k: (v.get("primary"), v.get("ready"), v.get("active")) for k, v in _modes74.items()},
+                "note": _bare_note74[:90]})
+
+            # 74b. Model only: bare model through llama-swap, recorded config, label, context, exact settings.
+            _calls_pre74b = FakeSwapHandler.calls
+            _req_pre74b = len(FakeSwapHandler.requests)
+            _mo_res74 = _svc74a.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "model_only",
+                                                  "model": "bubba-4b", "label": "base line"})
+            _mo_run74 = _mo_res74.get("run") or {}
+            _mo_reqs74 = list(FakeSwapHandler.requests)[_req_pre74b:]
+            _mo_dir74 = _runs74 / str(_mo_run74.get("run_id") or "")
+            _mo_md74 = (_mo_dir74 / "run.md").read_text(encoding="utf-8") if (_mo_dir74 / "run.md").is_file() else ""
+            _mo_set74 = _mo_run74.get("settings") or {}
+            ck("pb74_model_only_run_record_label_and_settings",
+               _mo_res74.get("ok") is True and _mo_run74.get("configuration") == "model_only"
+               and _mo_run74.get("configuration_label") == "Model only" and _mo_run74.get("mode") == ""
+               and _mo_run74.get("mode_model") == "bubba-4b" and _mo_run74.get("mode_parts") == []
+               and _mo_run74.get("run_label") == "Bubba 4B, model only"
+               and _mo_run74.get("score") == 66.67 and _mo_run74.get("correct") == 2 and _mo_run74.get("items_total") == 3
+               and _mo_run74.get("tool_use") is None
+               and _mo_set74.get("configuration") == "model_only" and _mo_set74.get("tools") == "none"
+               and _mo_set74.get("system_prompt") == "none (the official prompt only)"
+               and _mo_set74.get("chat_path") == "llama-swap /v1/chat/completions directly"
+               and _mo_set74.get("cache_prompt") is False and _mo_set74.get("max_tokens") == 8192
+               and _mo_set74.get("temperature") == 0 and _mo_set74.get("seed") == 42 and _mo_set74.get("thinking") is True
+               and (_mo_run74.get("sampling") or {}).get("cache_prompt") is False
+               and (_mo_run74.get("context") or {}).get("sent") is None
+               and "llama-swap applies the context size" in str((_mo_run74.get("context") or {}).get("note") or "")
+               and FakeSwapHandler.calls - _calls_pre74b == 3 and _stack_calls74 == []
+               and len(_mo_reqs74) == 3
+               and all(r.get("model") == "bubba-4b" and r.get("temperature") == 0 and r.get("seed") == 42
+                       and r.get("max_tokens") == 8192 and r.get("cache_prompt") is False
+                       and r.get("tool_names") == [] and r.get("system") == ""
+                       and r.get("chat_template_kwargs") == {"enable_thinking": True} for r in _mo_reqs74)
+               and "Bubba 4B, model only" in _mo_md74
+               and "- Runs through: Bubba 4B, model only (Model only)" in _mo_md74
+               and "- Settings: " in _mo_md74,
+               {"ok": _mo_res74.get("ok"), "run": {k: _mo_run74.get(k) for k in ("configuration", "run_label", "score", "mode")},
+                "settings": _mo_set74, "calls": FakeSwapHandler.calls - _calls_pre74b, "reqs": len(_mo_reqs74)})
+
+            # 74c. Full stack through the real path (fake stack_chat): mode D wiring, records, scoring, no bare call.
+            _calls_pre74c = FakeSwapHandler.calls
+            _fs_res74 = _svc74a.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack",
+                                                  "mode": "d", "label": "whole system"})
+            _fs_run74 = _fs_res74.get("run") or {}
+            _fs_dir74 = _runs74 / str(_fs_run74.get("run_id") or "")
+            _fs_md74 = (_fs_dir74 / "run.md").read_text(encoding="utf-8") if (_fs_dir74 / "run.md").is_file() else ""
+            _fs_rows74 = [json.loads(x) for x in (_fs_dir74 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _fs_set74 = _fs_run74.get("settings") or {}
+            _fs_use74 = _fs_run74.get("tool_use") or {}
+            _fs_msg74 = _pb74.build_messages("gpqa_diamond", _gfix74[0])[0]["content"]
+            ck("pb74_full_stack_calls_stack_chat_and_scores",
+               _fs_res74.get("ok") is True and len(_stack_calls74) == 3
+               and _stack_calls74[0].get("message") == _fs_msg74
+               and _stack_calls74[0].get("model") == "bubba-4b-256k"
+               and _stack_calls74[1].get("message") == _pb74.build_messages("gpqa_diamond", _gfix74[1])[0]["content"]
+               and all(c.get("model") == "bubba-4b-256k" and c.get("thinking") is True and c.get("tool") == "auto"
+                       and c.get("max_tokens") == 8192 and str(c.get("session") or "").startswith("public-bench-")
+                       for c in _stack_calls74)
+               and FakeSwapHandler.calls == _calls_pre74c
+               and _fs_run74.get("configuration") == "full_stack" and _fs_run74.get("configuration_label") == "Full BubbaAI stack"
+               and _fs_run74.get("mode") == "D" and _fs_run74.get("mode_model") == "bubba-4b-256k"
+               and _fs_run74.get("mode_group") == "main-256k" and _fs_run74.get("mode_parts") == ["bubba-4b-256k", "bubba-slot-256k"]
+               and "Mode D" in str(_fs_run74.get("mode_name") or "")
+               and _fs_run74.get("run_label") == "Bubba 4B, full stack, Mode D"
+               and _fs_run74.get("model") == "bubba-4b-256k"
+               and _fs_set74.get("configuration") == "full_stack" and _fs_set74.get("mode") == "D"
+               and str(_fs_set74.get("tool_selection") or "").startswith("auto")
+               and _fs_set74.get("max_tool_rounds") == 8 and _fs_set74.get("cache_prompt") is True
+               and _fs_set74.get("max_tokens") == 8192 and _fs_set74.get("seed") == 42
+               and _fs_set74.get("temperature") == 0 and _fs_set74.get("thinking") is True
+               and _fs_set74.get("chat_path") == "WebsiteService.chat" and _fs_set74.get("history") == "none"
+               and _fs_set74.get("system_prompt_source") == "config/website-prompts.json"
+               and "site chat path" in str((_fs_run74.get("context") or {}).get("note") or "")
+               and (_fs_run74.get("sampling") or {}).get("seed") == 42 and (_fs_run74.get("sampling") or {}).get("temperature") == 0
+               and (_fs_run74.get("sampling") or {}).get("max_tokens") == 8192
+               and _fs_run74.get("score") == 66.67 and _fs_run74.get("correct") == 2 and _fs_run74.get("items_total") == 3
+               and _fs_use74.get("items") == 3 and _fs_use74.get("items_attached") == 1
+               and _fs_use74.get("items_called") == 1 and _fs_use74.get("calls") == 1
+               and len(_fs_rows74) == 3
+               and all(r.get("configuration") == "full_stack" and r.get("mode") == "D" for r in _fs_rows74)
+               and (_fs_rows74[0].get("stack") or {}).get("tool_service") == "graph"
+               and (_fs_rows74[0].get("stack") or {}).get("tool_calls") == [{"name": "graph_search", "http_status": 200, "ok": True}]
+               and (_fs_rows74[0].get("stack") or {}).get("round_count") == 2
+               and _fs_rows74[0].get("correct") is False
+               and (_fs_rows74[1].get("stack") or {}).get("tool_service") is None
+               and (_fs_rows74[1].get("stack") or {}).get("auto_reason") == "no keyword match"
+               and _fs_rows74[1].get("correct") is True
+               and "Bubba 4B, full stack, Mode D" in _fs_md74 and "- Tool use:" in _fs_md74 and '"tool_selection"' in _fs_md74,
+               {"ok": _fs_res74.get("ok"), "run": {k: _fs_run74.get(k) for k in ("configuration", "mode", "mode_model", "run_label", "score")},
+                "settings": _fs_set74, "use": _fs_use74, "rows": [((r.get("stack") or {}).get("tool_service"), r.get("correct")) for r in _fs_rows74],
+                "calls": len(_stack_calls74), "swap_calls": FakeSwapHandler.calls - _calls_pre74c})
+
+            # 74d. Both Bubba bars side by side: measured per configuration, distinct labels, old runs count as model only.
+            _st74b = _svc74a.public_bench_state()
+            _gp74 = next(b for b in _st74b["reference"]["benchmarks"] if b["id"] == "gpqa_diamond")
+            _mc74 = _gp74.get("measured_configs") or {}
+            _runs74b = _st74b.get("runs") or []
+            _old_rec74 = {"run_id": "pb-20261225-110000-abcdef", "benchmark": "gpqa_diamond", "state": "complete",
+                          "size": "quick", "score": 33.33, "correct": 1, "items_total": 3, "model": "bubba-4b",
+                          "sample": {"is_sample": True, "seed": 20261225}, "created": "2026-12-25T11:00:00", "date": "2026-12-25 11:00:00"}
+            _old_m74 = _pb74.pick_measured([_old_rec74], "gpqa_diamond")
+            _old_full74 = _pb74.pick_measured([_old_rec74], "gpqa_diamond", "full_stack")
+            ck("pb74_compare_both_bars_and_run_labels",
+               _gp74["measured"] == _mc74.get("model_only")
+               and (_mc74.get("full_stack") or {}).get("score") == 66.67 and (_mc74.get("full_stack") or {}).get("mode") == "D"
+               and (_mc74.get("full_stack") or {}).get("run_label") == "Bubba 4B, full stack, Mode D"
+               and (_mc74.get("full_stack") or {}).get("configuration") == "full_stack"
+               and (_mc74.get("full_stack") or {}).get("configuration_label") == "Full BubbaAI stack"
+               and (_mc74.get("full_stack") or {}).get("run_id") == _fs_run74.get("run_id")
+               and (_mc74.get("model_only") or {}).get("score") == 66.67
+               and (_mc74.get("model_only") or {}).get("run_label") == "Bubba 4B, model only"
+               and (_mc74.get("model_only") or {}).get("configuration") == "model_only"
+               and (_mc74.get("model_only") or {}).get("run_id") == _mo_run74.get("run_id")
+               and all(r.get("configuration") in ("full_stack", "model_only") and r.get("run_label") for r in _runs74b)
+               and {r.get("run_label") for r in _runs74b} == {"Bubba 4B, model only", "Bubba 4B, full stack, Mode D"}
+               and all(b.get("measured_configs") is not None and b.get("measured") == (b.get("measured_configs") or {}).get("model_only")
+                       for b in _st74b["reference"]["benchmarks"])
+               and (_old_m74 or {}).get("configuration") == "model_only" and (_old_m74 or {}).get("run_label") == "Bubba 4B, model only"
+               and _old_m74.get("seed") == 20261225 and _old_full74 is None
+               and _pb74.run_configuration(_old_rec74) == "model_only",
+               {"full": _mc74.get("full_stack"), "only": _mc74.get("model_only"), "runs": len(_runs74b)})
+
+            # 74e. Refusals with plain reasons, no folders, no calls: bad config/mode, no chat path, stack not ready, bad model, busy.
+            _dirs_pre74e = _pbruns74()
+            _calls_pre74e = FakeSwapHandler.calls
+            FakeSwapHandler.running_models = []  # nothing loaded: no serving mode is active
+            _errs74e = []
+            for _b74e in ({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "Z"},
+                          {"benchmark": "gpqa_diamond", "size": "full", "configuration": "half_stack", "model": "bubba-4b"},
+                          {"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "active"}):
+                try:
+                    _svc74a.start_public_run(_b74e)
+                    _errs74e.append("")
+                except Exception as _e74:
+                    _errs74e.append(type(_e74).__name__ + ": " + str(_e74))
+            _svc74_nostack = _svc74("nostack")
+            _nostack74 = _svc74_nostack.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "A"})
+            _svc74_memon = _svc74("memon", stack_chat=_fake_stack74, stack_meta=_meta74)
+            _svc74_memon.upstreams["memory"] = "http://127.0.0.1:9"
+            _memon74 = _svc74_memon.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "A"})
+            _svc74_badmodel = _svc74("badmodel", stack_chat=_fake_stack74, stack_meta=_meta74, chat_models=["bubba-4b"])
+            _badmodel74 = _svc74_badmodel.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "D"})
+            _busy_id74 = "bm-20261225-140000-abc123"
+            _svc74a._register_run(_busy_id74, False)
+            try:
+                _busy74 = _svc74a.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "D"})
+            finally:
+                with _svc74a._active_cond:
+                    _svc74a._active.discard(_busy_id74)
+                    _svc74a._active_gpu.discard(_busy_id74)
+            ck("pb74_refusals_no_silent_fallback",
+               _errs74e[0].startswith("ValueError") and "mode must be A, B, C or D" in _errs74e[0]
+               and _errs74e[1].startswith("ValueError") and "configuration must be full_stack or model_only" in _errs74e[1]
+               and _errs74e[2].startswith("ValueError") and "no serving mode is active" in _errs74e[2]
+               and _nostack74.get("ok") is False and _nostack74.get("stack_not_ready") is True
+               and "full BubbaAI stack chat path is not connected" in str(_nostack74.get("error") or "")
+               and "Nothing ran" in str(_nostack74.get("note") or "")
+               and _memon74.get("ok") is False and _memon74.get("stack_not_ready") is True and _memon74.get("busy") is False
+               and "memory service is not running" in str(_memon74.get("error") or "")
+               and "Next step:" in str(_memon74.get("error") or "")
+               and _badmodel74.get("ok") is False and _badmodel74.get("stack_not_ready") is True
+               and "not in the site chat model list" in str(_badmodel74.get("error") or "")
+               and _busy74.get("ok") is False and _busy74.get("busy") is True
+               and "already using the GPU" in str(_busy74.get("error") or "")
+               and "Nothing ran" in str(_busy74.get("note") or "")
+               and _pbruns74() == _dirs_pre74e and FakeSwapHandler.calls == _calls_pre74e
+               and len(_stack_calls74) == 3,
+               {"errs": _errs74e, "nostack": _nostack74.get("error"), "memon": _memon74.get("error"),
+                "badmodel": _badmodel74.get("error"), "busy": _busy74.get("error"), "dirs": _pbruns74()})
+
+            # 74f. Real site chat path through the benchmark: WebsiteService.chat wired in, mode active alias,
+            # graph tool loop with the real tool service fake, plain item uses the plain prompt, official scorer.
+            _cfg74 = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+            _cfg74["service"]["data_dir"] = str(_p74 / "site-data")
+            _cfg74["service"]["log_file"] = str(_p74 / "site.log")
+            _cfg74["service"]["request_log"] = str(_p74 / "site-requests.jsonl")
+            _cfg74_path = _p74 / "site.json"
+            _cfg74_path.write_text(json.dumps(_cfg74, indent=2), encoding="utf-8")
+            _site74 = web.WebsiteService(_cfg74_path, data_dir=str(_p74 / "site-data"),
+                                         log_file=str(_p74 / "site.log"),
+                                         request_log=str(_p74 / "site-requests.jsonl"),
+                                         auth_dir=str(_cfg74dir))
+            _site74.upstreams = dict(_up74)
+            _site74.benchmarks.upstreams = dict(_up74)
+            _site74.benchmarks.public_data_dir = _pub74
+            _site74.benchmarks.public_runs_dir = _p74 / "site-runs"
+            _site74.benchmarks.gpu_wait_state = _ready74
+            FakeSwapHandler.running_models = ["bubba-9b-long"]
+            FakeSwapHandler.calls = 0
+            FakeSwapHandler.requests = []
+            _site_res74 = _site74.benchmarks.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                               "configuration": "full_stack", "mode": "active",
+                                                               "label": "real chat path"})
+            _site_run74 = _site_res74.get("run") or {}
+            _site_dir74 = (_p74 / "site-runs") / str(_site_run74.get("run_id") or "")
+            _site_rows74 = [json.loads(x) for x in (_site_dir74 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()] if (_site_dir74 / "responses.jsonl").is_file() else []
+            _site_reqs74 = list(FakeSwapHandler.requests)
+            _site_set74 = _site_run74.get("settings") or {}
+            _site_use74 = _site_run74.get("tool_use") or {}
+            _site_chat_wired = (getattr(_site74.benchmarks.stack_chat, "__self__", None) is _site74
+                                and getattr(_site74.benchmarks.stack_chat, "__func__", None) is web.WebsiteService.chat)
+            ck("pb74_real_site_chat_path_tool_loop_mode_active",
+               _site_chat_wired is True and _site_res74.get("ok") is True
+               and _site_run74.get("configuration") == "full_stack" and _site_run74.get("mode") == "C"
+               and _site_run74.get("active_mode") == "C" and _site_run74.get("mode_model") == "bubba-9b-long"
+               and _site_run74.get("run_label") == "Bubba 4B, full stack, Mode C"
+               and _site_run74.get("score") == 66.67 and _site_run74.get("correct") == 2 and _site_run74.get("items_total") == 3
+               and _site_set74.get("chat_path") == "WebsiteService.chat" and _site_set74.get("max_tool_rounds") == 8
+               and _site_set74.get("cache_prompt") is True and _site_set74.get("max_tokens") == 8192
+               and _site_set74.get("max_tokens_site_default") is None
+               and _site_use74.get("items_attached") == 1 and _site_use74.get("items_called") == 1 and _site_use74.get("calls") == 1
+               and len(_site_rows74) == 3
+               and (_site_rows74[0].get("stack") or {}).get("tool_service") == "graph"
+               and (_site_rows74[0].get("stack") or {}).get("auto_reason") == "matched keyword 'graph'"
+               and (_site_rows74[0].get("stack") or {}).get("tool_calls") == [{"name": "graph_search", "http_status": 200, "ok": True}]
+               and (_site_rows74[0].get("stack") or {}).get("round_count") == 2
+               and len((_site_rows74[0].get("stack") or {}).get("tools_attached") or []) == 4
+               and "graph_search" in ((_site_rows74[0].get("stack") or {}).get("tools_attached") or [])
+               and "Orchid Room" in str(_site_rows74[0].get("answer") or "")
+               and (_site_rows74[0].get("stack") or {}).get("cache_prompt") is True
+               and (_site_rows74[0].get("stack") or {}).get("max_tokens") == 8192
+               and (_site_rows74[0].get("stack") or {}).get("thinking") is True
+               and (_site_rows74[1].get("stack") or {}).get("tool_service") is None
+               and (_site_rows74[1].get("stack") or {}).get("tools_attached") == []
+               and (_site_rows74[1].get("stack") or {}).get("round_count") == 1
+               and (_site_rows74[1].get("stack") or {}).get("auto_reason") == "no keyword match"
+               and _site_rows74[1].get("correct") is True and _site_rows74[2].get("correct") is True
+               and len(_site_reqs74) == 4
+               and all(r.get("model") == "bubba-9b-long" and r.get("temperature") == 0 and r.get("seed") == 42
+                       and r.get("max_tokens") == 8192 and r.get("cache_prompt") is True
+                       and r.get("chat_template_kwargs") == {"enable_thinking": True} for r in _site_reqs74)
+               and "graph_search" in (_site_reqs74[0].get("tool_names") or [])
+               and _site_reqs74[0].get("system") == _site74.system_prompts["graph"][:80]
+               and _site_reqs74[2].get("tool_names") == []
+               and _site_reqs74[2].get("system") == _site74.plain_system[:80],
+               {"wired": _site_chat_wired, "ok": _site_res74.get("ok"), "run": {k: _site_run74.get(k) for k in ("mode", "mode_model", "score")},
+                "rows": [((r.get("stack") or {}).get("tool_service"), (r.get("stack") or {}).get("round_count"), r.get("correct")) for r in _site_rows74],
+                "reqs": len(_site_reqs74), "err": _site_res74.get("error")})
+
+            # 74g. A full stack failure stops with a plain error and never falls back; resume needs the same config and mode.
+            _fail_state74 = {"n": 0, "did": False}
+
+            def _fail_stack74(body):
+                _fail_state74["n"] += 1
+                if _fail_state74["n"] == 2 and not _fail_state74["did"]:
+                    _fail_state74["did"] = True
+                    raise RuntimeError("memory service is not running (fake failure)")
+                return _fake_stack74(body)
+
+            _svc74r = _svc74("resume", stack_chat=_fail_stack74, stack_meta=_meta74)
+            _sw_pre74g = FakeSwapHandler.calls
+            _fr74 = _svc74r.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack",
+                                              "mode": "D", "label": "will fail"})
+            _fr_run74 = _fr74.get("run") or {}
+            _fr_id74 = str(_fr_run74.get("run_id") or "")
+            _fr_dir74 = _runs74 / _fr_id74
+            _fr_lines74 = [json.loads(x) for x in (_fr_dir74 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _res_errs74 = []
+            for _bb74 in ({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "B", "resume_run_id": _fr_id74},
+                          {"benchmark": "gpqa_diamond", "size": "full", "configuration": "model_only", "model": "bubba-4b", "resume_run_id": _fr_id74}):
+                try:
+                    _svc74r.start_public_run(_bb74)
+                    _res_errs74.append("")
+                except Exception as _e74:
+                    _res_errs74.append(type(_e74).__name__ + ": " + str(_e74))
+            _res_ok74 = _svc74r.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack",
+                                                  "mode": "D", "label": "will fail", "resume_run_id": _fr_id74})
+            _res_run74 = _res_ok74.get("run") or {}
+            _res_final74 = [json.loads(x) for x in (_fr_dir74 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            ck("pb74_full_stack_failure_no_fallback_and_resume",
+               _fr74.get("ok") is False and _fr74.get("upstream_error") is True
+               and _fr_run74.get("state") == "failed" and _fr_run74.get("items_done") == 1 and _fr_run74.get("correct") == 0
+               and _fr_run74.get("score") is None
+               and "full stack chat failed for Mode D" in str(_fr_run74.get("error") or "")
+               and "memory service is not running (fake failure)" in str(_fr_run74.get("error") or "")
+               and "did not fall back to the bare model" in str(_fr_run74.get("error") or "")
+               and len(_fr_lines74) == 1
+               and _res_errs74[0].startswith("ValueError")
+               and "resume needs the same benchmark, size, configuration and mode" in _res_errs74[0]
+               and _res_errs74[1].startswith("ValueError")
+               and "resume needs the same benchmark, size, configuration and mode" in _res_errs74[1]
+               and _res_ok74.get("ok") is True and _res_run74.get("run_id") == _fr_id74
+               and _res_run74.get("state") == "complete" and _res_run74.get("resumed_from") == 1
+               and _res_run74.get("items_done") == 3 and _res_run74.get("correct") == 2 and _res_run74.get("score") == 66.67
+               and _fail_state74["n"] == 4 and len(_res_final74) == 3
+               and [r.get("item_no") for r in _res_final74] == [1, 2, 3]
+               and (_res_run74.get("tool_use") or {}).get("items") == 3
+               and (_res_run74.get("tool_use") or {}).get("calls") == 1
+               and FakeSwapHandler.calls == _sw_pre74g,
+               {"fail": _fr_run74.get("error"), "errs": _res_errs74, "resumed": _res_run74.get("resumed_from"),
+                "score": _res_run74.get("score"), "n": _fail_state74["n"], "swap_calls": FakeSwapHandler.calls - _sw_pre74g})
+
+            # 74h. Serving key ON: both configurations send the key; a wrong key is refused with the plain next step.
+            class _AuthSwap74(FakeSwapHandler):
+                keys = set()
+                log = []
+
+                def _allowed(self):
+                    if not self.keys:
+                        return True
+                    auth = self.headers.get("Authorization") or ""
+                    if auth.startswith("Bearer ") and auth[7:] in self.keys:
+                        return True
+                    return (self.headers.get("x-api-key") or "") in self.keys
+
+                def _gate(self):
+                    if self.path == "/health":
+                        return True
+                    if not self._allowed():
+                        self._send_json(401, {"src": "llama-swap", "error": {"message": "unauthorized: invalid or missing API key"}})
+                        _AuthSwap74.log.append((self.command, self.path, 401))
+                        return False
+                    return True
+
+                def do_GET(self):
+                    if not self._gate():
+                        return
+                    _AuthSwap74.log.append((self.command, self.path, 200))
+                    super().do_GET()
+
+                def do_POST(self):
+                    if not self._gate():
+                        return
+                    _AuthSwap74.log.append((self.command, self.path, 200))
+                    super().do_POST()
+
+            _asw74, _asw74_url = start_fake_server(_AuthSwap74)
+            _s74.append(_asw74)
+            _k74 = sa74.new_key()
+            _AuthSwap74.keys = {_k74}
+            _AuthSwap74.log = []
+            _cfgk74dir = _p74 / "config-key"
+            _cfgk74dir.mkdir(parents=True, exist_ok=True)
+            sa74.save_auth(_cfgk74dir, True, _k74)
+            _cfgk74 = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+            _cfgk74["service"]["data_dir"] = str(_p74 / "site-key-data")
+            _cfgk74["service"]["log_file"] = str(_p74 / "site-key.log")
+            _cfgk74["service"]["request_log"] = str(_p74 / "site-key-requests.jsonl")
+            _cfgk74_path = _p74 / "site-key.json"
+            _cfgk74_path.write_text(json.dumps(_cfgk74, indent=2), encoding="utf-8")
+            _site74k = web.WebsiteService(_cfgk74_path, data_dir=str(_p74 / "site-key-data"),
+                                          log_file=str(_p74 / "site-key.log"),
+                                          request_log=str(_p74 / "site-key-requests.jsonl"),
+                                          auth_dir=str(_cfgk74dir))
+            _upk74 = {"llama_swap": _asw74_url, "memory": _mem74_url, "jspace": _jsp74_url, "graph": _grp74_url}
+            _site74k.upstreams = dict(_upk74)
+            _site74k.benchmarks.upstreams = dict(_upk74)
+            _site74k.benchmarks.public_data_dir = _pub74
+            _site74k.benchmarks.public_runs_dir = _p74 / "site-key-runs"
+            FakeSwapHandler.running_models = []
+            bm.ft.gpu_status = lambda: {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"}
+            try:
+                _fs_key74 = _site74k.benchmarks.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                                  "configuration": "full_stack", "mode": "A", "label": "key on full stack"})
+                _mo_key74 = _site74k.benchmarks.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                                  "configuration": "model_only", "model": "bubba-4b", "label": "key on model only"})
+                _log_ok74 = list(_AuthSwap74.log)
+                _runs_key74 = sorted(p.name for p in (_p74 / "site-key-runs").iterdir() if p.is_dir())
+                sa74.save_auth(_cfgk74dir, True, sa74.new_key())
+                _nlog74 = len(_AuthSwap74.log)
+                _wk_fs74 = _site74k.benchmarks.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                                 "configuration": "full_stack", "mode": "A"})
+                _wk_mo74 = _site74k.benchmarks.start_public_run({"benchmark": "gpqa_diamond", "size": "full",
+                                                                 "configuration": "model_only", "model": "bubba-4b"})
+                _runs_key74b = sorted(p.name for p in (_p74 / "site-key-runs").iterdir() if p.is_dir())
+                _log_wk74 = list(_AuthSwap74.log)[_nlog74:]
+            finally:
+                bm.ft.gpu_status = _orig_gpu74
+            ck("pb74_key_on_both_configs_and_wrong_key_refused",
+               _fs_key74.get("ok") is True and (_fs_key74.get("run") or {}).get("score") == 66.67
+               and (_fs_key74.get("run") or {}).get("configuration") == "full_stack"
+               and (_fs_key74.get("run") or {}).get("mode") == "A"
+               and _mo_key74.get("ok") is True and (_mo_key74.get("run") or {}).get("score") == 66.67
+               and _log_ok74.count(("POST", "/v1/chat/completions", 200)) == 7
+               and ("GET", "/v1/models", 200) in _log_ok74 and ("GET", "/running", 200) in _log_ok74
+               and not any(e[2] == 401 for e in _log_ok74)
+               and _wk_fs74.get("ok") is False and _wk_fs74.get("stack_not_ready") is True
+               and "API key" in str(_wk_fs74.get("error") or "") and "turn the API key switch off and on again" in str(_wk_fs74.get("error") or "")
+               and _wk_mo74.get("ok") is False and _wk_mo74.get("stack_not_ready") is True
+               and "API key" in str(_wk_mo74.get("error") or "") and "turn the API key switch off and on again" in str(_wk_mo74.get("error") or "")
+               and _runs_key74b == _runs_key74 and len(_runs_key74) == 2
+               and not any(e[0] == "POST" and e[1] == "/v1/chat/completions" for e in _log_wk74),
+               {"fs": (_fs_key74.get("ok"), _fs_key74.get("error")), "mo": (_mo_key74.get("ok"), _mo_key74.get("error")),
+                "log200": _log_ok74.count(("POST", "/v1/chat/completions", 200)),
+                "wk_fs": _wk_fs74.get("error"), "wk_mo": _wk_mo74.get("error"), "runs": _runs_key74b})
+
+            # 74i. Page: configuration and mode fields, plain words, both bars and labels in chart and list, no em dash.
+            _idx74 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            _js74 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            _css74 = (ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+            _pbh74 = _idx74[_idx74.find('<div class="ledger-card pb-compare-card"'):_idx74.find('Cards A to D are system checks')]
+            _js74a = _js74.find("/* ---------------- Public benchmarks: compare to published models ---------------- */")
+            _js74b = _js74.find("function bmResourceLine(mode)", _js74a)
+            _pbj74 = _js74[_js74a:_js74b] if _js74a >= 0 and _js74b > _js74a else ""
+            _pbc74 = _css74[_css74.find("/* Public benchmarks: compare to published models and run (pass 72) */"):]
+            _need74 = ("pb-run-config", "pb-run-mode", "pb-run-mode-field", "pb-run-model-field", "pb-run-config-note")
+            ck("pb74_page_config_mode_bars_and_labels",
+               bool(_pbh74) and bool(_pbj74) and bool(_pbc74)
+               and all(('id="%s"' % _i) in _idx74 and _idx74.count('id="%s"' % _i) == 1 for _i in _need74)
+               and all(x in _pbh74 for x in ("Full BubbaAI stack", "Model only", "Runs through",
+                                             "same chat path the chat box uses", "bare model through llama-swap",
+                                             "records what it ran through, the mode, the context and the exact settings",
+                                             "two bars when both runs exist"))
+               and all(x in _pbj74 for x in ("pbRunLabel", "pbSyncConfigFields", "measured_configs", "full_stack", "model_only",
+                                             "Bubba 4B, full stack", "Bubba 4B, model only", "configuration: 'full_stack'",
+                                             "configuration: 'model_only'", "tool_use", "stack_ready",
+                                             "published on the official card", "not run yet", "bare model",
+                                             "same chat path a chat uses"))
+               and any("Published scores are for the bare model on its own" in n and "no tools" in n for n in _pb74.CHART_NOTES)
+               and all(x in _pbc74 for x in (".pb-bar.is-ours", ".pb-row.is-ours .pb-bar.is-stack", ".pb-row.is-ours .pb-bar.is-model",
+                                             ".pb-run-card .ft-field[hidden]", ".pb-run-settings"))
+               and site_external_urls(_pbh74 + _pbj74 + _pbc74) == []
+               and "\u2014" not in _pbh74 and "\u2014" not in _pbj74
+               and "http://" not in _pbh74 and "https://" not in _pbh74 and "http://" not in _pbj74 and "https://" not in _pbj74,
+               {"html": len(_pbh74), "js": len(_pbj74), "css": len(_pbc74),
+                "ids": sum(1 for _i in _need74 if ('id="%s"' % _i) in _idx74)})
+
+            # 74j. Real temp-port site: public state carries modes and configs; route refuses bad input and a not-ready stack.
+            _stp74, _pubget74 = client.req("GET", "/api/benchmarks/public")
+            _modes74r = (_pubget74 or {}).get("modes") or []
+            _runs_real74 = ROOT / "benchmarks" / "runs"
+            _before74r = sorted(p.name for p in _runs_real74.iterdir() if p.is_dir()) if _runs_real74.is_dir() else []
+            _st_badcfg74, _badcfg74 = client.req("POST", "/api/benchmarks/public/run",
+                                                 {"benchmark": "gpqa_diamond", "size": "full", "configuration": "half", "model": "bubba-4b"})
+            _st_badmode74, _badmode74 = client.req("POST", "/api/benchmarks/public/run",
+                                                   {"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "Z"})
+            _st_fs74, _fs_site74 = client.req("POST", "/api/benchmarks/public/run",
+                                              {"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "A"})
+            _after74r = sorted(p.name for p in _runs_real74.iterdir() if p.is_dir()) if _runs_real74.is_dir() else []
+            ck("pb74_website_public_state_and_full_stack_route",
+               _stp74 == 200 and (_pubget74 or {}).get("ok") is True
+               and [m.get("id") for m in _modes74r] == ["A", "B", "C", "D"]
+               and all(m.get("primary") and m.get("members") for m in _modes74r)
+               and isinstance((_pubget74 or {}).get("active_mode"), str)
+               and isinstance((_pubget74 or {}).get("stack_ready"), bool)
+               and isinstance((_pubget74 or {}).get("stack_chat_connected"), bool)
+               and [c.get("id") for c in (_pubget74 or {}).get("configurations") or []] == ["full_stack", "model_only"]
+               and all("measured_configs" in b for b in ((_pubget74 or {}).get("reference") or {}).get("benchmarks") or [])
+               and _st_badcfg74 == 400 and "configuration must be full_stack or model_only" in str((_badcfg74 or {}).get("error") or "")
+               and _st_badmode74 == 400 and "mode must be A, B, C or D" in str((_badmode74 or {}).get("error") or "")
+               and _st_fs74 in (400, 409) and (_fs_site74 or {}).get("ok") is False
+               and bool(str((_fs_site74 or {}).get("error") or "").strip())
+               and _after74r == _before74r,
+               {"status": _stp74, "modes": [m.get("id") for m in _modes74r], "stack_ready": (_pubget74 or {}).get("stack_ready"),
+                "badcfg": (_st_badcfg74, (_badcfg74 or {}).get("error")), "badmode": (_st_badmode74, (_badmode74 or {}).get("error")),
+                "fs": _st_fs74, "fs_err": (_fs_site74 or {}).get("error")})
+            # pb74-end
+        finally:
+            bm.ft.gpu_status = _orig_gpu74
+            FakeSwapHandler.fail_marker, FakeSwapHandler.calls = _orig74[0], _orig74[1]
+            FakeSwapHandler.extra_models = list(_orig74[2])
+            FakeSwapHandler.running_models = list(_orig74[3])
+            FakeSwapHandler.pause_warmup_s = _orig74[4]
+            FakeSwapHandler.pause_chat_s = _orig74[5]
+            FakeSwapHandler.reply_hook = _orig74[6]
+            FakeSwapHandler.requests = list(_orig74[7])
+            for _srv74 in _s74:
+                try:
+                    _srv74.shutdown()
+                    _srv74.server_close()
+                except Exception:
+                    pass
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():

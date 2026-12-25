@@ -210,8 +210,9 @@ def progress_now_text(kind, mode, cur, modes, active_mode):
     check_total = int(cur.get("check_total") or 0)
     if kind == "public_bench":
         name = title or "public benchmark"
+        mode_bit = f"Mode {mode}, " if mode else ""
         if check_no and check_total:
-            return f"Item {check_no} of {check_total}: {name}"
+            return f"{mode_bit}Item {check_no} of {check_total}: {name}"
         return f"{name}: starting the items."
     if title and test_no:
         if kind == "full_system" and m:
@@ -1041,9 +1042,13 @@ def test_public_def(t):
 
 class BenchmarkService:
     def __init__(self, root, data_dir, upstreams, chat_models=None, finetune_service=None, config_path=None,
-                 ram_limit_gb=19.2, public_data_dir=None, public_runs_dir=None, auth_dir=None):
+                 ram_limit_gb=19.2, public_data_dir=None, public_runs_dir=None, auth_dir=None,
+                 stack_chat=None, stack_meta=None):
         self.root = Path(root)
         self.auth_dir = Path(auth_dir) if auth_dir else (self.root / "config")
+        # Pass 74: the real full-stack chat path (WebsiteService.chat) and its exact settings.
+        self.stack_chat = stack_chat
+        self.stack_meta = dict(stack_meta or {})
         self.data_dir = Path(data_dir)
         self.upstreams = dict(upstreams or {})
         self.chat_models = list(chat_models or [])
@@ -2850,7 +2855,7 @@ class BenchmarkService:
         return record
 
     def _public_chat(self, model, messages, max_tokens, timings, timeout=1800):
-        """One chat call through the real stack (llama-swap front door) with thinking mode on."""
+        """Model only: one bare-model chat call through llama-swap with thinking mode on, no tools and no system prompt."""
         payload = {"model": model, "messages": messages, "temperature": 0, "seed": 42,
                    "max_tokens": int(max_tokens), "cache_prompt": False,
                    "chat_template_kwargs": {"enable_thinking": True}}
@@ -2874,24 +2879,118 @@ class BenchmarkService:
                         "elapsed_s": round(elapsed_ms / 1000.0, 3)})
         return str(content), elapsed_ms, tm
 
+    def _active_mode(self, defs=None):
+        """The serving mode that is loaded (or was loaded last), from llama-swap /running; empty string when none matches."""
+        defs = defs if defs is not None else self.mode_defs()
+        if not isinstance(defs, dict) or not defs.get("ok"):
+            return ""
+        try:
+            running = set(self._swap_running_ids())
+        except Exception:
+            running = set()
+        if not running:
+            return ""
+        for letter in FULL_MODE_ORDER:
+            members = set((defs.get("modes") or {}).get(letter, {}).get("members") or [])
+            if running & members:
+                return letter
+        return ""
+
+    def _public_stack_chat(self, model, messages, max_tokens, timings, mode, session):
+        """One item through the real full-stack chat path: self.stack_chat, which is WebsiteService.chat in the real site.
+
+        Any failure stops the run with a plain error. There is no fallback to the bare model.
+        """
+        if not callable(self.stack_chat):
+            raise RuntimeError("the full stack chat path is not connected, so this item cannot run; no fallback to the bare model was made")
+        text = "\n".join(str(m.get("content") or "") for m in messages
+                         if isinstance(m, dict) and m.get("role") == "user").strip()
+        body = {"message": text, "model": model, "thinking": True, "tool": "auto",
+                "max_tokens": int(max_tokens), "session": session}
+        try:
+            out = self.stack_chat(body)
+        except Exception as e:
+            raise RuntimeError(f"full stack chat failed for Mode {mode}: {type(e).__name__}: {e}. "
+                               "The run stopped here and did not fall back to the bare model.")
+        if not isinstance(out, dict) or out.get("ok") is not True:
+            raise RuntimeError(f"full stack chat gave no reply for Mode {mode}. "
+                               "The run stopped here and did not fall back to the bare model.")
+        content = out.get("reply") or ""
+        if isinstance(content, list):
+            content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+        elapsed_ms = int(round(float(out.get("elapsed_s") or 0.0) * 1000))
+        calls = [{"name": e.get("name"), "http_status": e.get("http_status"), "ok": e.get("ok")}
+                 for e in (out.get("tool_calls") or []) if isinstance(e, dict)]
+        info = {"chat_path": out.get("chat_path") or (self.stack_meta or {}).get("path") or "WebsiteService.chat",
+                "tool_service": out.get("tool_service"),
+                "tool_note": out.get("tool_note") or "",
+                "auto_reason": out.get("auto_reason"),
+                "tools_attached": [str(x) for x in (out.get("tools_attached") or [])],
+                "tool_calls": calls, "tool_call_count": len(calls),
+                "round_count": int(out.get("round_count") or 0),
+                "max_rounds_reached": bool(out.get("max_rounds_reached")),
+                "thinking": bool(out.get("thinking")), "cache_prompt": bool(out.get("cache_prompt")),
+                "max_tokens": out.get("max_tokens") if isinstance(out.get("max_tokens"), int) else int(max_tokens),
+                "max_tool_rounds": out.get("max_tool_rounds")}
+        timings.append({"model": model, "configuration": "full_stack", "mode": mode,
+                        "predicted_per_second": None, "prompt_per_second": None,
+                        "predicted_n": None, "prompt_n": None, "round_count": info["round_count"],
+                        "tool_calls": len(calls), "elapsed_s": round(elapsed_ms / 1000.0, 3)})
+        return str(content), elapsed_ms, info
+
     def public_bench_state(self):
-        """Reference table, official-dataset status, saved public runs and measured scores for the page."""
+        """Reference table, official-dataset status, saved public runs, modes and measured scores for the page."""
         runs = pb.list_public_runs(self.public_runs_dir)
+        for r in runs:
+            if isinstance(r, dict):
+                r["configuration"] = pb.run_configuration(r)
+                r["configuration_label"] = pb.CONFIG_LABELS[r["configuration"]]
+                r["run_label"] = pb.run_label(r)
         ref = pb.reference_payload(self.root, self.public_data_dir)
         measured = pb.measured_by_benchmark(runs)
         for b in ref["benchmarks"]:
-            b["measured"] = measured.get(b["id"])
+            m = measured.get(b["id"]) or {}
+            b["measured"] = m.get("model_only")
+            b["measured_configs"] = {"full_stack": m.get("full_stack"), "model_only": m.get("model_only")}
         wait = self.gpu_wait_state()
+        defs = self.mode_defs()
+        modes = []
+        stack_ready = False
+        stack_message = ""
+        stack_reasons = []
+        active_mode = ""
+        if defs.get("ok"):
+            stack = self.full_stack_state(list(FULL_MODE_ORDER))
+            pm = stack.get("per_mode") or {}
+            active_mode = self._active_mode(defs)
+            for letter in FULL_MODE_ORDER:
+                m = defs["modes"][letter]
+                info = pm.get(letter) or {}
+                modes.append({"id": letter, "label": f"Mode {letter}: {m['parts_label']}", "name": m["name"],
+                              "group": m["group"], "primary": m["primary"], "members": list(m["members"]),
+                              "active": letter == active_mode, "ready": bool(info.get("ready")),
+                              "reasons": list(info.get("reasons") or []), "message": info.get("message") or ""})
+            stack_ready = any(x["ready"] for x in modes)
+            stack_message = stack.get("message") or ""
+            stack_reasons = list(stack.get("reasons") or [])
+        else:
+            stack_message = defs.get("error") or "mode definitions are missing"
+            stack_reasons = [stack_message]
         return {"ok": True, "time": now_iso(), "reference": ref, "runs": runs,
                 "runs_dir": str(self.public_runs_dir), "data_dir": str(self.public_data_dir),
                 "models": self.known_models(), "ready": bool(wait.get("ready")),
                 "gpu_ready": bool(wait.get("ready")), "gpu_message": wait.get("message"),
                 "reasons": wait.get("reasons") or [], "gpu": wait.get("gpu"),
+                "configurations": list(pb.CONFIGURATIONS),
+                "modes": modes, "active_mode": active_mode,
+                "modes_error": "" if defs.get("ok") else (defs.get("error") or "mode definitions are missing"),
+                "stack_ready": stack_ready, "stack_message": stack_message, "stack_reasons": stack_reasons,
+                "stack_chat_connected": callable(self.stack_chat),
                 "note": "Public benchmarks use official datasets and official scoring rules. Runs are saved under "
                         "benchmarks/runs in their own folders; old runs are never overwritten."}
 
     def start_public_run(self, body):
-        """Start (or resume) one public benchmark run through llama-swap with thinking mode on."""
+        """Start (or resume) one public benchmark run: full BubbaAI stack or model only, thinking mode on."""
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         bench_id = str(body.get("benchmark") or "").strip()
@@ -2901,9 +3000,46 @@ class BenchmarkService:
         size = str(body.get("size") or "quick").strip().lower()
         if size not in ("quick", "full"):
             raise ValueError("size must be quick or full")
-        model = str(body.get("model") or "").strip()[:120]
-        if not model:
-            raise ValueError("pick a model id from the front door list")
+        raw_cfg = body.get("configuration")
+        if raw_cfg in (None, ""):
+            configuration = "model_only"
+        else:
+            configuration = pb.normalize_configuration(raw_cfg)
+            if not configuration:
+                raise ValueError("configuration must be full_stack or model_only")
+        full_stack = configuration == "full_stack"
+        defs = None
+        mode = ""
+        mode_def = None
+        active_letter = ""
+        if full_stack:
+            defs = self.mode_defs()
+            if not defs.get("ok"):
+                err = defs.get("error") or "mode definitions are missing"
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                        "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+            raw_mode = body.get("mode")
+            m_txt = str(raw_mode or "").strip()
+            if m_txt.lower() in ("", "active"):
+                active_letter = self._active_mode(defs)
+                if not active_letter:
+                    raise ValueError("no serving mode is active right now and no mode was chosen; pick Mode A, B, C or D")
+                mode = active_letter
+            elif len(m_txt) == 1 and m_txt.upper() in FULL_MODE_ORDER:
+                mode = m_txt.upper()
+            else:
+                raise ValueError(f"mode must be A, B, C or D for a full stack run, got {raw_mode!r}")
+            mode_def = defs["modes"][mode]
+            model = str(mode_def["primary"])
+            if self.chat_models and model not in self.chat_models:
+                err = (f"model {model} for Mode {mode} is not in the site chat model list ({', '.join(self.chat_models)}). "
+                       "Next step: check website.json chat_models and config/llama-swap.yaml, then restart the stack.")
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                        "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+        else:
+            model = str(body.get("model") or "").strip()[:120]
+            if not model:
+                raise ValueError("pick a model id from the front door list")
         raw_label = body.get("label")
         label = raw_label.strip()[:160] if isinstance(raw_label, str) else ""
         variant = norm_variant(body.get("variant"))
@@ -2923,6 +3059,7 @@ class BenchmarkService:
         done_ids = set()
         prior_done = 0
         prior_correct = 0
+        prior_tools = {"items": 0, "items_attached": 0, "items_called": 0, "calls": 0}
         if resume_id:
             rd = self.public_runs_dir / resume_id
             resume_rec = read_json(rd / "run.json")
@@ -2930,9 +3067,14 @@ class BenchmarkService:
                 raise FileNotFoundError(f"public benchmark run not found: {resume_id}")
             if resume_rec.get("state") not in ("stopped", "failed"):
                 raise ValueError("only a stopped or failed public benchmark run can be resumed")
-            if (resume_rec.get("benchmark") != bench_id or resume_rec.get("size") != size
-                    or resume_rec.get("model") != model):
-                raise ValueError("resume needs the same benchmark, size and model as the saved run")
+            saved_cfg = pb.run_configuration(resume_rec)
+            same_what = (resume_rec.get("benchmark") == bench_id and resume_rec.get("size") == size
+                         and saved_cfg == configuration and resume_rec.get("model") == model
+                         and (not full_stack or str(resume_rec.get("mode") or "") == mode))
+            if not same_what:
+                if configuration == "model_only" and saved_cfg == "model_only":
+                    raise ValueError("resume needs the same benchmark, size and model as the saved run")
+                raise ValueError("resume needs the same benchmark, size, configuration and mode as the saved run")
             try:
                 with open(rd / "responses.jsonl", "r", encoding="utf-8") as f:
                     for line in f:
@@ -2945,21 +3087,42 @@ class BenchmarkService:
                             done_ids.add(iid)
                             prior_done += 1
                             prior_correct += 1 if row.get("correct") else 0
+                            st_row = row.get("stack") if isinstance(row.get("stack"), dict) else None
+                            if st_row is not None:
+                                prior_tools["items"] += 1
+                                if st_row.get("tools_attached"):
+                                    prior_tools["items_attached"] += 1
+                                if st_row.get("tool_call_count"):
+                                    prior_tools["items_called"] += 1
+                                prior_tools["calls"] += int(st_row.get("tool_call_count") or 0)
             except FileNotFoundError:
                 pass
-        wait = self.gpu_wait_state()
-        if not wait.get("ready"):
-            return {"ok": False, "stack_not_ready": True, "busy": False, "error": wait.get("message"),
-                    "reasons": wait.get("reasons") or [wait.get("message") or "GPU is not ready"],
-                    "gpu": wait.get("gpu"), "dry_run_available": False,
-                    "note": "Nothing ran and no run record was made."}
-        listed = self.known_models()
-        if model not in listed:
-            err = (f"model {model!r} is not in the llama-swap model list"
-                   + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
-                   + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab.")
-            return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
-                    "note": "Nothing ran and no run record was made."}
+        if full_stack:
+            if not callable(self.stack_chat):
+                err = ("the full BubbaAI stack chat path is not connected, so a full stack run cannot start. "
+                       "Next step: start the stack with Start-Bubba.cmd and open the site from it.")
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                        "dry_run_available": False, "note": "Nothing ran and no run record was made."}
+            stack = self.full_stack_state([mode])
+            if not stack.get("ready"):
+                return {"ok": False, "stack_not_ready": True, "busy": bool(stack.get("busy")),
+                        "error": stack.get("message"), "reasons": stack.get("reasons") or [stack.get("message") or "the stack is not ready"],
+                        "gpu": stack.get("gpu"), "services": stack.get("services"), "dry_run_available": False,
+                        "note": "Nothing ran and no run record was made."}
+        else:
+            wait = self.gpu_wait_state()
+            if not wait.get("ready"):
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": wait.get("message"),
+                        "reasons": wait.get("reasons") or [wait.get("message") or "GPU is not ready"],
+                        "gpu": wait.get("gpu"), "dry_run_available": False,
+                        "note": "Nothing ran and no run record was made."}
+            listed = self.known_models()
+            if model not in listed:
+                err = (f"model {model!r} is not in the llama-swap model list"
+                       + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
+                       + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab.")
+                return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
+                        "note": "Nothing ran and no run record was made."}
         self.public_runs_dir.mkdir(parents=True, exist_ok=True)
         if resume_rec:
             run_id = resume_id
@@ -2979,7 +3142,6 @@ class BenchmarkService:
                     "note": "Nothing ran and no run record was made."}
         t0 = time.perf_counter()
         created_iso = now_iso()
-        man_sha = ""
         try:
             man_sha = hashlib.sha256((self.public_data_dir / bench_id / "manifest.json").read_bytes()).hexdigest()
         except Exception:
@@ -2991,20 +3153,57 @@ class BenchmarkService:
             scorer_name = "HMMT boxed final answer match"
         else:
             scorer_name = "multiple-choice answer letter exact match"
+        bench_max = pb.max_tokens_for(bench_id)
+        if full_stack:
+            meta = dict(self.stack_meta or {})
+            run_label = f"Bubba 4B, full stack, Mode {mode}"
+            settings = {
+                "configuration": "full_stack", "mode": mode, "mode_name": mode_def["name"],
+                "model": model, "mode_parts": list(mode_def["members"]), "mode_group": mode_def["group"],
+                "thinking": True, "temperature": 0, "seed": 42, "pass_at": 1, "max_tokens": bench_max,
+                "top_p": "model default", "tool_selection": "auto (the same keyword pick the chat box uses)",
+                "max_tool_rounds": meta.get("max_tool_rounds"), "cache_prompt": meta.get("cache_prompt"),
+                "history": "none", "session": f"public-bench-{run_id}",
+                "chat_path": meta.get("path") or "WebsiteService.chat",
+                "system_prompt_source": meta.get("prompts_file") or "config/website-prompts.json",
+            }
+            prompt_style = ("The official benchmark prompt as the user message through the site chat path (its system "
+                            "prompt, tools and memory recall apply) with the answer-format line recommended on the Qwen model card")
+            ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
+                        "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
+                        "auto-picked, that service's tool schemas and tool results to the messages.")
+        else:
+            run_label = pb.run_label({"configuration": "model_only", "model": model})
+            settings = {
+                "configuration": "model_only", "model": model, "thinking": True, "temperature": 0,
+                "seed": 42, "pass_at": 1, "max_tokens": bench_max, "top_p": "model default",
+                "cache_prompt": False, "history": "none", "tools": "none",
+                "system_prompt": "none (the official prompt only)",
+                "chat_path": "llama-swap /v1/chat/completions directly",
+            }
+            prompt_style = "zero-shot with the answer-format line recommended on the Qwen model card"
+            ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
         record = {
             "format": "bubba-public-benchmark-run-v2", "kind": "public_bench",
             "run_id": run_id, "created": created, "updated": created_iso, "date": created_iso.replace("T", " "),
             "benchmark": bench_id, "benchmark_title": bench["title"], "category": bench.get("category") or "",
             "size": size, "sample": dict(sample_info),
+            "configuration": configuration, "configuration_label": pb.CONFIG_LABELS[configuration],
+            "run_label": run_label,
+            "mode": mode if full_stack else "", "mode_name": mode_def["name"] if full_stack else "",
+            "mode_model": model, "mode_parts": list(mode_def["members"]) if full_stack else [],
+            "mode_group": mode_def["group"] if full_stack else "",
+            "active_mode": active_letter if full_stack else "",
             "model": model, "variant": variant, "quant": None,
             "quant_note": "llama-swap serves the configured model file for this model id; the runner does not load or inspect the file.",
             "thinking": True,
             "sampling": {"temperature": 0, "seed": 42, "pass_at": 1,
-                         "max_tokens": pb.max_tokens_for(bench_id), "top_p": "model default",
+                         "max_tokens": bench_max, "top_p": "model default",
+                         "cache_prompt": bool(full_stack and settings.get("cache_prompt")),
                          "chat_template_kwargs": {"enable_thinking": True}},
-            "prompt_style": "zero-shot with the answer-format line recommended on the Qwen model card",
-            "context": {"sent": None,
-                        "note": "No context override is sent; llama-swap applies the context size configured for its model group."},
+            "settings": settings,
+            "prompt_style": prompt_style,
+            "context": {"sent": None, "note": ctx_note},
             "scorer": {"name": scorer_name, "version": pb.SCORER_VERSION, "official": True,
                        "note": bench.get("scoring") or ""},
             "project_commit": self._git_commit(),
@@ -3017,11 +3216,12 @@ class BenchmarkService:
             "score": None,
             "partial_score": round(100.0 * prior_correct / max(1, len(picked)), 2) if prior_done else None,
             "score_note": ("Quick sample: not comparable with the leaderboard." if sample_info.get("is_sample") else ""),
+            "tool_use": prior_tools if full_stack else None,
             "responses_file": str(run_dir / "responses.jsonl"), "progress_file": str(run_dir / "progress.json"),
             "elapsed_s": None, "timings": [],
         }
         test_title = f"{bench['title']} ({pb.size_label(size)}, {len(picked)} items)"
-        prog = RunProgress(run_dir, run_id, "public_bench", len(picked), 1, modes=[], mode="",
+        prog = RunProgress(run_dir, run_id, "public_bench", len(picked), 1, modes=[], mode=(mode if full_stack else ""),
                            dry_run=False, model=model, label=label)
         state = "failed"
         try:
@@ -3037,13 +3237,20 @@ class BenchmarkService:
                 for it in fresh_items:
                     self._check_cancel()
                     messages = pb.build_messages(bench_id, it)
-                    content, elapsed_ms, _tm = self._public_chat(model, messages, pb.max_tokens_for(bench_id),
-                                                                 record["timings"])
+                    row_stack = None
+                    if full_stack:
+                        content, elapsed_ms, row_stack = self._public_stack_chat(
+                            model, messages, bench_max, record["timings"], mode, f"public-bench-{run_id}")
+                    else:
+                        content, elapsed_ms, _tm = self._public_chat(model, messages, bench_max, record["timings"])
                     ok, detail = pb.score_item(bench_id, it, content, self.root)
                     done += 1
                     correct += 1 if ok else 0
                     row = {"item_no": done, "item_id": it["id"], "correct": bool(ok),
-                           "elapsed_ms": elapsed_ms, "answer": str(content)[:4000]}
+                           "elapsed_ms": elapsed_ms, "answer": str(content)[:4000],
+                           "configuration": configuration, "mode": mode if full_stack else ""}
+                    if row_stack is not None:
+                        row["stack"] = row_stack
                     row.update(detail or {})
                     resp_f.write(json.dumps(row, ensure_ascii=False) + "\n")
                     resp_f.flush()
@@ -3053,6 +3260,14 @@ class BenchmarkService:
                     record["items_done"] = done
                     record["correct"] = correct
                     record["partial_score"] = round(100.0 * correct / max(1, len(picked)), 2)
+                    if full_stack and row_stack is not None:
+                        tu = record["tool_use"]
+                        tu["items"] = done
+                        if row_stack.get("tools_attached"):
+                            tu["items_attached"] += 1
+                        if row_stack.get("tool_call_count"):
+                            tu["items_called"] += 1
+                        tu["calls"] += int(row_stack.get("tool_call_count") or 0)
                     record["updated"] = now_iso()
                     record["elapsed_s"] = round(time.perf_counter() - t0, 3)
                     self._save_public_run(run_dir, record)

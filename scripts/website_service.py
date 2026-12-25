@@ -1428,6 +1428,16 @@ class WebsiteService:
                 raise SystemExit(f"website.json {label} must be a positive integer, got {value}")
         if self.status_cache_s < 0:
             raise SystemExit("website.json status_cache_s must be 0 or more")
+        # Pass 74: a full-stack public benchmark run calls the same chat path the chat box uses.
+        self.benchmarks.stack_chat = self.chat
+        self.benchmarks.stack_meta = {
+            "path": "WebsiteService.chat",
+            "max_tool_rounds": self.max_tool_rounds,
+            "max_tokens_site_default": self.max_tokens,
+            "cache_prompt": bool(self.cache_prompt),
+            "prompts_file": "config/website-prompts.json",
+            "tool_precedence": list(self.tool_precedence),
+        }
 
         self.graph_db = self._graph_db_path()
         self.request_count = 0
@@ -1894,6 +1904,13 @@ class WebsiteService:
         if model not in self.chat_models:
             raise ValueError(f"model {model!r} is not in the website chat_models list: {', '.join(self.chat_models)}")
         thinking = norm_bool(body.get("thinking"), False)
+        max_tokens_in = body.get("max_tokens")
+        if max_tokens_in is None:
+            max_tokens = self.max_tokens
+        else:
+            if isinstance(max_tokens_in, bool) or not isinstance(max_tokens_in, int) or max_tokens_in < 1 or max_tokens_in > 32768:
+                raise ValueError("max_tokens must be a whole number between 1 and 32768")
+            max_tokens = int(max_tokens_in)
         history_in = body.get("history")
         history = []
         if isinstance(history_in, list):
@@ -1957,7 +1974,7 @@ class WebsiteService:
                 "messages": messages,
                 "temperature": 0,
                 "seed": 42,
-                "max_tokens": self.max_tokens,
+                "max_tokens": max_tokens,
                 "cache_prompt": self.cache_prompt,
                 "chat_template_kwargs": {"enable_thinking": bool(thinking)},
             }
@@ -2043,6 +2060,7 @@ class WebsiteService:
             "round_count": len(rounds), "tool_call_count": len(tool_events),
             "max_rounds_reached": max_rounds_reached,
             "elapsed_s": elapsed, "thinking": bool(thinking), "cache_prompt": self.cache_prompt,
+            "max_tokens": max_tokens, "max_tool_rounds": self.max_tool_rounds,
             "usage_total": usage_total, "session": session,
             "started": started_at, "finished": now_str(),
         }

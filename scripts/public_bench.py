@@ -28,6 +28,18 @@ QUICK_SEED = 20261225
 PB_RUN_ID_RE = re.compile(r"^pb-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
 LETTERS = "ABCDEFGHIJ"
 
+# Pass 74: what a public benchmark run goes through. full_stack is the whole
+# BubbaAI system (the site chat path with a serving mode, system prompt, tools
+# and memory recall); model_only is the bare model through llama-swap, the fair
+# base line that matches how the published numbers were measured.
+CONFIGURATIONS = [
+    {"id": "full_stack", "label": "Full BubbaAI stack",
+     "note": "Full stack: the real system a chat uses: the site chat path with a serving mode (A, B, C or D), its system prompt, tools and memory recall."},
+    {"id": "model_only", "label": "Model only",
+     "note": "The bare model through llama-swap, with no tools, no memory and no extra system prompt. This is the fair base line and matches how the published numbers were measured."},
+]
+CONFIG_LABELS = {"full_stack": "Full BubbaAI stack", "model_only": "Model only"}
+
 # ---------------------------------------------------------------------------
 # Models on the graph. Order follows the owner's request: our model first,
 # then the base model and its neighbours, then the previous generation.
@@ -329,6 +341,11 @@ RUNNABLE = [b["id"] for b in BENCHMARKS if b.get("runnable")]
 
 CHART_NOTES = [
     "Published numbers come from the official model cards in thinking mode at full precision.",
+    "Published scores are for the bare model on its own: the model answers the benchmark prompt directly, with no tools, "
+    "no memory and no extra system message. The two Bubba 4B bars use the same official prompts, scorer and sampling: "
+    "model only is the bare model through llama-swap, like the published numbers; full stack is the whole BubbaAI system "
+    "(the site chat path with its serving mode, system prompt, tools and memory recall). The gap between the two bars is "
+    "what the full stack adds.",
     "Our number is a Bubba 4B Q4_K_M file on a 12 GB RTX 3060 with its own context limit, so the bars are a guide, not an official leaderboard result.",
     "A Quick run is a fixed-seed sample: its score is shown as a sample and is not leaderboard comparable.",
     "Blank means the official card publishes no score for that model and benchmark. Nothing is estimated or filled in.",
@@ -710,10 +727,42 @@ def list_public_runs(runs_dir):
     return runs
 
 
-def pick_measured(runs, bench_id):
-    """Best saved measure for a benchmark: newest complete full run, else newest complete quick run."""
+def normalize_configuration(raw):
+    """Map a requested configuration name to full_stack or model_only; empty string when unknown."""
+    c = str(raw or "").strip().lower().replace("-", "_")
+    if c in ("full_stack", "full", "stack"):
+        return "full_stack"
+    if c in ("model_only", "model", "modelonly", "bare"):
+        return "model_only"
+    return ""
+
+
+def run_configuration(rec):
+    """What a saved run went through. Runs saved before pass 74 always went through the bare model."""
+    c = str((rec or {}).get("configuration") or "").strip().lower()
+    return c if c in CONFIG_LABELS else "model_only"
+
+
+def run_label(rec):
+    """The plain bar and list label that says what the run went through: full stack + mode, or model only."""
+    rec = rec if isinstance(rec, dict) else {}
+    if rec.get("run_label"):
+        return str(rec["run_label"])
+    if run_configuration(rec) == "full_stack":
+        m = str(rec.get("mode") or "").strip()
+        return "Bubba 4B, full stack" + (f", Mode {m}" if m else "")
+    model = str(rec.get("model") or "").strip()
+    if not model or model.lower().startswith("bubba"):
+        return "Bubba 4B, model only"
+    return f"{model}, model only"
+
+
+def pick_measured(runs, bench_id, configuration="model_only"):
+    """Best saved measure for one benchmark and one configuration: newest complete full run, else newest complete quick run."""
+    cfg = normalize_configuration(configuration) or "model_only"
     complete = [r for r in runs if isinstance(r, dict) and r.get("benchmark") == bench_id
-                and r.get("state") == "complete" and isinstance(r.get("score"), (int, float))]
+                and r.get("state") == "complete" and isinstance(r.get("score"), (int, float))
+                and run_configuration(r) == cfg]
     full = [r for r in complete if r.get("size") == "full"]
     pool = full or complete
     if not pool:
@@ -721,16 +770,24 @@ def pick_measured(runs, bench_id):
     r = sorted(pool, key=lambda x: (x.get("created") or "", x.get("run_id") or ""), reverse=True)[0]
     return {"run_id": r.get("run_id"), "score": r.get("score"), "correct": r.get("correct"),
             "items_total": r.get("items_total"), "size": r.get("size"), "is_sample": bool(r.get("sample", {}).get("is_sample")),
-            "model": r.get("model"), "date": r.get("date") or r.get("created"), "label": r.get("label") or ""}
+            "seed": (r.get("sample") or {}).get("seed"),
+            "model": r.get("model"), "mode": r.get("mode") or "", "configuration": cfg,
+            "configuration_label": CONFIG_LABELS[cfg], "mode_name": r.get("mode_name") or "",
+            "mode_model": r.get("mode_model") or r.get("model") or "", "run_label": run_label(r),
+            "date": r.get("date") or r.get("created"), "label": r.get("label") or ""}
 
 
 def measured_by_benchmark(runs):
-    return {b["id"]: pick_measured(runs, b["id"]) for b in BENCHMARKS if b.get("runnable")}
+    """Best saved measure for each runnable benchmark, kept apart for full stack and model only."""
+    return {b["id"]: {"full_stack": pick_measured(runs, b["id"], "full_stack"),
+                      "model_only": pick_measured(runs, b["id"], "model_only")}
+            for b in BENCHMARKS if b.get("runnable")}
 
 
 def render_public_markdown(rec):
     b = benchmark_by_id(rec.get("benchmark")) if rec.get("benchmark") in BENCH_BY_ID else {"title": rec.get("benchmark")}
     sample = rec.get("sample") or {}
+    cfg = run_configuration(rec)
     lines = [
         f"# Public benchmark run: {b.get('title')}",
         "",
@@ -739,6 +796,7 @@ def render_public_markdown(rec):
         f"- Benchmark: {b.get('title')} ({rec.get('benchmark')})",
         f"- Size: {sample.get('label') or rec.get('size')} ({rec.get('items_total')} items, quick seed {sample.get('seed')})",
         f"- Model: {rec.get('model')} ({rec.get('variant')})",
+        f"- Runs through: {run_label(rec)} ({CONFIG_LABELS[cfg]})",
         f"- State: {rec.get('state')}" + (f" ({rec.get('error')})" if rec.get("error") else ""),
         f"- Items done: {rec.get('items_done')} of {rec.get('items_total')}",
         f"- Correct: {rec.get('correct')}",
@@ -754,4 +812,19 @@ def render_public_markdown(rec):
         "Per-item replies are in responses.jsonl. Every run has its own folder and old runs are never overwritten.",
         "",
     ]
+    tail = lines.index("Per-item replies are in responses.jsonl. Every run has its own folder and old runs are never overwritten.") - 1
+    extra = []
+    if cfg == "full_stack":
+        parts = ", ".join(str(x) for x in rec.get("mode_parts") or [])
+        extra.append(f"- Mode: Mode {rec.get('mode')} ({rec.get('mode_name')}); model {rec.get('mode_model')}; "
+                     f"parts {parts or 'none'}; group {rec.get('mode_group')}")
+    settings = rec.get("settings")
+    if isinstance(settings, dict) and settings:
+        extra.append("- Settings: " + json.dumps(settings, ensure_ascii=False, sort_keys=True))
+    use = rec.get("tool_use")
+    if isinstance(use, dict) and use:
+        extra.append(f"- Tool use: {use.get('items_attached', 0)} of {use.get('items', 0)} items had tools attached, "
+                     f"{use.get('items_called', 0)} items made tool calls, {use.get('calls', 0)} tool calls in total")
+    if extra:
+        lines[tail:tail] = extra
     return "\n".join(lines)

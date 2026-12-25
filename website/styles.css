@@ -1526,3 +1526,15 @@ select {
   .key-head { align-items: flex-start; flex-direction: column; }
   .front-door-actions .btn { width: 100%; }
 }
+
+/* Pass 74: public benchmark runs through the full BubbaAI stack or model only. */
+.pb-run-card .ft-field[hidden] { display: none !important; }
+#pb-run-config-note { margin: 0 0 4px; }
+.pb-row.is-ours .pb-bar.is-stack { background: var(--vermilion); }
+.pb-row.is-ours .pb-bar.is-model { background: var(--vermilion-deep); opacity: 0.6; }
+.pb-run-item .pb-run-what { font-weight: 600; }
+.pb-run-item .pb-run-config, .pb-run-item .pb-run-settings, .pb-run-item .pb-run-tools { overflow-wrap: anywhere; }
+.pb-run-card .ft-form-actions { padding-bottom: 6px; }
+@media (max-width: 560px) {
+  .pb-run-item .pb-run-config, .pb-run-item .pb-run-settings { font-size: 11px; line-height: 1.45; }
+}

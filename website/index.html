@@ -583,7 +583,7 @@
       </div>
       <div class="ledger-card pb-compare-card" id="pb-compare">
         <div class="card-head"><span class="card-no">E</span><h3>Compare to published models</h3><span class="card-note">Public benchmarks, published scores</span></div>
-        <p class="pb-lede">Bubba 4B beside Qwen3.5-4B (its base), Qwen3.5-9B, Qwen3.5-2B, Qwen3.5-0.8B, Ornith-1.5-9B and Qwen3-4B-2507 on public benchmarks. Every published number is copied from the official model cards. Each run here uses the official dataset and the official scoring rule. Bubba shows "not run yet" until you run that benchmark on this PC.</p>
+        <p class="pb-lede">Bubba 4B beside Qwen3.5-4B (its base), Qwen3.5-9B, Qwen3.5-2B, Qwen3.5-0.8B, Ornith-1.5-9B and Qwen3-4B-2507 on public benchmarks. Every published number is copied from the official model cards. Each run here uses the official dataset and the official scoring rule. Bubba shows two bars when both runs exist: full stack (the whole system: serving mode, system prompt, tools and memory recall) and model only (the bare model, the same base line as the published numbers). Bubba shows "not run yet" until you run that benchmark on this PC.</p>
         <div class="pb-pick-row">
           <div class="ft-field">
             <label for="pb-pick">Benchmark</label>
@@ -591,7 +591,7 @@
           </div>
           <p id="pb-pick-note" class="ft-hint"></p>
         </div>
-        <div id="pb-chart" class="pb-chart" role="img" aria-label="Grouped bar chart: Bubba 4B measured score beside published model scores"></div>
+        <div id="pb-chart" class="pb-chart" role="img" aria-label="Grouped bar chart: Bubba 4B measured scores for full stack and model only beside published model scores"></div>
         <div class="pb-two">
           <div class="pb-table-wrap">
             <h4 class="pb-sub">Score table</h4>
@@ -625,12 +625,26 @@
           </div>
           <div class="ft-grid-2">
             <div class="ft-field">
-              <label for="pb-run-model">Model id <small>from the llama-swap list</small></label>
+              <label for="pb-run-config">Runs through <small>what each benchmark item uses</small></label>
+              <select id="pb-run-config">
+                <option value="full_stack">Full BubbaAI stack (the whole system)</option>
+                <option value="model_only">Model only (the bare model)</option>
+              </select>
+            </div>
+            <div class="ft-field" id="pb-run-mode-field">
+              <label for="pb-run-mode">Mode <small>serving mode for a full stack run</small></label>
+              <select id="pb-run-mode"><option value="">Reading modes...</option></select>
+            </div>
+          </div>
+          <p id="pb-run-config-note" class="ft-hint"></p>
+          <div class="ft-grid-2">
+            <div class="ft-field" id="pb-run-model-field" hidden>
+              <label for="pb-run-model">Model id <small>for a model only run, from the llama-swap list</small></label>
               <select id="pb-run-model"><option value="">Reading models...</option></select>
             </div>
             <div class="ft-field">
               <label for="pb-run-label">Label <small>optional</small></label>
-              <input id="pb-run-label" type="text" maxlength="160" placeholder="Bubba 4B Q4_K_M, first run">
+              <input id="pb-run-label" type="text" maxlength="160" placeholder="Bubba 4B full stack Mode D, first run">
             </div>
           </div>
           <p id="pb-run-note" class="ft-hint"></p>
@@ -639,11 +653,11 @@
             <span id="pb-run-status" class="ft-hint"></span>
           </div>
         </form>
-        <p class="ft-hint">One benchmark run at a time. A run asks llama-swap for the chosen model with thinking mode on, temperature 0, seed 42 and pass@1. It writes its own folder under <code>benchmarks/runs</code> (run.json, run.md, responses.jsonl, progress.json), shows true item counts in the progress bar above, and can be resumed after a stop or restart. Old runs are never overwritten.</p>
+        <p class="ft-hint">One benchmark run at a time. A full stack run sends each item through the same chat path the chat box uses: the chosen mode's model (A, B, C or D), the site's system prompt, and the tools and memory recall it picks for the prompt. A model only run sends each item straight to the bare model through llama-swap, like the published numbers. Both use the same official prompt and scorer, with thinking on, temperature 0, seed 42 and pass@1. Each run writes its own folder under <code>benchmarks/runs</code> (run.json, run.md, responses.jsonl, progress.json), shows true item counts in the progress bar above, records what it ran through, the mode, the context and the exact settings, and can be resumed after a stop or restart. Old runs are never overwritten.</p>
         <div class="pb-runs-head"><h4 class="pb-sub">Saved public benchmark runs</h4><span id="pb-runs-count" class="card-note">0 on disk</span></div>
         <div id="pb-runs" class="bm-runs"><p class="ft-empty">No public benchmark runs yet.</p></div>
       </div>
-      <p class="footnote">Cards A to D are system checks: the project's own per-part tests and the Full system run, as before. Card E compares Bubba 4B with published models on public benchmarks and card F runs those public benchmarks; their saved runs are listed in card F, apart from the system-check runs. Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
+      <p class="footnote">Cards A to D are system checks: the project's own per-part tests and the Full system run, as before. Card E compares Bubba 4B with published models on public benchmarks and card F runs those public benchmarks through the full BubbaAI stack (the site chat path with a serving mode, system prompt, tools and memory recall) or model only (the bare model through llama-swap); their saved runs are listed in card F, apart from the system-check runs, and every run and bar says which one it was. Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
     </section>
   </main>
 

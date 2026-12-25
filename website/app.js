@@ -2078,6 +2078,39 @@ function pbRunById(runId) {
   return ((state.pb && state.pb.runs) || []).find(r => r.run_id === runId) || null;
 }
 
+function pbRunLabel(run) {
+  if (!run) return 'Bubba 4B';
+  if (run.run_label) return run.run_label;
+  if (run.configuration === 'full_stack') return 'Bubba 4B, full stack' + (run.mode ? ', Mode ' + run.mode : '');
+  const model = String(run.model || '');
+  if (!model || model.toLowerCase().startsWith('bubba')) return 'Bubba 4B, model only';
+  return model + ', model only';
+}
+
+function pbConfig() {
+  const sel = $('#pb-run-config');
+  return sel && sel.value === 'model_only' ? 'model_only' : 'full_stack';
+}
+
+function pbModeInfo(id) {
+  const list = (state.pb && state.pb.modes) || [];
+  return list.find(m => m.id === id) || null;
+}
+
+function pbSyncConfigFields() {
+  const cfg = pbConfig();
+  const modeField = $('#pb-run-mode-field');
+  const modelField = $('#pb-run-model-field');
+  if (modeField) modeField.hidden = cfg !== 'full_stack';
+  if (modelField) modelField.hidden = cfg !== 'model_only';
+  const lbl = $('#pb-run-label');
+  if (lbl) {
+    lbl.placeholder = cfg === 'full_stack'
+      ? 'Bubba 4B full stack Mode D, first run'
+      : 'Bubba 4B model only, first run';
+  }
+}
+
 async function loadPublicBench(force) {
   if (state.siteClosing || state.siteClosed || state.pbRunsBusy) return;
   state.pbRunsBusy = true;
@@ -2134,15 +2167,31 @@ function renderPublicPick() {
     if (!avail.length) runSel.append(el('option', { value: '' }, 'No runnable dataset on disk yet'));
     if (prev && avail.some(b => b.id === prev)) runSel.value = prev;
   }
+  const data = state.pb || {};
   const modelSel = $('#pb-run-model');
   if (modelSel) {
     const prev = modelSel.value;
-    const models = ((state.pb && state.pb.models) || []).map(m => String(m));
+    const models = (data.models || []).map(m => String(m));
     modelSel.textContent = '';
     if (!models.length) modelSel.append(el('option', { value: '' }, 'No models in the llama-swap list'));
     for (const m of models) modelSel.append(el('option', { value: m }, m));
     if (prev && models.includes(prev)) modelSel.value = prev;
   }
+  const modeSel = $('#pb-run-mode');
+  if (modeSel) {
+    const prev = modeSel.value;
+    const modes = data.modes || [];
+    modeSel.textContent = '';
+    if (!modes.length) modeSel.append(el('option', { value: '' }, 'No serving modes found (check the Mode definitions)'));
+    for (const m of modes) {
+      modeSel.append(el('option', { value: m.id }, (m.label || ('Mode ' + m.id)) + (m.active ? ' (active now)' : '')));
+    }
+    const active = data.active_mode || '';
+    if (prev && modes.some(m => m.id === prev)) modeSel.value = prev;
+    else if (active && modes.some(m => m.id === active)) modeSel.value = active;
+    else if (modes.length) modeSel.value = modes[0].id;
+  }
+  pbSyncConfigFields();
 }
 
 function renderPublicBench() {
@@ -2157,7 +2206,9 @@ function renderPublicBench() {
     if (chart) { chart.textContent = ''; chart.append(el('p', { class: 'ft-empty' }, 'Reading published scores...')); }
     return;
   }
-  const m = b.measured || null;
+  const mc = b.measured_configs || { full_stack: null, model_only: b.measured || null };
+  const mFull = mc.full_stack || null;
+  const mOnly = mc.model_only || null;
   const rows = b.rows || [];
   if (note) {
     const bits = [b.category || 'Benchmark'];
@@ -2173,31 +2224,44 @@ function renderPublicBench() {
         el('i', { class: 'pb-key pb-key-ours' }), 'Bubba 4B measured',
         el('i', { class: 'pb-key pb-key-pub' }), 'published on the official card')));
     const grid = el('div', { class: 'pb-rows' });
+    const addRow = (kind, strongText, smallText, val, emptyText) => {
+      const label = el('div', { class: 'pb-row-label' }, el('strong', {}, strongText), el('small', {}, smallText));
+      const track = el('div', { class: 'pb-row-track' });
+      let valueText = '';
+      let subText = '';
+      if (val) {
+        const pct = Math.max(1.2, Math.min(100, Number(val.score)));
+        track.append(el('span', { class: 'pb-bar is-ours ' + kind, style: `width:${pct.toFixed(1)}%` }));
+        valueText = pbFmt(val.score) + '%';
+        subText = (val.is_sample ? 'Quick sample' : 'Full set') + `, ${val.correct} of ${val.items_total}`;
+      } else {
+        track.append(el('span', { class: 'pb-bar-empty' }, emptyText || 'not run yet'));
+      }
+      const value = el('div', { class: 'pb-row-value' }, el('strong', {}, valueText), el('small', {}, subText));
+      grid.append(el('div', { class: 'pb-row is-ours' }, label, track, value));
+    };
+    if (!mFull && !mOnly) {
+      addRow('is-stack', 'Bubba 4B (this PC)', 'measured here, Q4_K_M on 12 GB card', null,
+        b.runnable ? 'not run yet' : 'not run yet (cannot run on this PC)');
+    } else {
+      addRow('is-stack', mFull ? (mFull.run_label || ('Bubba 4B, full stack, Mode ' + mFull.mode)) : 'Bubba 4B, full stack',
+        mFull ? 'measured here: whole system (mode, system prompt, tools, memory recall), Q4_K_M on 12 GB card'
+          : 'whole system: serving mode, system prompt, tools, memory recall', mFull, 'not run yet');
+      addRow('is-model', mOnly ? (mOnly.run_label || 'Bubba 4B, model only') : 'Bubba 4B, model only',
+        mOnly ? 'measured here: bare model, Q4_K_M on 12 GB card' : 'bare model through llama-swap, like the published numbers', mOnly, 'not run yet');
+    }
     for (const row of rows) {
-      const ours = Boolean(row.ours);
+      if (row.ours) continue;
       let value = null;
-      let text = '';
-      let sub = '';
-      let cls = 'pb-bar';
-      if (ours) {
-        if (m && typeof m.score === 'number') {
-          value = m.score;
-          text = pbFmt(m.score) + '%';
-          sub = (m.is_sample ? 'Quick sample' : 'Full set') + `, ${m.correct} of ${m.items_total}`;
-          cls += ' is-ours';
-        } else {
-          text = b.runnable ? 'not run yet' : 'not run yet (cannot run on this PC)';
-        }
-      } else if (row.published && row.score !== null && row.score !== undefined) {
+      let text = 'not published';
+      let cls = 'pb-bar is-pub';
+      if (row.published && row.score !== null && row.score !== undefined) {
         value = Number(row.score);
         text = (row.display || pbFmt(row.score)) + '%';
-        cls += ' is-pub';
-      } else {
-        text = 'not published';
       }
       const label = el('div', { class: 'pb-row-label' },
         el('strong', {}, row.label),
-        el('small', {}, ours ? 'measured here, Q4_K_M on 12 GB card' : (row.mode || '')));
+        el('small', {}, row.mode || ''));
       const track = el('div', { class: 'pb-row-track' });
       if (value === null) {
         track.append(el('span', { class: 'pb-bar-empty' }, text));
@@ -2207,14 +2271,15 @@ function renderPublicBench() {
       }
       const val = el('div', { class: 'pb-row-value' },
         el('strong', {}, value === null ? '' : text),
-        el('small', {}, value === null ? '' : sub));
-      grid.append(el('div', { class: 'pb-row' + (ours ? ' is-ours' : '') }, label, track, val));
+        el('small', {}, ''));
+      grid.append(el('div', { class: 'pb-row' + (row.ours ? ' is-ours' : '') }, label, track, val));
     }
     chart.append(grid);
     chart.append(el('div', { class: 'pb-scale' }, el('span', {}, '0'), el('span', {}, '50'), el('span', {}, '100 percent')));
-    if (m && m.is_sample) {
+    const samples = [mFull, mOnly].filter(m => m && m.is_sample);
+    if (samples.length) {
       chart.append(el('p', { class: 'pb-chart-note' },
-        `Bubba's bar is from the Quick sample (fixed seed ${m.seed || 42}, ${m.items_total} of ${b.items || '?'} items). It is shown as a sample and is not leaderboard comparable.`));
+        samples.map(m => `${m.run_label || 'Bubba'}: Quick sample (fixed seed ${m.seed || 20261225}, ${m.items_total} of ${b.items || '?'} items), shown as a sample and not leaderboard comparable.`).join(' ')));
     }
     if (!b.runnable) {
       chart.append(el('p', { class: 'pb-chart-note is-warn' }, 'This benchmark cannot run on this PC: ' + (b.reason || 'reason unknown')));
@@ -2222,23 +2287,40 @@ function renderPublicBench() {
   }
   if (tbody) {
     tbody.textContent = '';
+    const addOursRow = (isFull, m) => {
+      const rowLabel = m ? (m.run_label || (isFull ? 'Bubba 4B, full stack' : 'Bubba 4B, model only')) : (isFull ? 'Bubba 4B, full stack' : 'Bubba 4B, model only');
+      let scoreText = 'not run yet';
+      let modeText = '';
+      let sourceText = '';
+      if (m && typeof m.score === 'number') {
+        scoreText = pbFmt(m.score) + '%' + (m.is_sample ? ' (Quick sample)' : ' (Full set)');
+        if (isFull) {
+          modeText = `full stack, Mode ${m.mode}: site chat path with thinking on, system prompt, tools and memory recall, Q4_K_M on 12 GB card`
+            + (m.is_sample ? `, ${m.items_total} items of ${b.items}, seed ${m.seed}` : `, ${m.items_total} items`);
+        } else {
+          modeText = 'model only: bare model through llama-swap, thinking on, no tools, Q4_K_M on 12 GB card'
+            + (m.is_sample ? `, ${m.items_total} items of ${b.items}, seed ${m.seed}` : `, ${m.items_total} items`);
+        }
+        sourceText = `This PC, ${m.date || ''}` + (m.run_id ? `, run ${m.run_id}` : '');
+      } else {
+        modeText = isFull ? 'ours: full stack, the whole system with a serving mode'
+          : 'ours: model only, the bare model through llama-swap';
+        sourceText = b.runnable ? (b.data_present ? 'Ready to run (official data on disk)' : 'Dataset not downloaded yet') : 'Cannot run on this PC';
+      }
+      tbody.append(el('tr', { class: 'is-ours' },
+        el('td', { 'data-label': 'Model' }, el('strong', {}, rowLabel)),
+        el('td', { class: 'pb-td-score', 'data-label': 'Score' }, scoreText),
+        el('td', { 'data-label': 'Mode' }, modeText),
+        el('td', { class: 'pb-td-src', 'data-label': 'Source' }, sourceText)));
+    };
+    addOursRow(true, mFull);
+    addOursRow(false, mOnly);
     for (const row of rows) {
-      const ours = Boolean(row.ours);
+      if (row.ours) continue;
       let scoreText = '';
       let modeText = '';
       let sourceText = '';
-      if (ours) {
-        if (m && typeof m.score === 'number') {
-          scoreText = pbFmt(m.score) + '%' + (m.is_sample ? ' (Quick sample)' : ' (Full set)');
-          modeText = 'ours: thinking on, Q4_K_M on 12 GB card'
-            + (m.is_sample ? `, ${m.items_total} items of ${b.items}, seed ${m.seed}` : `, ${m.items_total} items`);
-          sourceText = `This PC, ${m.date || ''}` + (m.run_id ? `, run ${m.run_id}` : '');
-        } else {
-          scoreText = 'not run yet';
-          modeText = 'ours: thinking on, Q4_K_M on 12 GB card';
-          sourceText = b.runnable ? (b.data_present ? 'Ready to run (official data on disk)' : 'Dataset not downloaded yet') : 'Cannot run on this PC';
-        }
-      } else if (row.published) {
+      if (row.published) {
         scoreText = (row.display || '') + '%';
         modeText = row.mode || '';
         sourceText = (row.source_label || '') + (row.note ? ' - ' + row.note : '');
@@ -2247,7 +2329,7 @@ function renderPublicBench() {
         modeText = '';
         sourceText = 'no score for this model on the card';
       }
-      tbody.append(el('tr', { class: ours ? 'is-ours' : '' },
+      tbody.append(el('tr', {},
         el('td', { 'data-label': 'Model' }, el('strong', {}, row.label)),
         el('td', { class: 'pb-td-score', 'data-label': 'Score' }, scoreText),
         el('td', { 'data-label': 'Mode' }, modeText),
@@ -2283,16 +2365,38 @@ function renderPublicRuns() {
   for (const run of runs) {
     const sample = run.sample || {};
     const st = run.state || '';
+    const isFull = run.configuration === 'full_stack';
+    const s = run.settings || {};
+    const samp = run.sampling || {};
     const scoreText = typeof run.score === 'number' ? pbFmt(run.score) + '%'
       : (run.items_done ? pbFmt(run.partial_score) + '% so far' : 'no score yet');
     const item = el('div', { class: 'pb-run-item' },
       el('div', { class: 'pb-run-head' },
         el('strong', {}, `${run.benchmark_title || run.benchmark || 'Public benchmark'} - ${sample.label || run.size || ''}`),
         el('span', { class: 'pb-run-score' }, scoreText)),
-      el('div', { class: 'pb-run-meta' }, `${run.model || ''} | ${run.correct || 0} of ${run.items_total || 0} correct | ${run.date || run.created || ''} | state: ${st}`),
-      el('div', { class: 'pb-run-meta' }, `items done ${run.items_done || 0} of ${run.items_total || 0}`
-        + (run.label ? ` | label: ${run.label}` : '') + (sample.is_sample ? ' | Quick sample: not leaderboard comparable' : ' | full set')),
-      el('div', { class: 'pb-run-meta' }, `scorer ${(run.scorer || {}).name || ''} (${(run.scorer || {}).version || ''}), commit ${run.project_commit || ''}, dataset revision ${(run.dataset || {}).revision || ''}, thinking on, temperature 0, seed 42`));
+      el('div', { class: 'pb-run-meta pb-run-what' }, `${pbRunLabel(run)} | ${run.correct || 0} of ${run.items_total || 0} correct | ${run.date || run.created || ''} | state: ${st}`));
+    if (isFull) {
+      const modeName = run.mode_name
+        ? String(run.mode_name).replace(new RegExp('^Mode ' + String(run.mode || '') + ':\\s*'), '')
+        : 'serving mode';
+      item.append(el('div', { class: 'pb-run-meta pb-run-config' },
+        `full stack, Mode ${run.mode || '?'} (${modeName}): model ${run.mode_model || run.model || ''}, parts ${(run.mode_parts || []).join(' + ') || 'none'} | context: ${(run.context || {}).note || ''}`));
+      item.append(el('div', { class: 'pb-run-meta pb-run-settings' },
+        `settings: thinking on, temperature 0, seed 42, pass@1, max_tokens ${s.max_tokens || samp.max_tokens || ''}, site chat path, tool pick ${s.tool_selection || 'auto'}, cache_prompt ${s.cache_prompt === true ? 'true' : 'false'}, max_tool_rounds ${s.max_tool_rounds === null || s.max_tool_rounds === undefined ? '' : s.max_tool_rounds}, no history`));
+    } else {
+      item.append(el('div', { class: 'pb-run-meta pb-run-config' },
+        `model only: bare model ${run.model || ''} through llama-swap | context: ${(run.context || {}).note || ''}`));
+      item.append(el('div', { class: 'pb-run-meta pb-run-settings' },
+        `settings: thinking on, temperature 0, seed 42, pass@1, max_tokens ${s.max_tokens || samp.max_tokens || ''}, llama-swap directly, no tools, no system prompt, cache_prompt false, no history`));
+    }
+    const use = run.tool_use;
+    if (isFull && use) {
+      item.append(el('div', { class: 'pb-run-meta pb-run-tools' },
+        `tool use: ${use.items_attached || 0} of ${use.items || run.items_total || 0} items had tools attached, ${use.items_called || 0} items made tool calls, ${use.calls || 0} tool calls in total`));
+    }
+    item.append(el('div', { class: 'pb-run-meta' }, `items done ${run.items_done || 0} of ${run.items_total || 0}`
+      + (run.label ? ` | label: ${run.label}` : '') + (sample.is_sample ? ' | Quick sample: not leaderboard comparable' : ' | full set')));
+    item.append(el('div', { class: 'pb-run-meta' }, `scorer ${(run.scorer || {}).name || ''} (${(run.scorer || {}).version || ''}), commit ${run.project_commit || ''}, dataset revision ${(run.dataset || {}).revision || ''}, thinking on, temperature 0, seed 42`));
     if (st === 'stopped' || st === 'failed') {
       const btn = el('button', { class: 'btn btn-ghost btn-sm pb-resume', type: 'button' }, 'Resume this run');
       btn.addEventListener('click', () => startPublicRun(run.run_id));
@@ -2309,15 +2413,38 @@ function pbSyncStartButton() {
   const data = state.pb || {};
   const models = data.models || [];
   const b = pbBench($('#pb-run-bench') ? $('#pb-run-bench').value : '');
-  const sel = $('#pb-run-model');
-  if (sel && !sel.value && models.length) sel.value = String(models[0]);
-  btn.disabled = Boolean(state.pbStartBusy) || !data.ready || !models.length || !(b && b.runnable && b.data_present);
+  const cfg = pbConfig();
+  const modeSel = $('#pb-run-mode');
+  const mode = modeSel ? modeSel.value : '';
+  const mi = cfg === 'full_stack' ? pbModeInfo(mode) : null;
+  const ready = cfg === 'full_stack'
+    ? Boolean(data.stack_ready && mi && mi.ready && data.stack_chat_connected)
+    : Boolean(data.ready);
+  const needModel = cfg === 'model_only' && !models.length;
+  btn.disabled = Boolean(state.pbStartBusy) || !ready || needModel || !(b && b.runnable && b.data_present);
+  btn.title = cfg === 'full_stack'
+    ? `Full BubbaAI stack: the site chat path with Mode ${mode || '?'}`
+    : 'Model only: the bare model through llama-swap';
 }
 
 function updatePublicRunNote() {
   const note = $('#pb-run-note');
+  const cfgNote = $('#pb-run-config-note');
   const b = pbBench($('#pb-run-bench') ? $('#pb-run-bench').value : '');
   const size = $('#pb-run-size') ? $('#pb-run-size').value : 'quick';
+  const cfg = pbConfig();
+  const modeSel = $('#pb-run-mode');
+  const mode = modeSel ? modeSel.value : '';
+  const mi = pbModeInfo(mode);
+  if (cfgNote) {
+    if (cfg === 'full_stack') {
+      cfgNote.textContent = 'Full BubbaAI stack: each item goes through the same chat path a chat uses (the site chat with its system prompt, tools and memory recall), with the serving mode you pick. '
+        + (mi ? `Mode ${mi.id} uses the model ${mi.primary} (parts: ${(mi.members || []).join(' + ')}). ` : '')
+        + 'The official prompt, scorer and sampling are the same as for a model only run.';
+    } else {
+      cfgNote.textContent = 'Model only: each item goes straight to the bare model through llama-swap, with no tools, no memory and no extra system prompt. This is the fair base line and matches how the published numbers were measured. The official prompt, scorer and sampling are the same as for a full stack run.';
+    }
+  }
   if (note) {
     if (!b) {
       note.textContent = '';
@@ -2329,7 +2456,7 @@ function updatePublicRunNote() {
       const n = size === 'full' ? b.items : Math.min(Number(b.quick_n || 100), Number(b.items || 0));
       note.textContent = size === 'full'
         ? `Full set: all ${b.items} items. This is the size that can be compared with the published numbers (still a guide, not an official leaderboard result).`
-        : `Quick sample: ${n} of ${b.items} items, fixed seed 42. Saved and shown as a sample; not leaderboard comparable.`;
+        : `Quick sample: ${n} of ${b.items} items, fixed seed 20261225. Saved and shown as a sample; not leaderboard comparable.`;
     }
   }
   pbSyncStartButton();
@@ -2338,15 +2465,44 @@ function updatePublicRunNote() {
 function renderPublicReady() {
   const box = $('#pb-ready');
   const data = state.pb || {};
-  const ready = Boolean(data.ready);
+  const cfg = pbConfig();
+  pbSyncConfigFields();
+  const modeSel = $('#pb-run-mode');
+  const mode = modeSel ? modeSel.value : '';
+  const mi = pbModeInfo(mode);
   if (box) {
     box.textContent = '';
+    let ready = false;
+    let strong = '';
+    let span = '';
+    if (cfg === 'full_stack') {
+      ready = Boolean(data.stack_ready && mi && mi.ready && data.stack_chat_connected);
+      if (ready) {
+        strong = `Full stack looks ready for Mode ${mode}.`;
+        span = ` A full stack run sends each item through the site chat path with Mode ${mode}: llama-swap, memory, J-Space, graph, the router and the GPU. One run at a time: training or another run using the GPU makes this run wait.`;
+      } else {
+        strong = `Full stack runs wait for the stack and the GPU (Mode ${mode || '?'}).`;
+        const why = [];
+        if (data.modes_error) why.push(data.modes_error);
+        if (!data.stack_chat_connected) why.push('the site chat path is not connected. Next step: start the stack with Start-Bubba.cmd.');
+        if (mi && (mi.reasons || []).length) why.push(...mi.reasons);
+        else if ((data.stack_reasons || []).length) why.push(...data.stack_reasons);
+        if (!why.length) why.push(data.stack_message || 'the stack is not ready.');
+        span = ' ' + why.join(' ') + ' You can still look at the charts. Switch Runs through to Model only to see that readiness.';
+      }
+    } else {
+      ready = Boolean(data.ready);
+      if (ready) {
+        strong = 'GPU and llama-swap look ready for a model only run.';
+        span = ' A model only run asks llama-swap for the bare model you pick, one item at a time, with thinking mode on and no tools. One benchmark run at a time: a training run or a system check that uses the GPU makes this run wait.';
+      } else {
+        strong = 'Model only runs wait for the GPU and llama-swap.';
+        span = ' ' + (data.gpu_message || (data.reasons || []).join('; ') || 'GPU not ready.')
+          + ' You can still look at the charts. A run is refused while the GPU is busy with training or a system check.';
+      }
+    }
     box.className = 'pb-ready ' + (ready ? 'is-ready' : 'is-wait');
-    box.append(el('strong', {}, ready ? 'GPU and llama-swap look ready.' : 'Public benchmark runs wait for the GPU and llama-swap.'),
-      el('span', {}, ready
-        ? ' A run asks the front door for the model you pick, one item at a time, with thinking mode on. One benchmark run at a time: a training run or a system check that uses the GPU makes this run wait.'
-        : ' ' + (data.gpu_message || (data.reasons || []).join('; ') || 'GPU not ready.')
-          + ' You can still look at the charts. A run is refused while the GPU is busy with training or a system check.'));
+    box.append(el('strong', {}, strong), el('span', {}, span));
   }
   updatePublicRunNote();
 }
@@ -2359,19 +2515,29 @@ async function startPublicRun(resumeId) {
     const run = pbRunById(resumeId);
     if (!run) { showToast('That saved run is not in the list any more.', true); return; }
     body = {
-      benchmark: run.benchmark, size: run.size, model: run.model,
+      benchmark: run.benchmark, size: run.size, configuration: run.configuration || 'model_only',
+      mode: run.mode || '', model: run.model,
       label: run.label || '', variant: run.variant || 'base', resume_run_id: run.run_id
     };
-    label = `Resuming ${run.benchmark_title || run.benchmark}`;
+    label = `Resuming ${pbRunLabel(run)}`;
   } else {
     const benchId = $('#pb-run-bench') ? $('#pb-run-bench').value : '';
     const size = $('#pb-run-size') ? $('#pb-run-size').value : 'quick';
+    const cfg = pbConfig();
+    const mode = $('#pb-run-mode') ? $('#pb-run-mode').value : '';
     const model = $('#pb-run-model') ? $('#pb-run-model').value : '';
     const b = pbBench(benchId);
     if (!b) { showToast('Pick a public benchmark first.', true); return; }
-    if (!model) { showToast('Pick a model id from the llama-swap list first.', true); return; }
-    body = { benchmark: benchId, size, model, label: $('#pb-run-label') ? $('#pb-run-label').value.trim() : '', variant: 'base' };
-    label = `Running ${b.title}`;
+    const labelIn = $('#pb-run-label') ? $('#pb-run-label').value.trim() : '';
+    if (cfg === 'full_stack') {
+      if (!mode) { showToast('Pick a serving mode (A, B, C or D) for a full stack run first.', true); return; }
+      body = { benchmark: benchId, size, configuration: 'full_stack', mode, label: labelIn, variant: 'base' };
+      label = `Running ${b.title} through the full stack, Mode ${mode}`;
+    } else {
+      if (!model) { showToast('Pick a model id from the llama-swap list first.', true); return; }
+      body = { benchmark: benchId, size, configuration: 'model_only', model, label: labelIn, variant: 'base' };
+      label = `Running ${b.title} on the bare model (model only)`;
+    }
   }
   state.pbStartBusy = true;
   const status = $('#pb-run-status');
@@ -2384,7 +2550,7 @@ async function startPublicRun(resumeId) {
     const run = res.run || {};
     bmProgressFromResponse(res);
     if (res.ok) {
-      showToast(`${run.benchmark_title || run.benchmark} saved: ${run.run_id} (${pbFmt(run.score)}%, ${run.correct} of ${run.items_total}).`);
+      showToast(`${pbRunLabel(run)} saved: ${run.run_id} (${pbFmt(run.score)}%, ${run.correct} of ${run.items_total}).`);
     } else {
       showToast(res.error || 'The run did not finish; it was saved so you can resume it.', true);
     }
@@ -3181,6 +3347,10 @@ function bindEvents() {
     const node = $('#' + id);
     if (node) node.addEventListener('change', updatePublicRunNote);
   }
+  const pbConfigSel = $('#pb-run-config');
+  if (pbConfigSel) pbConfigSel.addEventListener('change', () => { pbSyncConfigFields(); renderPublicReady(); });
+  const pbModeSel = $('#pb-run-mode');
+  if (pbModeSel) pbModeSel.addEventListener('change', renderPublicReady);
   const pbModel = $('#pb-run-model');
   if (pbModel) pbModel.addEventListener('change', pbSyncStartButton);
   const pbForm = $('#pb-form');
