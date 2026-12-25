@@ -40,14 +40,14 @@ Pre-edit backup: `logs/pass80-pre-edit-backup.txt` PASS (backup date 2026-12-30;
 
 ## Checks run (real counts from logs)
 
-- `scripts/finetune_bench_test.py`: **PENDING full run**; log `logs/pass80-bench-test.txt`. New pass 80 checks: PENDING list.
-- `scripts/phase9_service_guard_test.py`: PENDING (`logs/pass80-guard-test.txt`).
-- `scripts/phase9_stop_ownership_test.py`: PENDING (`logs/pass80-stop-ownership-test.txt`).
-- `scripts/launcher_check.py`: PENDING (`logs/pass80-launcher-check.txt`).
-- `scripts/phase2_vault_check.py`: PENDING (`logs/pass80-vault-check.txt`).
-- Leakage scan after fix: `logs/pass80-final-leakage-scan.txt` (see fault 1).
+- `scripts/finetune_bench_test.py`: **PASS 340/340**, exit 0 (`logs/pass80-bench-test.txt`, `logs/finetune-bench-test.json`). This total includes **19 new `pb80_*` checks (all pass)**, the 20 pass 76 `ft76_*` checks, 5 `pb77_*` checks and the 5 `pb79_*` checks from the other chat's pass 79 (all pass), plus the older checks. The first pass 80 run failed 4 checks: two were real test-fixture updates needed for the new rules (the ft57 bad-GGUF exporter now returns a valid merged folder; the ft57 9B rollback check now expects the honest refusal when no old file existed), and two were in this pass's own new checks (the page text expected "no active" where the page says "when none existed", and the vault note lost a capital "Pass 80" and had control characters from escaped paths). All four causes were fixed (the page text kept its wording, the test expectation matches it; the vault characters were repaired) and the full suite was rerun clean.
+- `scripts/phase9_service_guard_test.py`: **PASS 148/148** (`logs/pass80-guard-test.txt`, `logs/phase9-service-guard-test.json`).
+- `scripts/phase9_stop_ownership_test.py`: **PASS 33/33** (`logs/pass80-stop-ownership-test.txt`, `logs/phase9-stop-ownership-test.json`).
+- `scripts/launcher_check.py`: **26/27**, exit 1; the one false check is the long-standing `live_website_data_untouched` because the owner's real partial run sits in `website\data` (`logs/pass80-launcher-check.txt`, `logs/launcher-check.json`).
+- `scripts/phase2_vault_check.py`: **PASS 14/14** (`logs/pass80-vault-check.txt`).
+- Leakage scan after fix: `logs/pass80-final-leakage-scan.txt` (guard version 2, 44,925 prompts, 5,683 answers, 50,608 items, 7 sources; total rows before 13,648, after 13,645, hits 0 in all six sets).
 - `python -m py_compile` on the changed scripts: pass. `node --check website/app.js`: pass.
-- Note: another chat has live uncommitted edits in shared files (`scripts/benchmark_service.py`, `scripts/diagnostic_bench.py`, `scripts/finetune_bench_test.py`, `scripts/phase9_service_guard_test.py`, `website/app.js`, `website/index.html`). This pass kept those lines, staged only its own changes to the shared files, and did not revert `pb77_*` or `pb79_*` checks.
+- Note: the other chat had live uncommitted edits in shared files earlier in this pass and later committed its pass 79 work. This pass kept those lines, staged only its own changes to `website/app.js`, `website/index.html` and `scripts/finetune_bench_test.py` while they were uncommitted (and after the pass 79 commit the test-file diff was only this pass's changes), and did not revert `pb77_*` or `pb79_*` checks. The page was not viewed in a browser.
 
 ## Commits in this pass
 
@@ -55,13 +55,14 @@ Pre-edit backup: `logs/pass80-pre-edit-backup.txt` PASS (backup date 2026-12-30;
 - `0678588` — Guard website datasets and fix tiny triple and near-duplicate held-out splits
 - `41a30ad` — Fix auto-merge rollback, rotation cap, snapshot failure and merged base pointer
 - `18b26df` — Validate held-out records, tie comparisons to their run and label resumed runs
-- PENDING — Label remaining estimates, fix page notes/defaults and correct reports/vault
-- PENDING — Add pass 80 checks to scripts/finetune_bench_test.py
-- PENDING — Pass 80 report, report 76 correction, README and vault corrections
+- `73464ed` — Label remaining estimates, correct page notes and defaults on the Fine-tuner
+- `2db10f6` — Add pass 80 checks for the fine-tuner outsider audit fixes
+- `8d8b145` — Correct the fine-tuner honesty claims in report 76, README and vault notes
+- final counts update to this report (last commit of the pass; hash in the chat reply)
 
 ## What I did and what I need from the owner
 
-I checked every one of the 15 faults in report 78 against the live code and data. All 15 held. I fixed each one: the guard and the s1k data; the website dataset guard; the tiny triple and near-duplicate split; auto-merge rotation, cap, snapshot failure, missing merged folder and absent-file rollback; held-out validation, own-run comparison and resumed-run labels; the page and config labels; the `--no-benchmark-filter` switch; and the reports, README and vault. I added pass 80 checks to `scripts/finetune_bench_test.py` and ran the five suites (counts above).
+I checked every one of the 15 faults in report 78 against the live code and data. All 15 held. I fixed each one: the guard and the s1k data; the website dataset guard; the tiny triple and near-duplicate split; auto-merge rotation, cap, snapshot failure, missing merged folder and absent-file rollback; held-out validation, own-run comparison and resumed-run labels; the page and config labels; the `--no-benchmark-filter` switch; and the reports, README and vault. I added 19 pass 80 checks to `scripts/finetune_bench_test.py` and ran the five suites: bench 340/340 PASS, guard 148/148 PASS, stop ownership 33/33 PASS, launcher 26/27 (one known false), vault 14/14 PASS.
 
 What I need from the owner (the owner's own real run, nothing here can replace it):
 
