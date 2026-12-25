@@ -663,6 +663,33 @@ class FinetuneService:
                 "model": str(name), "model_bytes": size, "context": ctx,
                 "settings": settings, "gpu": gpu, "ram": ram_status(), "notes": notes}
 
+    def _benchmark_guard_for_datasets(self):
+        """Build the public benchmark guard for website datasets. Fails closed with a plain ValueError."""
+        import trainer_data as td
+        bench = self.root / "benchmarks" / "data"
+        try:
+            return td, td.build_benchmark_guard(bench)
+        except ValueError as e:
+            raise ValueError("The public benchmark leakage guard could not run, so the dataset was not accepted: "
+                             + str(e))
+
+    def _check_dataset_guard(self, rows, where="dataset", saved=False):
+        """Refuse rows that match a public benchmark prompt or answer (and refuse if the guard cannot run)."""
+        td, guard = self._benchmark_guard_for_datasets()
+        hits = td.scan_rows_for_benchmark_overlap(rows, guard=guard)
+        if hits:
+            first = hits[0]
+            what = f"row {first['row']} matches {first['benchmark']} ({first['field']})"
+            if saved:
+                raise ValueError(f"This dataset has {len(hits)} row(s) that match a public benchmark prompt or answer "
+                                 f"({what}). Public benchmark text must not be used for training. The dataset was not saved.")
+            raise ValueError(f"This dataset has {len(hits)} row(s) that match a public benchmark prompt or answer "
+                             f"({what}). Public benchmark text must not be used for training. Remove those rows and try again. "
+                             "The run was not started.")
+        return {"checked": True, "rows": len(rows), "hits": 0,
+                "prompts_total": guard.get("prompts_total"), "answers_total": guard.get("answers_total"),
+                "version": guard.get("version")}
+
     def save_dataset(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
@@ -694,6 +721,12 @@ class FinetuneService:
         try:
             tmp.write_text(content, encoding="utf-8")
             examples = load_dataset_text(tmp)
+            guard_rows = list(examples)
+            if target.suffix.lower() in (".txt", ".md"):
+                # Plain text is split into blocks on blank lines; scan the full text too so a benchmark
+                # prompt that spans two blocks is still caught as one prompt.
+                guard_rows.append(content)
+            self._check_dataset_guard(guard_rows, where="saved dataset", saved=True)
             os.replace(tmp, target)
         except Exception:
             try:
@@ -867,6 +900,21 @@ class FinetuneService:
             return s, texts
         raise ValueError(f"{target_title}: dataset format '{fmt}' is not supported yet (placeholder target)")
 
+    @staticmethod
+    def _split_row_for_file(r):
+        """One row in the trainer's on-disk shape; triples always use the singular positive key."""
+        if isinstance(r, str):
+            return {"text": r}
+        if isinstance(r, dict) and "query" in r and ("positives" in r or "positive" in r):
+            pos = r.get("positive")
+            if pos is None:
+                plist = r.get("positives") or []
+                pos = plist[0] if plist else ""
+            if isinstance(pos, list):
+                pos = pos[0] if pos else ""
+            return {"query": r["query"], "positive": pos, "negatives": list(r.get("negatives") or [])}
+        return r
+
     def _write_split(self, run_dir, fmt, rows, seed):
         """Write the held-out split made before training (train and eval files plus split.json)."""
         rows = list(rows or [])
@@ -875,18 +923,25 @@ class FinetuneService:
             eval_path = run_dir / "heldout.jsonl"
 
             def dump_small(rows_in, path):
-                lines = []
-                for r in rows_in:
-                    lines.append({"text": r} if isinstance(r, str) else r)
+                lines = [self._split_row_for_file(r) for r in rows_in]
                 path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + ("\n" if lines else ""),
                                 encoding="utf-8")
             dump_small(rows, train_path)
             dump_small([], eval_path)
+            # A tiny triple set must still write a train file the trainer can load.
+            small_ok = True
+            if fmt == "triples" and rows:
+                try:
+                    tc.load_triples(train_path)
+                except ValueError as e:
+                    small_ok = False
+                    raise ValueError(f"tiny triple dataset wrote an unreadable train split: {e}")
             split = {"format": "bubba-heldout-split-v1", "status": "too_small", "dataset_format": fmt,
                      "seed": int(seed), "rows_total": len(rows), "train_rows": len(rows), "eval_rows": 0,
                      "overlap_row_ids": 0, "overlap_content_sha256": 0,
                      "train_path": str(train_path), "eval_path": "",
-                     "note": "Too few rows for a held-out split (need at least 2). No held-out loss is possible.",
+                     "note": "Too few rows for a held-out split (need at least 2). No held-out loss is possible."
+                             + (" The train split is clean and loadable." if small_ok else ""),
                      "created": now_iso()}
             atomic_json(run_dir / "split.json", split)
             return split
@@ -894,15 +949,7 @@ class FinetuneService:
         evidence = tc.verify_split_no_overlap(train_rows, eval_rows, meta.get("train_row_ids"), meta.get("eval_row_ids"))
 
         def dump(rows_in, path):
-            lines = []
-            for r in rows_in:
-                if isinstance(r, str):
-                    lines.append({"text": r})
-                elif isinstance(r, dict) and "query" in r and "positives" in r:
-                    lines.append({"query": r["query"], "positive": r["positives"][0],
-                                  "negatives": list(r.get("negatives") or [])})
-                else:
-                    lines.append(r)
+            lines = [self._split_row_for_file(r) for r in rows_in]
             path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
             return len(lines)
 
@@ -972,6 +1019,14 @@ class FinetuneService:
             elif fmt == "image":
                 import trainer_data as td
                 source_rows = td.load_image_rows(dataset_path)
+        # Fail closed: every dataset (saved, pasted or picked by path) passes the public benchmark guard.
+        guard_rows = list(source_rows) if not isinstance(source_rows, str) else [source_rows]
+        if fmt == "text" and dataset_path.suffix.lower() in (".txt", ".md"):
+            try:
+                guard_rows = guard_rows + [dataset_path.read_text(encoding="utf-8", errors="replace")]
+            except OSError:
+                pass
+        guard_check = self._check_dataset_guard(guard_rows, where="dataset")
         try:
             default_ctx = self.default_context if is_main else self._target_context(tcfg)[2]
             context = int(body.get("context", default_ctx))
@@ -1004,6 +1059,7 @@ class FinetuneService:
                 dataset_rec[extra_key] = summary[extra_key]
         split = self._write_split(run_dir, fmt, source_rows, settings["seed"])
         dataset_rec["source_path"] = str(dataset_path)
+        dataset_rec["benchmark_guard"] = guard_check
         dataset_rec["trainer_path"] = split["train_path"]
         dataset_rec["heldout_path"] = split.get("eval_path") or ""
         dataset_rec["train_rows"] = split["train_rows"]

@@ -17,6 +17,7 @@ import os
 import re
 import time
 import unicodedata
+import zlib
 from datetime import datetime
 from pathlib import Path
 
@@ -274,37 +275,116 @@ def content_sha256(row):
     return hashlib.sha256(normalize_text(row_content_text(row)).encode("utf-8")).hexdigest()
 
 
-def make_heldout_split(rows, seed=42, holdout_fraction=0.1):
-    """Deterministic held-out split by row id and content hash, no overlap.
+# Near-duplicate check used by the held-out split (pass 80): 5-token shingles,
+# Jaccard >= 0.85 or containment >= 0.90. A pair like this must never be split
+# across train and held-out.
+NEAR_DUP_SHINGLE_TOKENS = 5
+NEAR_DUP_JACCARD = 0.85
+NEAR_DUP_CONTAINMENT = 0.90
+NEAR_DUP_MIN_SHARED = 3
 
-    Duplicate content rows always stay on the same side. The split is made
-    before training. Returns (train_rows, eval_rows, meta); meta lists the row
-    ids and content hashes of both sides and the overlap counts (must be 0).
+
+def _near_shingles(row, n=NEAR_DUP_SHINGLE_TOKENS):
+    tokens = normalize_text(row_content_text(row)).split()
+    if len(tokens) < n + 2:
+        return frozenset()
+    out = set()
+    for i in range(len(tokens) - n + 1):
+        out.add(zlib.crc32(" ".join(tokens[i:i + n]).encode("utf-8")))
+    return frozenset(out)
+
+
+def _near_pair(sa, sb):
+    """Return (is_near, jaccard, containment) for two shingle sets."""
+    if not sa or not sb:
+        return False, 0.0, 0.0
+    inter = len(sa & sb)
+    if inter < NEAR_DUP_MIN_SHARED:
+        return False, 0.0, 0.0
+    jac = inter / len(sa | sb)
+    cont = inter / min(len(sa), len(sb))
+    return (jac >= NEAR_DUP_JACCARD or cont >= NEAR_DUP_CONTAINMENT), round(jac, 4), round(cont, 4)
+
+
+def make_heldout_split(rows, seed=42, holdout_fraction=0.1):
+    """Deterministic held-out split by row id, content hash and near-duplicate clusters.
+
+    Exact duplicates and near-duplicate rows (5-token shingle Jaccard >= 0.85 or
+    containment >= 0.90) always stay on the same side. The split is made before
+    training. Returns (train_rows, eval_rows, meta); meta lists the row ids and
+    content hashes of both sides and the overlap counts (must be 0).
     """
     items = list(rows)
     n = len(items)
     if n < 2:
         raise ValueError("held-out split needs at least 2 rows")
-    tagged = [{"row_id": f"r{i:05d}", "content_sha256": content_sha256(r), "row": r}
-              for i, r in enumerate(items, 1)]
-    groups = {}
-    for t in tagged:
-        groups.setdefault(t["content_sha256"], []).append(t)
-    order = sorted(groups, key=lambda h: hashlib.sha256(f"{int(seed)}|{h}".encode("utf-8")).hexdigest())
+    tagged = [{"row_id": f"r{i:05d}", "content_sha256": content_sha256(r), "row": r,
+               "near": _near_shingles(r)} for i, r in enumerate(items, 1)]
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+
+    by_hash = {}
+    for i, t in enumerate(tagged):
+        by_hash.setdefault(t["content_sha256"], []).append(i)
+    for idxs in by_hash.values():
+        for j in idxs[1:]:
+            union(idxs[0], j)
+    shingle_index = {}
+    for i, t in enumerate(tagged):
+        for sh in t["near"]:
+            shingle_index.setdefault(sh, []).append(i)
+    near_merged = 0
+    for i, t in enumerate(tagged):
+        votes = {}
+        for sh in t["near"]:
+            for j in shingle_index.get(sh, ()):
+                if j > i:
+                    votes[j] = votes.get(j, 0) + 1
+        for j, cnt in votes.items():
+            if cnt < NEAR_DUP_MIN_SHARED:
+                continue
+            sj = tagged[j]["near"]
+            inter = cnt
+            jac = inter / (len(t["near"]) + len(sj) - inter)
+            cont = inter / min(len(t["near"]), len(sj))
+            if jac >= NEAR_DUP_JACCARD or cont >= NEAR_DUP_CONTAINMENT:
+                if find(i) != find(j):
+                    union(i, j)
+                    near_merged += 1
+    clusters = {}
+    for i, t in enumerate(tagged):
+        clusters.setdefault(find(i), []).append(t)
+    cluster_key = {root: min(m["content_sha256"] for m in members) for root, members in clusters.items()}
+    order = sorted(clusters, key=lambda root: hashlib.sha256(f"{int(seed)}|{cluster_key[root]}".encode("utf-8")).hexdigest())
     want = max(1, int(round(n * float(holdout_fraction))))
     want = min(want, n - 1)
-    eval_hashes, taken = set(), 0
-    for h in order:
+    eval_roots, taken = set(), 0
+    for root in order:
+        size = len(clusters[root])
         if taken >= want:
             break
-        if taken + len(groups[h]) >= n:
+        if taken + size >= n:
             continue
-        eval_hashes.add(h)
-        taken += len(groups[h])
-    if not eval_hashes:
-        eval_hashes.add(order[0])
-    train = [t for t in tagged if t["content_sha256"] not in eval_hashes]
-    evals = [t for t in tagged if t["content_sha256"] in eval_hashes]
+        eval_roots.add(root)
+        taken += size
+    if not eval_roots:
+        # The first cluster may hold every row; a held-out split is then impossible.
+        root0 = order[0]
+        if len(clusters[root0]) >= n:
+            raise ValueError("could not make a non-empty held-out split: all rows are exact or near duplicates of each other")
+        eval_roots.add(root0)
+    train = [t for i, t in enumerate(tagged) if find(i) not in eval_roots]
+    evals = [t for i, t in enumerate(tagged) if find(i) in eval_roots]
     if not train or not evals:
         raise ValueError("could not make a non-empty held-out split")
     meta = {
@@ -314,14 +394,18 @@ def make_heldout_split(rows, seed=42, holdout_fraction=0.1):
         "train_content_sha256": [t["content_sha256"] for t in train],
         "eval_content_sha256": [t["content_sha256"] for t in evals],
         "overlap_row_ids": 0, "overlap_content_sha256": 0,
-        "method": ("deterministic by sha256(seed|content_sha256); all rows with the same content hash stay on one "
-                   "side; row ids are the original 1-based line ids r00001..."),
+        "near_duplicate_check": {"shingle_tokens": NEAR_DUP_SHINGLE_TOKENS, "jaccard_threshold": NEAR_DUP_JACCARD,
+                                 "containment_threshold": NEAR_DUP_CONTAINMENT, "clusters_merged": near_merged,
+                                 "cross_pairs": 0},
+        "method": ("deterministic by sha256(seed|cluster key); all rows with the same content hash or a near-duplicate "
+                   "match (5-token shingle Jaccard >= 0.85 or containment >= 0.90) stay on one side; row ids are the "
+                   "original 1-based line ids r00001..."),
     }
     return [t["row"] for t in train], [t["row"] for t in evals], meta
 
 
 def verify_split_no_overlap(train_rows, eval_rows, train_ids=None, eval_ids=None):
-    """Check again that train and eval share no row id and no content hash.
+    """Check again that train and eval share no row id, content hash or near-duplicate pair.
 
     Raises ValueError on any overlap. Returns a small plain evidence dict.
     """
@@ -334,8 +418,40 @@ def verify_split_no_overlap(train_rows, eval_rows, train_ids=None, eval_ids=None
     hash_overlap = sorted(hashes_t & hashes_e)
     if id_overlap or hash_overlap:
         raise ValueError(f"held-out overlap: {len(id_overlap)} shared row id(s), {len(hash_overlap)} shared content hash(es)")
+    train_sh = [_near_shingles(r) for r in train_rows]
+    index = {}
+    for i, sh in enumerate(train_sh):
+        for s in sh:
+            index.setdefault(s, []).append(i)
+    near_cross = []
+    for j, r in enumerate(eval_rows):
+        sh = _near_shingles(r)
+        if not sh:
+            continue
+        votes = {}
+        for s in sh:
+            for i in index.get(s, ()):
+                votes[i] = votes.get(i, 0) + 1
+        for i, cnt in votes.items():
+            if cnt < NEAR_DUP_MIN_SHARED:
+                continue
+            tsh = train_sh[i]
+            jac = cnt / (len(sh) + len(tsh) - cnt)
+            cont = cnt / min(len(sh), len(tsh))
+            if jac >= NEAR_DUP_JACCARD or cont >= NEAR_DUP_CONTAINMENT:
+                near_cross.append({"train_id": tids[i], "eval_id": eids[j], "jaccard": round(jac, 3),
+                                   "containment": round(cont, 3)})
+    if near_cross:
+        ex = near_cross[0]
+        raise ValueError(f"held-out near-duplicate overlap: {len(near_cross)} near-duplicate row pair(s) cross train "
+                         f"and held-out (for example {ex['train_id']} and {ex['eval_id']})")
     return {"ok": True, "train_rows": len(train_rows), "eval_rows": len(eval_rows),
             "overlap_row_ids": 0, "overlap_content_sha256": 0,
+            "near_duplicate_cross_pairs": 0,
+            "near_duplicate_check": {"shingle_tokens": NEAR_DUP_SHINGLE_TOKENS,
+                                     "jaccard_threshold": NEAR_DUP_JACCARD,
+                                     "containment_threshold": NEAR_DUP_CONTAINMENT,
+                                     "cross_pairs": 0},
             "train_content_sha256": sorted(hashes_t), "eval_content_sha256": sorted(hashes_e)}
 
 
