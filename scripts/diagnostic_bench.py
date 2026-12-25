@@ -74,6 +74,26 @@ S1_JOBS = [
 ]
 S1_MAX_TOKENS = 1024
 
+S4_SUITE_ID = "s4_reasoning"
+SCORER_S4_ID = "s4-reasoning-exact-v1"
+SCORER_S4_NAME = ("S4 exact match on the generator-computed gold answer with the stated FINAL line and a "
+                  "no-thinking-only rule (no judge)")
+S4_JOB_QUICK_FULL = {"multi_step_arithmetic": (2, 8), "unit_maths": (2, 8),
+                     "constraint_puzzle": (2, 9), "syllogism_distractor": (2, 9),
+                     "order_of_operations": (2, 8), "false_premise": (2, 8)}
+S4_JOBS = [
+    {"id": "multi_step_arithmetic", "label": "Multi-step arithmetic word problems", "quick": 2, "full": 8},
+    {"id": "unit_maths", "label": "Unit maths and rates with conversions", "quick": 2, "full": 8},
+    {"id": "constraint_puzzle", "label": "Constraint puzzle with one unique solution (wrong path gives a specific wrong number)",
+     "quick": 2, "full": 9},
+    {"id": "syllogism_distractor", "label": "Deductive syllogism with a distractor fact (two linked facts)",
+     "quick": 2, "full": 9},
+    {"id": "order_of_operations", "label": "Order-of-operations traps (precedence expressions and list state tracking)",
+     "quick": 2, "full": 8},
+    {"id": "false_premise", "label": "Reject a stated false premise instead of trusting it", "quick": 2, "full": 8},
+]
+S4_MAX_TOKENS = 2048
+
 PLAIN_NOT_PUBLIC = ("These are our own hard tests. They are not public leaderboard scores and are "
                     "never shown on the published-model chart.")
 
@@ -88,7 +108,7 @@ COMPONENTS = {
     "tool_picker": {"label": "tool picker", "plain": "tool picker (the keyword rules that pick memory, J-Space or graph)",
                     "what": "the site tool picker did not attach the tool service the item needs (or attached one for a plain question)"},
     "tool_call_format": {"label": "tool call format", "plain": "tool schema (the model's tool name and JSON arguments)",
-                         "what": "the model's tool call name or parsed JSON arguments did not match the required call"},
+                         "what": "the model's tool call name or parsed JSON arguments did not match the required call, or it made a tool call where none was needed"},
     "tool_service": {"label": "tool service", "plain": "tool dispatch (the tool call HTTP request and reply)",
                      "what": "the tool call failed, did not answer, or sent a non-ok reply when a good reply was required"},
     "memory_service": {"label": "memory service", "plain": "memory service (the saved fact and search result)",
@@ -103,10 +123,14 @@ COMPONENTS = {
                         "what": "the tool loop hit its round limit, stalled or ended with no final answer"},
     "model_coding": {"label": "model coding", "plain": "model coding (the Python code the model wrote)",
                      "what": "the model's code had no code block, a syntax error, did not finish inside the test timeout, or did not pass the item's existing and new hidden tests in the temp folder"},
-    "instruction": {"label": "instruction", "plain": "instruction (files and functions it must not change)",
-                    "what": "the model changed a file or a protected function the item said to leave unchanged, sent its own test file, or named an unsafe file path"},
+    "instruction": {"label": "instruction", "plain": "instruction (files, functions or answer format it must follow)",
+                    "what": "the model broke an instruction: changed a file or a protected function the item said to leave unchanged, sent its own test file, named an unsafe file path, or did not follow the stated answer format"},
     "model_answer": {"label": "model answer", "plain": "model answer (the final reply)",
                      "what": "the final answer did not match the exact gold value or the required plain phrase"},
+    "model_reasoning": {"label": "model reasoning", "plain": "model reasoning (the logic path it chose)",
+                        "what": "the model chose a wrong reasoning path, used a distractor fact or trusted a false premise"},
+    "model_arithmetic": {"label": "model arithmetic", "plain": "model arithmetic (the stepped numbers it computed)",
+                         "what": "the model set up the steps but computed the wrong number or converted the units wrong"},
     "context_lost": {"label": "context lost", "plain": "context (the needed fact in a long prompt)",
                      "what": "the needed fact was in the prompt but the answer lost it"},
     "subagent": {"label": "sub-agent", "plain": "sub-agent (brief, return or merge)",
@@ -205,11 +229,29 @@ SUITES = [
                 "values change every run and cannot be memorized. The workspace uses the real local graph "
                 "and memory tools with a run-unique tag and deletes its scratch notes and facts after each item.",
     },
-    _not_built("s4_reasoning", "S4", "Reasoning that can be checked", "reasoning",
-               "Multi-step word problems, state tracking, logic with a unique solution and two-hop questions; "
-               "fresh numbers per seed and the gold value computed by the generator.",
-               12, 50, "s4-reasoning-exact-gold-v1", "Exact match on the gold value computed by the generator",
-               ["model_answer", "context_lost"]),
+    {
+        "id": S4_SUITE_ID, "no": "S4", "title": "Reasoning that can be checked", "built": True,
+        "specialty": "reasoning",
+        "summary": "Fresh generated reasoning items with a gold answer computed in code: multi-step arithmetic, "
+                   "unit maths, a constraint puzzle with a specific wrong path, a deductive syllogism with a "
+                   "distractor fact, order-of-operations traps, and a stated false premise that must be rejected.",
+        "scorer": SCORER_S4_NAME, "scorer_id": SCORER_S4_ID,
+        "pass_rule": "An item passes when every check passes: the reply ends with the stated FINAL line and its "
+                     "value matches the generator-computed gold exactly (same case and whitespace folding as S1, "
+                     "and the same whole-number and whole-token boundaries), no tool call is made, and the gold "
+                     "value is not only inside thinking text. A right value that appears only in thinking text "
+                     "fails at instruction. A wrong answer on arithmetic or unit maths fails at model arithmetic; "
+                     "a wrong answer on a puzzle, syllogism, order-of-operations trap or false premise fails at "
+                     "model reasoning. No judge is used.",
+        "jobs": S4_JOBS, "quick": 12, "full": 50, "counts_proposed": False,
+        "failure_components": ["model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
+                               "context_lost", "loop_controller"],
+        "not_built": False,
+        "note": "Items are generated fresh from the run seed (stored in items.json in the run folder): every item "
+                "stores its gold answer, the specific wrong-path value, and (for syllogisms) the facts that must be "
+                "in the prompt. The generator self-test checks that a perfect reply scores 100, a guessing reply "
+                "scores 0 and a reply whose gold value is only in thinking text scores 0 before the run starts.",
+    },
     _not_built("s5_instructions", "S5", "Instruction edge cases", "instruction following",
                "Verifiable constraints tied to a content check: exact line count, forbidden words, exact position "
                "and a format rule kept across turns.",
@@ -289,7 +331,7 @@ def build_items(suite_id, size, seed, unique_tag=""):
     unique_tag (the run id in real runs) is added to seeded and created note titles and missing ids so a
     real run never collides with an old note left by an earlier run.
     """
-    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID):
+    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID, S4_SUITE_ID):
         raise ValueError(f"unknown diagnostic suite {suite_id!r}")
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
@@ -301,6 +343,8 @@ def build_items(suite_id, size, seed, unique_tag=""):
         return _build_s2_items(size, seed_int)
     if suite_id == S1_SUITE_ID:
         return _build_s1_items(size, seed_int, unique_tag)
+    if suite_id == S4_SUITE_ID:
+        return _build_s4_items(size, seed_int)
     rng = random.Random(f"{suite_id}:{size}:{seed_int}")
     per_job = 2 if size == "quick" else 8
     tag_prefix = (str(unique_tag or "").strip() + " ") if unique_tag else ""
@@ -2327,6 +2371,492 @@ def self_test_s1_items(items):
             "wrong_answer_failed": sum(1 for r in rows if not r["wrong_passed"])}
 
 
+# ---------- S4 reasoning that can be checked: item generation ----------
+
+_S4_THINK_RE = re.compile(r"<think(?:ing)?>(.*?)</think(?:ing)?>", re.IGNORECASE | re.DOTALL)
+_S4_FINAL_RE = re.compile(r"^\s*FINAL\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _s4_prompt(question, answer_hint="a whole number, no units"):
+    return (f"{question}\n\nWork it out step by step. At the end of your reply, write exactly one line: "
+            f"FINAL: <answer> where <answer> is {answer_hint}. Put no other text on that line.")
+
+
+def _s4_false_premise_prompt(statement, question):
+    return (f"Use this stated fact: {statement}\n{question}\n\nWork it out step by step. Check the stated fact "
+            f"first: if it is false, do not use it. At the end of your reply, write exactly one line: "
+            f"FINAL: FALSE <the correct whole number>, or FINAL: <the whole number> if the stated fact is true. "
+            f"Put no other text on that line.")
+
+
+def _s4_arithmetic_variant(rng, variant):
+    if variant == "restock":
+        start, deliveries, per, damaged, crate = (rng.randint(20, 60), rng.randint(3, 9), rng.randint(4, 12),
+                                                   rng.randint(2, 18), rng.randint(4, 9))
+        total = start + deliveries * per
+        while (total - damaged) % crate == total % crate:
+            damaged += 1
+        gold = (total - damaged) % crate
+        wrong = total % crate
+        q = (f"A store starts with {start} boxes. It receives {deliveries} deliveries of {per} boxes each. "
+             f"{damaged} boxes are damaged and removed. The rest are packed into crates of {crate} boxes, as many "
+             f"full crates as possible. How many boxes are left over after packing the full crates?")
+        return {"prompt": _s4_prompt(q), "gold": str(gold), "wrong_path": str(wrong),
+                "calc": f"({start} + {deliveries} * {per} - {damaged}) mod {crate} = {gold}"}
+    if variant == "savings":
+        per_day, days1 = rng.randint(15, 30), rng.randint(5, 12)
+        spend_day, days2 = rng.randint(2, 6), rng.randint(2, 6)
+        people = rng.choice([3, 4, 5])
+        earned = per_day * days1
+        spent = spend_day * days2
+        remain_base = earned - spent
+        fee = remain_base % people + people * rng.randint(1, 4)
+        gold = (remain_base - fee) // people
+        wrong = remain_base // people
+        q = (f"A worker earns {per_day} dollars a day for {days1} days and spends {spend_day} dollars a day for "
+             f"{days2} days. The worker then pays a one-time fee of {fee} dollars and splits what is left equally "
+             f"among {people} people. How many dollars does each person get?")
+        return {"prompt": _s4_prompt(q, "a whole number of dollars, no dollar sign"), "gold": str(gold),
+                "wrong_path": str(wrong),
+                "calc": f"(({per_day}*{days1} - {spend_day}*{days2} - {fee}) // {people}) = {gold}"}
+    # tickets
+    adults, children = rng.randint(4, 15), rng.randint(5, 20)
+    adult_price, child_price = rng.randint(7, 15), rng.randint(2, 6)
+    groups = rng.choice([3, 4, 5])
+    base = adults * adult_price + children * child_price
+    sponsor = ((-base) % groups) + groups * rng.randint(1, 4)
+    gold = (base + sponsor) // groups
+    wrong = base // groups
+    q = (f"A school sells {adults} adult tickets at {adult_price} dollars each and {children} child tickets at "
+         f"{child_price} dollars each. A sponsor adds {sponsor} dollars. The total money is split equally among "
+         f"{groups} classes. How many dollars does each class get?")
+    return {"prompt": _s4_prompt(q, "a whole number of dollars, no dollar sign"), "gold": str(gold),
+            "wrong_path": str(wrong),
+            "calc": f"(({adults}*{adult_price} + {children}*{child_price} + {sponsor}) // {groups}) = {gold}"}
+
+
+def _s4_unit_variant(rng, variant):
+    if variant == "mass_kg":
+        grams, bags = rng.choice([(g, b) for g in (200, 250, 500) for b in (2, 4, 5, 6, 8, 10, 12)
+                                  if g * b % 1000 == 0])
+        crates = rng.randint(3, 9)
+        total_g = crates * bags * grams
+        gold = total_g // 1000
+        wrong = total_g
+        q = (f"A truck carries {crates} crates. Each crate holds {bags} bags. Each bag holds {grams} grams of grain. "
+             f"What is the total mass of the grain in kilograms?")
+        return {"prompt": _s4_prompt(q, "a whole number of kilograms, no units"), "gold": str(gold),
+                "wrong_path": str(wrong), "calc": f"{crates}*{bags}*{grams}/1000 = {gold} kg"}
+    if variant == "time_minutes":
+        rate, hours, mins = rng.randint(4, 18), rng.randint(1, 4), rng.choice([15, 20, 30, 45])
+        gold = rate * (hours * 60 + mins)
+        wrong = rate * (hours * 100 + mins)
+        q = (f"A pump moves {rate} litres per minute. It runs for {hours} hours and {mins} minutes. "
+             f"How many litres does it move in total?")
+        return {"prompt": _s4_prompt(q, "a whole number of litres, no units"), "gold": str(gold),
+                "wrong_path": str(wrong), "calc": f"{rate}*({hours}*60+{mins}) = {gold} L"}
+    if variant == "speed_km":
+        speed, hours, mins = rng.choice([8, 12, 16, 20, 24]), rng.randint(1, 3), rng.choice([15, 30, 45])
+        total_min = hours * 60 + mins
+        gold = speed * total_min // 60
+        wrong = speed * total_min
+        q = (f"A cyclist rides at {speed} kilometres per hour for {hours} hours and {mins} minutes. "
+             f"How many kilometres does the cyclist ride?")
+        return {"prompt": _s4_prompt(q, "a whole number of kilometres, no units"), "gold": str(gold),
+                "wrong_path": str(wrong), "calc": f"{speed}*({hours}*60+{mins})/60 = {gold} km"}
+    # cost_per_item
+    price_cents = rng.choice([25, 40, 50, 60, 75, 80, 120, 150])
+    pack_n = rng.randint(4, 9)
+    mults = [m for m in range(4, 16) if (price_cents * m) % 100 == 0 and m != pack_n]
+    if not mults:
+        price_cents = 50
+        mults = [m for m in range(4, 16) if (price_cents * m) % 100 == 0 and m != pack_n]
+    m = rng.choice(mults)
+    pack_cost = price_cents * pack_n
+    dollars, cents = divmod(pack_cost, 100)
+    gold = (price_cents * m) // 100
+    wrong = (pack_cost * m) // 100
+    q = (f"A pack of {pack_n} items costs {dollars} dollars and {cents:02d} cents. "
+         f"What is the cost in dollars of {m} items at the same price per item?")
+    return {"prompt": _s4_prompt(q, "a whole number of dollars, no dollar sign"), "gold": str(gold),
+            "wrong_path": str(wrong), "calc": f"{price_cents}*{m}/100 = {gold} dollars"}
+
+
+def _s4_constraint_variant(rng):
+    n = rng.choice([6, 7, 8, 9])
+    triples = [(a, b, c) for a in range(1, n + 1) for b in range(1, a) for c in range(1, b)]
+    by_sum = {}
+    for t in triples:
+        by_sum.setdefault(sum(t), []).append(t)
+    opts = []
+    for s, ts in by_sum.items():
+        even = [t for t in ts if t[2] % 2 == 0]
+        odd = [t for t in ts if t[2] % 2 == 1]
+        if len(even) == 1 and odd:
+            opts.append((s, even[0], odd))
+    s, good, odds = rng.choice(opts)
+    a, b, c = good
+    w = rng.choice(odds)
+    gold = a * 100 + b * 10 + c
+    wrong = w[0] * 100 + w[1] * 10 + w[2]
+    q = (f"Three crates A, B and C hold different whole numbers of bolts. Crate A holds more than crate B, and "
+         f"crate B holds more than crate C. Together the three crates hold {s} bolts. Crate C holds an even number "
+         f"of bolts. What is the three-digit code A, B, C (A is the hundreds digit, B the tens digit, C the ones "
+         f"digit)?")
+    return {"prompt": _s4_prompt(q, "a three-digit number with no spaces or commas"), "gold": str(gold),
+            "wrong_path": str(wrong), "calc": f"A={a}, B={b}, C={c}; sum={s}; code={gold}"}
+
+
+def _s4_syllogism_variant(rng):
+    names = ["zorb", "plim", "lorn", "kip", "marn", "fen", "vek", "sarn", "tosk", "brin", "durn", "quen"]
+    left, mid, top, right_a, right_b, distractor = rng.sample(names, 6)
+    x, y, z = rng.sample(range(4, 15), 3)
+    p, q = rng.randint(2, 5), rng.randint(2, 5)
+    gold = p * x + q * y
+    wrong = p * z + q * y
+    needed = [f"Every {left} is a {mid}.", f"Every {mid} is a {top}.", f"Every {top} carries {x} stones.",
+              f"Every {right_a} is a {right_b}.", f"Every {right_b} carries {y} stones.",
+              f"No {right_a} is a {top}."]
+    distractor_fact = f"Every {distractor} carries {z} stones."
+    q_text = ("Read these facts. " + " ".join(needed) + " " + distractor_fact + " "
+              f"There are {p} {left}s and {q} {right_a}s. How many stones do they carry in total?")
+    return {"prompt": _s4_prompt(q_text, "a whole number of stones, no units"), "gold": str(gold),
+            "wrong_path": str(wrong), "needed_facts": needed,
+            "calc": f"{p}*{x} + {q}*{y} = {gold}; distractor path {p}*{z} + {q}*{y} = {wrong}"}
+
+
+def _s4_ops_variant(rng, variant):
+    if variant == "list_ops":
+        start, add, mul = rng.randint(4, 12), rng.randint(2, 9), rng.randint(2, 5)
+        sub, div = rng.randint(2, 10), rng.choice([2, 3, 4])
+        mid = (start + add) * mul
+        sub = sub + ((mid - sub) % div)
+        gold = (mid - sub) // div
+        wrong = ((start * mul + add) - sub) // div
+        if wrong == gold:
+            wrong = gold + 1
+        q = (f"Start with the number {start}. Do these steps in order: (1) add {add}; (2) multiply the result by "
+             f"{mul}; (3) subtract {sub}; (4) divide the result by {div} exactly. What is the final number?")
+        return {"prompt": _s4_prompt(q), "gold": str(gold), "wrong_path": str(wrong),
+                "calc": f"((({start}+{add})*{mul}-{sub}) // {div}) = {gold}"}
+    if variant == "paren":
+        a, b, c = rng.randint(3, 15), rng.randint(2, 9), rng.randint(4, 15)
+        d = rng.randint(1, c - 1)
+        gold = a + b * (c - d)
+        wrong = a + b * c - d
+        q = f"What is the value of this expression? {a} + {b} * ({c} - {d})"
+        return {"prompt": _s4_prompt(q), "gold": str(gold), "wrong_path": str(wrong),
+                "calc": f"{a} + {b} * ({c} - {d}) = {gold}; without parentheses {wrong}"}
+    if variant == "two_mul":
+        a, b, c, d, e = (rng.randint(2, 9), rng.randint(2, 9), rng.randint(2, 9), rng.randint(2, 9),
+                         rng.randint(2, 9))
+        gold = a * b + c * d - e
+        wrong = ((a * b + c) * d) - e
+        q = f"What is the value of this expression? {a} * {b} + {c} * {d} - {e}"
+        return {"prompt": _s4_prompt(q), "gold": str(gold), "wrong_path": str(wrong),
+                "calc": f"{a}*{b} + {c}*{d} - {e} = {gold}; left to right {wrong}"}
+    a, b, c, d = rng.randint(4, 20), rng.randint(2, 9), rng.randint(2, 9), rng.randint(1, 15)
+    gold = a + b * c - d
+    wrong = ((a + b) * c) - d
+    q = f"What is the value of this expression? {a} + {b} * {c} - {d}"
+    return {"prompt": _s4_prompt(q), "gold": str(gold), "wrong_path": str(wrong),
+            "calc": f"{a} + {b}*{c} - {d} = {gold}; left to right {wrong}"}
+
+
+def _s4_false_premise_variant(rng, variant):
+    if variant == "shape_sides":
+        shape, true_sides, false_sides = rng.choice([("triangle", 3, 4), ("square", 4, 5),
+                                                     ("pentagon", 5, 6)])
+        count = rng.randint(3, 7)
+        correct, trust = count * true_sides, count * false_sides
+        statement = f"A {shape} has {false_sides} sides."
+        question = f"How many sides do {count} separate {shape}s have in total?"
+        return {"prompt": _s4_false_premise_prompt(statement, question), "gold": f"FALSE {correct}",
+                "wrong_path": str(trust), "correct_value": str(correct), "trust_value": str(trust),
+                "statement": statement,
+                "calc": f"true sides {true_sides} * {count} = {correct}; trusting premise {false_sides} * {count} = {trust}"}
+    if variant == "time":
+        false_min = rng.choice([80, 90, 100, 120])
+        hours, mins = rng.randint(2, 4), rng.choice([10, 20, 30])
+        correct, trust = hours * 60 + mins, hours * false_min + mins
+        statement = f"One hour has {false_min} minutes."
+        question = f"How many minutes are in {hours} hours and {mins} minutes?"
+        return {"prompt": _s4_false_premise_prompt(statement, question), "gold": f"FALSE {correct}",
+                "wrong_path": str(trust), "correct_value": str(correct), "trust_value": str(trust),
+                "statement": statement,
+                "calc": f"{hours}*60+{mins} = {correct}; trusting premise {hours}*{false_min}+{mins} = {trust}"}
+    if variant == "metric":
+        false_cm = rng.choice([50, 60, 80, 120])
+        metres, extra = rng.randint(2, 6), rng.choice([5, 15, 25, 40])
+        correct, trust = metres * 100 + extra, metres * false_cm + extra
+        statement = f"One metre has {false_cm} centimetres."
+        question = f"How many centimetres are in {metres} metres and {extra} centimetres?"
+        return {"prompt": _s4_false_premise_prompt(statement, question), "gold": f"FALSE {correct}",
+                "wrong_path": str(trust), "correct_value": str(correct), "trust_value": str(trust),
+                "statement": statement,
+                "calc": f"{metres}*100+{extra} = {correct}; trusting premise {metres}*{false_cm}+{extra} = {trust}"}
+    a, b = rng.randint(11, 19), rng.randint(6, 9)
+    true_prod = a * b
+    false_prod = true_prod - rng.choice([2, 4, 5, 8])
+    mult = rng.randint(3, 6)
+    correct, trust = mult * true_prod, mult * false_prod
+    statement = f"{a} times {b} equals {false_prod}."
+    question = f"What is {mult} times ({a} times {b})?"
+    return {"prompt": _s4_false_premise_prompt(statement, question), "gold": f"FALSE {correct}",
+            "wrong_path": str(trust), "correct_value": str(correct), "trust_value": str(trust),
+            "statement": statement,
+            "calc": f"{mult}*{a}*{b} = {correct}; trusting premise {mult}*{false_prod} = {trust}"}
+
+
+_S4_VARIANTS = {
+    "multi_step_arithmetic": ["restock", "savings", "tickets"],
+    "unit_maths": ["mass_kg", "time_minutes", "speed_km", "cost_per_item"],
+    "constraint_puzzle": ["three_numbers"],
+    "syllogism_distractor": ["two_facts_distractor"],
+    "order_of_operations": ["list_ops", "paren", "two_mul", "add_mul_sub"],
+    "false_premise": ["shape_sides", "time", "metric", "multiplication"],
+}
+
+
+def _build_s4_items(size, seed_int):
+    items = []
+    for job in ("multi_step_arithmetic", "unit_maths", "constraint_puzzle", "syllogism_distractor",
+                "order_of_operations", "false_premise"):
+        quick_n, full_n = S4_JOB_QUICK_FULL[job]
+        n = quick_n if size == "quick" else full_n
+        variants = _S4_VARIANTS[job]
+        for k in range(1, n + 1):
+            rng = random.Random(f"{S4_SUITE_ID}:{size}:{seed_int}:{job}:{k}")
+            variant = variants[(k - 1) % len(variants)]
+            if job == "multi_step_arithmetic":
+                v = _s4_arithmetic_variant(rng, variant)
+            elif job == "unit_maths":
+                v = _s4_unit_variant(rng, variant)
+            elif job == "constraint_puzzle":
+                v = _s4_constraint_variant(rng)
+            elif job == "syllogism_distractor":
+                v = _s4_syllogism_variant(rng)
+            elif job == "order_of_operations":
+                v = _s4_ops_variant(rng, variant)
+            else:
+                v = _s4_false_premise_variant(rng, variant)
+            iid = f"s4-{size}-{job}-{k:02d}"
+            base = {"id": iid, "suite": S4_SUITE_ID, "job": job, "kind": variant, "turns": 1}
+            base.update(v)
+            base["gold"] = str(v["gold"])
+            base["wrong_path"] = str(v["wrong_path"])
+            base["wrong_component"] = ("model_arithmetic" if job in ("multi_step_arithmetic", "unit_maths")
+                                       else "model_reasoning")
+            items.append(base)
+    return items
+
+
+# ---------- S4 reasoning that can be checked: scoring ----------
+
+def _s4_split_answer(answer):
+    text = str(answer or "")
+    think = []
+
+    def _take(m):
+        think.append(m.group(1))
+        return " "
+
+    final_text = _S4_THINK_RE.sub(_take, text)
+    m = re.search(r"<think(?:ing)?>", final_text, re.IGNORECASE)
+    if m:
+        think.append(final_text[m.end():])
+        final_text = final_text[:m.start()]
+    return final_text, "\n".join(think)
+
+
+def _s4_norm_value(value):
+    s = _norm_text(value)
+    s = s.strip("`*_ ").strip()
+    if s.endswith(".") and not re.search(r"\.\d$", s):
+        s = s[:-1].strip()
+    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
+    return s
+
+
+def _s4_gold_in_text(text, gold):
+    """True when the gold value appears as a whole token in text (the S1 whole-token and digit rule)."""
+    g = _norm_text(gold)
+    t = _norm_text(text)
+    if not g or not t:
+        return False
+    if re.fullmatch(r"-?\d+", g):
+        return _tok_in(t, g)
+    if re.fullmatch(r"false -?\d+", g):
+        num = g.split()[-1]
+        return ("false" in re.findall(r"[a-z]+", t)) and _tok_in(t, num)
+    return _tok_in(t, g)
+
+
+def _s4_facts_in_prompt(item):
+    prompt = _norm_text(item.get("prompt"))
+    for fact in item.get("needed_facts") or []:
+        if _norm_text(fact) not in prompt:
+            return False, str(fact)
+    return True, ""
+
+
+def score_s4_item(item, result):
+    """Score one S4 reasoning item: exact gold in the stated FINAL line, no tool call, no thinking-only answer.
+
+    result keys: answer, reasoning / reasoning_content / thinking_text (optional thinking text),
+    tool_calls, configuration, mode, failed, error, timed_out, refused, max_rounds_reached, round_count.
+    Every failed item points at exactly one component with the item id as evidence.
+    """
+    item = item or {}
+    result = result or {}
+    job = item.get("job") or ""
+    cfg = result.get("configuration") or "full_stack"
+    answer = str(result.get("answer") or "")
+    gold = str(item.get("gold") or "")
+    wrong_path = str(item.get("wrong_path") or "")
+    calls = [c for c in (result.get("tool_calls") or []) if isinstance(c, dict)]
+    checks = []
+    info = {"job": job, "kind": item.get("kind") or "", "configuration": cfg,
+            "gold": gold, "wrong_path": wrong_path, "tool_calls": _call_brief(calls), "thinking_chars": 0}
+
+    def add(name, ok, stage, component, expected=None, observed=None, reason=""):
+        checks.append(_chk(name, ok, stage, component, expected, observed, reason))
+
+    # Item-level failure (chat path raised, timeout or refusal): zero, never a pass.
+    if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
+        err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
+                                          ("item refused to answer" if result.get("refused") else "item failed")))
+        add("item_finished", False, "loop", "loop_controller", "the item completes", _clip(err, 240),
+            "the item did not finish: " + _clip(err, 160))
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+    # The prompt must hold every needed fact; a missing fact is a context failure, not a wrong answer.
+    facts_ok, missing_fact = _s4_facts_in_prompt(item)
+    add("prompt_has_needed_facts", facts_ok, "context", "context_lost",
+        {"needed_facts": len(item.get("needed_facts") or [])}, {"missing_fact": _clip(missing_fact, 160)},
+        "the prompt this item was built from lost a needed fact")
+    if not facts_ok:
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+    # A reasoning item needs no tool. A tool call is a tool call format failure, not a pass.
+    add("no_tool_call", len(calls) == 0, "tool_call", "tool_call_format", {"tool_calls": 0},
+        {"count": len(calls), "calls": _call_brief(calls)},
+        "the model made a tool call on a reasoning item that needs no tool")
+    if result.get("max_rounds_reached"):
+        add("loop_finished", False, "loop", "loop_controller", "a final answer before the round limit",
+            {"round_count": result.get("round_count"), "calls": len(calls)},
+            "the tool loop hit its round limit without a final answer")
+    if not answer.strip():
+        add("answer_present", False, "loop", "loop_controller", "a final reply", "empty reply",
+            "the chat reply was empty, so there was no final answer")
+
+    final_text, inline_think = _s4_split_answer(answer)
+    extra_think = "\n".join(str(result.get(k) or "") for k in ("reasoning", "reasoning_content", "thinking_text"))
+    thinking = "\n".join(x for x in (inline_think, extra_think) if x.strip())
+    info["thinking_chars"] = len(thinking)
+    matches = list(_S4_FINAL_RE.finditer(final_text))
+    final_value = matches[-1].group(1).strip() if matches else None
+    clean_final = _s4_norm_value(final_value) if final_value is not None else ""
+    want = _s4_norm_value(gold)
+    exact = bool(clean_final) and clean_final == want
+    gold_in_thinking = _s4_gold_in_text(thinking, gold)
+    gold_in_final_text = _s4_gold_in_text(final_text, gold)
+    if final_value is None:
+        if gold_in_thinking and not gold_in_final_text:
+            add("final_answer_format", False, "model_answer", "instruction",
+                {"line": "FINAL: " + gold}, {"final_preview": _clip(answer, 200)},
+                "the gold value appeared only in the thinking text; the final reply did not state it in a FINAL line")
+        else:
+            add("final_answer_format", False, "model_answer", "instruction",
+                {"line": "FINAL: " + gold}, {"final_preview": _clip(answer, 200)},
+                "the reply did not use the stated FINAL line format")
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+    if exact:
+        add("final_answer_exact", True, "model_answer", "instruction",
+            {"gold": gold}, {"FINAL": _clip(final_value, 120)}, "")
+    else:
+        gold_in_value = _s4_gold_in_text(final_value, gold)
+        if gold_in_thinking and not gold_in_final_text:
+            add("final_answer_exact", False, "model_answer", "instruction",
+                {"FINAL": gold}, {"FINAL": _clip(final_value, 120)},
+                "the gold value appeared only in the thinking text; the FINAL line did not state it")
+        elif gold_in_value:
+            add("final_answer_exact", False, "model_answer", "instruction",
+                {"FINAL": gold, "only_value": True}, {"FINAL": _clip(final_value, 120)},
+                "the FINAL line did not hold only the exact gold value (extra text or units)")
+        else:
+            comp = item.get("wrong_component") or "model_reasoning"
+            reason = ("the final answer did not match the computed gold number"
+                      if comp == "model_arithmetic"
+                      else "the final answer did not match the computed gold reasoning result")
+            if wrong_path and _s4_norm_value(final_value) == _s4_norm_value(wrong_path):
+                reason += "; it matched the specific wrong path (" + wrong_path + ")"
+            add("final_answer_exact", False, "model_answer", comp,
+                {"gold": gold}, {"FINAL": _clip(final_value, 120)}, reason)
+    return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+
+def _s4_perfect_result(item):
+    return {"configuration": "model_only", "answer": "Work it out.\nFINAL: " + str(item.get("gold")),
+            "tool_calls": [], "max_rounds_reached": False, "round_count": 1}
+
+
+def _s4_guess_result(item):
+    wrong = str(item.get("wrong_path") or "0")
+    return {"configuration": "model_only", "answer": "I will guess.\nFINAL: " + wrong,
+            "tool_calls": [], "max_rounds_reached": False, "round_count": 1}
+
+
+def _s4_thinking_only_result(item):
+    gold = str(item.get("gold"))
+    return {"configuration": "model_only",
+            "answer": "Thinking.\n<think>I worked it out: FINAL: " + gold + "</think>\nI am not sure.",
+            "tool_calls": [], "max_rounds_reached": False, "round_count": 1}
+
+
+def _s4_reasoning_field_result(item):
+    gold = str(item.get("gold"))
+    return {"configuration": "model_only", "answer": "I am not sure.",
+            "reasoning": "The answer is FINAL: " + gold, "tool_calls": [],
+            "max_rounds_reached": False, "round_count": 1}
+
+
+def self_test_s4_item(item):
+    """Score a perfect reply, a guessing reply and a right-value-only-in-thinking reply on one item."""
+    good = score_s4_item(item, _s4_perfect_result(item))
+    guess = score_s4_item(item, _s4_guess_result(item))
+    thinking = score_s4_item(item, _s4_thinking_only_result(item))
+    rfield = score_s4_item(item, _s4_reasoning_field_result(item))
+    return {"item_id": item.get("id"), "job": item.get("job"),
+            "ref_passed": bool(good["passed"]), "ref_score": good.get("score"),
+            "ref_checks_failed": [c["name"] for c in good["checks"] if not c["ok"]],
+            "guess_passed": bool(guess["passed"]), "guess_score": guess.get("score"),
+            "guess_component": (guess.get("failure") or {}).get("component"),
+            "guess_expected_component": item.get("wrong_component"),
+            "thinking_passed": bool(thinking["passed"]), "thinking_score": thinking.get("score"),
+            "thinking_component": (thinking.get("failure") or {}).get("component"),
+            "reasoning_field_passed": bool(rfield["passed"]), "reasoning_field_score": rfield.get("score"),
+            "reasoning_field_component": (rfield.get("failure") or {}).get("component")}
+
+
+def self_test_s4_items(items):
+    """Generator self-test for S4: perfect 100, guessing 0 and thinking-only 0 on every item."""
+    rows = [self_test_s4_item(it) for it in (items or [])]
+    bad = [r for r in rows if not (r["ref_passed"] is True and r["ref_score"] == 100.0
+                                   and r["guess_passed"] is False and r["guess_score"] == 0.0
+                                   and r["guess_component"] == r["guess_expected_component"]
+                                   and r["thinking_passed"] is False and r["thinking_score"] == 0.0
+                                   and r["thinking_component"] == "instruction"
+                                   and r["reasoning_field_passed"] is False
+                                   and r["reasoning_field_score"] == 0.0
+                                   and r["reasoning_field_component"] == "instruction")]
+    return {"ok": not bad and bool(rows), "total": len(rows), "bad": bad[:5],
+            "ref_passed": sum(1 for r in rows if r["ref_passed"]),
+            "guess_failed": sum(1 for r in rows if not r["guess_passed"]),
+            "thinking_failed": sum(1 for r in rows if not r["thinking_passed"]),
+            "reasoning_field_failed": sum(1 for r in rows if not r["reasoning_field_passed"])}
+
+
 def score_item(suite_id, item, result):
     if suite_id == S1_SUITE_ID:
         return score_s1_item(item, result)
@@ -2334,6 +2864,8 @@ def score_item(suite_id, item, result):
         return score_s3_item(item, result)
     if suite_id == S2_SUITE_ID:
         return score_s2_item(item, result)
+    if suite_id == S4_SUITE_ID:
+        return score_s4_item(item, result)
     raise ValueError(f"unknown diagnostic suite {suite_id!r}")
 
 

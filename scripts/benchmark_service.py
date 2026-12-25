@@ -3918,6 +3918,11 @@ class BenchmarkService:
             if not st_s1.get("ok"):
                 raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
                                    f"{st_s1.get('bad')}")
+        if suite_id == dg.S4_SUITE_ID:
+            st_s4 = dg.self_test_s4_items(items)
+            if not st_s4.get("ok"):
+                raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
+                                   f"{st_s4.get('bad')}")
         try:
             self._register_run(run_id, False)
         except BenchmarkBusy as e:
@@ -3936,7 +3941,9 @@ class BenchmarkService:
         meta = dict(self.stack_meta or {})
         is_s2 = suite_id == dg.S2_SUITE_ID
         is_s1 = suite_id == dg.S1_SUITE_ID
-        diag_max = dg.S2_MAX_TOKENS if is_s2 else (dg.S1_MAX_TOKENS if is_s1 else 512)
+        is_s4 = suite_id == dg.S4_SUITE_ID
+        diag_max = (dg.S2_MAX_TOKENS if is_s2 else
+                    (dg.S1_MAX_TOKENS if is_s1 else (dg.S4_MAX_TOKENS if is_s4 else 512)))
         if full_stack and mode == "all":
             mode_name = "All four modes (A, B, C, D)"
             run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, all four modes (A, B, C, D)"
@@ -3962,6 +3969,9 @@ class BenchmarkService:
             if is_s1:
                 prompt_style += ("; each item runs 2 to 3 separate chat calls with separate session ids, so recall "
                                  "must come from the memory tools, not chat history")
+            if is_s4:
+                prompt_style += ("; each item is a short reasoning prompt with all facts in the prompt, the reply must "
+                                 "end with the stated FINAL line, and a gold value that appears only in thinking text is a fail")
             ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
                         "config/llama-swap.yaml.")
         elif full_stack:
@@ -3985,6 +3995,9 @@ class BenchmarkService:
             if is_s1:
                 prompt_style += ("; each item runs 2 to 3 separate chat calls with separate session ids, so recall "
                                  "must come from the memory tools, not chat history")
+            if is_s4:
+                prompt_style += ("; each item is a short reasoning prompt with all facts in the prompt, the reply must "
+                                 "end with the stated FINAL line, and a gold value that appears only in thinking text is a fail")
             ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
                         "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
                         "auto-picked, that service's tool schemas and tool results to the messages.")
@@ -4005,6 +4018,9 @@ class BenchmarkService:
             if is_s1:
                 prompt_style += ("; each item runs 2 to 3 separate chat calls with separate session ids, so recall "
                                  "must come from the memory tools, not chat history")
+            if is_s4:
+                prompt_style += ("; each item is a short reasoning prompt with all facts in the prompt, the reply must "
+                                 "end with the stated FINAL line, and a gold value that appears only in thinking text is a fail")
             ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
         if is_s2:
             settings["code_test_timeout_s"] = dg.S2_TEST_TIMEOUT_S
@@ -4018,6 +4034,13 @@ class BenchmarkService:
             settings["memory_truth_rule"] = ("memory is evidence, not truth: a correction or live value beats an older "
                                              "saved record; a fact never saved must get NOT SAVED")
             settings["memory_cleanup"] = "memory facts the model saved are deleted after each item through the memory_delete tool"
+        if is_s4:
+            settings["reasoning_answer_format"] = ("the prompt states the exact FINAL line; the value after FINAL: must "
+                                                   "match the generator-computed gold exactly (case and whitespace folded)")
+            settings["reasoning_thinking_rule"] = ("only the visible final reply counts; a right value that appears only in "
+                                                    "thinking text (or reasoning content) fails at instruction")
+            settings["reasoning_self_test"] = ("before the run starts: a perfect fake scores 100, a guessing fake scores 0 "
+                                               "and a thinking-only fake scores 0 on every generated item")
         record = {
             "format": dg.RUN_FORMAT, "kind": ("diagnostic_sweep" if (full_stack and mode == "all") else "diagnostic"),
             "run_id": run_id, "created": created_iso, "updated": created_iso,
@@ -4053,7 +4076,10 @@ class BenchmarkService:
                                 ("Deterministic exact match on fresh random gold values plus parsed memory tool calls "
                                  "and the memory search result text (no judge). Not a public benchmark scorer."
                                  if is_s1 else
-                                 "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer."))},
+                                 ("Deterministic exact match on the gold computed by the generator, the stated FINAL "
+                                  "line and a no-thinking-only rule (no judge). Not a public benchmark scorer."
+                                  if is_s4 else
+                                  "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer.")))},
             "project_commit": self._git_commit(),
             "diagnostic": {"not_public": True, "note": dg.PLAIN_NOT_PUBLIC,
                            "items_sha256": dg.items_sha256(items),
@@ -4062,7 +4088,9 @@ class BenchmarkService:
                                             if is_s2 else
                                             ("Facts are saved through the real memory tool path with a run-unique tag; memory facts the model created are deleted after each item through memory_delete."
                                              if is_s1 else
-                                             "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too."))},
+                                             ("No tool, file or note is written by this suite: each item is a short generated reasoning prompt with all facts in the prompt and a gold answer computed in code."
+                                              if is_s4 else
+                                              "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too.")))},
             "label": label, "resumed_from": int(resume_rec.get("items_done") or 0) if resume_rec else 0,
             "state": "running", "error": None,
             "items_done": 0, "items_total": len(items) * len(modes), "passed": 0, "correct": 0,
