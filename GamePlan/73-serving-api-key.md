@@ -71,7 +71,7 @@ Code commit as MrBubba (no push), made after every check passed:
 
 2. Doc commit `b40c659` — this report, the `GamePlan\README.md` row and the vault notes.
 
-3. Audit follow-up commit `<follow-up hash>` — key-aware harness helpers and the memory service running check, the one-key-line and unload/benchmark chat checks, unique temp names with the gitignore wildcard, the key-change lock and truthful no-op answer, and the vault wording fix.
+3. Audit follow-up commit `625e29c` — key-aware harness helpers and the memory service running check, the one-key-line and unload/benchmark chat checks, unique temp names with the gitignore wildcard, the key-change lock and truthful no-op answer, and the vault wording fix.
 
 Only files from this pass were staged. Small follow-up commits record the doc and audit-follow-up hashes in this report and the README row, the same way pass 72 records its doc commit.
 
