@@ -201,14 +201,46 @@ def active_base_hf(root, target):
     return None
 
 
-def create_pre_merge_snapshot(root, target, run_id="", note=""):
+def _valid_merged_base_dir(merged_base_dir):
+    """Return (ok, reason) for the merged HF folder that the next run trains from."""
+    if not merged_base_dir or not str(merged_base_dir).strip():
+        return False, "the exporter returned no merged HF folder (merged_dir is empty)"
+    q = Path(str(merged_base_dir))
+    if not q.is_dir():
+        return False, f"the merged HF folder does not exist: {q}"
+    if not (q / "config.json").is_file():
+        return False, f"the merged HF folder has no config.json: {q}"
+    if not any(q.glob("*.safetensors")):
+        return False, f"the merged HF folder has no *.safetensors file: {q}"
+    return True, ""
+
+
+def create_pre_merge_snapshot(root, target, run_id="", note="", errors=None):
     """Copy the active model file and config lines BEFORE the exporter merges/trains, so a backup
-    exists before the merge. Returns the snapshot folder (state.json written)."""
+    exists before the merge. Returns the snapshot folder (state.json written) or None.
+
+    The 400 GB cap is checked BEFORE the copy (old auto-merge snapshots are rotated first).
+    On failure None is returned and the reason is appended to errors when given."""
     root = Path(root)
     sp = spec_for(target)
     if not sp.get("active"):
+        if errors is not None:
+            errors.append(f"no active file rule for target {target}")
         return None
     active = resolve(root, sp["active"])
+    prev_present = active.is_file()
+    prev_sha = None
+    old_bytes = active.stat().st_size if prev_present else 0
+    backups_dir = root / "backups"
+    total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
+    if total + old_bytes > MAX_BACKUPS_BYTES:
+        rotate_snapshots(root, target=target, family="model", keep=KEEP_SNAPSHOTS_PER_TARGET,
+                         max_bytes=MAX_BACKUPS_BYTES, reserve_bytes=old_bytes)
+        total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
+    if total + old_bytes > MAX_BACKUPS_BYTES:
+        if errors is not None:
+            errors.append(f"snapshot would take backups over the 400 GB cap ({total + old_bytes} bytes)")
+        return None
     cfg_changes = []
     for rel, key in sp.get("config") or []:
         cpath = resolve(root, rel)
@@ -228,22 +260,27 @@ def create_pre_merge_snapshot(root, target, run_id="", note=""):
     while snap_dir.exists():
         n += 1
         snap_dir = snapshots_root(root) / target / f"{base_id}-{n}"
-    snap_dir.mkdir(parents=True, exist_ok=False)
-    (snap_dir / "previous").mkdir(parents=True, exist_ok=True)
-    (snap_dir / "config").mkdir(parents=True, exist_ok=True)
-    prev_present = active.is_file()
-    prev_sha = None
-    old_bytes = active.stat().st_size if prev_present else 0
-    if prev_present:
-        shutil.copy2(active, snap_dir / "previous" / active.name)
-        prev_sha = sha256_file(snap_dir / "previous" / active.name)
-        if prev_sha != sha256_file(active):
-            shutil.rmtree(snap_dir, ignore_errors=True)
-            return None
-    for c in cfg_changes:
-        cpath = resolve(root, c["file"])
-        if cpath.is_file():
-            shutil.copy2(cpath, snap_dir / "config" / c["file"].replace("/", "__"))
+    try:
+        snap_dir.mkdir(parents=True, exist_ok=False)
+        (snap_dir / "previous").mkdir(parents=True, exist_ok=True)
+        (snap_dir / "config").mkdir(parents=True, exist_ok=True)
+        if prev_present:
+            shutil.copy2(active, snap_dir / "previous" / active.name)
+            prev_sha = sha256_file(snap_dir / "previous" / active.name)
+            if prev_sha != sha256_file(active):
+                shutil.rmtree(snap_dir, ignore_errors=True)
+                if errors is not None:
+                    errors.append("pre-merge snapshot copy check failed (SHA-256 mismatch)")
+                return None
+        for c in cfg_changes:
+            cpath = resolve(root, c["file"])
+            if cpath.is_file():
+                shutil.copy2(cpath, snap_dir / "config" / c["file"].replace("/", "__"))
+    except OSError as e:
+        shutil.rmtree(snap_dir, ignore_errors=True)
+        if errors is not None:
+            errors.append(f"could not write the pre-merge snapshot: {type(e).__name__}: {e}")
+        return None
     state = {
         "format": "bubba-auto-merge-snapshot-v1", "snapshot_id": snap_dir.name, "target": target,
         "kind": sp.get("kind"), "created": now_iso(), "run_id": run_id or "",
@@ -357,7 +394,7 @@ def list_rotation_candidates(root, target=None):
 
 
 def rotate_snapshots(root, target=None, family=None, keep=KEEP_SNAPSHOTS_PER_TARGET, dry_run=False,
-                     max_bytes=None, reserve_bytes=0):
+                     max_bytes=None, reserve_bytes=0, protect_paths=None):
     """Rotate auto-merge snapshots: keep the newest `keep` per target and family.
 
     Same rule as scripts/backup.py: one main backup is never deleted, 5 rotating slots
@@ -366,8 +403,17 @@ def rotate_snapshots(root, target=None, family=None, keep=KEEP_SNAPSHOTS_PER_TAR
     backups/main and backups/slotN are never touched. Prints each snapshot it deletes
     (or would delete on a dry run). With max_bytes set, the oldest remaining snapshots
     are dropped until the total plus reserve_bytes fits under the cap.
+
+    protect_paths: snapshot folders that must survive (for example the snapshot made by
+    the swap that just finished, because rollback needs it). They are never dropped,
+    even when the cap is tight.
     """
     root = Path(root)
+    protected = {Path(p).resolve() for p in (protect_paths or [])}
+
+    def is_protected(c):
+        return c["path"].resolve() in protected
+
     cands = list_rotation_candidates(root, target)
     if family:
         cands = [c for c in cands if c["family"] == family]
@@ -378,6 +424,7 @@ def rotate_snapshots(root, target=None, family=None, keep=KEEP_SNAPSHOTS_PER_TAR
     for key in sorted(groups):
         items = sorted(groups[key], key=lambda x: x["name"], reverse=True)
         drop.extend(items[keep:])
+    drop = [c for c in drop if not is_protected(c)]
     if max_bytes is not None:
         backups_dir = root / "backups"
         total = dir_bytes(backups_dir) if backups_dir.is_dir() else 0
@@ -385,12 +432,14 @@ def rotate_snapshots(root, target=None, family=None, keep=KEEP_SNAPSHOTS_PER_TAR
         est = total - sum(sizes.values())
         if est + reserve_bytes > max_bytes:
             drop_paths = {c["path"] for c in drop}
-            left = sorted((c for c in cands if c["path"] not in drop_paths), key=lambda x: x["name"])
+            left = sorted((c for c in cands if c["path"] not in drop_paths and not is_protected(c)),
+                          key=lambda x: x["name"])
             for c in left:
                 if est + reserve_bytes <= max_bytes:
                     break
                 drop.append(c)
                 est -= dir_bytes(c["path"])
+    drop = [c for c in drop if not is_protected(c)]
     drop_paths = {c["path"] for c in drop}
     deleted, would = [], []
     for c in sorted(drop, key=lambda x: x["name"]):
@@ -404,7 +453,8 @@ def rotate_snapshots(root, target=None, family=None, keep=KEEP_SNAPSHOTS_PER_TAR
             deleted.append(rel)
     return {"ok": True, "dry_run": bool(dry_run), "keep": keep, "deleted": deleted,
             "would_delete": would, "kept": len([c for c in cands if c["path"] not in drop_paths]),
-            "candidates": len(cands)}
+            "candidates": len(cands), "protected": [c["path"].relative_to(root).as_posix()
+                                                    for c in cands if is_protected(c)]}
 
 
 def _prune_snapshots(root, target, keep=KEEP_SNAPSHOTS_PER_TARGET):
@@ -413,17 +463,28 @@ def _prune_snapshots(root, target, keep=KEEP_SNAPSHOTS_PER_TARGET):
 
 
 def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=None, produced_is_final_rel=False,
-                      pre_snapshot_dir=None, merged_base_dir=None):
+                      pre_snapshot_dir=None, merged_base_dir=None, require_merged_base=False):
     """Verify produced, snapshot old active + config lines, swap in one step, apply config.
 
     When pre_snapshot_dir is given (created before the merge by create_pre_merge_snapshot),
     that snapshot is reused and its copy of the old file is checked before the swap.
+    merged_base_dir is the merged HF folder the next run must train from: a non-empty but
+    invalid folder is refused, and when require_merged_base is true a missing folder is
+    refused too, before the active model file is touched.
     Returns (ok, record). On any failure the old file and config stay as they were.
     """
     root = Path(root)
     sp = spec_for(target)
     if not sp.get("active"):
         return False, {"ok": False, "error": f"no active file rule for target {target}"}
+    if merged_base_dir:
+        mb_ok, mb_why = _valid_merged_base_dir(merged_base_dir)
+        if not mb_ok:
+            return False, {"ok": False, "stage": "merged_base", "error": mb_why +
+                           "; the active model file was not switched"}
+    elif require_merged_base:
+        return False, {"ok": False, "stage": "merged_base",
+                       "error": "no merged HF folder was given; the active model file was not switched"}
     active = resolve(root, sp["active"])
     produced = Path(produced)
     ver = verify_gguf(produced, dump_exe=_find_dump_exe(root), run_dump=not produced_is_final_rel)
@@ -571,8 +632,9 @@ def snapshot_and_swap(root, target, produced, run_id="", note="", extra_state=No
                           "merged_base_hf": state.get("merged_base_hf"),
                           "previous_base_hf": previous_base}
     atomic_json(active_map_path, active_map)
+    # Rotation must never delete the snapshot this swap just made: rollback needs it.
     rot = rotate_snapshots(root, target=target, family="model", keep=KEEP_SNAPSHOTS_PER_TARGET,
-                           max_bytes=MAX_BACKUPS_BYTES)
+                           max_bytes=MAX_BACKUPS_BYTES, protect_paths=[snap_dir])
     removed = [Path(p).name for p in rot["deleted"]]
     return True, {"ok": True, "target": target, "snapshot_id": snap_id, "active_path": str(active),
                   "active_rel": sp["active"], "verified": ver["checks"], "config": cfg_changes,
@@ -601,6 +663,18 @@ def rollback(root, target, snapshot_id=None, regenerate=True):
     prev_file = snap_dir / (state.get("previous_file") or "")
     if state.get("previously_present") and not prev_file.is_file():
         return {"ok": False, "error": f"previous file in snapshot is missing: {prev_file}"}
+    if not state.get("previously_present"):
+        # The old state had no active file. A rollback would have to delete the current active file;
+        # do not claim success or leave the new file silently in place as if it were restored.
+        left_present = active.is_file()
+        left_bytes = active.stat().st_size if left_present else 0
+        return {"ok": False, "target": target, "snapshot_id": chosen["snapshot_id"], "restored_file": False,
+                "left_active_path": str(active), "left_active_present": left_present,
+                "left_active_bytes": left_bytes, "configs": state.get("config") or [],
+                "error": (f"Rollback failed for {target}: snapshot {chosen['snapshot_id']} was made when no active file "
+                          f"existed, so a rollback would have to delete the current active file. Nothing was changed: "
+                          f"{active.name} ({left_bytes} bytes) is still the active file at {active}, and the config lines "
+                          "are unchanged. Replace it by hand or roll back to a later snapshot that has a previous file.")}
     # Save the current config lines once more so a rollback is not destructive.
     rb_cfg = snap_dir / "rollback-config"
     rb_cfg.mkdir(parents=True, exist_ok=True)
@@ -738,9 +812,14 @@ def default_exporter(root, run_dir):
     return {"ok": True, "produced": rec["copied_to"], "cleanup": rec["copied_to"], "merged_dir": merged}
 
 
-def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True):
+def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True, require_merged_base=None):
     """Auto-export one completed local run, swap the active model, snapshot the old one.
 
+    A pre-merge snapshot failure stops the export before the exporter runs. For every
+    target that merges weights, the exporter must return a valid merged HF folder
+    (config.json and *.safetensors); otherwise the active file is not switched. The
+    lora target (sidecar_9b) keeps the base folder unchanged and is exempt unless
+    require_merged_base is passed explicitly.
     Returns a record dict; writes run.json fields auto_export and state on failure.
     """
     root = Path(root)
@@ -773,9 +852,15 @@ def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True):
         return {"status": "skipped", "reason": "auto-merge is off", "time": now_iso(), "target": target}
     run["auto_export"] = {"status": "running", "time": now_iso(), "target": target}
     atomic_json(run_dir / "run.json", run)
+    must_merge = (sp.get("kind") != "lora") if require_merged_base is None else bool(require_merged_base)
     # Snapshot the active model BEFORE the exporter merges/trains, so a backup exists before the merge.
+    # If the backup cannot be made, the exporter does not run at all.
+    snap_errors = []
     pre_snap = create_pre_merge_snapshot(root, target, run_id=str(run.get("run_id") or run_dir.name),
-                                         note=sp.get("owner", ""))
+                                         note=sp.get("owner", ""), errors=snap_errors)
+    if pre_snap is None:
+        return fail("pre-merge backup snapshot failed (" + ("; ".join(snap_errors) or "copy check failed")
+                    + "), so the exporter did not run and the old model is untouched.", "snapshot")
     exp = exporter or (lambda rd: default_exporter(root, rd))
     try:
         res = exp(run_dir)
@@ -788,10 +873,19 @@ def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True):
             shutil.rmtree(pre_snap, ignore_errors=True)
         return fail((res or {}).get("error") if isinstance(res, dict) else "exporter failed", "export")
     produced = Path(str(res["produced"]))
-    merged_dir = res.get("merged_dir") or ""
+    merged_dir = str(res.get("merged_dir") or "").strip()
+    if must_merge:
+        mb_ok, mb_why = _valid_merged_base_dir(merged_dir)
+        if not mb_ok:
+            if pre_snap is not None and Path(pre_snap).is_dir():
+                shutil.rmtree(pre_snap, ignore_errors=True)
+            return fail("exporter finished but " + mb_why + ". The switch was refused: the active model file was not "
+                        "swapped and the base pointer was not changed, so the next run cannot silently train from the "
+                        "configured base.", "merged_base")
     ok, sw = snapshot_and_swap(root, target, produced, run_id=str(run.get("run_id") or run_dir.name),
                                note=sp.get("owner", ""), extra_state={"auto_merge": True},
-                               pre_snapshot_dir=pre_snap, merged_base_dir=merged_dir)
+                               pre_snapshot_dir=pre_snap, merged_base_dir=(merged_dir or None),
+                               require_merged_base=must_merge)
     if not ok:
         if pre_snap is not None and Path(pre_snap).is_dir():
             st = read_json(Path(pre_snap) / "state.json", {}) or {}
@@ -811,7 +905,8 @@ def auto_export(root, run_dir, cfg=None, exporter=None, regenerate=True):
            "active_rel": sw["active_rel"], "active_path": sw["active_path"], "verified": sw["verified"],
            "note": sw["note"], "config": sw["config"], "regenerate": regen,
            "merged_dir": sw.get("merged_base_hf") or merged_dir,
-           "merged_base_hf": sw.get("merged_base_hf") or merged_dir,
+           "merged_base_hf": sw.get("merged_base_hf") or merged_dir or None,
+           "merged_base_note": (None if must_merge else "LoRA adapter only; the base folder is unchanged"),
            "previous_base_hf": sw.get("previous_base_hf"),
            "next_run_base_hf": sw.get("merged_base_hf") or merged_dir or run.get("base_hf"),
            "owner_action": sp.get("owner", ""), "error": None}
