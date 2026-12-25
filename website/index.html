@@ -422,7 +422,7 @@
       </div>
       <div class="bm-layout">
         <div class="ledger-card bm-run-card">
-          <div class="card-head"><span class="card-no">A</span><h3>Run a benchmark</h3><span class="card-note">Saved per run</span></div>
+          <div class="card-head"><span class="card-no">A</span><h3>System checks: run a benchmark</h3><span class="card-note">System checks, saved per run</span></div>
           <div id="bm-progress" class="bm-progress" role="status" aria-live="polite" hidden>
             <div class="bm-progress-top">
               <strong id="bm-progress-title">Benchmark progress</strong>
@@ -442,11 +442,11 @@
             <div class="bm-kind" role="radiogroup" aria-label="Benchmark kind">
               <label class="bm-kind-opt">
                 <input type="radio" name="bm-kind" id="bm-kind-part" value="part" checked>
-                <span><strong>Per-part tests</strong><small>One model at a time against the test list below. Dry run gives sample scores.</small></span>
+                <span><strong>Per-part tests (system checks)</strong><small>One model at a time against the project's own test list below. Dry run gives sample scores.</small></span>
               </label>
               <label class="bm-kind-opt">
                 <input type="radio" name="bm-kind" id="bm-kind-full" value="full">
-                <span><strong>Full system — all parts together</strong><small>One serving mode (A, B, C, D) or all four. Uses the real stack and takes much longer than a dry run.</small></span>
+                <span><strong>Full system, all parts together (system checks)</strong><small>One serving mode (A, B, C, D) or all four. Uses the real stack and takes much longer than a dry run.</small></span>
               </label>
             </div>
             <div class="ft-grid-2">
@@ -507,18 +507,18 @@
         </div>
         <div class="bm-side">
           <div class="ledger-card">
-            <div class="card-head"><span class="card-no">B</span><h3>All benchmark tests</h3><span id="bm-tests-count" class="card-note">0 tests</span></div>
+            <div class="card-head"><span class="card-no">B</span><h3>System checks: all benchmark tests</h3><span id="bm-tests-count" class="card-note">0 tests</span></div>
             <div id="bm-test-catalog" class="bm-test-catalog"></div>
           </div>
           <div class="ledger-card">
-            <div class="card-head"><span class="card-no">C</span><h3>Saved runs</h3><span id="bm-runs-count" class="card-note">0 on disk</span></div>
-            <p class="ft-hint">Each run keeps the model or mode, date, model kind, every test score and the full test rules on disk as <code>run.json</code>, <code>run.md</code> and <code>responses.jsonl</code> (real runs). Full-system runs are listed apart from per-part runs.</p>
+            <div class="card-head"><span class="card-no">C</span><h3>System checks: saved runs</h3><span id="bm-runs-count" class="card-note">0 on disk</span></div>
+            <p class="ft-hint">These are the project's own system checks, kept apart from the public benchmark runs in card F. Each run keeps the model or mode, date, model kind, every test score and the full test rules on disk as <code>run.json</code>, <code>run.md</code> and <code>responses.jsonl</code> (real runs). Full-system runs are listed apart from per-part runs.</p>
             <div id="bm-runs" class="bm-runs"><p class="ft-empty">No benchmark runs yet.</p></div>
           </div>
         </div>
       </div>
       <div class="ledger-card bm-compare-card">
-        <div class="card-head"><span class="card-no">D</span><h3>Base against fine-tuned</h3><span class="card-note">Difference per test</span></div>
+        <div class="card-head"><span class="card-no">D</span><h3>System checks: base against fine-tuned</h3><span class="card-note">Difference per test</span></div>
         <div id="bm-part-compare-block">
           <p class="bm-compare-sub">Per-part runs only</p>
           <div class="bm-compare-pick">
@@ -548,7 +548,69 @@
           <div id="bm-full-compare"><p class="ft-empty">Run the full system once with model kind Base and again with model kind Fine-tuned, then pick the two full-system runs here. Full-system runs are never compared with per-part runs.</p></div>
         </div>
       </div>
-      <p class="footnote">Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
+      <div class="ledger-card pb-compare-card" id="pb-compare">
+        <div class="card-head"><span class="card-no">E</span><h3>Compare to published models</h3><span class="card-note">Public benchmarks, published scores</span></div>
+        <p class="pb-lede">Bubba 4B beside Qwen3.5-4B (its base), Qwen3.5-9B, Qwen3.5-2B, Qwen3.5-0.8B, Ornith-1.5-9B and Qwen3-4B-2507 on public benchmarks. Every published number is copied from the official model cards. Each run here uses the official dataset and the official scoring rule. Bubba shows "not run yet" until you run that benchmark on this PC.</p>
+        <div class="pb-pick-row">
+          <div class="ft-field">
+            <label for="pb-pick">Benchmark</label>
+            <select id="pb-pick"><option value="">Reading benchmarks...</option></select>
+          </div>
+          <p id="pb-pick-note" class="ft-hint"></p>
+        </div>
+        <div id="pb-chart" class="pb-chart" role="img" aria-label="Grouped bar chart: Bubba 4B measured score beside published model scores"></div>
+        <div class="pb-two">
+          <div class="pb-table-wrap">
+            <h4 class="pb-sub">Score table</h4>
+            <table id="pb-table" class="pb-table">
+              <thead><tr><th>Model</th><th>Score</th><th>Mode</th><th>Source</th></tr></thead>
+              <tbody><tr><td colspan="4">Reading published scores...</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pb-notes-wrap">
+            <h4 class="pb-sub">How to read this</h4>
+            <div id="pb-notes" class="pb-notes"></div>
+          </div>
+        </div>
+      </div>
+      <div class="ledger-card pb-run-card" id="pb-run">
+        <div class="card-head"><span class="card-no">F</span><h3>Run a public benchmark</h3><span class="card-note">Official data, official scorer</span></div>
+        <div id="pb-ready" class="pb-ready" role="status">Reading public benchmark setup...</div>
+        <form id="pb-form" class="ft-form" autocomplete="off">
+          <div class="ft-grid-2">
+            <div class="ft-field">
+              <label for="pb-run-bench">Benchmark <small>runnable on this PC</small></label>
+              <select id="pb-run-bench"></select>
+            </div>
+            <div class="ft-field">
+              <label for="pb-run-size">Size</label>
+              <select id="pb-run-size">
+                <option value="quick">Quick sample (fixed seed, shown as a sample, not leaderboard comparable)</option>
+                <option value="full">Full set (all items, can be compared with the published numbers)</option>
+              </select>
+            </div>
+          </div>
+          <div class="ft-grid-2">
+            <div class="ft-field">
+              <label for="pb-run-model">Model id <small>from the llama-swap list</small></label>
+              <select id="pb-run-model"><option value="">Reading models...</option></select>
+            </div>
+            <div class="ft-field">
+              <label for="pb-run-label">Label <small>optional</small></label>
+              <input id="pb-run-label" type="text" maxlength="160" placeholder="Bubba 4B Q4_K_M, first run">
+            </div>
+          </div>
+          <p id="pb-run-note" class="ft-hint"></p>
+          <div class="ft-form-actions bm-actions">
+            <button id="pb-run-start" class="btn btn-primary btn-sm" type="button" disabled>Run public benchmark</button>
+            <span id="pb-run-status" class="ft-hint"></span>
+          </div>
+        </form>
+        <p class="ft-hint">One benchmark run at a time. A run asks llama-swap for the chosen model with thinking mode on, temperature 0, seed 42 and pass@1. It writes its own folder under <code>benchmarks/runs</code> (run.json, run.md, responses.jsonl, progress.json), shows true item counts in the progress bar above, and can be resumed after a stop or restart. Old runs are never overwritten.</p>
+        <div class="pb-runs-head"><h4 class="pb-sub">Saved public benchmark runs</h4><span id="pb-runs-count" class="card-note">0 on disk</span></div>
+        <div id="pb-runs" class="bm-runs"><p class="ft-empty">No public benchmark runs yet.</p></div>
+      </div>
+      <p class="footnote">Cards A to D are system checks: the project's own per-part tests and the Full system run, as before. Card E compares Bubba 4B with published models on public benchmarks and card F runs those public benchmarks; their saved runs are listed in card F, apart from the system-check runs. Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
     </section>
   </main>
 

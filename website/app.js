@@ -60,6 +60,11 @@ const state = {
   bmStarting: false,
   bmOptsBusy: false,
   bmOptsAt: 0,
+  pb: null,
+  pbPick: '',
+  pbRunsBusy: false,
+  pbStartBusy: false,
+  pbLoaded: false,
   fd: { data: null, busy: false, kind: '', message: '', messageError: false },
   siteClosing: false,
   siteClosed: false
@@ -1560,11 +1565,14 @@ function initBenchmarks() {
   loadBenchmarksOptions();
   loadBenchmarkRuns();
   loadBmProgress();
+  loadPublicBench();
 }
 
 function bmProgressTitle(p) {
   let title;
-  if (p.kind === 'full_system') {
+  if (p.kind === 'public_bench') {
+    title = 'Public benchmark' + (p.model ? ' - ' + p.model : '');
+  } else if (p.kind === 'full_system') {
     title = p.mode === 'all' || !p.mode
       ? 'Full system \u00b7 All four modes (A, B, C, D)'
       : 'Full system \u00b7 Mode ' + p.mode;
@@ -1611,9 +1619,10 @@ function renderBmProgress(p) {
       countEl.hidden = true;
     } else {
       countEl.hidden = false;
+      const unit = p.kind === 'public_bench' ? 'items' : 'checks';
       countEl.textContent = st === 'running'
-        ? `${p.checks_done} of ${p.checks_total} checks done`
-        : `${p.checks_done} of ${p.checks_total} checks done, ${p.checks_passed} passed`;
+        ? `${p.checks_done} of ${p.checks_total} ${unit} done`
+        : `${p.checks_done} of ${p.checks_total} ${unit} done, ${p.checks_passed} passed`;
     }
   }
   const metaEl = $('#bm-progress-meta');
@@ -1676,8 +1685,14 @@ async function loadBmProgress() {
   state.bmProgressBusy = true;
   try {
     const data = await fetchJson('/api/benchmarks/progress', {}, 4000);
-    state.bmProgress = (data && data.progress) || null;
-    renderBmProgress(state.bmProgress);
+    const prev = state.bmProgress;
+    const next = (data && data.progress) || null;
+    state.bmProgress = next;
+    renderBmProgress(next);
+    if (next && next.kind === 'public_bench' && (next.state === 'complete' || next.state === 'stopped' || next.state === 'failed')
+        && (!prev || prev.run_id !== next.run_id || prev.state !== next.state)) {
+      loadPublicBench(true);
+    }
   } catch (e) {
     // Keep the last block drawn; the next light poll tries again.
   } finally {
@@ -2043,6 +2058,346 @@ function renderBmRuns() {
     );
     for (const run of partRuns) group.append(bmRunItem(run, false));
     box.append(group);
+  }
+}
+
+/* ---------------- Public benchmarks: compare to published models ---------------- */
+
+function pbFmt(value, digits = 1) {
+  if (value === null || value === undefined || value === '') return '';
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(digits) : String(value);
+}
+
+function pbBench(id) {
+  const list = (state.pb && state.pb.reference && state.pb.reference.benchmarks) || [];
+  return list.find(b => b.id === id) || null;
+}
+
+function pbRunById(runId) {
+  return ((state.pb && state.pb.runs) || []).find(r => r.run_id === runId) || null;
+}
+
+async function loadPublicBench(force) {
+  if (state.siteClosing || state.siteClosed || state.pbRunsBusy) return;
+  state.pbRunsBusy = true;
+  try {
+    const data = await fetchJson('/api/benchmarks/public', {}, 10000);
+    state.pb = data;
+    state.pbLoaded = true;
+    const benches = (data && data.reference && data.reference.benchmarks) || [];
+    if (!state.pbPick || !benches.some(b => b.id === state.pbPick)) {
+      const first = benches.find(b => b.runnable && b.data_present) || benches[0];
+      state.pbPick = first ? first.id : '';
+    }
+    renderPublicPick();
+    renderPublicBench();
+    renderPublicRuns();
+    renderPublicReady();
+  } catch (e) {
+    const box = $('#pb-chart');
+    if (box) {
+      box.textContent = '';
+      box.append(el('p', { class: 'ft-empty' }, 'Could not read the published benchmark table: ' + (e.message || 'request failed')));
+    }
+  } finally {
+    state.pbRunsBusy = false;
+  }
+}
+
+function renderPublicPick() {
+  const sel = $('#pb-pick');
+  const runSel = $('#pb-run-bench');
+  const benches = ((state.pb && state.pb.reference && state.pb.reference.benchmarks) || []);
+  if (sel) {
+    sel.textContent = '';
+    const groups = [
+      ['Runs on this PC, official data on disk', benches.filter(b => b.runnable && b.data_present)],
+      ['Runnable, dataset not downloaded yet', benches.filter(b => b.runnable && !b.data_present)],
+      ['Cannot run on this PC', benches.filter(b => !b.runnable)]
+    ];
+    for (const [label, list] of groups) {
+      if (!list.length) continue;
+      const og = el('optgroup', { label });
+      for (const b of list) {
+        og.append(el('option', { value: b.id }, b.title + (b.runnable && b.data_present ? ` (${b.items} items)` : '')));
+      }
+      sel.append(og);
+    }
+    if (state.pbPick) sel.value = state.pbPick;
+  }
+  if (runSel) {
+    const prev = runSel.value;
+    runSel.textContent = '';
+    const avail = benches.filter(b => b.runnable && b.data_present);
+    for (const b of avail) runSel.append(el('option', { value: b.id }, `${b.title} (${b.items} items)`));
+    if (!avail.length) runSel.append(el('option', { value: '' }, 'No runnable dataset on disk yet'));
+    if (prev && avail.some(b => b.id === prev)) runSel.value = prev;
+  }
+  const modelSel = $('#pb-run-model');
+  if (modelSel) {
+    const prev = modelSel.value;
+    const models = ((state.pb && state.pb.models) || []).map(m => String(m));
+    modelSel.textContent = '';
+    if (!models.length) modelSel.append(el('option', { value: '' }, 'No models in the llama-swap list'));
+    for (const m of models) modelSel.append(el('option', { value: m }, m));
+    if (prev && models.includes(prev)) modelSel.value = prev;
+  }
+}
+
+function renderPublicBench() {
+  const b = pbBench(state.pbPick);
+  const note = $('#pb-pick-note');
+  const chart = $('#pb-chart');
+  const table = $('#pb-table');
+  const tbody = table ? table.querySelector('tbody') : null;
+  const notes = $('#pb-notes');
+  const ref = (state.pb && state.pb.reference) || {};
+  if (!b) {
+    if (chart) { chart.textContent = ''; chart.append(el('p', { class: 'ft-empty' }, 'Reading published scores...')); }
+    return;
+  }
+  const m = b.measured || null;
+  const rows = b.rows || [];
+  if (note) {
+    const bits = [b.category || 'Benchmark'];
+    if (b.runnable) bits.push(b.data_present ? `official data on disk: ${b.items} items` : 'dataset not downloaded yet');
+    else bits.push('cannot run on this PC');
+    note.textContent = bits.join(' | ');
+  }
+  if (chart) {
+    chart.textContent = '';
+    chart.append(el('div', { class: 'pb-chart-head' },
+      el('strong', {}, `${b.title} (score 0 to 100)`),
+      el('span', { class: 'pb-legend' },
+        el('i', { class: 'pb-key pb-key-ours' }), 'Bubba 4B measured',
+        el('i', { class: 'pb-key pb-key-pub' }), 'published on the official card')));
+    const grid = el('div', { class: 'pb-rows' });
+    for (const row of rows) {
+      const ours = Boolean(row.ours);
+      let value = null;
+      let text = '';
+      let sub = '';
+      let cls = 'pb-bar';
+      if (ours) {
+        if (m && typeof m.score === 'number') {
+          value = m.score;
+          text = pbFmt(m.score) + '%';
+          sub = (m.is_sample ? 'Quick sample' : 'Full set') + `, ${m.correct} of ${m.items_total}`;
+          cls += ' is-ours';
+        } else {
+          text = b.runnable ? 'not run yet' : 'not run yet (cannot run on this PC)';
+        }
+      } else if (row.published && row.score !== null && row.score !== undefined) {
+        value = Number(row.score);
+        text = (row.display || pbFmt(row.score)) + '%';
+        cls += ' is-pub';
+      } else {
+        text = 'not published';
+      }
+      const label = el('div', { class: 'pb-row-label' },
+        el('strong', {}, row.label),
+        el('small', {}, ours ? 'measured here, Q4_K_M on 12 GB card' : (row.mode || '')));
+      const track = el('div', { class: 'pb-row-track' });
+      if (value === null) {
+        track.append(el('span', { class: 'pb-bar-empty' }, text));
+      } else {
+        const pct = Math.max(1.2, Math.min(100, Number(value)));
+        track.append(el('span', { class: cls, style: `width:${pct.toFixed(1)}%` }));
+      }
+      const val = el('div', { class: 'pb-row-value' },
+        el('strong', {}, value === null ? '' : text),
+        el('small', {}, value === null ? '' : sub));
+      grid.append(el('div', { class: 'pb-row' + (ours ? ' is-ours' : '') }, label, track, val));
+    }
+    chart.append(grid);
+    chart.append(el('div', { class: 'pb-scale' }, el('span', {}, '0'), el('span', {}, '50'), el('span', {}, '100 percent')));
+    if (m && m.is_sample) {
+      chart.append(el('p', { class: 'pb-chart-note' },
+        `Bubba's bar is from the Quick sample (fixed seed ${m.seed || 42}, ${m.items_total} of ${b.items || '?'} items). It is shown as a sample and is not leaderboard comparable.`));
+    }
+    if (!b.runnable) {
+      chart.append(el('p', { class: 'pb-chart-note is-warn' }, 'This benchmark cannot run on this PC: ' + (b.reason || 'reason unknown')));
+    }
+  }
+  if (tbody) {
+    tbody.textContent = '';
+    for (const row of rows) {
+      const ours = Boolean(row.ours);
+      let scoreText = '';
+      let modeText = '';
+      let sourceText = '';
+      if (ours) {
+        if (m && typeof m.score === 'number') {
+          scoreText = pbFmt(m.score) + '%' + (m.is_sample ? ' (Quick sample)' : ' (Full set)');
+          modeText = 'ours: thinking on, Q4_K_M on 12 GB card'
+            + (m.is_sample ? `, ${m.items_total} items of ${b.items}, seed ${m.seed}` : `, ${m.items_total} items`);
+          sourceText = `This PC, ${m.date || ''}` + (m.run_id ? `, run ${m.run_id}` : '');
+        } else {
+          scoreText = 'not run yet';
+          modeText = 'ours: thinking on, Q4_K_M on 12 GB card';
+          sourceText = b.runnable ? (b.data_present ? 'Ready to run (official data on disk)' : 'Dataset not downloaded yet') : 'Cannot run on this PC';
+        }
+      } else if (row.published) {
+        scoreText = (row.display || '') + '%';
+        modeText = row.mode || '';
+        sourceText = (row.source_label || '') + (row.note ? ' - ' + row.note : '');
+      } else {
+        scoreText = 'not published';
+        modeText = '';
+        sourceText = 'no score for this model on the card';
+      }
+      tbody.append(el('tr', { class: ours ? 'is-ours' : '' },
+        el('td', { 'data-label': 'Model' }, el('strong', {}, row.label)),
+        el('td', { class: 'pb-td-score', 'data-label': 'Score' }, scoreText),
+        el('td', { 'data-label': 'Mode' }, modeText),
+        el('td', { class: 'pb-td-src', 'data-label': 'Source' }, sourceText)));
+    }
+  }
+  if (notes) {
+    notes.textContent = '';
+    const list = el('ul', { class: 'pb-note-list' });
+    for (const n of (ref.notes || [])) list.append(el('li', {}, n));
+    notes.append(list);
+    const meta = el('div', { class: 'pb-note-meta' });
+    meta.append(el('p', {}, el('strong', {}, 'Benchmark source: '), (b.source_label || '') + (b.source_url ? ' - ' + b.source_url : '')));
+    if (b.scoring) meta.append(el('p', {}, el('strong', {}, 'Scoring: '), b.scoring));
+    if (b.data_note) meta.append(el('p', {}, el('strong', {}, 'Data: '), b.data_note + (b.revision ? ' Pinned revision ' + b.revision : '')));
+    meta.append(el('p', {}, el('strong', {}, 'Published scores fetched: '), ref.fetched || ''));
+    if (ref.mode_notes && ref.mode_notes.qwen) meta.append(el('p', {}, el('strong', {}, 'Qwen3.5 mode: '), ref.mode_notes.qwen));
+    if (ref.mode_notes && ref.mode_notes.ornith) meta.append(el('p', {}, el('strong', {}, 'Ornith mode: '), ref.mode_notes.ornith));
+    notes.append(meta);
+  }
+}
+
+function renderPublicRuns() {
+  const box = $('#pb-runs');
+  if (!box) return;
+  const runs = (state.pb && state.pb.runs) || [];
+  box.textContent = '';
+  if ($('#pb-runs-count')) $('#pb-runs-count').textContent = `${runs.length} on disk`;
+  if (!runs.length) {
+    box.append(el('p', { class: 'ft-empty' }, 'No public benchmark runs yet. Pick a benchmark and press Run public benchmark when the GPU is ready.'));
+    return;
+  }
+  for (const run of runs) {
+    const sample = run.sample || {};
+    const st = run.state || '';
+    const scoreText = typeof run.score === 'number' ? pbFmt(run.score) + '%'
+      : (run.items_done ? pbFmt(run.partial_score) + '% so far' : 'no score yet');
+    const item = el('div', { class: 'pb-run-item' },
+      el('div', { class: 'pb-run-head' },
+        el('strong', {}, `${run.benchmark_title || run.benchmark || 'Public benchmark'} - ${sample.label || run.size || ''}`),
+        el('span', { class: 'pb-run-score' }, scoreText)),
+      el('div', { class: 'pb-run-meta' }, `${run.model || ''} | ${run.correct || 0} of ${run.items_total || 0} correct | ${run.date || run.created || ''} | state: ${st}`),
+      el('div', { class: 'pb-run-meta' }, `items done ${run.items_done || 0} of ${run.items_total || 0}`
+        + (run.label ? ` | label: ${run.label}` : '') + (sample.is_sample ? ' | Quick sample: not leaderboard comparable' : ' | full set')),
+      el('div', { class: 'pb-run-meta' }, `scorer ${(run.scorer || {}).name || ''} (${(run.scorer || {}).version || ''}), commit ${run.project_commit || ''}, dataset revision ${(run.dataset || {}).revision || ''}, thinking on, temperature 0, seed 42`));
+    if (st === 'stopped' || st === 'failed') {
+      const btn = el('button', { class: 'btn btn-ghost btn-sm pb-resume', type: 'button' }, 'Resume this run');
+      btn.addEventListener('click', () => startPublicRun(run.run_id));
+      item.append(btn);
+    }
+    if (run.error) item.append(el('p', { class: 'ft-hint' }, run.error));
+    box.append(item);
+  }
+}
+
+function pbSyncStartButton() {
+  const btn = $('#pb-run-start');
+  if (!btn) return;
+  const data = state.pb || {};
+  const models = data.models || [];
+  const b = pbBench($('#pb-run-bench') ? $('#pb-run-bench').value : '');
+  const sel = $('#pb-run-model');
+  if (sel && !sel.value && models.length) sel.value = String(models[0]);
+  btn.disabled = Boolean(state.pbStartBusy) || !data.ready || !models.length || !(b && b.runnable && b.data_present);
+}
+
+function updatePublicRunNote() {
+  const note = $('#pb-run-note');
+  const b = pbBench($('#pb-run-bench') ? $('#pb-run-bench').value : '');
+  const size = $('#pb-run-size') ? $('#pb-run-size').value : 'quick';
+  if (note) {
+    if (!b) {
+      note.textContent = '';
+    } else if (!b.runnable) {
+      note.textContent = b.title + ' cannot run on this PC: ' + (b.reason || '');
+    } else if (!b.data_present) {
+      note.textContent = `The ${b.title} dataset is not on disk yet. Run the fetch script: python -B scripts/fetch_public_benchmarks.py --only ${b.id}`;
+    } else {
+      const n = size === 'full' ? b.items : Math.min(Number(b.quick_n || 100), Number(b.items || 0));
+      note.textContent = size === 'full'
+        ? `Full set: all ${b.items} items. This is the size that can be compared with the published numbers (still a guide, not an official leaderboard result).`
+        : `Quick sample: ${n} of ${b.items} items, fixed seed 42. Saved and shown as a sample; not leaderboard comparable.`;
+    }
+  }
+  pbSyncStartButton();
+}
+
+function renderPublicReady() {
+  const box = $('#pb-ready');
+  const data = state.pb || {};
+  const ready = Boolean(data.ready);
+  if (box) {
+    box.textContent = '';
+    box.className = 'pb-ready ' + (ready ? 'is-ready' : 'is-wait');
+    box.append(el('strong', {}, ready ? 'GPU and llama-swap look ready.' : 'Public benchmark runs wait for the GPU and llama-swap.'),
+      el('span', {}, ready
+        ? ' A run asks the front door for the model you pick, one item at a time, with thinking mode on. One benchmark run at a time: a training run or a system check that uses the GPU makes this run wait.'
+        : ' ' + (data.gpu_message || (data.reasons || []).join('; ') || 'GPU not ready.')
+          + ' You can still look at the charts. A run is refused while the GPU is busy with training or a system check.'));
+  }
+  updatePublicRunNote();
+}
+
+async function startPublicRun(resumeId) {
+  if (state.pbStartBusy) return;
+  let body;
+  let label;
+  if (resumeId) {
+    const run = pbRunById(resumeId);
+    if (!run) { showToast('That saved run is not in the list any more.', true); return; }
+    body = {
+      benchmark: run.benchmark, size: run.size, model: run.model,
+      label: run.label || '', variant: run.variant || 'base', resume_run_id: run.run_id
+    };
+    label = `Resuming ${run.benchmark_title || run.benchmark}`;
+  } else {
+    const benchId = $('#pb-run-bench') ? $('#pb-run-bench').value : '';
+    const size = $('#pb-run-size') ? $('#pb-run-size').value : 'quick';
+    const model = $('#pb-run-model') ? $('#pb-run-model').value : '';
+    const b = pbBench(benchId);
+    if (!b) { showToast('Pick a public benchmark first.', true); return; }
+    if (!model) { showToast('Pick a model id from the llama-swap list first.', true); return; }
+    body = { benchmark: benchId, size, model, label: $('#pb-run-label') ? $('#pb-run-label').value.trim() : '', variant: 'base' };
+    label = `Running ${b.title}`;
+  }
+  state.pbStartBusy = true;
+  const status = $('#pb-run-status');
+  if (status) status.textContent = label + '... this can take a long time; the progress bar above shows item counts.';
+  pbSyncStartButton();
+  try {
+    const res = await fetchJson('/api/benchmarks/public/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    }, 6 * 3600 * 1000);
+    const run = res.run || {};
+    bmProgressFromResponse(res);
+    if (res.ok) {
+      showToast(`${run.benchmark_title || run.benchmark} saved: ${run.run_id} (${pbFmt(run.score)}%, ${run.correct} of ${run.items_total}).`);
+    } else {
+      showToast(res.error || 'The run did not finish; it was saved so you can resume it.', true);
+    }
+    if (status) status.textContent = res.ok ? 'Saved: ' + (run.run_id || '') : (res.error || 'Run did not finish.');
+  } catch (e) {
+    const data = e.data || {};
+    bmProgressFromResponse(data);
+    if (status) status.textContent = data.error || e.message || 'Public benchmark request failed.';
+    showToast(data.error || e.message || 'Public benchmark request failed.', true);
+  } finally {
+    state.pbStartBusy = false;
+    await loadPublicBench(true);
+    try { await loadBmProgress(); } catch (err) { /* best effort */ }
   }
 }
 
@@ -2637,8 +2992,21 @@ function bindEvents() {
   if (bmRefreshBtn) bmRefreshBtn.addEventListener('click', async () => {
     await loadBenchmarkRuns();
     await loadBenchmarksOptions();
+    await loadPublicBench(true);
     showToast('Benchmark list refreshed.');
   });
+  const pbPick = $('#pb-pick');
+  if (pbPick) pbPick.addEventListener('change', () => { state.pbPick = pbPick.value; renderPublicBench(); });
+  for (const id of ['pb-run-bench', 'pb-run-size']) {
+    const node = $('#' + id);
+    if (node) node.addEventListener('change', updatePublicRunNote);
+  }
+  const pbModel = $('#pb-run-model');
+  if (pbModel) pbModel.addEventListener('change', pbSyncStartButton);
+  const pbForm = $('#pb-form');
+  if (pbForm) pbForm.addEventListener('submit', (ev) => ev.preventDefault());
+  const pbStartBtn = $('#pb-run-start');
+  if (pbStartBtn) pbStartBtn.addEventListener('click', () => startPublicRun(''));
 }
 
 async function init() {

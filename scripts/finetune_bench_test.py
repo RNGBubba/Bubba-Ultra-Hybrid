@@ -239,6 +239,8 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
     running_models = []
     pause_warmup_s = 0.0
     pause_chat_s = 0.0
+    reply_hook = None
+    requests = []
 
     def log_message(self, *args):
         return
@@ -314,6 +316,15 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
             return
         FakeSwapHandler.calls += 1
         model = body.get("model")
+        try:
+            FakeSwapHandler.requests.append({
+                "model": model, "temperature": body.get("temperature"), "seed": body.get("seed"),
+                "max_tokens": body.get("max_tokens"), "cache_prompt": body.get("cache_prompt"),
+                "chat_template_kwargs": body.get("chat_template_kwargs")})
+            if len(FakeSwapHandler.requests) > 80:
+                del FakeSwapHandler.requests[:-80]
+        except Exception:
+            pass
         if model and model not in FakeSwapHandler.running_models:
             FakeSwapHandler.running_models.append(model)
         if FakeSwapHandler.pause_chat_s:
@@ -350,6 +361,8 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
             answer = "Danube\nRhine\nSeine"
         elif "ACORN" in prompt:
             answer = "ACORN"
+        elif callable(FakeSwapHandler.reply_hook):
+            answer = str(FakeSwapHandler.reply_hook(prompt) or "")
         else:
             answer = "I do not know."
         self._send_json(200, {"choices": [{"message": {"role": "assistant", "content": answer}}], "timings": timings})
@@ -5616,6 +5629,634 @@ def main():
                 try:
                     _srv71.shutdown()
                     _srv71.server_close()
+                except Exception:
+                    pass
+
+        # ---------- Pass 72: public benchmarks, published-model compare graph ----------
+        # Official-card reference table, official scorers on small fixtures, the real
+        # public-benchmark runner against a fake llama-swap with tiny fixture datasets
+        # (no model, no GPU), and the new page blocks. Nothing is written into
+        # website/data or benchmarks/data.
+        _p72 = TEST_DIR / "pass72"
+        if _p72.exists():
+            shutil.rmtree(_p72, ignore_errors=True)
+        _p72.mkdir(parents=True, exist_ok=True)
+        _pub72 = _p72 / "pubdata"
+        _runs72 = _p72 / "pubruns"
+        _s72 = []
+        _pb72 = bm.pb
+        _bs72 = chr(92)
+        _nl72 = chr(10)
+        _orig72 = (FakeSwapHandler.fail_marker, FakeSwapHandler.calls, list(FakeSwapHandler.extra_models),
+                   list(FakeSwapHandler.running_models), FakeSwapHandler.pause_warmup_s,
+                   FakeSwapHandler.pause_chat_s, FakeSwapHandler.reply_hook, list(FakeSwapHandler.requests))
+        try:
+            import csv as _csv72
+
+            def _man72(d, bid, rev, lic, n):
+                files = {p.name: sha_file(p) for p in sorted(d.iterdir()) if p.is_file() and p.name != "manifest.json"}
+                (d / "manifest.json").write_text(json.dumps({
+                    "benchmark": bid, "source_url": "fixture://" + bid, "revision": rev, "licence": lic,
+                    "item_count": n, "downloaded": "2026-12-25", "files": files}, indent=2), encoding="utf-8")
+
+            _gdir72 = _pub72 / "gpqa_diamond"
+            _gdir72.mkdir(parents=True, exist_ok=True)
+            _grows72 = [
+                ("Fixture science question one: which planet is called the Red Planet?", "Mars", "Venus", "Jupiter", "Mercury", "Astronomy"),
+                ("Fixture science question two: which gas do plants take in for photosynthesis?", "Carbon dioxide", "Oxygen", "Nitrogen", "Helium", "Biology"),
+                ("Fixture science question three: what is the chemical symbol for gold?", "Au", "Ag", "Fe", "Cu", "Chemistry"),
+                ("Fixture science question four: which force keeps planets in orbit?", "Gravity", "Friction", "Tension", "Drag", "Physics"),
+                ("Fixture science question five: what is the square root of 81?", "9", "7", "8", "11", "Mathematics"),
+                ("Fixture science question six: which organ pumps blood in the human body?", "Heart", "Lungs", "Liver", "Kidneys", "Biology"),
+            ]
+            with open(_gdir72 / "gpqa_diamond.csv", "w", encoding="utf-8", newline="") as _f72:
+                _w72 = _csv72.writer(_f72)
+                _w72.writerow(["Question", "Correct Answer", "Incorrect Answer 1", "Incorrect Answer 2", "Incorrect Answer 3", "Subdomain"])
+                for _r72 in _grows72:
+                    _w72.writerow(_r72)
+            _man72(_gdir72, "gpqa_diamond", "fixture-gpqa-rev", "CC BY 4.0", 6)
+
+            _hdir72 = _pub72 / "hmmt_feb_2025"
+            _hdir72.mkdir(parents=True, exist_ok=True)
+            _hfix72 = [{"problem_idx": i + 1, "problem": f"Compute the sum of {i + 1} and {i + 2}.",
+                        "answer": str(2 * i + 3), "problem_type": ["Algebra"]} for i in range(4)]
+            (_hdir72 / "problems.json").write_text(json.dumps(_hfix72), encoding="utf-8")
+            _man72(_hdir72, "hmmt_feb_2025", "fixture-hmmt-rev", "CC BY-NC-SA 4.0", 4)
+
+            _idir72 = _pub72 / "ifeval"
+            _idir72.mkdir(parents=True, exist_ok=True)
+            _ifix72 = [
+                {"key": 101, "prompt": "Include the word ALPHA in one sentence.",
+                 "instruction_id_list": ["keywords:existence"], "kwargs": [{"keywords": ["ALPHA"]}]},
+                {"key": 102, "prompt": "Include the word ZEBRA in one sentence.",
+                 "instruction_id_list": ["keywords:existence"], "kwargs": [{"keywords": ["ZEBRA"]}]},
+                {"key": 103, "prompt": "Write at least 3 words about rivers.",
+                 "instruction_id_list": ["length_constraints:number_words"],
+                 "kwargs": [{"relation": "at least", "num_words": 3}]},
+            ]
+            with open(_idir72 / "ifeval_input_data.jsonl", "w", encoding="utf-8") as _f72i:
+                for _row72 in _ifix72:
+                    _f72i.write(json.dumps(_row72) + _nl72)
+            _man72(_idir72, "ifeval", "fixture-ifeval-rev", "Apache-2.0", 3)
+
+            _gfix72 = _pb72.load_items("gpqa_diamond", _pub72)
+            _hfix_loaded72 = _pb72.load_items("hmmt_feb_2025", _pub72)
+            _ifix_loaded72 = _pb72.load_items("ifeval", _pub72)
+            _alpha72 = "ABCD"
+            _gmap72 = {}
+            _gwmap72 = {}
+            for _i, _it in enumerate(_gfix72):
+                _okl = _alpha72[_it["answer_index"]]
+                _bdl = _alpha72[(_it["answer_index"] + 1) % 4]
+                _gmap72[_it["question"][:34]] = '{"answer": "' + (_okl if _i % 2 == 0 else _bdl) + '"}'
+                _gwmap72[_it["question"][:34]] = '{"answer": "' + _bdl + '"}'
+
+            def _gpqa_hook72(prompt):
+                for _k, _v in _gmap72.items():
+                    if _k in prompt:
+                        return _v
+                return '{"answer": "A"}'
+
+            def _gpqa_wrong_hook72(prompt):
+                for _k, _v in _gwmap72.items():
+                    if _k in prompt:
+                        return _v
+                return '{"answer": "A"}'
+
+            def _hmmt_hook72(prompt):
+                for _i, _it in enumerate(_hfix72):
+                    if f"sum of {_i + 1} and {_i + 2}" in prompt:
+                        _ans = _it["answer"] if _i != 1 else "999"
+                        return "Work shown. " + _bs72 + "boxed{" + _ans + "}"
+                return "no idea"
+
+            def _ife_hook72(prompt):
+                if "ALPHA" in prompt:
+                    return "ALPHA is a Greek letter."
+                if "ZEBRA" in prompt:
+                    return "Nothing to see here."
+                if "rivers" in prompt:
+                    return "Rivers flow downhill."
+                return "ok"
+
+            FakeSwapHandler.fail_marker = None
+            FakeSwapHandler.calls = 0
+            FakeSwapHandler.extra_models = ["bubba-4b", "bubba-4b-ft"]
+            FakeSwapHandler.running_models = []
+            FakeSwapHandler.pause_warmup_s = 0.0
+            FakeSwapHandler.pause_chat_s = 0.0
+            FakeSwapHandler.reply_hook = None
+            FakeSwapHandler.requests = []
+            _swap72, _swap72_url = start_fake_server(FakeSwapHandler)
+            _s72.append(_swap72)
+            _up72 = {"llama_swap": _swap72_url, "memory": _swap72_url, "jspace": _swap72_url, "graph": _swap72_url}
+
+            def _ready72():
+                return {"ready": True, "reasons": [], "message": "GPU ready (proof stub).",
+                        "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                        "llama_swap_online": True, "llama_swap_url": _swap72_url}
+
+            def _notready72():
+                return {"ready": False, "reasons": ["llama-swap is not online (proof stub)."],
+                        "message": "llama-swap is not online (proof stub).", "gpu": {"ok": False},
+                        "llama_swap_online": False}
+
+            def _svc72(tag, data_dir=None, runs_dir=None, ready=True):
+                s = bm.BenchmarkService(ROOT, _p72 / ("data-" + tag), _up72, chat_models=[],
+                                        finetune_service=None,
+                                        config_path=ROOT / "config" / "benchmark-tests.json", ram_limit_gb=19.2,
+                                        public_data_dir=data_dir or _pub72,
+                                        public_runs_dir=runs_dir or _runs72)
+                s.gpu_wait_state = _ready72 if ready else _notready72
+                return s
+
+            def _pbruns72():
+                return sorted(p.name for p in _runs72.iterdir() if p.is_dir()) if _runs72.is_dir() else []
+
+            # 72a. Reference table: shape, model order, exact published strings, blanks kept blank.
+            _ref72 = _pb72.reference_payload(ROOT, _pub72)
+            _bz = {b["id"]: b for b in _ref72["benchmarks"]}
+
+            def _row72(bid, mid):
+                return next(r for r in _bz[bid]["rows"] if r["model"] == mid)
+
+            ck("pb72_reference_table_shape_and_exact_values",
+               len(_bz) == 18 and _ref72["fetched"] == "2026-12-25"
+               and [m["id"] for m in _ref72["models"]] == ["bubba", "qwen3.5-4b", "qwen3.5-9b", "qwen3.5-2b",
+                                                              "qwen3.5-0.8b", "ornith-1.5-9b", "qwen3-4b-2507"]
+               and all(len(b["rows"]) == 7 and b["rows"][0]["ours"] is True and b["rows"][0]["published"] is False
+                       for b in _ref72["benchmarks"])
+               and _row72("gpqa_diamond", "qwen3.5-4b")["display"] == "76.2" and _row72("gpqa_diamond", "qwen3.5-9b")["display"] == "81.7"
+               and _row72("gpqa_diamond", "qwen3.5-2b")["display"] == "51.6" and _row72("gpqa_diamond", "qwen3.5-0.8b")["display"] == "11.9"
+               and _row72("gpqa_diamond", "ornith-1.5-9b")["display"] == "86.4" and _row72("gpqa_diamond", "qwen3-4b-2507")["display"] == "65.8"
+               and _row72("mmlu_pro", "qwen3.5-4b")["display"] == "79.1" and _row72("mmlu_pro", "ornith-1.5-9b")["published"] is False
+               and _row72("mmlu_redux", "qwen3.5-9b")["display"] == "91.1" and _row72("supergpqa", "qwen3.5-4b")["display"] == "52.9"
+               and _row72("ifeval", "qwen3.5-4b")["display"] == "89.8" and _row72("ifeval", "ornith-1.5-9b")["published"] is False
+               and _row72("hmmt_feb_2025", "qwen3.5-4b")["display"] == "74.0" and _row72("hmmt_feb_2025", "qwen3.5-0.8b")["published"] is False
+               and _row72("hmmt_nov_2025", "qwen3-4b-2507")["display"] == "69.6"
+               and _row72("hle", "qwen3.5-9b")["display"] == "14.7" and _row72("hle", "ornith-1.5-9b")["display"] == "20.2"
+               and _row72("hle", "qwen3.5-4b")["published"] is False
+               and _row72("swe_bench_verified", "ornith-1.5-9b")["display"] == "70.6"
+               and _row72("terminal_bench_2_1", "ornith-1.5-9b")["display"] == "46.2"
+               and [b["id"] for b in _ref72["benchmarks"] if b["runnable"]] == _pb72.RUNNABLE
+               and _bz["gpqa_diamond"]["data_present"] is True and _bz["gpqa_diamond"]["items"] == 6
+               and _bz["mmlu_pro"]["data_present"] is False,
+               {"benches": len(_bz), "runnable": sum(1 for b in _bz.values() if b["runnable"])})
+
+            # 72b. Every published number has a source, mode and fetch date; nothing is estimated or filled.
+            _pub_count72 = 0
+            _bad_ref72 = []
+            for _bid72, _entries72 in _pb72.REFERENCE.items():
+                for _mid72, _ent72 in _entries72.items():
+                    _pub_count72 += 1
+                    _src72 = _pb72.SOURCES.get(_ent72.get("source")) or {}
+                    if not (_mid72 in _pb72.MODEL_IDS and _mid72 != "bubba" and _bid72 in _pb72.BENCH_BY_ID
+                            and isinstance(_ent72.get("score"), float) and _ent72.get("display")
+                            and _ent72["display"] == str(_ent72["display"]).strip()
+                            and float(_ent72["display"]) == _ent72["score"]
+                            and str(_ent72.get("mode") or "").strip()
+                            and str(_src72.get("url") or "").startswith("https://")
+                            and str(_src72.get("what") or "").strip()):
+                        _bad_ref72.append((_bid72, _mid72))
+            ck("pb72_reference_no_invented_numbers",
+               not _bad_ref72 and _pub_count72 >= 60 and "bubba" not in _pb72.REFERENCE.get("gpqa_diamond", {})
+               and _bz["mmlu_pro"]["rows"][5]["model"] == "ornith-1.5-9b" and _bz["mmlu_pro"]["rows"][5]["published"] is False
+               and _bz["mmlu_pro"]["rows"][5]["display"] == "" and _bz["mmlu_pro"]["rows"][5]["score"] is None
+               and all((r["source_url"].startswith("https://") and r["source_label"] and r["mode"])
+                       for b in _ref72["benchmarks"] for r in b["rows"] if r["published"])
+               and all((not r["published"] and r["score"] is None and r["display"] == "" and r["source_url"] == "")
+                       for b in _ref72["benchmarks"] for r in b["rows"] if not r["published"] and not r["ours"])
+               and all(len(s.get("url", "")) > 20 and s.get("what") for s in _ref72["sources"].values())
+               and _ref72["mode_notes"]["qwen"] and _ref72["mode_notes"]["ornith"]
+               and all(len(b["rows"]) == 7 for b in _ref72["benchmarks"]),
+               {"published_entries": _pub_count72, "bad": _bad_ref72[:5]})
+
+            # 72c. Official scoring rules on known-answer fixtures (MCQ letters, boxed math, IFEval strict).
+            _git1 = _gfix72[0]
+            _gold_letter72 = _alpha72[_git1["answer_index"]]
+            _bad_letter72 = _alpha72[(_git1["answer_index"] + 1) % 4]
+            _mcq72 = [
+                _pb72.score_item("gpqa_diamond", _git1, '{"answer": "' + _gold_letter72 + '"}', ROOT)[0],
+                _pb72.score_item("gpqa_diamond", _git1, "The answer is (" + _gold_letter72 + ").", ROOT)[0],
+                _pb72.score_item("gpqa_diamond", _git1, _bad_letter72, ROOT)[0],
+                _pb72.score_item("gpqa_diamond", _git1, "I do not know.", ROOT)[0],
+                _pb72.score_item("gpqa_diamond", _git1, '{"answer": "' + _bad_letter72 + '"}', ROOT)[0],
+            ]
+            _math72 = [
+                _pb72.score_item("hmmt_feb_2025", _hfix_loaded72[0], "so " + _bs72 + "boxed{3}.", ROOT)[0],
+                _pb72.score_item("hmmt_feb_2025", _hfix_loaded72[0], "so " + _bs72 + "boxed{4}.", ROOT)[0],
+                _pb72.score_item("hmmt_feb_2025", _hfix_loaded72[0], "the answer is 3", ROOT)[0],
+                _pb72.score_item("hmmt_feb_2025", _hfix_loaded72[1], _bs72 + "boxed{5}", ROOT)[0],
+            ]
+            _ife72 = [
+                _pb72.score_item("ifeval", _ifix_loaded72[0], "ALPHA is a Greek letter.", ROOT),
+                _pb72.score_item("ifeval", _ifix_loaded72[1], "Nothing to see here.", ROOT),
+                _pb72.score_item("ifeval", _ifix_loaded72[2], "Rivers flow downhill.", ROOT),
+                _pb72.score_item("ifeval", _ifix_loaded72[2], "Too short.", ROOT),
+            ]
+            ck("pb72_official_scorer_known_answers",
+               _mcq72 == [True, True, False, False, False]
+               and _math72 == [True, False, False, True]
+               and _ife72[0][0] is True and _ife72[0][1].get("instruction_checks") == [True]
+               and _ife72[1][0] is False and _ife72[1][1].get("instruction_checks") == [False]
+               and _ife72[2][0] is True and _ife72[2][1].get("instruction_checks") == [True]
+               and _ife72[3][0] is False and _ife72[3][1].get("instruction_checks") == [False]
+               and _pb72.SCORER_VERSION == "pb72-1" and _pb72.max_tokens_for("gpqa_diamond") == 8192
+               and _pb72.max_tokens_for("ifeval") == 4096,
+               {"mcq": _mcq72, "math": _math72, "ife": [(a, b.get("instruction_checks")) for a, b in _ife72]})
+
+            # 72d. Quick vs Full counts and fixed-seed determinism; offline datasets pinned on disk.
+            _fakeitems72 = [{"id": f"x-{i:03d}", "question": "q", "choices": [], "answer_index": 0} for i in range(400)]
+            _q1_72, _qi1_72 = _pb72.sample_items("gpqa_diamond", _fakeitems72[:200], "quick")
+            _q2_72, _qi2_72 = _pb72.sample_items("gpqa_diamond", _fakeitems72[:200], "quick")
+            _f1_72, _fi1_72 = _pb72.sample_items("gpqa_diamond", _fakeitems72[:200], "full")
+            _mq_72, _mqi_72 = _pb72.sample_items("mmlu_pro", _fakeitems72, "quick")
+            _hq_72, _hqi_72 = _pb72.sample_items("hmmt_feb_2025", _fakeitems72, "quick")
+            _iq_72, _iqi_72 = _pb72.sample_items("ifeval", _fakeitems72, "quick")
+            _st72_real = _pb72.dataset_status(ROOT / "benchmarks" / "data")
+            _want72 = {"gpqa_diamond": 198, "mmlu_pro": 12032, "mmlu_redux": 5700, "supergpqa": 26529,
+                       "ifeval": 541, "hmmt_feb_2025": 30, "hmmt_nov_2025": 30}
+            ck("pb72_quick_vs_full_counts_and_determinism",
+               len(_q1_72) == 50 and len(_f1_72) == 200 and _qi1_72["is_sample"] is True and _fi1_72["is_sample"] is False
+               and [x["id"] for x in _q1_72] == [x["id"] for x in _q2_72]
+               and {x["id"] for x in _q1_72}.issubset({x["id"] for x in _f1_72})
+               and _q1_72 != _f1_72[:50] and len(_mq_72) == 100 and len(_hq_72) == 10 and len(_iq_72) == 100
+               and _mqi_72["is_sample"] is True and _hqi_72["is_sample"] is True
+               and _qi1_72["seed"] == _pb72.QUICK_SEED == 20261225 and _fi1_72["seed"] is None
+               and _pb72.BENCH_BY_ID["gpqa_diamond"]["quick_n"] == 50 and _pb72.BENCH_BY_ID["hmmt_nov_2025"]["quick_n"] == 10
+               and _pb72.BENCH_BY_ID["mmlu_pro"]["full_expected"] == 12032 and _pb72.BENCH_BY_ID["ifeval"]["full_expected"] == 541,
+               {"quick": len(_q1_72), "full": len(_f1_72), "mmlu": len(_mq_72), "hmmt": len(_hq_72)})
+            ck("pb72_offline_datasets_pinned_on_disk",
+               all(_st72_real.get(k, {}).get("present") is True and _st72_real[k].get("items") == v
+                   and len(str(_st72_real[k].get("revision") or "")) >= 12
+                   and str(_st72_real[k].get("source_url") or "").startswith("http")
+                   and bool(_st72_real[k].get("licence")) and bool(_st72_real[k].get("downloaded"))
+                   for k, v in _want72.items()),
+               {k: (_st72_real.get(k, {}).get("present"), _st72_real.get(k, {}).get("items"),
+                    str(_st72_real.get(k, {}).get("revision") or "")[:12]) for k in _want72})
+
+            # 72e. Compare state before any measured run: Bubba "not run yet", published bars still there.
+            _svc72a = _svc72("main")
+            _st5_72 = _svc72a.public_bench_state()
+            _b5_72 = {b["id"]: b for b in _st5_72["reference"]["benchmarks"]}
+            ck("pb72_state_empty_before_runs",
+               _st5_72["ok"] is True and _st5_72["ready"] is True and _st5_72["runs"] == []
+               and "fake-model" in _st5_72["models"] and "bubba-4b" in _st5_72["models"]
+               and len(_b5_72) == 18 and _b5_72["gpqa_diamond"]["data_present"] is True and _b5_72["gpqa_diamond"]["items"] == 6
+               and _b5_72["mmlu_pro"]["data_present"] is False
+               and all(b.get("measured") is None for b in _st5_72["reference"]["benchmarks"])
+               and _st5_72["reference"]["notes"] == list(_pb72.CHART_NOTES)
+               and any("guide, not an official leaderboard result" in n for n in _st5_72["reference"]["notes"])
+               and any("full precision" in n for n in _st5_72["reference"]["notes"])
+               and "never overwritten" in _st5_72["note"] and _st5_72["data_dir"] == str(_pub72)
+               and _st5_72["runs_dir"] == str(_runs72),
+               {"models": _st5_72["models"], "data": _b5_72["gpqa_diamond"]["data_present"]})
+            # 72f. Real runner: HTTP 500 mid-run leaves a failed folder; resume asks only the remaining items.
+            FakeSwapHandler.reply_hook = _gpqa_hook72
+            _q3key72 = _gfix72[2]["question"][:34]
+            FakeSwapHandler.fail_marker = _q3key72
+            _fail_res72 = _svc72a.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "model": "fake-model",
+                                                    "label": "fixture full"})
+            _fail_run72 = _fail_res72.get("run") or {}
+            _fail_id72 = str(_fail_run72.get("run_id") or "")
+            _fail_dir72 = _runs72 / _fail_id72
+            _fail_prog72 = bm.read_json(_fail_dir72 / "progress.json") or {}
+            _fail_lines72 = ((_fail_dir72 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()
+                             if (_fail_dir72 / "responses.jsonl").is_file() else [])
+            _fail_mismatch72 = ""
+            try:
+                _svc72a.start_public_run({"benchmark": "gpqa_diamond", "size": "quick", "model": "fake-model",
+                                          "resume_run_id": _fail_id72})
+            except ValueError as _e72:
+                _fail_mismatch72 = str(_e72)
+            _after_fail_dirs72 = _pbruns72()
+            FakeSwapHandler.fail_marker = None
+            _calls_pre_resume72 = FakeSwapHandler.calls
+            _res_res72 = _svc72a.start_public_run({"benchmark": "gpqa_diamond", "size": "full", "model": "fake-model",
+                                                   "label": "fixture full", "resume_run_id": _fail_id72})
+            _res_run72 = _res_res72.get("run") or {}
+            _res_prog72 = bm.read_json(_fail_dir72 / "progress.json") or {}
+            _res_lines72 = [json.loads(x) for x in (_fail_dir72 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _res_md72 = (_fail_dir72 / "run.md").read_text(encoding="utf-8") if (_fail_dir72 / "run.md").is_file() else ""
+            _res_reqs72 = list(FakeSwapHandler.requests)
+            _res_files72 = sorted(p.name for p in _fail_dir72.iterdir()) if _fail_dir72.is_dir() else []
+            _samp72 = _res_run72.get("sampling") or {}
+            _scor72 = _res_run72.get("scorer") or {}
+            _dset72 = _res_run72.get("dataset") or {}
+            _ctx72 = _res_run72.get("context") or {}
+            ck("pb72_runner_failure_resume_folder_shape",
+               _fail_res72.get("ok") is False and _fail_res72.get("upstream_error") is True
+               and _fail_run72.get("state") == "failed" and "HTTP 500" in str(_fail_run72.get("error") or "")
+               and "HTTP 500" in str(_fail_res72.get("error") or "") and _fail_run72.get("items_done") == 2
+               and _fail_run72.get("items_total") == 6 and _fail_run72.get("correct") == 1
+               and _fail_run72.get("partial_score") == 16.67 and _fail_run72.get("score") is None
+               and _fail_id72.startswith("pb-") and _fail_prog72.get("state") == "failed"
+               and _fail_prog72.get("checks_done") == 2 and _fail_prog72.get("checks_total") == 6
+               and len(_fail_lines72) == 2 and _after_fail_dirs72 == [_fail_id72]
+               and "resume needs the same benchmark, size and model" in _fail_mismatch72
+               and _res_res72.get("ok") is True and _res_run72.get("run_id") == _fail_id72
+               and _res_run72.get("state") == "complete" and _res_run72.get("resumed_from") == 2
+               and _res_run72.get("items_done") == 6 and _res_run72.get("correct") == 3
+               and _res_run72.get("score") == 50.0 and _pbruns72() == [_fail_id72]
+               and FakeSwapHandler.calls - _calls_pre_resume72 == 4
+               and _res_prog72.get("kind") == "public_bench" and _res_prog72.get("checks_done") == 6
+               and _res_prog72.get("checks_total") == 6 and _res_prog72.get("checks_passed") == 3
+               and _res_prog72.get("tests_done") == 1 and _res_prog72.get("state") == "complete"
+               and bm.build_progress_view(_res_prog72, active=False).get("finish_text") == "Done: 3 of 6 checks passed"
+               and [r.get("item_no") for r in _res_lines72] == [1, 2, 3, 4, 5, 6]
+               and "GPQA Diamond" in _res_md72 and "Score: 50.0" in _res_md72
+               and {"progress.json", "responses.jsonl", "run.json", "run.md"}.issubset(set(_res_files72))
+               and _res_run72.get("format") == "bubba-public-benchmark-run-v2" and _res_run72.get("kind") == "public_bench"
+               and _res_run72.get("benchmark") == "gpqa_diamond" and _res_run72.get("benchmark_title") == "GPQA Diamond"
+               and _res_run72.get("size") == "full" and (_res_run72.get("sample") or {}).get("is_sample") is False
+               and _res_run72.get("model") == "fake-model" and _res_run72.get("thinking") is True
+               and _res_run72.get("label") == "fixture full" and _res_run72.get("date")
+               and _res_run72.get("quant") is None and "llama-swap" in str(_res_run72.get("quant_note") or "")
+               and _samp72.get("temperature") == 0 and _samp72.get("seed") == 42 and _samp72.get("pass_at") == 1
+               and _samp72.get("max_tokens") == 8192 and _samp72.get("chat_template_kwargs") == {"enable_thinking": True}
+               and "zero-shot" in str(_res_run72.get("prompt_style") or "") and _ctx72.get("sent") is None and _ctx72.get("note")
+               and _scor72.get("official") is True and _scor72.get("version") == _pb72.SCORER_VERSION
+               and "multiple-choice" in str(_scor72.get("name") or "")
+               and _scor72.get("note") == _pb72.BENCH_BY_ID["gpqa_diamond"]["scoring"]
+               and str(_res_run72.get("project_commit") or "") not in ("", "unknown")
+               and _dset72.get("revision") == "fixture-gpqa-rev" and _dset72.get("item_count") == 6
+               and _dset72.get("manifest_sha256") == sha_file(_gdir72 / "manifest.json")
+               and len(_res_reqs72) == 7
+               and all(r.get("temperature") == 0 and r.get("seed") == 42 and r.get("cache_prompt") is False
+                       and r.get("max_tokens") == 8192 and r.get("chat_template_kwargs") == {"enable_thinking": True}
+                       and r.get("model") == "fake-model" for r in _res_reqs72),
+               {"fail": _fail_run72.get("error"), "resume_ok": _res_res72.get("ok"), "calls": FakeSwapHandler.calls,
+                "reqs": len(_res_reqs72), "score": _res_run72.get("score")})
+
+            # 72g. Quick sample, HMMT math, IFEval strict, a fresh run never overwrites the old folder, measured scores.
+            FakeSwapHandler.reply_hook = _gpqa_wrong_hook72
+            _quick_res72 = _svc72a.start_public_run({"benchmark": "gpqa_diamond", "size": "quick", "model": "fake-model", "label": "quick wrong"})
+            _quick_run72 = _quick_res72.get("run") or {}
+            _quick_id72 = str(_quick_run72.get("run_id") or "")
+            _dirs_after_quick72 = _pbruns72()
+            _old_after_quick72 = bm.read_json(_fail_dir72 / "run.json") or {}
+            FakeSwapHandler.reply_hook = _hmmt_hook72
+            _hmmt_res72 = _svc72a.start_public_run({"benchmark": "hmmt_feb_2025", "size": "full", "model": "fake-model"})
+            _hmmt_run72 = _hmmt_res72.get("run") or {}
+            _hmmt_dir72 = _runs72 / str(_hmmt_run72.get("run_id") or "")
+            _hmmt_md72 = (_hmmt_dir72 / "run.md").read_text(encoding="utf-8") if (_hmmt_dir72 / "run.md").is_file() else ""
+            FakeSwapHandler.reply_hook = _ife_hook72
+            _ife_res72 = _svc72a.start_public_run({"benchmark": "ifeval", "size": "full", "model": "fake-model"})
+            _ife_run72 = _ife_res72.get("run") or {}
+            _ife_dir72 = _runs72 / str(_ife_run72.get("run_id") or "")
+            _ife_rows72 = [json.loads(x) for x in (_ife_dir72 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _st_after72 = _svc72a.public_bench_state()
+            _m72 = {b["id"]: b.get("measured") for b in _st_after72["reference"]["benchmarks"]}
+            ck("pb72_quick_math_ifeval_runs_and_measured",
+               _quick_res72.get("ok") is True and _quick_run72.get("size") == "quick"
+               and (_quick_run72.get("sample") or {}).get("is_sample") is True
+               and (_quick_run72.get("sample") or {}).get("n") == 6 and (_quick_run72.get("sample") or {}).get("of") == 6
+               and bool((_quick_run72.get("sample") or {}).get("note"))
+               and _quick_run72.get("score") == 0.0 and _quick_run72.get("correct") == 0
+               and "not comparable" in str(_quick_run72.get("score_note") or "")
+               and _quick_id72 != _fail_id72 and _dirs_after_quick72 == sorted([_fail_id72, _quick_id72])
+               and _old_after_quick72.get("state") == "complete" and _old_after_quick72.get("score") == 50.0
+               and _hmmt_res72.get("ok") is True and _hmmt_run72.get("score") == 75.0
+               and _hmmt_run72.get("correct") == 3 and _hmmt_run72.get("items_total") == 4
+               and "boxed" in str((_hmmt_run72.get("scorer") or {}).get("name") or "")
+               and (_hmmt_run72.get("sample") or {}).get("is_sample") is False
+               and "Score: 75.0" in _hmmt_md72 and _hmmt_run72.get("sampling", {}).get("max_tokens") == 8192
+               and _ife_res72.get("ok") is True and _ife_run72.get("score") == 66.67
+               and _ife_run72.get("correct") == 2 and _ife_run72.get("items_total") == 3
+               and "IFEval" in str((_ife_run72.get("scorer") or {}).get("name") or "")
+               and (bool((_ife_run72.get("scorer") or {}).get("official")) is True)
+               and _ife_run72.get("sampling", {}).get("max_tokens") == 4096
+               and sorted([(r["correct"], tuple(r.get("instruction_checks") or [])) for r in _ife_rows72])
+               == [(False, (False,)), (True, (True,)), (True, (True,))]
+               and (_m72.get("gpqa_diamond") or {}).get("score") == 50.0
+               and (_m72.get("gpqa_diamond") or {}).get("size") == "full"
+               and (_m72.get("gpqa_diamond") or {}).get("run_id") == _fail_id72
+               and (_m72.get("hmmt_feb_2025") or {}).get("score") == 75.0
+               and (_m72.get("ifeval") or {}).get("score") == 66.67
+               and _m72.get("mmlu_pro") is None and _m72.get("supergpqa") is None
+               and len(_st_after72["runs"]) == 4
+               and {r.get("run_id") for r in _st_after72["runs"]} == set(_pbruns72())
+               and all(r.get("date") and r.get("benchmark") and r.get("kind") == "public_bench" for r in _st_after72["runs"])
+               and all(r.get("run_id") != _fail_id72 or r.get("state") == "complete" for r in _st_after72["runs"])
+               and _st_after72["ready"] is True,
+               {"quick": _quick_run72.get("score"), "hmmt": _hmmt_run72.get("score"), "ife": _ife_run72.get("score"),
+                "measured_gpqa": _m72.get("gpqa_diamond"), "runs": len(_st_after72["runs"])})
+
+            # 72h. Refusals: stack not ready, model not listed, bad input, GPU busy; no folders and no HTTP calls.
+            _calls_pre_refuse72 = FakeSwapHandler.calls
+            _dirs_pre_refuse72 = _pbruns72()
+            _svc72nr = _svc72("notready", ready=False)
+            _nr_res72 = _svc72nr.start_public_run({"benchmark": "gpqa_diamond", "size": "quick", "model": "fake-model"})
+            _nomodel_res72 = _svc72a.start_public_run({"benchmark": "gpqa_diamond", "size": "quick", "model": "no-such-model"})
+            _errs72 = []
+            for _body72 in ({"benchmark": "swe_bench_verified", "size": "quick", "model": "fake-model"},
+                            {"benchmark": "gpqa_diamond", "size": "huge", "model": "fake-model"},
+                            {"benchmark": "mmlu_pro", "size": "quick", "model": "fake-model"},
+                            {"benchmark": "gpqa_diamond", "size": "full", "model": "fake-model", "resume_run_id": _fail_id72},
+                            {"benchmark": "gpqa_diamond", "size": "quick", "model": "fake-model", "resume_run_id": "../bad"}):
+                try:
+                    _svc72a.start_public_run(_body72)
+                    _errs72.append("")
+                except Exception as _e72:
+                    _errs72.append(type(_e72).__name__ + ": " + str(_e72))
+            _busy_id72 = "bm-20261225-130000-abc123"
+            _svc72a._register_run(_busy_id72, False)
+            try:
+                _busy_res72 = _svc72a.start_public_run({"benchmark": "gpqa_diamond", "size": "quick", "model": "fake-model"})
+            finally:
+                with _svc72a._active_cond:
+                    _svc72a._active.discard(_busy_id72)
+                    _svc72a._active_gpu.discard(_busy_id72)
+            _st_mid72 = _svc72a.public_bench_state()
+            ck("pb72_refusals_busy_stack_and_invalid",
+               _nr_res72.get("ok") is False and _nr_res72.get("stack_not_ready") is True and _nr_res72.get("busy") is False
+               and "llama-swap is not online" in str(_nr_res72.get("error") or "")
+               and "Nothing ran" in str(_nr_res72.get("note") or "")
+               and _nomodel_res72.get("ok") is False and _nomodel_res72.get("stack_not_ready") is True
+               and "not in the llama-swap model list" in str(_nomodel_res72.get("error") or "")
+               and _errs72[0].startswith("ValueError") and "cannot run on this PC" in _errs72[0] and "SWE-bench" in _errs72[0]
+               and _errs72[1].startswith("ValueError") and "size must be quick or full" in _errs72[1]
+               and _errs72[2].startswith("ValueError") and "dataset is not on disk" in _errs72[2]
+               and _errs72[3].startswith("ValueError") and "only a stopped or failed public benchmark run can be resumed" in _errs72[3]
+               and _errs72[4].startswith("ValueError") and "resume_run_id is not valid" in _errs72[4]
+               and _busy_res72.get("ok") is False and _busy_res72.get("busy") is True
+               and "Another run is already using the GPU" in str(_busy_res72.get("error") or "")
+               and _pbruns72() == _dirs_pre_refuse72 and FakeSwapHandler.calls == _calls_pre_refuse72
+               and _st_mid72.get("ok") is True,
+               {"nr": _nr_res72.get("error"), "nomodel": _nomodel_res72.get("error"), "errs": _errs72, "busy": _busy_res72.get("error")})
+            # 72i. Public progress: true item counts, stale public runs stopped, newest across both run folders.
+            _stale_src72 = dict(_st_after72["runs"][0])
+            _stale_id72 = "pb-20261225-120030-aaaaaa"
+            _stale_dir72 = _runs72 / _stale_id72
+            _stale_dir72.mkdir(parents=True, exist_ok=True)
+            _stale_rec72 = dict(_stale_src72)
+            _stale_rec72.update({"run_id": _stale_id72, "state": "running", "error": None, "items_done": 2,
+                                 "correct": 1, "score": None, "partial_score": 33.33,
+                                 "created": "2026-12-25T12:00:30", "date": "2026-12-25 12:00:30",
+                                 "run_file": str(_stale_dir72 / "run.json"),
+                                 "responses_file": str(_stale_dir72 / "responses.jsonl"),
+                                 "progress_file": str(_stale_dir72 / "progress.json")})
+            bm.atomic_json(_stale_dir72 / "run.json", _stale_rec72)
+            _stale_raw72 = {"format": bm.PROGRESS_FORMAT, "run_id": _stale_id72, "kind": "public_bench", "mode": "",
+                            "dry_run": False, "model": "fake-model", "label": "stale fixture", "state": "running",
+                            "error": None, "started_epoch": time.time() - 90, "updated_epoch": time.time() - 20,
+                            "checks_done": 2, "checks_total": 6, "checks_passed": 1, "tests_done": 0, "tests_total": 1,
+                            "timed_checks": 2, "timed_seconds": 3.0,
+                            "current": {"mode": "", "phase": "running", "test_no": 1, "test_count": 1,
+                                        "test_id": "gpqa_diamond", "test_title": "GPQA Diamond (Full set, 6 items)",
+                                        "check_no": 3, "check_total": 6},
+                            "modes": [], "active_mode": "", "run_file": str(_stale_dir72 / "run.json"),
+                            "markdown_file": str(_stale_dir72 / "run.md")}
+            bm.atomic_json(_stale_dir72 / "progress.json", _stale_raw72)
+            _svc72s = _svc72("stale")
+            _stale_after72 = _svc72s.progress_state(run_id=_stale_id72)
+            _sv1_72 = _stale_after72.get("progress") or {}
+            _stale_disk72 = bm.read_json(_stale_dir72 / "progress.json") or {}
+            _stale_run_disk72 = bm.read_json(_stale_dir72 / "run.json") or {}
+            _stale_md72 = (_stale_dir72 / "run.md").read_text(encoding="utf-8") if (_stale_dir72 / "run.md").is_file() else ""
+            _pd72 = _p72 / "direct-prog"
+            _prog72 = bm.RunProgress(_pd72, "pb-20261225-120040-bbbbbb", "public_bench", 6, 1, model="fake-model", label="")
+            _prog72.begin_test(1, 1, "gpqa_diamond", "GPQA Diamond (Full set, 6 items)", check_total=6)
+            _pv1_72 = bm.build_progress_view(_prog72.record(), active=True)
+            _prog72.add_checks(1, 1, elapsed_s=1.5, test_no=1, test_count=1, test_id="gpqa_diamond",
+                               test_title="GPQA Diamond (Full set, 6 items)", check_no=1, check_total=6)
+            _prog72.add_checks(0, 1, elapsed_s=1.5, test_no=1, test_count=1, test_id="gpqa_diamond",
+                               test_title="GPQA Diamond (Full set, 6 items)", check_no=2, check_total=6)
+            _pv2_72 = bm.build_progress_view(_prog72.record(), active=True)
+            _now_fn72 = bm.progress_now_text("public_bench", "", _prog72.record()["current"], [], "")
+            _prog72.test_finished()
+            _prog72.finish("complete")
+            _pv3_72 = bm.build_progress_view(_prog72.record(), active=False)
+            _mixed_runs72 = _p72 / "data-mixed" / "benchmarks" / "runs"
+            _mixed_pub72 = _p72 / "mixed-pub"
+            _md72_sys = _mixed_runs72 / "bm-20261225-120050-cccccc"
+            _md72_pub = _mixed_pub72 / "pb-20261225-120051-dddddd"
+            _md72_sys.mkdir(parents=True, exist_ok=True)
+            _md72_pub.mkdir(parents=True, exist_ok=True)
+            _mj_sys72 = {"format": bm.PROGRESS_FORMAT, "run_id": "bm-20261225-120050-cccccc", "kind": "per_part", "mode": "",
+                         "dry_run": True, "model": "m", "label": "", "state": "complete", "error": None,
+                         "started_epoch": 1000.0, "updated_epoch": 1000.0, "checks_done": 2, "checks_total": 2,
+                         "checks_passed": 2, "tests_done": 1, "tests_total": 1, "timed_checks": 0, "timed_seconds": 0,
+                         "current": {}, "modes": [], "active_mode": "", "run_file": "", "markdown_file": ""}
+            _mj_pub72 = dict(_mj_sys72, run_id="pb-20261225-120051-dddddd", kind="public_bench", dry_run=False,
+                             started_epoch=2000.0, updated_epoch=2000.0, checks_done=6, checks_total=6, checks_passed=3)
+            bm.atomic_json(_md72_sys / "progress.json", _mj_sys72)
+            bm.atomic_json(_md72_pub / "progress.json", _mj_pub72)
+            _sys_p72 = _md72_sys / "progress.json"
+            _pub_p72 = _md72_pub / "progress.json"
+            os.utime(_sys_p72, (1000000, 1000000))
+            os.utime(_pub_p72, (1000100, 1000100))
+            _svc72m = bm.BenchmarkService(ROOT, _p72 / "data-mixed", _up72, chat_models=[], finetune_service=None,
+                                          config_path=ROOT / "config" / "benchmark-tests.json", ram_limit_gb=19.2,
+                                          public_data_dir=_pub72, public_runs_dir=_mixed_pub72)
+            _svc72m.gpu_wait_state = _ready72
+            _mix1_72 = (_svc72m.progress_state().get("progress") or {}).get("run_id")
+            os.utime(_sys_p72, (1000200, 1000200))
+            _mix2_72 = (_svc72m.progress_state().get("progress") or {}).get("run_id")
+            ck("pb72_progress_public_kind_items_and_stale_and_newest",
+               _stale_after72.get("active") is False and _sv1_72.get("state") == "stopped"
+               and _sv1_72.get("finish_text") == "Stopped: the website closed before this benchmark run finished. Partial results kept."
+               and _sv1_72.get("kind") == "public_bench" and _sv1_72.get("checks_done") == 2
+               and _sv1_72.get("checks_total") == 6 and _sv1_72.get("checks_passed") == 1
+               and _sv1_72.get("percent") == 33.3 and _sv1_72.get("eta_text") == ""
+               and _sv1_72.get("now_text") == "Item 3 of 6: GPQA Diamond (Full set, 6 items)"
+               and _stale_disk72.get("state") == "stopped" and _stale_run_disk72.get("state") == "stopped"
+               and _stale_run_disk72.get("items_done") == 2 and _stale_run_disk72.get("correct") == 1
+               and "State: stopped" in _stale_md72 and "Score: not finished" in _stale_md72
+               and _pv1_72.get("now_text") == "Item 1 of 6: GPQA Diamond (Full set, 6 items)"
+               and _pv2_72.get("now_text") == "Item 2 of 6: GPQA Diamond (Full set, 6 items)"
+               and _pv2_72.get("checks_done") == 2 and _pv2_72.get("checks_total") == 6
+               and _pv2_72.get("percent") == 33.3 and _pv2_72.get("kind") == "public_bench"
+               and _now_fn72 == "Item 2 of 6: GPQA Diamond (Full set, 6 items)"
+               and _pv3_72.get("state") == "complete" and _pv3_72.get("finish_text") == "Done: 1 of 6 checks passed"
+               and _pv3_72.get("now_text") == "Item 2 of 6: GPQA Diamond (Full set, 6 items)" and _pv3_72.get("percent") == 100.0
+               and _mix1_72 == "pb-20261225-120051-dddddd" and _mix2_72 == "bm-20261225-120050-cccccc",
+               {"stale": _sv1_72.get("state"), "finish": _sv1_72.get("finish_text"), "now": _pv2_72.get("now_text"),
+                "mix1": _mix1_72, "mix2": _mix2_72})
+
+            # 72j. Page: compare card, chart and table ids, plain words, no external URL in the new blocks.
+            _idx72 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            _js72 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            _css72 = (ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+            _pbh72 = _idx72[_idx72.find('<div class="ledger-card pb-compare-card"'):_idx72.find('Cards A to D are system checks')]
+            _js72a = _js72.find("/* ---------------- Public benchmarks: compare to published models ---------------- */")
+            _js72b = _js72.find("function bmResourceLine(mode)", _js72a)
+            _pbj72 = _js72[_js72a:_js72b] if _js72a >= 0 and _js72b > _js72a else ""
+            _pbc72 = _css72[_css72.find("/* Public benchmarks: compare to published models and run (pass 72) */"):]
+            _pbf72 = _js72[_js72.find("function bmProgressTitle"):_js72.find("function bmModelValue", _js72.find("function bmProgressTitle"))]
+            _lb72 = _js72.find("async function loadBmProgress")
+            _lb72e = _js72.find("function bmProgressFromResponse", _lb72)
+            _need72 = ["pb-pick", "pb-chart", "pb-table", "pb-notes", "pb-pick-note", "pb-run-bench", "pb-run-size",
+                       "pb-run-model", "pb-run-label", "pb-run-start", "pb-run-note", "pb-run-status", "pb-ready",
+                       "pb-runs", "pb-runs-count", "pb-form", "pb-compare"]
+            ck("pb72_page_graph_table_notes_and_plain_text",
+               bool(_pbh72) and bool(_pbj72) and bool(_pbc72)
+               and all(('id="%s"' % _i) in _idx72 and _idx72.count('id="%s"' % _i) == 1 for _i in _need72)
+               and _idx72.find('id="pb-compare"') > _idx72.find('id="bm-full-compare"')
+               and _idx72.count("System checks") >= 5 and "Cards A to D are system checks" in _idx72
+               and "Compare to published models" in _idx72 and "not run yet" in _idx72
+               and 'id="bm-runs"' in _idx72 and 'id="pb-runs"' in _idx72
+               and 'role="img"' in _pbh72 and 'aria-label="Grouped bar chart' in _pbh72
+               and "<svg" not in _pbh72 and "<canvas" not in _pbh72.lower()
+               and all(x in _js72 for x in ("function loadPublicBench", "function renderPublicBench", "function renderPublicRuns",
+                                             "function renderPublicReady", "function pbSyncStartButton", "function startPublicRun",
+                                             "function updatePublicRunNote", "'/api/benchmarks/public'",
+                                             "'/api/benchmarks/public/run'", "not run yet", "not published",
+                                             "published on the official card", "score 0 to 100", "not leaderboard comparable",
+                                             "Quick sample", "Resume this run"))
+               and "public_bench" in _pbf72 and "Public benchmark" in _pbf72
+               and _js72.find("function initBenchmarks") < _js72.find("loadPublicBench();", _js72.find("function initBenchmarks"))
+               and "startPublicRun('')" in _js72 and "updatePublicRunNote" in _js72[_js72.find("function bindEvents"):]
+               and "loadPublicBench(true)" in _js72[_lb72:_lb72e]
+               and all(x in _pbc72 for x in (".pb-bar", ".pb-bar.is-ours", ".pb-bar.is-pub", ".pb-row-track",
+                                              ".pb-table", ".pb-bar-empty", "@media (max-width: 560px)"))
+               and "chart.js" not in _js72.lower() and "plotly" not in _js72.lower() and "echarts" not in _js72.lower()
+               and site_external_urls(_pbh72 + _pbj72 + _pbc72) == []
+               and "\u2014" not in _pbh72 and "\u2014" not in _pbj72
+               and "http://" not in _pbj72 and "https://" not in _pbj72 and "http://" not in _pbh72
+               and _pbh72.find('id="pb-chart"') < _pbh72.find('id="pb-table"') < _pbh72.find('id="pb-notes"')
+               and "source_url" in _pbj72 and "Benchmark source: " in _pbj72,
+               {"html": len(_pbh72), "js": len(_pbj72), "css": len(_pbc72),
+                "ids": sum(1 for _i in _need72 if ('id="%s"' % _i) in _idx72)})
+
+            # 72k. Real temp-port site: GET /api/benchmarks/public, /docs entry, bad input 400, refusal 409.
+            _runs_live72 = ROOT / "benchmarks" / "runs"
+            _before_live72 = sorted(p.name for p in _runs_live72.iterdir() if p.is_dir()) if _runs_live72.is_dir() else []
+            _st_pub72, _pub_get72 = client.req("GET", "/api/benchmarks/public")
+            _pubb72 = {b["id"]: b for b in ((_pub_get72 or {}).get("reference") or {}).get("benchmarks") or []}
+            _st_bad72a, _bad72a = client.req("POST", "/api/benchmarks/public/run", {"benchmark": "swe_bench_verified", "model": "x"})
+            _st_bad72b, _bad72b = client.req("POST", "/api/benchmarks/public/run", {"benchmark": "gpqa_diamond", "size": "huge", "model": "x"})
+            _st_ref72, _ref72_site = client.req("POST", "/api/benchmarks/public/run", {"benchmark": "gpqa_diamond", "size": "quick", "model": "not-a-listed-model-72"})
+            _after_live72 = sorted(p.name for p in _runs_live72.iterdir() if p.is_dir()) if _runs_live72.is_dir() else []
+            _docs72_st, _docs72 = client.req("GET", "/docs")
+            ck("pb72_website_public_routes",
+               _st_pub72 == 200 and (_pub_get72 or {}).get("ok") is True
+               and len(_pubb72) == 18 and "gpqa_diamond" in _pubb72 and _pubb72["gpqa_diamond"]["data_present"] is True
+               and _pubb72["gpqa_diamond"]["items"] == 198 and "measured" in _pubb72["gpqa_diamond"]
+               and ((_pub_get72 or {}).get("reference") or {}).get("fetched") == "2026-12-25"
+               and "data_dir" in (_pub_get72 or {}) and "runs" in (_pub_get72 or {})
+               and sorted(_pubb72) == sorted(b["id"] for b in _pb72.BENCHMARKS)
+               and _st_bad72a == 400 and "cannot run on this PC" in str((_bad72a or {}).get("error") or "")
+               and _st_bad72b == 400 and "size must be quick or full" in str((_bad72b or {}).get("error") or "")
+               and _st_ref72 in (400, 409) and (_ref72_site or {}).get("ok") is False
+               and _after_live72 == _before_live72
+               and _docs72_st == 200 and "/api/benchmarks/public" in ((_docs72 or {}).get("endpoints") or [])
+               and "/api/benchmarks/public/run" in ((_docs72 or {}).get("endpoints") or []),
+               {"status": _st_pub72, "bad1": _st_bad72a, "bad2": _st_bad72b, "refuse": _st_ref72,
+                "refuse_err": (_ref72_site or {}).get("error"), "benches": len(_pubb72)})
+            # pb72-end
+        finally:
+            FakeSwapHandler.fail_marker, FakeSwapHandler.calls = _orig72[0], _orig72[1]
+            FakeSwapHandler.extra_models = list(_orig72[2])
+            FakeSwapHandler.running_models = list(_orig72[3])
+            FakeSwapHandler.pause_warmup_s = _orig72[4]
+            FakeSwapHandler.pause_chat_s = _orig72[5]
+            FakeSwapHandler.reply_hook = _orig72[6]
+            FakeSwapHandler.requests = list(_orig72[7])
+            for _srv72 in _s72:
+                try:
+                    _srv72.shutdown()
+                    _srv72.server_close()
                 except Exception:
                     pass
 
