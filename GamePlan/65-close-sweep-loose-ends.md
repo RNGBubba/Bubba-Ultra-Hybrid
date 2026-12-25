@@ -41,5 +41,5 @@ Hard rules kept: no training run, no GPU test, no model load, no torch-heavy imp
 
 ## Commit and what waits
 
-- Commit as MrBubba (no push): `scripts\phase7_smoke.py`, `scripts\finetune_bench_test.py`, `vault\80 Work on the project\Phases\Phase 9 - Tests and Benchmarks.md`, `vault\Start Here.md`, `vault\70 Tests and benchmarks\Benchmarks.md`, `GamePlan\65-close-sweep-loose-ends.md`, `GamePlan\README.md`; a small follow-up commit records the hash in `GamePlan\64-full-test-sweep.md` and the README pass 65 row. No `website\` file was edited.
+- Commit `f5d0814` as MrBubba (no push): `scripts\phase7_smoke.py`, `scripts\finetune_bench_test.py`, `vault\80 Work on the project\Phases\Phase 9 - Tests and Benchmarks.md`, `vault\Start Here.md`, `vault\70 Tests and benchmarks\Benchmarks.md`, `GamePlan\65-close-sweep-loose-ends.md`, `GamePlan\README.md`; a small follow-up commit records the hash in `GamePlan\64-full-test-sweep.md` and the README pass 65 row. No `website\` file was edited.
 - Still waits for the owner: the live runs only (first real training run and auto-merge, live embedder switch, full-system benchmark, recall check and the live plan/acceptance suites on llama-swap, real models and the GPU).

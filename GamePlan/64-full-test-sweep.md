@@ -70,10 +70,10 @@ Evidence logs: one per suite in the `logs` folder, named pass64-<suite>.txt (for
 
 ## Open items (reported, not changed)
 
-- **O1:** `phase9_part3_selfaudit.py` prints one FAIL line: `Phase9 note status line complete`. It is an old wording mismatch in a Phase 9 vault note against old Phase 9 evidence, not caused by the newest commits. The script always exits 0 and is a doc self-audit, not a test gate.
-- **O2:** `phase7_smoke.py` exits 0 even when its checks fail (the `SMOKE ERROR` path is caught and only printed). So a caller cannot rely on its exit code. Not fixed here because it is older than the newest commits.
-- **O3:** `finetune_bench_test.py` has timing-sensitive checks (`bm_full_real_resources_and_swap` on the first run, and the dry-run progress checks seen in pass 62). Under load they can fail once; running the suite alone passes. Run it on a quiet PC before trusting a single failure.
-- **O4:** Reports 47 to 59 have no loop-log row in `GamePlan\README.md` (older rows); `GamePlan\README.md` keeps six sections and 79 lines, under the 80-line limit. Any further row needs a trim.
+- **O1 (resolved in `f5d0814`):** `phase9_part3_selfaudit.py` printed one FAIL line: `Phase9 note status line complete`. The Phase 9 note status line now sits under the title so the self-audit line check reads it; rerun shows 64 OK and 0 FAIL lines. See `GamePlan5-close-sweep-loose-ends.md`.
+- **O2 (resolved in `f5d0814`):** `phase7_smoke.py` now exits 1 on any failed check and 0 on pass (same output lines); proven with a pass run (exit 0) and a temp forced-fail copy (exit 1). See `GamePlan5-close-sweep-loose-ends.md`.
+- **O3 (resolved for the resources check in `f5d0814`):** `bm_full_real_resources_and_swap` now reports `system busy, not measured` as a skip when Mode A began with something already loaded; a missing cold-load time on a quiet PC still fails. The dry-run progress checks seen in pass 62 can still flake under load; run the suite on a quiet PC before trusting one failure. See `GamePlan5-close-sweep-loose-ends.md`.
+- **O4 (resolved in `f5d0814`):** reports 47 to 59 now have loop-log rows in `GamePlan\README.md` with their commits; older detail moved to [[Start Here]] and [[Phase 9 - Log]]; the README stays 80 lines and 6 sections. See `GamePlan5-close-sweep-loose-ends.md`.
 - **O5:** The skipped suites above (live stack, llama-swap, real models, GPU) wait for the owner.
 
 ## Docs side
