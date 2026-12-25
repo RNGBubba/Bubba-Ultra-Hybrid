@@ -64,7 +64,7 @@ LiveCodeBench  Bubba 4B  |###########      55.8
 
 Sources: Qwen3.5-4B model card (`huggingface.co/Qwen/Qwen3.5-4B`, release 2026-03-02) and Gemma 3 model card (`ai.google.dev/gemma/docs/core/model_card_3`, release 2025-03-12), both read 2026-12-17; TAU2-Bench, BFCL-V4, AA-LCR and LongBench v2 for Gemma 3 4B are not measured; speed for Qwen3.5-4B on this PC and Gemma 3 4B on this PC is not measured.
 
-Full tables: [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md).
+Full tables: [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md). Diagnostic suites (our own hard tests, not public scores) are on the 08 Benchmarks tab card H: suite S3 tools and the agent loop is built (Quick 10, Full 40 items), the other suites are marked not built yet; report in `GamePlan/77-diagnostic-suite-s3.md`.
 Licence: MIT for our own scripts, website and docs ([LICENSE](LICENSE)); tool licences are in [LICENSES](LICENSES/README.md); renamed models keep their upstream licences ([NOTICE](NOTICE), [MODEL-LICENCES.md](MODEL-LICENCES.md)).
 Revenue cap: none is set yet; the owner must decide any cap before publishing (see [MODEL-LICENCES.md](MODEL-LICENCES.md)).
 Vault: [Start Here](vault/Start%20Here.md), [Index](vault/Index.md). Start guide: [START.md](START.md).

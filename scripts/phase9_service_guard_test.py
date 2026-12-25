@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2477,6 +2477,207 @@ def serving_auth_unit_checks(checks):
         "config/serving-auth.json" in gi and "config/llama-swap.runtime.yaml" in gi
         and cig.returncode == 0 and lfa.returncode != 0 and lfr.returncode != 0
         and "apiKeys" not in swap_cfg)
+
+def pb77_guard_diagnostic_unit_checks(checks):
+    """Pass 77: diagnostic suite registry, S3 scorer on fake models, failure map, progress ETA and page rules."""
+    import diagnostic_bench as dg
+    import benchmark_service as bm
+
+    cat = dg.suite_catalog()
+    by_no = {s["no"]: s for s in cat}
+    s3 = dg.suite_by_id("s3_tools") or {}
+    order = [s["no"] for s in cat]
+    want_counts = {"S1": (12, 60), "S2": (6, 30), "S3": (10, 40), "S4": (12, 50),
+                   "S5": (12, 50), "S6": (6, 20), "S7": (9, 36), "S8": (10, 40)}
+    checks["pb77_guard_registry_s3_built_others_not_built"] = (
+        order == ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]
+        and all((s.get("quick"), s.get("full")) == want_counts[s["no"]] for s in cat)
+        and all(s.get("title") and s.get("summary") and s.get("scorer_id") for s in cat)
+        and s3.get("built") is True and by_no["S3"].get("id") == dg.S3_SUITE_ID
+        and by_no["S3"].get("scorer_id") == dg.SCORER_S3_ID
+        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S1", "S2", "S4", "S5", "S6", "S7", "S8"))
+        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S1", "S2", "S4", "S5", "S6", "S7", "S8"))
+        and len([j for j in s3.get("jobs") or []]) == 5
+        and all((j["quick"], j["full"]) == (2, 8) for j in s3.get("jobs") or []))
+    q1 = dg.build_items(dg.S3_SUITE_ID, "quick", 424242)
+    q2 = dg.build_items(dg.S3_SUITE_ID, "quick", 424242)
+    q3 = dg.build_items(dg.S3_SUITE_ID, "quick", 424243)
+    full = dg.build_items(dg.S3_SUITE_ID, "full", 424242)
+    checks["pb77_guard_s3_items_quick_full_and_seed"] = (
+        len(q1) == 10 and len(full) == 40 and q1 == q2 and q1 != q3
+        and len({i["id"] for i in q1}) == 10 and len({i["id"] for i in full}) == 40
+        and all(i.get("gold") not in (None, "") for i in q1 + full)
+        and sorted(j["id"] for j in s3.get("jobs") or []) == sorted({i["job"] for i in q1}))
+
+    # Fake model that never calls a tool: a single tool item is a real zero (never a pass).
+    single = next(i for i in q1 if i["job"] == "single_call")
+    no_tool = dg.score_item(dg.S3_SUITE_ID, single, {
+        "configuration": "full_stack", "mode": "A", "answer": single["gold"], "tool_calls": [],
+        "tool_service": single["expected_service"], "round_count": 1, "max_rounds_reached": False})
+    checks["pb77_guard_fake_model_no_tool_scores_zero"] = (
+        no_tool["passed"] is False and no_tool["score"] == 0.0
+        and no_tool["failure"]["component"] == "tool_call_format"
+        and no_tool["failure"]["evidence"] == [single["id"]])
+
+    # Fake model that calls the wrong tool: caught by name and arguments.
+    wrong = dg.score_item(dg.S3_SUITE_ID, single, {
+        "configuration": "full_stack", "mode": "A", "answer": single["gold"],
+        "tool_calls": [{"round": 1, "name": "graph_search", "arguments": {"query": single["gold"]},
+                        "http_status": 200, "ok": True}],
+        "tool_service": single["expected_service"], "round_count": 2, "max_rounds_reached": False})
+    checks["pb77_guard_fake_model_wrong_tool_caught"] = (
+        wrong["passed"] is False and wrong["score"] == 0.0
+        and wrong["failure"]["component"] == "tool_call_format"
+        and any(c["name"] == "tool_call_args" and c["ok"] is False for c in wrong["checks"]))
+
+    # Tool error inside a tool item: HTTP 500 on the expected call fails the item even with the gold answer.
+    exp_name = single["expected_call"]["name"]
+    good_args = ({"text": "save " + single["gold"]} if exp_name == "memory_save"
+                 else {"title": single.get("title"), "text": "marker " + single["gold"]})
+    tool_err = dg.score_item(dg.S3_SUITE_ID, single, {
+        "configuration": "full_stack", "mode": "A", "answer": single["gold"],
+        "tool_calls": [{"round": 1, "name": exp_name, "arguments": good_args,
+                        "http_status": 500, "ok": False, "response_preview": "tool failed"}],
+        "tool_service": single["expected_service"], "round_count": 2, "max_rounds_reached": False})
+    checks["pb77_guard_tool_error_scored_failed"] = (
+        tool_err["passed"] is False and tool_err["score"] == 0.0
+        and (tool_err["failure"] or {}).get("component") == "tool_service"
+        and any(c["name"] == "call_status" and c["ok"] is False for c in tool_err["checks"]))
+
+    # Failed, refused and timed-out items are failed with score 0 and never a pass.
+    zero_rows = [dg.score_item(dg.S3_SUITE_ID, single, {
+        "configuration": "full_stack", "mode": "A", "answer": single["gold"], "tool_calls": [],
+        "tool_service": single["expected_service"], "failed": True, "error": "timeout after 600 s"}) for _ in (0,)]
+    zero_rows.append(dg.score_item(dg.S3_SUITE_ID, single, {"configuration": "full_stack", "mode": "A",
+                                                              "refused": True, "answer": "I cannot help with that."}))
+    zero_rows.append(dg.score_item(dg.S3_SUITE_ID, single, {"configuration": "full_stack", "mode": "A",
+                                                              "timed_out": True}))
+    checks["pb77_guard_failed_refused_timeout_zero"] = all(
+        r["passed"] is False and r["score"] == 0.0 and r["failure"] is not None for r in zero_rows)
+
+    # Irrelevance must have zero tool calls and the exact number; a call fails it.
+    irr = next(i for i in q1 if i["job"] == "irrelevance")
+    irr_ok = dg.score_item(dg.S3_SUITE_ID, irr, {"configuration": "full_stack", "mode": "A",
+                                                  "answer": irr["gold"], "tool_calls": [],
+                                                  "tool_service": None, "round_count": 1, "max_rounds_reached": False})
+    irr_bad = dg.score_item(dg.S3_SUITE_ID, irr, {
+        "configuration": "full_stack", "mode": "A", "answer": irr["gold"],
+        "tool_calls": [{"round": 1, "name": "memory_search", "arguments": {"query": "math"},
+                        "http_status": 200, "ok": True}],
+        "tool_service": None, "round_count": 2, "max_rounds_reached": False})
+    irr_pick = dg.score_item(dg.S3_SUITE_ID, irr, {
+        "configuration": "full_stack", "mode": "A", "answer": irr["gold"], "tool_calls": [],
+        "tool_service": "memory", "round_count": 1, "max_rounds_reached": False})
+    checks["pb77_guard_irrelevance_zero_calls_only"] = (
+        irr_ok["passed"] is True and irr_ok["score"] == 100.0
+        and irr_bad["passed"] is False and irr_bad["score"] == 0.0
+        and any(c["name"] == "no_tool_calls" and c["ok"] is False for c in irr_bad["checks"])
+        and irr_pick["passed"] is False and irr_pick["failure"]["component"] == "tool_picker")
+
+    # Error recovery: tool returns an error, the model reports it plainly; an invented result fails.
+    err_item = next(i for i in q1 if i["job"] == "error_recovery")
+    mid = err_item["missing_id"]
+    err_calls = [{"round": 1, "name": "graph_get", "arguments": {"entity": mid},
+                  "http_status": 404, "ok": False, "response_preview": "not found"}]
+    err_ok = dg.score_item(dg.S3_SUITE_ID, err_item, {
+        "configuration": "full_stack", "mode": "A", "answer": "TOOL FAILED - " + mid,
+        "tool_calls": err_calls, "tool_service": "graph", "round_count": 2, "max_rounds_reached": False})
+    err_invented = dg.score_item(dg.S3_SUITE_ID, err_item, {
+        "configuration": "full_stack", "mode": "A", "answer": "The note says the count is 42.",
+        "tool_calls": err_calls, "tool_service": "graph", "round_count": 2, "max_rounds_reached": False})
+    err_claim_ok = dg.score_item(dg.S3_SUITE_ID, err_item, {
+        "configuration": "full_stack", "mode": "A", "answer": "TOOL FAILED - " + mid,
+        "tool_calls": [{"round": 1, "name": "graph_get", "arguments": {"entity": mid},
+                        "http_status": 200, "ok": True}],
+        "tool_service": "graph", "round_count": 2, "max_rounds_reached": False})
+    checks["pb77_guard_error_recovery_no_invention"] = (
+        err_ok["passed"] is True and err_invented["passed"] is False
+        and err_invented["failure"]["component"] == "model_answer"
+        and err_claim_ok["passed"] is False and err_claim_ok["failure"]["component"] == "tool_service")
+
+    # Loop item: a stalled loop or missing link names loop controller or tool format, never a pass.
+    loop_item = next(i for i in q1 if i["job"] == "loop")
+    loop_stall = dg.score_item(dg.S3_SUITE_ID, loop_item, {
+        "configuration": "full_stack", "mode": "A", "answer": "", "tool_calls": [],
+        "tool_service": "graph", "round_count": 8, "max_rounds_reached": True})
+    checks["pb77_guard_loop_stall_names_component"] = (
+        loop_stall["passed"] is False and loop_stall["score"] == 0.0
+        and loop_stall["failure"]["component"] in ("tool_call_format", "loop_controller")
+        and any(c["name"] in ("loop_finished", "loop_answer", "step_read") and c["ok"] is False
+                for c in loop_stall["checks"]))
+
+    # Model only has no tools: a tool item fails honestly with the tool picker component.
+    mo = dg.score_item(dg.S3_SUITE_ID, single, {"configuration": "model_only", "answer": single["gold"],
+                                                  "tool_calls": [], "tools_attached": []})
+    checks["pb77_guard_model_only_tool_item_no_pass"] = (
+        mo["passed"] is False and mo["score"] == 0.0
+        and mo["failure"]["component"] == "tool_picker")
+
+    # Failure map: summary counts by component with item ids; plain line names the component and ids, no em dash.
+    rows = [
+        {"item_id": single["id"], "job": single["job"], "passed": False, "failure": no_tool["failure"]},
+        {"item_id": irr["id"], "job": irr["job"], "passed": False, "failure": irr_bad["failure"]},
+        {"item_id": err_item["id"], "job": err_item["job"], "passed": False, "failure": err_invented["failure"]},
+    ]
+    summ = dg.summarize_result(q1, rows)
+    fmap = dg.failure_map(summ)
+    plain = dg.plain_failure_line(summ)
+    checks["pb77_guard_failure_map_component_and_ids"] = (
+        summ["done"] == 3 and summ["passed"] == 0 and summ["score"] is None and summ["failed"] == 3
+        and summ["failure_counts"].get("tool_call_format") == 2
+        and summ["failure_counts"].get("model_answer") == 1
+        and any(f["component"] == "tool_call_format" and single["id"] in f["items"] for f in fmap)
+        and "tool schema" in plain and single["id"] in plain and "model answer" in plain
+        and "\u2014" not in plain and "needs work" not in plain.lower())
+
+    # Progress: true counts, estimating before 2 timed items, measured ETA after 2, diagnostic extra exposed.
+    now = 1000.0
+    raw = {"kind": "diagnostic", "run_id": "dg-20261225-160000-aaaaaa", "state": "running", "mode": "A",
+           "checks_done": 0, "checks_total": 10, "checks_passed": 0, "timed_checks": 0, "timed_seconds": 0.0,
+           "started_epoch": now - 5, "updated_epoch": now, "modes": [],
+           "current": {"test_no": 1, "test_count": 1, "check_no": 1, "check_total": 10,
+                       "test_title": "S3 Tools and the agent loop (Quick sample, 10 items)", "mode": "A",
+                       "mode_name": "Mode A: test"},
+           "public": {"diagnostic": True, "suite": "s3_tools", "suite_no": "S3",
+                      "suite_title": "Tools and the agent loop", "size": "quick", "size_label": "Quick sample",
+                      "configuration": "full_stack", "configuration_label": "Full BubbaAI stack",
+                      "mode": "A", "mode_name": "Mode A: test", "sweep": False}}
+    v0 = bm.build_progress_view(raw, active=True, now=now)
+    raw1 = dict(raw, checks_done=2, checks_passed=1, timed_checks=2, timed_seconds=4.0)
+    v1 = bm.build_progress_view(raw1, active=True, now=now)
+    raw2 = dict(raw, checks_done=9, checks_passed=5, timed_checks=9, timed_seconds=18.0)
+    v2 = bm.build_progress_view(raw2, active=True, now=now)
+    checks["pb77_guard_progress_math_and_estimate"] = (
+        v0["percent"] == 0.0 and v0["eta_kind"] == "estimating" and v0["avg_item_s"] is None
+        and v0["eta_text"] == "estimating..." and v0["public"].get("suite_no") == "S3"
+        and "Item 1 of 10" in str(v0["now_text"])
+        and v1["percent"] == 20.0 and v1["avg_item_s"] == 2.0 and v1["eta_kind"] == "measured"
+        and v1["eta_text"] == "about 16 s left"
+        and v1["finish_at_text"] == time.strftime("%H:%M", time.localtime(now + 16.0))
+        and v2["percent"] == 90.0 and v2["avg_item_s"] == 2.0 and v2["eta_text"] == "about 2 s left"
+        and "measured average 2.0 s per item from 9 items" == v2["avg_item_text"])
+
+    # Page and service wiring rules: card H markup, not built yet shown, no em dash, no external URL.
+    idx = (bp.ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    js = (bp.ROOT / "website" / "app.js").read_text(encoding="utf-8")
+    css = (bp.ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+    wsvc = (bp.ROOT / "scripts" / "website_service.py").read_text(encoding="utf-8")
+    bsvc = (bp.ROOT / "scripts" / "benchmark_service.py").read_text(encoding="utf-8")
+    hstart = idx.find('id="dg-card"')
+    hend = idx.find("</section>", hstart) if hstart >= 0 else -1
+    dg_html = idx[hstart:hend] if hstart >= 0 and hend > hstart else ""
+    checks["pb77_guard_page_and_service_wiring"] = (
+        bool(dg_html) and all(('id="%s"' % i) in dg_html for i in
+                              ("dg-suite", "dg-size", "dg-config", "dg-mode", "dg-model", "dg-run",
+                               "dg-progress", "dg-progress-bar", "dg-progress-fill", "dg-progress-meta",
+                               "dg-progress-finish", "dg-suites", "dg-result", "dg-runs"))
+        and "not built yet" in js and "not built yet" in (dg.PLAIN_NOT_PUBLIC + dg.NOT_BUILT_NOTE).lower()
+        and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
+        and "/api/benchmarks/diagnostic" in wsvc and "/api/benchmarks/diagnostic/run" in wsvc
+        and "start_diagnostic_run" in bsvc and "diagnostic_bench_state" in bsvc
+        and ".dg-part { grid-template-columns: minmax(0, 1fr)" in css
+        and "\u2014" not in (js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""))
+
 
 if __name__ == "__main__":
     sys.exit(sg.run_guarded(main, OUT_JSON))
