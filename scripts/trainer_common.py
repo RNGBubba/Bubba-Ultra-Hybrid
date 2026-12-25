@@ -460,6 +460,24 @@ def verify_eval_disjoint(train_rows, eval_rows):
     return verify_split_no_overlap(train_rows, eval_rows)
 
 
+def heldout_labels(base_before_label, base_after_label, resume_path, start_step, after_resumed_label=None):
+    """Honest labels for the held-out before/after losses.
+
+    The four target trainers load the saved checkpoint before they measure the before loss,
+    so on a resumed run that number is the resumed checkpoint, not the base model. The main
+    trainer measures before loading the checkpoint, so it passes resume_path=None here.
+    """
+    if resume_path:
+        before = (f"Resumed checkpoint at step {int(start_step or 0)} before this session "
+                  "(held-out loss; not the base model)")
+        after = after_resumed_label or ("After this session, merged weights (held-out loss; training started "
+                                        "from the resumed checkpoint)")
+        return {"before_kind": "resumed_checkpoint", "before_resumed": True, "before_step": int(start_step or 0),
+                "before_label": before, "after_label": after}
+    return {"before_kind": "base", "before_resumed": False, "before_step": 0,
+            "before_label": base_before_label, "after_label": base_after_label}
+
+
 def write_heldout_eval(run_dir, doc):
     doc = dict(doc)
     doc.setdefault("format", "bubba-heldout-eval-v1")

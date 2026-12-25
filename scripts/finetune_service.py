@@ -16,6 +16,7 @@ be configured in config/finetune.json for a real trainer and GPU.
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -1191,6 +1192,61 @@ class FinetuneService:
                         pass
         return out
 
+    def _heldout_problem(self, run, split, he):
+        """Return None when the held-out record can be trusted as measured, else a plain reason."""
+        if not isinstance(he, dict) or not he:
+            return "the held-out record is empty or not a JSON object"
+        if he.get("format") != "bubba-heldout-eval-v1":
+            return f"held-out record format is {he.get('format')!r}, expected 'bubba-heldout-eval-v1'"
+        if he.get("target") and str(he.get("target")) != str(run.get("target") or "main_4b"):
+            return f"held-out record is for target {he.get('target')}, not {run.get('target')}"
+        if he.get("run_id") and str(he.get("run_id")) != str(run.get("run_id") or ""):
+            return f"held-out record is for run {he.get('run_id')}, not {run.get('run_id')}"
+        for key in ("before_loss", "after_loss"):
+            val = he.get(key)
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)) or float(val) < 0:
+                return f"{key} is not a valid measured number"
+        dc = he.get("disjoint_check")
+        if not isinstance(dc, dict) or dc.get("ok") is not True:
+            return "the held-out disjoint check did not pass (disjoint_check.ok is not true)"
+        for k in ("overlap_row_ids", "overlap_content_sha256"):
+            if dc.get(k) not in (None, 0):
+                return f"the held-out disjoint check reports {k} = {dc.get(k)}"
+        ndc = dc.get("near_duplicate_check")
+        if isinstance(ndc, dict) and ndc.get("cross_pairs") not in (None, 0):
+            return f"the held-out disjoint check reports {ndc.get('cross_pairs')} near-duplicate pairs across train and held-out"
+        if split.get("overlap_row_ids") not in (None, 0) or split.get("overlap_content_sha256") not in (None, 0):
+            return "split.json reports overlapping train and held-out rows"
+        sndc = split.get("near_duplicate_check")
+        if isinstance(sndc, dict) and sndc.get("cross_pairs") not in (None, 0):
+            return "split.json reports near-duplicate rows across train and held-out"
+        rows = he.get("rows")
+        if rows is None:
+            return "the held-out record has no row count"
+        try:
+            rows = int(rows)
+            eval_rows = int(split.get("eval_rows"))
+        except Exception:
+            return "the held-out record or split has no whole-number row count"
+        if rows != eval_rows:
+            return f"the held-out record says {rows} rows but the split has {eval_rows} held-out rows"
+        hs = he.get("settings")
+        if not isinstance(hs, dict) or not hs:
+            return "the held-out record has no settings"
+        rs = run.get("settings") if isinstance(run.get("settings"), dict) else {}
+        for hk, rk in (("seed", "seed"), ("steps", "target_steps"), ("lr", "learning_rate"),
+                       ("batch", "batch_size"), ("grad_accum", "grad_accum"), ("rank", "lora_rank")):
+            if hk in hs and rk in rs and rs[rk] is not None:
+                try:
+                    same = abs(float(hs[hk]) - float(rs[rk])) <= 1e-12
+                except Exception:
+                    same = str(hs[hk]) == str(rs[rk])
+                if not same:
+                    return f"held-out record setting {hk}={hs[hk]!r} does not match the run setting {rk}={rs[rk]!r}"
+        if not isinstance(he.get("scorer"), str) or not he.get("scorer").strip():
+            return "the held-out record names no scorer"
+        return None
+
     def _eval_view(self, run_dir, run, split, he):
         dry = run.get("engine") == "dry_run" or bool(run.get("dry_run"))
         if not isinstance(split, dict) or not split:
@@ -1208,53 +1264,80 @@ class FinetuneService:
             return {**base, "status": "dry_run",
                     "note": ("Dry run: no model was loaded, so no held-out loss was measured. "
                              "The dry-run loss is sample data only, not a measurement.")}
-        if isinstance(he, dict) and he.get("before_loss") is not None and he.get("after_loss") is not None:
+        if isinstance(he, dict) and he:
+            problem = self._heldout_problem(run, split, he)
+            if problem:
+                return {**base, "status": "not_measured", "record_error": problem,
+                        "note": ("The held-out record is not accepted as measured: " + problem +
+                                 ". No held-out loss is shown.")}
             before = float(he["before_loss"])
             after = float(he["after_loss"])
+            labels = he.get("labels") if isinstance(he.get("labels"), dict) else {}
+            resumed = he.get("before_kind") == "resumed_checkpoint" or bool(he.get("before_resumed"))
+            before_label = he.get("before_label") or labels.get("before_loss") or (
+                "Resumed checkpoint before this session (held-out loss; not the base model)" if resumed
+                else "Base model before training (held-out loss)")
+            after_label = he.get("after_label") or labels.get("after_loss") or (
+                "After this session, merged weights (held-out loss; training started from the resumed checkpoint)" if resumed
+                else "After training, merged weights (held-out loss; before GGUF quantization)")
+            note = ("Held-out loss measured on rows the model did not train on. " +
+                    ("Before loss was measured on the resumed checkpoint before this session, not on the base model. "
+                     if resumed else "Base loss was measured before training. ") +
+                    "After loss was measured with the trained weights applied (the merged weights before GGUF "
+                    "quantization). Same rows, scorer and settings.")
             return {**base, "status": "measured",
                     "before_loss": before, "after_loss": after, "gain": round(before - after, 4),
                     "train_loss": he.get("train_loss"), "tokens": he.get("tokens"),
                     "rows": he.get("rows"), "scorer": he.get("scorer"),
                     "settings": he.get("settings") or run.get("settings"),
                     "disjoint_check": he.get("disjoint_check"),
+                    "before_kind": "resumed_checkpoint" if resumed else "base",
+                    "before_session": he.get("before_session"), "before_step": he.get("before_step"),
+                    "before_label": before_label, "after_label": after_label,
+                    "same_rows_scorer_settings": True,
                     "labels": he.get("labels"), "measured_at": he.get("updated"),
-                    "note": ("Held-out loss measured on rows the model did not train on. Base loss was measured before "
-                             "training; after loss was measured with the trained LoRA weights applied to the base "
-                             "(the merged weights before GGUF quantization). Same rows, scorer and settings.")}
+                    "note": note}
         return {**base, "status": "not_measured",
                 "note": ("This run has a held-out split, but the trainer did not record a held-out loss. "
                          "Only the training loss is available; no held-out number is shown.")}
 
     def _record_comparison(self, run_dir, run):
-        """Store the before/after loss for this run side by side per part (never carried over unlabeled)."""
+        """Store the before/after loss for this run side by side (this run id only, validated record only)."""
         run_dir = Path(run_dir)
         split = read_json(run_dir / "split.json")
         he = read_json(run_dir / "heldout_eval.json")
         if not isinstance(split, dict) or not isinstance(he, dict):
             return None
-        if he.get("before_loss") is None or he.get("after_loss") is None:
+        if split.get("status") == "too_small":
+            return None
+        ev = self._eval_view(run_dir, run, split, he)
+        if ev.get("status") != "measured":
             return None
         target = str(run.get("target") or "main_4b")
+        run_id = str(run.get("run_id") or run_dir.name)
+        resumed = ev.get("before_kind") == "resumed_checkpoint"
         doc = {
             "format": "bubba-before-after-v1", "target": target, "target_title": run.get("target_title"),
-            "run_id": run.get("run_id") or run_dir.name, "created": now_iso(), "scope": "this run only",
+            "run_id": run_id, "created": now_iso(), "scope": "this run only",
+            "before_kind": ev.get("before_kind"), "before_session": ev.get("before_session"),
+            "before_step": ev.get("before_step"),
             "stages": [
-                {"stage": "before_training_base", "loss": float(he["before_loss"]),
-                 "label": "Base model, before training (held-out loss)"},
+                {"stage": "before_resume_checkpoint" if resumed else "before_training_base",
+                 "loss": float(he["before_loss"]), "label": ev.get("before_label")},
                 {"stage": "after_training_merged_weights", "loss": float(he["after_loss"]),
-                 "label": "After training, merged weights (held-out loss; before GGUF quantization)"},
+                 "label": ev.get("after_label")},
             ],
             "gain": round(float(he["before_loss"]) - float(he["after_loss"]), 4),
             "train_loss": {"value": he.get("train_loss"),
                            "label": "Training loss (last step, training split only; not held-out)"},
-            "protocol": {"rows": he.get("rows") or split.get("eval_rows"), "tokens": he.get("tokens"),
+            "protocol": {"rows": ev.get("rows"), "tokens": he.get("tokens"),
                          "scorer": he.get("scorer"), "settings": he.get("settings") or run.get("settings"),
                          "context": run.get("context"), "split_sha256": am.sha256_file(run_dir / "split.json"),
                          "disjoint_check": he.get("disjoint_check"),
-                         "same_rows_scorer_settings": True},
+                         "same_rows_scorer_settings": bool(ev.get("same_rows_scorer_settings"))},
             "source_files": {"split": str(run_dir / "split.json"), "eval": str(run_dir / "heldout_eval.json")},
         }
-        out = self.comparisons_dir / target / f"{doc['run_id']}.json"
+        out = self.comparisons_dir / target / f"{run_id}.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         atomic_json(out, doc)
         return doc
@@ -1287,7 +1370,11 @@ class FinetuneService:
                             "overlap_content_sha256": split.get("overlap_content_sha256")}
                            if isinstance(split, dict) else run.get("heldout"))
         view["eval"] = self._eval_view(run_dir, run, split, he)
-        view["compare_before_after"] = self._comparisons_for(str(run.get("target") or "main_4b"))[:1]
+        # Only this run's own comparison: another run's or a dry run's before/after is never attached here.
+        _target = str(run.get("target") or "main_4b")
+        _run_id = str(run.get("run_id") or run_dir.name)
+        view["compare_before_after"] = [c for c in self._comparisons_for(_target)
+                                        if str(c.get("run_id") or "") == _run_id][:1]
         view["events_tail"] = self._events_tail(run_dir)
         return view
 

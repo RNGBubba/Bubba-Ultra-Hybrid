@@ -362,6 +362,9 @@ def main(argv=None):
                 extra_done = dict(timing)
                 if eval_rows:
                     eval_after = eval_loss()
+                    hm = tc.heldout_labels("Base embedder before training (held-out InfoNCE loss)",
+                                           "After training, merged embedder weights (held-out InfoNCE loss)",
+                                           resume_path, start_step)
                     tc.write_heldout_eval(run_dir, {
                         "format": "bubba-heldout-eval-v1", "target": "embedder_06b", "updated": tc.now_iso(),
                         "before_loss": eval_before, "after_loss": eval_after, "train_loss": loss_val,
@@ -370,9 +373,12 @@ def main(argv=None):
                         "settings": {"base": str(base_dir), "rank": int(args.rank), "lr": float(args.lr),
                                      "batch": int(args.batch), "grad_accum": int(args.grad_accum),
                                      "seq": int(seq), "seed": int(args.seed), "steps": int(args.steps)},
+                        "before_kind": hm["before_kind"], "before_resumed": hm["before_resumed"],
+                        "before_step": hm["before_step"], "before_session": tc.session_of(run_dir),
+                        "before_label": hm["before_label"], "after_label": hm["after_label"],
                         "disjoint_check": eval_disjoint,
-                        "labels": {"before_loss": "Base embedder before training (held-out InfoNCE loss)",
-                                   "after_loss": "After training, merged embedder weights (held-out InfoNCE loss)",
+                        "labels": {"before_loss": hm["before_label"],
+                                   "after_loss": hm["after_label"],
                                    "train_loss": "Training loss (last step, training split only; not held-out)"},
                     })
                     extra_done["heldout_status"] = "measured"
