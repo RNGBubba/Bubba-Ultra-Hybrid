@@ -3929,7 +3929,8 @@ class BenchmarkService:
         if not items_path.is_file():
             items_path.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
         meta = dict(self.stack_meta or {})
-        diag_max = 512
+        is_s2 = suite_id == dg.S2_SUITE_ID
+        diag_max = dg.S2_MAX_TOKENS if is_s2 else 512
         if full_stack and mode == "all":
             mode_name = "All four modes (A, B, C, D)"
             run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, all four modes (A, B, C, D)"
@@ -3950,6 +3951,8 @@ class BenchmarkService:
             }
             prompt_style = ("Each item prompt is sent through the site chat path (its system prompt, tools and memory "
                             "recall apply) with thinking on; the same items run once per mode")
+            if is_s2:
+                prompt_style += "; the code in each reply is run against the item's hidden tests in a fresh temp folder with a hard timeout"
             ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
                         "config/llama-swap.yaml.")
         elif full_stack:
@@ -3968,6 +3971,8 @@ class BenchmarkService:
             }
             prompt_style = ("Each item prompt is sent through the site chat path (its system prompt, tools and memory "
                             "recall apply) with thinking on")
+            if is_s2:
+                prompt_style += "; the code in each reply is run against the item's hidden tests in a fresh temp folder with a hard timeout"
             ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
                         "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
                         "auto-picked, that service's tool schemas and tool results to the messages.")
@@ -3983,7 +3988,15 @@ class BenchmarkService:
                 "item_generation_seed": seed,
             }
             prompt_style = "Each item prompt is sent to the bare model with thinking on and no tools"
+            if is_s2:
+                prompt_style += "; the code in each reply is run against the item's hidden tests in a fresh temp folder with a hard timeout"
             ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
+        if is_s2:
+            settings["code_test_timeout_s"] = dg.S2_TEST_TIMEOUT_S
+            settings["code_test_output_cap_chars"] = dg.S2_OUTPUT_CAP
+            settings["code_test_folder"] = "fresh temp folder per item under logs/tmp, deleted after the item"
+            settings["code_test_runner"] = "child python process (-B -E -s -X utf8), killed on timeout, output capped"
+            settings["code_test_checks"] = "existing tests pass, new hidden tests pass, forbidden files unchanged, protected functions byte-identical"
         record = {
             "format": dg.RUN_FORMAT, "kind": ("diagnostic_sweep" if (full_stack and mode == "all") else "diagnostic"),
             "run_id": run_id, "created": created_iso, "updated": created_iso,
@@ -4009,14 +4022,21 @@ class BenchmarkService:
                          "chat_template_kwargs": {"enable_thinking": True}},
             "settings": settings, "prompt_style": prompt_style,
             "context": {"sent": None, "note": ctx_note},
-            "scorer": {"id": dg.SCORER_S3_ID, "name": dg.SCORER_S3_NAME, "version": dg.VERSION,
+            "scorer": {"id": suite.get("scorer_id") or dg.SCORER_S3_ID,
+                       "name": suite.get("scorer") or dg.SCORER_S3_NAME, "version": dg.VERSION,
                        "official": False, "deterministic": True,
-                       "note": "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer."},
+                       "note": ("Hidden unittest file run for real in a child python process in a fresh temp folder "
+                                "with a hard timeout; pass needs the existing tests, the new hidden tests, unchanged "
+                                "forbidden files and byte-identical protected functions. Not a public benchmark scorer."
+                                if is_s2 else
+                                "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer.")},
             "project_commit": self._git_commit(),
             "diagnostic": {"not_public": True, "note": dg.PLAIN_NOT_PUBLIC,
                            "items_sha256": dg.items_sha256(items),
                            "items_file": str(run_dir / "items.json"),
-                           "scratch_note": "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too."},
+                           "scratch_note": ("Each item's code runs against hidden tests in a fresh temp folder under logs/tmp with a hard timeout; the folder is deleted after the item. Nothing is written into the project folder."
+                                            if is_s2 else
+                                            "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too.")},
             "label": label, "resumed_from": int(resume_rec.get("items_done") or 0) if resume_rec else 0,
             "state": "running", "error": None,
             "items_done": 0, "items_total": len(items) * len(modes), "passed": 0, "correct": 0,
@@ -4040,6 +4060,8 @@ class BenchmarkService:
         n_per_mode = len(items)
         total_all = n_per_mode * len(letters)
         model_all = record.get("mode_model") or ""
+        is_s2 = suite_id == dg.S2_SUITE_ID
+        item_max_tokens = int((record.get("settings") or {}).get("max_tokens") or 512)
 
         def _key(l):
             return l if full_stack else ""
@@ -4245,7 +4267,7 @@ class BenchmarkService:
                             if full_stack:
                                 try:
                                     content, elapsed_ms, info = self._diag_stack_chat(
-                                        model_l, messages, 512, record["timings"], k, session)
+                                        model_l, messages, item_max_tokens, record["timings"], k, session)
                                     result = {"answer": content, "tool_calls": info.get("tool_calls") or [],
                                               "configuration": configuration, "mode": k,
                                               "tool_service": info.get("tool_service"),
@@ -4262,7 +4284,7 @@ class BenchmarkService:
                                     row = self._diag_make_failed_row(it, k, configuration, msg, error_kind=ek)
                             else:
                                 try:
-                                    content, elapsed_ms, _tm = self._public_chat(model_l, messages, 512, record["timings"])
+                                    content, elapsed_ms, _tm = self._public_chat(model_l, messages, item_max_tokens, record["timings"])
                                     result = {"answer": content, "tool_calls": [], "configuration": configuration,
                                               "mode": "", "tool_service": None, "auto_reason": None,
                                               "tools_attached": [], "round_count": 1,
@@ -4275,6 +4297,16 @@ class BenchmarkService:
                         if row is None and result is not None:
                             if it.get("kind") == "graph_loop":
                                 result["state_check"] = self._diag_verify_loop(it)
+                            if is_s2:
+                                t_exec = time.perf_counter()
+                                try:
+                                    result["s2"] = dg.evaluate_s2_item(it, result.get("answer") or "")
+                                except Exception as e:
+                                    result["s2"] = {"extraction": "error", "files": [],
+                                                   "execution": {"ran": False, "ok": False, "timed_out": False,
+                                                                 "syntax_error": False, "missing_marker": True,
+                                                                 "runner_error": f"{type(e).__name__}: {e}"}}
+                                result["elapsed_ms"] = int(result.get("elapsed_ms") or 0) + int(round((time.perf_counter() - t_exec) * 1000))
                             sc = dg.score_item(suite_id, it, result)
                             info = result.get("info") if isinstance(result.get("info"), dict) else {}
                             calls = info.get("tool_calls") or []
@@ -4296,6 +4328,16 @@ class BenchmarkService:
                                              "max_rounds_reached": bool(info.get("max_rounds_reached")),
                                              "seed": seed_info, "state_check": result.get("state_check")},
                                    "seed": seed_info}
+                            if is_s2:
+                                s2x = result.get("s2") if isinstance(result.get("s2"), dict) else {}
+                                exx = s2x.get("execution") if isinstance(s2x.get("execution"), dict) else {}
+                                row["execution"] = dg._s2_exec_brief(exx)
+                                row["test_output"] = str(exx.get("output") or "")[:4000]
+                                row["extraction"] = s2x.get("extraction")
+                                row["code_files"] = [{"name": f.get("name"), "chars": f.get("chars"),
+                                                      "sha256": f.get("sha256")}
+                                                     for f in (s2x.get("files") or []) if isinstance(f, dict)]
+                                row["gold"] = sc.get("gold")
                     except BenchmarkCancelled:
                         raise
                     except Exception as e:

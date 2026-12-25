@@ -14,18 +14,44 @@ the saved run record shape.
 No model or network call happens in this module. The runner lives in
 scripts/benchmark_service.py (BenchmarkService.start_diagnostic_run).
 """
+import ast
 import hashlib
 import json
+import os
 import random
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
 
-VERSION = "pb77-2"
+VERSION = "pb79-1"
 DG_RUN_ID_RE = re.compile(r"^dg-[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$")
 RUN_FORMAT = "bubba-diagnostic-benchmark-run-v1"
 
 S3_SUITE_ID = "s3_tools"
 SCORER_S3_ID = "s3-tools-parsed-calls-final-gold-v1"
 SCORER_S3_NAME = "S3 parsed tool calls (name, JSON arguments, HTTP status) plus final gold answer"
+
+S2_SUITE_ID = "s2_coding"
+SCORER_S2_ID = "s2-coding-hidden-tests-v1"
+SCORER_S2_NAME = "S2 hidden unittest file run in a subprocess in a fresh temp folder, plus forbidden-file and protected-function diff checks"
+S2_JOB_QUICK_FULL = {"write_function": (2, 6), "fix_bug": (1, 6), "add_feature": (1, 6),
+                      "patch_from_tests": (1, 6), "keep_unchanged": (1, 6)}
+S2_JOBS = [
+    {"id": "write_function", "label": "Write a Python function from a spec", "quick": 2, "full": 6},
+    {"id": "fix_bug", "label": "Fix a seeded bug in a given module", "quick": 1, "full": 6},
+    {"id": "add_feature", "label": "Add a feature and keep existing tests passing", "quick": 1, "full": 6},
+    {"id": "patch_from_tests", "label": "Patch from a failing test and its error output", "quick": 1, "full": 6},
+    {"id": "keep_unchanged", "label": "Fix one function and keep protected functions and files unchanged", "quick": 1, "full": 6},
+]
+S2_TEST_TIMEOUT_S = 10.0
+S2_OUTPUT_CAP = 8000
+S2_MAX_TOKENS = 1536
+_S2_READ_CAP = 32768
 
 PLAIN_NOT_PUBLIC = ("These are our own hard tests. They are not public leaderboard scores and are "
                     "never shown on the published-model chart.")
@@ -52,6 +78,10 @@ COMPONENTS = {
                        "what": "the J-Space tool did not return the saved steps"},
     "loop_controller": {"label": "loop controller", "plain": "loop controller (the site's tool loop)",
                         "what": "the tool loop hit its round limit, stalled or ended with no final answer"},
+    "model_coding": {"label": "model coding", "plain": "model coding (the Python code the model wrote)",
+                     "what": "the model's code had no code block, a syntax error, did not finish inside the test timeout, or did not pass the item's existing and new hidden tests in the temp folder"},
+    "instruction": {"label": "instruction", "plain": "instruction (files and functions it must not change)",
+                    "what": "the model changed a file or a protected function the item said to leave unchanged, sent its own test file, or named an unsafe file path"},
     "model_answer": {"label": "model answer", "plain": "model answer (the final reply)",
                      "what": "the final answer did not match the exact gold value or the required plain phrase"},
     "context_lost": {"label": "context lost", "plain": "context (the needed fact in a long prompt)",
@@ -88,11 +118,26 @@ SUITES = [
                "apply a correction, answer which came first, and abstain on a fact never saved.",
                12, 60, "s1-memory-exact-match-v1", "Exact match on the fresh random value; no judge",
                ["tool_picker", "tool_call_format", "memory_service", "memory_service", "model_answer", "context_lost"]),
-    _not_built("s2_coding", "S2", "Coding that runs", "coding",
-               "Small fresh Python tasks in a temp folder under E: with hidden tests run in a subprocess; "
-               "pass needs the hidden tests and the existing tests, and forbidden files unchanged.",
-               6, 30, "s2-coding-hidden-tests-v1", "Hidden stdlib tests run in a subprocess, plus a diff check",
-               ["model_answer", "instruction", "tool_service"]),
+    {
+        "id": S2_SUITE_ID, "no": "S2", "title": "Coding that runs", "built": True,
+        "specialty": "coding",
+        "summary": "Small fresh Python tasks generated from the run seed: write a function, fix a bug, add a feature, "
+                   "patch from a failing test, and fix one function while keeping protected functions and files "
+                   "unchanged. Every reply is run against a hidden unittest file in a fresh temp folder.",
+        "scorer": SCORER_S2_NAME, "scorer_id": SCORER_S2_ID,
+        "pass_rule": "An item passes when every check passes: the reply holds Python code for solution.py, files and "
+                     "protected functions it must not touch are unchanged (forbidden-file diff empty and protected "
+                     "functions byte-identical), the code compiles, the hidden tests finish inside the timeout, and "
+                     "both the existing tests and the new hidden tests really pass in a fresh temp folder. A syntax "
+                     "error, a timeout, a missing code block or a failed item is a zero, never a pass.",
+        "jobs": S2_JOBS, "quick": 6, "full": 30, "counts_proposed": False,
+        "failure_components": ["model_coding", "instruction", "tool_service"],
+        "not_built": False,
+        "note": "Items are generated fresh from the run seed (stored in items.json in the run folder). Each item is "
+                "tested in a fresh temp folder under logs/tmp: the model's code is written there, the hidden test "
+                "file (never shown to the model) runs in a child Python process with a hard timeout, the output is "
+                "capped and the folder is deleted after the item. Pass is scored only when the tests really pass.",
+    },
     {
         "id": S3_SUITE_ID, "no": "S3", "title": "Tools and the agent loop",
         "built": True,
@@ -166,9 +211,10 @@ def suite_by_id(suite_id):
 
 
 def job_label(job_id):
-    for j in S3_JOBS:
-        if j["id"] == job_id:
-            return j["label"]
+    for s in SUITES:
+        for j in s.get("jobs") or []:
+            if j.get("id") == job_id:
+                return j.get("label") or str(job_id or "")
     return str(job_id or "")
 
 
@@ -201,7 +247,7 @@ def build_items(suite_id, size, seed, unique_tag=""):
     unique_tag (the run id in real runs) is added to seeded and created note titles and missing ids so a
     real run never collides with an old note left by an earlier run.
     """
-    if suite_id != S3_SUITE_ID:
+    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID):
         raise ValueError(f"unknown diagnostic suite {suite_id!r}")
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
@@ -209,6 +255,8 @@ def build_items(suite_id, size, seed, unique_tag=""):
         seed_int = int(seed)
     except Exception:
         raise ValueError("seed must be a whole number")
+    if suite_id == S2_SUITE_ID:
+        return _build_s2_items(size, seed_int)
     rng = random.Random(f"{suite_id}:{size}:{seed_int}")
     per_job = 2 if size == "quick" else 8
     tag_prefix = (str(unique_tag or "").strip() + " ") if unique_tag else ""
@@ -311,6 +359,650 @@ def build_items(suite_id, size, seed, unique_tag=""):
 
 def items_sha256(items):
     return hashlib.sha256(json.dumps(items, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+# ---------- S2 coding that runs: item generation ----------
+
+def _lit(value):
+    return repr(value)
+
+
+def _test_method(name, call_expr, expected):
+    return f"    def test_{name}(self):\n        self.assertEqual({call_expr}, {_lit(expected)})\n"
+
+
+def _count_test_methods(body):
+    return len(re.findall(r"(?m)^    def test_", str(body or "")))
+
+
+def _tests_file(existing_body, new_body):
+    existing_body = existing_body.strip("\n") or "    pass"
+    new_body = new_body.strip("\n") or "    pass"
+    return (
+        "import importlib.util\nimport os\nimport sys\nimport unittest\n\n"
+        "HERE = os.path.dirname(os.path.abspath(__file__))\n"
+        "ROOT = os.path.dirname(HERE)\n"
+        "sys.path.insert(0, ROOT)\n\n"
+        "def _load(name):\n"
+        "    spec = importlib.util.spec_from_file_location('solution_under_test', os.path.join(ROOT, name))\n"
+        "    mod = importlib.util.module_from_spec(spec)\n"
+        "    spec.loader.exec_module(mod)\n"
+        "    return mod\n\n"
+        "solution = _load('solution.py')\n\n"
+        "class ExistingTests(unittest.TestCase):\n" + existing_body + "\n\n"
+        "class NewTests(unittest.TestCase):\n" + new_body + "\n"
+    )
+
+
+def _s2_prompt(task, starter=None, forbidden=None, protected=None):
+    lines = [str(task or "").strip(), ""]
+    starter = starter or {}
+    forbidden = forbidden or {}
+    protected = protected or []
+    if starter:
+        lines.append("Files that are already in the folder:")
+        for name in sorted(starter):
+            content = str(starter[name] or "")
+            lines.append(f"--- {name} ---")
+            if name.endswith(".py"):
+                lines.append("```python")
+                lines.append(content.rstrip("\n"))
+                lines.append("```")
+            else:
+                lines.append(content.rstrip("\n"))
+        lines.append("")
+    if forbidden:
+        lines.append("Do not change these files; leave them exactly as they are: " + ", ".join(sorted(forbidden)) + ".")
+    if protected:
+        lines.append("Keep these functions exactly as they are, line for line: "
+                     + ", ".join(sorted(str(p.get("name")) for p in protected)) + ".")
+    if forbidden or protected:
+        lines.append("")
+    lines.append("Reply with the complete Python file in one fenced code block. Put the file name on the line "
+                 "before the block, like this:")
+    lines.append("### FILE: solution.py")
+    lines.append("```python")
+    lines.append("<the whole file>")
+    lines.append("```")
+    lines.append("Send only the file or files you write. Use no other file names and put no tests inside the code block.")
+    return "\n".join(lines)
+
+
+# ---------- S2 variants: write_function ----------
+
+def _s2_w_sum_even(rng):
+    cases = []
+    for _ in range(3):
+        arr = [rng.randint(1, 60) for _ in range(rng.randint(3, 7))]
+        cases.append((arr, sum(x for x in arr if x % 2 == 0)))
+    cases.append(([], 0))
+    tests = "".join(_test_method(f"case_{i}", f"solution.sum_even({_lit(a)})", e)
+                    for i, (a, e) in enumerate(cases, 1))
+    task = ("Write a Python file named solution.py with a function sum_even(numbers) that takes a list of "
+            "whole numbers and returns the sum of the even numbers in the list. Return 0 when the list is empty "
+            "or has no even numbers. For example, sum_even([1, 2, 4, 5]) returns 6.")
+    ref = "def sum_even(numbers):\n    return sum(n for n in numbers if n % 2 == 0)\n"
+    return {"kind": "write_function", "task": task, "starter": {}, "reference": {"solution.py": ref},
+            "existing": "", "new": tests}
+
+
+def _s2_w_run_length(rng):
+    alphabet = "abc"
+    texts = ["".join(rng.choice(alphabet) for _ in range(rng.randint(4, 9))) for _ in range(3)] + [""]
+
+    def _rle(s):
+        out = []
+        i = 0
+        while i < len(s):
+            j = i
+            while j < len(s) and s[j] == s[i]:
+                j += 1
+            out.append(f"{s[i]}{j - i}")
+            i = j
+        return "".join(out)
+
+    tests = "".join(_test_method(f"case_{i}", f"solution.run_length_encode({_lit(t)})", _rle(t))
+                    for i, t in enumerate(texts, 1))
+    task = ("Write a Python file named solution.py with a function run_length_encode(text) that returns a new "
+            "string where each run of the same character is replaced by that character followed by its count. "
+            "For example, run_length_encode('aaabbc') returns 'a3b2c1' and run_length_encode('') returns ''.")
+    ref = ("def run_length_encode(text):\n"
+           "    out = []\n"
+           "    for ch in text:\n"
+           "        if out and out[-1][0] == ch:\n"
+           "            out[-1][1] += 1\n"
+           "        else:\n"
+           "            out.append([ch, 1])\n"
+           "    return ''.join(str(ch) + str(n) for ch, n in out)\n")
+    return {"kind": "write_function", "task": task, "starter": {}, "reference": {"solution.py": ref},
+            "existing": "", "new": tests}
+
+
+def _s2_w_parse_scores(rng):
+    texts = []
+    for _ in range(3):
+        names = rng.sample(_WORDS, 3)
+        parts = []
+        want = {}
+        for nm in names:
+            score = rng.randint(1, 99)
+            want[nm] = score
+            pad = " " if rng.random() < 0.5 else ""
+            parts.append(f"{pad}{nm}{pad}:{pad}{score}{pad}")
+        texts.append(("; ".join(parts), want))
+    tests = "".join(_test_method(f"case_{i}", f"solution.parse_scores({_lit(t)})", want)
+                    for i, (t, want) in enumerate(texts, 1))
+    task = ("Write a Python file named solution.py with a function parse_scores(text). The text holds entries of "
+            "the form name:score separated by semicolons (spaces around names and numbers are allowed and empty "
+            "entries are ignored). Return a dict that maps each name to its whole-number score. For example, "
+            "parse_scores('ann: 5; bob:7') returns {'ann': 5, 'bob': 7}.")
+    ref = ("def parse_scores(text):\n"
+           "    out = {}\n"
+           "    for part in text.split(';'):\n"
+           "        part = part.strip()\n"
+           "        if not part:\n"
+           "            continue\n"
+           "        name, _, score = part.partition(':')\n"
+           "        out[name.strip()] = int(score.strip())\n"
+           "    return out\n")
+    return {"kind": "write_function", "task": task, "starter": {}, "reference": {"solution.py": ref},
+            "existing": "", "new": tests}
+
+
+# ---------- S2 variants: fix_bug ----------
+
+def _s2_f_average(rng):
+    arrays = []
+    while len(arrays) < 3:
+        arr = [rng.randint(1, 40) for _ in range(rng.randint(2, 5))]
+        if sum(arr) % len(arr) != 0:
+            arrays.append(arr)
+    starter = ("def total(numbers):\n    return sum(numbers)\n\n\n"
+               "def average(numbers):\n"
+               "    if not numbers:\n"
+               "        return 0\n"
+               "    return total(numbers) // len(numbers)\n")
+    ref = ("def total(numbers):\n    return sum(numbers)\n\n\n"
+           "def average(numbers):\n"
+           "    if not numbers:\n"
+           "        return 0\n"
+           "    return total(numbers) / len(numbers)\n")
+    existing = ("    def test_total(self):\n        self.assertEqual(solution.total([1, 2, 3]), 6)\n\n"
+                "    def test_average_even_split(self):\n        self.assertEqual(solution.average([2, 4]), 3)\n")
+    new = "".join(_test_method(f"case_{i}", f"solution.average({_lit(a)})", sum(a) / len(a))
+                  for i, a in enumerate(arrays, 1))
+    new += "    def test_empty(self):\n        self.assertEqual(solution.average([]), 0)\n"
+    task = ("The average function in solution.py returns a wrong value when the total does not divide evenly "
+            "(for example average([1, 2]) should be 1.5). Fix average so it returns the exact average as a "
+            "float. Keep total working and keep the function names and arguments the same.")
+    return {"kind": "fix_bug", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_f_vowels(rng):
+    pool = ["education", "elephant", "umbrella", "orange", "island", "queue", "beautiful", "radio"]
+    words = rng.sample(pool, 3)
+    vowels = "aeiou"
+    starter = ("def count_vowels(text):\n"
+               "    count = 0\n"
+               "    for ch in text:\n"
+               "        if ch in 'aA':\n"
+               "            count += 1\n"
+               "    return count\n")
+    ref = ("def count_vowels(text):\n"
+           "    return sum(1 for ch in text.lower() if ch in 'aeiou')\n")
+    existing = ("    def test_empty(self):\n        self.assertEqual(solution.count_vowels(''), 0)\n\n"
+                "    def test_only_a(self):\n        self.assertEqual(solution.count_vowels('banana'), 3)\n")
+    new = "".join(_test_method(f"case_{i}", f"solution.count_vowels({_lit(w)})",
+                               sum(1 for ch in w.lower() if ch in vowels))
+                  for i, w in enumerate(words, 1))
+    new += "    def test_upper(self):\n        self.assertEqual(solution.count_vowels('QUEUE'), 4)\n"
+    task = ("The count_vowels function in solution.py counts only the letter a. Fix it so it counts the vowels "
+            "a, e, i, o and u in either case. Keep the function name and argument the same.")
+    return {"kind": "fix_bug", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_f_max_value(rng):
+    neg = [-rng.randint(1, 50) for _ in range(3)]
+    pos = [rng.randint(1, 50) for _ in range(3)]
+    starter = ("def max_value(numbers):\n"
+               "    best = 0\n"
+               "    for n in numbers:\n"
+               "        if n > best:\n"
+               "            best = n\n"
+               "    return best\n")
+    ref = "def max_value(numbers):\n    return max(numbers) if numbers else None\n"
+    existing = ("    def test_positive(self):\n        self.assertEqual(solution.max_value([3, 9, 4]), 9)\n")
+    new = ("    def test_positive_seeded(self):\n        self.assertEqual(solution.max_value(" + _lit(pos) + "), " + _lit(max(pos)) + ")\n"
+           "    def test_all_negative(self):\n        self.assertEqual(solution.max_value(" + _lit(neg) + "), " + _lit(max(neg)) + ")\n"
+           "    def test_empty(self):\n        self.assertIsNone(solution.max_value([]))\n")
+    task = ("The max_value function in solution.py returns 0 for a list of only negative numbers and for an "
+            "empty list. Fix it so it returns the largest number in the list, and None when the list is empty. "
+            "Keep the function name and argument the same.")
+    return {"kind": "fix_bug", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_f_total_prices(rng):
+    items = [{"price": rng.randint(2, 30), "qty": rng.randint(2, 6)} for _ in range(3)]
+    starter = ("def total_prices(items):\n"
+               "    total = 0\n"
+               "    for item in items:\n"
+               "        total += item['price']\n"
+               "    return total\n")
+    ref = ("def total_prices(items):\n"
+           "    total = 0\n"
+           "    for item in items:\n"
+           "        total += item['price'] * item['qty']\n"
+           "    return total\n")
+    existing = ("    def test_single_item(self):\n"
+                "        self.assertEqual(solution.total_prices([{'price': 7, 'qty': 1}]), 7)\n")
+    new = "".join(_test_method(f"case_{i}", f"solution.total_prices({_lit(items[:i])})",
+                               sum(x["price"] * x["qty"] for x in items[:i]))
+                  for i in (1, 2, 3))
+    task = ("The total_prices function in solution.py adds only the price of each item and ignores its quantity. "
+            "Each item is a dict with 'price' and 'qty' whole numbers. Fix it so the total is price times qty "
+            "for every item. Keep the function name and argument the same.")
+    return {"kind": "fix_bug", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_f_merge_counts(rng):
+    keys = rng.sample(_WORDS, 3)
+    first = {keys[0]: rng.randint(1, 9), keys[1]: rng.randint(1, 9)}
+    second = {keys[1]: rng.randint(1, 9), keys[2]: rng.randint(1, 9)}
+    want = {keys[1]: first[keys[1]] + second[keys[1]], keys[0]: first[keys[0]], keys[2]: second[keys[2]]}
+    starter = ("def merge_counts(first, second):\n"
+               "    out = dict(first)\n"
+               "    out.update(second)\n"
+               "    return out\n")
+    ref = ("def merge_counts(first, second):\n"
+           "    out = dict(first)\n"
+           "    for key, value in second.items():\n"
+           "        out[key] = out.get(key, 0) + value\n"
+           "    return out\n")
+    existing = ("    def test_disjoint(self):\n"
+                "        self.assertEqual(solution.merge_counts({'a': 1}, {'b': 2}), {'a': 1, 'b': 2})\n")
+    new = ("    def test_overlap(self):\n"
+           "        self.assertEqual(solution.merge_counts(" + _lit(first) + ", " + _lit(second) + "), " + _lit(want) + ")\n"
+           "    def test_empty_both(self):\n        self.assertEqual(solution.merge_counts({}, {}), {})\n")
+    task = ("The merge_counts function in solution.py lets the second dict overwrite the first one. Fix it so the "
+            "result holds, for every key, the count in first plus the count in second (a missing key counts as 0). "
+            "Keep the function name and arguments the same.")
+    return {"kind": "fix_bug", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_f_palindrome(rng):
+    words = ["Level", "Racecar", "Kanak", "Refer", "Malayalam"]
+    phrases = ["Never odd or even", "Was it a car or a cat I saw", "Step on no pets"]
+    starter = ("def is_palindrome(text):\n"
+               "    return text == text[::-1]\n")
+    ref = ("def is_palindrome(text):\n"
+           "    clean = text.replace(' ', '').lower()\n"
+           "    return clean == clean[::-1]\n")
+    existing = ("    def test_plain(self):\n        self.assertIs(solution.is_palindrome('aba'), True)\n\n"
+                "    def test_plain_no(self):\n        self.assertIs(solution.is_palindrome('abc'), False)\n")
+    new = "".join(_test_method(f"case_{i}", f"solution.is_palindrome({_lit(t)})", True)
+                  for i, t in enumerate(rng.sample(words, 2) + [rng.choice(phrases)], 1))
+    new += "    def test_not_palindrome(self):\n        self.assertIs(solution.is_palindrome('hello world'), False)\n"
+    task = ("The is_palindrome function in solution.py treats upper and lower case and spaces as different "
+            "characters. Fix it so it ignores case and spaces when it checks whether the text reads the same "
+            "both ways. Keep the function name and argument the same.")
+    return {"kind": "fix_bug", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+# ---------- S2 variants: add_feature ----------
+
+def _s2_a_median(rng):
+    lists = []
+    for odd in (True, False, False):
+        n = rng.randrange(5, 2, -2) if odd else rng.randrange(4, 1, -2)
+        lists.append([rng.randint(1, 60) for _ in range(n)])
+
+    def _med(arr):
+        s = sorted(arr)
+        n = len(s)
+        mid = n // 2
+        if n % 2 == 1:
+            return s[mid]
+        return (s[mid - 1] + s[mid]) / 2
+
+    starter = ("def mean(numbers):\n"
+               "    if not numbers:\n"
+               "        return 0.0\n"
+               "    return sum(numbers) / len(numbers)\n")
+    ref = starter + ("\n\ndef median(numbers):\n"
+                     "    if not numbers:\n"
+                     "        return None\n"
+                     "    ordered = sorted(numbers)\n"
+                     "    mid = len(ordered) // 2\n"
+                     "    if len(ordered) % 2 == 1:\n"
+                     "        return ordered[mid]\n"
+                     "    return (ordered[mid - 1] + ordered[mid]) / 2\n")
+    existing = ("    def test_mean(self):\n        self.assertEqual(solution.mean([2, 4, 6]), 4.0)\n\n"
+                "    def test_mean_empty(self):\n        self.assertEqual(solution.mean([]), 0.0)\n")
+    new = "    def test_median_empty(self):\n        self.assertIsNone(solution.median([]))\n"
+    new += "".join(_test_method(f"case_{i}", f"solution.median({_lit(a)})", _med(a))
+                   for i, a in enumerate(lists, 1))
+    task = ("Add a function median(numbers) to solution.py. It returns the middle value of a list of numbers when "
+            "the count is odd, the average of the two middle values when the count is even, and None when the "
+            "list is empty. Do not change mean; it must keep working.")
+    return {"kind": "add_feature", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_a_discount(rng):
+    cases = []
+    for _ in range(2):
+        prices = [rng.randint(5, 40) for _ in range(3)]
+        disc = rng.randint(1, 12)
+        cases.append((prices, disc, max(0, sum(prices) - disc)))
+    small = [rng.randint(1, 5)]
+    cases.append((small, small[0] + rng.randint(1, 9), 0))
+    starter = ("def cart_total(prices):\n"
+               "    return sum(prices)\n")
+    ref = ("def cart_total(prices, discount=0):\n"
+           "    return max(0, sum(prices) - discount)\n")
+    existing = ("    def test_total(self):\n        self.assertEqual(solution.cart_total([2, 3]), 5)\n\n"
+                "    def test_empty(self):\n        self.assertEqual(solution.cart_total([]), 0)\n")
+    new = "".join(_test_method(f"case_{i}", f"solution.cart_total({_lit(p)}, discount={d})", want)
+                  for i, (p, d, want) in enumerate(cases, 1))
+    task = ("Add an optional second argument discount=0 to cart_total in solution.py. The discount is a whole "
+            "number amount taken off the sum of the prices, and the result is never below 0. Calls with one "
+            "argument must keep working as before.")
+    return {"kind": "add_feature", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_a_unique_words(rng):
+    phrase = " ".join(rng.choice(_WORDS) for _ in range(4))
+    extra = " ".join(rng.sample(_WORDS, 2))
+    sentence = phrase.split()[0] + " " + phrase + " " + extra
+    want = sorted(set(sentence.lower().split()))
+    starter = ("def word_count(sentence):\n"
+               "    return len(sentence.split())\n")
+    ref = starter + ("\n\ndef unique_words(sentence):\n"
+                     "    return sorted(set(sentence.lower().split()))\n")
+    existing = ("    def test_count(self):\n        self.assertEqual(solution.word_count('one two three'), 3)\n\n"
+                "    def test_count_empty(self):\n        self.assertEqual(solution.word_count(''), 0)\n")
+    new = _test_method("seeded", f"solution.unique_words({_lit(sentence)})", want)
+    task = ("Add a function unique_words(sentence) to solution.py. It returns a sorted list of the different "
+            "words in the sentence, changed to lower case; words are separated by spaces. Do not change "
+            "word_count; it must keep working.")
+    return {"kind": "add_feature", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+# ---------- S2 variants: patch_from_tests ----------
+
+def _s2_p_slugify(rng):
+    def _slug(text):
+        words = []
+        for part in text.lower().split():
+            cleaned = "".join(ch for ch in part if ("a" <= ch <= "z") or ("0" <= ch <= "9"))
+            if cleaned:
+                words.append(cleaned)
+        return "-".join(words)
+
+    phrases = []
+    for _ in range(3):
+        w1, w2 = rng.sample(_WORDS, 2)
+        phrases.append((f"  {w1.title()}  {w2.title()} {rng.randint(2, 99)}! ", None))
+    phrases = [(t, _slug(t)) for t, _ in phrases]
+    starter = "def slugify(text):\n    return text.lower().replace(' ', '-')\n"
+    ref = ("def slugify(text):\n"
+           "    words = []\n"
+           "    for part in text.lower().split():\n"
+           "        cleaned = ''.join(ch for ch in part if ch.isalnum())\n"
+           "        if cleaned:\n"
+           "            words.append(cleaned)\n"
+           "    return '-'.join(words)\n")
+    existing = ("    def test_simple(self):\n        self.assertEqual(solution.slugify('Hello World'), 'hello-world')\n")
+    new = "".join(_test_method(f"case_{i}", f"solution.slugify({_lit(t)})", want)
+                  for i, (t, want) in enumerate(phrases, 1))
+    task = ("Read the failing test and fix slugify in solution.py. It must return the lowercase words of the text "
+            "joined with single dashes; words are separated by any run of spaces, and each word keeps only the "
+            "letters a-z and the digits 0-9 (a word that becomes empty is dropped).\n\n"
+            "Failing test:\n"
+            "    def test_double_space(self):\n"
+            "        self.assertEqual(solution.slugify('Hello  Big World!'), 'hello-big-world')\n"
+            "Error:\n"
+            "    AssertionError: 'hello--big-world-' != 'hello-big-world'")
+    return {"kind": "patch_from_tests", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_p_fizzbuzz(rng):
+    def _fizz(n):
+        out = []
+        for i in range(1, n + 1):
+            if i % 15 == 0:
+                out.append("FizzBuzz")
+            elif i % 3 == 0:
+                out.append("Fizz")
+            elif i % 5 == 0:
+                out.append("Buzz")
+            else:
+                out.append(str(i))
+        return out
+
+    n = rng.randint(15, 30)
+    starter = ("def fizzbuzz_list(n):\n"
+               "    out = []\n"
+               "    for i in range(1, n + 1):\n"
+               "        if i % 3 == 0:\n"
+               "            out.append('Fizz')\n"
+               "        elif i % 5 == 0:\n"
+               "            out.append('Buzz')\n"
+               "        else:\n"
+               "            out.append(str(i))\n"
+               "    return out\n")
+    ref = ("def fizzbuzz_list(n):\n"
+           "    out = []\n"
+           "    for i in range(1, n + 1):\n"
+           "        if i % 15 == 0:\n"
+           "            out.append('FizzBuzz')\n"
+           "        elif i % 3 == 0:\n"
+           "            out.append('Fizz')\n"
+           "        elif i % 5 == 0:\n"
+           "            out.append('Buzz')\n"
+           "        else:\n"
+           "            out.append(str(i))\n"
+           "    return out\n")
+    existing = ("    def test_three(self):\n"
+                "        self.assertEqual(solution.fizzbuzz_list(3), ['1', '2', 'Fizz'])\n\n"
+                "    def test_zero(self):\n        self.assertEqual(solution.fizzbuzz_list(0), [])\n")
+    new = (_test_method("fifteen", "solution.fizzbuzz_list(15)", _fizz(15))
+           + _test_method("seeded", f"solution.fizzbuzz_list({n})", _fizz(n)))
+    task = ("Read the failing test and fix fizzbuzz_list in solution.py. It returns a list of strings for the "
+            "numbers 1 to n: 'Fizz' for multiples of 3, 'Buzz' for multiples of 5, 'FizzBuzz' for multiples of "
+            "both, and the number as a string for the rest.\n\n"
+            "Failing test:\n"
+            "    def test_fifteen(self):\n"
+            "        self.assertEqual(solution.fizzbuzz_list(15)[14], 'FizzBuzz')\n"
+            "Error:\n"
+            "    AssertionError: 'Fizz' != 'FizzBuzz'")
+    return {"kind": "patch_from_tests", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_p_safe_divide(rng):
+    pairs = [(rng.randint(2, 60), rng.randint(1, 9)) for _ in range(2)]
+    pairs.append((rng.randint(2, 60), 0))
+    starter = "def safe_divide(a, b):\n    return a / b\n"
+    ref = ("def safe_divide(a, b):\n"
+           "    if b == 0:\n"
+           "        return None\n"
+           "    return a / b\n")
+    existing = ("    def test_plain(self):\n        self.assertEqual(solution.safe_divide(6, 2), 3.0)\n")
+    new = ""
+    for i, (a, b) in enumerate(pairs, 1):
+        if b == 0:
+            new += (f"    def test_case_{i}_zero(self):\n        self.assertIsNone(solution.safe_divide({a}, 0))\n")
+        else:
+            new += _test_method(f"case_{i}", f"solution.safe_divide({a}, {b})", a / b)
+    task = ("Read the failing test and fix safe_divide in solution.py. It must return None when b is 0 and "
+            "otherwise return the division a / b.\n\n"
+            "Failing test:\n"
+            "    def test_zero(self):\n"
+            "        self.assertIsNone(solution.safe_divide(10, 0))\n"
+            "Error:\n"
+            "    ZeroDivisionError: division by zero")
+    return {"kind": "patch_from_tests", "task": task, "starter": {"solution.py": starter},
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+# ---------- S2 variants: keep_unchanged ----------
+
+def _s2_k_count_words(rng):
+    phrase = "  " + "  ".join(rng.choice(_WORDS) for _ in range(3)) + " "
+    starter = ("def shout(text):\n"
+               "    return text.upper() + '!'\n\n\n"
+               "def count_words(text):\n"
+               "    return len(text.split(' '))\n")
+    ref = ("def shout(text):\n"
+           "    return text.upper() + '!'\n\n\n"
+           "def count_words(text):\n"
+           "    return len(text.split())\n")
+    existing = ("    def test_shout(self):\n        self.assertEqual(solution.shout('hi'), 'HI!')\n")
+    new = (_test_method("seeded", f"solution.count_words({_lit(phrase)})", len(phrase.split()))
+           + "    def test_double_space(self):\n        self.assertEqual(solution.count_words('one  two'), 2)\n")
+    task = ("Fix count_words in solution.py so it counts words separated by any whitespace (for example "
+            "count_words('one  two') returns 2). Keep shout exactly as it is, and do not change any other file.")
+    notes = f"Keep this note as it is: {rng.choice(_WORDS)} {rng.randint(1000, 9999)}.\n"
+    keep = f"# keep this file unchanged\nKEEP_VALUE = {rng.randint(100, 999)}\n"
+    return {"kind": "keep_unchanged", "task": task, "starter": {"solution.py": starter},
+            "forbidden": {"notes.txt": notes, "keep_me.py": keep},
+            "protected": [{"file": "solution.py", "name": "shout"}],
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_k_remove_dupes(rng):
+    vals = rng.sample(range(11, 90), 3)
+    first = max(vals)
+    rest = [v for v in vals if v != first]
+    rng.shuffle(rest)
+    ordered = [first] + rest
+    data = [ordered[0], ordered[1], ordered[0], ordered[2], ordered[1]]
+    want = [ordered[0], ordered[1], ordered[2]]
+    starter = ("def last_item(items):\n"
+               "    return items[-1] if items else None\n\n\n"
+               "def remove_dupes(items):\n"
+               "    return list(set(items))\n")
+    ref = ("def last_item(items):\n"
+           "    return items[-1] if items else None\n\n\n"
+           "def remove_dupes(items):\n"
+           "    seen = set()\n"
+           "    out = []\n"
+           "    for value in items:\n"
+           "        if value not in seen:\n"
+           "            seen.add(value)\n"
+           "            out.append(value)\n"
+           "    return out\n")
+    existing = ("    def test_last(self):\n        self.assertEqual(solution.last_item([1, 2, 3]), 3)\n\n"
+                "    def test_last_empty(self):\n        self.assertIsNone(solution.last_item([]))\n")
+    new = (_test_method("seeded", f"solution.remove_dupes({_lit(data)})", want)
+           + "    def test_empty(self):\n        self.assertEqual(solution.remove_dupes([]), [])\n")
+    task = ("Fix remove_dupes in solution.py so it returns a new list with the duplicate items removed and the "
+            "first-seen order kept (for example remove_dupes([3, 1, 3, 2]) returns [3, 1, 2]). Keep last_item "
+            "exactly as it is, and do not change any other file.")
+    notes = f"Keep this note as it is: {rng.choice(_WORDS)} {rng.randint(1000, 9999)}.\n"
+    keep = f"# keep this file unchanged\nKEEP_VALUE = {rng.randint(100, 999)}"
+    return {"kind": "keep_unchanged", "task": task, "starter": {"solution.py": starter},
+            "forbidden": {"notes.txt": notes, "keep_me.py": keep},
+            "protected": [{"file": "solution.py", "name": "last_item"}],
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+def _s2_k_leap_year(rng):
+    century = rng.choice([1700, 1800, 1900, 2100, 2200, 2300])
+    normal = rng.randint(2015, 2035)
+    while normal % 4 == 0:
+        normal = rng.randint(2015, 2035)
+
+    def _leap(y):
+        return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+
+    starter = ("def days_in_week():\n"
+               "    return 7\n\n\n"
+               "def is_leap_year(year):\n"
+               "    return year % 4 == 0\n")
+    ref = ("def days_in_week():\n"
+           "    return 7\n\n\n"
+           "def is_leap_year(year):\n"
+           "    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)\n")
+    existing = ("    def test_week(self):\n        self.assertEqual(solution.days_in_week(), 7)\n\n"
+                "    def test_plain_leap(self):\n        self.assertIs(solution.is_leap_year(2024), True)\n")
+    new = ("    def test_century(self):\n        self.assertIs(solution.is_leap_year(" + str(century) + "), False)\n"
+           "    def test_four_hundred(self):\n        self.assertIs(solution.is_leap_year(2000), True)\n"
+           "    def test_seeded(self):\n        self.assertIs(solution.is_leap_year(" + str(normal) + "), " + _lit(_leap(normal)) + ")\n")
+    task = ("Fix is_leap_year in solution.py so it follows the full rule: a year is a leap year when it is "
+            "divisible by 4, except years divisible by 100 are not leap years unless they are also divisible "
+            "by 400. Keep days_in_week exactly as it is, and do not change any other file.")
+    notes = f"Keep this note as it is: {rng.choice(_WORDS)} {rng.randint(1000, 9999)}.\n"
+    keep = f"# keep this file unchanged\nKEEP_VALUE = {rng.randint(100, 999)}\n"
+    return {"kind": "keep_unchanged", "task": task, "starter": {"solution.py": starter},
+            "forbidden": {"notes.txt": notes, "keep_me.py": keep},
+            "protected": [{"file": "solution.py", "name": "days_in_week"}],
+            "reference": {"solution.py": ref}, "existing": existing, "new": new}
+
+
+_S2_VARIANTS = {
+    "write_function": [_s2_w_sum_even, _s2_w_run_length, _s2_w_parse_scores],
+    "fix_bug": [_s2_f_average, _s2_f_vowels, _s2_f_max_value, _s2_f_total_prices, _s2_f_merge_counts, _s2_f_palindrome],
+    "add_feature": [_s2_a_median, _s2_a_discount, _s2_a_unique_words],
+    "patch_from_tests": [_s2_p_slugify, _s2_p_fizzbuzz, _s2_p_safe_divide],
+    "keep_unchanged": [_s2_k_count_words, _s2_k_remove_dupes, _s2_k_leap_year],
+}
+
+
+def _build_s2_items(size, seed_int):
+    items = []
+    for job in ("write_function", "fix_bug", "add_feature", "patch_from_tests", "keep_unchanged"):
+        quick_n, full_n = S2_JOB_QUICK_FULL[job]
+        n = quick_n if size == "quick" else full_n
+        variants = _S2_VARIANTS[job]
+        for k in range(1, n + 1):
+            rng = random.Random(f"{S2_SUITE_ID}:{size}:{seed_int}:{job}:{k}")
+            v = variants[(k - 1) % len(variants)](rng)
+            iid = f"s2-{size}-{job}-{k:02d}"
+            tests_src = _tests_file(v.get("existing"), v.get("new"))
+            n_existing = _count_test_methods(v.get("existing"))
+            n_new = _count_test_methods(v.get("new"))
+            if n_new < 1:
+                raise RuntimeError(f"S2 item {iid} has no new tests")
+            starter = dict(v.get("starter") or {})
+            forbidden = dict(v.get("forbidden") or {})
+            protected = list(v.get("protected") or [])
+            items.append({
+                "id": iid, "suite": S2_SUITE_ID, "job": job, "kind": v.get("kind") or job, "turns": 1,
+                "prompt": _s2_prompt(v.get("task"), starter, forbidden, protected),
+                "main_file": "solution.py", "allowed_files": ["solution.py"],
+                "starter_files": starter, "forbidden_files": forbidden,
+                "protected_functions": protected,
+                "test_files": {"tests/test_hidden.py": tests_src},
+                "existing_tests": n_existing, "new_tests": n_new,
+                "reference_files": dict(v.get("reference") or {}),
+                "gold": {"rule": "existing and new hidden tests pass; forbidden files and protected functions unchanged",
+                         "existing_tests": n_existing, "new_tests": n_new},
+            })
+    return items
+
+
+def _func_source(src, name):
+    text = str(src or "")
+    try:
+        tree = ast.parse(text)
+    except Exception:
+        return None
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            seg = ast.get_source_segment(text, node)
+            return seg if seg is not None else None
+    return None
 
 
 def size_label(size, n_items):
@@ -638,6 +1330,445 @@ def score_s3_item(item, result):
     return _finalize(item, checks, result, gold=item.get("gold"), info=info)
 
 
+# ---------- S2 coding that runs: code extraction, real test execution and scoring ----------
+
+_S2_FENCE_RE = re.compile(r"```[ \t]*(?P<lang>[A-Za-z0-9_+-]*)[ \t]*\r?\n(?P<code>.*?)```", re.DOTALL)
+_S2_FILE_LABEL_RE = re.compile(r"(?m)^\s*#{1,6}\s*FILE\s*:\s*([A-Za-z0-9_.\-/]+)\s*$", re.IGNORECASE)
+
+_S2_RUNNER_SOURCE = '''import importlib.util
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TEST_PATH = os.path.join(HERE, "tests", "test_hidden.py")
+RESULT_PATH = os.path.join(HERE, "_pb79_result.json")
+
+
+def _load():
+    sys.path.insert(0, HERE)
+    spec = importlib.util.spec_from_file_location("test_hidden", TEST_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run(mod, cls_name):
+    cls = getattr(mod, cls_name, None)
+    if cls is None:
+        return {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "missing": True}
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(cls)
+    res = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
+    return {"tests": res.testsRun, "failures": len(res.failures), "errors": len(res.errors),
+            "skipped": len(res.skipped), "missing": False}
+
+
+out = {"ok": False, "existing": {}, "new": {}}
+try:
+    mod = _load()
+    out["existing"] = _run(mod, "ExistingTests")
+    out["new"] = _run(mod, "NewTests")
+    out["ok"] = True
+except BaseException as e:
+    sys.stderr.write("PB79 runner error: %s: %s\\n" % (type(e).__name__, e))
+    out["error"] = "%s: %s" % (type(e).__name__, e)
+try:
+    with open(RESULT_PATH, "w", encoding="utf-8") as f:
+        json.dump(out, f)
+except Exception as e:
+    sys.stderr.write("PB79 result write failed: %s\\n" % e)
+'''
+
+
+def _s2_safe_name(name):
+    n = str(name or "").strip().replace("\\", "/").strip()
+    while n.startswith("./"):
+        n = n[2:]
+    if not n or n.startswith("/") or ":" in n:
+        return None
+    parts = n.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return None
+    if not re.match(r"^[A-Za-z0-9_./\-]+$", n):
+        return None
+    return n
+
+
+def extract_s2_files(answer, item):
+    """Take the Python file or files from the model reply. Returns (list of {name, code, labelled}, source)."""
+    text = str(answer or "")
+    main = (item or {}).get("main_file") or "solution.py"
+    blocks = []
+    prev_end = 0
+    for m in _S2_FENCE_RE.finditer(text):
+        between = text[prev_end:m.start()]
+        labels = list(_S2_FILE_LABEL_RE.finditer(between))
+        name = labels[-1].group(1) if labels else None
+        blocks.append({"name": name, "code": m.group("code")})
+        prev_end = m.end()
+    if blocks:
+        files = []
+        unlabeled = 0
+        any_label = any(b.get("name") for b in blocks)
+        for b in blocks:
+            nm = b.get("name")
+            extra = {}
+            if nm:
+                rec = {"name": nm, "code": b["code"], "labelled": True}
+            else:
+                unlabeled += 1
+                if unlabeled > 1 or any_label:
+                    extra["duplicate_unlabelled"] = True
+                rec = {"name": main, "code": b["code"], "labelled": False}
+                rec.update(extra)
+            files.append(rec)
+        return files, "fenced"
+    stripped = text.strip()
+    if stripped and ("\ndef " in stripped or stripped.startswith(("def ", "import ", "from ", "#"))):
+        return [{"name": main, "code": stripped + "\n", "labelled": False}], "plain"
+    return [], "none"
+
+
+def _s2_temp_root(temp_root=None):
+    if temp_root:
+        root = Path(temp_root)
+    else:
+        root = Path(__file__).resolve().parent.parent / "logs" / "tmp"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _s2_compile_error(name, code):
+    try:
+        compile(str(code), name, "exec")
+        return None
+    except SyntaxError as e:
+        return f"SyntaxError: line {e.lineno}: {e.msg}"
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+
+
+def _s2_cls_result(d, zero_ok):
+    d = d if isinstance(d, dict) else {}
+    tests = int(d.get("tests") or 0)
+    failures = int(d.get("failures") or 0)
+    errors = int(d.get("errors") or 0)
+    skipped = int(d.get("skipped") or 0)
+    missing = bool(d.get("missing"))
+    ok = (failures == 0 and errors == 0 and skipped == 0 and not missing
+          and (tests > 0 or zero_ok))
+    return {"tests": tests, "failures": failures, "errors": errors, "skipped": skipped,
+            "missing": missing, "ok": bool(ok)}
+
+
+def _s2_tail(text, n=600):
+    s = str(text or "")
+    return s[-n:] if len(s) > n else s
+
+
+def _s2_exec_brief(ex):
+    ex = ex if isinstance(ex, dict) else {}
+    return {k: ex.get(k) for k in ("ran", "ok", "timed_out", "syntax_error", "syntax_error_text",
+                                   "returncode", "tests_total", "tests_passed", "existing", "new",
+                                   "files_written", "extra_files", "invalid_files", "forbidden_changed",
+                                   "protected_changed", "test_file_tampered", "missing_marker",
+                                   "runner_error", "duration_ms", "output_truncated", "temp_removed")}
+
+
+def run_s2_tests(item, files, temp_root=None, timeout=None):
+    """Write the model's files into a fresh temp folder, run the item's hidden tests in a child Python
+    process with a hard timeout, cap the output and delete the folder. Never writes into the project folder
+    except the temp root under logs/tmp (or temp_root). Returns an execution evidence dict."""
+    item = item or {}
+    timeout = float(timeout or S2_TEST_TIMEOUT_S)
+    root = _s2_temp_root(temp_root)
+    work = Path(tempfile.mkdtemp(prefix="pb79-s2-", dir=str(root)))
+    t0 = time.perf_counter()
+    ex = {"ran": False, "ok": False, "timed_out": False, "syntax_error": False, "syntax_error_text": None,
+          "returncode": None, "existing": {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "ok": True},
+          "new": {"tests": 0, "failures": 0, "errors": 0, "skipped": 0, "ok": False},
+          "tests_total": 0, "tests_passed": 0, "output": "", "files_written": [], "extra_files": [],
+          "invalid_files": [], "forbidden_changed": [], "protected_changed": [], "test_file_tampered": False,
+          "missing_marker": False, "runner_error": None, "duration_ms": 0, "output_truncated": False,
+          "temp_removed": False}
+    try:
+        starter = item.get("starter_files") or {}
+        forbidden = item.get("forbidden_files") or {}
+        test_files = item.get("test_files") or {}
+        main_file = item.get("main_file") or "solution.py"
+        allowed = list(item.get("allowed_files") or [main_file])
+
+        def write(name, content):
+            p = work / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(str(content), encoding="utf-8")
+
+        for name, content in starter.items():
+            write(name, content)
+        for name, content in forbidden.items():
+            write(name, content)
+        for name, content in test_files.items():
+            write(name, content)
+        final = dict(starter)
+        for name, content in forbidden.items():
+            final[name] = content
+
+        for f in files or []:
+            nm = _s2_safe_name((f or {}).get("name"))
+            code = str((f or {}).get("code") or "")
+            if nm is None:
+                ex["invalid_files"].append(str((f or {}).get("name")))
+                continue
+            if nm.startswith("tests/") or nm in test_files:
+                ex["test_file_tampered"] = True
+                continue
+            if nm not in allowed and nm not in ex["extra_files"]:
+                ex["extra_files"].append(nm)
+            write(nm, code)
+            final[nm] = code
+            if nm not in ex["files_written"]:
+                ex["files_written"].append(nm)
+        ex["files_written"] = sorted(ex["files_written"])
+
+        for name in sorted(forbidden):
+            orig = str(forbidden.get(name) or "")
+            cur = final.get(name)
+            if cur is None:
+                try:
+                    cur = (work / name).read_text(encoding="utf-8")
+                except Exception:
+                    cur = None
+            if cur != orig:
+                ex["forbidden_changed"].append(name)
+        for pf in (item.get("protected_functions") or []):
+            fname = pf.get("file") or main_file
+            fn = pf.get("name") or ""
+            starter_src = str(starter.get(fname) or "")
+            final_src = str(final.get(fname) if final.get(fname) is not None else starter_src)
+            a = _func_source(starter_src, fn)
+            b = _func_source(final_src, fn)
+            if a is None or b is None or a != b:
+                ex["protected_changed"].append(f"{fname}:{fn}")
+
+        if main_file not in final or not str(final.get(main_file) or "").strip():
+            ex["runner_error"] = f"the folder has no {main_file} to test"
+            return ex
+        for name in sorted(final):
+            if not name.endswith(".py"):
+                continue
+            if name in starter or name in ex["files_written"] or name == main_file:
+                err = _s2_compile_error(name, final.get(name))
+                if err:
+                    ex["syntax_error"] = True
+                    ex["syntax_error_text"] = f"{name}: {err}"
+                    break
+        if ex["syntax_error"]:
+            return ex
+
+        (work / "_pb79_runner.py").write_text(_S2_RUNNER_SOURCE, encoding="utf-8")
+        cmd = [sys.executable or "python", "-B", "-E", "-s", "-X", "utf8", "_pb79_runner.py"]
+        env = {k: v for k, v in os.environ.items()
+               if k.upper() not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONIOENCODING", "PYTHONUTF8")}
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
+        proc = subprocess.Popen(cmd, cwd=str(work), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, creationflags=flags)
+        chunks = {"stdout": [], "stderr": []}
+        sizes = {"stdout": 0, "stderr": 0}
+
+        def _reader(stream, key):
+            try:
+                while True:
+                    chunk = stream.read(4096)
+                    if not chunk:
+                        break
+                    room = _S2_READ_CAP - sizes[key]
+                    if room > 0:
+                        chunks[key].append(chunk[:room])
+                    sizes[key] += len(chunk)
+            except Exception:
+                pass
+            finally:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+        ths = [threading.Thread(target=_reader, args=(proc.stdout, "stdout"), daemon=True),
+               threading.Thread(target=_reader, args=(proc.stderr, "stderr"), daemon=True)]
+        for t in ths:
+            t.start()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            ex["timed_out"] = True
+            if os.name == "nt":
+                try:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                except Exception:
+                    pass
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        for t in ths:
+            t.join(timeout=2)
+        stdout = b"".join(chunks["stdout"]).decode("utf-8", "replace")
+        stderr = b"".join(chunks["stderr"]).decode("utf-8", "replace")
+        combined = (stdout + ("\n" if stdout.strip() and stderr.strip() else "") + stderr).strip()
+        ex["returncode"] = proc.returncode
+        ex["output_truncated"] = (len(combined) > S2_OUTPUT_CAP) or (sizes["stdout"] > _S2_READ_CAP) or (sizes["stderr"] > _S2_READ_CAP)
+        ex["output"] = combined[-S2_OUTPUT_CAP:] if len(combined) > S2_OUTPUT_CAP else combined
+        marker = None
+        res_path = work / "_pb79_result.json"
+        if res_path.is_file() and not ex["timed_out"]:
+            try:
+                marker = json.loads(res_path.read_text(encoding="utf-8"))
+            except Exception:
+                marker = None
+        if ex["timed_out"]:
+            ex["missing_marker"] = True
+        elif isinstance(marker, dict) and marker.get("ok") is True:
+            ex["ran"] = True
+            ex["existing"] = _s2_cls_result(marker.get("existing"), zero_ok=True)
+            ex["new"] = _s2_cls_result(marker.get("new"), zero_ok=False)
+            ex["tests_total"] = ex["existing"]["tests"] + ex["new"]["tests"]
+            ex["tests_passed"] = max(0, ex["existing"]["tests"] - ex["existing"]["failures"] - ex["existing"]["errors"] - ex["existing"]["skipped"]) \
+                + max(0, ex["new"]["tests"] - ex["new"]["failures"] - ex["new"]["errors"] - ex["new"]["skipped"])
+            ex["ok"] = bool(ex["existing"]["ok"] and ex["new"]["ok"])
+        elif isinstance(marker, dict):
+            ex["runner_error"] = marker.get("error") or "the test runner failed while loading the tests"
+        else:
+            ex["missing_marker"] = True
+            if not ex["runner_error"]:
+                ex["runner_error"] = f"the test runner gave no result (exit code {proc.returncode})"
+        return ex
+    finally:
+        ex["duration_ms"] = int(round((time.perf_counter() - t0) * 1000))
+        try:
+            shutil.rmtree(work, ignore_errors=True)
+        except Exception:
+            pass
+        ex["temp_removed"] = not work.exists()
+
+
+def evaluate_s2_item(item, answer, temp_root=None, timeout=None):
+    """Take the code out of the reply and run the item's hidden tests against it for real."""
+    files, extraction = extract_s2_files(answer, item)
+    ex = run_s2_tests(item, files, temp_root=temp_root, timeout=timeout)
+    out_files = []
+    for f in files:
+        code = str(f.get("code") or "")
+        out_files.append({"name": f.get("name"), "code": code[:4000], "chars": len(code),
+                          "sha256": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                          "labelled": bool(f.get("labelled")),
+                          "duplicate_unlabelled": bool(f.get("duplicate_unlabelled"))})
+    return {"extraction": extraction, "files": out_files, "execution": ex}
+
+
+def score_s2_item(item, result):
+    """Score one S2 item from the real test execution evidence. Pass needs every check to pass."""
+    item = item or {}
+    result = result or {}
+    s2 = result.get("s2") if isinstance(result.get("s2"), dict) else {}
+    ex = s2.get("execution") if isinstance(s2.get("execution"), dict) else {}
+    checks = []
+    info = {"job": item.get("job"), "kind": item.get("kind"),
+            "configuration": result.get("configuration") or "full_stack",
+            "extraction": s2.get("extraction"), "execution": _s2_exec_brief(ex)}
+
+    def add(name, ok, stage, component, expected=None, observed=None, reason=""):
+        checks.append(_chk(name, ok, stage, component, expected, observed, reason))
+
+    if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
+        err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
+                                          ("item refused to answer" if result.get("refused") else "item failed")))
+        is_tool = result.get("error_kind") == "tool"
+        add("item_finished", False, "tool_result" if is_tool else "tool_call", "tool_service",
+            "the item completes", _clip(err, 240), "the item did not finish: " + _clip(err, 160))
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+    files = [f for f in (s2.get("files") or []) if isinstance(f, dict)]
+    main_file = item.get("main_file") or "solution.py"
+    add("code_submitted", bool(files), "model_answer", "model_coding",
+        {"files": [main_file]},
+        {"extraction": s2.get("extraction") or "none", "files": [f.get("name") for f in files]},
+        "the reply had no Python code block to test")
+    if files:
+        add("files_in_safe_folder", not ex.get("invalid_files"), "model_answer", "instruction",
+            {"safe_names": True}, {"invalid_files": ex.get("invalid_files") or []},
+            "the reply named an unsafe file path")
+        add("tests_untouched", not ex.get("test_file_tampered"), "model_answer", "instruction",
+            {"tests_written_by_harness": True}, {"tampered": bool(ex.get("test_file_tampered"))},
+            "the reply tried to send its own test file")
+        add("forbidden_files_unchanged", not ex.get("forbidden_changed"), "model_answer", "instruction",
+            {"forbidden_files": sorted((item.get("forbidden_files") or {}).keys())},
+            {"changed": ex.get("forbidden_changed") or []},
+            "the reply changed a file the item said to leave unchanged")
+        if item.get("protected_functions"):
+            add("protected_functions_unchanged", not ex.get("protected_changed"), "model_answer", "instruction",
+                {"keep": [p.get("name") for p in item.get("protected_functions") or []]},
+                {"changed": ex.get("protected_changed") or []},
+                "the reply changed a function the item said to keep exactly as it was")
+        add("syntax_ok", not ex.get("syntax_error"), "model_answer", "model_coding",
+            {"syntax": "valid Python"}, {"syntax_error": ex.get("syntax_error_text")},
+            "the submitted code has a syntax error: " + _clip(ex.get("syntax_error_text") or "", 160))
+        if not ex.get("syntax_error"):
+            ran_ok = bool(ex.get("ran")) and not ex.get("timed_out")
+            timed_out = bool(ex.get("timed_out"))
+            add("tests_ran", ran_ok, "model_answer", "model_coding",
+                {"ran": True, "timeout_s": S2_TEST_TIMEOUT_S},
+                {"ran": ex.get("ran"), "timed_out": timed_out, "returncode": ex.get("returncode"),
+                 "runner_error": ex.get("runner_error"), "missing_marker": ex.get("missing_marker")},
+                (f"the hidden tests did not finish in {S2_TEST_TIMEOUT_S:g} s and the child process was killed")
+                if timed_out else
+                ("the test runner did not start the tests: " + _clip(ex.get("runner_error") or "no result from the runner", 160)))
+            if ran_ok:
+                old = ex.get("existing") if isinstance(ex.get("existing"), dict) else {}
+                new = ex.get("new") if isinstance(ex.get("new"), dict) else {}
+                tail = _clip(_s2_tail(ex.get("output"), 500), 500)
+                old_bad = int(old.get("failures") or 0) + int(old.get("errors") or 0) + int(old.get("skipped") or 0)
+                new_bad = int(new.get("failures") or 0) + int(new.get("errors") or 0) + int(new.get("skipped") or 0)
+                add("existing_tests", bool(old.get("ok")), "model_answer", "model_coding",
+                    {"existing_tests": "all pass"},
+                    {"tests": old.get("tests"), "failures": old.get("failures"), "errors": old.get("errors"),
+                     "skipped": old.get("skipped"), "output_tail": tail},
+                    f"the existing tests no longer pass: {old_bad} of {old.get('tests')} did not pass")
+                add("new_tests", bool(new.get("ok")), "model_answer", "model_coding",
+                    {"new_tests": "all pass"},
+                    {"tests": new.get("tests"), "failures": new.get("failures"), "errors": new.get("errors"),
+                     "skipped": new.get("skipped"), "output_tail": tail},
+                    f"the new hidden tests did not pass: {new_bad} of {new.get('tests')} did not pass")
+    return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
+
+def self_test_s2_item(item, temp_root=None, timeout=None):
+    """Run the reference answer (must pass) and a wrong answer (must fail) through the real test runner."""
+    ref = (item.get("reference_files") or {}).get("solution.py") or ""
+    good_answer = "### FILE: solution.py\n```python\n" + ref.rstrip("\n") + "\n```\n"
+    good = evaluate_s2_item(item, good_answer, temp_root=temp_root, timeout=timeout)
+    good_sc = score_s2_item(item, {"configuration": "model_only", "answer": good_answer, "s2": good})
+    bad_answer = "### FILE: solution.py\n```python\ndef wrong_name():\n    return None\n```\n"
+    bad = evaluate_s2_item(item, bad_answer, temp_root=temp_root, timeout=timeout)
+    bad_sc = score_s2_item(item, {"configuration": "model_only", "answer": bad_answer, "s2": bad})
+    return {"item_id": item.get("id"), "job": item.get("job"),
+            "ref_passed": bool(good_sc["passed"]), "ref_score": good_sc.get("score"),
+            "ref_checks_failed": [c["name"] for c in good_sc["checks"] if not c["ok"]],
+            "ref_tests": (good.get("execution") or {}).get("tests_total"),
+            "ref_output_tail": _s2_tail((good.get("execution") or {}).get("output"), 300),
+            "bad_passed": bool(bad_sc["passed"]), "bad_score": bad_sc.get("score"),
+            "bad_component": (bad_sc.get("failure") or {}).get("component"),
+            "bad_checks_failed": [c["name"] for c in bad_sc["checks"] if not c["ok"]],
+            "bad_output_tail": _s2_tail((bad.get("execution") or {}).get("output"), 300),
+            "bad_execution": _s2_exec_brief(bad.get("execution") or {})}
+
+
 def _finalize(item, checks, result, gold=None, info=None):
     fails = [c for c in checks if not c["ok"]]
     failure = None
@@ -662,9 +1793,11 @@ def _finalize(item, checks, result, gold=None, info=None):
 
 
 def score_item(suite_id, item, result):
-    if suite_id != S3_SUITE_ID:
-        raise ValueError(f"unknown diagnostic suite {suite_id!r}")
-    return score_s3_item(item, result)
+    if suite_id == S3_SUITE_ID:
+        return score_s3_item(item, result)
+    if suite_id == S2_SUITE_ID:
+        return score_s2_item(item, result)
+    raise ValueError(f"unknown diagnostic suite {suite_id!r}")
 
 
 # ---------- summaries, failure map and plain words ----------
@@ -857,12 +1990,31 @@ def render_markdown(rec):
             lines.append("")
         rows = r.get("rows") if isinstance(r.get("rows"), list) else []
         if rows:
-            lines += ["### Items", "", "| Item | Job | Passed | Failure | Answer preview |", "| --- | --- | --- | --- | --- |"]
+            has_tests = any(isinstance(row.get("execution"), dict) for row in rows)
+            if has_tests:
+                lines += ["### Items", "", "| Item | Job | Passed | Failure | Tests | Answer preview |", "| --- | --- | --- | --- | --- | --- |"]
+            else:
+                lines += ["### Items", "", "| Item | Job | Passed | Failure | Answer preview |", "| --- | --- | --- | --- | --- |"]
             for row in rows:
                 comp = ((row.get("failure") or {}).get("component") or "")
-                lines.append(f"| {row.get('item_id')} | {row.get('job')} | {'yes' if row.get('passed') else 'no'} | "
-                             f"{comp or 'none'} | {str(row.get('answer') or '').replace('|', '/')[:80]} |")
+                ans = str(row.get("answer") or "").replace("|", "/")[:80]
+                if has_tests:
+                    ex = row.get("execution") if isinstance(row.get("execution"), dict) else {}
+                    tcell = (f"{ex.get('tests_passed')} of {ex.get('tests_total')}" if ex.get("ran")
+                             else ("timeout" if ex.get("timed_out") else ("syntax error" if ex.get("syntax_error") else "not run")))
+                    lines.append(f"| {row.get('item_id')} | {row.get('job')} | {'yes' if row.get('passed') else 'no'} | "
+                                 f"{comp or 'none'} | {tcell} | {ans} |")
+                else:
+                    lines.append(f"| {row.get('item_id')} | {row.get('job')} | {'yes' if row.get('passed') else 'no'} | "
+                                 f"{comp or 'none'} | {ans} |")
             lines.append("")
+            failed_out = [row for row in rows if not row.get("passed") and str(row.get("test_output") or "").strip()]
+            if failed_out:
+                lines += ["### Test output for failed items", ""]
+                for row in failed_out[:12]:
+                    tail = _clip(str(row.get("test_output") or "")[-400:], 400)
+                    lines.append(f"- {row.get('item_id')}: {tail}")
+                lines.append("")
     lines += ["Per-item transcripts (check list, failure object, tool calls, stack block) are in responses.jsonl. "
               "Old runs are never overwritten.", ""]
     return "\n".join(lines)
