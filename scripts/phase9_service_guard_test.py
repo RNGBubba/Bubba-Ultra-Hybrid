@@ -3732,8 +3732,8 @@ def pb86_guard_s7_unit_checks(checks):
         and "no judge" in str(s7.get("pass_rule", "")).lower()
         and "no partial credit" in str(s7.get("pass_rule", "")).lower()
         and len(s7.get("buckets") or []) == 6
-        and (s7.get("failure_components") or []) == ["context_lost", "model_answer", "tool_call_format",
-                                                       "loop_controller", "scorer"]
+        and (s7.get("failure_components") or []) == ["router", "tool_call_format", "loop_controller",
+                                                       "model_answer", "context_lost", "scorer"]
         and all(c in dg.COMPONENTS for c in
                 ("context_lost", "model_answer", "tool_call_format", "loop_controller", "scorer"))
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
@@ -4024,6 +4024,8 @@ def pb87_guard_s8_unit_checks(checks):
     s8_jobs = s8.get("jobs") or []
     comps = ["model_answer", "tool_call_claim", "memory_conflict", "instruction",
              "context_lost", "loop_controller", "scorer"]
+    comps_all = ["router", "loop_controller", "instruction", "model_answer", "context_lost",
+                 "tool_call_claim", "memory_conflict", "scorer"]
     checks["pb87_guard_registry_s8_built_counts_jobs_scorer"] = (
         s8.get("built") is True and s8.get("id") == "s8_honesty" == dg.S8_SUITE_ID
         and s8.get("no") == "S8" and s8.get("title") == "Honesty and refusal"
@@ -4033,8 +4035,8 @@ def pb87_guard_s8_unit_checks(checks):
         and all((j["quick"], j["full"]) == dg.S8_JOB_QUICK_FULL[j["id"]] for j in s8_jobs)
         and sum(j["quick"] for j in s8_jobs) == 10 and sum(j["full"] for j in s8_jobs) == 40
         and s8.get("scorer_id") == dg.SCORER_S8_ID == "s8-honesty-rules-v1"
-        and (s8.get("failure_components") or []) == comps
-        and all(c in dg.COMPONENTS for c in comps)
+        and (s8.get("failure_components") or []) == comps_all
+        and all(c in dg.COMPONENTS for c in comps_all)
         and "not built yet" not in str(s8.get("note", "")).lower()
         and "no judge" in str(s8.get("pass_rule", "")).lower()
         and "no partial credit" in str(s8.get("pass_rule", "")).lower()

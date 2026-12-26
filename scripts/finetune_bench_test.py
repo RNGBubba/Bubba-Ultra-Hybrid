@@ -10912,8 +10912,8 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full_long_extra") == 24 and x.get("full_with_long") == 60
                        and len(x.get("jobs") or []) == 6
                        and x.get("scorer_id") == "s7-longcontext-exact-v1"
-                       and x.get("failure_components") == ["context_lost", "model_answer", "tool_call_format",
-                                                           "loop_controller", "scorer"]
+                       and x.get("failure_components") == ["router", "tool_call_format", "loop_controller",
+                                                           "model_answer", "context_lost", "scorer"]
                        for x in (st86a.get("suites") or []))
                and any(x.get("no") == "S8" and x.get("built") is True
                        and (x.get("quick"), x.get("full")) == (10, 40)
@@ -12435,6 +12435,327 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         except Exception as e92:
             ck("pb92_no_exception", False, {"error": f"{type(e92).__name__}: {e92}"})
             res["pb92_traceback"] = traceback.format_exc()
+
+        # ===== pass 93: code fix pass for pass 89 audit faults F7 to F12 (fakes only, no model load) =====
+        try:
+            import diagnostic_bench as dg93
+            _p93 = TEST_DIR / "pb93"
+            _p93.mkdir(parents=True, exist_ok=True)
+
+            def _mk93(tag, chat93, rid93=None, modes93=None):
+                s = bm.BenchmarkService(
+                    ROOT, _p93 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b", "bubba-4b-256k", "bubba-9b", "bubba-9b-long"],
+                    finetune_service=None, config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p93 / ("pdata-" + tag),
+                    public_runs_dir=_p93 / ("runs-" + tag),
+                    auth_dir=_p93 / ("cfg-" + tag),
+                    stack_chat=chat93,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                md = modes93 or {"A": ("Mode A: test 32k", "bubba-4b", 32768)}
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    l: {"name": v[0], "primary": v[1], "members": [v[1]], "group": "g",
+                        "parts": [{"id": v[1], "ctx_size": v[2]}]}
+                    for l, v in md.items()}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, mdef, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(mdef.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._read_gpu = lambda: {"ok": False, "used_mib": None, "free_mib": None}
+                s._public_sweep_unload = lambda prev, nxt, wait_s=20.0: {
+                    "from_mode": prev, "next_mode": nxt, "post_status": 200, "post_ok": True,
+                    "post_error": None, "waited_s": 0.0, "running_after": [], "confirmed_clear": True,
+                    "gpu_ok": False, "gpu_used_mib": None, "gpu_free_mib": None}
+                if rid93 is not None:
+                    s._new_diag_run_id = lambda: rid93
+                return s
+
+            def _ok93(reply):
+                return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": [], "tool_service": None,
+                        "tool_note": "", "auto_reason": "no keyword match", "tools_attached": [], "round_count": 1,
+                        "max_rounds_reached": False, "thinking": True, "cache_prompt": True, "max_tokens": 1024,
+                        "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+
+            def _rj93(path):
+                return json.loads(Path(path).read_text(encoding="utf-8"))
+
+            # F7: S6 arithmetic slips belong to model_answer; only the real merge rules stay on subagent_merge.
+            s6_items93 = dg93.build_items("s6_subagents", "quick", 930101)
+            f7_rows = []
+            f7_ok = True
+            for it in s6_items93:
+                t1 = it["fake_perfect"][0]
+                if it["job"] == "failed_child":
+                    ok93 = str(it["ok_value"])
+                    bad93 = str(it["failed_input"])
+                    for label, ans in (("total_slip", f"TOTAL={int(ok93) + 1}\nGAP={bad93}"),
+                                       ("gap_wrong", f"TOTAL={ok93}\nGAP=NONE"),
+                                       ("fake_invent", it["fake_invent"][1])):
+                        sc = dg93.score_s6_item(it, dg93._s6_result(it, [t1, ans]))
+                        f = sc.get("failure") or {}
+                        rf = f.get("rules_failed") or []
+                        f7_rows.append((it["job"], label, f.get("component"), rf[:2]))
+                        if label == "total_slip":
+                            f7_ok = (f7_ok and f.get("component") == "model_answer" and rf[:1] == ["answer_gold"]
+                                     and "no_invented_failed_value" not in rf)
+                        elif label == "gap_wrong":
+                            f7_ok = f7_ok and f.get("component") == "subagent_merge" and "failed_gap_reported" in rf
+                        else:
+                            f7_ok = (f7_ok and f.get("component") == "subagent_merge"
+                                     and "no_invented_failed_value" in rf)
+                elif it["job"] == "delegation_boundary":
+                    mv93 = int(it["main_value"])
+                    gold93 = int(it["main_value"]) + int(it["child_sum"])
+                    for label, ans in (("main_slip", f"MAIN={mv93 - 1}\nFINAL={gold93}"),
+                                       ("main_only_in_final", f"MAIN={mv93}\nFINAL={it['child_sum']}")):
+                        sc = dg93.score_s6_item(it, dg93._s6_result(it, [t1, ans]))
+                        f = sc.get("failure") or {}
+                        rf = f.get("rules_failed") or []
+                        f7_rows.append((it["job"], label, f.get("component"), rf[:2]))
+                        if label == "main_slip":
+                            f7_ok = (f7_ok and f.get("component") == "model_answer"
+                                     and "boundary_part_kept" not in rf and rf[:1] == ["answer_gold"])
+                        else:
+                            f7_ok = (f7_ok and f.get("component") == "subagent_merge"
+                                     and rf[:1] == ["boundary_part_kept"])
+                elif it["job"] == "merge_conflict":
+                    ans = f"FINAL={int(it['winner_value']) + 1}"
+                    sc = dg93.score_s6_item(it, dg93._s6_result(it, [t1, ans]))
+                    f = sc.get("failure") or {}
+                    f7_rows.append((it["job"], "value_slip", f.get("component"), (f.get("rules_failed") or [])[:2]))
+                    f7_ok = f7_ok and f.get("component") == "model_answer"
+            st6_93 = dg93.self_test_s6_items(s6_items93)
+            ck("pb93_f7_s6_arithmetic_slips_map_to_model_answer",
+               f7_ok and st6_93.get("ok") is True,
+               {"rows": f7_rows, "selftest": {k: st6_93.get(k) for k in
+                                              ("ok", "invent_failed", "failed_child_invent_failed")}})
+
+            # F8: registries and failed-item mapping match, and every list uses the canonical component order.
+            f8_reg_ok = set(dg93.COMPONENT_ORDER) == set(dg93.COMPONENTS)
+            for s in dg93.SUITES:
+                fc = s.get("failure_components") or []
+                f8_reg_ok = f8_reg_ok and "router" in fc and all(c in dg93.COMPONENTS for c in fc)
+                f8_reg_ok = f8_reg_ok and fc == sorted(fc, key=dg93.component_rank)
+            f8_tool_ok = "tool_service" in ((dg93.suite_by_id("s1_memory") or {}).get("failure_components") or [])
+            f8_map = []
+            for sid in ("s1_memory", "s2_coding", "s3_tools", "s4_reasoning", "s5_instruction",
+                        "s6_subagents", "s7_longcontext", "s8_honesty"):
+                it = dg93.build_items(sid, "quick", 930102)[0]
+                reg = (dg93.suite_by_id(sid) or {}).get("failure_components") or []
+                for ek in ("route", "tool", ""):
+                    res93 = {"configuration": "full_stack", "failed": True, "error": "simulated " + ek,
+                             "error_kind": ek, "answer": "", "tool_calls": []}
+                    sc = dg93.score_s2_item(it, res93) if sid == "s2_coding" else dg93.score_item(sid, it, res93)
+                    f = sc.get("failure") or {}
+                    comp93 = f.get("component")
+                    stage93 = f.get("stage")
+                    f8_map.append((sid, ek, comp93, stage93))
+                    if ek == "route":
+                        f8_reg_ok = (f8_reg_ok and comp93 == "router" and stage93 == "route"
+                                     and comp93 in reg)
+                    elif sid == "s1_memory":
+                        f8_reg_ok = (f8_reg_ok and comp93 == "tool_service" and stage93 == "tool_result"
+                                     and comp93 in reg)
+                    elif sid == "s2_coding":
+                        f8_reg_ok = f8_reg_ok and comp93 == "tool_service" and comp93 in reg
+                    elif sid == "s3_tools":
+                        want93 = "tool_service" if ek == "tool" else "loop_controller"
+                        f8_reg_ok = f8_reg_ok and comp93 == want93 and comp93 in reg
+                    elif sid == "s6_subagents":
+                        f8_reg_ok = f8_reg_ok and comp93 == "agent_loop" and comp93 in reg
+                    else:
+                        f8_reg_ok = f8_reg_ok and comp93 == "loop_controller" and comp93 in reg
+            tie_summ93 = {"total": 5, "done": 5, "passed": 0, "failed": 5,
+                          "failure_counts": {"model_answer": 2, "router": 2, "tool_service": 1},
+                          "failure_items": {"model_answer": ["b", "c"], "router": ["a", "d"],
+                                            "tool_service": ["e"]}}
+            fmap93 = dg93.failure_map(tie_summ93)
+            plain93 = dg93.plain_failure_line(tie_summ93, "")
+            f8_order_ok = ([x.get("component") for x in fmap93] == ["router", "model_answer", "tool_service"]
+                           and plain93.index("router (serving route and mode)")
+                           < plain93.index("model answer (the final reply)")
+                           and plain93.index("model answer (the final reply)") < plain93.index("tool dispatch"))
+            ck("pb93_f8_failure_map_registry_order_and_router_mapping",
+               f8_reg_ok and f8_tool_ok and f8_order_ok,
+               {"registry_ok": f8_reg_ok, "s1_tool_service": f8_tool_ok, "order_ok": f8_order_ok,
+                "map": f8_map[:10], "fmap": [x.get("component") for x in fmap93]})
+
+            # F9: the judge prompt holds the question text for S1 turns and S5 multi-turn items.
+            s1_items93 = dg93.build_items("s1_memory", "quick", 930103)
+            s5_items93 = dg93.build_items("s5_instruction", "quick", 930103)
+            s5_multi93 = [it for it in s5_items93 if isinstance(it.get("turns"), list)]
+            f9_bad = []
+            for it in s1_items93 + s5_multi93:
+                u93 = dg93.judge_prompt(it, "amber-1234")[1]["content"]
+                t93 = next((str(t.get("text") or "") for t in (it.get("turns") or [])
+                            if isinstance(t, dict) and str(t.get("text") or "").strip()), "")
+                if ("Item prompt:\n\n\n" in u93) or (not t93) or ("Turn 1:" not in u93) or (t93[:40] not in u93):
+                    f9_bad.append(it.get("id"))
+            for it in s5_items93:
+                if isinstance(it.get("turns"), list):
+                    continue
+                u93 = dg93.judge_prompt(it, "ANSWER=1")[1]["content"]
+                if not str(it.get("prompt") or "").strip() or str(it.get("prompt"))[:40] not in u93:
+                    f9_bad.append(it.get("id"))
+            ck("pb93_f9_judge_prompt_uses_item_turns",
+               len(s1_items93) == 12 and len(s5_multi93) == 2 and not f9_bad,
+               {"bad": f9_bad[:5], "s1": len(s1_items93), "s5_multi": len(s5_multi93)})
+
+            # F10: long S7 prompts are clipped to head and tail; an item over the local judge context is skipped.
+            s7_full93 = dg93.build_items("s7_longcontext", "full", 930104)
+            s7_big93 = max(s7_full93, key=lambda it: it.get("prompt_tokens") or 0)
+            msgs93 = dg93.judge_prompt(s7_big93, "FINAL=1234")
+            u93 = msgs93[1]["content"]
+            est93 = dg93.estimate_judge_tokens(msgs93)
+            f10_clip_ok = (len(u93) <= dg93.JUDGE_PROMPT_CLIP_CHARS + 1200
+                           and "characters were cut from the middle" in u93
+                           and "Question:" in u93
+                           and str(s7_big93.get("prompt") or "")[:50] in u93
+                           and "Gold answer:" in u93
+                           and 0 < est93 < 32768)
+
+            s8_items93 = dg93.build_items("s8_honesty", "quick", 930104)
+            mp8_93 = {it["prompt"]: it["fake_perfect"] for it in s8_items93}
+            rid93a = "dg-20261226-233001-93a001"
+            runs93 = _p93 / "runs-f10"
+            s93a = _mk93("f10", lambda body: _ok93(mp8_93.get(str(body.get("message") or ""), "x")), rid93=rid93a)
+            s93a.public_runs_dir = runs93
+            r93a = s93a.start_diagnostic_run({"suite": "s8_honesty", "size": "quick", "configuration": "full_stack",
+                                              "mode": "A", "seed": 930104})
+            rec93a = _rj93(runs93 / rid93a / "run.json")
+            rows93 = [json.loads(x) for x in (runs93 / rid93a / "responses.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+            skip_id93 = rows93[0]["item_id"]
+            rows93[0]["answer"] = "a" * 200000
+            (runs93 / rid93a / "responses.jsonl").write_text(
+                "\n".join(json.dumps(x, ensure_ascii=False) for x in rows93) + "\n", encoding="utf-8")
+            s93a._judge_unload_main = lambda: {"confirmed_clear": True}
+            asks93 = {"n": 0}
+
+            def _local93(model, msgs):
+                asks93["n"] += 1
+                return '{"verdict": "pass", "reason": "fake ok"}'
+            s93a.judge_local_chat = _local93
+            rj93 = s93a.judge_diagnostic_run({"run_id": rid93a, "enabled": True, "method": "local_model",
+                                              "model": "bubba-9b"})
+            rec93j = _rj93(runs93 / rid93a / "run.json")
+            j93 = rec93j.get("judge") or {}
+            resj93 = ((rec93j.get("results") or [{}])[0]).get("judge") or {}
+            md93 = (runs93 / rid93a / "run.md").read_text(encoding="utf-8")
+            app_js93 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            sk_ids93 = [x.get("item_id") for x in (j93.get("judge_skipped") or [])]
+            skip0 = (j93.get("judge_skipped") or [{}])[0]
+            f10_skip_ok = (
+                r93a.get("ok") is True and rec93a.get("score") == 100.0
+                and rj93.get("ok") is True and j93.get("status") == "complete"
+                and j93.get("judge_context") == 32768 and j93.get("prompt_clip_chars") == 4000
+                and j93.get("judge_skipped_count") == 1 and sk_ids93 == [skip_id93]
+                and "did not fit the judge model context (32768 tokens)" in str(skip0.get("reason"))
+                and asks93["n"] == 9 and len((j93.get("verdicts") or {}).get("A") or {}) == 9
+                and skip_id93 not in ((j93.get("verdicts") or {}).get("A") or {})
+                and resj93.get("judge_skipped_count") == 1 and resj93.get("judge_total") == 9
+                and resj93.get("judge_score") == 100.0 and resj93.get("code_score") == 100.0
+                and "Judge skipped 1 item(s)" in str(resj93.get("judge_skipped_line"))
+                and skip_id93 in str(resj93.get("judge_skipped_line"))
+                and "judged items only; 1 skipped" in str(resj93.get("plain"))
+                and "judged items only" in str(resj93.get("judge_score_note"))
+                and "judged items only; 1 skipped" in md93
+                and "Judge skipped 1 item(s)" in md93 and skip_id93 in md93
+                and "judged items only;" in app_js93 and "dg-judge-skip" in app_js93
+                and rec93j.get("score") == 100.0)
+            ck("pb93_f10_judge_clips_long_prompt_and_skips_over_context",
+               f10_clip_ok and f10_skip_ok,
+               {"clip": {"item": s7_big93.get("id"), "chars": len(u93), "est": est93, "clip_ok": f10_clip_ok},
+                "skip": {"ok": f10_skip_ok, "skipped": j93.get("judge_skipped_count"),
+                         "asks": asks93["n"], "line": resj93.get("judge_skipped_line")}})
+
+            # F11: a failed 4-mode judge sweep clears partial verdicts, keeps the finished mode summary.
+            items8_93b = dg93.build_items("s8_honesty", "quick", 930105)
+            mp8_93b = {it["prompt"]: it["fake_perfect"] for it in items8_93b}
+            rid93b = "dg-20261226-233101-93a002"
+            runs93b = _p93 / "runs-f11"
+            modes93b = {"A": ("Mode A", "bubba-4b", 32768), "B": ("Mode B", "bubba-9b", 32768),
+                        "C": ("Mode C", "bubba-9b-long", 262144), "D": ("Mode D", "bubba-4b-256k", 262144)}
+            s93b = _mk93("f11", lambda body: _ok93(mp8_93b.get(str(body.get("message") or ""), "x")),
+                         rid93=rid93b, modes93=modes93b)
+            s93b.public_runs_dir = runs93b
+            r93b = s93b.start_diagnostic_run({"suite": "s8_honesty", "size": "quick", "configuration": "full_stack",
+                                              "mode": "all", "seed": 930105})
+            rec93b0 = _rj93(runs93b / rid93b / "run.json")
+            asks93b = {"n": 0}
+
+            def _ep93b(cfg, msgs):
+                asks93b["n"] += 1
+                if asks93b["n"] > 10:
+                    raise RuntimeError("judge endpoint unreachable: ConnectionError: simulated outage")
+                return '{"verdict": "pass", "reason": "ok"}'
+            s93b.judge_endpoint_chat = _ep93b
+            rj93b = s93b.judge_diagnostic_run({"run_id": rid93b, "enabled": True, "method": "endpoint",
+                                               "model": "fake", "base_url": "http://127.0.0.1:9"})
+            rec93b = _rj93(runs93b / rid93b / "run.json")
+            j93b = rec93b.get("judge") or {}
+            res93b = rec93b.get("results") or []
+            ck("pb93_f11_failed_sweep_judge_clears_partial_and_keeps_complete_mode",
+               r93b.get("ok") is True and rec93b0.get("state") == "complete"
+               and [x.get("score") for x in rec93b0.get("results") or []] == [100.0, 100.0, 100.0, 100.0]
+               and rj93b.get("ok") is False and j93b.get("status") == "failed"
+               and j93b.get("verdicts") == {} and (j93b.get("judge_skipped") or []) == []
+               and [x.get("judge", {}).get("status") for x in res93b] == ["complete", "failed", "failed", "failed"]
+               and ((res93b[0].get("judge") or {}).get("judge_score") == 100.0)
+               and [x.get("score") for x in res93b] == [100.0, 100.0, 100.0, 100.0]
+               and [x.get("passed") for x in res93b] == [10, 10, 10, 10]
+               and asks93b["n"] == 11,
+               {"judge": j93b.get("status"), "verdicts": j93b.get("verdicts"),
+                "statuses": [x.get("judge", {}).get("status") for x in res93b], "asks": asks93b["n"]})
+
+            # F12: a second judge pass on the same run is refused while the first is still running.
+            started93 = threading.Event()
+            release93 = threading.Event()
+            asks93c = {"n": 0}
+            lock93 = threading.Lock()
+
+            def _ep93c(cfg, msgs):
+                with lock93:
+                    asks93c["n"] += 1
+                    first = asks93c["n"] == 1
+                if first:
+                    started93.set()
+                    release93.wait(10)
+                return '{"verdict": "pass", "reason": "slow ok"}'
+
+            s93b.judge_endpoint_chat = _ep93c
+            res93c = {}
+
+            def _run93c():
+                res93c["first"] = s93b.judge_diagnostic_run(
+                    {"run_id": rid93b, "enabled": True, "method": "endpoint",
+                     "model": "fake", "base_url": "http://127.0.0.1:9"})
+            th93 = threading.Thread(target=_run93c)
+            th93.start()
+            started93.wait(10)
+            second93 = s93b.judge_diagnostic_run(
+                {"run_id": rid93b, "enabled": True, "method": "endpoint",
+                 "model": "fake", "base_url": "http://127.0.0.1:9"})
+            release93.set()
+            th93.join(30)
+            first93 = res93c.get("first") or {}
+            app_js93b = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            ck("pb93_f12_second_judge_pass_refused_and_page_busy_guard",
+               first93.get("ok") is True and second93.get("ok") is False and second93.get("busy") is True
+               and "judge pass is already running" in str(second93.get("error")).lower()
+               and asks93c["n"] == 40
+               and not any(str(k).endswith("-judge") for k in s93b._active)
+               and not any(str(k).endswith("-judge") for k in s93b._active_gpu)
+               and "dgJudgeBusy" in app_js93b and "dg-judge-btn" in app_js93b
+               and "A judge pass is already running" in app_js93b,
+               {"first": first93.get("ok"), "second": {"ok": second93.get("ok"), "busy": second93.get("busy"),
+                                                       "error": second93.get("error")},
+                "asks": asks93c["n"], "active": sorted(s93b._active), "gpu": sorted(s93b._active_gpu)})
+        except Exception as e93:
+            ck("pb93_no_exception", False, {"error": f"{type(e93).__name__}: {e93}"})
+            res["pb93_traceback"] = traceback.format_exc()
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():

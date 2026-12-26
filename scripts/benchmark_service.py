@@ -3900,6 +3900,12 @@ class BenchmarkService:
                 "key_used": key_used, "gap_threshold_points": thr,
                 "prompt_version": dg.JUDGE_PROMPT_VERSION, "temperature": dg.JUDGE_TEMPERATURE}
 
+    def _judge_context_size(self, judge_cfg):
+        """Context size of a local judge model from llama-swap.yaml; None for an endpoint or unknown model."""
+        if judge_cfg.get("method") != "local_model":
+            return None
+        return self._diag_ctx_from_swap(judge_cfg.get("model"))
+
     def _judge_unload_main(self):
         """Unload the main model through llama-swap and confirm /running is empty before a local judge loads."""
         base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
@@ -4001,12 +4007,15 @@ class BenchmarkService:
                     rows.append(row)
         method = judge_cfg.get("method")
         model = judge_cfg.get("model")
+        judge_ctx = self._judge_context_size(judge_cfg)
         base = {"enabled": True, "method": method, "method_label": dg.judge_method_label(method),
                 "model": model, "base_url": (judge_cfg.get("base_url") or "") if method == "endpoint" else "",
                 "key_used": bool(judge_cfg.get("key_used")), "prompt_version": dg.JUDGE_PROMPT_VERSION,
                 "temperature": dg.JUDGE_TEMPERATURE,
                 "gap_threshold_points": judge_cfg.get("gap_threshold_points", dg.JUDGE_GAP_POINTS_DEFAULT),
-                "created": now_iso(), "verdicts": {}, "plain_code_is_score": dg.PLAIN_CODE_IS_SCORE}
+                "created": now_iso(), "verdicts": {}, "plain_code_is_score": dg.PLAIN_CODE_IS_SCORE,
+                "judge_context": judge_ctx, "prompt_clip_chars": dg.JUDGE_PROMPT_CLIP_CHARS,
+                "judge_skipped": [], "judge_skipped_count": 0}
         unloaded_main = None
         unloaded_after = None
         try:
@@ -4018,6 +4027,7 @@ class BenchmarkService:
                                        "(llama-swap /running is not empty), so two models would share the card. "
                                        f"The code score is unchanged.")
             results = record.get("results") if isinstance(record.get("results"), list) else []
+            all_skipped = []
             for r in results:
                 if not isinstance(r, dict):
                     continue
@@ -4026,12 +4036,22 @@ class BenchmarkService:
                 order = {it.get("id"): idx for idx, it in enumerate(items) if isinstance(it, dict)}
                 mode_rows.sort(key=lambda row: order.get(row.get("item_id"), 999999))
                 verdicts = {}
+                skipped = []
                 for row in mode_rows:
                     iid = row.get("item_id")
                     item = by_id.get(iid)
                     if not item:
                         continue
                     msgs = dg.judge_prompt(item, row.get("answer") or "")
+                    est = dg.estimate_judge_tokens(msgs)
+                    if judge_ctx and est + dg.JUDGE_OUTPUT_TOKENS > judge_ctx:
+                        why = (f"the clipped prompt plus the saved answer still did not fit the judge "
+                               f"model context ({judge_ctx} tokens)")
+                        sk = {"item_id": iid, "status": "judge_skipped", "reason": why,
+                              "estimated_tokens": est, "judge_context": judge_ctx}
+                        skipped.append(sk)
+                        all_skipped.append(dict(sk, mode=k or "model_only"))
+                        continue
                     raw = self._judge_ask(judge_cfg, msgs)
                     parsed = dg.parse_judge_reply(raw)
                     verdicts[iid] = {"passed": bool(parsed["passed"]), "verdict": parsed["verdict"],
@@ -4044,9 +4064,12 @@ class BenchmarkService:
                                      "job": row.get("job") or item.get("job") or ""}
                 summary = dg.build_judge_mode_summary(items, mode_rows, verdicts, judge_cfg,
                                                       code_score=r.get("score"),
-                                                      threshold=judge_cfg.get("gap_threshold_points"))
+                                                      threshold=judge_cfg.get("gap_threshold_points"),
+                                                      skipped=skipped)
                 r["judge"] = summary
                 base["verdicts"][k or "model_only"] = verdicts
+            base["judge_skipped"] = all_skipped
+            base["judge_skipped_count"] = len(all_skipped)
             if method == "local_model":
                 un2 = self._judge_unload_main()
                 unloaded_after = bool(un2.get("confirmed_clear"))
@@ -4066,13 +4089,19 @@ class BenchmarkService:
                 kind = "judge_unload_failed"
             else:
                 kind = "judge_error"
+            base["verdicts"] = {}
+            base["judge_skipped"] = []
+            base["judge_skipped_count"] = 0
             base.update({"status": "failed", "error": err, "error_kind": kind,
                          "unloaded_main": unloaded_main, "unloaded_after": unloaded_after,
                          "plain": f"Judge pass failed: {err} {dg.PLAIN_CODE_IS_SCORE}"})
             record["judge"] = base
             for r in (record.get("results") if isinstance(record.get("results"), list) else []):
-                if isinstance(r, dict):
-                    r["judge"] = {"status": "failed", "method": method,
+                if not isinstance(r, dict):
+                    continue
+                if isinstance(r.get("judge"), dict) and r["judge"].get("status") == "complete":
+                    continue
+                r["judge"] = {"status": "failed", "method": method,
                                   "method_label": dg.judge_method_label(method), "model": model,
                                   "prompt_version": dg.JUDGE_PROMPT_VERSION,
                                   "temperature": dg.JUDGE_TEMPERATURE,
@@ -4102,24 +4131,29 @@ class BenchmarkService:
         if not judge_cfg.get("enabled"):
             raise ValueError("Turn the judge on first: pick local_model or endpoint, give the model name "
                              "(and base URL for endpoint), then press the judge button. Nothing was changed.")
-        locked = False
-        if judge_cfg.get("method") == "local_model":
-            try:
-                self._register_run(run_id + "-judge", False)
-                locked = True
-            except BenchmarkBusy as e:
+        key = run_id + "-judge"
+        with self._active_cond:
+            if key in self._active:
                 return {"ok": False, "busy": True,
-                        "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
-                                 "the judge did not run and the code score is unchanged.",
-                        "reasons": [str(e)]}
+                        "error": f"A judge pass is already running for run {run_id} ({key}). Wait for it "
+                                 "to finish; the judge did not run and the code score is unchanged.",
+                        "reasons": [f"judge pass already running for {run_id}"]}
+            self._active.add(key)
         try:
+            if judge_cfg.get("method") == "local_model":
+                try:
+                    self._register_run(key, False)
+                except BenchmarkBusy as e:
+                    return {"ok": False, "busy": True,
+                            "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                                     "the judge did not run and the code score is unchanged.",
+                            "reasons": [str(e)]}
             record = self._judge_saved_run_on_disk(run_dir, judge_cfg)
         finally:
-            if locked:
-                with self._active_cond:
-                    self._active.discard(run_id + "-judge")
-                    self._active_gpu.discard(run_id + "-judge")
-                    self._active_cond.notify_all()
+            with self._active_cond:
+                self._active.discard(key)
+                self._active_gpu.discard(key)
+                self._active_cond.notify_all()
         j = record.get("judge") or {}
         ok = j.get("status") == "complete"
         out = {"ok": ok, "run": record, "judge": j,

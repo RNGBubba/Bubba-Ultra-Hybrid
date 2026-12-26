@@ -65,6 +65,7 @@ const state = {
   pbRunsBusy: false,
   pbStartBusy: false,
   pbLoaded: false,
+  dgJudgeBusy: false,
   fd: { data: null, busy: false, kind: '', message: '', messageError: false, keyBusy: false, note: '', noteError: false },
   siteClosing: false,
   siteClosed: false
@@ -3283,12 +3284,13 @@ function renderDiagResult() {
       const vals = el('div', { class: 'dg-judge-vals' });
       vals.append(el('span', { class: 'dg-judge-val' }, 'W/O Judge: ' + ((jg && typeof jg.code_score === 'number') ? pbFmt(jg.code_score) + '%' : (typeof r.score === 'number' ? pbFmt(r.score) + '%' : 'not scored'))));
       if (jg && jg.status === 'complete' && typeof jg.judge_score === 'number') {
-        vals.append(el('span', { class: 'dg-judge-val' }, 'With Judge: ' + pbFmt(jg.judge_score) + '%'));
+        vals.append(el('span', { class: 'dg-judge-val' }, 'With Judge: ' + pbFmt(jg.judge_score) + '% (judged items only; ' + Number(jg.judge_skipped_count || 0) + ' skipped)'));
         vals.append(el('span', {}, 'Agreement: ' + pbFmt(jg.agreement_rate) + '% (' + jg.agreement_count + ' of ' + jg.judge_total + ' items)'));
       }
       jbox.append(vals);
       if (jg) {
         jbox.append(el('p', { class: 'ft-hint' }, 'Running way: ' + (jg.method_label || jg.method || 'judge') + (jg.model ? ' · judge model ' + jg.model : '') + ' · prompt ' + (jg.prompt_version || '') + ' · temperature ' + jg.temperature));
+        if (jg.judge_skipped_line) jbox.append(el('p', { class: 'ft-hint dg-judge-skip' }, jg.judge_skipped_line));
         if (jg.status === 'failed') jbox.append(el('p', { class: 'dg-plain is-bad' }, 'Judge pass failed: ' + (jg.error || 'unknown error') + '. The code score above is unchanged.'));
         if (jg.gap) {
           const gapBox = el('div', { class: 'dg-judge-gap' });
@@ -3350,7 +3352,7 @@ function renderDiagRuns() {
     const acts = el('div', { class: 'dg-suite-actions' });
     acts.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => { state.dgSeq = run.run_id; renderDiag(); } }, 'Show result'));
     if (run.resumable) acts.append(el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => startDiagRun(run.run_id) }, 'Resume'));
-    if (run.state === 'complete') acts.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => startDiagJudge(run.run_id) }, run.judge && run.judge.status === 'complete' ? 'Re-run judge on this run' : 'Run judge on this run'));
+    if (run.state === 'complete') acts.append(el('button', { class: 'btn btn-ghost btn-xs dg-judge-btn', type: 'button', disabled: !!state.dgJudgeBusy, onclick: () => startDiagJudge(run.run_id) }, run.judge && run.judge.status === 'complete' ? 'Re-run judge on this run' : 'Run judge on this run'));
     art.append(acts);
     box.append(art);
   }
@@ -3423,9 +3425,12 @@ async function startDiagRun(resumeId) {
 
 async function startDiagJudge(runId) {
   if (!runId) return;
+  if (state.dgJudgeBusy) { showToast('A judge pass is already running. Wait for it to finish.', true); return; }
   const jbody = dgJudgeBody();
   if (!jbody.enabled) { showToast('Turn on the optional judge checkbox and pick a judge way and model first.', true); return; }
   const status = $('#dg-run-status');
+  state.dgJudgeBusy = true;
+  Array.from(document.querySelectorAll('.dg-judge-btn')).forEach(b => { b.disabled = true; });
   if (status) status.textContent = 'Running the judge on the saved answers of ' + runId + '...';
   try {
     const res = await fetchJson('/api/benchmarks/diagnostic/judge', {
@@ -3444,6 +3449,8 @@ async function startDiagJudge(runId) {
     showToast(data.error || e.message || 'Judge request failed.', true);
     if (status) status.textContent = data.error || e.message || 'Judge request failed.';
   } finally {
+    state.dgJudgeBusy = false;
+    Array.from(document.querySelectorAll('.dg-judge-btn')).forEach(b => { b.disabled = false; });
     await loadDiagBench();
   }
 }

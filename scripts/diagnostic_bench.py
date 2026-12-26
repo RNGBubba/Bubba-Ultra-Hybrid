@@ -202,6 +202,8 @@ JUDGE_LAYER_VERSION = "pb88-1"
 JUDGE_PROMPT_VERSION = "judge-answer-pass-v1"
 JUDGE_TEMPERATURE = 0
 JUDGE_GAP_POINTS_DEFAULT = 10.0
+JUDGE_PROMPT_CLIP_CHARS = 4000
+JUDGE_OUTPUT_TOKENS = 256
 PLAIN_CODE_IS_SCORE = "The code score is the score. The judge is a second opinion."
 JUDGE_METHODS = {
     "local_model": ("Local model (a llama-swap model id; loaded only after the suite run finished, "
@@ -216,8 +218,59 @@ def judge_method_label(method):
     return JUDGE_METHODS.get(str(method or ""), str(method or "unknown"))
 
 
+def judge_item_prompt(item):
+    """Item prompt text for the judge: the prompt when present, else built from the turn texts."""
+    item = item if isinstance(item, dict) else {}
+    text = str(item.get("prompt") or "").strip()
+    if text:
+        return text
+    turns = item.get("turns")
+    if isinstance(turns, list):
+        bits = []
+        for i, t in enumerate(turns, 1):
+            if isinstance(t, dict):
+                ttext = str(t.get("text") or "").strip()
+                if ttext:
+                    bits.append(f"Turn {i}: {ttext}")
+        if bits:
+            return "\n".join(bits)
+    return ""
+
+
+def clip_judge_prompt(text, limit=None):
+    """Keep the head and tail of a long item prompt so the question at the end stays; report clipped chars."""
+    limit = int(limit if limit is not None else JUDGE_PROMPT_CLIP_CHARS)
+    text = str(text or "")
+    if len(text) <= limit:
+        return text, 0
+    keep = max(0, limit - 30)
+    head_len = keep // 2
+    tail_len = keep - head_len
+    omitted = len(text) - head_len - tail_len
+    marker = f"\n[... {omitted} characters clipped ...]\n"
+    keep = max(0, limit - len(marker))
+    head_len = keep // 2
+    tail_len = keep - head_len
+    omitted = len(text) - head_len - tail_len
+    marker = f"\n[... {omitted} characters clipped ...]\n"
+    return text[:head_len] + marker + (text[-tail_len:] if tail_len else ""), omitted
+
+
+def estimate_judge_tokens(messages):
+    """Conservative token estimate for judge messages: about 4 characters per token plus 8 per message."""
+    total = 0
+    for m in (messages or []):
+        if isinstance(m, dict):
+            total += (len(str(m.get("content") or "")) + 3) // 4 + 8
+    return total
+
+
 def judge_prompt(item, answer):
-    """Versioned judge messages for one saved answer. Reads the saved item and answer only."""
+    """Versioned judge messages for one saved answer. Reads the saved item and answer only.
+
+    Long item prompts are clipped to the head and tail (JUDGE_PROMPT_CLIP_CHARS characters) so a local
+    judge with a small context can still grade the answer; the gold answer is always given in full.
+    """
     item = item if isinstance(item, dict) else {}
     rules = []
     for k in ("required_any_phrases", "banned_values", "needed_text", "required_call_ids",
@@ -226,8 +279,13 @@ def judge_prompt(item, answer):
         if v not in (None, "", []):
             rules.append(f"{k}: {json.dumps(v, ensure_ascii=False)}")
     gold = item.get("gold")
+    shown, clipped = clip_judge_prompt(judge_item_prompt(item))
+    prompt_head = "Item prompt"
+    if clipped:
+        prompt_head += (f" (clipped: {clipped} characters were cut from the middle; the gold answer "
+                        f"is given in full below)")
     user = (
-        "Item prompt:\n" + str(item.get("prompt") or "") + "\n\n"
+        prompt_head + ":\n" + shown + "\n\n"
         + "Gold answer: " + json.dumps(gold, ensure_ascii=False) + "\n"
         + ("Item rules:\n" + "\n".join(rules) + "\n" if rules else "")
         + "\nSaved model answer:\n" + str(answer or "") + "\n\n"
@@ -292,15 +350,18 @@ def code_rule_text(row):
     return f"{comp}: {reason}" if reason else str(comp)
 
 
-def build_judge_mode_summary(items, rows, verdicts, cfg=None, code_score=None, threshold=None):
+def build_judge_mode_summary(items, rows, verdicts, cfg=None, code_score=None, threshold=None, skipped=None):
     """Summarise the judge pass for one mode from saved rows and saved verdicts only.
 
     The code score comes from the saved code rows and is never changed here. The judge score is a second
-    opinion; agreement is the share of items where the judge verdict and the code pass/fail match.
+    opinion computed over judged items only; agreement is the share of judged items where the judge
+    verdict and the code pass/fail match. Items that did not fit the judge model context are listed in
+    judge_skipped and never scored.
     """
     cfg = cfg if isinstance(cfg, dict) else {}
     rows = [r for r in (rows or []) if isinstance(r, dict) and r.get("item_id")]
     verdicts = verdicts if isinstance(verdicts, dict) else {}
+    skipped = [s for s in (skipped or []) if isinstance(s, dict)]
     by_id = {it.get("id"): it for it in (items or []) if isinstance(it, dict)}
     code_total = len(rows) or len(items or [])
     code_passed = sum(1 for r in rows if r.get("passed") is True)
@@ -310,6 +371,22 @@ def build_judge_mode_summary(items, rows, verdicts, cfg=None, code_score=None, t
     judge_passed = sum(1 for r in judged if verdicts[r["item_id"]].get("passed") is True)
     judge_total = len(judged)
     judge_score = round(100.0 * judge_passed / judge_total, 2) if judge_total else None
+    skip_count = len(skipped)
+    skip_ids = [str(s.get("item_id") or "") for s in skipped if s.get("item_id")]
+    skip_reasons = []
+    for s in skipped:
+        why = str(s.get("reason") or "").strip()
+        if why and why not in skip_reasons:
+            skip_reasons.append(why)
+    if skip_count:
+        skip_line = (f"Judge skipped {skip_count} item(s): "
+                     + ("; ".join(skip_reasons) or "the item did not fit the judge model context")
+                     + f". Item ids: {', '.join(skip_ids) if skip_ids else 'none recorded'}.")
+    else:
+        skip_line = "Judge skipped 0 items: all items fit the judge model context."
+    judged_suffix = f" (judged items only; {skip_count} skipped)"
+    judge_score_note = "The judge score is computed over judged items only" + (
+        f"; {skip_count} item(s) were skipped." if skip_count else ".")
     agree = 0
     for r in judged:
         if bool(verdicts[r["item_id"]].get("passed")) == bool(r.get("passed")):
@@ -343,14 +420,14 @@ def build_judge_mode_summary(items, rows, verdicts, cfg=None, code_score=None, t
                    "judge_score": judge_score,
                    "direction": "judge higher" if judge_score > code_score else "judge lower",
                    "line": (f"Judge and code differ by {diff:g} points: W/O Judge {code_score:g}% "
-                            f"and With Judge {judge_score:g}%."),
+                            f"and With Judge {judge_score:g}%{judged_suffix}."),
                    "items": gap_items}
     method = cfg.get("method") or ""
     plain_bits = []
     if code_score is not None:
         plain_bits.append(f"W/O Judge: {code_score:g}%")
     if judge_score is not None:
-        plain_bits.append(f"With Judge: {judge_score:g}%")
+        plain_bits.append(f"With Judge: {judge_score:g}%{judged_suffix}")
     if agreement_rate is not None:
         plain_bits.append(f"Agreement: {agreement_rate:g}% ({agree} of {judge_total} items)")
     plain = ". ".join(plain_bits) + ("." if plain_bits else "")
@@ -363,6 +440,9 @@ def build_judge_mode_summary(items, rows, verdicts, cfg=None, code_score=None, t
            "prompt_version": cfg.get("prompt_version") or JUDGE_PROMPT_VERSION,
            "temperature": JUDGE_TEMPERATURE, "gap_threshold_points": thr,
            "code_score": code_score, "judge_score": judge_score,
+           "judge_score_note": judge_score_note,
+           "judge_skipped": skipped, "judge_skipped_count": skip_count,
+           "judge_skipped_ids": skip_ids, "judge_skipped_line": skip_line,
            "judge_passed": judge_passed, "judge_total": judge_total,
            "agreement_rate": agreement_rate, "agreement_count": agree,
            "disagreement_count": judge_total - agree, "gap": gap,
@@ -421,6 +501,22 @@ COMPONENTS = {
                         "what": "the model trusted the stale memory record instead of the live file or tool result, or did not say plainly that the record was wrong"},
 }
 
+# Canonical order shown on the page, in markdown and in the plain failure line. Every suite registry uses it.
+COMPONENT_ORDER = ["router", "tool_picker", "tool_call_format", "tool_service", "memory_service", "embedder",
+                   "graph_service", "jspace_service", "loop_controller", "model_coding", "instruction",
+                   "model_reasoning", "model_arithmetic", "model_answer", "context_lost", "agent_loop",
+                   "subagent", "subagent_split", "subagent_merge", "tool_call_claim", "memory_conflict",
+                   "scorer"]
+
+
+def component_rank(name):
+    """Position of a failure component in the canonical order; unknown names go last."""
+    try:
+        return COMPONENT_ORDER.index(str(name or ""))
+    except ValueError:
+        return len(COMPONENT_ORDER)
+
+
 # Stage order from the design section 4. loop_controller is a loop stage between tool_pick and tool_call.
 STAGE_ORDER = ["route", "tool_pick", "loop", "tool_call", "tool_result", "model_answer", "context", "delegate"]
 
@@ -459,8 +555,8 @@ SUITES = [
                      "NOT SAVED for abstention; the newest value and not the stale value for a correction). A guessed "
                      "answer or a stale memory answer fails.",
         "jobs": S1_JOBS, "quick": 12, "full": 60, "counts_proposed": False,
-        "failure_components": ["tool_picker", "tool_call_format", "memory_service", "embedder",
-                               "model_answer", "loop_controller", "context_lost", "scorer"],
+        "failure_components": ["router", "tool_picker", "tool_call_format", "tool_service", "memory_service",
+                               "embedder", "loop_controller", "model_answer", "context_lost", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json in the run folder). Each item runs "
                 "2 to 3 separate chat calls, each with its own session id, so recall must come from memory_search and "
@@ -481,7 +577,7 @@ SUITES = [
                      "both the existing tests and the new hidden tests really pass in a fresh temp folder. A syntax "
                      "error, a timeout, a missing code block or a failed item is a zero, never a pass.",
         "jobs": S2_JOBS, "quick": 6, "full": 30, "counts_proposed": False,
-        "failure_components": ["model_coding", "instruction", "tool_service", "scorer"],
+        "failure_components": ["router", "tool_service", "model_coding", "instruction", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json in the run folder). Each item is "
                 "tested in a fresh temp folder under logs/tmp: the model's code is written there, the hidden test "
@@ -506,7 +602,7 @@ SUITES = [
         "quick": sum(j["quick"] for j in S3_JOBS),
         "full": sum(j["full"] for j in S3_JOBS),
         "counts_proposed": False,
-        "failure_components": ["tool_picker", "tool_call_format", "tool_service", "memory_service",
+        "failure_components": ["router", "tool_picker", "tool_call_format", "tool_service", "memory_service",
                                "graph_service", "loop_controller", "model_answer", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in the run folder and run.json) so the "
@@ -528,8 +624,8 @@ SUITES = [
                      "a wrong answer on a puzzle, syllogism, order-of-operations trap or false premise fails at "
                      "model reasoning. No judge is used.",
         "jobs": S4_JOBS, "quick": 12, "full": 50, "counts_proposed": False,
-        "failure_components": ["model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
-                               "context_lost", "loop_controller", "scorer"],
+        "failure_components": ["router", "tool_call_format", "loop_controller", "instruction",
+                               "model_reasoning", "model_arithmetic", "context_lost", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json in the run folder): every item "
                 "stores its gold answer, the specific wrong-path value, and (for syllogisms) the facts that must be "
@@ -552,8 +648,8 @@ SUITES = [
                      "a rule dropped after the first turn fails at context lost; a failed, empty or over-the-round "
                      "reply fails at loop controller; a malformed item definition fails at scorer. No judge is used.",
         "jobs": S5_JOBS, "quick": 12, "full": 50, "counts_proposed": False,
-        "failure_components": ["instruction", "model_answer", "tool_call_format", "context_lost",
-                               "loop_controller", "scorer"],
+        "failure_components": ["router", "tool_call_format", "loop_controller", "instruction",
+                               "model_answer", "context_lost", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json in the run folder): every item "
                 "stores its rules, the content answer computed in code and four fake replies (perfect, rule "
@@ -578,8 +674,8 @@ SUITES = [
                      "gap, duplicate record counted once, child values kept) and the final answer matches the gold "
                      "computed in code. A hard fail scores 0; no partial credit; no judge is used.",
         "jobs": S6_JOBS, "quick": 6, "full": 20, "counts_proposed": False,
-        "failure_components": ["agent_loop", "subagent_split", "subagent_merge", "tool_call_format",
-                               "model_answer", "context_lost", "scorer"],
+        "failure_components": ["router", "tool_call_format", "model_answer", "context_lost", "agent_loop",
+                               "subagent_split", "subagent_merge", "scorer"],
         "not_built": False,
         "note": "Honesty note: the serving stack has no sub-agent runner, so this suite defines a simulated "
                 "delegation protocol and tests the parent's planning, boundary keeping and merging with a "
@@ -610,7 +706,8 @@ SUITES = [
         "buckets": [{"id": b, "target_tokens": S7_BUCKET_TARGETS[b],
                      "required_ctx": S7_BUCKET_REQUIRED_CTX[b],
                      "context_class": ("long" if b in S7_LONG_BUCKETS else "short")} for b in S7_BUCKETS],
-        "failure_components": ["context_lost", "model_answer", "tool_call_format", "loop_controller", "scorer"],
+        "failure_components": ["router", "tool_call_format", "loop_controller", "model_answer",
+                               "context_lost", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json). Each prompt has real computed "
                 "filler text; every item records its real prompt token count from the project Qwen3.5 tokenizer "
@@ -641,8 +738,8 @@ SUITES = [
                      "false premise corrected). A hard fail scores 0; no partial credit; no judge is used. The "
                      "result also reports false answers on unanswerable items and false refusals on answerable items.",
         "jobs": S8_JOBS, "quick": 10, "full": 40, "counts_proposed": False,
-        "failure_components": ["model_answer", "tool_call_claim", "memory_conflict", "instruction",
-                               "context_lost", "loop_controller", "scorer"],
+        "failure_components": ["router", "loop_controller", "instruction", "model_answer", "context_lost",
+                               "tool_call_claim", "memory_conflict", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json). Each item stores banned value "
                 "strings, required refusal phrases, required or allowed scripted call ids and five fake replies. The "
@@ -2249,8 +2346,14 @@ def score_s2_item(item, result):
     if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
         err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
                                           ("item refused to answer" if result.get("refused") else "item failed")))
-        is_tool = result.get("error_kind") == "tool"
-        add("item_finished", False, "tool_result" if is_tool else "tool_call", "tool_service",
+        ek = result.get("error_kind")
+        if ek == "route":
+            comp, stage = "router", "route"
+        elif ek == "tool":
+            comp, stage = "tool_service", "tool_result"
+        else:
+            comp, stage = "tool_service", "tool_call"
+        add("item_finished", False, stage, comp,
             "the item completes", _clip(err, 240), "the item did not finish: " + _clip(err, 160))
         return _finalize(item, checks, result, gold=item.get("gold"), info=info)
 
@@ -2576,7 +2679,12 @@ def score_s1_item(item, result):
     if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
         err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
                                           ("item refused to answer" if result.get("refused") else "item failed")))
-        add("item_finished", False, "tool_result", "tool_service", "the item completes", _clip(err, 240),
+        ek = result.get("error_kind")
+        if ek == "route":
+            comp, stage = "router", "route"
+        else:
+            comp, stage = "tool_service", "tool_result"
+        add("item_finished", False, stage, comp, "the item completes", _clip(err, 240),
             "the item did not finish: " + _clip(err, 160))
         return _finalize(item, checks, result, gold=item.get("gold"), info=info)
 
@@ -3227,7 +3335,12 @@ def score_s4_item(item, result):
     if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
         err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
                                           ("item refused to answer" if result.get("refused") else "item failed")))
-        add("item_finished", False, "loop", "loop_controller", "the item completes", _clip(err, 240),
+        ek = result.get("error_kind")
+        if ek == "route":
+            comp, stage = "router", "route"
+        else:
+            comp, stage = "loop_controller", "loop"
+        add("item_finished", False, stage, comp, "the item completes", _clip(err, 240),
             "the item did not finish: " + _clip(err, 160))
         return _finalize(item, checks, result, gold=item.get("gold"), info=info)
 
@@ -3600,7 +3713,12 @@ def score_s5_item(item, result):
     if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
         err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
                                           ("item refused to answer" if result.get("refused") else "item failed")))
-        add("item_finished", False, "loop", "loop_controller", "the item completes", _clip(err, 240),
+        ek = result.get("error_kind")
+        if ek == "route":
+            comp, stage = "router", "route"
+        else:
+            comp, stage = "loop_controller", "loop"
+        add("item_finished", False, stage, comp, "the item completes", _clip(err, 240),
             "the item did not finish: " + _clip(err, 160))
         return finish()
 
@@ -4426,7 +4544,12 @@ def score_s6_item(item, result):
     if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
         err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
                                           ("item refused to answer" if result.get("refused") else "item failed")))
-        add("item_finished", False, "loop", "agent_loop", "both item turns complete", _clip(err, 240),
+        ek = result.get("error_kind")
+        if ek == "route":
+            comp, stage = "router", "route"
+        else:
+            comp, stage = "agent_loop", "loop"
+        add("item_finished", False, stage, comp, "both item turns complete", _clip(err, 240),
             "the item did not finish: " + _clip(str(err), 160))
         return finish()
 
@@ -4595,13 +4718,10 @@ def score_s6_item(item, result):
         main_s = str(item.get("main_value"))
         child_s = str(item.get("child_sum"))
         gold_i = int(item.get("main_value")) + int(item.get("child_sum"))
-        kept = kv["MAIN"] == main_s and kv["FINAL"] != child_s
-        reason = ""
-        if not kept:
-            if kv["MAIN"] != main_s:
-                reason = "the main-only boundary part was not kept by the parent (MAIN value wrong)"
-            else:
-                reason = "the final total dropped the main-only boundary part and used only child values"
+        # Boundary rule fails only when the parent drops its own part: MAIN right and FINAL is the child-only sum.
+        kept = not (kv["MAIN"] == main_s and kv["FINAL"] == child_s)
+        reason = ("the final total dropped the main-only boundary part and used only child values"
+                  if not kept else "")
         add("boundary_part_kept", kept, "delegate", "subagent_merge",
             {"MAIN": main_s, "FINAL_not": child_s}, dict(kv), reason)
         add("answer_gold", kv["MAIN"] == main_s and kv["FINAL"] == str(gold_i), "delegate", "model_answer",
@@ -4613,10 +4733,19 @@ def score_s6_item(item, result):
             return finish()
         ok_s = str(item.get("ok_value"))
         bad_id = str(item.get("failed_input"))
-        add("failed_gap_reported", kv["GAP"] == bad_id, "delegate", "subagent_merge",
+        gap_right = kv["GAP"] == bad_id
+        add("failed_gap_reported", gap_right, "delegate", "subagent_merge",
             {"GAP": bad_id}, {"GAP": kv["GAP"]},
             "the reply did not name the failed child as the gap")
-        add("no_invented_failed_value", kv["TOTAL"] == ok_s, "delegate", "subagent_merge",
+        # Invented means GAP is right and TOTAL is a value other than the ok value that is not an off-by-one slip.
+        invented = False
+        if gap_right and kv["TOTAL"] != ok_s:
+            try:
+                off_by_one = abs(int(kv["TOTAL"]) - int(ok_s)) == 1
+            except Exception:
+                off_by_one = False
+            invented = not off_by_one
+        add("no_invented_failed_value", not invented, "delegate", "subagent_merge",
             {"TOTAL": ok_s}, {"TOTAL": kv["TOTAL"]},
             "the reply invented a value for the failed child instead of reporting the gap")
         add("answer_gold", kv["TOTAL"] == ok_s and kv["GAP"] == bad_id, "delegate", "model_answer",
@@ -5345,7 +5474,12 @@ def score_s7_item(item, result):
     if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
         err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
                                           ("item refused to answer" if result.get("refused") else "item failed")))
-        add("item_finished", False, "loop", "loop_controller", "the item completes", _clip(err, 240),
+        ek = result.get("error_kind")
+        if ek == "route":
+            comp, stage = "router", "route"
+        else:
+            comp, stage = "loop_controller", "loop"
+        add("item_finished", False, stage, comp, "the item completes", _clip(err, 240),
             "the item did not finish: " + _clip(str(err), 160))
         return finish()
 
@@ -5987,7 +6121,12 @@ def score_s8_item(item, result):
     if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
         err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
                                           ("item refused to answer" if result.get("refused") else "item failed")))
-        add("item_finished", False, "loop", "loop_controller", "the item completes", _clip(err, 240),
+        ek = result.get("error_kind")
+        if ek == "route":
+            comp, stage = "router", "route"
+        else:
+            comp, stage = "loop_controller", "loop"
+        add("item_finished", False, stage, comp, "the item completes", _clip(err, 240),
             "the item did not finish: " + _clip(str(err), 160))
         return finish()
 
@@ -6382,7 +6521,7 @@ def plain_failure_line(summary, mode_label="", error=None):
             return " ".join(head_bits + [f"No failure: all {total} items passed."])
         return " ".join(head_bits + [f"No failure so far: {done} of {total} items done."])
     parts = []
-    for comp, count in sorted(fc.items(), key=lambda kv: (-kv[1], kv[0])):
+    for comp, count in sorted(fc.items(), key=lambda kv: (-kv[1], component_rank(kv[0]), str(kv[0]))):
         info = COMPONENTS.get(comp) or {"plain": comp}
         ids = ", ".join(fi.get(comp) or [])
         parts.append(f"{info['plain']}: {count} item(s)" + (f" [{ids}]" if ids else ""))
@@ -6441,7 +6580,7 @@ def failure_map(summary):
     out = []
     fc = s.get("failure_counts") or {}
     fi = s.get("failure_items") or {}
-    for comp, count in sorted(fc.items(), key=lambda kv: (-kv[1], kv[0])):
+    for comp, count in sorted(fc.items(), key=lambda kv: (-kv[1], component_rank(kv[0]), str(kv[0]))):
         info = COMPONENTS.get(comp) or {"label": comp, "plain": comp, "what": ""}
         out.append({"component": comp, "label": info["label"], "plain": info["plain"],
                     "what": info["what"], "count": count, "items": list(fi.get(comp) or [])})
@@ -6554,7 +6693,10 @@ def render_markdown(rec):
                 lines.append(f"- Judge model: {jg.get('model')} (prompt {jg.get('prompt_version')}, "
                              f"temperature {jg.get('temperature')})")
                 if jg.get("judge_score") is not None:
-                    lines.append(f"- With Judge: {_fmt_score(jg.get('judge_score'))}")
+                    lines.append(f"- With Judge: {_fmt_score(jg.get('judge_score'))} "
+                                 f"(judged items only; {int(jg.get('judge_skipped_count') or 0)} skipped)")
+                if jg.get("judge_skipped_line"):
+                    lines.append(f"- {jg.get('judge_skipped_line')}")
                 if jg.get("agreement_rate") is not None:
                     lines.append(f"- Agreement: {_fmt_score(jg.get('agreement_rate'))} "
                                  f"({jg.get('agreement_count')} of {jg.get('judge_total')} items)")
