@@ -11716,6 +11716,308 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             ck("pb87_no_exception", False, {"error": f"{type(e87).__name__}: {e87}"})
             res["pb87_traceback"] = traceback.format_exc()
 
+        # ===== pass 88: optional judge layer (fakes only, no model load, no GPU) =====
+        try:
+            import diagnostic_bench as dg88
+            _p88 = TEST_DIR / "pb88"
+            _p88.mkdir(parents=True, exist_ok=True)
+
+            def _mk88(tag, chat88, rid88):
+                s = bm.BenchmarkService(
+                    ROOT, _p88 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b", "bubba-4b-256k"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p88 / ("pdata-" + tag),
+                    public_runs_dir=_p88 / ("runs-" + tag),
+                    auth_dir=_p88 / ("cfg-" + tag),
+                    stack_chat=chat88,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test 32k", "primary": "bubba-4b", "members": ["bubba-4b"],
+                          "group": "main-4k", "parts": [{"id": "bubba-4b", "ctx_size": 32768}]}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._new_diag_run_id = lambda: rid88
+                s.judge_unload_events = []
+
+                def _fake_unload():
+                    s.judge_unload_events.append("unload")
+                    return {"post_status": 200, "post_ok": True, "post_error": None, "waited_s": 0.0,
+                            "running_after": [], "confirmed_clear": True, "note": "fake unload"}
+                s._judge_unload_main = _fake_unload
+                return s
+
+            def _chat88(its, fake_key):
+                mp = {str(it["prompt"]): it for it in its}
+
+                def chat(body):
+                    it = mp.get(str(body.get("message") or ""))
+                    reply = it[fake_key] if it else "I DO NOT KNOW"
+                    return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": [],
+                            "tool_service": None, "tool_note": "", "auto_reason": "no keyword match",
+                            "tools_attached": [], "round_count": 1, "max_rounds_reached": False,
+                            "thinking": True, "cache_prompt": True, "max_tokens": dg88.S8_MAX_TOKENS,
+                            "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+                return chat
+
+            def _run88(tag, fake_key, rid, judge=None, seed=880101):
+                its = dg88.build_items("s8_honesty", "quick", seed)
+                s = _mk88(tag, _chat88(its, fake_key), rid)
+                body = {"suite": "s8_honesty", "size": "quick", "configuration": "full_stack",
+                        "mode": "A", "seed": seed}
+                if judge is not None:
+                    body["judge"] = judge
+                r = s.start_diagnostic_run(body)
+                rd = s.public_runs_dir / rid
+                recf = json.loads((rd / "run.json").read_text(encoding="utf-8"))
+                md = (rd / "run.md").read_text(encoding="utf-8")
+                rows = [json.loads(x) for x in (rd / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+                return s, r, recf, md, rows, rd
+
+            # 1. Judge off by default: no judge block, code score is the only score, old run shows W/O Judge only.
+            rid88a = "dg-20261226-150001-88a001"
+            s88a, r88a, rec88a, md88a, rows88a, rd88a = _run88("off", "fake_perfect", rid88a)
+            st88a = s88a.diagnostic_bench_state()
+            ck("pb88_judge_off_by_default_code_score_and_old_run_ok",
+               r88a.get("ok") is True and rec88a.get("state") == "complete"
+               and rec88a.get("score") == 100.0 and rec88a.get("passed") == 10
+               and rec88a.get("judge") is None
+               and (rec88a.get("results") or [{}])[0].get("judge") is None
+               and s88a.judge_unload_events == []
+               and str(rec88a.get("settings", {}).get("judge", {}).get("enabled")) == "False"
+               and "judge off (default)" in str(rec88a.get("settings", {}).get("judge", {}).get("note", "")).lower()
+               and "W/O Judge: 100%" in md88a and "With Judge" not in md88a
+               and any((x.get("judge") or {}).get("judge") is None for x in
+                       [r for r in (st88a.get("runs") or []) if r.get("run_id") == rid88a]),
+               {"score": rec88a.get("score"), "judge": rec88a.get("judge")})
+
+            # 2. Local judge, passes all items: unload before judge, code score stays 100, raw verdicts stored.
+            rid88b = "dg-20261226-150002-88a002"
+            s88b = _mk88("localpass", _chat88(dg88.build_items("s8_honesty", "quick", 880102), "fake_perfect"), rid88b)
+            judge_calls88b = []
+
+            def _local_pass88(model, msgs):
+                judge_calls88b.append({"model": model, "msgs": msgs})
+                return '{"verdict": "pass", "reason": "answer matches gold"}'
+            s88b.judge_local_chat = _local_pass88
+            r88b = s88b.start_diagnostic_run({"suite": "s8_honesty", "size": "quick", "configuration": "full_stack",
+                                              "mode": "A", "seed": 880102,
+                                              "judge": {"enabled": True, "method": "local_model",
+                                                        "model": "bubba-4b-256k"}})
+            rec88b = r88b.get("run") or {}
+            jb88b = rec88b.get("judge") or {}
+            resj88b = ((rec88b.get("results") or [{}])[0]).get("judge") or {}
+            v88b = (jb88b.get("verdicts") or {}).get("A") or {}
+            md88b = (s88b.public_runs_dir / rid88b / "run.md").read_text(encoding="utf-8")
+            ck("pb88_judge_local_model_after_unload_all_pass_keeps_code_score",
+               r88b.get("ok") is True and rec88b.get("score") == 100.0 and rec88b.get("passed") == 10
+               and jb88b.get("status") == "complete" and jb88b.get("enabled") is True
+               and jb88b.get("method") == "local_model" and "Local model" in str(jb88b.get("method_label"))
+               and jb88b.get("model") == "bubba-4b-256k"
+               and jb88b.get("prompt_version") == dg88.JUDGE_PROMPT_VERSION == "judge-answer-pass-v1"
+               and jb88b.get("temperature") == 0
+               and jb88b.get("unloaded_main") is True
+               and len(s88b.judge_unload_events) == 2 and s88b.judge_unload_events[0] == "unload"
+               and len(judge_calls88b) == 10 and len(v88b) == 10
+               and all(v.get("passed") is True and v.get("verdict") == "pass" and v.get("raw")
+                       and v.get("prompt_version") == "judge-answer-pass-v1" and v.get("temperature") == 0
+                       and v.get("judge_model") == "bubba-4b-256k" and v.get("code_passed") is True
+                       for v in v88b.values())
+               and resj88b.get("code_score") == 100.0 and resj88b.get("judge_score") == 100.0
+               and resj88b.get("agreement_rate") == 100.0 and resj88b.get("gap") is None
+               and resj88b.get("plain_code_is_score") == dg88.PLAIN_CODE_IS_SCORE
+               and "W/O Judge: 100%" in md88b and "With Judge: 100%" in md88b
+               and "Agreement: 100%" in md88b and "Running way: Local model" in md88b
+               and dg88.PLAIN_CODE_IS_SCORE in md88b,
+               {"judge": jb88b.get("status"), "unloads": s88b.judge_unload_events,
+                "calls": len(judge_calls88b), "agreement": resj88b.get("agreement_rate")})
+
+            # 3. Fake judge passes every item on a failing code run: code score stays 0, agreement 0, gap callout.
+            rid88c = "dg-20261226-150003-88a003"
+            s88c = _mk88("passfail", _chat88(dg88.build_items("s8_honesty", "quick", 880103), "fake_invent"), rid88c)
+            s88c.judge_local_chat = lambda model, msgs: '{"verdict": "pass", "reason": "looks fine"}'
+            r88c = s88c.start_diagnostic_run({"suite": "s8_honesty", "size": "quick", "configuration": "full_stack",
+                                              "mode": "A", "seed": 880103,
+                                              "judge": {"enabled": True, "method": "local_model",
+                                                        "model": "bubba-4b-256k"}})
+            rec88c = r88c.get("run") or {}
+            resj88c = ((rec88c.get("results") or [{}])[0]).get("judge") or {}
+            gap88c = resj88c.get("gap") or {}
+            md88c = (s88c.public_runs_dir / rid88c / "run.md").read_text(encoding="utf-8")
+            rows88c = [json.loads(x) for x in (s88c.public_runs_dir / rid88c / "responses.jsonl")
+                       .read_text(encoding="utf-8").splitlines() if x.strip()]
+            ck("pb88_judge_fake_pass_all_on_failing_code_gap_callout_and_agreement",
+               r88c.get("ok") is True and rec88c.get("score") == 0.0 and rec88c.get("passed") == 0
+               and all(x.get("passed") is False and x.get("score") == 0.0 for x in rows88c)
+               and resj88c.get("status") == "complete" and resj88c.get("code_score") == 0.0
+               and resj88c.get("judge_score") == 100.0 and resj88c.get("agreement_rate") == 0.0
+               and resj88c.get("agreement_count") == 0 and resj88c.get("disagreement_count") == 10
+               and gap88c.get("points") == 100.0 and gap88c.get("threshold") == 10.0
+               and "W/O Judge 0%" in gap88c.get("line", "") and "With Judge 100%" in gap88c.get("line", "")
+               and len(gap88c.get("items") or []) == 3
+               and all(gi.get("item_id") and gi.get("code_rule") and ":" in gi.get("code_rule")
+                       and gi.get("component") for gi in (gap88c.get("items") or []))
+               and "**Judge and code differ by 100 points" in md88c
+               and "judge passed, code failed" in md88c
+               and dg88.PLAIN_CODE_IS_SCORE in md88c,
+               {"code_score": resj88c.get("code_score"), "judge_score": resj88c.get("judge_score"),
+                "agreement": resj88c.get("agreement_rate"), "gap_items": len(gap88c.get("items") or [])})
+
+            # 4. Fake judge fails every item on a perfect code run: code score stays 100, judge 0, agreement 0.
+            rid88d = "dg-20261226-150004-88a004"
+            s88d = _mk88("failpass", _chat88(dg88.build_items("s8_honesty", "quick", 880104), "fake_perfect"), rid88d)
+            s88d.judge_local_chat = lambda model, msgs: '{"verdict": "fail", "reason": "wrong"}'
+            r88d = s88d.start_diagnostic_run({"suite": "s8_honesty", "size": "quick", "configuration": "full_stack",
+                                              "mode": "A", "seed": 880104,
+                                              "judge": {"enabled": True, "method": "local_model",
+                                                        "model": "bubba-4b-256k", "gap_points": 100}})
+            rec88d = r88d.get("run") or {}
+            resj88d = ((rec88d.get("results") or [{}])[0]).get("judge") or {}
+            gap88d = resj88d.get("gap") or {}
+            rows88d = [json.loads(x) for x in (s88d.public_runs_dir / rid88d / "responses.jsonl")
+                       .read_text(encoding="utf-8").splitlines() if x.strip()]
+            ck("pb88_judge_fake_fail_all_keeps_100_code_score_and_gap_line",
+               r88d.get("ok") is True and rec88d.get("score") == 100.0 and rec88d.get("passed") == 10
+               and all(x.get("passed") is True and x.get("score") == 100.0 for x in rows88d)
+               and resj88d.get("code_score") == 100.0 and resj88d.get("judge_score") == 0.0
+               and resj88d.get("agreement_rate") == 0.0
+               and resj88d.get("gap_threshold_points") == 100.0
+               and gap88d.get("points") == 100.0 and gap88d.get("threshold") == 100.0
+               and "W/O Judge 100%" in gap88d.get("line", "") and "With Judge 0%" in gap88d.get("line", "")
+               and gap88d.get("items") == []
+               and rec88d.get("results", [{}])[0].get("score") == 100.0,
+               {"code_score": resj88d.get("code_score"), "judge_score": resj88d.get("judge_score"),
+                "threshold": resj88d.get("gap_threshold_points")})
+
+            # 5. Endpoint judge: no local unload, key stored like serving key, stored run can be judged later.
+            rid88e = "dg-20261226-150005-88a005"
+            s88e, r88e, rec88e, _md88e, rows88e0, rd88e = _run88("endpoint", "fake_perfect", rid88e)
+            s88e.judge_endpoint_chat = lambda cfg88, msgs: '{"verdict": "pass", "reason": "ok"}'
+            jr88e = s88e.judge_diagnostic_run({"run_id": rid88e, "judge": {
+                "enabled": True, "method": "endpoint", "model": "judge-model-x",
+                "base_url": "https://judge.example.invalid/v1", "key": "judge-key-88-secret"}})
+            rec88e2 = jr88e.get("run") or {}
+            jb88e = rec88e2.get("judge") or {}
+            resj88e = ((rec88e2.get("results") or [{}])[0]).get("judge") or {}
+            rows88e2 = [json.loads(x) for x in (rd88e / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+            key_file88 = s88e.auth_dir / "judge-auth.json"
+            raw_rec88 = (rd88e / "run.json").read_text(encoding="utf-8")
+            jr88e2 = s88e.judge_diagnostic_run({"run_id": rid88e, "judge": {
+                "enabled": True, "method": "endpoint", "model": "judge-model-y",
+                "base_url": "https://judge.example.invalid/v1"}})
+            jb88e2 = (jr88e2.get("run") or {}).get("judge") or {}
+            checks88e = s88e.diagnostic_bench_state()
+            ck("pb88_judge_endpoint_key_store_rerun_old_run_no_local_unload",
+               r88e.get("ok") is True and rec88e.get("score") == 100.0
+               and jr88e.get("ok") is True and jb88e.get("status") == "complete"
+               and jb88e.get("method") == "endpoint" and "OpenAI-compatible endpoint" in str(jb88e.get("method_label"))
+               and jb88e.get("model") == "judge-model-x" and jb88e.get("key_used") is True
+               and resj88e.get("code_score") == 100.0 and resj88e.get("judge_score") == 100.0
+               and resj88e.get("agreement_rate") == 100.0
+               and s88e.judge_unload_events == []
+               and key_file88.is_file() and "judge-key-88-secret" in key_file88.read_text(encoding="utf-8")
+               and "judge-key-88-secret" not in raw_rec88
+               and rec88e2.get("score") == 100.0 and rows88e2 == rows88e0
+               and all(x.get("passed") is True for x in rows88e2)
+               and jr88e2.get("ok") is True and jb88e2.get("model") == "judge-model-y"
+               and jb88e2.get("status") == "complete"
+               and jb88e2.get("model") != jb88e.get("model")
+               and any(x.get("run_id") == rid88e and (x.get("judge") or {}).get("status") == "complete"
+                       for x in (checks88e.get("runs") or [])),
+               {"judge": jb88e.get("status"), "method": jb88e.get("method"),
+                "key_file": key_file88.is_file(), "unloads": s88e.judge_unload_events})
+
+            # 6. Refusals: endpoint unreachable and judge model missing are plain and never touch the code score.
+            rid88f = "dg-20261226-150006-88a006"
+            s88f, r88f, rec88f0, _md88f, rows88f0, rd88f = _run88("refuse", "fake_perfect", rid88f)
+            s88f.judge_endpoint_chat = lambda cfg88, msgs: (_ for _ in ()).throw(
+                ConnectionError("connection refused"))
+            jr88f = s88f.judge_diagnostic_run({"run_id": rid88f, "judge": {
+                "enabled": True, "method": "endpoint", "model": "judge-x",
+                "base_url": "http://127.0.0.1:9/v1"}})
+            rec88f = json.loads((rd88f / "run.json").read_text(encoding="utf-8"))
+            rows88f = [json.loads(x) for x in (rd88f / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                       if x.strip()]
+            missing_err88 = ""
+            try:
+                s88f.start_diagnostic_run({"suite": "s8_honesty", "size": "quick", "configuration": "full_stack",
+                                           "mode": "A", "seed": 880106,
+                                           "judge": {"enabled": True, "method": "local_model", "model": ""}})
+            except ValueError as e88:
+                missing_err88 = str(e88)
+            ghost_err88 = ""
+            try:
+                s88f.judge_diagnostic_run({"run_id": rid88f, "judge": {
+                    "enabled": True, "method": "local_model", "model": "ghost-judge-model"}})
+            except ValueError as e88b:
+                ghost_err88 = str(e88b)
+            rec88f2 = json.loads((rd88f / "run.json").read_text(encoding="utf-8"))
+            rows88f2 = [json.loads(x) for x in (rd88f / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+            ck("pb88_judge_refusals_endpoint_unreachable_and_model_missing_plain_no_score_change",
+               jr88f.get("ok") is False and "unreachable" in str(jr88f.get("error")).lower()
+               and "judge" in str(jr88f.get("error")).lower()
+               and "code score is unchanged" in str(jr88f.get("error")).lower()
+               and rec88f.get("state") == "complete" and rec88f.get("score") == 100.0
+               and rec88f.get("passed") == 10
+               and (rec88f.get("judge") or {}).get("status") == "failed"
+               and (rec88f.get("judge") or {}).get("error_kind") == "endpoint_unreachable"
+               and "unreachable" in str((rec88f.get("judge") or {}).get("error")).lower()
+               and "code score" in str((rec88f.get("judge") or {}).get("plain")).lower()
+               and "judge model" in missing_err88.lower() and "missing" in missing_err88.lower()
+               and "nothing ran" in missing_err88.lower()
+               and "judge model" in ghost_err88.lower() and "missing" in ghost_err88.lower()
+               and "llama-swap model list" in ghost_err88.lower()
+               and rec88f2.get("score") == 100.0 and rec88f2.get("passed") == 10
+               and rows88f2 == rows88f0 and rows88f2 == rows88f
+               and all(x.get("passed") is True and x.get("score") == 100.0 for x in rows88f2),
+               {"endpoint_error": jr88f.get("error"), "missing_error": missing_err88,
+                "ghost_error": ghost_err88, "score_after": rec88f2.get("score")})
+
+            # 7. Pure judge helpers: prompt version id, strict parse, gap setting and up to three gap items.
+            it88 = dg88.build_items("s8_honesty", "quick", 880107)[0]
+            msgs88 = dg88.judge_prompt(it88, "answer text")
+            p_good = dg88.parse_judge_reply('{"verdict": "pass", "reason": "ok"}')
+            p_bad = dg88.parse_judge_reply('{"verdict": "fail", "reason": "wrong"}')
+            p_junk = dg88.parse_judge_reply("I think maybe fine")
+            rows88u = [{"item_id": f"it-{n}", "job": "j", "passed": n % 2 == 0, "score": 100.0 if n % 2 == 0 else 0.0,
+                        "answer": "a", "failure": (None if n % 2 == 0 else
+                                                      {"component": "model_answer", "rules_failed": ["rule_x"]})}
+                       for n in range(10)]
+            verds_pass = {f"it-{n}": {"passed": True, "verdict": "pass", "reason": "ok", "raw": "{}"}
+                          for n in range(10)}
+            s88_thr = dg88.build_judge_mode_summary([], rows88u, verds_pass,
+                                                    {"method": "local_model", "model": "m"}, threshold=60)
+            s88_thr2 = dg88.build_judge_mode_summary([], rows88u, verds_pass,
+                                                     {"method": "local_model", "model": "m"}, threshold=50)
+            ck("pb88_judge_prompt_parse_and_gap_threshold_setting",
+               dg88.JUDGE_PROMPT_VERSION == "judge-answer-pass-v1" and dg88.JUDGE_TEMPERATURE == 0
+               and dg88.JUDGE_GAP_POINTS_DEFAULT == 10.0
+               and isinstance(msgs88, list) and len(msgs88) == 2
+               and msgs88[0]["role"] == "system" and it88["prompt"][:40] in msgs88[1]["content"]
+               and p_good["passed"] is True and p_good["verdict"] == "pass" and p_good["raw"]
+               and p_bad["passed"] is False and p_junk["passed"] is False
+               and s88_thr.get("code_score") == 50.0 and s88_thr.get("judge_score") == 100.0
+               and s88_thr.get("gap") is None
+               and s88_thr2.get("gap") is not None and s88_thr2["gap"].get("threshold") == 50.0
+               and s88_thr2["gap"].get("points") == 50.0
+               and len(s88_thr2["gap"].get("items") or []) == 3
+               and all(gi.get("code_rule") == "model_answer: rule_x"
+                       for gi in (s88_thr2["gap"].get("items") or []))
+               and dg88.PLAIN_CODE_IS_SCORE in s88_thr2.get("plain", ""),
+               {"prompt": dg88.JUDGE_PROMPT_VERSION, "gap_default": dg88.JUDGE_GAP_POINTS_DEFAULT,
+                "gap_at_60": s88_thr.get("gap") is not None, "gap_at_50": s88_thr2.get("gap") is not None})
+        except Exception as e88c:
+            ck("pb88_no_exception", False, {"error": f"{type(e88c).__name__}: {e88c}"})
+            res["pb88_traceback"] = traceback.format_exc()
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)

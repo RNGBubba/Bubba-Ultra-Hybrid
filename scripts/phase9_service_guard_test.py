@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks); pb84_guard_s5_unit_checks(checks); pb85_guard_s6_unit_checks(checks); pb86_guard_s7_unit_checks(checks); pb87_guard_s8_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks); pb84_guard_s5_unit_checks(checks); pb85_guard_s6_unit_checks(checks); pb86_guard_s7_unit_checks(checks); pb87_guard_s8_unit_checks(checks); pb88_guard_optional_judge_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -4306,6 +4306,172 @@ def pb87_guard_s8_unit_checks(checks):
         and "def s8_rate_summary" in dg_src and "def _build_s8_items" in dg_src
         and "s8-honesty-rules-v1" in dg_src
         and "S8_JOB_QUICK_FULL" in dg_src and "S8_MAX_TOKENS = 1024" in dg_src)
+
+
+def pb88_guard_optional_judge_unit_checks(checks):
+    """Pass 88: optional judge layer: constants, prompt, parse, gap setting, no score change, wiring, refusals."""
+    import tempfile
+    from pathlib import Path
+    import diagnostic_bench as dg
+    root = Path(__file__).resolve().parent.parent
+    svc_src = (root / "scripts" / "benchmark_service.py").read_text(encoding="utf-8")
+    dg_src = (root / "scripts" / "diagnostic_bench.py").read_text(encoding="utf-8")
+    ws_src = (root / "scripts" / "website_service.py").read_text(encoding="utf-8")
+    auth_src = (root / "scripts" / "serving_auth.py").read_text(encoding="utf-8")
+    app_src = (root / "website" / "app.js").read_text(encoding="utf-8")
+    html_src = (root / "website" / "index.html").read_text(encoding="utf-8")
+    css_src = (root / "website" / "styles.css").read_text(encoding="utf-8")
+    gi_src = (root / ".gitignore").read_text(encoding="utf-8")
+
+    rows = [{"item_id": f"it-{n}", "job": "j", "passed": n < 5, "score": 100.0 if n < 5 else 0.0,
+             "answer": "a",
+             "failure": (None if n < 5 else {"component": "model_answer", "rules_failed": ["no_invented_value"]})}
+            for n in range(10)]
+    pass_verds = {f"it-{n}": {"passed": True, "verdict": "pass", "reason": "ok", "raw": "{}"}
+                  for n in range(10)}
+    fail_verds = {f"it-{n}": {"passed": False, "verdict": "fail", "reason": "bad", "raw": "{}"}
+                  for n in range(10)}
+    it0 = dg.build_items("s8_honesty", "quick", 880001)[0]
+    msgs = dg.judge_prompt(it0, "saved answer")
+    p_pass = dg.parse_judge_reply('{"verdict": "pass", "reason": "ok"}')
+    p_fail = dg.parse_judge_reply('{"verdict": "fail", "reason": "bad"}')
+    p_junk = dg.parse_judge_reply("no json at all")
+    # Rows with 5 code passes out of 10; a judge that passes all is 50 points apart at the default 10 setting.
+    sum_pass = dg.build_judge_mode_summary([], rows, pass_verds, {"method": "local_model", "model": "m"})
+    sum_fail = dg.build_judge_mode_summary([], rows, fail_verds, {"method": "endpoint", "model": "m",
+                                                                  "base_url": "http://x.test/v1"})
+    sum_high = dg.build_judge_mode_summary([], rows, pass_verds, {"method": "local_model", "model": "m"},
+                                          threshold=60)
+    sum_low = dg.build_judge_mode_summary([], rows, pass_verds, {"method": "local_model", "model": "m"},
+                                         threshold=50)
+    checks["pb88_guard_prompt_parse_and_gap_setting"] = (
+        dg.JUDGE_PROMPT_VERSION == "judge-answer-pass-v1" and dg.JUDGE_TEMPERATURE == 0
+        and dg.JUDGE_GAP_POINTS_DEFAULT == 10.0
+        and dg.PLAIN_CODE_IS_SCORE == "The code score is the score. The judge is a second opinion."
+        and "local_model" in dg.JUDGE_METHODS and "endpoint" in dg.JUDGE_METHODS
+        and "Local model" in dg.JUDGE_METHODS["local_model"]
+        and "OpenAI-compatible endpoint" in dg.JUDGE_METHODS["endpoint"]
+        and "no local model" in dg.JUDGE_METHODS["endpoint"]
+        and isinstance(msgs, list) and len(msgs) == 2 and msgs[0]["role"] == "system"
+        and it0["prompt"][:50] in msgs[1]["content"]
+        and p_pass["passed"] is True and p_pass["verdict"] == "pass" and p_pass["raw"]
+        and p_fail["passed"] is False and p_junk["passed"] is False
+        and sum_pass["code_score"] == 50.0 and sum_pass["judge_score"] == 100.0
+        and sum_pass["agreement_rate"] == 50.0
+        and sum_pass["gap"]["points"] == 50.0 and sum_pass["gap"]["threshold"] == 10.0
+        and "W/O Judge 50%" in sum_pass["gap"]["line"] and "With Judge 100%" in sum_pass["gap"]["line"]
+        and len(sum_pass["gap"]["items"]) == 3
+        and all(gi["code_rule"] == "model_answer: no_invented_value" for gi in sum_pass["gap"]["items"])
+        and sum_high["gap"] is None and sum_low["gap"] is not None
+        and sum_low["gap"]["threshold"] == 50.0
+        and dg.PLAIN_CODE_IS_SCORE in sum_pass["plain"] and dg.PLAIN_CODE_IS_SCORE in sum_fail["plain"])
+
+    rows_before = [dict(r) for r in rows]
+    checks["pb88_guard_judge_never_changes_code_score"] = (
+        sum_pass["code_score"] == 50.0 and sum_fail["code_score"] == 50.0
+        and sum_pass["judge_score"] == 100.0 and sum_fail["judge_score"] == 0.0
+        and sum_pass["code_score"] == sum_fail["code_score"] == 50.0
+        and rows == rows_before
+        and "r[\"judge\"] = summary" in svc_src
+        and "def build_judge_mode_summary" in dg_src
+        and "never changes the code score" in svc_src.lower()
+        and "PLAIN_CODE_IS_SCORE" in dg_src)
+
+    checks["pb88_guard_page_and_service_wiring"] = (
+        "dg-judge-on" in html_src and "dg-judge-method" in html_src and "dg-judge-model" in html_src
+        and "dg-judge-base" in html_src and "dg-judge-key" in html_src and "dg-judge-note" in html_src
+        and "off by default" in html_src and "W/O Judge" in html_src and "With Judge" in html_src
+        and "The code score is the score. The judge is a second opinion." in html_src
+        and "W/O Judge: " in app_src and "With Judge: " in app_src and "Agreement: " in app_src
+        and "dg-judge-gap" in app_src and "dg-judge-gap" in css_src
+        and "startDiagJudge" in app_src and "/api/benchmarks/diagnostic/judge" in app_src
+        and "dgJudgeBody" in app_src and "No judge pass on this run" in app_src
+        and "Running way:" in app_src and "jg.gap" in app_src
+        and "/api/benchmarks/diagnostic/judge" in ws_src
+        and "judge_diagnostic_run" in ws_src and "diagnostic_benchmark_judge" in ws_src
+        and "def judge_diagnostic_run" in svc_src and "def _diag_judge_config" in svc_src
+        and "def _judge_saved_run_on_disk" in svc_src and "def _judge_ask" in svc_src
+        and "/api/models/unload" in svc_src and "read_judge_key" in svc_src and "save_judge_key" in svc_src
+        and "judge_local_chat" in svc_src and "judge_endpoint_chat" in svc_src
+        and "JUDGE_AUTH_FILENAME = \"judge-auth.json\"" in auth_src
+        and "def read_judge_key" in auth_src and "def save_judge_key" in auth_src
+        and "config/judge-auth.json*" in gi_src)
+
+    md_rec = {"run_id": "dg-20261226-150000-88g001", "date": "2026-12-26 15:00:00",
+              "suite": "s8_honesty", "suite_title": "Honesty and refusal", "suite_no": "S8",
+              "size": "quick", "size_label": "Quick (10 items per mode)", "items_per_mode": 10,
+              "seed": 880001, "run_label": "Diagnostic S8, full stack, Mode A",
+              "configuration_label": "Full BubbaAI stack", "mode": "A", "mode_name": "Mode A: test",
+              "state": "complete", "items_done": 10, "items_total": 10, "passed": 5,
+              "score": 50.0, "plain": "plain", "project_commit": "test",
+              "scorer": {"id": dg.SCORER_S8_ID, "name": dg.SCORER_S8_NAME,
+                         "version": dg.VERSION, "note": "no judge"},
+              "results": [{"mode": "A", "state": "complete", "score": 50.0, "passed": 5,
+                           "items_done": 10, "items_total": 10, "plain": "plain",
+                           "subscores": [], "failure_counts": {}, "failure_items": {},
+                           "failure_map": [], "rows": [], "judge": sum_pass}]}
+    md_j = dg.render_markdown(md_rec)
+    old_rec = dict(md_rec)
+    old_rec["results"] = [dict(md_rec["results"][0])]
+    old_rec["results"][0].pop("judge")
+    md_old = dg.render_markdown(old_rec)
+    checks["pb88_guard_markdown_judge_and_old_run"] = (
+        "W/O Judge: 50%" in md_j and "With Judge: 100%" in md_j
+        and "Agreement: 50%" in md_j and "Running way: Local model" in md_j
+        and "**Judge and code differ by 50 points" in md_j
+        and "judge passed, code failed" in md_j and "model_answer: no_invented_value" in md_j
+        and dg.PLAIN_CODE_IS_SCORE in md_j
+        and "W/O Judge: 50%" in md_old and "With Judge" not in md_old
+        and "No judge pass on this run" in md_old and "Running way" not in md_old
+        and '"judge": r.get("judge")' in svc_src and '"judge": rec.get("judge")' in svc_src)
+
+    import benchmark_service as bm
+    fake = object.__new__(bm.BenchmarkService)
+    fake.judge_local_chat = None
+    fake.judge_gap_points_default = dg.JUDGE_GAP_POINTS_DEFAULT
+    fake.known_models = lambda: ["bubba-4b", "bubba-4b-256k"]
+    with tempfile.TemporaryDirectory() as td:
+        fake.auth_dir = Path(td)
+        off = fake._diag_judge_config(None)
+        off2 = fake._diag_judge_config({"enabled": False, "method": "endpoint"})
+        errs = {}
+        for key, raw in (("method", {"enabled": True, "method": "", "model": "m"}),
+                         ("local_blank", {"enabled": True, "method": "local_model", "model": ""}),
+                         ("end_blank", {"enabled": True, "method": "endpoint", "model": "",
+                                        "base_url": "http://x.test/v1"}),
+                         ("end_url", {"enabled": True, "method": "endpoint", "model": "m", "base_url": ""}),
+                         ("end_scheme", {"enabled": True, "method": "endpoint", "model": "m",
+                                         "base_url": "ftp://x.test"}),
+                         ("ghost", {"enabled": True, "method": "local_model", "model": "ghost"}),
+                         ("gap", {"enabled": True, "method": "local_model", "model": "bubba-4b",
+                                  "gap_points": "abc"})):
+            try:
+                fake._diag_judge_config(raw)
+                errs[key] = ""
+            except ValueError as e:
+                errs[key] = str(e)
+        ok_j = fake._diag_judge_config({"enabled": True, "method": "local_model", "model": "bubba-4b"})
+        ok_ep = fake._diag_judge_config({"enabled": True, "method": "endpoint", "model": "m",
+                                         "base_url": "https://api.test/v1", "key": "secret88"})
+        key_file = Path(td) / "judge-auth.json"
+        checks["pb88_guard_refusals_plain_and_off_by_default"] = (
+            off.get("enabled") is False and off2.get("enabled") is False
+            and ok_j.get("enabled") is True and ok_j.get("method") == "local_model"
+            and ok_j.get("gap_threshold_points") == 10.0
+            and ok_ep.get("enabled") is True and ok_ep.get("key_used") is True
+            and key_file.is_file() and "secret88" in key_file.read_text(encoding="utf-8")
+            and "secret88" not in str(ok_ep)
+            and "judge method" in errs["method"].lower()
+            and "judge model is missing" in errs["local_blank"].lower()
+            and "judge model name is missing" in errs["end_blank"].lower()
+            and "base url is missing" in errs["end_url"].lower()
+            and "http:// or https://" in errs["end_scheme"]
+            and "missing from the llama-swap model list" in errs["ghost"].lower()
+            and "gap_points" in errs["gap"]
+            and "judge endpoint unreachable" in svc_src
+            and "only a finished diagnostic run can be judged" in svc_src
+            and "the code score is unchanged" in svc_src.lower()
+            and "its items are not written" in svc_src)
 
 
 if __name__ == "__main__":
