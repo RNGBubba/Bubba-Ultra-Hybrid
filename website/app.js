@@ -3059,7 +3059,8 @@ function dgUpdateNote() {
   const cfg = dgConfig();
   const mode = $('#dg-mode') ? $('#dg-mode').value : '';
   const mi = (data.modes || []).find(m => m.id === mode);
-  const n = size === 'full' ? suite.full : suite.quick;
+  const extra = Number(suite.full_long_extra || 0);
+  const n = size === 'full' ? (suite.full + extra) : suite.quick;
   let where = 'Model only';
   if (cfg === 'full_stack') {
     where = mode === 'all' ? 'All four modes (A, B, C, D)' : (mi ? `Mode ${mode}: ${mi.name} (model ${mi.primary})` : ('Mode ' + (mode || '?')));
@@ -3068,6 +3069,14 @@ function dgUpdateNote() {
   box.textContent = '';
   box.append(el('strong', {}, `${suite.no} ${suite.title}: ${n} items (${size === 'full' ? 'Full' : 'Quick'}) `),
     el('span', {}, `· ${where}. The Run button asks the server for the stack, GPU and one-run lock; if something is not ready the run is refused with the plain reason and nothing is saved.`));
+  if (extra > 0) {
+    const jobsLine = (suite.jobs || []).map(j => j.label || j.id).join(', ');
+    box.append(el('span', {}, ` Jobs: ${jobsLine}.`));
+    if (size === 'full') {
+      const longModes = (suite.full_long_modes || ['C', 'D']).join(' and ');
+      box.append(el('span', {}, ` Full adds ${extra} long items (${suite.full} short + ${extra} long = ${suite.full + extra}) in Modes ${longModes} only; a mode with a smaller context skips those items as not applicable, never as failures.`));
+    }
+  }
 }
 
 function renderDiag() {
@@ -3085,7 +3094,9 @@ function renderDiag() {
   if (suiteSel) {
     suiteSel.textContent = '';
     for (const s of suites) {
-      suiteSel.append(el('option', { value: s.id }, `${s.no} ${s.title} (Quick ${s.quick}, Full ${s.full})` + (s.built === false ? ' - not built yet' : '')));
+      suiteSel.append(el('option', { value: s.id }, `${s.no} ${s.title} (Quick ${s.quick}, Full ${s.full}`
+        + (s.full_long_extra ? ` +${s.full_long_extra} long in Modes ${(s.full_long_modes || ['C', 'D']).join('/')}, ${s.full + s.full_long_extra} total` : '')
+        + ')' + (s.built === false ? ' - not built yet' : '')));
     }
     suiteSel.value = state.dgSuite;
   }
@@ -3131,7 +3142,9 @@ function renderDiagSuites() {
     const art = el('article', { class: 'bm-run-item dg-suite-row' });
     art.append(el('div', { class: 'bm-run-head' },
       el('strong', {}, `${s.no} ${s.title}`),
-      el('span', { class: 'summary-tag' }, `Quick ${s.quick} · Full ${s.full}` + (s.built === false ? ' · not built yet' : ''))));
+      el('span', { class: 'summary-tag' }, `Quick ${s.quick} · Full ${s.full}`
+        + (s.full_long_extra ? ` (+${s.full_long_extra} long in Modes ${(s.full_long_modes || ['C', 'D']).join('/')}; ${s.full + s.full_long_extra} in those modes)` : '')
+        + (s.built === false ? ' · not built yet' : ''))));
     art.append(el('p', { class: 'ft-hint' }, `${s.specialty}: ${s.summary}`));
     if (s.built === false) art.append(el('p', { class: 'dg-plain' }, s.note || 'Not built yet. This suite cannot run until its items are written.'));
     const jobs = el('div', { class: 'dg-jobs' });
@@ -3206,6 +3219,10 @@ function renderDiagResult() {
     card.append(el('div', { class: 'dg-mode-head' },
       headBits.map((b, i) => i === 0 ? el('strong', {}, b) : el('span', { class: 'ft-tag' }, b))));
     if (r.error && r.state !== 'complete') card.append(el('p', { class: 'dg-plain is-bad' }, 'Run error: ' + r.error));
+    const na = r.not_applicable || {};
+    if (na.count) {
+      card.append(el('p', { class: 'ft-hint dg-na' }, `Not applicable in this mode: ${na.count} items skipped (${(na.buckets || []).join(', ')}; they need a larger context than this mode has). They are not failures.`));
+    }
     const parts = r.subscores || [];
     if (parts.length) {
       const wrap = el('div', { class: 'dg-parts' });
@@ -3256,7 +3273,8 @@ function renderDiagRuns() {
       el('span', { class: 'ft-tag' }, 'seed ' + run.seed)));
     for (const r of (run.results || [])) {
       art.append(el('div', { class: 'dg-run-line' }, (r.mode ? 'Mode ' + r.mode : 'Model only') + ': ' + r.state + ' · '
-        + (typeof r.score === 'number' ? pbFmt(r.score) + '%' : (r.items_done + ' of ' + r.total + ' items done'))));
+        + (typeof r.score === 'number' ? pbFmt(r.score) + '%' : (r.items_done + ' of ' + r.total + ' items done'))
+        + ((r.not_applicable && r.not_applicable.count) ? ` (${r.not_applicable.count} skipped as not applicable)` : '')));
     }
     if (run.plain) art.append(el('p', { class: 'dg-plain' }, run.plain));
     const acts = el('div', { class: 'dg-suite-actions' });
