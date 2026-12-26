@@ -222,6 +222,18 @@ def progress_now_text(kind, mode, cur, modes, active_mode):
             mode_bit = f"Mode {pmode}" + (f" ({mname})" if mname else "") + ", "
         else:
             mode_bit = ""
+        all_no = int(cur.get("all_bench_no") or 0)
+        all_tot = int(cur.get("all_bench_total") or 0)
+        if kind == "public_bench" and all_no and all_tot:
+            btitle = str(cur.get("all_bench_title") or "").strip() or "benchmark"
+            head = f"Benchmark {all_no} of {all_tot}: {btitle}"
+            if mode_bit:
+                head += ", " + mode_bit.rstrip(", ")
+            if phase == "loading":
+                return head + ": loading its models"
+            if check_no and check_total:
+                return f"{head}, item {check_no} of {check_total}"
+            return f"{head}: starting the items"
         if check_no and check_total:
             return f"{mode_bit}Item {check_no} of {check_total}: {name}"
         return f"{mode_bit}{name}: starting the items."
@@ -275,9 +287,15 @@ def build_progress_view(raw, active=False, now=None):
     if stalled:
         mins = max(1, int(age_s // 60))
         stall_text = f"no update for {mins} min. Last reported: {now_text}"
+    pub = raw.get("public") if isinstance(raw.get("public"), dict) else {}
     finish_text = ""
     if state == "complete":
         finish_text = f"Done: {checks_passed} of {checks_total} checks passed"
+        if kind == "public_bench" and pub.get("all_sweep"):
+            b_done = int(pub.get("benchmarks_done") or 0)
+            b_total = int(pub.get("benchmarks_total") or 0)
+            finish_text = (f"Done: {b_done} of {b_total} benchmarks, {checks_passed} of {checks_total} items correct, "
+                           f"total time {progress_span_text(elapsed_s)}")
     elif state == "stopped":
         err = str(raw.get("error") or "").strip()
         if not err:
@@ -294,13 +312,15 @@ def build_progress_view(raw, active=False, now=None):
     if kind == "full_system" and len(modes) > 1:
         modes_note = ("Between modes: llama-swap unloads the last mode's models and loads the next mode's, "
                       "so the bar can pause for a minute.")
-    pub = raw.get("public") if isinstance(raw.get("public"), dict) else {}
     if kind == "diagnostic" and len(modes) > 1:
         modes_note = ("Between modes: llama-swap unloads the last mode's models and the run checks /running is "
                       "empty (GPU clear) before the next mode starts, so the bar can pause for a minute.")
     if kind in ("public_bench", "diagnostic") and pub.get("sweep"):
         modes_note = ("Between modes: llama-swap unloads the last mode's models and the run checks /running is "
                       "empty (GPU clear) before the next mode starts, so the bar can pause for a minute.")
+    if kind == "public_bench" and pub.get("all_sweep"):
+        modes_note = ("Between benchmarks and modes: llama-swap unloads the last models and the run checks /running is "
+                      "empty (GPU clear) before the next benchmark or mode loads, so the bar can pause for a minute.")
     avg_item_s = None
     avg_item_text = ""
     finish_at_text = ""
@@ -5438,6 +5458,9 @@ class BenchmarkService:
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         bench_id = str(body.get("benchmark") or "").strip()
+        if bench_id == "all":
+            import public_all_sweep
+            return public_all_sweep.start_public_all(self, body)
         bench = pb.benchmark_by_id(bench_id)
         if not bench.get("runnable"):
             raise ValueError(f"{bench['title']} cannot run on this PC: {bench.get('reason')}")

@@ -12757,6 +12757,616 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             ck("pb93_no_exception", False, {"error": f"{type(e93).__name__}: {e93}"})
             res["pb93_traceback"] = traceback.format_exc()
 
+        # ---------- Pass 95: All benchmarks (one after another) public benchmark sweep ----------
+        _p95 = TEST_DIR / "p95"
+        if _p95.exists():
+            shutil.rmtree(_p95, ignore_errors=True)
+        _p95.mkdir(parents=True, exist_ok=True)
+        _pub95 = _p95 / "pubdata"
+        _runs95 = _p95 / "runs"
+        _s95 = []
+        _pb95 = bm.pb
+        _orig95 = (FakeSwapHandler.fail_marker, FakeSwapHandler.calls, list(FakeSwapHandler.extra_models),
+                   list(FakeSwapHandler.running_models), FakeSwapHandler.reply_hook, list(FakeSwapHandler.requests),
+                   list(FakeSwapHandler.unloads), list(FakeSwapHandler.unload_headers), FakeSwapHandler.unload_fail)
+        try:
+            import csv as _csv95
+            import public_all_sweep as pas95
+
+            def _man95(d, bid, rev, lic, n):
+                files = {p.name: sha_file(p) for p in sorted(d.iterdir()) if p.is_file() and p.name != "manifest.json"}
+                (d / "manifest.json").write_text(json.dumps({
+                    "benchmark": bid, "source_url": "fixture://" + bid, "revision": rev, "licence": lic,
+                    "item_count": n, "downloaded": "2026-12-26", "files": files}, indent=2), encoding="utf-8")
+
+            _gdir95 = _pub95 / "gpqa_diamond"
+            _gdir95.mkdir(parents=True, exist_ok=True)
+            _grows95 = [
+                ("Fixture 95 one: which planet is called the Red Planet?", "Mars", "Venus", "Jupiter", "Mercury", "Astronomy"),
+                ("Fixture 95 two: which gas do plants take in for photosynthesis?", "Carbon dioxide", "Oxygen", "Nitrogen", "Helium", "Biology"),
+                ("Fixture 95 three: what is the chemical symbol for gold?", "Au", "Ag", "Fe", "Cu", "Chemistry"),
+            ]
+            with open(_gdir95 / "gpqa_diamond.csv", "w", encoding="utf-8", newline="") as _f95:
+                _w95 = _csv95.writer(_f95)
+                _w95.writerow(["Question", "Correct Answer", "Incorrect Answer 1", "Incorrect Answer 2", "Incorrect Answer 3", "Subdomain"])
+                for _r95 in _grows95:
+                    _w95.writerow(_r95)
+            _man95(_gdir95, "gpqa_diamond", "fixture-pb95-gpqa", "CC BY 4.0", 3)
+            _hfix95 = {}
+            for _hid95 in ("hmmt_feb_2025", "hmmt_nov_2025"):
+                _hd95 = _pub95 / _hid95
+                _hd95.mkdir(parents=True, exist_ok=True)
+                _word95 = "Add the two numbers" if _hid95 == "hmmt_nov_2025" else "Compute the sum of"
+                _probs95 = [{"problem_idx": _i95 + 1, "problem": f"{_word95} {_i95 + 1} and {_i95 + 2}.",
+                             "answer": str(2 * _i95 + 3), "problem_type": ["Algebra"]} for _i95 in range(3)]
+                (_hd95 / "problems.json").write_text(json.dumps(_probs95), encoding="utf-8")
+                _man95(_hd95, _hid95, "fixture-pb95-" + _hid95, "CC BY-NC-SA 4.0", 3)
+                _hfix95[_hid95] = _probs95
+            _gitems95 = _pb95.load_items("gpqa_diamond", _pub95)
+            _alpha95 = "ABCD"
+            _gmap95 = {}
+            for _i95, _it95 in enumerate(_gitems95):
+                _ok95 = _i95 in (0, 1)
+                _idx95 = _it95["answer_index"] if _ok95 else (_it95["answer_index"] + 1) % 4
+                _gmap95[_it95["question"][:34]] = '{"answer": "' + _alpha95[_idx95] + '"}'
+            _hcorrect95 = {"hmmt_feb_2025": 1, "hmmt_nov_2025": 3}
+
+            def _pb95_hook(prompt):
+                for _k95, _v95 in _gmap95.items():
+                    if _k95 in prompt:
+                        return _v95
+                for _bid95, _probs95 in _hfix95.items():
+                    _word95 = "Add the two numbers" if _bid95 == "hmmt_nov_2025" else "sum of"
+                    for _i95, _it95 in enumerate(_probs95):
+                        if f"{_word95} {_i95 + 1} and {_i95 + 2}" in prompt:
+                            _ans95 = _it95["answer"] if _i95 < _hcorrect95[_bid95] else "999"
+                            return "Work. " + _bs95 + "boxed{" + _ans95 + "}"
+                return "OK"
+
+            _bs95 = chr(92)
+            FakeSwapHandler.fail_marker = None
+            FakeSwapHandler.calls = 0
+            FakeSwapHandler.extra_models = ["bubba-4b", "bubba-slot", "bubba-4b-256k", "bubba-slot-256k",
+                                            "bubba-4b-coding", "bubba-9b", "bubba-9b-long"]
+            FakeSwapHandler.running_models = []
+            FakeSwapHandler.pause_warmup_s = 0.0
+            FakeSwapHandler.pause_chat_s = 0.0
+            FakeSwapHandler.reply_hook = _pb95_hook
+            FakeSwapHandler.requests = []
+            FakeSwapHandler.unloads = []
+            FakeSwapHandler.unload_headers = []
+            FakeSwapHandler.unload_fail = False
+            _swap95, _swap95_url = start_fake_server(FakeSwapHandler)
+            _mem95, _mem95_url = start_fake_server(MemoryHandler)
+            _jsp95, _jsp95_url = start_fake_server(JspaceHandler)
+            _grp95, _grp95_url = start_fake_server(GraphHandler)
+            _s95.extend([_swap95, _mem95, _jsp95, _grp95])
+            _up95 = {"llama_swap": _swap95_url, "memory": _mem95_url, "jspace": _jsp95_url, "graph": _grp95_url}
+
+            def _ready95():
+                return {"ready": True, "reasons": [], "message": "GPU ready (proof stub).",
+                        "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5, "name": "proof stub"},
+                        "llama_swap_online": True, "llama_swap_url": _swap95_url}
+
+            def _notready95():
+                return {"ready": False, "reasons": ["llama-swap is not online (proof stub)."],
+                        "message": "llama-swap is not online (proof stub).", "gpu": {"ok": False},
+                        "llama_swap_online": False}
+
+            def _svc95(tag, runs_dir=None, stack_chat=None, data_dir=None, ready=True):
+                s = bm.BenchmarkService(ROOT, _p95 / ("data-" + tag), _up95, chat_models=[],
+                                        finetune_service=None,
+                                        config_path=ROOT / "config" / "benchmark-tests.json", ram_limit_gb=19.2,
+                                        public_data_dir=data_dir or _pub95, public_runs_dir=runs_dir or _runs95,
+                                        stack_chat=stack_chat,
+                                        stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                                    "cache_prompt": True, "prompts_file": "config/website-prompts.json",
+                                                    "tool_precedence": ["memory", "jspace", "graph"]})
+                s.gpu_wait_state = _ready95 if ready else _notready95
+                return s
+
+            def _reset95():
+                FakeSwapHandler.running_models = []
+                FakeSwapHandler.requests = []
+                FakeSwapHandler.unloads = []
+                FakeSwapHandler.unload_headers = []
+                FakeSwapHandler.unload_fail = False
+                FakeSwapHandler.calls = 0
+
+            def _stack95_reply(body):
+                _txt95 = str(body.get("message") or "")
+                for _k95, _v95 in _gmap95.items():
+                    if _k95 in _txt95:
+                        return _v95
+                for _bid95, _probs95 in _hfix95.items():
+                    _word95 = "Add the two numbers" if _bid95 == "hmmt_nov_2025" else "sum of"
+                    for _i95, _it95 in enumerate(_probs95):
+                        if f"{_word95} {_i95 + 1} and {_i95 + 2}" in _txt95:
+                            _ans95 = _it95["answer"] if _i95 < _hcorrect95[_bid95] else "999"
+                            return "Work. " + _bs95 + "boxed{" + _ans95 + "}"
+                return "OK"
+
+            def _st95_factory(records, snaps=None, box=None):
+                def fn(body):
+                    records.append(dict(body))
+                    if (snaps is not None and box is not None and box.get("svc") is not None
+                            and len(records) in snaps and snaps.get(len(records)) is None):
+                        snaps[len(records)] = box["svc"].progress_state().get("progress") or {}
+                    return {"ok": True, "reply": _stack95_reply(body), "elapsed_s": 0.25, "tool_service": None,
+                            "auto_reason": "no keyword match", "tool_note": "", "tools_attached": [], "tool_calls": [],
+                            "round_count": 1, "max_rounds_reached": False, "tool_call_count": 0, "thinking": True,
+                            "cache_prompt": True, "max_tokens": body.get("max_tokens"), "max_tool_rounds": 8}
+                return fn
+
+            _idx95 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+            _js95 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            _pbh95 = _idx95[_idx95.find('<div class="ledger-card pb-compare-card"'):_idx95.find('Cards A to D are system checks')]
+            _js95a = _js95.find("/* ---------------- Public benchmarks: compare to published models ---------------- */")
+            _js95b = _js95.find("function bmResourceLine(mode)", _js95a)
+            _pbj95 = _js95[_js95a:_js95b] if _js95a >= 0 and _js95b > _js95a else ""
+            _pga95 = _js95.find("function renderPublicProgress")
+            _pgb95 = _js95.find("function renderBmProgress", _pga95)
+            _progjs95 = _js95[_pga95:_pgb95] if _pga95 >= 0 and _pgb95 > _pga95 else ""
+            _s95a = _svc95("order")
+            _avail95 = [b["id"] for b in pas95.available_benches(_s95a)]
+            _opt95 = "runSel.append(el('option', { value: 'all' }, 'All benchmarks (one after another)'))"
+            _loop95 = "for (const b of avail) runSel.append(el('option', { value: b.id }"
+            ck("pb95_option_all_first_page_order_and_text",
+               _avail95 == ["gpqa_diamond", "hmmt_feb_2025", "hmmt_nov_2025"]
+               and _pb95.RUNNABLE == ["gpqa_diamond", "mmlu_pro", "mmlu_redux", "supergpqa", "ifeval",
+                                      "hmmt_feb_2025", "hmmt_nov_2025"]
+               and _opt95 in _pbj95 and _loop95 in _pbj95
+               and 0 <= _pbj95.find(_opt95) < _pbj95.find(_loop95)
+               and "No runnable dataset on disk yet" in _pbj95 and "avail.some(b => b.id === prev)" in _pbj95
+               and "one after another in this order: ${order}" in _pbj95 and "availAll.map(x => x.title).join(', ')" in _pbj95
+               and "modeSel.append(el('option', { value: 'all' }, 'All four modes (A, B, C, D)'))" in _pbj95
+               and "body = { benchmark: 'all', size, configuration: 'full_stack', mode, label: labelIn, variant: 'base' }" in _pbj95
+               and "body = { benchmark: 'all', size, configuration: 'model_only', model, label: labelIn, variant: 'base' }" in _pbj95
+               and "Resume this sweep" in _pbj95
+               and "let txt = `Benchmarks: ${doneN} of ${totalN} done`" in _progjs95
+               and "pub.all_sweep" in _progjs95 and "benchEl.textContent = txt" in _progjs95
+               and "now: benchmark ${pub.current_benchmark_index || '?'} of ${totalN}: ${pub.current_benchmark_title}" in _progjs95
+               and "\u2014" not in _progjs95 and site_external_urls(_progjs95) == []
+               and "each benchmark keeps its own score from its own run id" in _pbj95
+               and "All benchmarks sweep saved" in _pbj95 and "no single score is combined" in _pbj95
+               and _idx95.count('id="pb-progress-benchmarks"') == 1
+               and all(('id="%s"' % _i) in _idx95 and _idx95.count('id="%s"' % _i) == 1
+                       for _i in ("pb-run-bench", "pb-run-mode", "pb-run-start", "pb-progress", "pb-progress-count",
+                                  "pb-progress-meta", "pb-progress-finish", "pb-progress-saved", "pb-run-note", "pb-runs"))
+               and "Pick <strong>All benchmarks (one after another)</strong>" in _pbh95
+               and "GPQA Diamond, MMLU-Pro, MMLU-Redux 2.0, SuperGPQA, IFEval, HMMT February 2025, HMMT November 2025" in _pbh95
+               and "each benchmark runs Mode A, then B, then C, then D" in _pbh95
+               and "one after another, with the Size, Runs through and Mode you picked" in _pbh95
+               and "Each benchmark saves its own run id and folder (run.json, run.md, responses.jsonl)" in _pbh95
+               and "the sweep has its own run id and lists its child runs" in _pbh95
+               and "sweep_run_id set to the sweep run id" in _pbh95
+               and "sweep_run_id" in _pbh95 and "no combined score" in _pbh95 and "never merged" in _pbh95
+               and "no judge pass is added to public runs" in _pbh95
+               and "how many benchmarks are done out of the total" in _pbh95
+               and "the overall elapsed time and finish time" in _pbh95
+               and "Pick All four modes (A, B, C, D) to run the same benchmark" in _pbh95
+               and "GPU is clear" in _pbh95 and "estimating until 2 items finish" in _pbh95
+               and site_external_urls(_pbh95 + _pbj95) == []
+               and "\u2014" not in _pbh95 and "\u2014" not in _pbj95
+               and "http://" not in _pbh95 and "https://" not in _pbh95
+               and "http://" not in _pbj95 and "https://" not in _pbj95,
+               {"avail": _avail95, "run": _pb95.RUNNABLE, "opt_pos": _pbj95.find(_opt95),
+                "loop_pos": _pbj95.find(_loop95), "html": len(_pbh95), "js": len(_pbj95)})
+
+            # 95b. Progress view math: whole-sweep counts, benchmark and mode line, benchmarks done, finish time.
+            _prog95 = bm.RunProgress(_p95 / "prog", "pb-20261226-180000-aaaaaa", "public_bench", 9, 3, modes=[],
+                                     mode="all", model="all four modes", label="",
+                                     extra={"all_sweep": True, "benchmarks": [], "benchmarks_done": 0,
+                                            "benchmarks_total": 3, "current_benchmark": "gpqa_diamond",
+                                            "current_benchmark_title": "GPQA Diamond", "current_benchmark_index": 1,
+                                            "current_mode": "A", "current_mode_name": "Mode A: test",
+                                            "size": "full", "size_label": "Full set", "configuration": "full_stack",
+                                            "configuration_label": "Full BubbaAI stack", "mode": "all",
+                                            "mode_label": "All four modes (A, B, C, D)", "mode_names": {}, "sweep": False})
+            _prog95.begin_test(1, 3, "gpqa_diamond", "GPQA Diamond (Full set, 3 items)", check_total=3,
+                               mode="A", mode_name="Mode A: test")
+            _prog95.set_current({"phase": "loading", "all_bench_no": 1, "all_bench_total": 3,
+                                 "all_bench_title": "GPQA Diamond", "all_bench_id": "gpqa_diamond",
+                                 "sweep_index": 1, "sweep_total": 4, "mode": "A", "mode_name": "Mode A: test",
+                                 "check_no": 0})
+            _pv95_0 = bm.build_progress_view(_prog95.record(), active=True, now=1000.0)
+            _prog95.set_current({"phase": "running", "check_no": 1})
+            _prog95.add_checks(1, 1, elapsed_s=1.0, test_no=1, test_count=3, test_id="gpqa_diamond",
+                               test_title="GPQA Diamond (Full set, 3 items)", check_no=1, check_total=3, mode="A")
+            _prog95.extra["current_benchmark_title"] = "HMMT February 2025"
+            _prog95.extra["benchmarks_done"] = 1
+            _prog95.set_current({"phase": "running", "all_bench_no": 2, "all_bench_total": 3,
+                                 "all_bench_title": "HMMT February 2025", "all_bench_id": "hmmt_feb_2025",
+                                 "sweep_index": 1, "sweep_total": 1, "mode": "", "mode_name": "", "check_no": 2})
+            _pv95_1 = bm.build_progress_view(_prog95.record(), active=True, now=1001.0)
+            _prog95.add_checks(1, 1, elapsed_s=1.0, check_no=2, check_total=3)
+            _prog95.add_checks(1, 1, elapsed_s=1.0, check_no=3, check_total=3)
+            _prog95.extra["benchmarks_done"] = 3
+            _prog95.test_finished()
+            _prog95.finish("complete")
+            _pv95_2 = bm.build_progress_view(_prog95.record(), active=False, now=1010.0)
+            _single95 = bm.RunProgress(_p95 / "prog-single", "pb-20261226-180001-bbbbbb", "public_bench", 4, 1,
+                                       modes=[], mode="D", model="bubba-4b", label="",
+                                       extra={"benchmark": "gpqa_diamond", "benchmark_title": "GPQA Diamond",
+                                              "size": "full", "size_label": "Full set", "configuration": "full_stack",
+                                              "configuration_label": "Full BubbaAI stack", "mode": "D",
+                                              "mode_name": "Mode D: test", "mode_label": "Mode D: test",
+                                              "mode_names": {}, "sweep": False})
+            _single95.add_checks(1, 1, elapsed_s=1.0, test_no=1, test_count=1, test_id="gpqa_diamond",
+                                 test_title="GPQA Diamond (Full set, 4 items)", check_no=2, check_total=4, mode="D")
+            _single95.finish("complete")
+            _pv95_s = bm.build_progress_view(_single95.record(), active=False, now=1020.0)
+            ck("pb95_progress_math_all_sweep_view",
+               _pv95_0.get("state") == "running" and _pv95_0.get("checks_done") == 0 and _pv95_0.get("checks_total") == 9
+               and _pv95_0.get("percent") == 0.0
+               and _pv95_0.get("now_text") == "Benchmark 1 of 3: GPQA Diamond, Mode A of 4 (Mode A: test): loading its models"
+               and _pv95_0.get("public", {}).get("all_sweep") is True
+               and "Between benchmarks and modes" in str(_pv95_0.get("modes_note") or "")
+               and "GPU clear" in str(_pv95_0.get("modes_note") or "")
+               and _pv95_1.get("checks_done") == 1 and _pv95_1.get("checks_total") == 9
+               and _pv95_1.get("percent") == 11.1 and _pv95_1.get("eta_kind") == "estimating"
+               and _pv95_1.get("now_text") == "Benchmark 2 of 3: HMMT February 2025, item 2 of 3"
+               and _pv95_1.get("public", {}).get("benchmarks_done") == 1
+               and _pv95_1.get("public", {}).get("benchmarks_total") == 3
+               and _pv95_2.get("state") == "complete" and _pv95_2.get("percent") == 100.0
+               and str(_pv95_2.get("finish_text") or "").startswith("Done: 3 of 3 benchmarks, 3 of 9 items correct, total time ")
+               and bool(_pv95_2.get("elapsed_text"))
+               and _pv95_s.get("finish_text") == "Done: 1 of 4 checks passed",
+               {"v0": {k: _pv95_0.get(k) for k in ("now_text", "percent", "modes_note")},
+                "v1": {k: _pv95_1.get(k) for k in ("now_text", "percent", "eta_kind")},
+                "v2": {k: _pv95_2.get(k) for k in ("finish_text", "elapsed_text")},
+                "single": _pv95_s.get("finish_text")})
+
+            # 95c. Full-stack all-four-modes sweep: fixed order, one child run per benchmark, unload + GPU-clear
+            # between every benchmark and mode, overall progress and finish time, no combined score.
+            _reset95()
+            _calls95a = []
+            _snaps95 = {13: None}
+            _box95 = {}
+            _svc95a = _svc95("fs-all", stack_chat=_st95_factory(_calls95a, _snaps95, _box95))
+            _box95["svc"] = _svc95a
+            _o95a = _svc95a.start_public_run({"benchmark": "all", "size": "quick", "configuration": "full_stack",
+                                              "mode": "all", "label": "all four"})
+            _r95a = _o95a.get("run") or {}
+            _p95a = _o95a.get("progress") or {}
+            _pub95a = _p95a.get("public") or {}
+            _kids95a = _r95a.get("children") or []
+            _kidrecs95a = [json.loads((_runs95 / str(k.get("run_id")) / "run.json").read_text(encoding="utf-8")) for k in _kids95a]
+            _kidrows95a = []
+            for _k95 in _kids95a:
+                _rp95 = _runs95 / str(_k95.get("run_id")) / "responses.jsonl"
+                _kidrows95a.append([json.loads(x) for x in _rp95.read_text(encoding="utf-8").strip().splitlines()])
+            _modes95a = [m for r in _kidrecs95a for m in r.get("sweep", {}).get("modes") or []]
+            _snap95 = _snaps95.get(13) or {}
+            _snap95pub = _snap95.get("public") or {}
+            _st95a = _svc95a.public_bench_state()
+            _groups95a = [g.get("id") for g in (_st95a.get("compare_all") or {}).get("groups") or []]
+            _gp95a = next(b for b in (_st95a.get("reference") or {}).get("benchmarks") or [] if b.get("id") == "gpqa_diamond")
+            _md95a = (_runs95 / str(_r95a.get("run_id")) / "run.md").read_text(encoding="utf-8")
+            _calls95a_models = [c.get("model") for c in _calls95a]
+            ck("pb95_full_stack_all_modes_sweep_order_and_children",
+               _o95a.get("ok") is True and _r95a.get("state") == "complete" and _r95a.get("benchmark") == "all"
+               and _r95a.get("benchmark_title") == "All benchmarks" and _r95a.get("score") is None
+               and _r95a.get("partial_score") is None and _r95a.get("results") == []
+               and _r95a.get("items_done") == 36 and _r95a.get("items_total") == 36 and _r95a.get("correct") == 24
+               and _r95a.get("order") == ["gpqa_diamond", "hmmt_feb_2025", "hmmt_nov_2025"]
+               and _r95a.get("order_titles") == ["GPQA Diamond", "HMMT February 2025", "HMMT November 2025"]
+               and [k.get("benchmark") for k in _kids95a] == ["gpqa_diamond", "hmmt_feb_2025", "hmmt_nov_2025"]
+               and [k.get("score") for k in _kids95a] == [66.67, 33.33, 100.0]
+               and all(k.get("state") == "complete" and k.get("items_total") == 12 and k.get("items_done") == 12
+                       and k.get("run_id") and k.get("run_id") != _r95a.get("run_id") for k in _kids95a)
+               and len(set(k.get("run_id") for k in _kids95a)) == 3
+               and all(bm.pb.PB_RUN_ID_RE.match(str(k.get("run_id"))) for k in _kids95a)
+               and all((_runs95 / str(k.get("run_id")) / "run.json").is_file()
+                       and (_runs95 / str(k.get("run_id")) / "run.md").is_file()
+                       and (_runs95 / str(k.get("run_id")) / "responses.jsonl").is_file() for k in _kids95a)
+               and all(r.get("benchmark") == k.get("benchmark") and r.get("sweep_run_id") == _r95a.get("run_id")
+                       and r.get("sweep_index") == i + 1 and r.get("sweep_total") == 3
+                       and r.get("mode") == "all" and r.get("state") == "complete" and r.get("score") == k.get("score")
+                       and [m.get("mode") for m in r.get("sweep", {}).get("modes") or []] == ["A", "B", "C", "D"]
+                       and all(m.get("state") == "complete" and isinstance(m.get("score"), (int, float))
+                               for m in r.get("sweep", {}).get("modes") or [])
+                       and "judge" not in r for i, (k, r) in enumerate(zip(_kids95a, _kidrecs95a)))
+               and all(len(rows) == 12 and len(set((r.get("mode"), r.get("item_id")) for r in rows)) == 12
+                       and all(r.get("configuration") == "full_stack" and r.get("mode") in list("ABCD") for r in rows)
+                       for rows in _kidrows95a)
+               and all(r.get("item_id", "").startswith("gpqa-") for r in _kidrows95a[0])
+               and all(r.get("item_id", "").startswith("hmmt_feb_2025-") for r in _kidrows95a[1])
+               and all(r.get("item_id", "").startswith("hmmt_nov_2025-") for r in _kidrows95a[2])
+               and len(_calls95a) == 36
+               and _calls95a_models == (["bubba-4b"] * 3 + ["bubba-9b"] * 3 + ["bubba-9b-long"] * 3 + ["bubba-4b-256k"] * 3) * 3
+               and len(FakeSwapHandler.unloads) == 11
+               and FakeSwapHandler.unloads[3] == ["bubba-slot-256k", "bubba-4b-256k"]
+               and FakeSwapHandler.unloads[7] == ["bubba-slot-256k", "bubba-4b-256k"]
+               and _modes95a[0].get("unload_before") is None
+               and all((m.get("unload_before") or {}).get("confirmed_clear") is True
+                       and (m.get("unload_before") or {}).get("post_status") == 200
+                       and (m.get("unload_before") or {}).get("running_after") == [] for m in _modes95a[1:])
+               and _p95a.get("checks_done") == 36 and _p95a.get("checks_total") == 36 and _p95a.get("percent") == 100.0
+               and _pub95a.get("all_sweep") is True and _pub95a.get("benchmarks_done") == 3
+               and _pub95a.get("benchmarks_total") == 3
+               and _pub95a.get("order") == ["gpqa_diamond", "hmmt_feb_2025", "hmmt_nov_2025"]
+               and str(_p95a.get("finish_text") or "").startswith("Done: 3 of 3 benchmarks, 24 of 36 items correct, total time ")
+               and _snap95.get("state") == "running" and _snap95.get("checks_done") == 12
+               and _snap95.get("checks_total") == 36 and _snap95.get("percent") == 33.3
+               and _snap95.get("eta_kind") == "measured" and bool(_snap95.get("finish_at_text"))
+               and "Benchmark 2 of 3: HMMT February 2025, Mode A of 4" in str(_snap95.get("now_text") or "")
+               and _snap95pub.get("benchmarks_done") == 1 and _snap95pub.get("benchmarks_total") == 3
+               and _snap95pub.get("current_benchmark_title") == "HMMT February 2025"
+               and _snap95pub.get("current_mode") == "A"
+               and _groups95a == ["gpqa_diamond", "hmmt_feb_2025", "hmmt_nov_2025"]
+               and sorted(m.get("mode") for m in _gp95a.get("measured_modes") or []) == ["A", "B", "C", "D"]
+               and len(_st95a.get("runs") or []) == 4
+               and "## Child runs (each benchmark is its own run id)" in _md95a
+               and "no single score is combined" in _md95a and "sweep_run_id" in _md95a
+               and all(f"| {k.get('benchmark_title')} | {k.get('run_id')} | complete |" in _md95a for k in _kids95a),
+               {"ok": _o95a.get("ok"), "state": _r95a.get("state"), "score": _r95a.get("score"),
+                "kids": [(k.get("benchmark"), k.get("state"), k.get("score")) for k in _kids95a],
+                "calls": len(_calls95a), "unloads": len(FakeSwapHandler.unloads),
+                "finish": _p95a.get("finish_text"), "groups": _groups95a, "snap": _snap95.get("now_text")})
+
+            # 95d. Model only sweep: dropdown order, unload and GPU-clear check between benchmarks, child runs.
+            _reset95()
+            _runs95b = _p95 / "runs-b"
+            _svc95b = _svc95("model-only", runs_dir=_runs95b)
+            _o95b = _svc95b.start_public_run({"benchmark": "all", "size": "quick", "configuration": "model_only",
+                                              "model": "bubba-4b"})
+            _r95b = _o95b.get("run") or {}
+            _p95b = _o95b.get("progress") or {}
+            _pub95b = _p95b.get("public") or {}
+            _kids95b = _r95b.get("children") or []
+            _kidrecs95b = [json.loads((_runs95b / str(k.get("run_id")) / "run.json").read_text(encoding="utf-8")) for k in _kids95b]
+            _rows95b = [json.loads(x) for k in _kids95b
+                        for x in (_runs95b / str(k.get("run_id")) / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            _st95b = _svc95b.public_bench_state()
+            _gp95b = next(b for b in (_st95b.get("reference") or {}).get("benchmarks") or [] if b.get("id") == "gpqa_diamond")
+            ck("pb95_model_only_sweep_order_unload_and_children",
+               _o95b.get("ok") is True and _r95b.get("state") == "complete" and _r95b.get("score") is None
+               and _r95b.get("items_done") == 9 and _r95b.get("items_total") == 9 and _r95b.get("correct") == 6
+               and _r95b.get("run_label") == "Bubba 4B, model only, all benchmarks"
+               and [k.get("benchmark") for k in _kids95b] == ["gpqa_diamond", "hmmt_feb_2025", "hmmt_nov_2025"]
+               and [k.get("score") for k in _kids95b] == [66.67, 33.33, 100.0]
+               and all(k.get("run_id") != _r95b.get("run_id") for k in _kids95b)
+               and all(r.get("configuration") == "model_only" and r.get("mode") == "" and r.get("model") == "bubba-4b"
+                       and r.get("sweep_run_id") == _r95b.get("run_id") and r.get("state") == "complete"
+                       and r.get("items_total") == 3 and r.get("score") == k.get("score")
+                       for k, r in zip(_kids95b, _kidrecs95b))
+               and _kidrecs95b[0].get("unload_before") is None
+               and all((r.get("unload_before") or {}).get("confirmed_clear") is True
+                       and (r.get("unload_before") or {}).get("running_after") == [] for r in _kidrecs95b[1:])
+               and FakeSwapHandler.unloads == [["bubba-4b"], ["bubba-4b"]]
+               and len(FakeSwapHandler.requests) == 9 and all(r.get("model") == "bubba-4b" for r in FakeSwapHandler.requests)
+               and len(_rows95b) == 9 and len(set(r.get("item_id") for r in _rows95b)) == 9
+               and all(r.get("mode") == "" and r.get("configuration") == "model_only" for r in _rows95b)
+               and _p95b.get("checks_done") == 9 and _p95b.get("checks_total") == 9 and _p95b.get("percent") == 100.0
+               and _pub95b.get("benchmarks_done") == 3 and _pub95b.get("benchmarks_total") == 3
+               and str(_p95b.get("finish_text") or "").startswith("Done: 3 of 3 benchmarks, 6 of 9 items correct, total time ")
+               and ((_gp95b.get("measured_configs") or {}).get("model_only") or {}).get("score") == 66.67
+               and sorted(r.get("benchmark") for r in _st95b.get("runs") or [] if r.get("benchmark") != "all")
+                   == ["gpqa_diamond", "hmmt_feb_2025", "hmmt_nov_2025"]
+               and len(_st95b.get("runs") or []) == 4,
+               {"ok": _o95b.get("ok"), "state": _r95b.get("state"), "score": _r95b.get("score"),
+                "kids": [(k.get("benchmark"), k.get("state"), k.get("score")) for k in _kids95b],
+                "unloads": FakeSwapHandler.unloads, "finish": _p95b.get("finish_text")})
+
+            # 95e. Resume by item id: a failed benchmark resumes at its next item and skips completed items,
+            # completed benchmarks are not touched, and the same child run ids are kept.
+            _reset95()
+            _runs95c = _p95 / "runs-c"
+            _calls95c = []
+            _base95c = _st95_factory(_calls95c)
+            _fail95c = {"done": False}
+
+            def _fn95c(body):
+                if body.get("model") == "bubba-9b":
+                    _b95 = sum(1 for c in _calls95c if c.get("model") == "bubba-9b")
+                    if _b95 == 4 and not _fail95c["done"]:
+                        _fail95c["done"] = True
+                        _calls95c.append(dict(body))
+                        raise RuntimeError("fake bench 2 mode B failure once")
+                return _base95c(body)
+
+            _svc95c = _svc95("resume-all", runs_dir=_runs95c, stack_chat=_fn95c)
+            _o95c = _svc95c.start_public_run({"benchmark": "all", "size": "quick", "configuration": "full_stack",
+                                              "mode": "all"})
+            _r95c = _o95c.get("run") or {}
+            _kids95c = _r95c.get("children") or []
+            _ch2rec95c = json.loads((_runs95c / str(_kids95c[1].get("run_id")) / "run.json").read_text(encoding="utf-8"))
+            _mtime95c = {k.get("run_id"): (_runs95c / str(k.get("run_id")) / "run.json").stat().st_mtime_ns
+                         for k in (_kids95c[0], _kids95c[2])}
+            _cb95c = len(_calls95c)
+            _ub95c = len(FakeSwapHandler.unloads)
+            _o95c2 = _svc95c.start_public_run({"benchmark": "all", "size": "quick", "configuration": "full_stack",
+                                               "mode": "all", "resume_run_id": _r95c.get("run_id")})
+            _r95c2 = _o95c2.get("run") or {}
+            _kids95c2 = _r95c2.get("children") or []
+            _ch2rec95c2 = json.loads((_runs95c / str(_kids95c2[1].get("run_id")) / "run.json").read_text(encoding="utf-8"))
+            _ch2rows95c = [json.loads(x) for x in (_runs95c / str(_kids95c2[1].get("run_id")) / "responses.jsonl")
+                           .read_text(encoding="utf-8").strip().splitlines()]
+            _mtime95c2 = {k.get("run_id"): (_runs95c / str(k.get("run_id")) / "run.json").stat().st_mtime_ns
+                          for k in (_kids95c2[0], _kids95c2[2])}
+            ck("pb95_resume_by_item_skips_done_benchmarks",
+               _o95c.get("ok") is False and _r95c.get("state") == "failed" and _r95c.get("score") is None
+               and str(_r95c.get("error") or "").startswith("Benchmark(s) HMMT February 2025 failed; the other benchmarks were saved")
+               and _r95c.get("items_done") == 34 and _r95c.get("correct") == 24
+               and [k.get("state") for k in _kids95c] == ["complete", "failed", "complete"]
+               and [k.get("score") for k in _kids95c] == [66.67, None, 100.0]
+               and [k.get("items_done") for k in _kids95c] == [12, 10, 12]
+               and [(m.get("mode"), m.get("state"), m.get("items_done")) for m in _ch2rec95c.get("sweep", {}).get("modes") or []]
+                   == [("A", "complete", 3), ("B", "failed", 1), ("C", "complete", 3), ("D", "complete", 3)]
+               and _o95c2.get("ok") is True and _r95c2.get("state") == "complete" and _r95c2.get("score") is None
+               and _r95c2.get("run_id") == _r95c.get("run_id") and _r95c2.get("resumed_from") == 34
+               and _r95c2.get("items_done") == 36 and _r95c2.get("correct") == 24
+               and [k.get("state") for k in _kids95c2] == ["complete", "complete", "complete"]
+               and [k.get("score") for k in _kids95c2] == [66.67, 33.33, 100.0]
+               and all(k.get("items_done") == 12 for k in _kids95c2)
+               and [c.get("run_id") for c in _kids95c2] == [c.get("run_id") for c in _kids95c]
+               and _mtime95c2 == _mtime95c
+               and [c.get("model") for c in _calls95c[_cb95c:]] == ["bubba-9b", "bubba-9b"]
+               and len(_calls95c) - _cb95c == 2
+               and FakeSwapHandler.unloads[_ub95c:] == [["bubba-slot-256k", "bubba-4b-256k"]]
+               and all(m.get("state") == "complete" and isinstance(m.get("score"), (int, float))
+                       for m in _ch2rec95c2.get("sweep", {}).get("modes") or [])
+               and len(_ch2rows95c) == 12
+               and len(set((r.get("mode"), r.get("item_id")) for r in _ch2rows95c)) == 12
+               and sorted(r.get("mode_item_no") for r in _ch2rows95c if r.get("mode") == "B") == [1, 2, 3]
+               and str((_o95c2.get("progress") or {}).get("finish_text") or "").startswith("Done: 3 of 3 benchmarks, 24 of 36 items correct, total time "),
+               {"first": (_o95c.get("ok"), _r95c.get("state"), _r95c.get("items_done")),
+                "kids": [(k.get("benchmark"), k.get("state"), k.get("score")) for k in _kids95c],
+                "resume": (_o95c2.get("ok"), _r95c2.get("state"), _r95c2.get("resumed_from")),
+                "calls": [c.get("model") for c in _calls95c[_cb95c:]],
+                "unloads": FakeSwapHandler.unloads[_ub95c:], "rows": len(_ch2rows95c),
+                "error": _o95c2.get("error")})
+
+            # 95f. An unload that cannot be confirmed stops that benchmark and the sweep carries on;
+            # resume finishes only the missing steps, unloading and checking the GPU is clear first.
+            _reset95()
+            _runs95d = _p95 / "runs-d"
+            _calls95d = []
+            _svc95d = _svc95("unload-fail", runs_dir=_runs95d, stack_chat=_st95_factory(_calls95d))
+            _svc95d.public_sweep_unload_wait_s = 0.2
+            FakeSwapHandler.unload_fail = True
+            _o95d = _svc95d.start_public_run({"benchmark": "all", "size": "quick", "configuration": "full_stack",
+                                              "mode": "A"})
+            FakeSwapHandler.unload_fail = False
+            _r95d = _o95d.get("run") or {}
+            _kids95d = _r95d.get("children") or []
+            _kidrecs95d = [json.loads((_runs95d / str(k.get("run_id")) / "run.json").read_text(encoding="utf-8")) for k in _kids95d]
+            _calls95d_first = len(_calls95d)
+            _unl95d = len(FakeSwapHandler.unloads)
+            _req95d = len(FakeSwapHandler.requests)
+            _o95d2 = _svc95d.start_public_run({"benchmark": "all", "size": "quick", "configuration": "full_stack",
+                                               "mode": "A", "resume_run_id": _r95d.get("run_id")})
+            _r95d2 = _o95d2.get("run") or {}
+            _kids95d2 = _r95d2.get("children") or []
+            _fin95d = str((_o95d2.get("progress") or {}).get("finish_text") or "")
+            ck("pb95_unload_fail_carries_on_then_resume_finishes",
+               _o95d.get("ok") is False and _r95d.get("state") == "failed" and _r95d.get("score") is None
+               and str(_r95d.get("error") or "").startswith("Benchmark(s) HMMT February 2025, HMMT November 2025 failed; the other benchmarks were saved")
+               and [k.get("state") for k in _kids95d] == ["complete", "failed", "failed"]
+               and [k.get("score") for k in _kids95d] == [66.67, None, None]
+               and _r95d.get("items_done") == 3 and _r95d.get("correct") == 2
+               and _kidrecs95d[1].get("unload_before", {}).get("confirmed_clear") is False
+               and _kidrecs95d[2].get("unload_before", {}).get("confirmed_clear") is False
+               and "not confirmed unloaded" in str(_kidrecs95d[1].get("error") or "")
+               and "not confirmed unloaded" in str(_kidrecs95d[2].get("error") or "")
+               and "The sweep carried on" in str(_kidrecs95d[2].get("error") or "")
+               and _calls95d_first == 3
+               and _o95d2.get("ok") is True and _r95d2.get("state") == "complete" and _r95d2.get("score") is None
+               and _r95d2.get("items_done") == 9 and _r95d2.get("correct") == 6
+               and _r95d2.get("resumed_from") == 3
+               and [k.get("state") for k in _kids95d2] == ["complete", "complete", "complete"]
+               and [k.get("score") for k in _kids95d2] == [66.67, 33.33, 100.0]
+               and [c.get("model") for c in _calls95d[_calls95d_first:]] == ["bubba-4b"] * 6
+               and [r.get("model") for r in FakeSwapHandler.requests[_req95d:]] == ["bubba-slot", "bubba-4b",
+                                                                                  "bubba-slot", "bubba-4b"]
+               and len(FakeSwapHandler.unloads) - _unl95d == 2
+               and _fin95d.startswith("Done: 3 of 3 benchmarks, 6 of 9 items correct, total time "),
+               {"first": (_o95d.get("ok"), _r95d.get("state"), _r95d.get("items_done")),
+                "kids": [(k.get("benchmark"), k.get("state")) for k in _kids95d],
+                "resume": (_o95d2.get("ok"), _r95d2.get("state"), _r95d2.get("resumed_from")),
+                "unloads": FakeSwapHandler.unloads[_unl95d:], "finish": _fin95d})
+
+            # 95g. Refusals and bad input keep the old plain reasons and make no run folder.
+            _runs95e = _p95 / "runs-e"
+            _svc95e = _svc95("refuse", runs_dir=_runs95e, stack_chat=_st95_factory([]))
+            _bad95 = {}
+            for _lbl95, _body95 in (
+                ("size", {"benchmark": "all", "size": "huge", "configuration": "model_only", "model": "bubba-4b"}),
+                ("cfg", {"benchmark": "all", "size": "quick", "configuration": "half", "model": "bubba-4b"}),
+                ("mode", {"benchmark": "all", "size": "quick", "configuration": "full_stack", "mode": "Z"}),
+                ("model", {"benchmark": "all", "size": "quick", "configuration": "model_only"}),
+            ):
+                try:
+                    _svc95e.start_public_run(_body95)
+                    _bad95[_lbl95] = "no error"
+                except Exception as _ex95:
+                    _bad95[_lbl95] = type(_ex95).__name__ + ": " + str(_ex95)
+            _empty95 = _p95 / "empty-data"
+            _empty95.mkdir(parents=True, exist_ok=True)
+            _svc95empty = _svc95("empty", runs_dir=_p95 / "runs-empty", data_dir=_empty95)
+            _nodata95 = ""
+            try:
+                _svc95empty.start_public_run({"benchmark": "all", "size": "quick", "configuration": "model_only",
+                                              "model": "bubba-4b"})
+            except Exception as _ex95:
+                _nodata95 = type(_ex95).__name__ + ": " + str(_ex95)
+            _svc95ns = _svc95("nostack", runs_dir=_p95 / "runs-nostack", stack_chat=None)
+            _ns95 = _svc95ns.start_public_run({"benchmark": "all", "size": "quick", "configuration": "full_stack",
+                                               "mode": "all"})
+            _svc95notr = _svc95("notready", runs_dir=_p95 / "runs-notready", ready=False)
+            _nr95 = _svc95notr.start_public_run({"benchmark": "all", "size": "quick", "configuration": "model_only",
+                                                 "model": "bubba-4b"})
+            _reset95()
+            _svc95busy = _svc95("busy", runs_dir=_p95 / "runs-busy", stack_chat=_st95_factory([]))
+            _bid95 = "bm-20261226-170000-abc123"
+            _svc95busy._register_run(_bid95, False)
+            try:
+                _busy95 = _svc95busy.start_public_run({"benchmark": "all", "size": "quick",
+                                                       "configuration": "full_stack", "mode": "all"})
+            finally:
+                with _svc95busy._active_cond:
+                    _svc95busy._active.discard(_bid95)
+                    _svc95busy._active_gpu.discard(_bid95)
+            _rs95 = _svc95("resume-checks", runs_dir=_runs95b, stack_chat=_st95_factory([]))
+            _rsbad95 = ""
+            try:
+                _rs95.start_public_run({"benchmark": "all", "size": "quick", "configuration": "model_only",
+                                        "model": "bubba-4b", "resume_run_id": _r95b.get("run_id")})
+            except Exception as _ex95:
+                _rsbad95 = type(_ex95).__name__ + ": " + str(_ex95)
+            _rschild95 = ""
+            try:
+                _rs95.start_public_run({"benchmark": "all", "size": "quick", "configuration": "model_only",
+                                        "model": "bubba-4b", "resume_run_id": (_r95b.get("children") or [{}])[0].get("run_id")})
+            except Exception as _ex95:
+                _rschild95 = type(_ex95).__name__ + ": " + str(_ex95)
+            _unk95 = ""
+            try:
+                _svc95e.start_public_run({"benchmark": "not_a_bench", "size": "quick", "configuration": "model_only",
+                                          "model": "bubba-4b"})
+            except Exception as _ex95:
+                _unk95 = type(_ex95).__name__ + ": " + str(_ex95)
+            ck("pb95_refusals_bad_input_no_data_busy_and_resume_rules",
+               "ValueError" in _bad95.get("size", "") and "size must be quick or full" in _bad95.get("size", "")
+               and "ValueError" in _bad95.get("cfg", "") and "configuration must be full_stack or model_only" in _bad95.get("cfg", "")
+               and "ValueError" in _bad95.get("mode", "") and "mode must be A, B, C or D" in _bad95.get("mode", "")
+               and "ValueError" in _bad95.get("model", "") and "pick a model id" in _bad95.get("model", "")
+               and "ValueError" in _nodata95 and "No runnable public benchmark dataset is on disk yet" in _nodata95
+               and _ns95.get("ok") is False and _ns95.get("stack_not_ready") is True
+               and "full BubbaAI stack chat path is not connected" in str(_ns95.get("error") or "")
+               and "Nothing ran" in str(_ns95.get("note") or "")
+               and _nr95.get("ok") is False and _nr95.get("stack_not_ready") is True
+               and "llama-swap is not online" in str(_nr95.get("error") or "")
+               and _busy95.get("ok") is False and _busy95.get("busy") is True
+               and "already using the GPU" in str(_busy95.get("error") or "")
+               and "ValueError" in _rsbad95 and "only a stopped or failed all-benchmarks sweep can be resumed" in _rsbad95
+               and "FileNotFoundError" in _rschild95 and "all-benchmarks sweep run not found" in _rschild95
+               and "ValueError" in _unk95 and "unknown public benchmark" in _unk95
+               and not _runs95e.exists() and not (_p95 / "runs-busy").exists()
+               and not (_p95 / "runs-nostack").exists() and not (_p95 / "runs-notready").exists()
+               and not (_p95 / "runs-empty").exists(),
+               {"bad": _bad95, "nodata": _nodata95, "ns": _ns95.get("error"), "nr": _nr95.get("error"),
+                "busy": _busy95.get("error"), "rsbad": _rsbad95, "rschild": _rschild95, "unk": _unk95})
+        except Exception as e95:
+            ck("pb95_no_exception", False, {"error": f"{type(e95).__name__}: {e95}"})
+            res["pb95_traceback"] = traceback.format_exc()
+        finally:
+            FakeSwapHandler.fail_marker, FakeSwapHandler.calls = _orig95[0], _orig95[1]
+            FakeSwapHandler.extra_models = list(_orig95[2])
+            FakeSwapHandler.running_models = list(_orig95[3])
+            FakeSwapHandler.reply_hook = _orig95[4]
+            FakeSwapHandler.requests = list(_orig95[5])
+            FakeSwapHandler.unloads = list(_orig95[6])
+            FakeSwapHandler.unload_headers = list(_orig95[7])
+            FakeSwapHandler.unload_fail = _orig95[8]
+            for _srv95 in _s95:
+                try:
+                    _srv95.shutdown()
+                    _srv95.server_close()
+                except Exception:
+                    pass
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)
