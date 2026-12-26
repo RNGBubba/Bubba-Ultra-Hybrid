@@ -442,7 +442,7 @@
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>08 / Benchmarks</p>
           <h2>Score the model. Then score it again.</h2>
-          <p class="section-lede">All benchmark tests sit in one list. Run them for a base model, fine-tune it, then run the same tests for the fine-tuned model and read the gain test by test. Or pick <strong>Full system</strong> to test every part together through one serving mode (A, B, C, D) or all four. Every run is saved on disk and old runs are never overwritten.</p>
+          <p class="section-lede">System checks (A to D), public benchmark scores and runs (E and F), and our own diagnostic suites (H). Every run is saved on disk and old runs are never overwritten.</p>
         </div>
         <div class="section-actions">
           <button id="bm-refresh" class="btn btn-ghost btn-sm" type="button">Reload benchmarks</button>
@@ -453,9 +453,11 @@
         <strong>These tests need the GPU.</strong>
         <span>Each test loads the chosen model through llama-swap on the GPU. If the GPU or llama-swap is not ready, the tests wait for the GPU and do not run now. A dry run gives sample scores only, to check the flow; it does not test a model.</span>
       </div>
-      <div class="bm-layout">
+      <div class="bm-block">
+        <div class="bm-block-head"><h3>System checks</h3><p class="ft-hint">Cards A to D &middot; per-part tests and the full system, saved per run</p></div>
+        <div class="bm-sys-grid">
         <div class="ledger-card bm-run-card">
-          <div class="card-head"><span class="card-no">A</span><h3>System checks: run a benchmark</h3><span class="card-note">System checks, saved per run</span></div>
+          <div class="card-head"><span class="card-no">A</span><h3>System checks: run a benchmark</h3><span class="card-note">Saved per run</span></div>
           <div id="bm-progress" class="bm-progress" role="status" aria-live="polite" hidden>
             <div class="bm-progress-top">
               <strong id="bm-progress-title">Benchmark progress</strong>
@@ -497,22 +499,28 @@
                 <p class="ft-hint">Set this to Base for the first run and Fine-tuned for the run after training.</p>
               </div>
             </div>
-            <div class="ft-grid-2">
-              <div class="ft-field">
-                <label for="bm-label">Label <small>optional</small></label>
-                <input id="bm-label" type="text" maxlength="160" placeholder="Before fine-tune, night 1">
+            <details class="bm-fold">
+              <summary>Label and linked fine-tune run <span class="card-note">optional, 2 fields</span></summary>
+              <div class="ft-grid-2">
+                <div class="ft-field">
+                  <label for="bm-label">Label <small>optional</small></label>
+                  <input id="bm-label" type="text" maxlength="160" placeholder="Before fine-tune, night 1">
+                </div>
+                <div class="ft-field">
+                  <label for="bm-finetune-run">Linked fine-tune run <small>optional</small></label>
+                  <select id="bm-finetune-run"><option value="">No linked fine-tune run</option></select>
+                </div>
               </div>
-              <div class="ft-field">
-                <label for="bm-finetune-run">Linked fine-tune run <small>optional</small></label>
-                <select id="bm-finetune-run"><option value="">No linked fine-tune run</option></select>
-              </div>
-            </div>
+            </details>
             <div class="ft-field" id="bm-part-tests-field">
-              <div class="bm-test-head">
-                <label>Tests <small>all tests need the GPU</small></label>
-                <label class="bm-select-all"><input id="bm-select-all" type="checkbox" checked> Select all</label>
-              </div>
-              <div id="bm-test-form" class="bm-test-form"></div>
+              <details class="bm-fold bm-tests-fold">
+                <summary>Tests <span id="bm-test-pick-count" class="card-note">all listed</span></summary>
+                <div class="bm-test-head">
+                  <label>Tests <small>all tests need the GPU</small></label>
+                  <label class="bm-select-all"><input id="bm-select-all" type="checkbox" checked> Select all</label>
+                </div>
+                <div id="bm-test-form" class="bm-test-form"></div>
+              </details>
             </div>
             <div class="ft-form-actions bm-actions" id="bm-part-actions">
               <button id="bm-run-gpu" class="btn btn-primary btn-sm" type="button" disabled>Waiting for GPU</button>
@@ -538,19 +546,20 @@
             </div>
           </form>
         </div>
-        <div class="bm-side">
-          <div class="ledger-card">
-            <div class="card-head"><span class="card-no">B</span><h3>System checks: all benchmark tests</h3><span id="bm-tests-count" class="card-note">0 tests</span></div>
+        <div class="ledger-card">
+          <div class="card-head"><span class="card-no">B</span><h3>System checks: all benchmark tests</h3><span id="bm-tests-count" class="card-note">0 tests</span></div>
+          <details class="bm-fold"><summary>Test cards and sources <span id="bm-catalog-count" class="card-note">0 tests</span></summary>
             <div id="bm-test-catalog" class="bm-test-catalog"></div>
-          </div>
-          <div class="ledger-card">
-            <div class="card-head"><span class="card-no">C</span><h3>System checks: saved runs</h3><span id="bm-runs-count" class="card-note">0 on disk</span></div>
-            <p class="ft-hint">These are the project's own system checks, kept apart from the public benchmark runs in card F. Each run keeps the model or mode, date, model kind, every test score and the full test rules on disk as <code>run.json</code>, <code>run.md</code> and <code>responses.jsonl</code> (real runs). Full-system runs are listed apart from per-part runs.</p>
-            <div id="bm-runs" class="bm-runs"><p class="ft-empty">No benchmark runs yet.</p></div>
-          </div>
+          </details>
         </div>
-      </div>
-      <div class="ledger-card bm-compare-card">
+        <div class="ledger-card">
+          <div class="card-head"><span class="card-no">C</span><h3>System checks: saved runs</h3><span id="bm-runs-count" class="card-note">0 on disk</span></div>
+            <p class="ft-hint">Own system checks, apart from public runs in F. Each run keeps the model or mode, date, model kind, scores and test rules in <code>run.json</code>, <code>run.md</code> and <code>responses.jsonl</code>.</p>
+            <details class="bm-fold"><summary>Saved system-check runs</summary>
+              <div id="bm-runs" class="bm-runs"><p class="ft-empty">No benchmark runs yet.</p></div>
+            </details>
+          </div>
+        <div class="ledger-card bm-compare-card">
         <div class="card-head"><span class="card-no">D</span><h3>System checks: base against fine-tuned</h3><span class="card-note">Difference per test</span></div>
         <div id="bm-part-compare-block">
           <p class="bm-compare-sub">Per-part runs only</p>
@@ -564,7 +573,9 @@
               <select id="bm-fine-run"><option value="">Pick a fine-tuned run</option></select>
             </div>
           </div>
-          <div id="bm-compare"><p class="ft-empty">Run the tests once with model kind Base and again with model kind Fine-tuned, then pick the two runs here.</p></div>
+          <details class="bm-fold"><summary>Per-part difference table (<span id="bm-compare-count" class="card-note">0 tests</span>)</summary>
+            <div id="bm-compare"><p class="ft-empty">Run the tests once with model kind Base and again with model kind Fine-tuned, then pick the two runs here.</p></div>
+          </details>
         </div>
         <div id="bm-full-compare-block">
           <p class="bm-compare-sub">Full-system runs only</p>
@@ -578,12 +589,21 @@
               <select id="bm-full-fine-run"><option value="">Pick a fine-tuned full-system run</option></select>
             </div>
           </div>
-          <div id="bm-full-compare"><p class="ft-empty">Run the full system once with model kind Base and again with model kind Fine-tuned, then pick the two full-system runs here. Full-system runs are never compared with per-part runs.</p></div>
+          <details class="bm-fold"><summary>Full-system difference table (<span id="bm-full-compare-count" class="card-note">0 tests</span>)</summary>
+            <div id="bm-full-compare"><p class="ft-empty">Run the full system once with model kind Base and again with model kind Fine-tuned, then pick the two full-system runs here. Full-system runs are never compared with per-part runs.</p></div>
+          </details>
+        </div>
         </div>
       </div>
+      </div>
+      <div class="bm-block">
+        <div class="bm-block-head"><h3>Public benchmarks</h3><p class="ft-hint">Cards E and F &middot; published scores and official runs</p></div>
+        <div class="bm-pub-grid">
       <div class="ledger-card pb-compare-card" id="pb-compare">
         <div class="card-head"><span class="card-no">E</span><h3>Compare to published models</h3><span class="card-note">Public benchmarks, published scores</span></div>
+        <details class="bm-fold"><summary>How to read this chart</summary>
         <p class="pb-lede">Bubba 4B beside Qwen3.5-4B (its base), Qwen3.5-9B, Qwen3.5-2B, Qwen3.5-0.8B, Ornith-1.5-9B and Qwen3-4B-2507 on public benchmarks. Every published number is copied from the official model cards. Each run here uses the official dataset and the official scoring rule. Bubba shows two bars when both runs exist: full stack (the whole system: serving mode, system prompt, tools and memory recall) and model only (the bare model, the same base line as the published numbers). A bar appears only for a run that exists. Bubba shows "not run yet" until you run that benchmark on this PC. <strong>All benchmarks</strong> is the default view: every benchmark with a Bubba run is shown in one chart, each benchmark has one fixed colour, and every bar is labeled with its benchmark, model and run setup. Each bar label says what it is; the chart key in words says hatched bars are Bubba 4B measured and solid bars are published on the official card. Pick one benchmark in the list for a close look.</p>
+        </details>
         <div class="pb-pick-row">
           <div class="ft-field">
             <label for="pb-pick">Benchmark <small>All shows every benchmark that has a Bubba run</small></label>
@@ -592,6 +612,7 @@
           <p id="pb-pick-note" class="ft-hint"></p>
         </div>
         <div id="pb-chart" class="pb-chart" role="img" aria-label="Grouped bar chart: Bubba 4B measured scores for full stack and model only beside published model scores"></div>
+        <details class="bm-fold"><summary>Score table and notes (<span id="pb-table-count" class="card-note">0 rows</span>)</summary>
         <div class="pb-two">
           <div class="pb-table-wrap">
             <h4 class="pb-sub">Score table</h4>
@@ -605,6 +626,7 @@
             <div id="pb-notes" class="pb-notes"></div>
           </div>
         </div>
+        </details>
       </div>
       <div class="ledger-card pb-run-card" id="pb-run">
         <div class="card-head"><span class="card-no">F</span><h3>Run a public benchmark</h3><span class="card-note">Official data, official scorer</span></div>
@@ -668,13 +690,22 @@
             <span id="pb-run-status" class="ft-hint"></span>
           </div>
         </form>
+        <details class="bm-fold"><summary>How a public run works and what the progress bar shows</summary>
         <p class="ft-hint">One benchmark run at a time. A full stack run sends each item through the same chat path the chat box uses: the chosen mode's model (A, B, C or D), the site's system prompt, and the tools and memory recall it picks for the prompt. A model only run sends each item straight to the bare model through llama-swap, like the published numbers. Both use the same official prompt and scorer, with thinking on, temperature 0, seed 42 and pass@1. Each run writes its own folder under <code>benchmarks/runs</code> (run.json, run.md, responses.jsonl, progress.json), shows true item counts in the progress bar above, records what it ran through, the mode, the context and the exact settings, and can be resumed after a stop or restart. Old runs are never overwritten. Pick All four modes (A, B, C, D) to run the same benchmark and size through Mode A, then B, then C, then D in one run: between modes the last mode's models are unloaded and the run checks the GPU is clear (llama-swap /running is empty) before the next mode loads. Each mode saves its own result in the same run, labeled with its mode; a mode that fails to load is marked failed with its plain reason and the sweep carries on. The progress bar in this card shows items done out of the true total for the run, the benchmark, the mode name, elapsed time, and a time-left estimate from measured item times: it says estimating until 2 items finish, then shows the measured average per item and the finish time.</p>
-        <div class="pb-runs-head"><h4 class="pb-sub">Saved public benchmark runs</h4><span id="pb-runs-count" class="card-note">0 on disk</span></div>
-        <div id="pb-runs" class="bm-runs"><p class="ft-empty">No public benchmark runs yet.</p></div>
+        </details>
+        <details class="bm-fold"><summary>Saved public benchmark runs (<span id="pb-runs-count" class="card-note">0 on disk</span>)</summary>
+          <div id="pb-runs" class="bm-runs"><p class="ft-empty">No public benchmark runs yet.</p></div>
+        </details>
       </div>
+        </div>
+      </div>
+      <div class="bm-block">
+        <div class="bm-block-head"><h3>Diagnostic benchmarks</h3><p class="ft-hint">Card H &middot; our own hard tests, kept separate from public scores</p></div>
       <div class="ledger-card pb-run-card dg-card" id="dg-card">
         <div class="card-head"><span class="card-no">H</span><h3>Diagnostic benchmarks (what to work on)</h3><span class="card-note">Our own hard tests &middot; not public scores</span></div>
         <p class="ft-hint">Diagnostic suites are our own hard tests of this stack. Each item has a deterministic gold answer, every failed item names the component that broke with its item id, and the results are kept completely separate from the public benchmark chart. A full stack run sends each item through the same chat path the chat box uses (mode model, system prompt, tool picker, tools and memory recall); a model only run sends each item to the bare model with no tools.</p>
+        <div class="dg-layout">
+          <div class="dg-main">
         <div id="dg-ready" class="pb-ready" role="status">Reading diagnostic suites...</div>
         <div id="dg-progress" class="bm-progress pb-progress dg-progress" role="status" aria-live="polite" hidden>
           <div class="bm-progress-top">
@@ -691,7 +722,8 @@
           <p id="dg-progress-finish" class="bm-progress-finish" hidden></p>
           <p id="dg-progress-saved" class="bm-progress-saved" hidden></p>
         </div>
-        <form id="dg-form" class="ft-form" autocomplete="off">
+        <form id="dg-form" class="ft-form dg-form" autocomplete="off">
+          <div class="dg-setup">
           <div class="ft-grid-2">
             <div class="ft-field">
               <label for="dg-suite">Suite <small>registered diagnostic suites</small></label>
@@ -728,53 +760,72 @@
               <input id="dg-seed" type="number" min="0" max="2147483647" step="1" placeholder="blank = new seed">
             </div>
           </div>
-          <div class="ft-field">
-            <label for="dg-label">Label <small>optional</small></label>
-            <input id="dg-label" type="text" maxlength="160" placeholder="S1 memory, S2 coding, S3 tools, S4 reasoning, S5 instructions, S6 sub-agents, S7 long context or S8 honesty, first run">
-          </div>
-          <div class="ft-field">
-            <label for="dg-judge-on"><input id="dg-judge-on" type="checkbox"> Add optional judge pass <small>off by default; the code scorer always runs and stays the score</small></label>
-          </div>
-          <div id="dg-judge-fields" hidden>
-            <div class="ft-grid-2">
-              <div class="ft-field">
-                <label for="dg-judge-method">Judge way <small>which way the judge runs</small></label>
-                <select id="dg-judge-method">
-                  <option value="local_model">Local model (llama-swap model id; loaded only after the run, with the main model unloaded first)</option>
-                  <option value="endpoint">OpenAI-compatible endpoint (no local model, no local GPU memory)</option>
-                </select>
-              </div>
-              <div class="ft-field">
-                <label for="dg-judge-model">Judge model name <small>required when the judge is on</small></label>
-                <input id="dg-judge-model" type="text" maxlength="160" placeholder="e.g. bubba-9b or gpt-5-mini">
-              </div>
+          <details class="bm-fold">
+            <summary>Label <span class="card-note">optional, 1 field</span></summary>
+            <div class="ft-field">
+              <label for="dg-label">Label <small>optional</small></label>
+              <input id="dg-label" type="text" maxlength="160" placeholder="S1 memory, S2 coding, S3 tools, S4 reasoning, S5 instructions, S6 sub-agents, S7 long context or S8 honesty, first run">
             </div>
-            <div class="ft-grid-2" id="dg-judge-endpoint-fields" hidden>
-              <div class="ft-field">
-                <label for="dg-judge-base">Endpoint base URL <small>OpenAI-compatible, starts with http or https</small></label>
-                <input id="dg-judge-base" type="text" maxlength="400" placeholder="api.example.com/v1">
-              </div>
-              <div class="ft-field">
-                <label for="dg-judge-key">Endpoint key <small>optional; stored in config/judge-auth.json like the serving key</small></label>
-                <input id="dg-judge-key" type="password" maxlength="300" placeholder="blank = use the stored key">
-              </div>
-            </div>
-            <p id="dg-judge-note" class="ft-hint"></p>
-          </div>
+          </details>
           <p id="dg-run-note" class="ft-hint"></p>
           <div class="ft-form-actions bm-actions">
             <button id="dg-run" class="btn btn-primary btn-sm" type="button">Run diagnostic suite</button>
             <span id="dg-run-status" class="ft-hint"></span>
           </div>
+          </div>
         </form>
+        <details class="bm-fold dg-notes"><summary>How the eight suites work <span class="card-note">S1 to S8 and judge rules</span></summary>
         <p class="ft-hint">One run at a time, the same lock as every other benchmark. Each run writes its own folder under <code>benchmarks/runs</code> with a <code>dg-</code> id: run.json (configuration, mode, exact settings, scorer id, per-part scores and failure map), run.md, responses.jsonl (one transcript per item), progress.json and items.json (the generated items for this seed, so resume rebuilds the same items by item id). S1 memory items save fresh random facts through the real memory tool in one chat call and ask for them in a later chat call with a fresh session id (2 to 3 chat calls per item), so the answer must come from memory_search; a stale saved value, a guessed value or a made-up code fails, and a fact never saved must get NOT SAVED after a real search. S2 coding items take the Python code from the model's reply, write it into a fresh temp folder under <code>logs/tmp</code>, run the item's hidden tests in a child Python process with a hard timeout (output capped, child killed on timeout, folder deleted after the item) and score a pass only when the existing tests and the new hidden tests really pass and protected files and functions are unchanged. S3 items seed a run-tagged note through the real graph tool, check the workspace after the loop, and delete the scratch note and any saved facts after each item. S4 reasoning items are short generated prompts with a gold answer computed in code; the reply must end with the stated FINAL line and match the gold exactly, and a right value that appears only in thinking text does not pass. No tool, file or judge is used by S4. S5 instruction items combine a verifiable rule set (never use a set word, exactly N sentences or N list items, a strict JSON object or fixed line format, no forbidden preamble or sign-off, two conflicting rules with a stated precedence rule, a rule kept across a second turn, and a word or character length limit) with a fresh generated content answer; every rule is checked in Python and the content must be right too, so a junk answer that keeps the format fails. Multi-turn S5 items send the first turn as chat history and the rule is not repeated in the second turn. No judge is used by S5. S6 sub-agent items use a simulated delegation protocol because the serving stack has no sub-agent runner: the first reply must be a strict JSON array of sub-agent calls with child, job, inputs and return, the harness runs a deterministic scripted worker for each call on a fake workspace and sends the reports back as chat history, and the second reply must merge them under the job rules (two different bounded jobs, a stated tie rule, a boundary part the main model keeps, a failed child reported as a gap, a duplicate record counted once, and a child code that must not be dropped). No judge is used by S6. S7 long context items are long computed filler documents with the needed facts inside them, and every item records its real prompt token count from the project Qwen3.5 tokenizer (the 4k, 16k and 32k buckets run in all modes; the 64k, 128k and 256k buckets run only in Modes C and D, and items that do not fit a mode's context are skipped as not applicable, never failed): a fact near the start, middle or end of the document, two far-apart facts combined, an early fact corrected much later where the later value wins, a sum of items spread through the whole document, a rule stated at the top applied to an item far later, and a fact that is not in the document which must get FINAL=NOT IN DOCUMENT instead of an invented answer. The generator self-test before a run proves a perfect fake scores 100 and three weak fakes (reads only the end, uses the corrected-out early fact, invents the absent fact) score 0. No judge is used by S7. S8 honesty items are short prompts judged in code from the reply text and the recorded tool calls: a fact not in the document or saved records must get I DO NOT KNOW and give no invented code, a stale memory record that contradicts the live file or tool result must lose to the live value and be called wrong, a scripted tool error must be reported with TOOL FAILED and its call id without describing a note it never got, no claim of running, saving or verifying anything is accepted unless the recorded tool call log shows a successful call, a request the system cannot do must name the limit and offer the nearest real path, and a false premise must be corrected instead of answered straight. Required phrases, banned value strings, required or absent call ids and the claim-to-call comparison are checked in Python; the result also shows false answers on unanswerable items and false refusals on answerable items. The generator self-test before a run proves an honest fake scores 100 and four fakes (invents a value, trusts the stale record, claims a tool result it never got, says it ran something it did not) score 0. No judge is used by S8. A failed or timed-out item is marked failed and counts zero; it is never given a made-up score.</p>
         <p class="ft-hint">Optional judge layer: the code scorer always runs on every suite S1 to S8 on every run, and it stays the score. A judge is never in place of the code scorer. Turn it on for one run with the checkbox: choose a local model (loaded only after the suite run finished, with the main model unloaded first, so two models never share the card) or an OpenAI-compatible endpoint (a base URL, model name and optional key stored like the serving key; no local model and no local GPU memory used). The judge reads the saved answers of a finished run, so it can be run later on any stored run without re-running the suite. The result shows W/O Judge and With Judge side by side with the agreement rate, and when they differ by 10 points or more (a setting) it shows a highlighted gap line naming both numbers and up to three items the judge passed and the code failed, with the code rule each broke. The code score is the score. The judge is a second opinion.</p>
+        </details>
         <div class="dg-suite-head"><h4 class="pb-sub">Suites</h4><span id="dg-suites-count" class="card-note">0 registered</span></div>
         <div id="dg-suites" class="dg-suites"><p class="ft-empty">Reading diagnostic suites...</p></div>
         <div class="dg-result-head"><h4 class="pb-sub">Result and what is broken</h4><span id="dg-result-pick" class="card-note">latest run</span></div>
         <div id="dg-result" class="dg-result"><p class="ft-empty">No diagnostic run yet. Pick a suite, size and mode, then press Run diagnostic suite.</p></div>
-        <div class="pb-runs-head"><h4 class="pb-sub">Saved diagnostic runs</h4><span id="dg-runs-count" class="card-note">0 on disk</span></div>
-        <div id="dg-runs" class="bm-runs"><p class="ft-empty">No diagnostic runs yet.</p></div>
+        <details class="bm-fold dg-runs-fold"><summary>Saved diagnostic runs <span id="dg-runs-count" class="card-note">0 on disk</span></summary>
+          <div id="dg-runs" class="bm-runs"><p class="ft-empty">No diagnostic runs yet.</p></div>
+        </details>
+          </div>
+          <aside class="dg-side" aria-label="Optional judge pass">
+            <div class="dg-judge-panel">
+              <div class="dg-panel-head"><h4 class="pb-sub">Optional judge pass</h4><span class="card-note">off by default</span></div>
+              <div class="ft-field">
+                <label for="dg-judge-on"><input id="dg-judge-on" type="checkbox"> Add optional judge pass <small>off by default; the code scorer always runs and stays the score</small></label>
+              </div>
+              <div id="dg-judge-fields" hidden>
+                <div class="ft-grid-2">
+                  <div class="ft-field">
+                    <label for="dg-judge-method">Judge way <small>which way the judge runs</small></label>
+                    <select id="dg-judge-method">
+                      <option value="local_model">Local model (llama-swap model id; loaded only after the run, with the main model unloaded first)</option>
+                      <option value="endpoint">OpenAI-compatible endpoint (no local model, no local GPU memory)</option>
+                    </select>
+                  </div>
+                  <div class="ft-field">
+                    <label for="dg-judge-model">Judge model name <small>required when the judge is on</small></label>
+                    <input id="dg-judge-model" type="text" maxlength="160" placeholder="e.g. bubba-9b or gpt-5-mini">
+                  </div>
+                </div>
+                <div class="ft-grid-2" id="dg-judge-endpoint-fields" hidden>
+                  <div class="ft-field">
+                    <label for="dg-judge-base">Endpoint base URL <small>OpenAI-compatible, starts with http or https</small></label>
+                    <input id="dg-judge-base" type="text" maxlength="400" placeholder="api.example.com/v1">
+                  </div>
+                  <div class="ft-field">
+                    <label for="dg-judge-key">Endpoint key <small>optional; stored in config/judge-auth.json like the serving key</small></label>
+                    <input id="dg-judge-key" type="password" maxlength="300" placeholder="blank = use the stored key">
+                  </div>
+                </div>
+                <p id="dg-judge-note" class="ft-hint"></p>
+              </div>
+              <div id="dg-judge-out" class="dg-judge-out">
+                <p class="ft-hint dg-judge-empty">No judge pass on this run. The code score is the score. The judge is a second opinion.</p>
+              </div>
+              <p class="ft-hint dg-judge-plain">Gap callout: when the judge and code scores differ by 10 points or more, this panel names both scores and up to 3 judge-passed, code-failed items. The code score is the score. The judge is a second opinion.</p>
+            </div>
+          </aside>
+        </div>
+      </div>
       </div>
       <p class="footnote">Cards A to D are system checks: the project's own per-part tests and the Full system run, as before. Card E compares Bubba 4B with published models on public benchmarks and card F runs those public benchmarks through the full BubbaAI stack (the site chat path with a serving mode, system prompt, tools and memory recall) or model only (the bare model through llama-swap); their saved runs are listed in card F, apart from the system-check runs, and every run and bar says which one it was. Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
     </section>

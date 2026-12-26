@@ -1984,6 +1984,7 @@ function renderBmTests(data) {
   catalog.textContent = '';
   const tests = data.tests || [];
   if ($('#bm-tests-count')) $('#bm-tests-count').textContent = `${tests.length} test(s)`;
+  if ($('#bm-catalog-count')) $('#bm-catalog-count').textContent = `${tests.length} test(s)`;
   for (const t of tests) {
     if (state.bmChecked[t.id] === undefined) state.bmChecked[t.id] = true;
     const cb = el('input', { type: 'checkbox', value: t.id, checked: Boolean(state.bmChecked[t.id]),
@@ -2007,12 +2008,15 @@ function renderBmTests(data) {
   }
   const all = $('#bm-select-all');
   if (all) all.checked = tests.length > 0 && tests.every(t => state.bmChecked[t.id] !== false);
+  syncBmSelectAll();
 }
 
 function syncBmSelectAll() {
   const all = $('#bm-select-all');
   const boxes = $$('#bm-test-form input[type="checkbox"]');
   if (all) all.checked = boxes.length > 0 && boxes.every(b => b.checked);
+  const out = $('#bm-test-pick-count');
+  if (out) out.textContent = boxes.length ? `${boxes.filter(b => b.checked).length} of ${boxes.length} picked` : 'all listed';
 }
 
 function renderBmFullSystem(data) {
@@ -2387,6 +2391,14 @@ function renderPublicPick() {
   pbSyncConfigFields();
 }
 
+function pbUpdateTableCount() {
+  const tbody = $('#pb-table') ? $('#pb-table').querySelector('tbody') : null;
+  const out = $('#pb-table-count');
+  if (!out) return;
+  const n = tbody ? tbody.querySelectorAll('tr').length : 0;
+  out.textContent = n + (n === 1 ? ' row' : ' rows');
+}
+
 function renderPublicAll() {
   const note = $('#pb-pick-note');
   const chart = $('#pb-chart');
@@ -2490,6 +2502,7 @@ function renderPublicAll() {
     if (ref.mode_notes && ref.mode_notes.ornith) meta.append(el('p', {}, el('strong', {}, 'Ornith mode: '), ref.mode_notes.ornith));
     notes.append(meta);
   }
+  pbUpdateTableCount();
 }
 
 function renderPublicBench() {
@@ -2651,6 +2664,7 @@ function renderPublicBench() {
     if (ref.mode_notes && ref.mode_notes.ornith) meta.append(el('p', {}, el('strong', {}, 'Ornith mode: '), ref.mode_notes.ornith));
     notes.append(meta);
   }
+  pbUpdateTableCount();
 }
 
 function renderPublicRuns() {
@@ -3163,6 +3177,32 @@ function renderDiag() {
   renderDiagProgress(state.bmProgress);
 }
 
+function dgLastLine(data, suite) {
+  const runs = (data && data.runs) || [];
+  const run = runs.find(r => r.suite === suite.id);
+  if (!run) return { text: 'Last score: not run yet', run: null };
+  let score = typeof run.score === 'number' ? run.score : null;
+  if (score === null && Array.isArray(run.results)) {
+    const scored = run.results.find(r => typeof r.score === 'number');
+    if (scored) score = scored.score;
+  }
+  const size = run.size === 'full' ? 'Full' : 'Quick';
+  const where = run.configuration === 'full_stack'
+    ? (run.mode === 'all' ? 'All modes' : ('Mode ' + (run.mode || '?')))
+    : 'Model only';
+  const val = score !== null ? pbFmt(score) + '%' : (run.state || 'saved');
+  return { text: `Last score: ${val} (${size}, ${where})`, run };
+}
+
+function startDiagSuiteRun(suiteId) {
+  if (state.dgRunning) return;
+  const sel = $('#dg-suite');
+  if (sel) sel.value = suiteId;
+  state.dgSuite = suiteId;
+  dgUpdateNote();
+  startDiagRun('');
+}
+
 function renderDiagSuites() {
   const box = $('#dg-suites');
   if (!box) return;
@@ -3173,17 +3213,37 @@ function renderDiagSuites() {
   box.textContent = '';
   if (!suites.length) { box.append(el('p', { class: 'ft-empty' }, 'No diagnostic suites are registered yet.')); return; }
   for (const s of suites) {
-    const art = el('article', { class: 'bm-run-item dg-suite-row' });
-    art.append(el('div', { class: 'bm-run-head' },
-      el('strong', {}, `${s.no} ${s.title}`),
-      el('span', { class: 'summary-tag' }, `Quick ${s.quick} · Full ${s.full}`
-        + (s.full_long_extra ? ` (+${s.full_long_extra} long in Modes ${(s.full_long_modes || ['C', 'D']).join('/')}; ${s.full + s.full_long_extra} in those modes)` : '')
-        + (s.built === false ? ' · not built yet' : ''))));
-    art.append(el('p', { class: 'ft-hint' }, `${s.specialty}: ${s.summary}`));
-    if (s.built === false) art.append(el('p', { class: 'dg-plain' }, s.note || 'Not built yet. This suite cannot run until its items are written.'));
+    const art = el('article', { class: 'dg-cell' });
+    art.append(el('div', { class: 'dg-cell-head' }, el('strong', {}, `${s.no} ${s.title}`)));
+    art.append(el('p', { class: 'dg-cell-counts' }, `Quick ${s.quick} · Full ${s.full}`
+      + (s.full_long_extra ? ` (+${s.full_long_extra} long in Modes ${(s.full_long_modes || ['C', 'D']).join('/')}; ${s.full + s.full_long_extra} in those modes)` : '')
+      + (s.built === false ? ' · not built yet' : '')));
+    const last = dgLastLine(data, s);
+    const lastEl = el('p', { class: 'dg-cell-last' });
+    if (last.run) {
+      lastEl.append(el('button', { class: 'dg-cell-last-btn', type: 'button', title: 'Show saved run ' + last.run.run_id,
+        onclick: () => { state.dgSeq = last.run.run_id; renderDiag(); } }, last.text));
+    } else {
+      lastEl.append(el('span', {}, last.text));
+    }
+    art.append(lastEl);
+    const acts = el('div', { class: 'dg-suite-actions dg-cell-actions' });
+    if (s.built !== false) {
+      acts.append(el('button', { class: 'btn btn-primary btn-xs dg-cell-run', type: 'button', disabled: !!state.dgRunning,
+        title: 'Run this suite with the current Size, Runs through, Mode, Seed, Label and Judge settings.',
+        onclick: () => startDiagSuiteRun(s.id) }, 'Run'));
+    } else {
+      acts.append(el('span', { class: 'ft-hint' }, 'Not built yet'));
+    }
+    art.append(acts);
+    const more = el('details', { class: 'dg-cell-more' });
+    const jobList = s.jobs || [];
+    more.append(el('summary', {}, `Details (${jobList.length} jobs)`));
+    more.append(el('p', { class: 'ft-hint' }, `${s.specialty}: ${s.summary}`));
+    if (s.built === false) more.append(el('p', { class: 'dg-plain' }, s.note || 'Not built yet. This suite cannot run until its items are written.'));
     const jobs = el('div', { class: 'dg-jobs' });
-    for (const j of (s.jobs || [])) jobs.append(el('span', { class: 'ft-tag' }, `${j.label} (${j.quick}/${j.full})`));
-    art.append(jobs);
+    for (const j of jobList) jobs.append(el('span', { class: 'ft-tag' }, `${j.label} (${j.quick}/${j.full})`));
+    more.append(jobs);
     const latest = ((data.latest || {})[s.id]) || {};
     const chips = el('div', { class: 'dg-latest' });
     const order = ['A', 'B', 'C', 'D', 'model_only'];
@@ -3197,35 +3257,69 @@ function renderDiagSuites() {
         type: 'button', title: e.plain || '', onclick: () => { state.dgSeq = e.run_id; renderDiag(); } }, `${label}: ${val}`));
       if (!worst && e.plain) worst = e.plain;
     }
-    art.append(chips);
-    if (worst) art.append(el('p', { class: 'dg-plain' }, worst));
-    const acts = el('div', { class: 'dg-suite-actions' });
+    more.append(chips);
+    if (worst) more.append(el('p', { class: 'dg-plain' }, worst));
     if (s.built !== false) {
-      acts.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => {
+      const useActs = el('div', { class: 'dg-suite-actions' });
+      useActs.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => {
         state.dgSuite = s.id; const sel = $('#dg-suite'); if (sel) sel.value = s.id;
         const sz = $('#dg-size'); if (sz) sz.value = 'quick'; dgUpdateNote();
       } }, 'Use Quick'), el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => {
         state.dgSuite = s.id; const sel = $('#dg-suite'); if (sel) sel.value = s.id;
         const sz = $('#dg-size'); if (sz) sz.value = 'full'; dgUpdateNote();
       } }, 'Use Full'));
+      more.append(useActs);
     }
-    art.append(acts);
+    art.append(more);
     box.append(art);
   }
+}
+
+function dgJudgeRender(r, jg) {
+  const jbox = el('div', { class: 'dg-judge' });
+  const vals = el('div', { class: 'dg-judge-vals' });
+  vals.append(el('span', { class: 'dg-judge-val' }, 'W/O Judge: ' + ((jg && typeof jg.code_score === 'number') ? pbFmt(jg.code_score) + '%' : (typeof r.score === 'number' ? pbFmt(r.score) + '%' : 'not scored'))));
+  if (jg && jg.status === 'complete' && typeof jg.judge_score === 'number') {
+    vals.append(el('span', { class: 'dg-judge-val' }, 'With Judge: ' + pbFmt(jg.judge_score) + '% (judged items only; ' + Number(jg.judge_skipped_count || 0) + ' skipped)'));
+    vals.append(el('span', {}, 'Agreement: ' + pbFmt(jg.agreement_rate) + '% (' + jg.agreement_count + ' of ' + jg.judge_total + ' items)'));
+  }
+  jbox.append(vals);
+  if (jg) {
+    jbox.append(el('p', { class: 'ft-hint' }, 'Running way: ' + (jg.method_label || jg.method || 'judge') + (jg.model ? ' · judge model ' + jg.model : '') + ' · prompt ' + (jg.prompt_version || '') + ' · temperature ' + jg.temperature));
+    if (jg.judge_skipped_line) jbox.append(el('p', { class: 'ft-hint dg-judge-skip' }, jg.judge_skipped_line));
+    if (jg.status === 'failed') jbox.append(el('p', { class: 'dg-plain is-bad' }, 'Judge pass failed: ' + (jg.error || 'unknown error') + '. The code score above is unchanged.'));
+    if (jg.gap) {
+      const gapBox = el('div', { class: 'dg-judge-gap' });
+      gapBox.append(el('div', {}, jg.gap.line + ' (gap setting ' + jg.gap.threshold + ' points)'));
+      const ul = el('ul');
+      for (const gi of (jg.gap.items || [])) {
+        ul.append(el('li', {}, gi.item_id + ' (' + (gi.job || 'item') + '): judge passed, code failed, code rule broken: ' + gi.code_rule));
+      }
+      if ((jg.gap.items || []).length) gapBox.append(ul);
+      jbox.append(gapBox);
+    }
+    jbox.append(el('p', { class: 'ft-hint dg-judge-plain' }, jg.plain_code_is_score || 'The code score is the score. The judge is a second opinion.'));
+  } else {
+    jbox.append(el('p', { class: 'ft-hint dg-judge-plain' }, 'No judge pass on this run. The code score is the score. The judge is a second opinion.'));
+  }
+  return jbox;
 }
 
 function renderDiagResult() {
   const box = $('#dg-result');
   const pick = $('#dg-result-pick');
+  const judgeOut = $('#dg-judge-out');
   if (!box) return;
   const data = state.diag || {};
   const runs = data.runs || [];
   let run = state.dgSeq ? runs.find(r => r.run_id === state.dgSeq) : null;
   if (!run) run = runs[0] || null;
   box.textContent = '';
+  if (judgeOut) judgeOut.textContent = '';
   if (!run) {
     if (pick) pick.textContent = 'no run yet';
     box.append(el('p', { class: 'ft-empty' }, 'No diagnostic run yet. Pick a suite, size and mode, then press Run diagnostic suite.'));
+    if (judgeOut) judgeOut.append(el('p', { class: 'ft-hint dg-judge-empty' }, 'No judge pass on this run. The code score is the score. The judge is a second opinion.'));
     return;
   }
   if (pick) pick.textContent = 'showing ' + run.run_id + (run.label ? ' · ' + run.label : '');
@@ -3244,6 +3338,7 @@ function renderDiagResult() {
   const suite = (data.suites || []).find(s => s.id === run.suite) || {};
   if (suite.pass_rule) box.append(el('p', { class: 'ft-hint' }, 'Pass rule: ' + suite.pass_rule));
   const results = Array.isArray(run.results) ? run.results : [];
+  let judgeShown = false;
   for (const r of results) {
     const card = el('div', { class: 'dg-mode-result' });
     const headBits = [r.mode ? `Mode ${r.mode}${r.mode_name ? ': ' + r.mode_name : ''}` : 'Model only'];
@@ -3267,7 +3362,8 @@ function renderDiagResult() {
           el('span', { class: 'dg-part-bar' }, el('span', { class: 'dg-part-fill', style: 'width:' + pct.toFixed(1) + '%' })),
           el('span', { class: 'dg-part-val' }, `${j.passed} of ${j.total} · ${pbFmt(j.score)}%`)));
       }
-      card.append(wrap);
+      card.append(el('details', { class: 'bm-fold dg-fold' },
+        el('summary', {}, `Per-job score bars (${parts.length} jobs)`), wrap));
     }
     const hasFail = Boolean(r.failure_counts && Object.keys(r.failure_counts).length);
     if (r.honesty && r.honesty.unanswerable && r.honesty.answerable) {
@@ -3280,33 +3376,13 @@ function renderDiagResult() {
     }
     const jg = (r.judge && typeof r.judge === 'object') ? r.judge : null;
     if (typeof r.score === 'number' || jg) {
-      const jbox = el('div', { class: 'dg-judge' });
-      const vals = el('div', { class: 'dg-judge-vals' });
-      vals.append(el('span', { class: 'dg-judge-val' }, 'W/O Judge: ' + ((jg && typeof jg.code_score === 'number') ? pbFmt(jg.code_score) + '%' : (typeof r.score === 'number' ? pbFmt(r.score) + '%' : 'not scored'))));
-      if (jg && jg.status === 'complete' && typeof jg.judge_score === 'number') {
-        vals.append(el('span', { class: 'dg-judge-val' }, 'With Judge: ' + pbFmt(jg.judge_score) + '% (judged items only; ' + Number(jg.judge_skipped_count || 0) + ' skipped)'));
-        vals.append(el('span', {}, 'Agreement: ' + pbFmt(jg.agreement_rate) + '% (' + jg.agreement_count + ' of ' + jg.judge_total + ' items)'));
-      }
-      jbox.append(vals);
-      if (jg) {
-        jbox.append(el('p', { class: 'ft-hint' }, 'Running way: ' + (jg.method_label || jg.method || 'judge') + (jg.model ? ' · judge model ' + jg.model : '') + ' · prompt ' + (jg.prompt_version || '') + ' · temperature ' + jg.temperature));
-        if (jg.judge_skipped_line) jbox.append(el('p', { class: 'ft-hint dg-judge-skip' }, jg.judge_skipped_line));
-        if (jg.status === 'failed') jbox.append(el('p', { class: 'dg-plain is-bad' }, 'Judge pass failed: ' + (jg.error || 'unknown error') + '. The code score above is unchanged.'));
-        if (jg.gap) {
-          const gapBox = el('div', { class: 'dg-judge-gap' });
-          gapBox.append(el('div', {}, jg.gap.line + ' (gap setting ' + jg.gap.threshold + ' points)'));
-          const ul = el('ul');
-          for (const gi of (jg.gap.items || [])) {
-            ul.append(el('li', {}, gi.item_id + ' (' + (gi.job || 'item') + '): judge passed, code failed, code rule broken: ' + gi.code_rule));
-          }
-          if ((jg.gap.items || []).length) gapBox.append(ul);
-          jbox.append(gapBox);
+      if (judgeOut) {
+        if (results.length > 1) {
+          judgeOut.append(el('div', { class: 'dg-mode-head' }, el('strong', {}, r.mode ? `Mode ${r.mode}${r.mode_name ? ': ' + r.mode_name : ''}` : 'Model only')));
         }
-        jbox.append(el('p', { class: 'ft-hint dg-judge-plain' }, jg.plain_code_is_score || 'The code score is the score. The judge is a second opinion.'));
-      } else {
-        jbox.append(el('p', { class: 'ft-hint dg-judge-plain' }, 'No judge pass on this run. The code score is the score. The judge is a second opinion.'));
+        judgeOut.append(dgJudgeRender(r, jg));
+        judgeShown = true;
       }
-      card.append(jbox);
     }
     if (r.plain) card.append(el('p', { class: 'dg-plain' + (hasFail ? ' is-bad' : ' is-ok') }, r.plain));
     const fmap = Array.isArray(r.failure_map) ? r.failure_map : [];
@@ -3316,9 +3392,14 @@ function renderDiagResult() {
         ul.append(el('li', {}, el('strong', {}, `${f.label}: ${f.count} item(s)`), ' ' + (f.what || '')
           + ' Evidence item ids: ' + ((f.items || []).join(', ') || 'see responses.jsonl') + '.'));
       }
-      card.append(ul);
+      const nItems = fmap.reduce((n, f) => n + ((f.items || []).length || 0), 0);
+      card.append(el('details', { class: 'bm-fold dg-fold' },
+        el('summary', {}, `Failure map with item ids (${fmap.length} components, ${nItems} items)`), ul));
     }
     box.append(card);
+  }
+  if (judgeOut && !judgeShown) {
+    judgeOut.append(el('p', { class: 'ft-hint dg-judge-empty' }, 'No judge pass on this run. The code score is the score. The judge is a second opinion.'));
   }
   if (run.plain) box.append(el('p', { class: 'dg-plain dg-run-plain' }, run.plain));
 }
@@ -3386,6 +3467,7 @@ async function startDiagRun(resumeId) {
   state.dgRunning = true;
   const btn = $('#dg-run');
   if (btn) btn.disabled = true;
+  Array.from(document.querySelectorAll('.dg-cell-run')).forEach(b => { b.disabled = true; });
   const status = $('#dg-run-status');
   if (status) status.textContent = resumeId ? 'Resuming the diagnostic run...' : 'Running the diagnostic suite. The progress bar above shows items done out of the true total.';
   try {
@@ -3418,6 +3500,7 @@ async function startDiagRun(resumeId) {
   } finally {
     state.dgRunning = false;
     if (btn) btn.disabled = false;
+    Array.from(document.querySelectorAll('.dg-cell-run')).forEach(b => { b.disabled = false; });
     await loadDiagBench();
     try { await loadBmProgress(); } catch (err) { /* best effort */ }
   }
@@ -3564,6 +3647,8 @@ async function bmLoadCompare(box, baseSel, fineSel, kind) {
     box.append(el('p', { class: 'ft-empty' }, kind === 'full'
       ? 'Pick one base full-system run and one fine-tuned full-system run to see the difference per test. Full-system runs are never compared with per-part runs.'
       : 'Pick one base run and one fine-tuned run to see the difference per test.'));
+    const cnt0 = $(box.id === 'bm-full-compare' ? '#bm-full-compare-count' : '#bm-compare-count');
+    if (cnt0) cnt0.textContent = '0 tests';
     return;
   }
   try {
@@ -3634,6 +3719,8 @@ function renderBmCompare(data, box) {
   table.append(thead, tbody, tfoot);
   box.append(table);
   box.append(el('p', { class: 'ft-hint' }, data.note || ''));
+  const cnt = $(box.id === 'bm-full-compare' ? '#bm-full-compare-count' : '#bm-compare-count');
+  if (cnt) cnt.textContent = (data.rows || []).length + ' tests';
 }
 
 /* ---------------- Serving control (front door, base URL, API key) ---------------- */
@@ -4203,6 +4290,7 @@ function bindEvents() {
       b.checked = bmAll.checked;
       state.bmChecked[b.value] = bmAll.checked;
     });
+    syncBmSelectAll();
   });
   const bmBaseSel = $('#bm-base-run');
   if (bmBaseSel) bmBaseSel.addEventListener('change', loadBenchmarkCompare);

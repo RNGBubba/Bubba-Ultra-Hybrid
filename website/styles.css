@@ -1601,3 +1601,119 @@ select {
   .dg-part-val { white-space: normal; }
   .dg-suite-actions .btn { flex: 1 1 auto; }
 }
+
+/* Pass 94: compact benchmarks page blocks, folded detail and side panels. */
+.bm-block { margin-top: 20px; }
+.bm-block-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 10px; margin-bottom: 9px; padding-bottom: 5px; border-bottom: 2px solid var(--ink); }
+.bm-block-head h3 { margin: 0; font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); }
+.bm-block-head .ft-hint { margin: 0; font-size: 11px; color: var(--muted); }
+.bm-fold { margin: 8px 0 0; border: 1px dashed var(--line-strong); background: var(--paper); }
+.bm-fold > summary { list-style: none; cursor: pointer; padding: 6px 8px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 6px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.bm-fold > summary::-webkit-details-marker { display: none; }
+.bm-fold > summary::before { content: '+'; display: inline-block; width: 9px; font-weight: 700; color: var(--ink); }
+.bm-fold[open] > summary::before { content: '-'; }
+.bm-fold[open] > summary { border-bottom: 1px dashed var(--line); color: var(--ink); }
+.bm-fold > summary .card-note { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.bm-fold > summary .card-note:only-child { margin-left: 0; }
+.bm-fold > :not(summary) { margin-left: 8px; margin-right: 8px; }
+.bm-fold > :not(summary):last-child { margin-bottom: 8px; }
+.bm-tests-fold { margin-top: 0; }
+.bm-tests-fold > summary { font-size: 10px; }
+.bm-tests-fold .bm-test-head { margin: 6px 0 4px; }
+.bm-sys-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.bm-sys-grid > .ledger-card { padding: 13px 13px 14px; margin-top: 0; min-width: 0; }
+.bm-sys-grid > .ledger-card + .ledger-card { margin-top: 0; }
+.bm-sys-grid .card-head { gap: 6px; padding-bottom: 7px; margin-bottom: 9px; }
+.bm-sys-grid .card-head h3 { font-size: 18px; line-height: 1.05; }
+.bm-sys-grid .card-no { width: 21px; height: 21px; font-size: 9.5px; }
+.bm-sys-grid .card-note { font-size: 8.5px; }
+.bm-sys-grid .ft-grid-2, .bm-sys-grid .bm-compare-pick { grid-template-columns: 1fr; gap: 8px; }
+.bm-sys-grid .ft-form { gap: 9px; }
+.bm-sys-grid .ft-field { gap: 4px; }
+.bm-sys-grid .ft-hint, .bm-sys-grid .bm-compare-sub { font-size: 11.5px; line-height: 1.4; margin: 4px 0; }
+.bm-sys-grid .bm-test-form { max-height: 190px; }
+.bm-sys-grid .bm-actions { gap: 6px; }
+.bm-sys-grid .bm-progress { padding: 8px 9px 9px; margin-bottom: 8px; }
+.bm-sys-grid .bm-progress-top strong { font-size: 15px; }
+.bm-sys-grid .bm-progress-now { font-size: 12px; margin-top: 5px; }
+.bm-sys-grid .bm-progress-count, .bm-sys-grid .bm-progress-meta, .bm-sys-grid .bm-progress-finish, .bm-sys-grid .bm-progress-saved { font-size: 9.5px; }
+.bm-sys-grid .bm-compare-sub { margin: 4px 0 6px; }
+.bm-sys-grid .bm-runs { margin-top: 6px; }
+.bm-sys-grid #bm-runs { margin: 6px 8px 8px; }
+.bm-sys-grid .bm-full-notice { padding: 8px 9px; margin-bottom: 8px; font-size: 11.5px; }
+.bm-sys-grid .bm-kind { gap: 6px; margin-bottom: 9px; }
+.bm-sys-grid .bm-kind-opt { padding: 7px 8px; font-size: 11.5px; }
+.bm-sys-grid .ft-field label.ft-toggle { padding: 7px 8px; font-size: 12px; }
+.bm-pub-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 14px; align-items: start; }
+.bm-pub-grid > .ledger-card { margin-top: 0; min-width: 0; }
+.bm-pub-grid > .ledger-card + .ledger-card { margin-top: 0; }
+.bm-pub-grid .pb-lede { margin: 6px 8px 10px; font-size: 13px; }
+.bm-pub-grid .pb-two { margin-top: 8px; }
+.bm-pub-grid .pb-runs-head { margin-top: 10px; }
+.bm-pub-grid .pb-run-card .ft-form { gap: 10px; }
+.bm-pub-grid .pb-ready { margin: 4px 0 9px; }
+.dg-card .card-head h3 { font-size: 21px; }
+.dg-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 290px); gap: 14px; align-items: start; margin-top: 10px; }
+.dg-main { min-width: 0; }
+.dg-side { min-width: 0; position: sticky; top: 10px; }
+.dg-form { margin-bottom: 4px; }
+.dg-setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; margin-bottom: 8px; }
+.dg-setup > .ft-grid-2 { display: contents; }
+.dg-setup > .bm-fold { grid-column: 1 / -1; margin: 0; }
+.dg-setup .ft-field { gap: 3px; }
+.dg-setup .ft-hint { margin: 2px 0; font-size: 11.5px; }
+.dg-notes { margin-top: 5px; }
+.dg-notes p { font-size: 11.5px; line-height: 1.5; }
+.dg-suites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.dg-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 9px 7px; border: 1px solid var(--line-strong); border-top: 3px solid var(--ink); background: var(--paper); }
+.dg-cell-head strong { display: block; font-family: var(--serif); font-size: 15px; font-weight: 600; line-height: 1.15; }
+.dg-cell-counts { margin: 0; font-family: var(--mono); font-size: 9.5px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.dg-cell-last { margin: 0; font-family: var(--mono); font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
+.dg-cell-last-btn { font: inherit; color: var(--ink); background: transparent; border: 0; border-bottom: 1px dotted var(--line-strong); padding: 0; cursor: pointer; text-align: left; }
+.dg-cell-last-btn:hover { border-bottom-color: var(--vermilion); color: var(--vermilion-deep); }
+.dg-cell-actions { margin-top: 1px; }
+.dg-cell-actions .btn { width: 100%; }
+.dg-cell-more { margin-top: 2px; border: 0; border-top: 1px dashed var(--line); background: transparent; }
+.bm-fold.dg-cell-more { margin: 2px 0 0; border-left: 0; border-right: 0; border-bottom: 0; }
+.dg-cell-more > summary { padding: 4px 0 0; font-size: 9px; letter-spacing: 0.02em; }
+.dg-cell-more[open] > summary { border-bottom: 0; }
+.dg-cell-more > :not(summary) { margin-left: 0; margin-right: 0; }
+.dg-cell-more .ft-hint { margin: 3px 0; font-size: 11px; }
+.dg-cell-more .dg-chip { font-size: 0.7rem; padding: 2px 4px; }
+.dg-cell-more .dg-suite-actions .btn { width: auto; flex: 1 1 auto; }
+.dg-judge-panel { display: grid; gap: 8px; padding: 11px 11px 12px; border: 1px solid var(--ink); border-top: 4px solid var(--vermilion); background: var(--sheet); box-shadow: 4px 4px 0 rgba(28, 27, 21, 0.1); }
+.dg-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding-bottom: 5px; border-bottom: 1px solid var(--ink); }
+.dg-panel-head .pb-sub { margin: 0; font-size: 17px; }
+.dg-judge-panel .ft-field label { line-height: 1.35; }
+.dg-judge-panel .ft-grid-2 { grid-template-columns: 1fr; gap: 7px; }
+.dg-judge-panel .ft-hint { margin: 0; font-size: 11.5px; line-height: 1.45; }
+.dg-judge-out { display: grid; gap: 6px; }
+.dg-judge-out:empty { display: none; }
+.dg-judge-out .dg-judge { margin: 0; border: 1px solid var(--line-strong); border-left: 3px solid var(--ink); border-radius: 0; background: var(--paper); padding: 7px 8px; }
+.dg-judge-out .dg-mode-head { margin: 2px 0 0; }
+.dg-judge-out .dg-mode-head strong { font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; }
+.dg-judge-vals { gap: 4px 8px; margin: 2px 0; }
+.dg-judge-gap { margin: 5px 0; padding: 6px 7px; font-size: 11.5px; line-height: 1.4; }
+.dg-judge-plain { font-size: 11px; }
+.dg-runs-fold { margin-top: 10px; }
+.dg-runs-fold .bm-runs { margin: 8px 8px 8px; }
+.dg-result-head, .dg-suite-head { margin-top: 10px; }
+.dg-fold { margin-top: 6px; }
+.dg-fold .dg-parts { margin: 6px 8px; }
+.dg-fold .dg-fails { margin: 6px 8px; }
+@media (max-width: 1100px) {
+  .bm-sys-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dg-suites { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .bm-pub-grid { grid-template-columns: 1fr; }
+  .dg-layout { grid-template-columns: 1fr; }
+  .dg-side { position: static; }
+}
+@media (max-width: 560px) {
+  .bm-sys-grid { grid-template-columns: 1fr; }
+  .dg-suites { grid-template-columns: 1fr; }
+  .dg-setup { grid-template-columns: 1fr; }
+  .dg-card .card-head h3 { font-size: 1.05rem; }
+  .dg-judge-panel { padding: 10px 9px 11px; }
+}
