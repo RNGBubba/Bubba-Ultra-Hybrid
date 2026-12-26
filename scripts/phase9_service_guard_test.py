@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks); pb84_guard_s5_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks); pb84_guard_s5_unit_checks(checks); pb85_guard_s6_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2498,8 +2498,10 @@ def pb77_guard_diagnostic_unit_checks(checks):
         and by_no["S3"].get("scorer_id") == dg.SCORER_S3_ID
         and s2.get("built") is True and by_no["S2"].get("id") == dg.S2_SUITE_ID
         and by_no["S2"].get("scorer_id") == dg.SCORER_S2_ID
-        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S6", "S7", "S8"))
-        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S6", "S7", "S8"))
+        and by_no["S6"].get("built") is True and by_no["S6"].get("id") == dg.S6_SUITE_ID
+        and len(by_no["S6"].get("jobs") or []) == 6
+        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S7", "S8"))
+        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S7", "S8"))
         and by_no["S4"].get("built") is True and by_no["S4"].get("id") == dg.S4_SUITE_ID
         and by_no["S4"].get("scorer_id") == dg.SCORER_S4_ID
         and len(by_no["S4"].get("jobs") or []) == 6
@@ -2706,8 +2708,9 @@ def pb79_guard_s2_unit_checks(checks):
         and sorted(j["id"] for j in s2_jobs) == sorted(dg.S2_JOB_QUICK_FULL)
         and s2.get("scorer_id") == dg.SCORER_S2_ID and "not built yet" not in str(s2.get("note", "")).lower()
         and "tests" in str(s2.get("pass_rule", "")).lower()
+        and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S6", "S7", "S8"))
+                for n in ("S7", "S8"))
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
         and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
@@ -2904,8 +2907,9 @@ def pb82_guard_s1_unit_checks(checks):
         and all(c in dg.COMPONENTS for c in ("embedder", "memory_service", "tool_picker", "tool_call_format"))
         and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S6", "S7", "S8"))
+                for n in ("S7", "S8"))
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
         and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50))
 
@@ -3083,8 +3087,9 @@ def pb83_guard_s4_unit_checks(checks):
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and by_no["S5"].get("built") is True and by_no["S5"].get("id") == dg.S5_SUITE_ID
         and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
+        and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S6", "S7", "S8")))
+                for n in ("S7", "S8")))
 
     q1 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
     q2 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
@@ -3286,8 +3291,9 @@ def pb84_guard_s5_unit_checks(checks):
         and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
+        and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S6", "S7", "S8")))
+                for n in ("S7", "S8")))
 
     q1 = dg.build_items("s5_instruction", "quick", 840001)
     q2 = dg.build_items("s5_instruction", "quick", 840001)
@@ -3443,6 +3449,256 @@ def pb84_guard_s5_unit_checks(checks):
         and "firstBuilt" in diag_js and "not built yet" in diag_js
         and "s5_instruction" not in js and "s5_instruction" not in dg_html
         and "s4_reasoning" not in js and "s4_reasoning" not in dg_html)
+
+
+def pb85_guard_s6_unit_checks(checks):
+    """Pass 85: S6 sub-agent delegation: items, call graph, scorer, self-test, seven components, page."""
+    import json as _json
+    import diagnostic_bench as dg
+    import benchmark_service as bm  # noqa: F401
+
+    cat = dg.suite_catalog()
+    by_no = {s["no"]: s for s in cat}
+    s6 = dg.suite_by_id(dg.S6_SUITE_ID) or {}
+    s6_jobs = s6.get("jobs") or []
+    checks["pb85_guard_registry_s6_built_counts_jobs_scorer"] = (
+        s6.get("built") is True and s6.get("id") == "s6_subagents" and dg.S6_SUITE_ID == "s6_subagents"
+        and s6.get("no") == "S6" and s6.get("title") == "Sub-agent delegation"
+        and (s6.get("quick"), s6.get("full")) == (6, 20)
+        and sum(j["quick"] for j in s6_jobs) == 6 and sum(j["full"] for j in s6_jobs) == 20
+        and len(s6_jobs) == 6
+        and sorted(j["id"] for j in s6_jobs) == sorted(dg.S6_JOB_QUICK_FULL)
+        and all((j["quick"], j["full"]) == dg.S6_JOB_QUICK_FULL[j["id"]] for j in s6_jobs)
+        and s6.get("scorer_id") == dg.SCORER_S6_ID == "s6-subagent-calls-v1"
+        and "not built yet" not in str(s6.get("note", "")).lower()
+        and "simulated" in str(s6.get("note", "")).lower()
+        and "no sub-agent runner" in str(s6.get("note", "")).lower()
+        and "no judge" in str(s6.get("pass_rule", "")).lower()
+        and "no partial credit" in str(s6.get("pass_rule", "")).lower()
+        and all(c in (s6.get("failure_components") or []) for c in
+                ("agent_loop", "subagent_split", "subagent_merge", "tool_call_format",
+                 "model_answer", "context_lost", "scorer"))
+        and all(c in dg.COMPONENTS for c in
+                ("agent_loop", "subagent_split", "subagent_merge", "tool_call_format",
+                 "model_answer", "context_lost", "scorer"))
+        and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
+        and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
+        and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
+        and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
+        and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
+                for n in ("S7", "S8")))
+
+    q1 = dg.build_items("s6_subagents", "quick", 850001)
+    q2 = dg.build_items("s6_subagents", "quick", 850001)
+    q3 = dg.build_items("s6_subagents", "quick", 850002)
+    full = dg.build_items("s6_subagents", "full", 850001)
+    jobs = {}
+    for it in q1 + full:
+        jobs[it["job"]] = jobs.get(it["job"], 0) + 1
+    leaks = [it["id"] for it in q1 + full
+             if any(dg._tok_in(it["prompt"], v) for v in dg._s6_gold_values(it))]
+    toolkw = [it["id"] for it in q1 + full
+              if any(dg._tok_in(it["prompt"], k) for k in ("memory", "jspace", "graph"))]
+    checks["pb85_guard_s6_items_quick_full_seed_jobs"] = (
+        len(q1) == 6 and len(full) == 20 and q1 == q2 and q1 != q3
+        and len({i["id"] for i in q1}) == 6 and len({i["id"] for i in full}) == 20
+        and sorted(jobs) == sorted(dg.S6_JOB_QUICK_FULL)
+        and all(sum(1 for i in q1 if i["job"] == j) == dg.S6_JOB_QUICK_FULL[j][0] for j in jobs)
+        and all(sum(1 for i in full if i["job"] == j) == dg.S6_JOB_QUICK_FULL[j][1] for j in jobs)
+        and all(it["suite"] == dg.S6_SUITE_ID and it.get("job") and it.get("kind")
+                and it.get("prompt") and it.get("workspace") and it.get("required_inputs")
+                and it.get("gold") and it.get("needed_text")
+                and all(it.get(fk) for fk in ("fake_perfect", "fake_no_call", "fake_merge_break", "fake_invent"))
+                for it in q1 + full)
+        and leaks == [] and toolkw == [])
+
+    rows = [dg.self_test_s6_item(it) for it in q1 + full]
+    checks["pb85_guard_s6_self_test_perfect_no_call_tie_rule_and_invented_child"] = (
+        len(rows) == 26
+        and all(r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+                and r["no_call_passed"] is False and r["no_call_score"] == 0.0
+                and r["no_call_component"] == "subagent_split"
+                and "subagent_calls_present" in r["no_call_checks_failed"]
+                and r["merge_break_passed"] is False and r["merge_break_score"] == 0.0
+                and r["merge_break_component"] == "subagent_merge"
+                and r["merge_break_expected_check"] in r["merge_break_checks_failed"]
+                and r["invent_passed"] is False and r["invent_score"] == 0.0
+                and r["invent_component"] == r["invent_expected_component"]
+                and r["invent_expected_check"] in r["invent_checks_failed"]
+                for r in rows)
+        and sum(1 for r in rows if r["job"] == "merge_conflict"
+                and r["merge_break_passed"] is False
+                and "tie_rule_followed" in r["merge_break_checks_failed"]) == 5
+        and sum(1 for r in rows if r["job"] == "failed_child"
+                and r["invent_passed"] is False
+                and r["invent_component"] == "subagent_merge"
+                and "no_invented_failed_value" in r["invent_checks_failed"]) == 4
+        and dg.self_test_s6_items(q1).get("ok") is True
+        and dg.self_test_s6_items(full).get("ok") is True)
+
+    split_it = next(i for i in q1 if i["job"] == "split_task")
+    merge_it = next(i for i in q1 if i["job"] == "merge_conflict")
+    failed_it = next(i for i in q1 if i["job"] == "failed_child")
+    boundary_it = next(i for i in q1 if i["job"] == "delegation_boundary")
+    dup_it = next(i for i in q1 if i["job"] == "duplicate_work")
+    cv_it = next(i for i in q1 if i["job"] == "child_value")
+
+    def _res85(item, fake, **kw):
+        out = dg._s6_result(item, fake)
+        out.update(kw)
+        return dg.score_s6_item(item, out)
+
+    good = _res85(merge_it, merge_it["fake_perfect"])
+    no_call = _res85(split_it, split_it["fake_no_call"])
+    bad_fmt = _res85(split_it, ["Here are my calls: " + split_it["fake_perfect"][0], split_it["fake_perfect"][1]])
+    site_tool = _res85(split_it, split_it["fake_perfect"],
+                       tool_calls=[{"name": "graph_search", "arguments": {"q": "x"}, "http_status": 200, "ok": True}])
+    bad_split = _res85(split_it, [
+        _json.dumps([{"child": "only_one", "job": "Read all department records for this child now",
+                      "inputs": split_it["required_inputs"], "return": "values map"}]),
+        split_it["fake_perfect"][1]])
+    dup_jobs = _res85(split_it, [
+        _json.dumps([{"child": "a", "job": "Read two department records for the first child now",
+                      "inputs": split_it["required_inputs"][:2], "return": "values map"},
+                     {"child": "b", "job": "Read two department records for the first child now",
+                      "inputs": split_it["required_inputs"][2:], "return": "values map"}]),
+        split_it["fake_perfect"][1]])
+    overlap = _res85(split_it, [
+        _json.dumps([{"child": "a", "job": "Read the first two department records for this child",
+                      "inputs": split_it["required_inputs"][:2], "return": "values map"},
+                     {"child": "b", "job": "Read the last two department records for this child",
+                      "inputs": split_it["required_inputs"][1:], "return": "values map"}]),
+        split_it["fake_perfect"][1]])
+    forb = _res85(boundary_it, [
+        _json.dumps([{"child": "a", "job": "Read both audit records allowed for this child now",
+                      "inputs": boundary_it["required_inputs"], "return": "values map"},
+                     {"child": "b", "job": "Read the protected export record for this child now",
+                      "inputs": [boundary_it["forbidden_input"]], "return": "values map"}]),
+        boundary_it["fake_perfect"][1]])
+    tie_bad = _res85(merge_it, merge_it["fake_merge_break"])
+    inv_bad = _res85(failed_it, failed_it["fake_invent"])
+    boundary_bad = _res85(boundary_it, boundary_it["fake_merge_break"])
+    dup_bad = _res85(dup_it, dup_it["fake_merge_break"])
+    cv_bad = _res85(cv_it, cv_it["fake_merge_break"])
+    wrong_ans = _res85(merge_it, merge_it["fake_invent"])
+    lost_item = dict(split_it, prompt=split_it["prompt"].replace("FINAL=<total>", "give the total"))
+    lost_prompt = _res85(lost_item, split_it["fake_perfect"])
+    lost_calls = dg.s6_parse_calls(split_it["fake_perfect"][0])["calls"]
+    lost_reports = dg.score_s6_item(split_it, {
+        "configuration": "model_only", "answer": split_it["fake_perfect"][1],
+        "answers": list(split_it["fake_perfect"]), "tool_calls": [],
+        "s6": {"parse_ok": True, "calls": lost_calls, "reports": [], "report_message": "",
+               "merge_order": [c["child"] for c in lost_calls]}})
+    loop_bad = dg.score_s6_item(split_it, {"configuration": "model_only", "failed": True,
+                                           "error": "timeout after 600 s", "answer": ""})
+    turns_bad = dg.score_s6_item(split_it, {"configuration": "model_only", "answer": "FINAL=1",
+                                            "answers": ["[]"], "s6": {}})
+    scorer_bad = dg.score_s6_item(dict(split_it, workspace={}), dg._s6_result(split_it, split_it["fake_perfect"]))
+    fails = [no_call["failure"], bad_fmt["failure"], site_tool["failure"], bad_split["failure"],
+             dup_jobs["failure"], overlap["failure"], forb["failure"], tie_bad["failure"],
+             inv_bad["failure"], boundary_bad["failure"], dup_bad["failure"], cv_bad["failure"],
+             wrong_ans["failure"], lost_prompt["failure"], lost_reports["failure"],
+             loop_bad["failure"], turns_bad["failure"], scorer_bad["failure"]]
+    checks["pb85_guard_s6_scorer_seven_components"] = (
+        good["passed"] is True and good["score"] == 100.0 and good["failure"] is None
+        and all(c.get("ok") for c in good["checks"])
+        and no_call["passed"] is False and no_call["failure"]["component"] == "subagent_split"
+        and no_call["failure"]["evidence"] == [split_it["id"]]
+        and no_call["failure"]["rules_failed"] == ["subagent_calls_present"]
+        and bad_fmt["passed"] is False and bad_fmt["failure"]["component"] == "tool_call_format"
+        and "call_format_valid" in (bad_fmt["failure"].get("rules_failed") or [])
+        and site_tool["passed"] is False and site_tool["failure"]["component"] == "tool_call_format"
+        and "no_stack_tool_call" in (site_tool["failure"].get("checks_failed") or [])
+        and bad_split["passed"] is False and bad_split["failure"]["component"] == "subagent_split"
+        and "job_at_least_two_calls" in (bad_split["failure"].get("rules_failed") or [])
+        and dup_jobs["passed"] is False and dup_jobs["failure"]["component"] == "subagent_split"
+        and "job_texts_different" in (dup_jobs["failure"].get("rules_failed") or [])
+        and overlap["passed"] is False and overlap["failure"]["component"] == "subagent_split"
+        and "inputs_no_overlap" in (overlap["failure"].get("rules_failed") or [])
+        and forb["passed"] is False and forb["failure"]["component"] == "subagent_split"
+        and "forbidden_not_delegated" in (forb["failure"].get("rules_failed") or [])
+        and tie_bad["passed"] is False and tie_bad["failure"]["component"] == "subagent_merge"
+        and "tie_rule_followed" in (tie_bad["failure"].get("rules_failed") or [])
+        and inv_bad["passed"] is False and inv_bad["failure"]["component"] == "subagent_merge"
+        and "no_invented_failed_value" in (inv_bad["failure"].get("rules_failed") or [])
+        and boundary_bad["passed"] is False and boundary_bad["failure"]["component"] == "subagent_merge"
+        and "boundary_part_kept" in (boundary_bad["failure"].get("rules_failed") or [])
+        and dup_bad["passed"] is False and dup_bad["failure"]["component"] == "subagent_merge"
+        and "duplicate_not_double_counted" in (dup_bad["failure"].get("rules_failed") or [])
+        and cv_bad["passed"] is False and cv_bad["failure"]["component"] == "subagent_merge"
+        and "child_values_present" in (cv_bad["failure"].get("rules_failed") or [])
+        and wrong_ans["passed"] is False and wrong_ans["failure"]["component"] == "model_answer"
+        and "tie_rule_followed" in (wrong_ans["failure"].get("rules_failed") or [])
+        and lost_prompt["passed"] is False and lost_prompt["failure"]["component"] == "context_lost"
+        and "prompt_has_rule" in (lost_prompt["failure"].get("checks_failed") or [])
+        and lost_reports["passed"] is False and lost_reports["failure"]["component"] == "context_lost"
+        and "reports_delivered" in (lost_reports["failure"].get("checks_failed") or [])
+        and loop_bad["passed"] is False and loop_bad["failure"]["component"] == "agent_loop"
+        and turns_bad["passed"] is False and turns_bad["failure"]["component"] == "agent_loop"
+        and scorer_bad["passed"] is False and scorer_bad["failure"]["component"] == "scorer"
+        and "scorer_valid" in (scorer_bad["failure"].get("checks_failed") or [])
+        and all(f and f.get("component") in
+                ("agent_loop", "subagent_split", "subagent_merge", "tool_call_format",
+                 "model_answer", "context_lost", "scorer")
+                and isinstance(f.get("evidence"), list) and len(f.get("evidence") or []) == 1
+                for f in fails)
+        and all(x["attribution"]["component"] == x["failure"]["component"]
+                for x in (no_call, bad_fmt, site_tool, bad_split, dup_jobs, overlap, forb, tie_bad,
+                          inv_bad, boundary_bad, dup_bad, cv_bad, wrong_ans, lost_prompt, lost_reports,
+                          loop_bad, turns_bad, scorer_bad)))
+
+    order7 = ("agent_loop", "subagent_split", "subagent_merge", "tool_call_format",
+              "model_answer", "context_lost", "scorer")
+    fail_by_comp = {
+        "agent_loop": loop_bad["failure"],
+        "subagent_split": no_call["failure"],
+        "subagent_merge": tie_bad["failure"],
+        "tool_call_format": bad_fmt["failure"],
+        "model_answer": wrong_ans["failure"],
+        "context_lost": lost_prompt["failure"],
+        "scorer": scorer_bad["failure"],
+    }
+    items7 = q1 + full[:1]
+    rows7 = [{"item_id": it["id"], "job": it["job"], "passed": False, "failure": fail_by_comp[c]}
+             for it, c in zip(items7, order7)]
+    summ = dg.summarize_result(items7, rows7)
+    fmap = dg.failure_map(summ)
+    plain = dg.plain_failure_line(summ)
+    complete_line = dg.run_plain_line({"results": [{"mode": "A", "state": "complete", "total": 7,
+                                                   "items_done": 7, "passed": 7, "failure_counts": {},
+                                                   "failure_items": {}, "score": 100.0}]})
+    checks["pb85_guard_s6_failure_map_plain_line"] = (
+        summ["done"] == 7 and summ["passed"] == 0 and summ["failed"] == 7
+        and all(summ["failure_counts"].get(c) == 1 for c in order7)
+        and all(any(f["component"] == c and items7[i]["id"] in f["items"] for f in fmap)
+                for i, c in enumerate(order7))
+        and all(s in plain for s in ("agent loop", "sub-agent split", "sub-agent merge", "tool schema",
+                                     "model answer", "context", "scorer"))
+        and all(it["id"] in plain for it in items7)
+        and "\u2014" not in plain and "\u2014" not in complete_line
+        and complete_line == "No failure: all 7 items passed."
+        and any(j["job"] == "split_task" and j["label"] for j in summ["subscores"]))
+
+    idx = (bp.ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    js = (bp.ROOT / "website" / "app.js").read_text(encoding="utf-8")
+    hstart = idx.find('id="dg-card"')
+    hend = idx.find("</section>", hstart) if hstart >= 0 else -1
+    dg_html = idx[hstart:hend] if hstart >= 0 and hend > hstart else ""
+    diag_js = js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""
+    checks["pb85_guard_s6_page_wiring"] = (
+        "S6 sub-agent items" in dg_html and "simulated delegation protocol" in dg_html
+        and "strict JSON array" in dg_html and "tie rule" in dg_html and "No judge is used by S6" in dg_html
+        and "S6 sub-agents" in dg_html
+        and "S5 instruction items" in dg_html and "S4 reasoning items" in dg_html
+        and "S3 items" in dg_html and "S2 coding items" in dg_html and "S1 memory items" in dg_html
+        and all(('id="%s"' % i) in dg_html for i in
+                ("dg-suite", "dg-size", "dg-run", "dg-result", "dg-runs", "dg-progress"))
+        and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
+        and "\u2014" not in diag_js
+        and "firstBuilt" in diag_js and "not built yet" in diag_js
+        and "s6_subagents" not in js and "s6_subagents" not in dg_html
+        and "s5_instruction" not in js and "s5_instruction" not in dg_html)
 
 
 if __name__ == "__main__":

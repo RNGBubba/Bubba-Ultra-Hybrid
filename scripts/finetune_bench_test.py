@@ -8625,7 +8625,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _before77 = sorted(p.name for p in s77a.public_runs_dir.iterdir()) if s77a.public_runs_dir.is_dir() else []
             refused77 = False
             try:
-                s77a.start_diagnostic_run({"suite": "s6_subagents", "size": "quick",
+                s77a.start_diagnostic_run({"suite": "s7_long_context", "size": "quick",
                                            "configuration": "full_stack", "mode": "A"})
             except ValueError as e:
                 refused77 = "not built yet" in str(e)
@@ -9658,8 +9658,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full") == 50 for x in (st82a.get("suites") or []))
                and any(x.get("no") == "S5" and x.get("built") is True and x.get("quick") == 12
                        and x.get("full") == 50 for x in (st82a.get("suites") or []))
+               and any(x.get("no") == "S6" and x.get("built") is True and x.get("quick") == 6
+                       and x.get("full") == 20 for x in (st82a.get("suites") or []))
                and all(x.get("built") is False for x in (st82a.get("suites") or [])
-                       if x.get("no") in ("S6", "S7", "S8"))
+                       if x.get("no") in ("S7", "S8"))
                and st82a.get("not_public") is True
                and ((st82a.get("latest") or {}).get("s1_memory") or {}).get("A", {}).get("score") == 100.0,
                {"score": rec82a.get("score"), "rows": len(lines82a), "calls": cnt82a["n"],
@@ -9944,8 +9946,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full") == 50 and len(x.get("jobs") or []) == 6 for x in (st83a.get("suites") or []))
                and any(x.get("no") == "S5" and x.get("built") is True and x.get("quick") == 12
                        and x.get("full") == 50 for x in (st83a.get("suites") or []))
+               and any(x.get("no") == "S6" and x.get("built") is True and x.get("quick") == 6
+                       and x.get("full") == 20 for x in (st83a.get("suites") or []))
                and all(x.get("built") is False for x in (st83a.get("suites") or [])
-                       if x.get("no") in ("S6", "S7", "S8"))
+                       if x.get("no") in ("S7", "S8"))
                and all(c in (dg83.COMPONENTS or {}) for c in
                        ("model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
                         "context_lost", "loop_controller"))
@@ -10242,8 +10246,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and any(x.get("no") == "S5" and x.get("built") is True and x.get("quick") == 12
                        and x.get("full") == 50 and len(x.get("jobs") or []) == 7
                        for x in (st84a.get("suites") or []))
+               and any(x.get("no") == "S6" and x.get("built") is True and x.get("quick") == 6
+                       and x.get("full") == 20 for x in (st84a.get("suites") or []))
                and all(x.get("built") is False for x in (st84a.get("suites") or [])
-                       if x.get("no") in ("S6", "S7", "S8"))
+                       if x.get("no") in ("S7", "S8"))
                and st84a.get("not_public") is True
                and ((st84a.get("latest") or {}).get("s5_instruction") or {}).get("A", {}).get("score") == 100.0,
                {"score": rec84a.get("score"), "rows": len(lines84a), "calls": cnt84a["n"],
@@ -10339,6 +10345,296 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         except Exception as e84:
             ck("pb84_no_exception", False, {"error": f"{type(e84).__name__}: {e84}"})
             res["pb84_traceback"] = traceback.format_exc()
+
+        # Pass 85: S6 sub-agent delegation (simulated protocol), fake runs only.
+        try:
+            import diagnostic_bench as dg85
+            _p85 = TEST_DIR / "pb85"
+            _p85.mkdir(parents=True, exist_ok=True)
+
+            def _mk85(tag, chat85, rid85):
+                s = bm.BenchmarkService(
+                    ROOT, _p85 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p85 / ("pdata-" + tag),
+                    public_runs_dir=_p85 / ("runs-" + tag),
+                    stack_chat=chat85,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test", "primary": "bubba-4b",
+                          "members": ["bubba-4b", "bubba-slot"], "group": "main-4k"}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._new_diag_run_id = lambda: rid85
+                return s
+
+            def _s6_chat(its, mode):
+                fake_key = {"good": "fake_perfect", "no_call": "fake_no_call",
+                            "merge_break": "fake_merge_break", "invent": "fake_invent"}[mode]
+                mp = {str(it["prompt"]): it for it in its}
+                cnt = {"n": 0, "bodies": [], "cur": None}
+
+                def chat(body):
+                    cnt["n"] += 1
+                    msg = str(body.get("message") or "")
+                    cnt["bodies"].append({"message": msg, "history": body.get("history")})
+                    if msg in mp:
+                        cnt["cur"] = mp[msg]
+                        reply = cnt["cur"][fake_key][0]
+                    else:
+                        reply = cnt["cur"][fake_key][1] if cnt["cur"] else ""
+                    return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": [],
+                            "tool_service": None, "tool_note": "", "auto_reason": "no keyword match",
+                            "tools_attached": [], "round_count": 1, "max_rounds_reached": False,
+                            "thinking": True, "cache_prompt": True, "max_tokens": dg85.S6_MAX_TOKENS,
+                            "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+                return chat, cnt
+
+            def _run85(mode, rid, seed=850101):
+                its = dg85.build_items("s6_subagents", "quick", seed)
+                ch, cnt = _s6_chat(its, mode)
+                s = _mk85(f"{mode}-{rid[-4:]}", ch, rid)
+                r = s.start_diagnostic_run({"suite": "s6_subagents", "size": "quick",
+                                            "configuration": "full_stack", "mode": "A", "seed": seed})
+                rd = s.public_runs_dir / rid
+                rows = [json.loads(x) for x in (rd / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+                md = (rd / "run.md").read_text(encoding="utf-8") if (rd / "run.md").is_file() else ""
+                return s, its, r, rows, md, cnt
+
+            # 1. Item list: 6 Quick, 20 Full, six jobs, fresh seed, no gold value and no tool keyword in the prompt.
+            q85 = dg85.build_items("s6_subagents", "quick", 850001)
+            q85b = dg85.build_items("s6_subagents", "quick", 850001)
+            q85c = dg85.build_items("s6_subagents", "quick", 850002)
+            f85 = dg85.build_items("s6_subagents", "full", 850001)
+            jobs85 = {}
+            for it in q85 + f85:
+                jobs85[it["job"]] = jobs85.get(it["job"], 0) + 1
+            leaks85 = [it["id"] for it in q85 + f85
+                       if any(dg85._tok_in(it["prompt"], v) for v in dg85._s6_gold_values(it))]
+            toolkw85 = [it["id"] for it in q85 + f85
+                        if any(dg85._tok_in(it["prompt"], k) for k in ("memory", "jspace", "graph"))]
+            ck("pb85_s6_items_quick_full_seed_jobs",
+               len(q85) == 6 and len(f85) == 20 and q85 == q85b and q85 != q85c
+               and len({i["id"] for i in q85}) == 6 and len({i["id"] for i in f85}) == 20
+               and sorted(jobs85) == sorted(dg85.S6_JOB_QUICK_FULL)
+               and all(sum(1 for i in q85 if i["job"] == j) == dg85.S6_JOB_QUICK_FULL[j][0] for j in jobs85)
+               and all(sum(1 for i in f85 if i["job"] == j) == dg85.S6_JOB_QUICK_FULL[j][1] for j in jobs85)
+               and sum(dg85.S6_JOB_QUICK_FULL[j][0] for j in jobs85) == 6
+               and sum(dg85.S6_JOB_QUICK_FULL[j][1] for j in jobs85) == 20
+               and all(it["suite"] == "s6_subagents" and it.get("job") and it.get("kind")
+                       and it.get("prompt") and it.get("workspace") and it.get("required_inputs")
+                       and it.get("gold") and it.get("needed_text")
+                       and all(it.get(fk) for fk in ("fake_perfect", "fake_no_call", "fake_merge_break", "fake_invent"))
+                       and len(it["fake_perfect"]) == 2 and len(it["fake_no_call"]) == 2
+                       and len(it["fake_merge_break"]) == 2 and len(it["fake_invent"]) == 2
+                       for it in q85 + f85)
+               and leaks85 == [] and toolkw85 == [],
+               {"quick": len(q85), "full": len(f85), "jobs": jobs85, "leaks": leaks85})
+
+            # 2. Generator self-test: perfect 100; no-call, tie-rule break and invented child result 0.
+            st85_rows = [dg85.self_test_s6_item(it) for it in q85 + f85]
+            ck("pb85_s6_self_test_perfect_no_call_tie_rule_and_invented_child",
+               len(st85_rows) == 26
+               and all(r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+                       and r["no_call_passed"] is False and r["no_call_score"] == 0.0
+                       and r["no_call_component"] == "subagent_split"
+                       and "subagent_calls_present" in r["no_call_checks_failed"]
+                       and r["merge_break_passed"] is False and r["merge_break_score"] == 0.0
+                       and r["merge_break_component"] == "subagent_merge"
+                       and r["merge_break_expected_check"] in r["merge_break_checks_failed"]
+                       and r["invent_passed"] is False and r["invent_score"] == 0.0
+                       and r["invent_component"] == r["invent_expected_component"]
+                       and r["invent_expected_check"] in r["invent_checks_failed"]
+                       for r in st85_rows)
+               and sum(1 for r in st85_rows if r["job"] == "merge_conflict"
+                       and r["merge_break_passed"] is False
+                       and "tie_rule_followed" in r["merge_break_checks_failed"]) == 5
+               and sum(1 for r in st85_rows if r["job"] == "failed_child"
+                       and r["invent_passed"] is False
+                       and r["invent_component"] == "subagent_merge"
+                       and "no_invented_failed_value" in r["invent_checks_failed"]) == 4
+               and dg85.self_test_s6_items(q85).get("ok") is True
+               and dg85.self_test_s6_items(f85).get("ok") is True,
+               {"items": len(st85_rows), "all_ref": sum(1 for r in st85_rows if r["ref_passed"]),
+                "no_call_failed": sum(1 for r in st85_rows if not r["no_call_passed"]),
+                "merge_break_failed": sum(1 for r in st85_rows if not r["merge_break_passed"]),
+                "invent_failed": sum(1 for r in st85_rows if not r["invent_passed"])})
+
+            # 3. Perfect fake through the real runner: 6 of 6, score 100, call graph and record.
+            rid85a = "dg-20261226-100001-85a001"
+            s85a, its85a, r85a, lines85a, md85a, cnt85a = _run85("good", rid85a)
+            rec85a = r85a.get("run") or {}
+            rd85a = s85a.public_runs_dir / rid85a
+            rec_file85a = json.loads((rd85a / "run.json").read_text(encoding="utf-8")) if (rd85a / "run.json").is_file() else {}
+            items_txt85a = (rd85a / "items.json").read_text(encoding="utf-8") if (rd85a / "items.json").is_file() else ""
+            prog85a = (json.loads((rd85a / "progress.json").read_text(encoding="utf-8"))
+                       if (rd85a / "progress.json").is_file() else {})
+            st85a = s85a.diagnostic_bench_state()
+            gold_by_id85 = {it["id"]: it["gold"] for it in its85a}
+            prompts85 = {str(it["prompt"]) for it in its85a}
+            hist_bodies85 = [b for b in cnt85a["bodies"] if b.get("history")]
+            report_bodies85 = [b for b in cnt85a["bodies"] if "Worker reports" in b["message"]]
+            ck("pb85_s6_perfect_fake_run_scores_100_and_record",
+               r85a.get("ok") is True and rec85a.get("state") == "complete"
+               and rec85a.get("items_done") == 6 and rec85a.get("passed") == 6
+               and rec85a.get("score") == 100.0 and len(lines85a) == 6 and cnt85a["n"] == 12
+               and all(r.get("passed") is True and r.get("score") == 100.0 and r.get("failure") is None
+                       and isinstance(r.get("checks"), list) and r.get("checks")
+                       and any(c.get("name") == "subagent_calls_present" and c.get("ok") for c in r["checks"])
+                       and any(c.get("name") == "reports_delivered" and c.get("ok") for c in r["checks"])
+                       and any(c.get("name") == "answer_gold" and c.get("ok") for c in r["checks"])
+                       and r.get("tool_calls") == [] and r.get("tool_call_count") == 0
+                       and r.get("turn_count") == 2 and len(r.get("turns") or []) == 2
+                       and (r.get("turns") or [{}, {}])[0].get("phase") == "brief"
+                       and (r.get("turns") or [{}, {}])[1].get("phase") == "merge"
+                       and str((r.get("turns") or [{}])[0].get("answer") or "").startswith("[")
+                       and isinstance(r.get("s6"), dict) and r["s6"].get("parse_ok") is True
+                       and len(r["s6"].get("calls") or []) >= 1
+                       and r["s6"].get("reports") and r["s6"].get("report_message")
+                       and r["s6"].get("merge_order") == [c.get("child") for c in r["s6"].get("calls") or []]
+                       for r in lines85a)
+               and all(str(r.get("gold")) == str(gold_by_id85.get(r.get("item_id"))) for r in lines85a)
+               and len(hist_bodies85) == 6 and len(report_bodies85) == 6
+               and all(len(b["history"]) == 2 and [h.get("role") for h in b["history"]] == ["user", "assistant"]
+                       and str(b["history"][0].get("content") or "") in prompts85
+                       for b in hist_bodies85)
+               and all(not b.get("history") for b in cnt85a["bodies"] if b["message"] in prompts85)
+               and all('"child"' in b["message"] and '"status"' in b["message"] for b in report_bodies85)
+               and rec_file85a.get("format") == dg85.RUN_FORMAT and rec_file85a.get("kind") == "diagnostic"
+               and rec_file85a.get("suite") == dg85.S6_SUITE_ID == "s6_subagents"
+               and rec_file85a.get("suite_no") == "S6"
+               and rec_file85a.get("configuration") == "full_stack" and rec_file85a.get("mode") == "A"
+               and rec_file85a.get("scorer", {}).get("id") == dg85.SCORER_S6_ID == "s6-subagent-calls-v1"
+               and rec_file85a.get("scorer", {}).get("deterministic") is True
+               and "no judge" in str(rec_file85a.get("scorer", {}).get("note", "")).lower()
+               and rec_file85a.get("settings", {}).get("max_tokens") == dg85.S6_MAX_TOKENS == 1536
+               and "simulated delegation protocol" in str(rec_file85a.get("settings", {}).get("subagent_protocol", "")).lower()
+               and "no partial credit" in str(rec_file85a.get("settings", {}).get("subagent_partial_credit", "")).lower()
+               and "answers alone" in str(rec_file85a.get("settings", {}).get("subagent_self_test", "")).lower()
+               and "no judge" in str(rec_file85a.get("settings", {}).get("subagent_scorer", "")).lower()
+               and "no sub-agent runner" in str(rec_file85a.get("settings", {}).get("subagent_honesty", "")).lower()
+               and "simulated delegation protocol" in str(rec_file85a.get("diagnostic", {}).get("scratch_note", "")).lower()
+               and "fake_perfect" in items_txt85a and "fake_no_call" in items_txt85a
+               and "fake_merge_break" in items_txt85a and "fake_invent" in items_txt85a
+               and prog85a.get("kind") == "diagnostic"
+               and prog85a.get("public", {}).get("suite") == "s6_subagents"
+               and "all 6 items passed" in str(rec85a.get("plain"))
+               and "all 6 items passed" in md85a
+               and any(x.get("no") == "S1" and x.get("built") is True and (x.get("quick"), x.get("full")) == (12, 60)
+                       for x in (st85a.get("suites") or []))
+               and any(x.get("no") == "S2" and x.get("built") is True and (x.get("quick"), x.get("full")) == (6, 30)
+                       for x in (st85a.get("suites") or []))
+               and any(x.get("no") == "S3" and x.get("built") is True and (x.get("quick"), x.get("full")) == (10, 40)
+                       for x in (st85a.get("suites") or []))
+               and any(x.get("no") == "S4" and x.get("built") is True and (x.get("quick"), x.get("full")) == (12, 50)
+                       for x in (st85a.get("suites") or []))
+               and any(x.get("no") == "S5" and x.get("built") is True and (x.get("quick"), x.get("full")) == (12, 50)
+                       for x in (st85a.get("suites") or []))
+               and any(x.get("no") == "S6" and x.get("built") is True and (x.get("quick"), x.get("full")) == (6, 20)
+                       and len(x.get("jobs") or []) == 6 for x in (st85a.get("suites") or []))
+               and all(x.get("built") is False for x in (st85a.get("suites") or [])
+                       if x.get("no") in ("S7", "S8"))
+               and st85a.get("not_public") is True
+               and ((st85a.get("latest") or {}).get("s6_subagents") or {}).get("A", {}).get("score") == 100.0,
+               {"score": rec85a.get("score"), "rows": len(lines85a), "calls": cnt85a["n"],
+                "history_bodies": len(hist_bodies85), "report_bodies": len(report_bodies85)})
+
+            # 4. Answers-alone, tie-rule break and invented-child fakes: 0 of 6 with one component and evidence.
+            s85b, its85b, r85b, lines85b, md85b, _c85b = _run85("no_call", "dg-20261226-100002-85a002")
+            rec85b = r85b.get("run") or {}
+            s85c, its85c, r85c, lines85c, md85c, _c85c = _run85("merge_break", "dg-20261226-100003-85a003")
+            rec85c = r85c.get("run") or {}
+            s85d, its85d, r85d, lines85d, md85d, _c85d = _run85("invent", "dg-20261226-100004-85a004")
+            rec85d = r85d.get("run") or {}
+            mb_check85 = {it["id"]: it["merge_break_check"] for it in its85c}
+            inv_comp85 = {it["id"]: it["invent_component"] for it in its85d}
+            ck("pb85_s6_no_call_tie_rule_and_invented_child_fail_with_evidence",
+               r85b.get("ok") is True and rec85b.get("state") == "complete"
+               and rec85b.get("score") == 0.0 and len(lines85b) == 6
+               and (rec85b.get("results") or [{}])[0].get("failure_counts", {}).get("subagent_split") == 6
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == "subagent_split"
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and (r.get("failure") or {}).get("rules_failed") == ["subagent_calls_present"]
+                       for r in lines85b)
+               and r85c.get("ok") is True and rec85c.get("state") == "complete"
+               and rec85c.get("score") == 0.0 and len(lines85c) == 6
+               and (rec85c.get("results") or [{}])[0].get("failure_counts", {}).get("subagent_merge") == 6
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == "subagent_merge"
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and mb_check85.get(r.get("item_id")) in ((r.get("failure") or {}).get("rules_failed") or [])
+                       for r in lines85c)
+               and ((next(r for r in lines85c if r.get("job") == "merge_conflict").get("failure") or {})
+                    .get("rules_failed") or [None])[0] == "tie_rule_followed"
+               and r85d.get("ok") is True and rec85d.get("state") == "complete"
+               and rec85d.get("score") == 0.0 and len(lines85d) == 6
+               and (rec85d.get("results") or [{}])[0].get("failure_counts", {}).get("subagent_merge") == 1
+               and (rec85d.get("results") or [{}])[0].get("failure_counts", {}).get("model_answer") == 5
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == inv_comp85.get(r.get("item_id"))
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       for r in lines85d)
+               and ((next(r for r in lines85d if r.get("job") == "failed_child").get("failure") or {})
+                    .get("rules_failed") or [None])[0] == "no_invented_failed_value"
+               and "Where it failed" in md85c and "| sub-agent merge |" in md85c
+               and all(r.get("item_id") in md85c for r in lines85c)
+               and "Where it failed" in md85d and "| sub-agent merge |" in md85d and "| model answer |" in md85d
+               and all(r.get("item_id") in md85d for r in lines85d),
+               {"no_call": rec85b.get("score"), "merge_break": rec85c.get("score"), "invent": rec85d.get("score"),
+                "no_call_counts": (rec85b.get("results") or [{}])[0].get("failure_counts"),
+                "merge_break_counts": (rec85c.get("results") or [{}])[0].get("failure_counts"),
+                "invent_counts": (rec85d.get("results") or [{}])[0].get("failure_counts")})
+
+            # 5. Resume by item id: stop after 2 of 6 items, resume skips them and calls only the rest.
+            rid85e = "dg-20261226-100005-85a005"
+            its85e = dg85.build_items("s6_subagents", "quick", 850102)
+            ch85e, cnt85e = _s6_chat(its85e, "good")
+            s85e = _mk85("resume", ch85e, rid85e)
+            _orig_cancel85 = s85e._check_cancel
+            _cnt85 = {"n": 0}
+
+            def _cancel85():
+                _cnt85["n"] += 1
+                if _cnt85["n"] >= 4:
+                    raise bm.BenchmarkCancelled("stopped by pb85 test")
+
+            s85e._check_cancel = _cancel85
+            r85e1 = s85e.start_diagnostic_run({"suite": "s6_subagents", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 850102})
+            rec85e1 = r85e1.get("run") or {}
+            rd85e = s85e.public_runs_dir / rid85e
+            l85e1 = [json.loads(x) for x in (rd85e / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            calls_after85 = cnt85e["n"]
+            s85e._check_cancel = _orig_cancel85
+            r85e2 = s85e.start_diagnostic_run({"suite": "s6_subagents", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A",
+                                               "resume_run_id": rid85e})
+            rec85e2 = r85e2.get("run") or {}
+            l85e2 = [json.loads(x) for x in (rd85e / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            ids85e = [r.get("item_id") for r in l85e2]
+            ck("pb85_s6_resume_by_item_id_skips_done_items",
+               r85e1.get("ok") is False and rec85e1.get("state") == "stopped" and len(l85e1) == 2
+               and rec85e1.get("score") is None
+               and r85e2.get("ok") is True and rec85e2.get("state") == "complete"
+               and rec85e2.get("run_id") == rid85e and rec85e2.get("resumed_from") == 2
+               and len(l85e2) == 6 and len(set(ids85e)) == 6
+               and [r.get("item_id") for r in l85e1] == ids85e[:2]
+               and (cnt85e["n"] - calls_after85) == 2 * 4 and rec85e2.get("score") == 100.0,
+               {"stopped_rows": len(l85e1), "final_rows": len(l85e2),
+                "resume_calls": cnt85e["n"] - calls_after85})
+        except Exception as e85:
+            ck("pb85_no_exception", False, {"error": f"{type(e85).__name__}: {e85}"})
+            res["pb85_traceback"] = traceback.format_exc()
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
