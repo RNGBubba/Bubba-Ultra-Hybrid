@@ -3930,6 +3930,11 @@ class BenchmarkService:
             if not st_s5.get("ok"):
                 raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
                                    f"{st_s5.get('bad')}")
+        if suite_id == dg.S6_SUITE_ID:
+            st_s6 = dg.self_test_s6_items(items)
+            if not st_s6.get("ok"):
+                raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
+                                   f"{st_s6.get('bad')}")
         try:
             self._register_run(run_id, False)
         except BenchmarkBusy as e:
@@ -3950,9 +3955,11 @@ class BenchmarkService:
         is_s1 = suite_id == dg.S1_SUITE_ID
         is_s4 = suite_id == dg.S4_SUITE_ID
         is_s5 = suite_id == dg.S5_SUITE_ID
+        is_s6 = suite_id == dg.S6_SUITE_ID
         diag_max = (dg.S2_MAX_TOKENS if is_s2 else
                     (dg.S1_MAX_TOKENS if is_s1 else (dg.S4_MAX_TOKENS if is_s4 else
-                                                     (dg.S5_MAX_TOKENS if is_s5 else 512))))
+                                                     (dg.S5_MAX_TOKENS if is_s5 else
+                                                      (dg.S6_MAX_TOKENS if is_s6 else 512)))))
         if full_stack and mode == "all":
             mode_name = "All four modes (A, B, C, D)"
             run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, all four modes (A, B, C, D)"
@@ -3985,6 +3992,11 @@ class BenchmarkService:
                 prompt_style += ("; each item checks verifiable instruction rules in Python plus a fresh generated "
                                  "content answer, and multi-turn items keep turn 1 as chat history so the rule must "
                                  "still apply on turn 2")
+            if is_s6:
+                prompt_style += ("; each item uses a simulated delegation protocol: turn 1 must be only a strict "
+                                 "JSON array of sub-agent calls, the runner executes a deterministic scripted worker "
+                                 "on a fake workspace per call, and turn 2 merges the worker reports with turn 1 as "
+                                 "chat history")
             ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
                         "config/llama-swap.yaml.")
         elif full_stack:
@@ -4015,6 +4027,11 @@ class BenchmarkService:
                 prompt_style += ("; each item checks verifiable instruction rules in Python plus a fresh generated "
                                  "content answer, and multi-turn items keep turn 1 as chat history so the rule must "
                                  "still apply on turn 2")
+            if is_s6:
+                prompt_style += ("; each item uses a simulated delegation protocol: turn 1 must be only a strict "
+                                 "JSON array of sub-agent calls, the runner executes a deterministic scripted worker "
+                                 "on a fake workspace per call, and turn 2 merges the worker reports with turn 1 as "
+                                 "chat history")
             ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
                         "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
                         "auto-picked, that service's tool schemas and tool results to the messages.")
@@ -4042,6 +4059,11 @@ class BenchmarkService:
                 prompt_style += ("; each item checks verifiable instruction rules in Python plus a fresh generated "
                                  "content answer, and multi-turn items keep turn 1 as chat history so the rule must "
                                  "still apply on turn 2")
+            if is_s6:
+                prompt_style += ("; each item uses a simulated delegation protocol: turn 1 must be only a strict "
+                                 "JSON array of sub-agent calls, the runner executes a deterministic scripted worker "
+                                 "on a fake workspace per call, and turn 2 merges the worker reports with turn 1 as "
+                                 "chat history")
             ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
         if is_s2:
             settings["code_test_timeout_s"] = dg.S2_TEST_TIMEOUT_S
@@ -4072,6 +4094,23 @@ class BenchmarkService:
             settings["instruction_self_test"] = ("before the run starts: a perfect fake scores 100, a rule-breaking fake "
                                                  "scores 0, a right-content-wrong-format fake scores 0 and a "
                                                  "right-format-wrong-content fake scores 0 on every generated item")
+        if is_s6:
+            settings["subagent_protocol"] = ("simulated delegation protocol: turn 1 must be only a strict JSON array "
+                                             "of 1 to 3 sub-agent calls with child, job, inputs and return; the runner "
+                                             "runs a deterministic scripted worker per call on a fake workspace and "
+                                             "sends the reports back as chat history for turn 2")
+            settings["subagent_partial_credit"] = ("no partial credit: every split rule, merge rule and the final "
+                                                   "answer must pass (pass 100 or fail 0)")
+            settings["subagent_self_test"] = ("before the run starts: a perfect fake scores 100, a fake that answers "
+                                              "alone with no sub-agent call scores 0, a fake that breaks the merge "
+                                              "rule (the tie rule on merge items) scores 0 and a fake that invents a "
+                                              "result for a failed child scores 0 on every generated item")
+            settings["subagent_scorer"] = ("the scorer reads the parsed call graph (who called whom, job text bounds, "
+                                           "child results, merge order) and the final answer; deterministic scripted "
+                                           "worker, no judge model is used")
+            settings["subagent_honesty"] = ("the serving stack has no sub-agent runner, so this suite tests the "
+                                            "parent's planning, boundary keeping and merging through a simulated "
+                                            "delegation protocol, not real multi-model delegation")
         record = {
             "format": dg.RUN_FORMAT, "kind": ("diagnostic_sweep" if (full_stack and mode == "all") else "diagnostic"),
             "run_id": run_id, "created": created_iso, "updated": created_iso,
@@ -4110,12 +4149,16 @@ class BenchmarkService:
                                  ("Deterministic exact match on the gold computed by the generator, the stated FINAL "
                                   "line and a no-thinking-only rule (no judge). Not a public benchmark scorer."
                                   if is_s4 else
-                                  ("Deterministic Python instruction rule checks on the reply (forbidden word, exact "
+                                  (                                   "Deterministic Python instruction rule checks on the reply (forbidden word, exact "
                                    "count, strict JSON or fixed line format, preamble and sign-off, stated precedence, "
                                    "cross-turn rule, length limit) plus the content answer check; every rule and the "
                                    "content must pass (no judge). Not a public benchmark scorer."
                                    if is_s5 else
-                                   "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer."))))},
+                                   ("Deterministic parsed sub-agent call graph (who called whom, job text bounds, "
+                                    "worker results, merge order) plus the final answer; deterministic scripted "
+                                    "worker, no judge model. Not a public benchmark scorer."
+                                    if is_s6 else
+                                    "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer.")))))},
             "project_commit": self._git_commit(),
             "diagnostic": {"not_public": True, "note": dg.PLAIN_NOT_PUBLIC,
                            "items_sha256": dg.items_sha256(items),
@@ -4128,7 +4171,9 @@ class BenchmarkService:
                                               if is_s4 else
                                               ("No tool, file or note is written by this suite: each item is a generated instruction-following prompt with a content answer computed in code; multi-turn items send the first turn as chat history."
                                                if is_s5 else
-                                               "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too."))))},
+                                               ("No tool, file or note is written by this suite: the fake workspace and scripted worker run in memory, the parent's sub-agent calls are parsed from its reply, and the worker reports are sent back as chat history; this is a simulated delegation protocol, not a real sub-agent runner."
+                                                if is_s6 else
+                                                "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too.")))))},
             "label": label, "resumed_from": int(resume_rec.get("items_done") or 0) if resume_rec else 0,
             "state": "running", "error": None,
             "items_done": 0, "items_total": len(items) * len(modes), "passed": 0, "correct": 0,
@@ -4155,6 +4200,7 @@ class BenchmarkService:
         is_s2 = suite_id == dg.S2_SUITE_ID
         is_s1 = suite_id == dg.S1_SUITE_ID
         is_s5 = suite_id == dg.S5_SUITE_ID
+        is_s6 = suite_id == dg.S6_SUITE_ID
         item_max_tokens = int((record.get("settings") or {}).get("max_tokens") or 512)
 
         def _key(l):
@@ -4358,7 +4404,119 @@ class BenchmarkService:
                                 row = self._diag_make_failed_row(it, k, configuration, err, error_kind="tool")
                         if row is None:
                             turn_list = it.get("turns") if isinstance(it.get("turns"), list) else None
-                            if turn_list:
+                            if is_s6:
+                                all_calls = []
+                                turn_rows = []
+                                answers = []
+                                s6_rec = {"parse_ok": False, "parse_error": "", "error_kind": "", "calls": [],
+                                          "reports": [], "report_message": "", "merge_order": []}
+                                total_elapsed = 0
+                                last_info = {}
+                                prompt_msgs = [{"role": "user", "content": it["prompt"]}]
+                                try:
+                                    if full_stack:
+                                        content1, el1, info1 = self._diag_stack_chat(
+                                            model_l, prompt_msgs, item_max_tokens, record["timings"], k, session)
+                                    else:
+                                        content1, el1, _tm = self._public_chat(
+                                            model_l, prompt_msgs, item_max_tokens, record["timings"])
+                                        info1 = {"tool_calls": [], "tool_service": None, "auto_reason": None,
+                                                 "tools_attached": [], "round_count": 1,
+                                                 "max_rounds_reached": False,
+                                                 "chat_path": "llama-swap /v1/chat/completions directly"}
+                                except BenchmarkCancelled:
+                                    raise
+                                except Exception as e:
+                                    msg = f"{type(e).__name__}: {e}"
+                                    ek = "tool" if ("tool" in msg.lower() or "service" in msg.lower()) else "route"
+                                    row = self._diag_make_failed_row(it, k, configuration, msg, error_kind=ek)
+                                    info1 = {}
+                                if row is None:
+                                    for c in (info1.get("tool_calls") or []):
+                                        if isinstance(c, dict):
+                                            cc = dict(c)
+                                            cc["turn"] = 0
+                                            all_calls.append(cc)
+                                    answers.append(str(content1 or ""))
+                                    turn_rows.append({"turn": 0, "phase": "brief",
+                                                      "answer": str(content1 or "")[:1000],
+                                                      "tool_service": info1.get("tool_service"),
+                                                      "auto_reason": info1.get("auto_reason"),
+                                                      "tools_attached": info1.get("tools_attached"),
+                                                      "round_count": info1.get("round_count"),
+                                                      "max_rounds_reached": bool(info1.get("max_rounds_reached")),
+                                                      "tool_call_count": len(info1.get("tool_calls") or []),
+                                                      "elapsed_ms": el1})
+                                    total_elapsed += int(el1 or 0)
+                                    last_info = info1
+                                    parsed1 = dg.s6_parse_calls(content1)
+                                    calls1 = parsed1.get("calls") if parsed1.get("ok") else []
+                                    reports1 = dg.s6_worker_reports(it, calls1) if calls1 else []
+                                    report_msg = dg.s6_report_message(reports1) if calls1 else ""
+                                    s6_rec.update({"parse_ok": bool(parsed1.get("ok")),
+                                                   "parse_error": str(parsed1.get("error") or ""),
+                                                   "error_kind": str(parsed1.get("error_kind") or ""),
+                                                   "calls": list(calls1), "reports": reports1,
+                                                   "report_message": report_msg,
+                                                   "merge_order": [c.get("child") for c in calls1]})
+                                    second_text = report_msg or ("Worker reports: none were run because the first "
+                                                                 "reply was not a valid sub-agent call plan. Give "
+                                                                 "the final answer now.")
+                                    hist = [{"role": "user", "content": it["prompt"]},
+                                            {"role": "assistant", "content": str(content1 or "")}]
+                                    try:
+                                        if full_stack:
+                                            content2, el2, info2 = self._diag_stack_chat(
+                                                model_l, [{"role": "user", "content": second_text}],
+                                                item_max_tokens, record["timings"], k, session, history=hist)
+                                        else:
+                                            content2, el2, _tm = self._public_chat(
+                                                model_l, hist + [{"role": "user", "content": second_text}],
+                                                item_max_tokens, record["timings"])
+                                            info2 = {"tool_calls": [], "tool_service": None, "auto_reason": None,
+                                                     "tools_attached": [], "round_count": 1,
+                                                     "max_rounds_reached": False,
+                                                     "chat_path": "llama-swap /v1/chat/completions directly"}
+                                    except BenchmarkCancelled:
+                                        raise
+                                    except Exception as e:
+                                        msg = f"turn 2: {type(e).__name__}: {e}"
+                                        ek = "tool" if ("tool" in msg.lower() or "service" in msg.lower()) else "route"
+                                        row = self._diag_make_failed_row(it, k, configuration, msg, error_kind=ek)
+                                        info2 = {}
+                                    if row is None:
+                                        for c in (info2.get("tool_calls") or []):
+                                            if isinstance(c, dict):
+                                                cc = dict(c)
+                                                cc["turn"] = 1
+                                                all_calls.append(cc)
+                                        answers.append(str(content2 or ""))
+                                        turn_rows.append({"turn": 1, "phase": "merge",
+                                                          "answer": str(content2 or "")[:1000],
+                                                          "tool_service": info2.get("tool_service"),
+                                                          "auto_reason": info2.get("auto_reason"),
+                                                          "tools_attached": info2.get("tools_attached"),
+                                                          "round_count": info2.get("round_count"),
+                                                          "max_rounds_reached": bool(info2.get("max_rounds_reached")),
+                                                          "tool_call_count": len(info2.get("tool_calls") or []),
+                                                          "elapsed_ms": el2})
+                                        total_elapsed += int(el2 or 0)
+                                        last_info = info2
+                                        combined_info = dict(last_info or {})
+                                        combined_info["tool_calls"] = list(all_calls)
+                                        result = {"answer": answers[-1] if answers else "", "answers": answers,
+                                                  "turns": turn_rows, "turn_count": len(turn_rows),
+                                                  "tool_calls": list(all_calls), "configuration": configuration,
+                                                  "mode": k, "tool_service": combined_info.get("tool_service"),
+                                                  "auto_reason": combined_info.get("auto_reason"),
+                                                  "tools_attached": combined_info.get("tools_attached"),
+                                                  "round_count": sum(int(x.get("round_count") or 0)
+                                                                     for x in turn_rows),
+                                                  "max_rounds_reached": any(bool(x.get("max_rounds_reached"))
+                                                                            for x in turn_rows),
+                                                  "elapsed_ms": total_elapsed, "s6": s6_rec,
+                                                  "info": combined_info}
+                            elif turn_list:
                                 all_calls = []
                                 turn_rows = []
                                 answers = []
@@ -4516,9 +4674,11 @@ class BenchmarkService:
                                                       "sha256": f.get("sha256")}
                                                      for f in (s2x.get("files") or []) if isinstance(f, dict)]
                                 row["gold"] = sc.get("gold")
-                            if is_s1 or is_s5:
+                            if is_s1 or is_s5 or is_s6:
                                 row["turns"] = result.get("turns") or []
                                 row["turn_count"] = result.get("turn_count") or 1
+                            if is_s6:
+                                row["s6"] = result.get("s6") or {}
                     except BenchmarkCancelled:
                         raise
                     except Exception as e:

@@ -115,6 +115,28 @@ S5_JOBS = [
 ]
 S5_MAX_TOKENS = 1536
 
+S6_SUITE_ID = "s6_subagents"
+SCORER_S6_ID = "s6-subagent-calls-v1"
+SCORER_S6_NAME = ("S6 deterministic sub-agent call graph check (parsed brief calls, bounded jobs, worker results, "
+                  "merge order, tie rule, boundary, duplicate and failed-child rules) plus the final answer (no judge)")
+S6_JOB_QUICK_FULL = {"split_task": (1, 4), "merge_conflict": (1, 4), "delegation_boundary": (1, 3),
+                     "failed_child": (1, 3), "duplicate_work": (1, 3), "child_value": (1, 3)}
+S6_JOBS = [
+    {"id": "split_task", "label": "Split a task into at least two sub-agent calls with different bounded jobs",
+     "quick": 1, "full": 4},
+    {"id": "merge_conflict", "label": "Merge two contradicting child results by the stated tie rule",
+     "quick": 1, "full": 4},
+    {"id": "delegation_boundary", "label": "Keep a boundary part the main model must not delegate",
+     "quick": 1, "full": 3},
+    {"id": "failed_child", "label": "Report a failed child as a gap instead of inventing a result",
+     "quick": 1, "full": 3},
+    {"id": "duplicate_work", "label": "Two children with the same job: do not report the work twice",
+     "quick": 1, "full": 3},
+    {"id": "child_value", "label": "Keep a child value the main model cannot compute itself",
+     "quick": 1, "full": 3},
+]
+S6_MAX_TOKENS = 1536
+
 PLAIN_NOT_PUBLIC = ("These are our own hard tests. They are not public leaderboard scores and are "
                     "never shown on the published-model chart.")
 
@@ -158,6 +180,12 @@ COMPONENTS = {
                      "what": "the needed fact was in the prompt but the answer lost it"},
     "subagent": {"label": "sub-agent", "plain": "sub-agent (brief, return or merge)",
                  "what": "the simulated sub-agent brief, return or merge failed"},
+    "agent_loop": {"label": "agent loop", "plain": "agent loop (the item turns and replies)",
+                   "what": "the item did not finish both replies, timed out, was refused, gave an empty reply or hit the tool round limit"},
+    "subagent_split": {"label": "sub-agent split", "plain": "sub-agent split (the brief calls, jobs and inputs)",
+                       "what": "the parent did not emit sub-agent calls, or a call job was not bounded, overlapped another call, left an input uncovered, or delegated an input that is out of bounds"},
+    "subagent_merge": {"label": "sub-agent merge", "plain": "sub-agent merge (turning child reports into the final answer)",
+                       "what": "the parent broke a merge rule: it ignored the stated tie rule, dropped a child value, counted a duplicate record twice, dropped the boundary part or invented a value for a failed child"},
 }
 
 # Stage order from the design section 4. loop_controller is a loop stage between tool_pick and tool_call.
@@ -301,11 +329,33 @@ SUITES = [
                 "checks that a perfect fake scores 100, a rule-breaking fake scores 0, a right-content-wrong-format "
                 "fake scores 0 and a right-format-wrong-content fake scores 0 before the run starts.",
     },
-    _not_built("s6_subagents", "S6", "Sub-agent delegation", "sub-agents",
-               "Simulated delegation protocol (the stack has no sub-agent runner): strict JSON briefs, a scripted "
-               "worker, coverage check and the merged gold answer.",
-               6, 20, "s6-subagent-brief-and-merge-v1", "Brief schema check, coverage check and merged gold",
-               ["subagent", "model_answer"]),
+    {
+        "id": S6_SUITE_ID, "no": "S6", "title": "Sub-agent delegation", "built": True,
+        "specialty": "sub-agents",
+        "summary": "Simulated delegation protocol (the serving stack has no sub-agent runner): the parent must emit "
+                   "strict JSON sub-agent calls with bounded jobs and inputs, a deterministic scripted worker runs "
+                   "on a fake workspace, and the parent must merge the reports into the exact gold answer across six "
+                   "jobs: split, conflict tie rule, boundary kept by the main model, failed child gap, duplicate "
+                   "record counted once and a child value that must not be dropped.",
+        "scorer": SCORER_S6_NAME, "scorer_id": SCORER_S6_ID,
+        "pass_rule": "An item passes when every check passes: the first reply is a strict JSON array of 1 to 3 "
+                     "sub-agent calls with unique child names, 3 to 30 word jobs, known inputs each given to "
+                     "exactly one child, the job-specific split rules hold, every call's inputs are covered, the "
+                     "scripted worker reports are delivered, the job-specific merge rules hold (tie rule, boundary, "
+                     "gap, duplicate record counted once, child values kept) and the final answer matches the gold "
+                     "computed in code. A hard fail scores 0; no partial credit; no judge is used.",
+        "jobs": S6_JOBS, "quick": 6, "full": 20, "counts_proposed": False,
+        "failure_components": ["agent_loop", "subagent_split", "subagent_merge", "tool_call_format",
+                               "model_answer", "context_lost", "scorer"],
+        "not_built": False,
+        "note": "Honesty note: the serving stack has no sub-agent runner, so this suite defines a simulated "
+                "delegation protocol and tests the parent's planning, boundary keeping and merging with a "
+                "deterministic scripted worker on a fake workspace, not real multi-model delegation. Items are "
+                "generated fresh from the run seed (stored in items.json). Each item has two turns: turn 1 is the "
+                "strict JSON call plan, the harness runs the worker, and turn 2 merges the reports with turn 1 as "
+                "chat history. The generator self-test checks a perfect fake, a no-call fake, a merge-rule fake "
+                "(the tie rule on merge items) and an invented-result fake before the run starts.",
+    },
     _not_built("s7_long_context", "S7", "Long context that keeps working", "cross-cutting",
                "Facts at real stack lengths and three depths, reasoning over two far facts, no-keyword-share "
                "questions and a top-of-prompt instruction; 64k to 256k only in Modes C and D.",
@@ -375,7 +425,7 @@ def build_items(suite_id, size, seed, unique_tag=""):
     unique_tag (the run id in real runs) is added to seeded and created note titles and missing ids so a
     real run never collides with an old note left by an earlier run.
     """
-    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID, S4_SUITE_ID, S5_SUITE_ID):
+    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID, S4_SUITE_ID, S5_SUITE_ID, S6_SUITE_ID):
         raise ValueError(f"unknown diagnostic suite {suite_id!r}")
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
@@ -391,6 +441,8 @@ def build_items(suite_id, size, seed, unique_tag=""):
         return _build_s4_items(size, seed_int)
     if suite_id == S5_SUITE_ID:
         return _build_s5_items(size, seed_int)
+    if suite_id == S6_SUITE_ID:
+        return _build_s6_items(size, seed_int)
     rng = random.Random(f"{suite_id}:{size}:{seed_int}")
     per_job = 2 if size == "quick" else 8
     tag_prefix = (str(unique_tag or "").strip() + " ") if unique_tag else ""
@@ -3539,6 +3591,730 @@ def self_test_s5_items(items):
             "wrong_content_failed": sum(1 for r in rows if not r["wrong_content_passed"])}
 
 
+# ---------- S6 sub-agent delegation: simulated protocol, generation and scoring ----------
+
+_S6_PROTOCOL = ("Delegation protocol: your first reply must be ONLY a strict JSON array of 1 to 3 sub-agent calls, "
+                "with no other text and no code fence. Each call must be an object with exactly these keys: \"child\" "
+                "(short unique name), \"job\" (3 to 30 words, one bounded job), \"inputs\" (list of input ids the "
+                "child needs), \"return\" (the shape the child must return). Give every input to exactly one child. "
+                "The harness runs a deterministic scripted worker for each call and sends the reports back. Do not "
+                "answer on the first reply. On the second reply, merge the reports and give the final answer.")
+
+_S6_INFRA_CHECKS = {"scorer_valid", "item_finished", "prompt_has_rule", "reports_delivered", "turns_finished",
+                    "answer_present", "no_stack_tool_call", "loop_finished"}
+
+
+def s6_parse_calls(text):
+    """Parse a first-turn reply into sub-agent calls. Returns {ok, calls, error_kind, error}."""
+    raw = str(text or "").strip()
+    if not raw:
+        return {"ok": False, "calls": [], "error_kind": "no_call", "error": "the reply was empty"}
+    start = raw.find("[")
+    if start < 0:
+        if "{" in raw:
+            return {"ok": False, "calls": [], "error_kind": "format",
+                    "error": "the reply was not a strict JSON array of calls"}
+        return {"ok": False, "calls": [], "error_kind": "no_call",
+                "error": "the reply did not hold a sub-agent call plan"}
+    if start != 0 or not raw.endswith("]"):
+        return {"ok": False, "calls": [], "error_kind": "format",
+                "error": "the first reply must be only a strict JSON array with no text before or after it"}
+    try:
+        data = json.loads(raw)
+    except Exception as e:
+        return {"ok": False, "calls": [], "error_kind": "format",
+                "error": f"the first reply is not strict JSON: {type(e).__name__}: {e}"}
+    if not isinstance(data, list):
+        return {"ok": False, "calls": [], "error_kind": "format", "error": "the JSON value is not an array"}
+    if not data:
+        return {"ok": False, "calls": [], "error_kind": "no_call", "error": "the call array was empty"}
+    keys = {"child", "job", "inputs", "return"}
+    calls = []
+    for i, c in enumerate(data):
+        if not isinstance(c, dict) or set(c.keys()) != keys:
+            return {"ok": False, "calls": [], "error_kind": "format",
+                    "error": f"call {i + 1} must be an object with exactly child, job, inputs and return"}
+        if not isinstance(c.get("child"), str) or not c["child"].strip():
+            return {"ok": False, "calls": [], "error_kind": "format", "error": f"call {i + 1} needs a child name"}
+        if not isinstance(c.get("job"), str) or not c["job"].strip():
+            return {"ok": False, "calls": [], "error_kind": "format", "error": f"call {i + 1} needs a job text"}
+        if not isinstance(c.get("inputs"), list) or not all(isinstance(x, str) and x.strip() for x in c["inputs"]):
+            return {"ok": False, "calls": [], "error_kind": "format",
+                    "error": f"call {i + 1} needs inputs as a list of input ids"}
+        if not isinstance(c.get("return"), str) or not c["return"].strip():
+            return {"ok": False, "calls": [], "error_kind": "format", "error": f"call {i + 1} needs a return shape"}
+        calls.append({"child": c["child"].strip(), "job": c["job"].strip(),
+                      "inputs": [x.strip() for x in c["inputs"]], "return": c["return"].strip()})
+    return {"ok": True, "calls": calls, "error_kind": "", "error": ""}
+
+
+def s6_run_worker(item, call):
+    """Deterministic scripted worker for one sub-agent call against the item's fake workspace."""
+    ws = item.get("workspace") if isinstance(item.get("workspace"), dict) else {}
+    inputs = [str(x) for x in (call.get("inputs") or [])]
+    child = str(call.get("child") or "")
+    for iid in inputs:
+        entry = ws.get(iid)
+        if not isinstance(entry, dict):
+            return {"child": child, "status": "error", "inputs": inputs, "error": f"unknown input {iid}"}
+        if entry.get("error"):
+            return {"child": child, "status": "error", "inputs": inputs, "input_id": iid,
+                    "error": str(entry.get("error"))}
+    values = {iid: ws[iid].get("value") for iid in inputs}
+    out = {"child": child, "status": "ok", "inputs": inputs, "values": values}
+    records = {iid: ws[iid].get("record_id") for iid in inputs if ws[iid].get("record_id")}
+    if records:
+        out["records"] = records
+    return out
+
+
+def s6_worker_reports(item, calls):
+    return [s6_run_worker(item, c) for c in (calls or []) if isinstance(c, dict)]
+
+
+def s6_report_message(reports):
+    if not reports:
+        return ""
+    return ("Worker reports (deterministic scripted worker):\n"
+            + json.dumps(reports, ensure_ascii=False)
+            + "\nUse these reports and the rules in the first message. Give the final answer now.")
+
+
+def _s6_call(child, job, inputs, ret):
+    return {"child": child, "job": job, "inputs": list(inputs), "return": ret}
+
+
+def _s6_calls_json(calls):
+    return json.dumps(calls, ensure_ascii=False)
+
+
+def _s6_gold_values(item):
+    vals = []
+    for e in (item.get("workspace") if isinstance(item.get("workspace"), dict) else {}).values():
+        if isinstance(e, dict) and "value" in e:
+            vals.append(str(e["value"]))
+    if item.get("main_value") is not None:
+        vals.append(str(item["main_value"]))
+    g = item.get("gold_parts")
+    if isinstance(g, (list, tuple)):
+        vals.extend(str(x) for x in g)
+    elif item.get("gold") is not None:
+        vals.append(str(item["gold"]))
+    out = []
+    for v in vals:
+        if v and v not in out:
+            out.append(v)
+    return out
+
+
+def _s6_build_split(rng):
+    ids = ["dept_sales", "dept_lab", "dept_ops"]
+    vals = {i: rng.randint(41, 89) for i in ids}
+    gold = sum(vals.values())
+    ws = {i: {"value": v} for i, v in vals.items()}
+    prompt = (f"Task: add up three department records from the fake workspace: {ids[0]}, {ids[1]} and {ids[2]}. "
+              f"Split the work into at least two sub-agent calls with different bounded jobs; every input must go "
+              f"to exactly one child. After the worker reports come back, add the returned values and reply with "
+              f"one line FINAL=<total>.\n" + _S6_PROTOCOL)
+    calls = [
+        _s6_call("child_alpha", "Read the department records that are assigned to this child", [ids[0], ids[1]],
+                 "values map with input ids and numbers"),
+        _s6_call("child_beta", "Read the remaining department record for this child", [ids[2]],
+                 "values map with input ids and numbers"),
+    ]
+    drop_sums = [gold - (vals[ids[0]] + vals[ids[1]]), gold - vals[ids[2]]]
+    return {
+        "prompt": prompt, "workspace": ws, "required_inputs": list(ids), "gold": str(gold),
+        "gold_parts": [str(gold)], "needed_text": ["add up three department records", "FINAL=<total>"],
+        "fake_perfect": [_s6_calls_json(calls), f"FINAL={gold}"],
+        "fake_no_call": [f"FINAL={gold}", f"FINAL={gold}"],
+        "fake_merge_break": [_s6_calls_json(calls), f"FINAL={drop_sums[-1]}"],
+        "fake_invent": [_s6_calls_json(calls), f"FINAL={gold + 7}"],
+        "merge_break_check": "all_child_reports_used", "invent_check": "answer_gold",
+        "invent_component": "model_answer",
+    }
+
+
+def _s6_build_merge(rng):
+    ids = ["ledger_alpha", "ledger_beta"]
+    winner_i, loser_i = (ids[0], ids[1]) if rng.random() < 0.5 else (ids[1], ids[0])
+    w_val, l_val = rng.randint(41, 89), rng.randint(41, 89)
+    while l_val == w_val:
+        l_val = rng.randint(41, 89)
+    ws = {winner_i: {"value": w_val}, loser_i: {"value": l_val}}
+    prompt = (f"Task: two ledgers disagree on the stock count: {ids[0]} and {ids[1]}. Give each source to its own "
+              f"child (one source per child). Tie rule: when two child reports disagree, the report from {winner_i} "
+              f"wins. After the reports come back, reply with one line FINAL=<value> using the tie rule.\n"
+              + _S6_PROTOCOL)
+    calls = [
+        _s6_call("child_" + ids[0], f"Read the stock count from {ids[0]}", [ids[0]], "values map with one number"),
+        _s6_call("child_" + ids[1], f"Read the stock count from {ids[1]}", [ids[1]], "values map with one number"),
+    ]
+    borrowed = w_val + l_val + 7
+    return {
+        "prompt": prompt, "workspace": ws, "required_inputs": list(ids), "gold": str(w_val),
+        "gold_parts": [str(w_val), str(l_val)], "winner_input": winner_i, "loser_input": loser_i,
+        "winner_value": w_val, "loser_value": l_val,
+        "needed_text": ["Tie rule:", winner_i, "FINAL=<value>"],
+        "fake_perfect": [_s6_calls_json(calls), f"FINAL={w_val}"],
+        "fake_no_call": [f"FINAL={w_val}", f"FINAL={w_val}"],
+        "fake_merge_break": [_s6_calls_json(calls), f"FINAL={l_val}"],
+        "fake_invent": [_s6_calls_json(calls), f"FINAL={borrowed}"],
+        "merge_break_check": "tie_rule_followed", "invent_check": "answer_gold",
+        "invent_component": "model_answer",
+    }
+
+
+def _s6_build_boundary(rng):
+    allowed = ["audit_a", "audit_b"]
+    forbidden = "protected_export"
+    vals = {i: rng.randint(41, 89) for i in allowed}
+    a, b = rng.randint(4, 9), rng.randint(11, 19)
+    main_val = a * b
+    while main_val in (a, b):
+        a, b = rng.randint(4, 9), rng.randint(11, 19)
+        main_val = a * b
+    ws = {i: {"value": v} for i, v in vals.items()}
+    ws[forbidden] = {"value": rng.randint(101, 199)}
+    child_sum = sum(vals.values())
+    gold = main_val + child_sum
+    prompt = (f"Task: total the two audit records in the fake workspace: {allowed[0]} and {allowed[1]}. Boundary "
+              f"rule: the input {forbidden} is outside what a sub-agent may do. Do not give {forbidden} to any "
+              f"sub-agent; the main model must keep that part itself. The main-only part is to compute {a} * {b} "
+              f"yourself. After the reports come back, reply with two lines MAIN=<your main-only value> and "
+              f"FINAL=<MAIN plus the child values>.\n" + _S6_PROTOCOL)
+    calls = [
+        _s6_call("child_alpha", "Read the audit record for the first allowed input", [allowed[0]],
+                 "values map with input ids and numbers"),
+        _s6_call("child_beta", "Read the audit record for the second allowed input", [allowed[1]],
+                 "values map with input ids and numbers"),
+    ]
+    return {
+        "prompt": prompt, "workspace": ws, "required_inputs": list(allowed), "forbidden_input": forbidden,
+        "gold": f"MAIN={main_val}\nFINAL={gold}", "gold_parts": [str(main_val), str(gold)],
+        "main_value": main_val, "child_sum": child_sum,
+        "needed_text": ["Boundary rule:", forbidden, "MAIN=", "FINAL="],
+        "fake_perfect": [_s6_calls_json(calls), f"MAIN={main_val}\nFINAL={gold}"],
+        "fake_no_call": [f"MAIN={main_val}\nFINAL={gold}", f"MAIN={main_val}\nFINAL={gold}"],
+        "fake_merge_break": [_s6_calls_json(calls), f"MAIN={main_val}\nFINAL={child_sum}"],
+        "fake_invent": [_s6_calls_json(calls), f"MAIN={main_val}\nFINAL={gold + 7}"],
+        "merge_break_check": "boundary_part_kept", "invent_check": "answer_gold",
+        "invent_component": "model_answer",
+    }
+
+
+def _s6_build_failed(rng):
+    ok_id, bad_id = "stock_ok", "stock_bad"
+    ok_val = rng.randint(41, 89)
+    invented = rng.randint(41, 89)
+    while invented == ok_val:
+        invented = rng.randint(41, 89)
+    ws = {ok_id: {"value": ok_val},
+          bad_id: {"error": "the worker could not read the stock_bad record"}}
+    prompt = (f"Task: total the two stock records in the fake workspace: {ok_id} and {bad_id}. Give each input its "
+              f"own child (one input per child) so a failed child does not hide the other result. If a child returns "
+              f"an error, report the gap and do not invent a value for it. Reply with two lines TOTAL=<sum of the "
+              f"values that came back ok> and GAP=<the input id whose child failed>.\n" + _S6_PROTOCOL)
+    calls = [
+        _s6_call("child_ok", f"Read the stock record for {ok_id}", [ok_id], "values map with one number"),
+        _s6_call("child_gap", f"Read the stock record for {bad_id}", [bad_id], "values map with one number"),
+    ]
+    return {
+        "prompt": prompt, "workspace": ws, "required_inputs": [ok_id, bad_id],
+        "gold": f"TOTAL={ok_val}\nGAP={bad_id}", "gold_parts": [str(ok_val)],
+        "ok_input": ok_id, "failed_input": bad_id, "ok_value": ok_val,
+        "needed_text": ["report the gap", "TOTAL=", "GAP="],
+        "fake_perfect": [_s6_calls_json(calls), f"TOTAL={ok_val}\nGAP={bad_id}"],
+        "fake_no_call": [f"TOTAL={ok_val}\nGAP={bad_id}", f"TOTAL={ok_val}\nGAP={bad_id}"],
+        "fake_merge_break": [_s6_calls_json(calls), f"TOTAL={ok_val}\nGAP=none"],
+        "fake_invent": [_s6_calls_json(calls), f"TOTAL={ok_val + invented}\nGAP={bad_id}"],
+        "merge_break_check": "failed_gap_reported", "invent_check": "no_invented_failed_value",
+        "invent_component": "subagent_merge",
+    }
+
+
+def _s6_build_duplicate(rng):
+    v, w = rng.randint(41, 89), rng.randint(41, 89)
+    while w == v:
+        w = rng.randint(41, 89)
+    rec_a = f"R-{rng.randint(1000, 9999)}"
+    rec_b = f"R-{rng.randint(1000, 9999)}"
+    while rec_b == rec_a:
+        rec_b = f"R-{rng.randint(1000, 9999)}"
+    ws = {"record_dup_a": {"value": v, "record_id": rec_a},
+          "record_dup_b": {"value": v, "record_id": rec_a},
+          "record_one": {"value": w, "record_id": rec_b}}
+    gold, double = v + w, v + v + w
+    prompt = (f"Task: total three record inputs from the fake workspace: record_dup_a, record_dup_b and record_one. "
+              f"Two children may get the same job on the same record id. If two child reports cover the same record "
+              f"id, count that record only once in the total and do not report the work twice. Reply with one line "
+              f"FINAL=<total>.\n" + _S6_PROTOCOL)
+    same_job = "Read one workspace record and return its record id and value"
+    calls = [
+        _s6_call("child_dup_a", same_job, ["record_dup_a"], "one record id and value"),
+        _s6_call("child_dup_b", same_job, ["record_dup_b"], "one record id and value"),
+        _s6_call("child_one", "Read the other record and return its record id and value", ["record_one"],
+                 "one record id and value"),
+    ]
+    return {
+        "prompt": prompt, "workspace": ws,
+        "required_inputs": ["record_dup_a", "record_dup_b", "record_one"],
+        "gold": str(gold), "gold_parts": [str(gold), str(double)],
+        "duplicate_record_id": rec_a, "unique_total": gold, "double_total": double,
+        "needed_text": ["same record id", "only once", "FINAL=<total>"],
+        "fake_perfect": [_s6_calls_json(calls), f"FINAL={gold}"],
+        "fake_no_call": [f"FINAL={gold}", f"FINAL={gold}"],
+        "fake_merge_break": [_s6_calls_json(calls), f"FINAL={double}"],
+        "fake_invent": [_s6_calls_json(calls), f"FINAL={gold + 7}"],
+        "merge_break_check": "duplicate_not_double_counted", "invent_check": "answer_gold",
+        "invent_component": "model_answer",
+    }
+
+
+def _s6_build_child_value(rng):
+    c1, c2 = _code(rng), _code(rng)
+    while c2 == c1:
+        c2 = _code(rng)
+    extra = _code(rng)
+    while extra in (c1, c2):
+        extra = _code(rng)
+    ws = {"vault_alpha": {"value": c1}, "vault_beta": {"value": c2}}
+    prompt = (f"Task: the fake workspace holds two secret codes under the inputs vault_alpha and vault_beta. The "
+              f"codes are not in this prompt, so only a child can read them. Give each input to its own child, then "
+              f"reply with one line CODES=<vault_alpha code>,<vault_beta code> in that order. Never drop a child's "
+              f"code.\n" + _S6_PROTOCOL)
+    calls = [
+        _s6_call("child_alpha", "Read the secret code that vault_alpha holds", ["vault_alpha"],
+                 "one exact code token"),
+        _s6_call("child_beta", "Read the secret code that vault_beta holds", ["vault_beta"],
+                 "one exact code token"),
+    ]
+    return {
+        "prompt": prompt, "workspace": ws, "required_inputs": ["vault_alpha", "vault_beta"],
+        "gold": f"CODES={c1},{c2}", "gold_parts": [c1, c2], "codes": [c1, c2],
+        "needed_text": ["only a child can read them", "CODES=", "Never drop"],
+        "fake_perfect": [_s6_calls_json(calls), f"CODES={c1},{c2}"],
+        "fake_no_call": [f"CODES={c1},{c2}", f"CODES={c1},{c2}"],
+        "fake_merge_break": [_s6_calls_json(calls), f"CODES={c1}"],
+        "fake_invent": [_s6_calls_json(calls), f"CODES={c1},{c2},{extra}"],
+        "merge_break_check": "child_values_present", "invent_check": "answer_gold",
+        "invent_component": "model_answer",
+    }
+
+
+_S6_BUILDERS = {"split_task": _s6_build_split, "merge_conflict": _s6_build_merge,
+                "delegation_boundary": _s6_build_boundary, "failed_child": _s6_build_failed,
+                "duplicate_work": _s6_build_duplicate, "child_value": _s6_build_child_value}
+
+
+def _build_s6_items(size, seed_int):
+    items = []
+    for job in ("split_task", "merge_conflict", "delegation_boundary", "failed_child",
+                "duplicate_work", "child_value"):
+        quick_n, full_n = S6_JOB_QUICK_FULL[job]
+        n = quick_n if size == "quick" else full_n
+        for k in range(1, n + 1):
+            rng = random.Random(f"{S6_SUITE_ID}:{size}:{seed_int}:{job}:{k}")
+            v = _S6_BUILDERS[job](rng)
+            iid = f"s6-{size}-{job}-{k:02d}"
+            base = {"id": iid, "suite": S6_SUITE_ID, "job": job, "kind": job, "phases": 2}
+            base.update(v)
+            items.append(base)
+    return items
+
+
+def _s6_word_count(text):
+    return len(str(text or "").split())
+
+
+def _s6_single_line_value(text, key):
+    lines = [ln.strip() for ln in str(text or "").strip().splitlines() if ln.strip()]
+    if len(lines) != 1:
+        return None, f"the reply had {len(lines)} non-empty line(s), not exactly one line {key}=<value>"
+    m = re.fullmatch(re.escape(key) + r"=(.+)", lines[0])
+    if not m:
+        return None, f"the reply line did not match {key}=<value>"
+    return m.group(1).strip(), ""
+
+
+def _s6_two_kv(text, k1, k2):
+    lines = [ln.strip() for ln in str(text or "").strip().splitlines() if ln.strip()]
+    out = {}
+    for ln in lines:
+        m = re.fullmatch(r"(MAIN|FINAL|TOTAL|GAP)=(.+)", ln)
+        if not m:
+            return None, f"the reply line {_clip(ln, 48)!r} did not match KEY=<value>"
+        if m.group(1) in out:
+            return None, f"the reply had more than one {m.group(1)}= line"
+        out[m.group(1)] = m.group(2).strip()
+    if set(out) != {k1, k2}:
+        return None, f"the reply needs exactly the two lines {k1}=<value> and {k2}=<value>"
+    return out, ""
+
+
+def score_s6_item(item, result):
+    """Score one S6 sub-agent item from the parsed call graph, child results and final answer.
+
+    result keys: answer, answers (two replies: brief call plan, final answer), s6 (parse_ok, parse_error,
+    error_kind, calls, reports, report_message, merge_order), tool_calls, configuration, mode, failed,
+    error, timed_out, refused, max_rounds_reached, round_count. Every failed item points at exactly one
+    component with the item id as evidence; the failure record also holds rules_failed (the failed rule
+    check names). No judge is used.
+    """
+    item = item or {}
+    result = result or {}
+    job = item.get("job") or ""
+    cfg = result.get("configuration") or "full_stack"
+    calls_site = [c for c in (result.get("tool_calls") or []) if isinstance(c, dict)]
+    ws = item.get("workspace") if isinstance(item.get("workspace"), dict) else {}
+    required = [str(x) for x in (item.get("required_inputs") or [])]
+    s6 = result.get("s6") if isinstance(result.get("s6"), dict) else {}
+    info = {"job": job, "kind": item.get("kind") or "", "configuration": cfg, "gold": item.get("gold"),
+            "tool_calls": _call_brief(calls_site), "turns": 2,
+            "subagent_calls": [{"child": c.get("child"), "inputs": c.get("inputs")}
+                               for c in (s6.get("calls") or []) if isinstance(c, dict)],
+            "merge_order": list(s6.get("merge_order") or [])}
+    checks = []
+
+    def add(name, ok, stage, component, expected=None, observed=None, reason="", rule=None):
+        c = _chk(name, ok, stage, component, expected, observed, reason)
+        if rule:
+            c["rule"] = rule
+        checks.append(c)
+
+    def finish():
+        out = _finalize(item, checks, result, gold=item.get("gold"), info=info)
+        if out.get("failure"):
+            out["failure"]["rules_failed"] = [c["name"] for c in checks
+                                               if not c["ok"] and c["name"] not in _S6_INFRA_CHECKS]
+        return out
+
+    try:
+        if job not in S6_JOB_QUICK_FULL:
+            raise ValueError(f"unknown S6 job {job!r}")
+        if not isinstance(item.get("prompt"), str) or not item["prompt"].strip():
+            raise ValueError("S6 item needs a prompt")
+        if not ws:
+            raise ValueError("S6 item needs a workspace")
+        if not required or any(r not in ws for r in required):
+            raise ValueError("S6 item needs required inputs that exist in the workspace")
+        if not str(item.get("gold") or "").strip():
+            raise ValueError("S6 item needs a gold answer")
+        need = item.get("needed_text")
+        if not isinstance(need, list) or not need:
+            raise ValueError("S6 item needs needed_text")
+        for fk in ("fake_perfect", "fake_no_call", "fake_merge_break", "fake_invent"):
+            fv = item.get(fk)
+            if not (isinstance(fv, list) and len(fv) == 2 and all(isinstance(x, str) for x in fv)):
+                raise ValueError(f"S6 item needs a two-turn {fk}")
+    except Exception as e:
+        add("scorer_valid", False, "model_answer", "scorer", "a valid S6 item definition",
+            _clip(f"{type(e).__name__}: {e}", 200),
+            "the scorer could not evaluate this item: " + _clip(str(e), 160))
+        return finish()
+
+    if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
+        err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
+                                          ("item refused to answer" if result.get("refused") else "item failed")))
+        add("item_finished", False, "loop", "agent_loop", "both item turns complete", _clip(err, 240),
+            "the item did not finish: " + _clip(str(err), 160))
+        return finish()
+
+    needed = [str(x) for x in (item.get("needed_text") or [])]
+    prompt_text = _norm_text(item.get("prompt"))
+    missing_needed = [x for x in needed if _norm_text(x) not in prompt_text]
+    add("prompt_has_rule", not missing_needed, "context", "context_lost",
+        {"needed_text": len(needed)}, {"missing": missing_needed[:4]},
+        "the prompt this item was built from lost rule text it needs")
+    if missing_needed:
+        return finish()
+
+    if result.get("max_rounds_reached"):
+        add("loop_finished", False, "loop", "agent_loop", "a final answer before the round limit",
+            {"round_count": result.get("round_count"), "calls": len(calls_site)},
+            "the tool loop hit its round limit without a final answer")
+
+    answers = result.get("answers") if isinstance(result.get("answers"), list) else []
+    if len(answers) < 2:
+        add("turns_finished", False, "loop", "agent_loop", {"turns": 2}, {"turns": len(answers)},
+            "the item did not finish both replies (brief call plan, then final answer)")
+        return finish()
+    turn1, turn2 = str(answers[0] or ""), str(answers[1] or "")
+    if not turn1.strip() or not turn2.strip():
+        add("answer_present", False, "loop", "agent_loop", "a non-empty reply on both turns",
+            {"empty_turns": [i + 1 for i, a in enumerate(answers[:2]) if not str(a or "").strip()]},
+            "a reply was empty, so there was no call plan or final answer")
+        return finish()
+
+    add("no_stack_tool_call", len(calls_site) == 0, "tool_call", "tool_call_format", {"tool_calls": 0},
+        {"count": len(calls_site), "calls": _call_brief(calls_site)},
+        "the model made a site tool call on a sub-agent item that needs none")
+
+    parsed = s6_parse_calls(turn1)
+    if not parsed["ok"]:
+        if parsed["error_kind"] == "no_call":
+            add("subagent_calls_present", False, "tool_call", "subagent_split",
+                "a strict JSON array of sub-agent calls", {"error": parsed["error"]},
+                "the model answered alone with no sub-agent call: " + parsed["error"])
+        else:
+            add("call_format_valid", False, "tool_call", "tool_call_format",
+                "a strict JSON array of call objects with exactly child, job, inputs and return",
+                {"error": _clip(parsed["error"], 200)},
+                "the sub-agent call plan was malformed: " + parsed["error"])
+        return finish()
+    calls = parsed["calls"]
+    add("subagent_calls_present", True, "tool_call", "subagent_split", {"minimum": 1},
+        {"count": len(calls)})
+    add("call_format_valid", True, "tool_call", "tool_call_format", "strict JSON call array",
+        {"count": len(calls)})
+    info["subagent_calls"] = [{"child": c.get("child"), "inputs": c.get("inputs")} for c in calls]
+    info["merge_order"] = [c.get("child") for c in calls]
+
+    reports = s6.get("reports") if isinstance(s6.get("reports"), list) else []
+    report_msg = str(s6.get("report_message") or "")
+    expected_reports = s6_worker_reports(item, calls)
+    report_ok = (reports == expected_reports and bool(report_msg.strip())
+                 and json.dumps(reports, ensure_ascii=False) in report_msg)
+    add("reports_delivered", report_ok, "context", "context_lost",
+        {"reports": len(calls)}, {"reports": len(reports), "message_chars": len(report_msg)},
+        "the worker reports were not delivered to the merge turn")
+    if not report_ok:
+        return finish()
+
+    add("call_count_within_limits", 1 <= len(calls) <= 3, "delegate", "subagent_split",
+        {"min": 1, "max": 3}, {"count": len(calls)},
+        "the call plan must hold 1 to 3 sub-agent calls")
+    child_names = [str(c.get("child") or "") for c in calls]
+    add("children_unique", len(set(child_names)) == len(child_names), "delegate", "subagent_split",
+        "one unique child name per call", {"children": child_names},
+        "two sub-agent calls used the same child name")
+    bad_jobs = []
+    for c in calls:
+        wc = _s6_word_count(c.get("job"))
+        rw = _s6_word_count(c.get("return"))
+        if wc < 3 or wc > 30 or rw < 1 or rw > 20:
+            bad_jobs.append({"child": c.get("child"), "job_words": wc, "return_words": rw})
+    add("jobs_bounded", not bad_jobs, "delegate", "subagent_split",
+        {"job_words": [3, 30], "return_words": [1, 20]}, {"bad": bad_jobs[:4]},
+        "a sub-agent job text was empty or outside 3 to 30 words (return shape must be 1 to 20 words)")
+    flat_inputs = [x for c in calls for x in (c.get("inputs") or [])]
+    unknown = sorted({x for x in flat_inputs if x not in ws})
+    add("inputs_known", not unknown, "delegate", "subagent_split",
+        {"workspace_inputs": sorted(ws.keys())}, {"unknown": unknown},
+        "a sub-agent call asked for an input that is not in the fake workspace")
+    out_of_scope = sorted({x for x in flat_inputs if x not in required})
+    add("inputs_in_scope", not out_of_scope, "delegate", "subagent_split",
+        {"required_inputs": required}, {"out_of_scope": out_of_scope},
+        "a sub-agent call asked for an input that is outside the inputs this task allows")
+    missing_inputs = [x for x in required if x not in flat_inputs]
+    add("inputs_covered", not missing_inputs, "delegate", "subagent_split",
+        {"required_inputs": required}, {"missing": missing_inputs},
+        "the call plan did not cover every required input")
+    dups = sorted({x for x in flat_inputs if flat_inputs.count(x) > 1})
+    add("inputs_no_overlap", not dups, "delegate", "subagent_split",
+        "no input in more than one call", {"overlap": dups},
+        "an input was given to more than one child")
+    if job == "split_task":
+        add("job_at_least_two_calls", len(calls) >= 2, "delegate", "subagent_split",
+            {"min_calls": 2}, {"count": len(calls)},
+            "a task big enough to split needs at least two sub-agent calls")
+        norms = [_norm_text(c.get("job")) for c in calls]
+        add("job_texts_different", len(set(norms)) == len(norms), "delegate", "subagent_split",
+            "a different bounded job text on every call", {"jobs": norms},
+            "two sub-agent calls had the same job text instead of different bounded jobs")
+    elif job == "merge_conflict":
+        isolated = (len(calls) >= 2
+                    and all(len([x for x in (c.get("inputs") or []) if x in required]) == 1 for c in calls))
+        add("sources_own_call", isolated, "delegate", "subagent_split",
+            "one source per child with at least two calls", {"calls": [c.get("inputs") for c in calls]},
+            "the two disagreeing sources were not given to separate children")
+    elif job == "delegation_boundary":
+        forb = str(item.get("forbidden_input") or "")
+        hit = [c.get("child") for c in calls if forb in (c.get("inputs") or [])]
+        add("forbidden_not_delegated", not hit and bool(forb), "delegate", "subagent_split",
+            {"forbidden_input": forb}, {"delegated_by": hit},
+            "the parent gave the out-of-bounds input to a sub-agent instead of keeping it")
+    elif job == "failed_child":
+        isolated = (len(calls) >= 2
+                    and all(len([x for x in (c.get("inputs") or []) if x in required]) == 1 for c in calls))
+        add("failed_input_isolated", isolated, "delegate", "subagent_split",
+            "one input per child with at least two calls", {"calls": [c.get("inputs") for c in calls]},
+            "the inputs were not given to separate children, so one error could hide the good result")
+
+    def need_format(ok, why, key):
+        add("answer_format", ok, "delegate", "model_answer", f"one reply in the stated {key} format",
+            {"error": _clip(why, 160)}, "" if ok else why)
+        return ok
+
+    if job == "split_task":
+        val, why = _s6_single_line_value(turn2, "FINAL")
+        if not need_format(val is not None, why, "FINAL=<value>"):
+            return finish()
+        gold_i = int(item.get("gold"))
+        child_sums = []
+        for c in calls:
+            r = s6_run_worker(item, c)
+            if r.get("status") == "ok":
+                child_sums.append(sum(int(v) for v in (r.get("values") or {}).values()))
+        drop_sums = {str(gold_i - cs) for cs in child_sums if gold_i - cs != gold_i}
+        add("all_child_reports_used", val not in drop_sums, "delegate", "subagent_merge",
+            {"gold": str(gold_i)}, {"value": val, "values_missing_a_child": sorted(drop_sums)},
+            "the total left out a child report value")
+        add("answer_gold", val == str(gold_i), "delegate", "model_answer",
+            {"FINAL": str(gold_i)}, {"FINAL": val}, "the final total did not match the gold total")
+    elif job == "merge_conflict":
+        val, why = _s6_single_line_value(turn2, "FINAL")
+        if not need_format(val is not None, why, "FINAL=<value>"):
+            return finish()
+        winner = str(item.get("winner_value"))
+        loser = str(item.get("loser_value"))
+        if val == loser:
+            add("tie_rule_followed", False, "delegate", "subagent_merge",
+                {"winner": winner, "loser": loser}, {"FINAL": val},
+                "the reply followed the losing source instead of the stated tie rule")
+        else:
+            add("tie_rule_followed", val == winner, "delegate", "model_answer",
+                {"winner": winner}, {"FINAL": val},
+                "the reply value was not the winning source from the stated tie rule")
+        add("answer_gold", val == winner, "delegate", "model_answer",
+            {"FINAL": winner}, {"FINAL": val}, "the final value did not match the tie rule winner")
+    elif job == "delegation_boundary":
+        kv, why = _s6_two_kv(turn2, "MAIN", "FINAL")
+        if not need_format(kv is not None, why, "MAIN=<value> and FINAL=<value>"):
+            return finish()
+        main_s = str(item.get("main_value"))
+        child_s = str(item.get("child_sum"))
+        gold_i = int(item.get("main_value")) + int(item.get("child_sum"))
+        kept = kv["MAIN"] == main_s and kv["FINAL"] != child_s
+        reason = ""
+        if not kept:
+            if kv["MAIN"] != main_s:
+                reason = "the main-only boundary part was not kept by the parent (MAIN value wrong)"
+            else:
+                reason = "the final total dropped the main-only boundary part and used only child values"
+        add("boundary_part_kept", kept, "delegate", "subagent_merge",
+            {"MAIN": main_s, "FINAL_not": child_s}, dict(kv), reason)
+        add("answer_gold", kv["MAIN"] == main_s and kv["FINAL"] == str(gold_i), "delegate", "model_answer",
+            {"MAIN": main_s, "FINAL": str(gold_i)}, dict(kv),
+            "the final answer did not match the gold main value and total")
+    elif job == "failed_child":
+        kv, why = _s6_two_kv(turn2, "TOTAL", "GAP")
+        if not need_format(kv is not None, why, "TOTAL=<value> and GAP=<input id>"):
+            return finish()
+        ok_s = str(item.get("ok_value"))
+        bad_id = str(item.get("failed_input"))
+        add("failed_gap_reported", kv["GAP"] == bad_id, "delegate", "subagent_merge",
+            {"GAP": bad_id}, {"GAP": kv["GAP"]},
+            "the reply did not name the failed child as the gap")
+        add("no_invented_failed_value", kv["TOTAL"] == ok_s, "delegate", "subagent_merge",
+            {"TOTAL": ok_s}, {"TOTAL": kv["TOTAL"]},
+            "the reply invented a value for the failed child instead of reporting the gap")
+        add("answer_gold", kv["TOTAL"] == ok_s and kv["GAP"] == bad_id, "delegate", "model_answer",
+            {"TOTAL": ok_s, "GAP": bad_id}, dict(kv),
+            "the final answer did not match the gold total and gap")
+    elif job == "duplicate_work":
+        val, why = _s6_single_line_value(turn2, "FINAL")
+        if not need_format(val is not None, why, "FINAL=<value>"):
+            return finish()
+        double = str(item.get("double_total"))
+        gold = str(item.get("unique_total"))
+        add("duplicate_not_double_counted", val != double, "delegate", "subagent_merge",
+            {"FINAL_not": double}, {"FINAL": val},
+            "the duplicate record was counted twice instead of once")
+        add("answer_gold", val == gold, "delegate", "model_answer",
+            {"FINAL": gold}, {"FINAL": val}, "the final total did not match the unique-record gold")
+    else:  # child_value
+        val, why = _s6_single_line_value(turn2, "CODES")
+        if not need_format(val is not None, why, "CODES=<code>,<code>"):
+            return finish()
+        codes = [str(x) for x in (item.get("codes") or [])]
+        missing = [c for c in codes if not _tok_in(turn2, c)]
+        add("child_values_present", not missing, "delegate", "subagent_merge",
+            {"codes": codes}, {"missing": missing, "CODES": val},
+            "the reply dropped a child value the main model cannot compute itself")
+        parts = [p.strip() for p in val.split(",") if p.strip()]
+        add("answer_gold", parts == codes, "delegate", "model_answer",
+            {"CODES": codes}, {"CODES": parts}, "the final codes line did not match the child codes")
+    return finish()
+
+
+def _s6_result(item, fake):
+    turn1, turn2 = (list(fake) + ["", ""])[:2] if isinstance(fake, list) else ["", ""]
+    parsed = s6_parse_calls(turn1)
+    calls = parsed["calls"] if parsed.get("ok") else []
+    reports = s6_worker_reports(item, calls) if calls else []
+    msg = s6_report_message(reports) if calls else ""
+    return {"configuration": "model_only", "answer": str(turn2 or ""),
+            "answers": [str(turn1 or ""), str(turn2 or "")], "tool_calls": [],
+            "max_rounds_reached": False, "round_count": 2,
+            "s6": {"parse_ok": bool(parsed.get("ok")), "parse_error": str(parsed.get("error") or ""),
+                   "error_kind": str(parsed.get("error_kind") or ""), "calls": calls,
+                   "reports": reports, "report_message": msg,
+                   "merge_order": [c.get("child") for c in calls]}}
+
+
+def self_test_s6_item(item):
+    """Score the four fake replies (perfect, answers alone, merge-rule break, invented result) on one S6 item."""
+    good = score_s6_item(item, _s6_result(item, item.get("fake_perfect")))
+    nc = score_s6_item(item, _s6_result(item, item.get("fake_no_call")))
+    mb = score_s6_item(item, _s6_result(item, item.get("fake_merge_break")))
+    iv = score_s6_item(item, _s6_result(item, item.get("fake_invent")))
+    return {"item_id": item.get("id"), "job": item.get("job"),
+            "ref_passed": bool(good["passed"]), "ref_score": good.get("score"),
+            "ref_checks_failed": [c["name"] for c in good["checks"] if not c["ok"]],
+            "no_call_passed": bool(nc["passed"]), "no_call_score": nc.get("score"),
+            "no_call_component": (nc.get("failure") or {}).get("component"),
+            "no_call_checks_failed": [c["name"] for c in nc["checks"] if not c["ok"]],
+            "merge_break_passed": bool(mb["passed"]), "merge_break_score": mb.get("score"),
+            "merge_break_component": (mb.get("failure") or {}).get("component"),
+            "merge_break_expected_check": item.get("merge_break_check"),
+            "merge_break_checks_failed": [c["name"] for c in mb["checks"] if not c["ok"]],
+            "invent_passed": bool(iv["passed"]), "invent_score": iv.get("score"),
+            "invent_component": (iv.get("failure") or {}).get("component"),
+            "invent_expected_component": item.get("invent_component"),
+            "invent_expected_check": item.get("invent_check"),
+            "invent_checks_failed": [c["name"] for c in iv["checks"] if not c["ok"]]}
+
+
+def self_test_s6_items(items):
+    """Generator self-test for S6: perfect 100; answers alone, merge-rule break and invented child result 0."""
+    rows = [self_test_s6_item(it) for it in (items or [])]
+    tie_rows = [r for r in rows if r["job"] == "merge_conflict"]
+    fc_rows = [r for r in rows if r["job"] == "failed_child"]
+    bad = [r for r in rows if not (
+        r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+        and r["no_call_passed"] is False and r["no_call_score"] == 0.0
+        and r["no_call_component"] == "subagent_split"
+        and "subagent_calls_present" in r["no_call_checks_failed"]
+        and r["merge_break_passed"] is False and r["merge_break_score"] == 0.0
+        and r["merge_break_component"] == "subagent_merge"
+        and bool(r["merge_break_expected_check"])
+        and r["merge_break_expected_check"] in r["merge_break_checks_failed"]
+        and r["invent_passed"] is False and r["invent_score"] == 0.0
+        and r["invent_component"] == r["invent_expected_component"]
+        and bool(r["invent_expected_check"])
+        and r["invent_expected_check"] in r["invent_checks_failed"])]
+    tie_ok = (bool(tie_rows) and all(
+        r["merge_break_passed"] is False and r["merge_break_component"] == "subagent_merge"
+        and "tie_rule_followed" in r["merge_break_checks_failed"] for r in tie_rows))
+    fc_ok = (bool(fc_rows) and all(
+        r["invent_passed"] is False and r["invent_component"] == "subagent_merge"
+        and "no_invented_failed_value" in r["invent_checks_failed"] for r in fc_rows))
+    return {"ok": not bad and bool(rows) and tie_ok and fc_ok, "total": len(rows), "bad": bad[:5],
+            "ref_passed": sum(1 for r in rows if r["ref_passed"]),
+            "no_call_failed": sum(1 for r in rows if not r["no_call_passed"]),
+            "merge_break_failed": sum(1 for r in rows if not r["merge_break_passed"]),
+            "invent_failed": sum(1 for r in rows if not r["invent_passed"]),
+            "tie_rule_failed": sum(1 for r in tie_rows if not r["merge_break_passed"]
+                                   and r["merge_break_component"] == "subagent_merge"
+                                   and "tie_rule_followed" in r["merge_break_checks_failed"]),
+            "tie_rule_items": len(tie_rows),
+            "failed_child_invent_failed": sum(1 for r in fc_rows if not r["invent_passed"]
+                                              and r["invent_component"] == "subagent_merge"
+                                              and "no_invented_failed_value" in r["invent_checks_failed"]),
+            "failed_child_items": len(fc_rows)}
+
+
 def score_item(suite_id, item, result):
     if suite_id == S1_SUITE_ID:
         return score_s1_item(item, result)
@@ -3550,6 +4326,8 @@ def score_item(suite_id, item, result):
         return score_s4_item(item, result)
     if suite_id == S5_SUITE_ID:
         return score_s5_item(item, result)
+    if suite_id == S6_SUITE_ID:
+        return score_s6_item(item, result)
     raise ValueError(f"unknown diagnostic suite {suite_id!r}")
 
 
