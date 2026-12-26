@@ -35,7 +35,7 @@ It serves the local static website from the website folder set in config/paths.j
   GET  /api/benchmarks/runs     saved benchmark runs from disk; /api/benchmarks/progress live run progress; /api/benchmarks/public public benchmarks: published scores, datasets, saved runs; /api/benchmarks/diagnostic diagnostic suites, saved diagnostic runs and the failure map
   GET  /api/benchmarks/runs/<id> one saved benchmark run
   GET  /api/benchmarks/compare?base=<id>&fine=<id>  base vs fine-tuned scores
-  POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark; /api/benchmarks/diagnostic/run start or resume a diagnostic suite; /api/benchmarks/diagnostic/judge run the optional judge pass on a stored finished diagnostic run
+  POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark; /api/benchmarks/public/control pause or stop the public benchmark run going now; /api/benchmarks/diagnostic/run start or resume a diagnostic suite; /api/benchmarks/diagnostic/judge run the optional judge pass on a stored finished diagnostic run
   POST /api/chat             chat through llama-swap 8080 with client-side tools
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
@@ -2577,6 +2577,7 @@ def make_handler(service):
                                       "/api/finetune/browse", "/api/benchmarks/options",
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
                                       "/api/benchmarks/progress", "/api/benchmarks/public", "/api/benchmarks/public/run",
+                                      "/api/benchmarks/public/control",
                                       "/api/benchmarks/diagnostic", "/api/benchmarks/diagnostic/run",
                                       "/api/benchmarks/diagnostic/judge",
                                       "/api/benchmarks/run",
@@ -2765,6 +2766,11 @@ def make_handler(service):
                         status = 400
                     self._send_json(status, res, action=action,
                                     extra={"run_id": (res.get("run") or {}).get("run_id")})
+                elif path == "/api/benchmarks/public/control":
+                    action = "public_benchmark_control"
+                    res = service.benchmarks.public_control(body)
+                    self._send_json(200 if res.get("ok") else 409, res, action=action,
+                                    extra={"run_id": res.get("run_id") or ""})
                 elif path == "/api/benchmarks/diagnostic/run":
                     action = "diagnostic_benchmark_run"
                     res = service.benchmarks.start_diagnostic_run(body)

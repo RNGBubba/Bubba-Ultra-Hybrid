@@ -118,6 +118,28 @@ class BenchmarkBusy(Exception):
     """Raised when a real GPU run is asked to start while another run holds the GPU."""
 
 
+class PublicBenchPaused(Exception):
+    """Raised at an item boundary when Pause was pressed for a public benchmark run."""
+
+
+class PublicBenchStopped(Exception):
+    """Raised at an item boundary when Stop was pressed for a public benchmark run."""
+
+
+PUBLIC_PAUSE_MESSAGE = ("Paused at a safe point. Saved answers are kept. "
+                        "Press Resume to continue from the next unsaved item.")
+PUBLIC_STOP_MESSAGE = ("Stopped by choice: saved answers are kept. "
+                       "Press Resume to continue from the next unsaved item.")
+
+
+def public_stop_unload_error(unload):
+    """Plain reason a stop is marked failed, not stopped: the GPU was not confirmed clear."""
+    return ("Stop could not be finished: the models were not confirmed unloaded "
+            f"(llama-swap unload status {unload.get('post_status')}; /running after wait: "
+            f"{unload.get('running_after')}). The run is marked failed, not stopped, because the GPU "
+            "may still hold the model. Saved answers are kept; press Resume to finish later.")
+
+
 PROGRESS_FORMAT = "bubba-benchmark-progress-v1"
 PROGRESS_FILE = "progress.json"
 PROGRESS_STALL_S = 60.0
@@ -296,6 +318,15 @@ def build_progress_view(raw, active=False, now=None):
             b_total = int(pub.get("benchmarks_total") or 0)
             finish_text = (f"Done: {b_done} of {b_total} benchmarks, {checks_passed} of {checks_total} items correct, "
                            f"total time {progress_span_text(elapsed_s)}")
+    elif state == "paused":
+        if kind == "public_bench" and pub.get("all_sweep"):
+            b_done = int(pub.get("benchmarks_done") or 0)
+            b_total = int(pub.get("benchmarks_total") or 0)
+            finish_text = (f"Paused: {b_done} of {b_total} benchmarks, {checks_done} of {checks_total} items done. "
+                           "Press Resume to continue from the next unsaved item; saved answers are kept.")
+        else:
+            finish_text = (f"Paused: {checks_done} of {checks_total} items done. "
+                           "Press Resume to continue from the next unsaved item; saved answers are kept.")
     elif state == "stopped":
         err = str(raw.get("error") or "").strip()
         if not err:
@@ -340,6 +371,7 @@ def build_progress_view(raw, active=False, now=None):
         "run_id": raw.get("run_id"), "kind": kind, "mode": mode,
         "dry_run": bool(raw.get("dry_run")), "model": raw.get("model") or "",
         "label": raw.get("label") or "", "state": state, "active": bool(active),
+        "pause_requested": bool(raw.get("pause_requested")), "stop_requested": bool(raw.get("stop_requested")),
         "checks_done": checks_done, "checks_total": checks_total,
         "checks_passed": checks_passed, "percent": percent,
         "timed_checks": timed_checks, "timed_seconds": round(timed_seconds, 3),
@@ -400,6 +432,8 @@ class RunProgress:
                        "checks_total": int(total or 0)} for mid, total in (modes or [])]
         self.state = "running"
         self.error = None
+        self.pause_requested = False
+        self.stop_requested = False
         self.started_epoch = time.time()
         self.updated_epoch = self.started_epoch
         self.run_file = str(self.run_dir / "run.json")
@@ -423,6 +457,7 @@ class RunProgress:
             "current": dict(self.current), "modes": [dict(m) for m in self.modes],
             "active_mode": next((m["id"] for m in self.modes if m["state"] == "running"), ""),
             "run_file": self.run_file, "markdown_file": self.markdown_file,
+            "pause_requested": bool(self.pause_requested), "stop_requested": bool(self.stop_requested),
         }
         if self.extra:
             rec["public"] = dict(self.extra)
@@ -569,16 +604,28 @@ class RunProgress:
             self._touch()
             self.write()
 
+    def mark_control(self, flag):
+        """Record that Pause or Stop was pressed (pause_requested or stop_requested) and write it."""
+        with self._lock:
+            if flag == "stop_requested":
+                self.stop_requested = True
+            elif flag == "pause_requested":
+                self.pause_requested = True
+            else:
+                return
+            self._touch()
+            self.write()
+
     def finish(self, state, error=None):
-        """Final state; safe to call twice (the first terminal state wins)."""
+        """Final state; safe to call twice (the first terminal state wins). Paused holds the bar in place."""
         with self._lock:
             if self.state != "running":
                 return
-            self.state = state if state in ("complete", "stopped", "failed") else "failed"
+            self.state = state if state in ("complete", "stopped", "failed", "paused") else "failed"
             self.error = error
             for m in self.modes:
                 if m.get("state") == "running":
-                    m["state"] = "done" if self.state == "complete" else "stopped"
+                    m["state"] = "done" if self.state == "complete" else ("paused" if self.state == "paused" else "stopped")
             self._touch()
             self.write()
 
@@ -1192,6 +1239,7 @@ class BenchmarkService:
         self._shutdown_event = threading.Event()
         self._stop_reason = None
         self.closing = False
+        self._public_controls = {}
         self._mode_defs_cache = None
         self._full_specs_cache = None
         self._mark_stale_running()
@@ -3132,6 +3180,121 @@ class BenchmarkService:
                 "note": "Public benchmarks use official datasets and official scoring rules. Runs are saved under "
                         "benchmarks/runs in their own folders; old runs are never overwritten."}
 
+    def _public_control_begin(self, run_id):
+        with self._active_cond:
+            self._public_controls[run_id] = {"pause_requested": False, "stop_requested": False, "prog": None}
+
+    def _public_control_end(self, run_id):
+        with self._active_cond:
+            self._public_controls.pop(run_id, None)
+
+    def _public_control_attach(self, run_id, prog):
+        with self._active_cond:
+            ctl = self._public_controls.get(run_id)
+            if ctl is not None:
+                ctl["prog"] = prog
+
+    def _public_control_point(self, run_id):
+        """Raise at an item boundary if Pause or Stop was pressed for this public run. Stop wins."""
+        with self._active_cond:
+            ctl = self._public_controls.get(run_id) or {}
+            stop = bool(ctl.get("stop_requested"))
+            pause = bool(ctl.get("pause_requested"))
+        if stop:
+            raise PublicBenchStopped(PUBLIC_STOP_MESSAGE)
+        if pause:
+            raise PublicBenchPaused(PUBLIC_PAUSE_MESSAGE)
+
+    def _public_paused_run_id(self, run_id=None):
+        """Newest public run saved as paused (or the named one), for a plain Pause refusal."""
+        def _paused(d):
+            raw = read_json(d / PROGRESS_FILE)
+            if isinstance(raw, dict):
+                return raw.get("state") == "paused"
+            rec = read_json(d / "run.json")
+            return isinstance(rec, dict) and rec.get("state") == "paused"
+        if run_id:
+            return run_id if _paused(self.public_runs_dir / run_id) else None
+        best, best_m = None, -1.0
+        if self.public_runs_dir.is_dir():
+            for d in self.public_runs_dir.iterdir():
+                if not d.is_dir() or not pb.PB_RUN_ID_RE.match(d.name):
+                    continue
+                if not _paused(d):
+                    continue
+                p = d / PROGRESS_FILE
+                try:
+                    m = p.stat().st_mtime if p.is_file() else (d / "run.json").stat().st_mtime
+                except Exception:
+                    continue
+                if m > best_m:
+                    best_m, best = m, d.name
+        return best
+
+    def public_control(self, body):
+        """Pause or stop the public benchmark run that is going now (one benchmark or the all sweep)."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        action = str(body.get("action") or "").strip().lower()
+        if action not in ("pause", "stop"):
+            raise ValueError("action must be pause or stop")
+        run_id = str(body.get("run_id") or "").strip() or None
+        if run_id and not pb.PB_RUN_ID_RE.match(run_id):
+            raise ValueError("run_id is not valid")
+        flag = "pause_requested" if action == "pause" else "stop_requested"
+
+        def refuse(message, state):
+            return {"ok": False, "refused": True, "action": action, "run_id": run_id or "",
+                    "state": state, "error": message}
+
+        progs = []
+        with self._active_cond:
+            active_ids = [rid for rid in sorted(self._public_controls) if rid in self._active]
+            targets = [rid for rid in active_ids if rid == run_id] if run_id else active_ids
+            if not targets:
+                if action == "pause":
+                    if self._public_paused_run_id(run_id or None):
+                        return refuse("This run is already paused. Press Resume to continue it.", "paused")
+                    return refuse("No public benchmark run is going now, so there is nothing to pause.", "idle")
+                return refuse("No public benchmark run is going now, so there is nothing to stop.", "idle")
+            hit_id = targets[0]
+            ctl = self._public_controls.get(hit_id) or {}
+            if ctl.get("stop_requested"):
+                return refuse("Stop was already pressed for this run. It will stop after the current item, "
+                              "unload the model and report stopped when the GPU is clear.", "running")
+            if action == "pause" and ctl.get("pause_requested"):
+                return refuse("Pause was already pressed for this run. It will pause after the current item finishes.",
+                              "running")
+            for rid in targets:
+                c2 = self._public_controls.get(rid)
+                if c2 is None:
+                    continue
+                c2[flag] = True
+                if c2.get("prog") is not None:
+                    progs.append(c2["prog"])
+        for prog in progs:
+            try:
+                prog.mark_control(flag)
+            except Exception:
+                pass
+        if action == "pause":
+            message = (f"Pause was pressed for run {hit_id}. It will pause after the current item finishes; "
+                       "saved answers and item ids are kept.")
+            state = "pausing"
+        else:
+            message = (f"Stop was pressed for run {hit_id}. It will stop after the current item, unload the model "
+                       "through llama-swap, check /running is empty, then report stopped.")
+            state = "stopping"
+        return {"ok": True, "action": action, "run_id": hit_id, "state": state, "message": message}
+
+    def _public_stop_unload(self, wait_s=None):
+        """Stop: unload through llama-swap, then confirm /running is empty before the run is called stopped."""
+        out = self._public_sweep_unload("the run", "stop",
+                                        wait_s=self.public_sweep_unload_wait_s if wait_s is None else wait_s)
+        out["note"] = ("Stop calls llama-swap /api/models/unload, then polls /running until it lists no model. "
+                       "The run is called stopped only when /running is readable and empty.")
+        return out
+
     def _public_sweep_unload(self, prev_mode, next_mode, wait_s=20.0):
         """Between sweep modes: unload the last mode's models through llama-swap, then confirm /running is empty."""
         base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
@@ -3318,6 +3481,7 @@ class BenchmarkService:
                                   "mode": "all", "mode_label": "All four modes (A, B, C, D)",
                                   "mode_names": {l: defs["modes"][l]["name"] for l in letters},
                                   "sweep": True})
+        self._public_control_attach(run_id, prog)
         state = "failed"
         try:
             self._save_public_run(run_dir, record)
@@ -3331,6 +3495,7 @@ class BenchmarkService:
             prev_letter = ""
             for idx, l in enumerate(letters, 1):
                 self._check_cancel()
+                self._public_control_point(run_id)
                 entry = _entry(l)
                 prior = prior_mode_states.get(l) or {}
                 prior_res = prior.get("result") if isinstance(prior.get("result"), dict) else {}
@@ -3373,7 +3538,7 @@ class BenchmarkService:
                 prog.start_mode(l, "loading")
                 try:
                     entry["stack_load"] = self._warm_stack_mode(l, defs["modes"][l], record["timings"])
-                except BenchmarkCancelled:
+                except (BenchmarkCancelled, PublicBenchPaused, PublicBenchStopped):
                     raise
                 except Exception as e:
                     err = (f"full stack run failed for Mode {l} while loading its parts: {type(e).__name__}: {e}. "
@@ -3404,11 +3569,12 @@ class BenchmarkService:
                 with open(run_dir / "responses.jsonl", "a", encoding="utf-8") as resp_f:
                     for it in fresh:
                         self._check_cancel()
+                        self._public_control_point(run_id)
                         messages = pb.build_messages(bench_id, it)
                         try:
                             content, elapsed_ms, row_stack = self._public_stack_chat(
                                 model_l, messages, bench_max, record["timings"], l, f"public-bench-{run_id}-{l}")
-                        except BenchmarkCancelled:
+                        except (BenchmarkCancelled, PublicBenchPaused, PublicBenchStopped):
                             raise
                         except Exception as e:
                             mode_err = (f"full stack chat failed for Mode {l}: {e} "
@@ -3483,6 +3649,43 @@ class BenchmarkService:
             record["elapsed_s"] = round(time.perf_counter() - t0, 3)
             record["updated"] = now_iso()
             self._save_public_run(run_dir, record)
+        except PublicBenchPaused as e:
+            for e2 in record["sweep"]["modes"]:
+                if e2.get("state") == "running":
+                    e2["state"] = "paused"
+                    e2["error"] = None
+            record["state"] = "paused"
+            record["error"] = None
+            record["score"] = None
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_public_run(run_dir, record)
+            state = "paused"
+        except PublicBenchStopped as e:
+            unload = self._public_stop_unload()
+            record["stop_unload"] = unload
+            record["score"] = None
+            if unload.get("confirmed_clear"):
+                for e2 in record["sweep"]["modes"]:
+                    if e2.get("state") == "running":
+                        e2["state"] = "stopped"
+                        e2["error"] = str(e) or PUBLIC_STOP_MESSAGE
+                record["state"] = "stopped"
+                record["error"] = str(e) or PUBLIC_STOP_MESSAGE
+                state = "stopped"
+            else:
+                err = public_stop_unload_error(unload)
+                for e2 in record["sweep"]["modes"]:
+                    if e2.get("state") == "running":
+                        e2["state"] = "failed"
+                        e2["error"] = err
+                record["state"] = "failed"
+                record["error"] = err
+                record["unload_unconfirmed"] = True
+                state = "failed"
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_public_run(run_dir, record)
         except BenchmarkCancelled as e:
             record["state"] = "stopped"
             record["error"] = str(e) or self._cancel_reason()
@@ -3499,6 +3702,7 @@ class BenchmarkService:
             state = "failed"
         finally:
             prog.finish(record["state"], record.get("error"))
+            self._public_control_end(run_id)
             with self._active_cond:
                 self._active.discard(run_id)
                 self._active_gpu.discard(run_id)
@@ -3508,9 +3712,14 @@ class BenchmarkService:
                "progress": self.progress_state(run_id=run_id).get("progress")}
         if state != "complete":
             out["stopped"] = state == "stopped"
+            out["paused"] = state == "paused"
             out["upstream_error"] = state == "failed"
-            out["error"] = (f"Public benchmark run stopped and saved: {record.get('error')}" if state == "stopped"
-                            else f"Public benchmark run failed and was saved as failed: {record.get('error')}")
+            if state == "paused":
+                out["error"] = "Public benchmark run paused and saved; press Resume to continue from the next unsaved item."
+            elif state == "stopped":
+                out["error"] = f"Public benchmark run stopped and saved: {record.get('error')}"
+            else:
+                out["error"] = f"Public benchmark run failed and was saved as failed: {record.get('error')}"
         return out
 
     # ---------- Pass 77: diagnostic benchmarks (our own hard tests, never public scores) ----------
@@ -5547,8 +5756,8 @@ class BenchmarkService:
             resume_rec = read_json(rd / "run.json")
             if not isinstance(resume_rec, dict) or resume_rec.get("kind") != "public_bench":
                 raise FileNotFoundError(f"public benchmark run not found: {resume_id}")
-            if resume_rec.get("state") not in ("stopped", "failed"):
-                raise ValueError("only a stopped or failed public benchmark run can be resumed")
+            if resume_rec.get("state") not in ("paused", "stopped", "failed"):
+                raise ValueError("only a paused, stopped or failed public benchmark run can be resumed")
             saved_cfg = pb.run_configuration(resume_rec)
             same_what = (resume_rec.get("benchmark") == bench_id and resume_rec.get("size") == size
                          and saved_cfg == configuration and resume_rec.get("model") == model
@@ -5622,6 +5831,7 @@ class BenchmarkService:
                              "nothing ran and no run record was made.",
                     "reasons": [str(e)], "dry_run_available": False,
                     "note": "Nothing ran and no run record was made."}
+        self._public_control_begin(run_id)
         t0 = time.perf_counter()
         created_iso = now_iso()
         try:
@@ -5719,6 +5929,7 @@ class BenchmarkService:
                                   "mode_name": (mode_def["name"] if full_stack and mode_def else ""),
                                   "mode_label": (f"Mode {mode}: {mode_def['name']}" if full_stack and mode_def else "Model only"),
                                   "mode_names": {}, "sweep": False})
+        self._public_control_attach(run_id, prog)
         state = "failed"
         try:
             self._save_public_run(run_dir, record)
@@ -5736,12 +5947,14 @@ class BenchmarkService:
             if prior_done:
                 prog.add_checks(prior_correct, prior_done, test_no=1, test_count=1, test_id=bench_id,
                                 test_title=test_title, check_no=prior_done, check_total=len(picked))
+            self._public_control_point(run_id)
             responses_path = run_dir / "responses.jsonl"
             done = prior_done
             correct = prior_correct
             with open(responses_path, "a", encoding="utf-8") as resp_f:
                 for it in fresh_items:
                     self._check_cancel()
+                    self._public_control_point(run_id)
                     messages = pb.build_messages(bench_id, it)
                     row_stack = None
                     if full_stack:
@@ -5787,6 +6000,31 @@ class BenchmarkService:
             record["elapsed_s"] = round(time.perf_counter() - t0, 3)
             self._save_public_run(run_dir, record)
             state = "complete"
+        except PublicBenchPaused as e:
+            record["state"] = "paused"
+            record["error"] = None
+            record["score"] = None
+            record["updated"] = now_iso()
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            self._save_public_run(run_dir, record)
+            state = "paused"
+        except PublicBenchStopped as e:
+            unload = self._public_stop_unload()
+            record["stop_unload"] = unload
+            record["score"] = None
+            if unload.get("confirmed_clear"):
+                record["state"] = "stopped"
+                record["error"] = str(e) or PUBLIC_STOP_MESSAGE
+                state = "stopped"
+            else:
+                err = public_stop_unload_error(unload)
+                record["state"] = "failed"
+                record["error"] = err
+                record["unload_unconfirmed"] = True
+                state = "failed"
+            record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+            record["updated"] = now_iso()
+            self._save_public_run(run_dir, record)
         except BenchmarkCancelled as e:
             record["state"] = "stopped"
             record["error"] = str(e) or self._cancel_reason()
@@ -5803,6 +6041,7 @@ class BenchmarkService:
             state = "failed"
         finally:
             prog.finish(record["state"], record.get("error"))
+            self._public_control_end(run_id)
             with self._active_cond:
                 self._active.discard(run_id)
                 self._active_gpu.discard(run_id)
@@ -5812,7 +6051,12 @@ class BenchmarkService:
                "progress": self.progress_state(run_id=run_id).get("progress")}
         if state != "complete":
             out["stopped"] = state == "stopped"
+            out["paused"] = state == "paused"
             out["upstream_error"] = state == "failed"
-            out["error"] = (f"Public benchmark run stopped and saved: {record.get('error')}" if state == "stopped"
-                            else f"Public benchmark run failed and was saved as failed: {record.get('error')}")
+            if state == "paused":
+                out["error"] = "Public benchmark run paused and saved; press Resume to continue from the next unsaved item."
+            elif state == "stopped":
+                out["error"] = f"Public benchmark run stopped and saved: {record.get('error')}"
+            else:
+                out["error"] = f"Public benchmark run failed and was saved as failed: {record.get('error')}"
         return out

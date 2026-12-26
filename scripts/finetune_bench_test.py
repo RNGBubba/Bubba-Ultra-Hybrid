@@ -6120,7 +6120,7 @@ def main():
                and _errs72[0].startswith("ValueError") and "cannot run on this PC" in _errs72[0] and "SWE-bench" in _errs72[0]
                and _errs72[1].startswith("ValueError") and "size must be quick or full" in _errs72[1]
                and _errs72[2].startswith("ValueError") and "dataset is not on disk" in _errs72[2]
-               and _errs72[3].startswith("ValueError") and "only a stopped or failed public benchmark run can be resumed" in _errs72[3]
+               and _errs72[3].startswith("ValueError") and "only a paused, stopped or failed public benchmark run can be resumed" in _errs72[3]
                and _errs72[4].startswith("ValueError") and "resume_run_id is not valid" in _errs72[4]
                and _busy_res72.get("ok") is False and _busy_res72.get("busy") is True
                and "Another run is already using the GPU" in str(_busy_res72.get("error") or "")
@@ -13340,7 +13340,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and "llama-swap is not online" in str(_nr95.get("error") or "")
                and _busy95.get("ok") is False and _busy95.get("busy") is True
                and "already using the GPU" in str(_busy95.get("error") or "")
-               and "ValueError" in _rsbad95 and "only a stopped or failed all-benchmarks sweep can be resumed" in _rsbad95
+               and "ValueError" in _rsbad95 and "only a paused, stopped or failed all-benchmarks sweep can be resumed" in _rsbad95
                and "FileNotFoundError" in _rschild95 and "all-benchmarks sweep run not found" in _rschild95
                and "ValueError" in _unk95 and "unknown public benchmark" in _unk95
                and not _runs95e.exists() and not (_p95 / "runs-busy").exists()
@@ -13348,6 +13348,641 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and not (_p95 / "runs-empty").exists(),
                {"bad": _bad95, "nodata": _nodata95, "ns": _ns95.get("error"), "nr": _nr95.get("error"),
                 "busy": _busy95.get("error"), "rsbad": _rsbad95, "rschild": _rschild95, "unk": _unk95})
+
+            # ---------- Pass 96: Stop, Pause and Resume on public benchmark runs ----------
+            try:
+                def _cap96(fn):
+                    try:
+                        return fn(), None
+                    except Exception as exc96:
+                        return None, f"{type(exc96).__name__}: {exc96}"
+
+                # 96a. Pause a single model-only run after item 1: bar stays at 1 of 3, pause is saved,
+                # a second Pause and a second Run are refused plainly, Resume finishes same run and skips item 1.
+                _reset95()
+                _runs96a = _p95 / "runs-96a"
+                _svc96a = _svc95("pause-resume", runs_dir=_runs96a)
+                _st96a = {"n": 0, "svc": _svc96a, "phase": "first"}
+                _body96a = {"benchmark": "gpqa_diamond", "size": "quick", "configuration": "model_only",
+                            "model": "bubba-4b", "label": "pause test 96"}
+
+                def _hook96a(prompt):
+                    _st96a["n"] += 1
+                    if _st96a["phase"] == "first" and _st96a["n"] == 1:
+                        _st96a["pause"], _ = _cap96(lambda: _st96a["svc"].public_control({"action": "pause"}))
+                        _st96a["pause2"], _ = _cap96(lambda: _st96a["svc"].public_control({"action": "pause"}))
+                        _st96a["fresh"], _ = _cap96(lambda: _st96a["svc"].start_public_run(dict(_body96a)))
+                    elif _st96a["phase"] == "resume" and _st96a["n"] == 2:
+                        _rr96, _rr96e = _cap96(lambda: _st96a["svc"].start_public_run(
+                            dict(_body96a, resume_run_id=_st96a["run_id"])))
+                        _st96a["resume2"] = {"exc": _rr96e} if _rr96e else _rr96
+                    return _pb95_hook(prompt)
+
+                FakeSwapHandler.reply_hook = _hook96a
+                _o96a = _svc96a.start_public_run(dict(_body96a))
+                _r96a = _o96a.get("run") or {}
+                _p96a = _o96a.get("progress") or {}
+                _dir96a = _runs96a / str(_r96a.get("run_id"))
+                _run96a_disk = json.loads((_dir96a / "run.json").read_text(encoding="utf-8"))
+                _prog96a_disk = json.loads((_dir96a / "progress.json").read_text(encoding="utf-8"))
+                _rows96a1 = [json.loads(x) for x in (_dir96a / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+                _pause_idle96a, _ = _cap96(lambda: _svc96a.public_control({"action": "pause"}))
+                _stop_idle96a, _ = _cap96(lambda: _svc96a.public_control({"action": "stop"}))
+                _ctl_bad96 = []
+                for _b96 in ({"action": "explode"}, {"action": "pause", "run_id": "../bad"}, "not a dict"):
+                    _bad_res96, _bad_err96 = _cap96(lambda b=_b96: _svc96a.public_control(b))
+                    _ctl_bad96.append(_bad_err96 or "")
+                _calls_paused96a = FakeSwapHandler.calls
+                _st96a["phase"] = "resume"
+                _st96a["run_id"] = _r96a.get("run_id")
+                _o96a2 = _svc96a.start_public_run(dict(_body96a, resume_run_id=_r96a.get("run_id")))
+                _r96a2 = _o96a2.get("run") or {}
+                _p96a2 = _o96a2.get("progress") or {}
+                _rows96a2 = [json.loads(x) for x in (_dir96a / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+                _rd96a, _resume_done_err96a = _cap96(lambda: _svc96a.start_public_run(
+                    dict(_body96a, resume_run_id=_r96a.get("run_id"))))
+                ck("pb96_pause_single_run_bar_kept_and_resume_same_run",
+                   _o96a.get("ok") is False and _o96a.get("paused") is True and _o96a.get("stopped") is False
+                   and _o96a.get("upstream_error") is False and "paused and saved" in str(_o96a.get("error") or "")
+                   and _r96a.get("state") == "paused" and _r96a.get("error") is None
+                   and _r96a.get("score") is None and _r96a.get("items_done") == 1
+                   and _r96a.get("items_total") == 3 and _r96a.get("correct") == 1
+                   and _r96a.get("label") == "pause test 96"
+                   and _run96a_disk.get("state") == "paused" and _run96a_disk.get("items_done") == 1
+                   and _prog96a_disk.get("state") == "paused" and _prog96a_disk.get("pause_requested") is True
+                   and _p96a.get("state") == "paused" and _p96a.get("active") is False
+                   and _p96a.get("checks_done") == 1 and _p96a.get("checks_total") == 3
+                   and _p96a.get("percent") == 33.3 and _p96a.get("eta_text") == ""
+                   and _p96a.get("finish_text") == ("Paused: 1 of 3 items done. Press Resume to continue from the next "
+                                                     "unsaved item; saved answers are kept.")
+                   and (_st96a.get("pause") or {}).get("ok") is True
+                   and (_st96a.get("pause") or {}).get("state") == "pausing"
+                   and (_st96a.get("pause") or {}).get("run_id") == _r96a.get("run_id")
+                   and (_st96a.get("pause2") or {}).get("ok") is False
+                   and (_st96a.get("pause2") or {}).get("error") == ("Pause was already pressed for this run. "
+                                                                     "It will pause after the current item finishes.")
+                   and (_st96a.get("fresh") or {}).get("ok") is False and (_st96a.get("fresh") or {}).get("busy") is True
+                   and "Another run is already using the GPU" in str((_st96a.get("fresh") or {}).get("error") or "")
+                   and "Wait for it to finish" in str((_st96a.get("fresh") or {}).get("error") or "")
+                   and (_pause_idle96a or {}).get("ok") is False
+                   and (_pause_idle96a or {}).get("error") == "This run is already paused. Press Resume to continue it."
+                   and (_stop_idle96a or {}).get("ok") is False
+                   and (_stop_idle96a or {}).get("error") == "No public benchmark run is going now, so there is nothing to stop."
+                   and "action must be pause or stop" in _ctl_bad96[0]
+                   and "run_id is not valid" in _ctl_bad96[1]
+                   and "request body must be a JSON object" in _ctl_bad96[2]
+                   and _calls_paused96a == 1 and len(_rows96a1) == 1
+                   and _rows96a1[0].get("item_no") == 1 and str(_rows96a1[0].get("item_id") or "").startswith("gpqa-")
+                   and _o96a2.get("ok") is True and _r96a2.get("state") == "complete"
+                   and _r96a2.get("run_id") == _r96a.get("run_id") and _r96a2.get("resumed_from") == 1
+                   and _r96a2.get("items_done") == 3 and _r96a2.get("correct") == 2 and _r96a2.get("score") == 66.67
+                   and _p96a2.get("state") == "complete" and _p96a2.get("checks_done") == 3
+                   and _p96a2.get("checks_total") == 3 and _p96a2.get("percent") == 100.0
+                   and _p96a2.get("finish_text") == "Done: 2 of 3 checks passed"
+                   and [r.get("item_no") for r in _rows96a2] == [1, 2, 3]
+                   and len(set(r.get("item_id") for r in _rows96a2)) == 3
+                   and _rows96a2[0].get("item_id") == _rows96a1[0].get("item_id")
+                   and _rows96a2[0].get("answer") == _rows96a1[0].get("answer")
+                   and FakeSwapHandler.calls == 3 and len(FakeSwapHandler.unloads) == 0
+                   and sorted(p.name for p in _runs96a.iterdir() if p.is_dir()) == [_r96a.get("run_id")]
+                   and "ValueError" in _resume_done_err96a
+                   and "only a paused, stopped or failed public benchmark run can be resumed" in _resume_done_err96a
+                   and str((_st96a.get("resume2") or {}).get("exc") or "").startswith("ValueError")
+                   and "only a paused, stopped or failed public benchmark run can be resumed" in str((_st96a.get("resume2") or {}).get("exc") or ""),
+                   {"first": (_o96a.get("paused"), _r96a.get("state"), _r96a.get("items_done")),
+                    "finish": _p96a.get("finish_text"), "resume": (_o96a2.get("ok"), _r96a2.get("state")),
+                    "pause2": (_st96a.get("pause2") or {}).get("error"), "bad": _ctl_bad96,
+                    "err": _o96a.get("error"), "resume_done": _resume_done_err96a})
+            except Exception as e96:
+                ck("pb96_no_exception", False, {"error": f"{type(e96).__name__}: {e96}"})
+                res["pb96_traceback"] = traceback.format_exc()
+            try:
+                # 96b. Stop a single run: unload through llama-swap, confirm /running is empty, then report stopped;
+                # second Stop and Pause after Stop are refused plainly; Resume finishes the stopped run later.
+                _reset95()
+                _runs96b = _p95 / "runs-96b"
+                _svc96b = _svc95("stop-ok", runs_dir=_runs96b)
+                _st96b = {"n": 0, "svc": _svc96b}
+                _body96b = {"benchmark": "gpqa_diamond", "size": "quick", "configuration": "model_only",
+                            "model": "bubba-4b", "label": "stop test 96"}
+
+                def _hook96b(prompt):
+                    _st96b["n"] += 1
+                    if _st96b["n"] == 1:
+                        _st96b["stop"], _ = _cap96(lambda: _st96b["svc"].public_control({"action": "stop"}))
+                        _st96b["stop2"], _ = _cap96(lambda: _st96b["svc"].public_control({"action": "stop"}))
+                        _st96b["pause_stop"], _ = _cap96(lambda: _st96b["svc"].public_control({"action": "pause"}))
+                    return _pb95_hook(prompt)
+
+                FakeSwapHandler.reply_hook = _hook96b
+                _o96b = _svc96b.start_public_run(dict(_body96b))
+                _r96b = _o96b.get("run") or {}
+                _p96b = _o96b.get("progress") or {}
+                _dir96b = _runs96b / str(_r96b.get("run_id"))
+                _unl96b = _r96b.get("stop_unload") or {}
+                _md96b = (_dir96b / "run.md").read_text(encoding="utf-8")
+                _running_after_stop96b = list(FakeSwapHandler.running_models)
+                _unloads_stop96b = [list(x) for x in FakeSwapHandler.unloads]
+                _stop_idle96b, _ = _cap96(lambda: _svc96b.public_control({"action": "stop"}))
+                _calls_stop96b = FakeSwapHandler.calls
+                _rows96b1 = [json.loads(x) for x in (_dir96b / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+                _o96b2 = _svc96b.start_public_run(dict(_body96b, resume_run_id=_r96b.get("run_id")))
+                _r96b2 = _o96b2.get("run") or {}
+                _rows96b2 = [json.loads(x) for x in (_dir96b / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+                ck("pb96_stop_single_run_unload_confirmed_then_resume",
+                   _o96b.get("ok") is False and _o96b.get("stopped") is True and _o96b.get("paused") is False
+                   and _o96b.get("upstream_error") is False
+                   and str(_o96b.get("error") or "").startswith("Public benchmark run stopped and saved: Stopped by choice")
+                   and _r96b.get("state") == "stopped" and _r96b.get("score") is None
+                   and str(_r96b.get("error") or "").startswith("Stopped by choice:")
+                   and _r96b.get("items_done") == 1 and _r96b.get("items_total") == 3 and _r96b.get("correct") == 1
+                   and _unl96b.get("confirmed_clear") is True and _unl96b.get("running_after") == []
+                   and _unl96b.get("post_status") == 200 and _unl96b.get("from_mode") == "the run"
+                   and _unl96b.get("next_mode") == "stop" and "llama-swap /api/models/unload" in str(_unl96b.get("note") or "")
+                   and _unloads_stop96b == [["bubba-4b"]] and _running_after_stop96b == []
+                   and _calls_stop96b == 1 and len(_rows96b1) == 1
+                   and _p96b.get("state") == "stopped" and _p96b.get("percent") == 33.3
+                   and _p96b.get("checks_done") == 1 and _p96b.get("checks_total") == 3
+                   and str(_p96b.get("finish_text") or "").startswith("Stopped by choice:")
+                   and "State: stopped" in _md96b and "Score: not finished" in _md96b
+                   and (_st96b.get("stop") or {}).get("ok") is True
+                   and (_st96b.get("stop") or {}).get("state") == "stopping"
+                   and (_st96b.get("stop") or {}).get("run_id") == _r96b.get("run_id")
+                   and (_st96b.get("stop2") or {}).get("ok") is False
+                   and str((_st96b.get("stop2") or {}).get("error") or "").startswith("Stop was already pressed for this run.")
+                   and (_st96b.get("pause_stop") or {}).get("ok") is False
+                   and str((_st96b.get("pause_stop") or {}).get("error") or "").startswith("Stop was already pressed for this run.")
+                   and (_stop_idle96b or {}).get("ok") is False
+                   and (_stop_idle96b or {}).get("error") == "No public benchmark run is going now, so there is nothing to stop."
+                   and _o96b2.get("ok") is True and _r96b2.get("state") == "complete"
+                   and _r96b2.get("run_id") == _r96b.get("run_id") and _r96b2.get("resumed_from") == 1
+                   and _r96b2.get("items_done") == 3 and _r96b2.get("correct") == 2 and _r96b2.get("score") == 66.67
+                   and [r.get("item_no") for r in _rows96b2] == [1, 2, 3]
+                   and len(set(r.get("item_id") for r in _rows96b2)) == 3
+                   and _rows96b2[0].get("item_id") == _rows96b1[0].get("item_id")
+                   and FakeSwapHandler.calls == 3 and len(FakeSwapHandler.unloads) == 1,
+                   {"stop": (_o96b.get("stopped"), _r96b.get("state"), _r96b.get("items_done")),
+                    "unload": _unl96b, "unloads": _unloads_stop96b, "unloads_end": FakeSwapHandler.unloads,
+                    "running_stop": _running_after_stop96b, "running_end": FakeSwapHandler.running_models,
+                    "upstream": _o96b.get("upstream_error"), "err": _o96b.get("error"),
+                    "md": ["State: stopped" in _md96b, "Score: not finished" in _md96b],
+                    "stop_res": _st96b.get("stop"), "stop2": (_st96b.get("stop2") or {}).get("error"),
+                    "pause_after": (_st96b.get("pause_stop") or {}).get("error"),
+                    "stop_idle": _stop_idle96b, "calls": (FakeSwapHandler.calls, _calls_stop96b, len(_rows96b1)),
+                    "r2": {k: _r96b2.get(k) for k in ("run_id", "resumed_from", "items_done", "correct", "score", "state")},
+                    "rows2": ([r.get("item_no") for r in _rows96b2], len(set(r.get("item_id") for r in _rows96b2))),
+                    "p": {k: _p96b.get(k) for k in ("state", "percent", "checks_done", "checks_total", "finish_text")}})
+
+                # 96c. Stop when llama-swap does not confirm /running is empty: the run is marked failed, not
+                # stopped, with the plain reason; saved answers stay and Resume finishes it later.
+                _reset95()
+                _runs96c = _p95 / "runs-96c"
+                _svc96c = _svc95("stop-bad", runs_dir=_runs96c)
+                _svc96c.public_sweep_unload_wait_s = 0.2
+                FakeSwapHandler.unload_fail = True
+                _st96c = {"n": 0, "svc": _svc96c}
+                _body96c = {"benchmark": "gpqa_diamond", "size": "quick", "configuration": "model_only",
+                            "model": "bubba-4b", "label": "stop unload fail 96"}
+
+                def _hook96c(prompt):
+                    _st96c["n"] += 1
+                    if _st96c["n"] == 1:
+                        _st96c["stop"], _ = _cap96(lambda: _st96c["svc"].public_control({"action": "stop"}))
+                    return _pb95_hook(prompt)
+
+                FakeSwapHandler.reply_hook = _hook96c
+                _o96c = _svc96c.start_public_run(dict(_body96c))
+                _r96c = _o96c.get("run") or {}
+                _p96c = _o96c.get("progress") or {}
+                _dir96c = _runs96c / str(_r96c.get("run_id"))
+                _unl96c = _r96c.get("stop_unload") or {}
+                _md96c = (_dir96c / "run.md").read_text(encoding="utf-8")
+                _running_after96c = list(FakeSwapHandler.running_models)
+                _calls96c = FakeSwapHandler.calls
+                FakeSwapHandler.unload_fail = False
+                FakeSwapHandler.running_models = []
+                _o96c2 = _svc96c.start_public_run(dict(_body96c, resume_run_id=_r96c.get("run_id")))
+                _r96c2 = _o96c2.get("run") or {}
+                ck("pb96_stop_unload_unconfirmed_is_failed_not_stopped",
+                   _o96c.get("ok") is False and _o96c.get("stopped") is False and _o96c.get("paused") is False
+                   and _o96c.get("upstream_error") is True
+                   and str(_o96c.get("error") or "").startswith("Public benchmark run failed and was saved as failed: Stop could not be finished")
+                   and _r96c.get("state") == "failed" and _r96c.get("unload_unconfirmed") is True
+                   and _r96c.get("score") is None and str(_r96c.get("error") or "").startswith("Stop could not be finished")
+                   and "not confirmed unloaded" in str(_r96c.get("error") or "")
+                   and "marked failed, not stopped" in str(_r96c.get("error") or "")
+                   and _unl96c.get("confirmed_clear") is False and _unl96c.get("running_after") == ["bubba-4b"]
+                   and _unl96c.get("post_status") == 500
+                   and _running_after96c == ["bubba-4b"] and _calls96c == 1
+                   and _p96c.get("state") == "failed" and _p96c.get("percent") == 33.3
+                   and str(_p96c.get("finish_text") or "").startswith("Failed: Stop could not be finished")
+                   and "State: failed" in _md96c and ("State: stopped" not in _md96c)
+                   and (_st96c.get("stop") or {}).get("ok") is True
+                   and _o96c2.get("ok") is True and _r96c2.get("state") == "complete"
+                   and _r96c2.get("run_id") == _r96c.get("run_id") and _r96c2.get("resumed_from") == 1
+                   and _r96c2.get("items_done") == 3 and _r96c2.get("score") == 66.67,
+                   {"stop": (_o96c.get("stopped"), _o96c.get("upstream_error"), _r96c.get("state")),
+                    "unload": _unl96c, "finish": _p96c.get("finish_text"), "resume": (_o96c2.get("ok"), _r96c2.get("state"))})
+            except Exception as e96b:
+                ck("pb96_no_exception_b", False, {"error": f"{type(e96b).__name__}: {e96b}"})
+                res["pb96_traceback_b"] = traceback.format_exc()
+            try:
+                # 96d. Pause the all-benchmarks sweep after item 1 of benchmark 1: the whole sweep pauses,
+                # child ids stay, Resume carries the sweep on and skips saved items by item id.
+                _reset95()
+                _runs96d = _p95 / "runs-96d"
+                _svc96d = _svc95("sweep-pause", runs_dir=_runs96d)
+                _st96d = {"n": 0, "svc": _svc96d}
+                _body96d = {"benchmark": "all", "size": "quick", "configuration": "model_only",
+                            "model": "bubba-4b", "label": "sweep pause 96"}
+
+                def _hook96d(prompt):
+                    _st96d["n"] += 1
+                    if _st96d["n"] == 1:
+                        _st96d["pause"], _ = _cap96(lambda: _st96d["svc"].public_control({"action": "pause"}))
+                    return _pb95_hook(prompt)
+
+                FakeSwapHandler.reply_hook = _hook96d
+                _o96d = _svc96d.start_public_run(dict(_body96d))
+                _r96d = _o96d.get("run") or {}
+                _p96d = _o96d.get("progress") or {}
+                _kids96d = _r96d.get("children") or []
+                _kid1_rec96d = json.loads((_runs96d / str((_kids96d[0] or {}).get("run_id")) / "run.json").read_text(encoding="utf-8"))
+                _kid1_rows96d = [json.loads(x) for x in (_runs96d / str((_kids96d[0] or {}).get("run_id")) / "responses.jsonl")
+                                 .read_text(encoding="utf-8").strip().splitlines()]
+                _pub96d = _p96d.get("public") or {}
+                _calls_paused96d = FakeSwapHandler.calls
+                _o96d2 = _svc96d.start_public_run(dict(_body96d, resume_run_id=_r96d.get("run_id")))
+                _r96d2 = _o96d2.get("run") or {}
+                _p96d2 = _o96d2.get("progress") or {}
+                _kids96d2 = _r96d2.get("children") or []
+                _kidrecs96d2 = [json.loads((_runs96d / str(c.get("run_id")) / "run.json").read_text(encoding="utf-8"))
+                                for c in _kids96d2]
+                _gpqa_rows96d2 = [json.loads(x) for x in (_runs96d / str((_kids96d2[0] or {}).get("run_id")) / "responses.jsonl")
+                                  .read_text(encoding="utf-8").strip().splitlines()]
+                ck("pb96_pause_all_sweep_and_resume_same_children",
+                   _o96d.get("ok") is False and _o96d.get("paused") is True and _o96d.get("stopped") is False
+                   and _o96d.get("all_sweep") is True
+                   and _r96d.get("state") == "paused" and _r96d.get("benchmark") == "all"
+                   and _r96d.get("error") is None and _r96d.get("score") is None
+                   and _r96d.get("items_done") == 1 and _r96d.get("items_total") == 9 and _r96d.get("correct") == 1
+                   and [c.get("state") for c in _kids96d] == ["paused", "waiting", "waiting"]
+                   and (_kids96d[0] or {}).get("run_id") and not (_kids96d[1] or {}).get("run_id")
+                   and (_kids96d[0] or {}).get("items_done") == 1
+                   and _kid1_rec96d.get("state") == "paused" and _kid1_rec96d.get("score") is None
+                   and _kid1_rec96d.get("items_done") == 1 and len(_kid1_rows96d) == 1
+                   and _p96d.get("state") == "paused" and _p96d.get("checks_done") == 1 and _p96d.get("checks_total") == 9
+                   and _p96d.get("percent") == 11.1 and _p96d.get("eta_text") == ""
+                   and _pub96d.get("all_sweep") is True and _pub96d.get("benchmarks_done") == 0
+                   and _pub96d.get("benchmarks_total") == 3
+                   and _p96d.get("finish_text") == ("Paused: 0 of 3 benchmarks, 1 of 9 items done. Press Resume to "
+                                                     "continue from the next unsaved item; saved answers are kept.")
+                   and (_st96d.get("pause") or {}).get("ok") is True
+                   and (_st96d.get("pause") or {}).get("run_id") == _r96d.get("run_id")
+                   and _calls_paused96d == 1 and FakeSwapHandler.calls == 9
+                   and _o96d2.get("ok") is True and _r96d2.get("state") == "complete"
+                   and _r96d2.get("run_id") == _r96d.get("run_id") and _r96d2.get("resumed_from") == 1
+                   and _r96d2.get("items_done") == 9 and _r96d2.get("correct") == 6
+                   and [c.get("state") for c in _kids96d2] == ["complete", "complete", "complete"]
+                   and [c.get("score") for c in _kids96d2] == [66.67, 33.33, 100.0]
+                   and (_kids96d2[0] or {}).get("run_id") == (_kids96d[0] or {}).get("run_id")
+                   and len(set(c.get("run_id") for c in _kids96d2)) == 3
+                   and all(bm.pb.PB_RUN_ID_RE.match(str(c.get("run_id"))) for c in _kids96d2)
+                   and all(r.get("state") == "complete" and (r.get("unload_before") or {}).get("confirmed_clear") is True
+                           for r in _kidrecs96d2)
+                   and FakeSwapHandler.unloads == [["bubba-4b"], ["bubba-4b"], ["bubba-4b"]]
+                   and [r.get("item_no") for r in _gpqa_rows96d2] == [1, 2, 3]
+                   and len(set(r.get("item_id") for r in _gpqa_rows96d2)) == 3
+                   and _gpqa_rows96d2[0].get("item_id") == _kid1_rows96d[0].get("item_id")
+                   and _gpqa_rows96d2[0].get("answer") == _kid1_rows96d[0].get("answer")
+                   and (_p96d2.get("public") or {}).get("benchmarks_done") == 3
+                   and str(_p96d2.get("finish_text") or "").startswith("Done: 3 of 3 benchmarks, 6 of 9 items correct, total time "),
+                   {"pause": (_o96d.get("paused"), _r96d.get("state"), _r96d.get("items_done")),
+                    "kids": [(c.get("benchmark"), c.get("state"), c.get("run_id")) for c in _kids96d],
+                    "finish": _p96d.get("finish_text"), "unloads": FakeSwapHandler.unloads,
+                    "resume": (_o96d2.get("ok"), _r96d2.get("state"), _r96d2.get("resumed_from")),
+                    "error": _o96d2.get("error")})
+
+                # 96e. Stop the all-benchmarks sweep after item 2 of benchmark 1: the whole sweep stops at that
+                # safe point, the stop unloads and checks the GPU is clear, and Resume keeps child ids and skips saved items.
+                _reset95()
+                _runs96e = _p95 / "runs-96e"
+                _svc96e = _svc95("sweep-stop", runs_dir=_runs96e)
+                _st96e = {"n": 0, "svc": _svc96e}
+                _body96e = {"benchmark": "all", "size": "quick", "configuration": "model_only",
+                            "model": "bubba-4b", "label": "sweep stop 96"}
+
+                def _hook96e(prompt):
+                    _st96e["n"] += 1
+                    if _st96e["n"] == 2:
+                        _st96e["stop"], _ = _cap96(lambda: _st96e["svc"].public_control({"action": "stop"}))
+                    return _pb95_hook(prompt)
+
+                FakeSwapHandler.reply_hook = _hook96e
+                _o96e = _svc96e.start_public_run(dict(_body96e))
+                _r96e = _o96e.get("run") or {}
+                _p96e = _o96e.get("progress") or {}
+                _kids96e = _r96e.get("children") or []
+                _kid1_id96e = (_kids96e[0] or {}).get("run_id")
+                _kid1_rec96e = json.loads((_runs96e / str(_kid1_id96e) / "run.json").read_text(encoding="utf-8"))
+                _unl96e = _r96e.get("stop_unload") or {}
+                _stop_msg96 = ("Stopped by choice: saved answers are kept. "
+                               "Press Resume to continue from the next unsaved item.")
+                _calls_stop96e = FakeSwapHandler.calls
+                _running_after_stop96e = list(FakeSwapHandler.running_models)
+                _unloads_stop96e = [list(x) for x in FakeSwapHandler.unloads]
+                _o96e2 = _svc96e.start_public_run(dict(_body96e, resume_run_id=_r96e.get("run_id")))
+                _r96e2 = _o96e2.get("run") or {}
+                _kids96e2 = _r96e2.get("children") or []
+                _kidrecs96e2 = [json.loads((_runs96e / str(c.get("run_id")) / "run.json").read_text(encoding="utf-8"))
+                                for c in _kids96e2]
+                _gpqa_rows96e2 = [json.loads(x) for x in (_runs96e / str((_kids96e2[0] or {}).get("run_id")) / "responses.jsonl")
+                                  .read_text(encoding="utf-8").strip().splitlines()]
+                ck("pb96_stop_all_sweep_unload_confirmed_then_resume",
+                   _o96e.get("ok") is False and _o96e.get("stopped") is True and _o96e.get("paused") is False
+                   and _o96e.get("upstream_error") is False
+                   and str(_o96e.get("error") or "").startswith("All-benchmarks sweep stopped and saved: Stopped by choice")
+                   and _r96e.get("state") == "stopped" and _r96e.get("error") == _stop_msg96
+                   and _r96e.get("score") is None and _r96e.get("items_done") == 2 and _r96e.get("correct") == 2
+                   and [c.get("state") for c in _kids96e] == ["stopped", "waiting", "waiting"]
+                   and _kid1_id96e and _kid1_rec96e.get("state") == "stopped"
+                   and _kid1_rec96e.get("error") == _stop_msg96 and _kid1_rec96e.get("items_done") == 2
+                   and _unl96e.get("confirmed_clear") is True and _unl96e.get("running_after") == []
+                   and _unloads_stop96e == [["bubba-4b"]] and _running_after_stop96e == []
+                   and _calls_stop96e == 2 and _p96e.get("state") == "stopped"
+                   and _p96e.get("checks_done") == 2 and _p96e.get("checks_total") == 9
+                   and _p96e.get("percent") == 22.2 and _p96e.get("finish_text") == _stop_msg96
+                   and (_p96e.get("public") or {}).get("benchmarks_done") == 0
+                   and (_st96e.get("stop") or {}).get("ok") is True
+                   and _o96e2.get("ok") is True and _r96e2.get("state") == "complete"
+                   and _r96e2.get("run_id") == _r96e.get("run_id") and _r96e2.get("resumed_from") == 2
+                   and _r96e2.get("items_done") == 9 and _r96e2.get("correct") == 6
+                   and [c.get("state") for c in _kids96e2] == ["complete", "complete", "complete"]
+                   and [c.get("score") for c in _kids96e2] == [66.67, 33.33, 100.0]
+                   and (_kids96e2[0] or {}).get("run_id") == _kid1_id96e
+                   and len(set(c.get("run_id") for c in _kids96e2)) == 3
+                   and all(r.get("state") == "complete" and (r.get("unload_before") or {}).get("confirmed_clear") is True
+                           for r in _kidrecs96e2)
+                   and len(FakeSwapHandler.unloads) == 4 and FakeSwapHandler.unloads[0] == ["bubba-4b"]
+                   and FakeSwapHandler.calls == 9
+                   and [r.get("item_no") for r in _gpqa_rows96e2] == [1, 2, 3]
+                   and len(set(r.get("item_id") for r in _gpqa_rows96e2)) == 3,
+                   {"stop": (_o96e.get("stopped"), _r96e.get("state"), _r96e.get("items_done")),
+                    "unload": _unl96e, "unloads": _unloads_stop96e, "unloads_end": FakeSwapHandler.unloads,
+                    "running_stop": _running_after_stop96e, "running_end": FakeSwapHandler.running_models,
+                    "upstream": _o96e.get("upstream_error"), "err": _o96e.get("error"),
+                    "rec_err": _r96e.get("error"), "score": _r96e.get("score"),
+                    "kids_rec": _kid1_rec96e.get("state"), "children": [(c.get("state"), c.get("run_id")) for c in _kids96e],
+                    "finish": _p96e.get("finish_text"), "p_pub": _p96e.get("public"),
+                    "p": {k: _p96e.get(k) for k in ("state", "checks_done", "checks_total", "percent")},
+                    "calls": (FakeSwapHandler.calls, _calls_stop96e, len(FakeSwapHandler.unloads)),
+                    "resume": (_o96e2.get("ok"), _r96e2.get("state"), _r96e2.get("resumed_from")),
+                    "r2": {k: _r96e2.get(k) for k in ("run_id", "items_done", "correct", "score", "state")},
+                    "kids2": [(c.get("state"), c.get("score"), c.get("run_id")) for c in _kids96e2],
+                    "kidrecs2": [(r.get("state"), (r.get("unload_before") or {}).get("confirmed_clear")) for r in _kidrecs96e2],
+                    "rows2": ([r.get("item_no") for r in _gpqa_rows96e2], len(set(r.get("item_id") for r in _gpqa_rows96e2))),
+                    "error": _o96e2.get("error")})
+            except Exception as e96c:
+                ck("pb96_no_exception_c", False, {"error": f"{type(e96c).__name__}: {e96c}"})
+                res["pb96_traceback_c"] = traceback.format_exc()
+            try:
+                # 96f. Full stack, one benchmark, all four modes: Pause after Mode A item 1 keeps the bar
+                # at 1 of 12; Resume continues Mode A then B, C, D with the same run id and skips item 1.
+                _reset95()
+                _runs96f = _p95 / "runs-96f"
+                _calls96f = []
+                _st96f = {"n": 0, "svc": None}
+                _base96f = _st95_factory(_calls96f)
+
+                def _fn96f(body):
+                    _st96f["n"] += 1
+                    if _st96f["n"] == 1:
+                        _st96f["pause"], _ = _cap96(lambda: _st96f["svc"].public_control({"action": "pause"}))
+                    return _base96f(body)
+
+                _svc96f = _svc95("fs-pause", runs_dir=_runs96f, stack_chat=_fn96f)
+                _st96f["svc"] = _svc96f
+                _body96f = {"benchmark": "gpqa_diamond", "size": "quick", "configuration": "full_stack",
+                            "mode": "all", "label": "fs pause 96"}
+                _o96f = _svc96f.start_public_run(dict(_body96f))
+                _r96f = _o96f.get("run") or {}
+                _p96f = _o96f.get("progress") or {}
+                _modes96f = (_r96f.get("sweep") or {}).get("modes") or []
+                _dir96f = _runs96f / str(_r96f.get("run_id"))
+                _calls_paused96f = len(_calls96f)
+                _models_paused96f = [c.get("model") for c in _calls96f]
+                _unloads_paused96f = [list(x) for x in FakeSwapHandler.unloads]
+                _o96f2 = _svc96f.start_public_run(dict(_body96f, resume_run_id=_r96f.get("run_id")))
+                _r96f2 = _o96f2.get("run") or {}
+                _p96f2 = _o96f2.get("progress") or {}
+                _modes96f2 = (_r96f2.get("sweep") or {}).get("modes") or []
+                _rows96f2 = [json.loads(x) for x in (_dir96f / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+                _a_ids96f = [r.get("item_id") for r in _rows96f2 if r.get("mode") == "A"]
+                ck("pb96_full_stack_all_modes_pause_keeps_bar_and_resume",
+                   _o96f.get("ok") is False and _o96f.get("paused") is True and _o96f.get("stopped") is False
+                   and _r96f.get("state") == "paused" and _r96f.get("error") is None and _r96f.get("score") is None
+                   and _r96f.get("items_done") == 1 and _r96f.get("items_total") == 12 and _r96f.get("correct") == 1
+                   and [m.get("state") for m in _modes96f] == ["paused", "waiting", "waiting", "waiting"]
+                   and (_modes96f[0] or {}).get("items_done") == 1 and (_modes96f[0] or {}).get("result") is None
+                   and _p96f.get("state") == "paused" and _p96f.get("checks_done") == 1
+                   and _p96f.get("checks_total") == 12 and _p96f.get("percent") == 8.3
+                   and _p96f.get("finish_text") == ("Paused: 1 of 12 items done. Press Resume to continue from the "
+                                                     "next unsaved item; saved answers are kept.")
+                   and (_p96f.get("public") or {}).get("sweep") is True
+                   and (_st96f.get("pause") or {}).get("ok") is True and _calls_paused96f == 1
+                   and _models_paused96f == ["bubba-4b"] and _unloads_paused96f == []
+                   and _o96f2.get("ok") is True and _r96f2.get("state") == "complete"
+                   and _r96f2.get("run_id") == _r96f.get("run_id") and _r96f2.get("resumed_from") == 1
+                   and _r96f2.get("items_done") == 12 and _r96f2.get("correct") == 8 and _r96f2.get("score") == 66.67
+                   and [m.get("state") for m in _modes96f2] == ["complete", "complete", "complete", "complete"]
+                   and [m.get("score") for m in _modes96f2] == [66.67, 66.67, 66.67, 66.67]
+                   and len(_r96f2.get("results") or []) == 4
+                   and _p96f2.get("state") == "complete" and _p96f2.get("checks_done") == 12
+                   and _p96f2.get("checks_total") == 12 and _p96f2.get("finish_text") == "Done: 8 of 12 checks passed"
+                   and [c.get("model") for c in _calls96f[1:]] == (["bubba-4b"] * 2 + ["bubba-9b"] * 3
+                                                                     + ["bubba-9b-long"] * 3 + ["bubba-4b-256k"] * 3)
+                   and len(_rows96f2) == 12 and len(set((r.get("mode"), r.get("item_id")) for r in _rows96f2)) == 12
+                   and [r.get("item_no") for r in _rows96f2 if r.get("mode") == "A"] == [1, 2, 3]
+                   and len(set(_a_ids96f)) == 3
+                   and (_modes96f2[0] or {}).get("unload_before") is None
+                   and all((m.get("unload_before") or {}).get("confirmed_clear") is True for m in _modes96f2[1:])
+                   and len(FakeSwapHandler.unloads) == 3,
+                   {"pause": (_o96f.get("paused"), _r96f.get("state"), _r96f.get("items_done")),
+                    "finish": _p96f.get("finish_text"), "modes": [m.get("state") for m in _modes96f],
+                    "resume": (_o96f2.get("ok"), _r96f2.get("state"), _r96f2.get("score")),
+                    "calls": len(_calls96f), "unloads": len(FakeSwapHandler.unloads), "error": _o96f2.get("error"),
+                    "r1": {k: _r96f.get(k) for k in ("run_id", "state", "error", "score", "items_done", "items_total", "correct")},
+                    "r2": {k: _r96f2.get(k) for k in ("run_id", "state", "resumed_from", "items_done", "correct", "score")},
+                    "p1": {k: _p96f.get(k) for k in ("state", "checks_done", "checks_total", "percent", "finish_text")},
+                    "p1pub": (_p96f.get("public") or {}).get("sweep"),
+                    "p2": {k: _p96f2.get(k) for k in ("state", "checks_done", "checks_total", "checks_passed", "percent", "finish_text")},
+                    "modes1": [(m.get("state"), m.get("items_done"), m.get("result") is None) for m in _modes96f],
+                    "modes2": [(m.get("state"), m.get("score"), m.get("unload_before") is None,
+                                (m.get("unload_before") or {}).get("confirmed_clear")) for m in _modes96f2],
+                    "results2": len(_r96f2.get("results") or []),
+                    "models": [c.get("model") for c in _calls96f], "calls_paused": _calls_paused96f,
+                    "rows2": len(_rows96f2),
+                    "uniq2": len(set((r.get("mode"), r.get("item_id")) for r in _rows96f2)),
+                    "a_ids": len(set(_a_ids96f)), "a_nos": [r.get("item_no") for r in _rows96f2 if r.get("mode") == "A"],
+                    "pause_res": _st96f.get("pause")})
+
+                # 96g. Full stack, one benchmark, all four modes: Stop after Mode A item 1 unloads and
+                # confirms the GPU is clear, marks the run stopped, and Resume finishes the same run.
+                _reset95()
+                _runs96g = _p95 / "runs-96g"
+                _calls96g = []
+                _st96g = {"n": 0, "svc": None}
+                _base96g = _st95_factory(_calls96g)
+
+                def _fn96g(body):
+                    _st96g["n"] += 1
+                    if _st96g["n"] == 1:
+                        _st96g["stop"], _ = _cap96(lambda: _st96g["svc"].public_control({"action": "stop"}))
+                    return _base96g(body)
+
+                _svc96g = _svc95("fs-stop", runs_dir=_runs96g, stack_chat=_fn96g)
+                _st96g["svc"] = _svc96g
+                _body96g = {"benchmark": "gpqa_diamond", "size": "quick", "configuration": "full_stack",
+                            "mode": "all", "label": "fs stop 96"}
+                _o96g = _svc96g.start_public_run(dict(_body96g))
+                _r96g = _o96g.get("run") or {}
+                _p96g = _o96g.get("progress") or {}
+                _modes96g = (_r96g.get("sweep") or {}).get("modes") or []
+                _unl96g = _r96g.get("stop_unload") or {}
+                _dir96g = _runs96g / str(_r96g.get("run_id"))
+                _stop_msg96 = ("Stopped by choice: saved answers are kept. "
+                               "Press Resume to continue from the next unsaved item.")
+                _calls_stop96g = len(_calls96g)
+                _unloads_stop96g = [list(x) for x in FakeSwapHandler.unloads]
+                _running_after_stop96g = list(FakeSwapHandler.running_models)
+                _o96g2 = _svc96g.start_public_run(dict(_body96g, resume_run_id=_r96g.get("run_id")))
+                _r96g2 = _o96g2.get("run") or {}
+                _p96g2 = _o96g2.get("progress") or {}
+                _modes96g2 = (_r96g2.get("sweep") or {}).get("modes") or []
+                _rows96g2 = [json.loads(x) for x in (_dir96g / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+                ck("pb96_full_stack_all_modes_stop_unload_confirmed_and_resume",
+                   _o96g.get("ok") is False and _o96g.get("stopped") is True and _o96g.get("paused") is False
+                   and _r96g.get("state") == "stopped" and _r96g.get("error") == _stop_msg96
+                   and _r96g.get("score") is None and _r96g.get("items_done") == 1 and _r96g.get("correct") == 1
+                   and [m.get("state") for m in _modes96g] == ["stopped", "waiting", "waiting", "waiting"]
+                   and (_modes96g[0] or {}).get("error") == _stop_msg96 and (_modes96g[0] or {}).get("score") is None
+                   and _unl96g.get("confirmed_clear") is True and _unl96g.get("running_after") == []
+                   and len(_unloads_stop96g) == 1 and sorted(_unloads_stop96g[0]) == ["bubba-4b", "bubba-slot"]
+                   and _running_after_stop96g == [] and _calls_stop96g == 1
+                   and _p96g.get("state") == "stopped" and _p96g.get("finish_text") == _stop_msg96
+                   and _p96g.get("percent") == 8.3 and _p96g.get("checks_done") == 1 and _p96g.get("checks_total") == 12
+                   and (_p96g.get("public") or {}).get("sweep") is True
+                   and (_st96g.get("stop") or {}).get("ok") is True
+                   and _o96g2.get("ok") is True and _r96g2.get("state") == "complete"
+                   and _r96g2.get("run_id") == _r96g.get("run_id") and _r96g2.get("resumed_from") == 1
+                   and _r96g2.get("items_done") == 12 and _r96g2.get("correct") == 8 and _r96g2.get("score") == 66.67
+                   and [m.get("state") for m in _modes96g2] == ["complete", "complete", "complete", "complete"]
+                   and _p96g2.get("state") == "complete" and _p96g2.get("finish_text") == "Done: 8 of 12 checks passed"
+                   and len(_calls96g) == 12 and len(_rows96g2) == 12
+                   and len(set((r.get("mode"), r.get("item_id")) for r in _rows96g2)) == 12
+                   and len(FakeSwapHandler.unloads) == 4,
+                   {"stop": (_o96g.get("stopped"), _r96g.get("state"), _r96g.get("items_done")),
+                    "unload": _unl96g, "unloads_stop": _unloads_stop96g, "running_stop": _running_after_stop96g,
+                    "unloads_end": FakeSwapHandler.unloads, "finish": _p96g.get("finish_text"),
+                    "calls_stop": _calls_stop96g, "calls_end": len(_calls96g),
+                    "r1": {k: _r96g.get(k) for k in ("state", "error", "score", "items_done", "correct")},
+                    "modes1": [(m.get("state"), m.get("error") == _stop_msg96, m.get("score")) for m in _modes96g],
+                    "p1": {k: _p96g.get(k) for k in ("state", "percent", "checks_done", "checks_total", "finish_text")},
+                    "resume": (_o96g2.get("ok"), _r96g2.get("state"), _r96g2.get("score")),
+                    "r2": {k: _r96g2.get(k) for k in ("run_id", "resumed_from", "items_done", "correct", "score", "state")},
+                    "modes2": [m.get("state") for m in _modes96g2],
+                    "p2": {k: _p96g2.get(k) for k in ("state", "finish_text")},
+                    "rows2": (len(_rows96g2), len(set((r.get("mode"), r.get("item_id")) for r in _rows96g2))),
+                    "error": _o96g2.get("error")})
+            except Exception as e96d:
+                ck("pb96_no_exception_d", False, {"error": f"{type(e96d).__name__}: {e96d}"})
+                res["pb96_traceback_d"] = traceback.format_exc()
+            try:
+                # 96h. Page: Stop, Pause and Resume beside the card F progress area, honest disabled states,
+                # plain refusal wording, compact card H has no Stop or Pause controls, route refuses plainly.
+                _css96 = (ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+                _progjs96 = _progjs95
+                _pbj96 = _pbj95
+                _pbh96 = _pbh95
+                _idx96 = _idx95
+                _js96 = _js95
+                _dgch96 = _idx96[_idx96.find('<div class="ledger-card pb-run-card dg-card" id="dg-card">'):]
+                _dgch96 = _dgch96[:_dgch96.find('<div class="bm-block"')] if '<div class="bm-block"' in _dgch96 else _dgch96[:17021]
+                _dgprog96 = _idx96[_idx96.find('id="dg-progress"'):_idx96.find('<form id="dg-form"')]
+                _dgjs96 = _js96[_js96.find("function renderDiagRuns"):_js96.find("async function startDiagJudge")]
+                _st96r1, _r96r1 = client.req("POST", "/api/benchmarks/public/control", {"action": "pause"})
+                _st96r2, _r96r2 = client.req("POST", "/api/benchmarks/public/control", {"action": "stop"})
+                _st96r3, _r96r3 = client.req("POST", "/api/benchmarks/public/control", {"action": "bad"})
+                _st96r4, _r96r4 = client.req("POST", "/api/benchmarks/public/control", {"action": "pause", "run_id": "../bad"})
+                _dst96, _docs96 = client.req("GET", "/docs")
+                ck("pb96_page_buttons_states_wording_and_card_h_finding",
+                   _idx96.count('id="pb-run-controls"') == 1
+                   and _idx96.count('id="pb-run-control-status"') == 1
+                   and all(_idx96.count('id="%s"' % _i) == 1 for _i in ("pb-run-stop", "pb-run-pause", "pb-run-resume"))
+                   and '<button id="pb-run-stop" class="btn btn-danger btn-sm" type="button" disabled>Stop</button>' in _pbh96
+                   and '<button id="pb-run-pause" class="btn btn-ghost btn-sm" type="button" disabled>Pause</button>' in _pbh96
+                   and '<button id="pb-run-resume" class="btn btn-primary btn-sm" type="button" disabled>Resume</button>' in _pbh96
+                   and _pbh96.find('id="pb-progress"') < _pbh96.find('id="pb-run-controls"') < _pbh96.find('id="pb-form"')
+                   and _pbh96.find('id="pb-run-stop"') < _pbh96.find('id="pb-run-pause"') < _pbh96.find('id="pb-run-resume"')
+                   and all(x in _pbh96 for x in (
+                       "Stop, Pause and Resume buttons sit above the form for the run that is going now, whether it is one benchmark or the all sweep",
+                       "Pause stops sending new items after the current item finishes, keeps every saved answer and item id, keeps the progress bar where it is and shows the run as paused",
+                       "Resume continues the same run from the next unsaved item with the same run id, the same sweep and child ids, and the same settings",
+                       "Stop ends the run cleanly, keeps the saved answers, unloads the model through llama-swap and waits until /running is empty (GPU clear) before it reports stopped",
+                       "A paused, stopped or failed run or sweep can also be resumed from the saved runs list",
+                       "Pick All four modes (A, B, C, D) to run the same benchmark", "GPU is clear",
+                       "estimating until 2 items finish", "no judge pass is added to public runs"))
+                   and "\u2014" not in _pbh96 and "\u2014" not in _pbj96 and "\u2014" not in _progjs96
+                   and site_external_urls(_pbh96 + _pbj96) == []
+                   and ".pb-run-controls" in _css96 and ".bm-progress.is-paused" in _css96
+                   and ".bm-progress-pill.is-paused" in _css96
+                   and all(x in _pbj96 for x in (
+                       "function pbSyncRunControls", "function pbControlRun", "function pbResumeRun", "function pbRunResumeTarget",
+                       "'/api/benchmarks/public/control'",
+                       "const canStop = going && !stopReq && !state.pbControlBusy;",
+                       "const canPause = going && !pauseReq && !stopReq && !state.pbControlBusy;",
+                       "const canResume = Boolean(target) && !going && !state.pbStartBusy && !state.pbControlBusy;",
+                       "stopBtn.disabled = !canStop;", "pauseBtn.disabled = !canPause;", "resumeBtn.disabled = !canResume;",
+                       "No public benchmark run is going now, so there is nothing to pause.",
+                       "No public benchmark run is going now, so there is nothing to stop.",
+                       "This run is already paused. Press Resume to continue it.",
+                       "No paused, stopped or failed public benchmark run is saved, so there is nothing to resume.",
+                       "A public benchmark request is already going. Wait for it to finish, pause or stop it first; no second copy was started.",
+                       "Pause was already pressed for this run. It will pause after the current item finishes.",
+                       "Stop was already pressed for this run. It will stop after the current item, unload the model and report stopped when the GPU is clear.",
+                       "Resume this run", "Resume this sweep"))
+                   and all(x in _js96 for x in (
+                       "pbStopBtn.addEventListener('click', () => pbControlRun('stop'))",
+                       "pbPauseBtn.addEventListener('click', () => pbControlRun('pause'))",
+                       "pbResumeBtn.addEventListener('click', pbResumeRun)"))
+                   and "(kState === 'stopped' || kState === 'failed' || kState === 'paused')" in _pbj96
+                   and "(st === 'stopped' || st === 'failed' || st === 'paused')" in _pbj96
+                   and "next.state === 'paused'" in _js96
+                   and "if (action === 'pause' && p && p.kind === 'public_bench' && p.state === 'paused')" in _pbj96
+                   and "const names = { running: 'running', complete: 'done', stopped: 'stopped', failed: 'failed', paused: 'paused' };" in _progjs96
+                   and "saved.textContent = st === 'paused'" in _progjs96
+                   and "let txt = `Benchmarks: ${doneN} of ${totalN} done`" in _progjs96
+                   and "'paused'" in _js96[_js96.find("function renderPublicProgress"):_js96.find("function renderBmProgress")]
+                   and 'id="dg-run-stop"' not in _idx96 and 'id="dg-run-pause"' not in _idx96
+                   and 'id="dg-run-resume"' not in _idx96
+                   and '<button' not in _dgprog96 and 'Stop' not in _dgch96 and 'Pause' not in _dgch96
+                   and "'Resume'" in _dgjs96 and "run.resumable" in _dgjs96
+                   and "Pause" not in _dgjs96 and "Stop" not in _dgjs96
+                   and _st96r1 == 409 and (_r96r1 or {}).get("ok") is False
+                   and (_r96r1 or {}).get("error") in ("No public benchmark run is going now, so there is nothing to pause.",
+                                                      "This run is already paused. Press Resume to continue it.")
+                   and _st96r2 == 409 and (_r96r2 or {}).get("ok") is False
+                   and (_r96r2 or {}).get("error") == "No public benchmark run is going now, so there is nothing to stop."
+                   and _st96r3 == 400 and (_r96r3 or {}).get("error") == "action must be pause or stop"
+                   and _st96r4 == 400 and (_r96r4 or {}).get("error") == "run_id is not valid"
+                   and _dst96 == 200 and "/api/benchmarks/public/control" in ((_docs96 or {}).get("endpoints") or [])
+                   and "/api/benchmarks/public/run" in ((_docs96 or {}).get("endpoints") or []),
+                   {"route": (_st96r1, (_r96r1 or {}).get("error"), _st96r2, (_r96r2 or {}).get("error"), _st96r3, _st96r4),
+                    "docs": "/api/benchmarks/public/control" in (((_docs96 or {}).get("endpoints")) or []),
+                    "html": len(_pbh96), "js": len(_pbj96), "dg_js": len(_dgjs96)})
+            except Exception as e96e:
+                ck("pb96_no_exception_e", False, {"error": f"{type(e96e).__name__}: {e96e}"})
+                res["pb96_traceback_e"] = traceback.format_exc()
         except Exception as e95:
             ck("pb95_no_exception", False, {"error": f"{type(e95).__name__}: {e95}"})
             res["pb95_traceback"] = traceback.format_exc()

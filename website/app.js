@@ -64,6 +64,8 @@ const state = {
   pbPick: 'all',
   pbRunsBusy: false,
   pbStartBusy: false,
+  pbControlBusy: false,
+  pbControlNote: '',
   pbLoaded: false,
   dgJudgeBusy: false,
   fd: { data: null, busy: false, kind: '', message: '', messageError: false, keyBusy: false, note: '', noteError: false },
@@ -1667,7 +1669,7 @@ function renderPublicProgress(p) {
   if (title) title.textContent = pbProgressTitle(p) + (st === 'complete' ? ' · done' : '');
   const pill = $('#pb-progress-pill');
   if (pill) {
-    const names = { running: 'running', complete: 'done', stopped: 'stopped', failed: 'failed' };
+    const names = { running: 'running', complete: 'done', stopped: 'stopped', failed: 'failed', paused: 'paused' };
     pill.textContent = names[st] || st;
     pill.className = 'bm-progress-pill is-' + st;
   }
@@ -1731,7 +1733,7 @@ function renderPublicProgress(p) {
     if (showModes) {
       modes.forEach((m, i) => {
         if (i > 0) modesEl.append(el('li', { class: 'bm-progress-step bm-progress-step-switch', 'aria-hidden': 'true' }, 'unload + check GPU clear'));
-        const ms = m.state === 'running' ? 'running' : m.state === 'done' ? 'done' : m.state === 'failed' ? 'failed' : m.state === 'stopped' ? 'stopped' : 'waiting';
+        const ms = m.state === 'running' ? 'running' : m.state === 'done' ? 'done' : m.state === 'failed' ? 'failed' : m.state === 'stopped' ? 'stopped' : m.state === 'paused' ? 'paused' : 'waiting';
         modesEl.append(el('li', { class: 'bm-progress-step is-' + (ms === 'failed' ? 'stopped' : ms) },
           `Mode ${m.id} ${ms} (${m.checks_done || 0} of ${m.checks_total || 0} items)`));
       });
@@ -1759,15 +1761,18 @@ function renderPublicProgress(p) {
   if (saved) {
     const dir = p.results_dir || '';
     if (st !== 'running' && dir) {
-      saved.textContent = pub.all_sweep
-        ? `Sweep saved in ${dir} (run.json and run.md); each benchmark has its own run id in the saved runs list.`
-        : `Results saved in ${dir} (run.json and run.md).`;
+      saved.textContent = st === 'paused'
+        ? `Saved so far in ${dir} (run.json and run.md); saved answers and item ids are kept for Resume.`
+        : (pub.all_sweep
+          ? `Sweep saved in ${dir} (run.json and run.md); each benchmark has its own run id in the saved runs list.`
+          : `Results saved in ${dir} (run.json and run.md).`);
       saved.hidden = false;
     } else {
       saved.textContent = '';
       saved.hidden = true;
     }
   }
+  pbSyncRunControls();
 }
 
 function renderBmProgress(p) {
@@ -1876,11 +1881,17 @@ async function loadBmProgress() {
     const prev = state.bmProgress;
     const next = (data && data.progress) || null;
     state.bmProgress = next;
+    if (next && next.kind === 'public_bench' && next.state === 'running'
+        && (!prev || prev.run_id !== next.run_id || prev.state !== 'running')) {
+      state.pbControlNote = '';
+    }
     renderBmProgress(next);
     renderPublicProgress(next);
     renderDiagProgress(next);
-    if (next && next.kind === 'public_bench' && (next.state === 'complete' || next.state === 'stopped' || next.state === 'failed')
+    pbSyncRunControls();
+    if (next && next.kind === 'public_bench' && (next.state === 'complete' || next.state === 'stopped' || next.state === 'failed' || next.state === 'paused')
         && (!prev || prev.run_id !== next.run_id || prev.state !== next.state)) {
+      state.pbControlNote = '';
       loadPublicBench(true);
     }
     if (next && next.kind === 'diagnostic' && (next.state === 'complete' || next.state === 'stopped' || next.state === 'failed')
@@ -2347,6 +2358,7 @@ async function loadPublicBench(force) {
     renderPublicBench();
     renderPublicRuns();
     renderPublicReady();
+    pbSyncRunControls();
   } catch (e) {
     const box = $('#pb-chart');
     if (box) {
@@ -2704,6 +2716,7 @@ function renderPublicRuns() {
   if ($('#pb-runs-count')) $('#pb-runs-count').textContent = `${runs.length} on disk`;
   if (!runs.length) {
     box.append(el('p', { class: 'ft-empty' }, 'No public benchmark runs yet. Pick a benchmark and press Run public benchmark when the GPU is ready.'));
+    pbSyncRunControls();
     return;
   }
   for (const run of runs) {
@@ -2725,7 +2738,7 @@ function renderPublicRuns() {
           + (k.state !== 'complete' && k.error ? ` - ${k.error}` : '')));
       }
       if (run.error) kItem.append(el('p', { class: 'ft-hint' }, run.error));
-      if (kState === 'stopped' || kState === 'failed') {
+      if (kState === 'stopped' || kState === 'failed' || kState === 'paused') {
         const kBtn = el('button', { class: 'btn btn-ghost btn-sm pb-resume', type: 'button' }, 'Resume this sweep');
         kBtn.addEventListener('click', () => startPublicRun(run.run_id));
         kItem.append(kBtn);
@@ -2782,7 +2795,7 @@ function renderPublicRuns() {
     item.append(el('div', { class: 'pb-run-meta' }, `items done ${run.items_done || 0} of ${run.items_total || 0}`
       + (run.label ? ` | label: ${run.label}` : '') + (sample.is_sample ? ' | Quick sample: not leaderboard comparable' : ' | full set')));
     item.append(el('div', { class: 'pb-run-meta' }, `scorer ${(run.scorer || {}).name || ''} (${(run.scorer || {}).version || ''}), commit ${run.project_commit || ''}, dataset revision ${(run.dataset || {}).revision || ''}, thinking on, temperature 0, seed 42`));
-    if (st === 'stopped' || st === 'failed') {
+    if (st === 'stopped' || st === 'failed' || st === 'paused') {
       const btn = el('button', { class: 'btn btn-ghost btn-sm pb-resume', type: 'button' }, 'Resume this run');
       btn.addEventListener('click', () => startPublicRun(run.run_id));
       item.append(btn);
@@ -2790,6 +2803,7 @@ function renderPublicRuns() {
     if (run.error) item.append(el('p', { class: 'ft-hint' }, run.error));
     box.append(item);
   }
+  pbSyncRunControls();
 }
 
 function pbSyncStartButton() {
@@ -2815,6 +2829,131 @@ function pbSyncStartButton() {
     : (cfg === 'full_stack'
       ? `Full BubbaAI stack: the site chat path with Mode ${mode || '?'}`
       : 'Model only: the bare model through llama-swap');
+}
+
+function pbRunResumeTarget(progress, data) {
+  const p = progress;
+  if (p && p.kind === 'public_bench' && p.run_id) {
+    if (p.state === 'paused' || p.state === 'stopped' || p.state === 'failed') return p.run_id;
+    if (p.state === 'running') return '';
+  }
+  const runs = (data && data.runs) || [];
+  const r = runs.find(x => x && (x.state === 'paused' || x.state === 'stopped' || x.state === 'failed'));
+  return r ? r.run_id : '';
+}
+
+function pbSyncRunControls() {
+  const stopBtn = $('#pb-run-stop');
+  const pauseBtn = $('#pb-run-pause');
+  const resumeBtn = $('#pb-run-resume');
+  const status = $('#pb-run-control-status');
+  if (!stopBtn && !pauseBtn && !resumeBtn) return;
+  const p = state.bmProgress;
+  const isPub = Boolean(p && p.kind === 'public_bench');
+  const running = Boolean(isPub && p.state === 'running');
+  const going = running || Boolean(state.pbStartBusy);
+  const pauseReq = Boolean(isPub && p.pause_requested);
+  const stopReq = Boolean(isPub && p.stop_requested);
+  const paused = Boolean(isPub && p.state === 'paused');
+  const target = pbRunResumeTarget(p, state.pb || {});
+  const canStop = going && !stopReq && !state.pbControlBusy;
+  const canPause = going && !pauseReq && !stopReq && !state.pbControlBusy;
+  const canResume = Boolean(target) && !going && !state.pbStartBusy && !state.pbControlBusy;
+  if (stopBtn) {
+    stopBtn.disabled = !canStop;
+    stopBtn.title = canStop ? 'Stop after the current item, unload the model and check the GPU is clear'
+      : (stopReq ? 'Stop was already pressed for this run. It will stop after the current item, unload the model and report stopped when the GPU is clear.'
+        : 'No public benchmark run is going now');
+  }
+  if (pauseBtn) {
+    pauseBtn.disabled = !canPause;
+    pauseBtn.title = canPause ? 'Pause after the current item; saved answers and the progress bar are kept'
+      : (stopReq ? 'Stop was already pressed for this run. It will stop after the current item, unload the model and report stopped when the GPU is clear.'
+        : (pauseReq ? 'Pause was already pressed for this run. It will pause after the current item finishes.'
+          : 'No public benchmark run is going now'));
+  }
+  if (resumeBtn) {
+    resumeBtn.disabled = !canResume;
+    resumeBtn.title = target ? `Resume saved run ${target} from the next unsaved item` : 'Nothing to resume right now';
+  }
+  let txt = state.pbControlNote || '';
+  if (!txt) {
+    if (running && stopReq) txt = 'Stop was pressed: waiting for the current item to finish, then the model unloads and the GPU is checked clear.';
+    else if (running && pauseReq) txt = 'Pause was pressed: waiting for the current item to finish.';
+    else if (paused) txt = 'Paused: saved answers are kept. Press Resume to continue from the next unsaved item.';
+  }
+  if (status) status.textContent = txt;
+}
+
+async function pbControlRun(action) {
+  const p = state.bmProgress;
+  const running = Boolean(p && p.kind === 'public_bench' && p.state === 'running');
+  const status = $('#pb-run-control-status');
+  if (!running) {
+    let msg;
+    if (action === 'pause' && p && p.kind === 'public_bench' && p.state === 'paused') {
+      msg = 'This run is already paused. Press Resume to continue it.';
+    } else {
+      msg = action === 'pause'
+        ? 'No public benchmark run is going now, so there is nothing to pause.'
+        : 'No public benchmark run is going now, so there is nothing to stop.';
+    }
+    state.pbControlNote = msg;
+    showToast(msg, true);
+    pbSyncRunControls();
+    return;
+  }
+  if (state.pbControlBusy) {
+    const msg = 'A Pause or Stop request is already going. Wait a moment.';
+    state.pbControlNote = msg;
+    showToast(msg, true);
+    pbSyncRunControls();
+    return;
+  }
+  state.pbControlBusy = true;
+  state.pbControlNote = action === 'pause'
+    ? 'Asking the run to pause after the current item...'
+    : 'Asking the run to stop after the current item...';
+  pbSyncRunControls();
+  try {
+    const res = await fetchJson('/api/benchmarks/public/control', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, run_id: p.run_id || '' })
+    }, 30000);
+    state.pbControlNote = '';
+    if (res && res.message) showToast(res.message);
+  } catch (e) {
+    const data = e.data || {};
+    const msg = data.error || e.message || 'The Pause or Stop request failed.';
+    state.pbControlNote = msg;
+    showToast(msg, true);
+  } finally {
+    state.pbControlBusy = false;
+    try { await loadBmProgress(); } catch (e) { /* best effort */ }
+    pbSyncRunControls();
+  }
+}
+
+async function pbResumeRun() {
+  const busyMsg = 'A public benchmark request is already going. Wait for it to finish, pause or stop it first; no second copy was started.';
+  if (state.pbStartBusy) {
+    state.pbControlNote = busyMsg;
+    showToast(busyMsg, true);
+    pbSyncRunControls();
+    return;
+  }
+  const target = pbRunResumeTarget(state.bmProgress, state.pb || {});
+  if (!target) {
+    const msg = 'No paused, stopped or failed public benchmark run is saved, so there is nothing to resume.';
+    state.pbControlNote = msg;
+    showToast(msg, true);
+    pbSyncRunControls();
+    return;
+  }
+  if (!pbRunById(target)) {
+    try { await loadPublicBench(true); } catch (e) { /* best effort */ }
+  }
+  await startPublicRun(target);
 }
 
 function updatePublicRunNote() {
@@ -2917,7 +3056,15 @@ function renderPublicReady() {
 }
 
 async function startPublicRun(resumeId) {
-  if (state.pbStartBusy) return;
+  if (state.pbStartBusy) {
+    const msg = 'A public benchmark request is already going. Wait for it to finish, pause or stop it first; no second copy was started.';
+    state.pbControlNote = msg;
+    const st0 = $('#pb-run-status');
+    if (st0) st0.textContent = msg;
+    showToast(msg, true);
+    pbSyncRunControls();
+    return;
+  }
   let body;
   let label;
   if (resumeId) {
@@ -2967,9 +3114,11 @@ async function startPublicRun(resumeId) {
     }
   }
   state.pbStartBusy = true;
+  state.pbControlNote = '';
   const status = $('#pb-run-status');
-  if (status) status.textContent = label + '... this can take a long time; the progress bar above shows item counts.';
+  if (status) status.textContent = label + '... this can take a long time; the progress bar above shows item counts, and Stop or Pause act on this run.';
   pbSyncStartButton();
+  pbSyncRunControls();
   try {
     const res = await fetchJson('/api/benchmarks/public/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -2987,10 +3136,17 @@ async function startPublicRun(resumeId) {
       } else {
         showToast(`${pbRunLabel(run)} saved: ${run.run_id} (${pbFmt(run.score)}%, ${run.correct} of ${run.items_total}).`);
       }
+      if (status) status.textContent = 'Saved: ' + (run.run_id || '');
+    } else if (res.paused || run.state === 'paused') {
+      showToast(`Run paused and saved: ${run.run_id}. Saved answers are kept; press Resume to continue from the next unsaved item.`);
+      if (status) status.textContent = `Paused and saved: ${run.run_id}.`;
+    } else if (res.stopped || run.state === 'stopped') {
+      showToast(`Run stopped and saved: ${run.run_id}. The GPU is clear; press Resume to continue later.`);
+      if (status) status.textContent = `Stopped and saved: ${run.run_id}.`;
     } else {
       showToast(res.error || 'The run did not finish; it was saved so you can resume it.', true);
+      if (status) status.textContent = res.error || 'Run did not finish.';
     }
-    if (status) status.textContent = res.ok ? 'Saved: ' + (run.run_id || '') : (res.error || 'Run did not finish.');
   } catch (e) {
     const data = e.data || {};
     bmProgressFromResponse(data);
@@ -3000,6 +3156,7 @@ async function startPublicRun(resumeId) {
     state.pbStartBusy = false;
     await loadPublicBench(true);
     try { await loadBmProgress(); } catch (err) { /* best effort */ }
+    pbSyncRunControls();
   }
 }
 
@@ -3079,7 +3236,7 @@ function renderDiagProgress(p) {
     if (showModes) {
       modes.forEach((m, i) => {
         if (i > 0) modesEl.append(el('li', { class: 'bm-progress-step bm-progress-step-switch', 'aria-hidden': 'true' }, 'unload + check GPU clear'));
-        const ms = m.state === 'running' ? 'running' : m.state === 'done' ? 'done' : m.state === 'failed' ? 'failed' : m.state === 'stopped' ? 'stopped' : 'waiting';
+        const ms = m.state === 'running' ? 'running' : m.state === 'done' ? 'done' : m.state === 'failed' ? 'failed' : m.state === 'stopped' ? 'stopped' : m.state === 'paused' ? 'paused' : 'waiting';
         modesEl.append(el('li', { class: 'bm-progress-step is-' + (ms === 'failed' ? 'stopped' : ms) },
           `Mode ${m.id} ${ms} (${m.checks_done || 0} of ${m.checks_total || 0} items)`));
       });
@@ -4428,6 +4585,12 @@ function bindEvents() {
   if (pbForm) pbForm.addEventListener('submit', (ev) => ev.preventDefault());
   const pbStartBtn = $('#pb-run-start');
   if (pbStartBtn) pbStartBtn.addEventListener('click', () => startPublicRun(''));
+  const pbStopBtn = $('#pb-run-stop');
+  if (pbStopBtn) pbStopBtn.addEventListener('click', () => pbControlRun('stop'));
+  const pbPauseBtn = $('#pb-run-pause');
+  if (pbPauseBtn) pbPauseBtn.addEventListener('click', () => pbControlRun('pause'));
+  const pbResumeBtn = $('#pb-run-resume');
+  if (pbResumeBtn) pbResumeBtn.addEventListener('click', pbResumeRun);
   const dgForm = $('#dg-form');
   if (dgForm) dgForm.addEventListener('submit', (ev) => ev.preventDefault());
   const dgSuiteSel = $('#dg-suite');

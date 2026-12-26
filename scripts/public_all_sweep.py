@@ -17,7 +17,9 @@ import time
 
 import public_bench as pb
 from benchmark_service import (BenchmarkBusy, BenchmarkCancelled, FULL_MODE_ORDER,
-                               RunProgress, atomic_json, norm_variant, now_iso, read_json)
+                               PUBLIC_STOP_MESSAGE, PublicBenchPaused, PublicBenchStopped,
+                               RunProgress, atomic_json, norm_variant, now_iso, public_stop_unload_error,
+                               read_json)
 
 
 def available_benches(service):
@@ -109,8 +111,8 @@ def start_public_all(service, body):
         if (not isinstance(resume_rec, dict) or resume_rec.get("kind") != "public_bench"
                 or resume_rec.get("benchmark") != "all"):
             raise FileNotFoundError(f"all-benchmarks sweep run not found: {resume_id}")
-        if resume_rec.get("state") not in ("stopped", "failed"):
-            raise ValueError("only a stopped or failed all-benchmarks sweep can be resumed")
+        if resume_rec.get("state") not in ("paused", "stopped", "failed"):
+            raise ValueError("only a paused, stopped or failed all-benchmarks sweep can be resumed")
         saved_cfg = pb.run_configuration(resume_rec)
         same_what = (resume_rec.get("size") == size and saved_cfg == configuration
                      and (full_stack or str(resume_rec.get("model") or "") == model)
@@ -161,11 +163,16 @@ def start_public_all(service, body):
                          "nothing ran and no run record was made.",
                 "reasons": [str(e)], "dry_run_available": False,
                 "note": "Nothing ran and no run record was made."}
+    service._public_control_begin(run_id)
     t0 = time.perf_counter()
-    return run_public_all(service, benches=benches, size=size, configuration=configuration,
-                          full_stack=full_stack, defs=defs, mode=mode, active_letter=active_letter,
-                          model=model, label=label, variant=variant, resume_rec=resume_rec,
-                          run_id=run_id, run_dir=run_dir, created=created, t0=t0)
+    try:
+        return run_public_all(service, benches=benches, size=size, configuration=configuration,
+                              full_stack=full_stack, defs=defs, mode=mode, active_letter=active_letter,
+                              model=model, label=label, variant=variant, resume_rec=resume_rec,
+                              run_id=run_id, run_dir=run_dir, created=created, t0=t0)
+    except Exception:
+        service._public_control_end(run_id)
+        raise
 
 
 def run_public_all(service, benches, size, configuration, full_stack, defs, mode, active_letter,
@@ -327,6 +334,7 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                        mode=(mode if full_stack else ""), dry_run=False, model=model, label=label,
                        extra=prog_extra)
     prog.extra = prog_extra  # keep the live sweep counters and the progress file in step
+    service._public_control_attach(run_id, prog)
     if resume_rec:
         prior_done_total = sum(sum(p["prior_done"].values()) for p in plans)
         prior_correct_total = sum(sum(p["prior_correct"].values()) for p in plans)
@@ -399,6 +407,8 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
         have_prev_step = bool(resume_rec)
         prev_mode_tag = "the saved run" if resume_rec else ""
         for pi, plan in enumerate(plans):
+            service._check_cancel()
+            service._public_control_point(run_id)
             bench = plan["bench"]
             bid = plan["bid"]
             title = bench["title"]
@@ -660,6 +670,8 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
             try:
                 _sync_parent("running")
                 for sm_idx, sm in enumerate(step_modes, 1):
+                    service._check_cancel()
+                    service._public_control_point(run_id)
                     ent = step_entries[sm]
                     if ent.get("state") == "complete":
                         have_prev_step = True
@@ -698,7 +710,7 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                     if full_stack:
                         try:
                             ent["stack_load"] = service._warm_stack_mode(sm, defs["modes"][sm], child_record["timings"])
-                        except BenchmarkCancelled:
+                        except (BenchmarkCancelled, PublicBenchPaused, PublicBenchStopped):
                             raise
                         except Exception as ex:
                             err = (f"all benchmarks: {title} Mode {sm} failed while loading its parts: "
@@ -729,6 +741,7 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                     with open(child_dir / "responses.jsonl", "a", encoding="utf-8") as resp_f:
                         for it in fresh:
                             service._check_cancel()
+                            service._public_control_point(run_id)
                             messages = pb.build_messages(bid, it)
                             row_stack = None
                             try:
@@ -739,7 +752,7 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                                 else:
                                     content, elapsed_ms, _tm = service._public_chat(
                                         step_model, messages, pb.max_tokens_for(bid), child_record["timings"])
-                            except BenchmarkCancelled:
+                            except (BenchmarkCancelled, PublicBenchPaused, PublicBenchStopped):
                                 raise
                             except Exception as ex:
                                 step_err = ((f"all benchmarks: {title} full stack chat failed for Mode {sm}: {ex} "
@@ -860,6 +873,46 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                 service._save_public_run(run_dir, record)
                 prev_mode_tag = step_modes[-1] if full_stack else "model only"
                 have_prev_step = True
+            except PublicBenchPaused:
+                for sm in step_modes:
+                    ent2 = step_entries[sm]
+                    if ent2.get("state") == "running":
+                        ent2["state"] = "paused"
+                        ent2["error"] = None
+                child_record["state"] = "paused"
+                child_record["error"] = None
+                child_record["score"] = None
+                bp["state"] = "paused"
+                bp["score"] = None
+                bp["error"] = None
+                _sync_child()
+                _sync_parent()
+                service._save_public_run(child_dir, child_record)
+                record = _parent_record("running", None)
+                service._save_public_run(run_dir, record)
+                raise
+            except PublicBenchStopped as se:
+                stop_msg = str(se) or PUBLIC_STOP_MESSAGE
+                for sm in step_modes:
+                    ent2 = step_entries[sm]
+                    if ent2.get("state") == "running":
+                        ent2["state"] = "stopped"
+                        ent2["error"] = stop_msg
+                        ent2["score"] = None
+                        if all_modes:
+                            _set_child_mode_result(ent2, "stopped", stop_msg)
+                child_record["state"] = "stopped"
+                child_record["error"] = stop_msg
+                child_record["score"] = None
+                bp["state"] = "stopped"
+                bp["score"] = None
+                bp["error"] = stop_msg
+                _sync_child()
+                _sync_parent()
+                service._save_public_run(child_dir, child_record)
+                record = _parent_record("running", None)
+                service._save_public_run(run_dir, record)
+                raise
             except BenchmarkCancelled as ce:
                 err = str(ce) or service._cancel_reason()
                 for sm in step_modes:
@@ -904,6 +957,31 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
         record["elapsed_s"] = round(time.perf_counter() - t0, 3)
         record["updated"] = now_iso()
         service._save_public_run(run_dir, record)
+    except PublicBenchPaused:
+        record["state"] = "paused"
+        record["error"] = None
+        record["score"] = None
+        record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+        record["updated"] = now_iso()
+        service._save_public_run(run_dir, record)
+        state = "paused"
+    except PublicBenchStopped as se:
+        unload = service._public_stop_unload()
+        record["stop_unload"] = unload
+        record["score"] = None
+        if unload.get("confirmed_clear"):
+            record["state"] = "stopped"
+            record["error"] = str(se) or PUBLIC_STOP_MESSAGE
+            state = "stopped"
+        else:
+            err = public_stop_unload_error(unload)
+            record["state"] = "failed"
+            record["error"] = err
+            record["unload_unconfirmed"] = True
+            state = "failed"
+        record["elapsed_s"] = round(time.perf_counter() - t0, 3)
+        record["updated"] = now_iso()
+        service._save_public_run(run_dir, record)
     except BenchmarkCancelled as ce:
         err = str(ce) or service._cancel_reason()
         record["state"] = "stopped"
@@ -923,6 +1001,7 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
         state = "failed"
     finally:
         prog.finish(record["state"], record.get("error"))
+        service._public_control_end(run_id)
         with service._active_cond:
             service._active.discard(run_id)
             service._active_gpu.discard(run_id)
@@ -932,9 +1011,14 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
            "progress": service.progress_state(run_id=run_id).get("progress")}
     if state != "complete":
         out["stopped"] = state == "stopped"
+        out["paused"] = state == "paused"
         out["upstream_error"] = state == "failed"
-        out["error"] = (f"All-benchmarks sweep stopped and saved: {record.get('error')}" if state == "stopped"
-                        else f"All-benchmarks sweep failed and was saved as failed: {record.get('error')}")
+        if state == "paused":
+            out["error"] = "All-benchmarks sweep paused and saved; press Resume to continue from the next unsaved item."
+        elif state == "stopped":
+            out["error"] = f"All-benchmarks sweep stopped and saved: {record.get('error')}"
+        else:
+            out["error"] = f"All-benchmarks sweep failed and was saved as failed: {record.get('error')}"
     return out
 
 
