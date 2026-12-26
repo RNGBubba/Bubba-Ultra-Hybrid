@@ -14,7 +14,7 @@ The README scoreboard and chart numbers come from the Phase 2 benchmark log (`lo
 - 256k plain: **19.951**.
 - 256k MTP: **24.219**.
 
-Model-card quality scores, release dates and comparison links: Qwen3.5-4B card https://huggingface.co/Qwen/Qwen3.5-4B (release 2026-03-02) and Gemma 3 card https://ai.google.dev/gemma/docs/core/model_card_3 (release 2025-03-12), both read 2026-12-17; full table above. The Qwen3.5-4B Apache-2.0 licence text is stored in `LICENSES/models/Qwen3.5-4B-APACHE-2.0.txt` (fetched 2026-12-21). Gemma 3 4B is under the Gemma Terms of Use and is not shipped.
+Published base-model model-card quality scores (values published by the base-model maker, not measured on this PC), release dates and comparison links: Qwen3.5-4B card https://huggingface.co/Qwen/Qwen3.5-4B (release 2026-03-02) and Gemma 3 card https://ai.google.dev/gemma/docs/core/model_card_3 (release 2025-03-12), both read 2026-12-17; full table below. The Qwen3.5-4B Apache-2.0 licence text is stored in `LICENSES/models/Qwen3.5-4B-APACHE-2.0.txt` (fetched 2026-12-21). Gemma 3 4B is under the Gemma Terms of Use and is not shipped.
 
 Test-PC numbers used in `README.md` and `START.md` (author's test PC, not requirements):
 
@@ -25,7 +25,7 @@ Test-PC numbers used in `README.md` and `START.md` (author's test PC, not requir
 
 ## What goes here
 
-Only real measured numbers from this PC. Every row names: date, llama.cpp build, quant file, KV cache type, context size, tok/s (tokens per second: output speed), VRAM (GPU memory) and RAM (main memory). Keep all runs, including failed ones. Plain words for these terms are in [[Words List]].
+Only real measured numbers from this PC for speed and service rows. Model-card values in the comparison table below are labelled published base-model values, not measured on this PC and not a Bubba 4B result. Every measured row names: date, llama.cpp build, quant file, KV cache type, context size, tok/s (tokens per second: output speed), VRAM (GPU memory) and RAM (main memory). Keep all runs, including failed ones. Plain words for these terms are in [[Words List]].
 
 Required rows from the plan (`E:\Bubba\GamePlan\00-END-GOAL.md` D1–D8; `01-gameplan.md` §7 Phase 9):
 
@@ -34,19 +34,19 @@ Required rows from the plan (`E:\Bubba\GamePlan\00-END-GOAL.md` D1–D8; `01-gam
 - Ornith (Bubba 9B) at 4k, 32k, 128k and 256k with `q8_0` KV; MTP on and off.
 - Memory pair VRAM change at 4k, and the pair on CPU/RAM at 256k.
 
-## Like-sized model comparison (Bubba 4B, Qwen3.5-4B, Gemma 3 4B)
+## Like-sized model comparison (Bubba 4B measured speed; published base-model quality values)
 
-Added 2026-12-21. Bubba 4B uses the published Qwen3.5-4B weights in the Q4_K_M GGUF file (as downloaded; quantized by its publisher), so its model-card scores are the Qwen3.5-4B card scores; our own measurements exist for speed and service tests only. Every number names its source and date; "not measured" means no number exists for this model here (nothing is invented).
+Added 2026-12-21; updated 2026-12-26. A **model card** is the model maker's official page for a model, with the scores the maker published for it; a **published value** is a number copied from that page, not measured on this PC. The quality columns for Qwen3.5-4B and Gemma 3 4B are those **published base-model values** from their cards, read 2026-12-17; they are not measured on this PC and are never a Bubba 4B result. Bubba 4B uses the published Qwen3.5-4B weights in the Q4_K_M GGUF file (as downloaded; quantized by its publisher); no Bubba 4B quality benchmark score exists yet, so its quality cells say `not measured on this PC`. Bubba 4B quality scores will be filled from a real public benchmark run on this PC. Our own measurements exist for speed and service rows only. Every number names its source and date; "not measured" means no number exists for this model here (nothing is invented).
 
-| Metric | Bubba 4B | Qwen3.5-4B | Gemma 3 4B | Source | Source date | Retrieved date |
+| Metric | Bubba 4B | Qwen3.5-4B (published base-model value) | Gemma 3 4B (published base-model value) | Source | Source date | Retrieved date |
 | --- | --- | --- | --- | --- | --- | --- |
-| MMLU-Pro (model card) | 79.1 (same weights as Qwen3.5-4B) | 79.1 | 43.6% | Qwen3.5-4B card https://huggingface.co/Qwen/Qwen3.5-4B ; Gemma 3 card https://ai.google.dev/gemma/docs/core/model_card_3 | Qwen3.5-4B release 2026-03-02; Gemma 3 release 2025-03-12 | 2026-12-17 |
-| GPQA Diamond (model card) | 76.2 | 76.2 | 30.8% | same | same | 2026-12-17 |
-| LiveCodeBench v6 / LiveCodeBench (model card) | 55.8 (v6) | 55.8 (v6) | 12.6% | same | same | 2026-12-17 |
-| TAU2-Bench (model card) | 79.9 | 79.9 | not measured | same (the Gemma 3 card has no TAU2-Bench number) | same | 2026-12-17 |
-| BFCL-V4 (model card) | 50.3 | 50.3 | not measured | same (the Gemma 3 card has no BFCL-V4 number) | same | 2026-12-17 |
-| AA-LCR (model card) | 57.0 | 57.0 | not measured | same (the Gemma 3 card has no AA-LCR number) | same | 2026-12-17 |
-| LongBench v2 (model card) | 50.0 | 50.0 | not measured | same (the Gemma 3 card has no LongBench v2 number) | same | 2026-12-17 |
+| MMLU-Pro (model card) | not measured on this PC | 79.1 | 43.6% | Qwen3.5-4B card https://huggingface.co/Qwen/Qwen3.5-4B ; Gemma 3 card https://ai.google.dev/gemma/docs/core/model_card_3 | Qwen3.5-4B release 2026-03-02; Gemma 3 release 2025-03-12 | 2026-12-17 |
+| GPQA Diamond (model card) | not measured on this PC | 76.2 | 30.8% | same | same | 2026-12-17 |
+| LiveCodeBench v6 / LiveCodeBench (model card) | not measured on this PC | 55.8 (v6) | 12.6% | same | same | 2026-12-17 |
+| TAU2-Bench (model card) | not measured on this PC | 79.9 | not measured | same (the Gemma 3 card has no TAU2-Bench number) | same | 2026-12-17 |
+| BFCL-V4 (model card) | not measured on this PC | 50.3 | not measured | same (the Gemma 3 card has no BFCL-V4 number) | same | 2026-12-17 |
+| AA-LCR (model card) | not measured on this PC | 57.0 | not measured | same (the Gemma 3 card has no AA-LCR number) | same | 2026-12-17 |
+| LongBench v2 (model card) | not measured on this PC | 50.0 | not measured | same (the Gemma 3 card has no LongBench v2 number) | same | 2026-12-17 |
 | Speed 4k long-read, output tok/s (RTX 3060 12 GB, b13435, Q4_K_M, q8_0 KV, 3-run mean) | 74.73 | not measured as a separate model on this PC (same weights as Bubba 4B) | not measured on this PC | `logs/phase2-benchmarks.txt` / `.json`; section 2 below | machine log 2026-12-17 (vault date 2026-12-18) | 2026-12-21 |
 | Speed 32k long-read, output tok/s | 57.90 | not measured as a separate model on this PC (same weights as Bubba 4B) | not measured on this PC | same | machine log 2026-12-17 (vault date 2026-12-18) | 2026-12-21 |
 | Speed 128k long-read, output tok/s | 32.18 | not measured as a separate model on this PC (same weights as Bubba 4B) | not measured on this PC | same | machine log 2026-12-17 (vault date 2026-12-18) | 2026-12-21 |
