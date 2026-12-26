@@ -58,7 +58,8 @@ Date: 2026-12-26. Pass 93b. No GPU, no model load, no training, no benchmark run
 ## 6. New commits after the rewrite
 
 - `7c9382a93ba45e5ae962426eab8200d3299b5956` Add pass 74b benchmark design and pass 78 fine-tuner honesty reports: scanned first (0 first-name hits and 0 full-name hits in `GamePlan/74b-diagnostic-benchmark-design.md`, 50,405 bytes, and `GamePlan/78-outsider-audit-of-fine-tuner-honesty.md`, 27,755 bytes), then committed on the rewritten history.
-- A second commit adds this report, one line to the Benchmarks vault note and one loop row to `GamePlan/README.md`.
+- `5463d34b98ecf5846e400965a8cf53c645ee9ffe` Record the pass 93b git history rewrite, commit map and backup: adds this report, one line to the Benchmarks vault note and one loop row to `GamePlan/README.md`.
+- A third small commit adds the checks section at the end of this report.
 
 ## 7. Full old-to-new commit map (189 rows)
 
@@ -253,3 +254,9 @@ Date: 2026-12-26. Pass 93b. No GPU, no model load, no training, no benchmark run
 | 187 | f965b15717801e380844bc4915ac47a96c0579ca | 2e42c0448d98d933bf1395f5cb10e1d683cf7d5f | Fix audit F7 to F12 in diagnostic benchmarks |
 | 188 | c21d686f34dff220715fd359d8be37380bdf6f6c | b66befd7d530bde15ff62341b223ab1cc51251ab | Report pass 93 code fixes and re-point shifted audit refs |
 | 189 | 1382f079b19eac2e22266ac68e709c7f5082071d | 1fba00a201711fb0ef0c754be7052c0216bcdb85 | Record pass 93 fixes, new checks and judge skip rule in the Benchmarks note |
+
+## 8. Checks in this session
+
+- `python -B scripts/finetune_bench_test.py`: first run right after the rewrite: FAIL (393/397). Four older fine-tuner checks failed because one dry-run worker stopped at step 16 while `scripts/phase2_vault_check.py` and the history scan ran at the same time (details: step 16, percent 40.0, sessions paused, stopped, stopped; the export refusal followed from the stopped run). On the idle PC the rerun passed: PASS (397/397); all `pb91_*`, `pb92_*` and `pb93_*` checks are True. Logs: `logs\pass93b-finetune-bench-test-fail1.txt`, `logs\pass93b-finetune-bench-test-run2.txt`, `logs\finetune-bench-test.txt`.
+- `python -B scripts/phase2_vault_check.py`: PASS; 47 vault notes, 353 public files scanned, 1,782 log refs checked (0 missing), 0 unresolved wikilinks, 0 forbidden personal name hits, 0 drive-letter restriction hits, 0 control character hits. Logs: `logs\pass93b-vault-check.txt` and `logs\phase2-vault-check.json`.
+- `git status --short`: clean after the record commits (no untracked or changed files).
