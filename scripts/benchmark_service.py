@@ -3495,7 +3495,7 @@ class BenchmarkService:
         except Exception:
             return {}
 
-    def _diag_stack_chat(self, model, messages, max_tokens, timings, mode, session):
+    def _diag_stack_chat(self, model, messages, max_tokens, timings, mode, session, history=None):
         """One diagnostic item through the site's own chat path (self.stack_chat = WebsiteService.chat).
 
         Returns (content, elapsed_ms, info) where info keeps every tool call event (round, name, parsed
@@ -3509,6 +3509,8 @@ class BenchmarkService:
                          if isinstance(m, dict) and m.get("role") == "user").strip()
         body = {"message": text, "model": model, "thinking": True, "tool": "auto",
                 "max_tokens": int(max_tokens), "session": session}
+        if history:
+            body["history"] = [dict(h) for h in history if isinstance(h, dict)]
         try:
             out = self.stack_chat(body)
         except Exception as e:
@@ -3923,6 +3925,11 @@ class BenchmarkService:
             if not st_s4.get("ok"):
                 raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
                                    f"{st_s4.get('bad')}")
+        if suite_id == dg.S5_SUITE_ID:
+            st_s5 = dg.self_test_s5_items(items)
+            if not st_s5.get("ok"):
+                raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
+                                   f"{st_s5.get('bad')}")
         try:
             self._register_run(run_id, False)
         except BenchmarkBusy as e:
@@ -3942,8 +3949,10 @@ class BenchmarkService:
         is_s2 = suite_id == dg.S2_SUITE_ID
         is_s1 = suite_id == dg.S1_SUITE_ID
         is_s4 = suite_id == dg.S4_SUITE_ID
+        is_s5 = suite_id == dg.S5_SUITE_ID
         diag_max = (dg.S2_MAX_TOKENS if is_s2 else
-                    (dg.S1_MAX_TOKENS if is_s1 else (dg.S4_MAX_TOKENS if is_s4 else 512)))
+                    (dg.S1_MAX_TOKENS if is_s1 else (dg.S4_MAX_TOKENS if is_s4 else
+                                                     (dg.S5_MAX_TOKENS if is_s5 else 512))))
         if full_stack and mode == "all":
             mode_name = "All four modes (A, B, C, D)"
             run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, all four modes (A, B, C, D)"
@@ -3972,6 +3981,10 @@ class BenchmarkService:
             if is_s4:
                 prompt_style += ("; each item is a short reasoning prompt with all facts in the prompt, the reply must "
                                  "end with the stated FINAL line, and a gold value that appears only in thinking text is a fail")
+            if is_s5:
+                prompt_style += ("; each item checks verifiable instruction rules in Python plus a fresh generated "
+                                 "content answer, and multi-turn items keep turn 1 as chat history so the rule must "
+                                 "still apply on turn 2")
             ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
                         "config/llama-swap.yaml.")
         elif full_stack:
@@ -3998,6 +4011,10 @@ class BenchmarkService:
             if is_s4:
                 prompt_style += ("; each item is a short reasoning prompt with all facts in the prompt, the reply must "
                                  "end with the stated FINAL line, and a gold value that appears only in thinking text is a fail")
+            if is_s5:
+                prompt_style += ("; each item checks verifiable instruction rules in Python plus a fresh generated "
+                                 "content answer, and multi-turn items keep turn 1 as chat history so the rule must "
+                                 "still apply on turn 2")
             ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
                         "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
                         "auto-picked, that service's tool schemas and tool results to the messages.")
@@ -4021,6 +4038,10 @@ class BenchmarkService:
             if is_s4:
                 prompt_style += ("; each item is a short reasoning prompt with all facts in the prompt, the reply must "
                                  "end with the stated FINAL line, and a gold value that appears only in thinking text is a fail")
+            if is_s5:
+                prompt_style += ("; each item checks verifiable instruction rules in Python plus a fresh generated "
+                                 "content answer, and multi-turn items keep turn 1 as chat history so the rule must "
+                                 "still apply on turn 2")
             ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
         if is_s2:
             settings["code_test_timeout_s"] = dg.S2_TEST_TIMEOUT_S
@@ -4041,6 +4062,16 @@ class BenchmarkService:
                                                     "thinking text (or reasoning content) fails at instruction")
             settings["reasoning_self_test"] = ("before the run starts: a perfect fake scores 100, a guessing fake scores 0 "
                                                "and a thinking-only fake scores 0 on every generated item")
+        if is_s5:
+            settings["instruction_rules"] = ("every instruction rule is checked in Python (one check per rule) and the "
+                                             "content answer must also be correct; every check must pass")
+            settings["instruction_partial_credit"] = ("no partial credit: every item is all-or-nothing (pass 100 or "
+                                                      "fail 0); the design asks for every constraint plus the content check")
+            settings["instruction_multi_turn"] = ("multi-turn items send the first turn as chat history; the rule set "
+                                                  "in turn 1 is not repeated and must still apply on turn 2")
+            settings["instruction_self_test"] = ("before the run starts: a perfect fake scores 100, a rule-breaking fake "
+                                                 "scores 0, a right-content-wrong-format fake scores 0 and a "
+                                                 "right-format-wrong-content fake scores 0 on every generated item")
         record = {
             "format": dg.RUN_FORMAT, "kind": ("diagnostic_sweep" if (full_stack and mode == "all") else "diagnostic"),
             "run_id": run_id, "created": created_iso, "updated": created_iso,
@@ -4079,7 +4110,12 @@ class BenchmarkService:
                                  ("Deterministic exact match on the gold computed by the generator, the stated FINAL "
                                   "line and a no-thinking-only rule (no judge). Not a public benchmark scorer."
                                   if is_s4 else
-                                  "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer.")))},
+                                  ("Deterministic Python instruction rule checks on the reply (forbidden word, exact "
+                                   "count, strict JSON or fixed line format, preamble and sign-off, stated precedence, "
+                                   "cross-turn rule, length limit) plus the content answer check; every rule and the "
+                                   "content must pass (no judge). Not a public benchmark scorer."
+                                   if is_s5 else
+                                   "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer."))))},
             "project_commit": self._git_commit(),
             "diagnostic": {"not_public": True, "note": dg.PLAIN_NOT_PUBLIC,
                            "items_sha256": dg.items_sha256(items),
@@ -4090,7 +4126,9 @@ class BenchmarkService:
                                              if is_s1 else
                                              ("No tool, file or note is written by this suite: each item is a short generated reasoning prompt with all facts in the prompt and a gold answer computed in code."
                                               if is_s4 else
-                                              "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too.")))},
+                                              ("No tool, file or note is written by this suite: each item is a generated instruction-following prompt with a content answer computed in code; multi-turn items send the first turn as chat history."
+                                               if is_s5 else
+                                               "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too."))))},
             "label": label, "resumed_from": int(resume_rec.get("items_done") or 0) if resume_rec else 0,
             "state": "running", "error": None,
             "items_done": 0, "items_total": len(items) * len(modes), "passed": 0, "correct": 0,
@@ -4116,6 +4154,7 @@ class BenchmarkService:
         model_all = record.get("mode_model") or ""
         is_s2 = suite_id == dg.S2_SUITE_ID
         is_s1 = suite_id == dg.S1_SUITE_ID
+        is_s5 = suite_id == dg.S5_SUITE_ID
         item_max_tokens = int((record.get("settings") or {}).get("max_tokens") or 512)
 
         def _key(l):
@@ -4325,15 +4364,18 @@ class BenchmarkService:
                                 answers = []
                                 last_info = {}
                                 total_elapsed = 0
+                                shared_history = bool(it.get("shared_history"))
+                                hist = []
                                 for ti, t_any in enumerate(turn_list):
                                     t_text = t_any.get("text") if isinstance(t_any, dict) else str(t_any)
                                     t_phase = (t_any.get("phase") if isinstance(t_any, dict) else "") or ""
-                                    t_session = f"{session}-t{ti + 1}"
+                                    t_session = session if shared_history else f"{session}-t{ti + 1}"
                                     t_messages = [{"role": "user", "content": str(t_text or "")}]
                                     if full_stack:
                                         try:
                                             content, elapsed_ms, t_info = self._diag_stack_chat(
-                                                model_l, t_messages, item_max_tokens, record["timings"], k, t_session)
+                                                model_l, t_messages, item_max_tokens, record["timings"], k, t_session,
+                                                history=([dict(h) for h in hist] if shared_history and hist else None))
                                         except BenchmarkCancelled:
                                             raise
                                         except Exception as e:
@@ -4351,6 +4393,9 @@ class BenchmarkService:
                                             t_calls.append(cc)
                                             all_calls.append(cc)
                                         t_answer = str(content)
+                                        if shared_history:
+                                            hist.append({"role": "user", "content": str(t_text or "")})
+                                            hist.append({"role": "assistant", "content": t_answer})
                                         turn_rows.append({"turn": ti, "phase": t_phase, "answer": t_answer[:1000],
                                                           "tool_service": t_info.get("tool_service"),
                                                           "auto_reason": t_info.get("auto_reason"),
@@ -4363,7 +4408,8 @@ class BenchmarkService:
                                         last_info = t_info
                                     else:
                                         try:
-                                            content, elapsed_ms, _tm = self._public_chat(model_l, t_messages, item_max_tokens, record["timings"])
+                                            msgs = ([dict(h) for h in hist] + t_messages) if (shared_history and hist) else t_messages
+                                            content, elapsed_ms, _tm = self._public_chat(model_l, msgs, item_max_tokens, record["timings"])
                                         except BenchmarkCancelled:
                                             raise
                                         except Exception as e:
@@ -4372,6 +4418,9 @@ class BenchmarkService:
                                                                              error_kind="route")
                                             break
                                         t_answer = str(content)
+                                        if shared_history:
+                                            hist.append({"role": "user", "content": str(t_text or "")})
+                                            hist.append({"role": "assistant", "content": t_answer})
                                         turn_rows.append({"turn": ti, "phase": t_phase, "answer": t_answer[:1000],
                                                           "tool_service": None, "auto_reason": None,
                                                           "tools_attached": [], "round_count": 1,
@@ -4467,9 +4516,9 @@ class BenchmarkService:
                                                       "sha256": f.get("sha256")}
                                                      for f in (s2x.get("files") or []) if isinstance(f, dict)]
                                 row["gold"] = sc.get("gold")
-                            if is_s1:
+                            if is_s1 or is_s5:
                                 row["turns"] = result.get("turns") or []
-                                row["turn_count"] = result.get("turn_count")
+                                row["turn_count"] = result.get("turn_count") or 1
                     except BenchmarkCancelled:
                         raise
                     except Exception as e:

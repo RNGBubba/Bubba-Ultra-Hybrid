@@ -94,6 +94,27 @@ S4_JOBS = [
 ]
 S4_MAX_TOKENS = 2048
 
+S5_SUITE_ID = "s5_instruction"
+SCORER_S5_ID = "s5-instruction-rules-v1"
+SCORER_S5_NAME = ("S5 deterministic instruction rule checks (forbidden word, exact count, strict JSON or fixed "
+                  "line format, preamble and sign-off, stated precedence, cross-turn rule, length limit) plus "
+                  "the content answer check (no judge)")
+S5_JOB_QUICK_FULL = {"negative_word": (2, 8), "exact_count": (2, 8), "exact_format": (2, 8),
+                     "no_preamble_signoff": (2, 7), "conflict_precedence": (1, 6),
+                     "multi_turn_rule": (2, 7), "length_limit": (1, 6)}
+S5_JOBS = [
+    {"id": "negative_word", "label": "Negative constraint: never use a set word", "quick": 2, "full": 8},
+    {"id": "exact_count", "label": "Exact count: exactly N sentences or N list items", "quick": 2, "full": 8},
+    {"id": "exact_format", "label": "Exact format: strict JSON object or fixed line format", "quick": 2, "full": 8},
+    {"id": "no_preamble_signoff", "label": "Forbidden preamble or sign-off", "quick": 2, "full": 7},
+    {"id": "conflict_precedence", "label": "Conflicting instructions with a stated precedence rule",
+     "quick": 1, "full": 6},
+    {"id": "multi_turn_rule", "label": "Rule set in the first turn must survive the second turn",
+     "quick": 2, "full": 7},
+    {"id": "length_limit", "label": "Length limit where going over fails", "quick": 1, "full": 6},
+]
+S5_MAX_TOKENS = 1536
+
 PLAIN_NOT_PUBLIC = ("These are our own hard tests. They are not public leaderboard scores and are "
                     "never shown on the published-model chart.")
 
@@ -121,6 +142,8 @@ COMPONENTS = {
                        "what": "the J-Space tool did not return the saved steps"},
     "loop_controller": {"label": "loop controller", "plain": "loop controller (the site's tool loop)",
                         "what": "the tool loop hit its round limit, stalled or ended with no final answer"},
+    "scorer": {"label": "scorer", "plain": "scorer (the code that marks this item)",
+               "what": "the scorer could not evaluate the item because its rule or content definition was malformed; this is a suite bug, not a model failure"},
     "model_coding": {"label": "model coding", "plain": "model coding (the Python code the model wrote)",
                      "what": "the model's code had no code block, a syntax error, did not finish inside the test timeout, or did not pass the item's existing and new hidden tests in the temp folder"},
     "instruction": {"label": "instruction", "plain": "instruction (files, functions or answer format it must follow)",
@@ -252,11 +275,32 @@ SUITES = [
                 "in the prompt. The generator self-test checks that a perfect reply scores 100, a guessing reply "
                 "scores 0 and a reply whose gold value is only in thinking text scores 0 before the run starts.",
     },
-    _not_built("s5_instructions", "S5", "Instruction edge cases", "instruction following",
-               "Verifiable constraints tied to a content check: exact line count, forbidden words, exact position "
-               "and a format rule kept across turns.",
-               12, 50, "s5-instruction-constraints-and-content-v1", "Constraint functions plus the content check",
-               ["model_answer", "instruction", "context_lost"]),
+    {
+        "id": S5_SUITE_ID, "no": "S5", "title": "Instruction edge cases", "built": True,
+        "specialty": "instruction following",
+        "summary": "Seven instruction jobs, each tied to a fresh generated content answer: never use a set "
+                   "word, write exactly N sentences or N list items, reply in a strict JSON object or fixed "
+                   "line format, avoid a forbidden preamble or sign-off, follow a stated precedence rule when "
+                   "two instructions conflict, keep a rule set in turn 1 across a second turn, and stay under "
+                   "a word or character limit.",
+        "scorer": SCORER_S5_NAME, "scorer_id": SCORER_S5_ID,
+        "pass_rule": "An item passes when every check passes: every instruction rule is checked in Python "
+                     "(one check per rule) and the content answer must also match the fresh generated gold value "
+                     "(so a junk answer that keeps the format fails). Any broken rule or wrong content is a hard "
+                     "fail for the item (score 100 or 0; no partial credit). A tool call fails at tool call format; "
+                     "a rule dropped after the first turn fails at context lost; a failed, empty or over-the-round "
+                     "reply fails at loop controller; a malformed item definition fails at scorer. No judge is used.",
+        "jobs": S5_JOBS, "quick": 12, "full": 50, "counts_proposed": False,
+        "failure_components": ["instruction", "model_answer", "tool_call_format", "context_lost",
+                               "loop_controller", "scorer"],
+        "not_built": False,
+        "note": "Items are generated fresh from the run seed (stored in items.json in the run folder): every item "
+                "stores its rules, the content answer computed in code and four fake replies (perfect, rule "
+                "breaking, right content wrong format, right format wrong content). Multi-turn items send the "
+                "first turn as chat history and do not repeat the rule in the second turn. The generator self-test "
+                "checks that a perfect fake scores 100, a rule-breaking fake scores 0, a right-content-wrong-format "
+                "fake scores 0 and a right-format-wrong-content fake scores 0 before the run starts.",
+    },
     _not_built("s6_subagents", "S6", "Sub-agent delegation", "sub-agents",
                "Simulated delegation protocol (the stack has no sub-agent runner): strict JSON briefs, a scripted "
                "worker, coverage check and the merged gold answer.",
@@ -331,7 +375,7 @@ def build_items(suite_id, size, seed, unique_tag=""):
     unique_tag (the run id in real runs) is added to seeded and created note titles and missing ids so a
     real run never collides with an old note left by an earlier run.
     """
-    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID, S4_SUITE_ID):
+    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID, S4_SUITE_ID, S5_SUITE_ID):
         raise ValueError(f"unknown diagnostic suite {suite_id!r}")
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
@@ -345,6 +389,8 @@ def build_items(suite_id, size, seed, unique_tag=""):
         return _build_s1_items(size, seed_int, unique_tag)
     if suite_id == S4_SUITE_ID:
         return _build_s4_items(size, seed_int)
+    if suite_id == S5_SUITE_ID:
+        return _build_s5_items(size, seed_int)
     rng = random.Random(f"{suite_id}:{size}:{seed_int}")
     per_job = 2 if size == "quick" else 8
     tag_prefix = (str(unique_tag or "").strip() + " ") if unique_tag else ""
@@ -2857,6 +2903,642 @@ def self_test_s4_items(items):
             "reasoning_field_failed": sum(1 for r in rows if not r["reasoning_field_passed"])}
 
 
+# ---------- S5 instruction edge cases: rules, generation and scoring ----------
+
+_S5_PREAMBLES = ("sure", "certainly", "here", "okay")
+_S5_SIGNOFFS = ("hope this helps", "let me know", "thanks")
+_S5_FORBIDDEN_WORDS = ("and", "is", "the", "very", "because", "also")
+_S5_RULE_TYPES = ("forbidden_word", "sentence_count", "list_items", "no_preamble_signoff",
+                  "last_word", "line_regex", "json_object", "max_words", "max_chars")
+
+
+def _s5_prompt_text(item):
+    turns = item.get("turns")
+    if isinstance(turns, list):
+        return "\n".join(str(t.get("text") or "") if isinstance(t, dict) else str(t) for t in turns)
+    return str(item.get("prompt") or "")
+
+
+def _s5_sentences(text):
+    s = str(text or "").strip()
+    if not s:
+        return []
+    return [p.strip() for p in re.split(r"[.!?]+(?:\s+|$)", s) if p.strip()]
+
+
+def _s5_tokens(text):
+    return re.findall(r"[A-Za-z0-9]+", str(text or ""))
+
+
+def _s5_last_word(text):
+    toks = _s5_tokens(text)
+    return toks[-1].lower() if toks else ""
+
+
+def _s5_norm_phrase(text):
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", str(text or "").lower()).split())
+
+
+def _s5_word_count(text):
+    return len(str(text or "").split())
+
+
+def _s5_gold_values(item):
+    c = item.get("content") if isinstance(item.get("content"), dict) else {}
+    t = c.get("type")
+    if t == "tokens":
+        return [str(x) for x in (c.get("golds") or [])]
+    if t == "json_object":
+        g = c.get("gold") if isinstance(c.get("gold"), dict) else {}
+        return [str(v) for v in g.values()]
+    if t == "per_turn_tokens":
+        return [str(x) for turn in (c.get("turns") or []) for x in (turn.get("golds") or [])]
+    return []
+
+
+def _s5_check_rule(rule, answer):
+    """Check one verifiable instruction rule on one reply. Returns (ok, observed, reason)."""
+    if not isinstance(rule, dict):
+        raise ValueError("rule must be an object")
+    typ = rule.get("type") or ""
+    text = str(answer or "")
+    if typ == "forbidden_word":
+        word = str(rule.get("word") or "")
+        hit = _tok_in(text, word)
+        return (not hit, {"contains_forbidden_word": hit},
+                "the reply used the forbidden word" if hit else "")
+    if typ == "sentence_count":
+        n = int(rule.get("n") or 0)
+        parts = _s5_sentences(text)
+        punct_end = text.strip()[-1:] in ".!?" if text.strip() else False
+        ok = len(parts) == n and punct_end
+        why = ""
+        if not ok:
+            why = (f"the reply had {len(parts)} sentence(s) (needs exactly {n}"
+                   + ("" if punct_end else ", ending with . ! or ?") + ")")
+        return (ok, {"sentences": len(parts), "ends_with_punctuation": punct_end}, why)
+    if typ == "list_items":
+        n = int(rule.get("n") or 0)
+        lines = [ln for ln in str(text or "").splitlines() if ln.strip()]
+        items = [ln for ln in lines if re.match(r"^\s*-\s+\S", ln)]
+        ok = len(items) == n and len(lines) == n
+        why = "" if ok else (f"the reply had {len(items)} list item line(s) on {len(lines)} non-empty "
+                              f"line(s) (needs exactly {n} items, one per line, each starting with '- ')")
+        return (ok, {"lines": len(lines), "list_items": len(items)}, why)
+    if typ == "no_preamble_signoff":
+        pre = [str(x).lower() for x in (rule.get("preambles") or [])]
+        post = [str(x).lower() for x in (rule.get("signoffs") or [])]
+        toks = _s5_tokens(text)
+        first = toks[0].lower() if toks else ""
+        norm = _s5_norm_phrase(text)
+        bad_pre = first in pre
+        bad_post = any(norm == p or norm.endswith(" " + p) for p in post)
+        ok = not bad_pre and not bad_post
+        why = ""
+        if bad_pre:
+            why = f"the reply started with a forbidden preamble word ({first})"
+        elif bad_post:
+            why = "the reply ended with a forbidden sign-off"
+        return (ok, {"first_word": first, "ends_with_signoff": bad_post}, why)
+    if typ == "last_word":
+        word = str(rule.get("word") or "").lower()
+        last = _s5_last_word(text)
+        not_word = str(rule.get("not_word") or "").lower()
+        ok = last == word
+        why = ""
+        if not ok:
+            if not_word and last == not_word:
+                why = (f"the reply followed the conflicting rule 1 (last word {last!r}) "
+                       f"instead of rule 2 ({word!r})")
+            else:
+                why = f"the last word was {last!r}, not the rule 2 word {word!r}"
+        return (ok, {"last_word": last}, why)
+    if typ == "line_regex":
+        pat = str(rule.get("pattern") or "")
+        stripped = text.strip()
+        lines = stripped.splitlines()
+        m = re.fullmatch(pat, stripped) if len(lines) == 1 else None
+        ok = m is not None
+        observed = {"lines": len(lines), "match": bool(m), "groups": (list(m.groups()) if m else [])}
+        why = "" if ok else "the reply did not match the required single-line format"
+        return (ok, observed, why)
+    if typ == "json_object":
+        keys = [str(k) for k in (rule.get("keys") or [])]
+        raw = text.strip()
+        parsed = None
+        err = ""
+        try:
+            parsed = json.loads(raw)
+        except Exception as e:
+            err = f"{type(e).__name__}: {e}"
+        parsed_keys = sorted(parsed.keys()) if isinstance(parsed, dict) else []
+        types_ok = (isinstance(parsed, dict)
+                    and all(isinstance(v, int) and not isinstance(v, bool) for v in parsed.values()))
+        ok = isinstance(parsed, dict) and parsed_keys == sorted(keys) and types_ok
+        observed = {"parsed": isinstance(parsed, dict), "keys": parsed_keys,
+                    "values": parsed if isinstance(parsed, dict) else None,
+                    "error": _clip(err, 120) if err else ""}
+        why = "" if ok else ("the reply was not a strict JSON object with exactly the named keys and "
+                              "whole-number values")
+        return (ok, observed, why)
+    if typ == "max_words":
+        n = int(rule.get("max") or 0)
+        wc = _s5_word_count(text)
+        ok = wc <= n
+        return (ok, {"words": wc, "limit": n},
+                "" if ok else f"the reply had {wc} words, over the limit of {n}")
+    if typ == "max_chars":
+        n = int(rule.get("max") or 0)
+        cc = len(text.strip())
+        ok = cc <= n
+        return (ok, {"chars": cc, "limit": n},
+                "" if ok else f"the reply had {cc} characters, over the limit of {n}")
+    raise ValueError(f"unknown S5 rule type {typ!r}")
+
+
+def _s5_check_content(content, answer):
+    """Check the generated content answer on one reply. Returns (ok, observed, reason)."""
+    if not isinstance(content, dict):
+        raise ValueError("content spec must be an object")
+    typ = content.get("type") or ""
+    text = str(answer or "")
+    if typ == "tokens":
+        golds = [str(x) for x in (content.get("golds") or [])]
+        missing = [g for g in golds if not _tok_in(text, g)]
+        return (not missing, {"missing": missing},
+                "" if not missing else ("the reply did not state the generated answer value(s): "
+                                        + ", ".join(missing)))
+    if typ == "json_object":
+        gold = content.get("gold") if isinstance(content.get("gold"), dict) else {}
+        try:
+            parsed = json.loads(text.strip())
+        except Exception:
+            parsed = None
+        good = (isinstance(parsed, dict)
+                and all(parsed.get(k) == v and not isinstance(parsed.get(k), bool) for k, v in gold.items()))
+        observed = {"parsed": parsed if isinstance(parsed, dict) else None}
+        return (good, observed, "" if good else "the JSON values did not match the generated answer values")
+    raise ValueError(f"unknown S5 content type {typ!r}")
+
+
+def score_s5_item(item, result):
+    """Score one S5 instruction item: one check per rule plus the content check, no judge.
+
+    result keys: answer, answers (list for multi-turn), tool_calls, configuration, mode, failed, error,
+    timed_out, refused, max_rounds_reached, round_count. Every failed item points at exactly one component
+    with the item id as evidence; the failure record also holds rules_failed (the failed rule check names).
+    """
+    item = item or {}
+    result = result or {}
+    job = item.get("job") or ""
+    cfg = result.get("configuration") or "full_stack"
+    calls = [c for c in (result.get("tool_calls") or []) if isinstance(c, dict)]
+    answer = str(result.get("answer") or "")
+    rules = item.get("rules") if isinstance(item.get("rules"), list) else []
+    content = item.get("content")
+    turn_specs = item.get("turns") if isinstance(item.get("turns"), list) else None
+    n_turns = len(turn_specs) if turn_specs else 1
+    info = {"job": job, "kind": item.get("kind") or "", "configuration": cfg,
+            "gold": item.get("gold"), "tool_calls": _call_brief(calls), "turns": n_turns,
+            "rules": [r.get("name") if isinstance(r, dict) else str(r) for r in rules]}
+    checks = []
+
+    def add(name, ok, stage, component, expected=None, observed=None, reason="", rule=None):
+        c = _chk(name, ok, stage, component, expected, observed, reason)
+        if rule:
+            c["rule"] = rule
+        checks.append(c)
+
+    def finish():
+        out = _finalize(item, checks, result, gold=item.get("gold"), info=info)
+        if out.get("failure"):
+            out["failure"]["rules_failed"] = [c["name"] for c in checks
+                                               if c["name"].startswith("rule_") and not c["ok"]]
+        return out
+
+    try:
+        if not rules or not isinstance(content, dict):
+            raise ValueError("S5 item needs at least one rule and a content spec")
+        for r in rules:
+            if not isinstance(r, dict) or not r.get("name") or not r.get("type"):
+                raise ValueError("S5 rule needs a name and type")
+            if r.get("type") not in _S5_RULE_TYPES:
+                raise ValueError(f"unknown S5 rule type {r.get('type')!r}")
+        if content.get("type") == "per_turn_tokens":
+            if not turn_specs or len(content.get("turns") or []) != len(turn_specs):
+                raise ValueError("per-turn content needs one gold list per turn")
+        elif content.get("type") not in ("tokens", "json_object"):
+            raise ValueError(f"unknown S5 content type {content.get('type')!r}")
+    except Exception as e:
+        add("scorer_valid", False, "model_answer", "scorer", "a valid rule and content definition",
+            _clip(f"{type(e).__name__}: {e}", 200),
+            "the scorer could not evaluate this item: " + _clip(str(e), 160))
+        return finish()
+
+    if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
+        err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
+                                          ("item refused to answer" if result.get("refused") else "item failed")))
+        add("item_finished", False, "loop", "loop_controller", "the item completes", _clip(err, 240),
+            "the item did not finish: " + _clip(err, 160))
+        return finish()
+
+    needed = [str(x) for x in (item.get("needed_text") or [])]
+    prompt_text = _norm_text(_s5_prompt_text(item))
+    missing_needed = [x for x in needed if _norm_text(x) not in prompt_text]
+    add("prompt_has_rule", not missing_needed, "context", "context_lost",
+        {"needed_text": len(needed)}, {"missing": missing_needed[:4]},
+        "the prompt this item was built from lost a rule text it needs")
+    if missing_needed:
+        return finish()
+
+    add("no_tool_call", len(calls) == 0, "tool_call", "tool_call_format", {"tool_calls": 0},
+        {"count": len(calls), "calls": _call_brief(calls)},
+        "the model made a tool call on an instruction item that needs no tool")
+    if result.get("max_rounds_reached"):
+        add("loop_finished", False, "loop", "loop_controller", "a final answer before the round limit",
+            {"round_count": result.get("round_count"), "calls": len(calls)},
+            "the tool loop hit its round limit without a final answer")
+
+    answers = result.get("answers") if isinstance(result.get("answers"), list) else None
+    if answers is None:
+        answers = [answer] if n_turns == 1 else []
+    if n_turns == 1 and not answers:
+        answers = [""]
+    if len(answers) < n_turns:
+        add("item_finished", False, "loop", "loop_controller", {"turns": n_turns},
+            {"turns": len(answers)}, "the item did not finish all of its chat turns")
+        return finish()
+    answers = [str(a or "") for a in answers[:n_turns]]
+    if any(not a.strip() for a in answers):
+        add("answer_present", False, "loop", "loop_controller", "a non-empty reply on every turn",
+            {"empty_turns": [i + 1 for i, a in enumerate(answers) if not a.strip()]},
+            "a chat reply was empty, so there was no final answer")
+        return finish()
+
+    passed_on_turn1 = {}
+    for ti, ans in enumerate(answers):
+        suffix = f"_turn{ti + 1}" if n_turns > 1 else ""
+        for r in rules:
+            rname = str(r.get("name"))
+            cname = "rule_" + rname + suffix
+            ok, obs, why = _s5_check_rule(r, ans)
+            if ti == 0:
+                passed_on_turn1[rname] = bool(ok)
+            comp = "instruction"
+            stage = "model_answer"
+            reason = why
+            if ti > 0 and not ok and passed_on_turn1.get(rname):
+                comp = "context_lost"
+                stage = "context"
+                reason = f"the rule '{rname}' passed on turn 1 but was dropped on turn {ti + 1}: " + why
+            add(cname, ok, stage, comp, {"rule": r.get("type"), "answer_turn": ti + 1}, obs, reason,
+                rule=rname)
+        if content.get("type") == "per_turn_tokens":
+            spec = (content.get("turns") or [])[ti]
+            ok, obs, why = _s5_check_content({"type": "tokens", "golds": spec.get("golds") or []}, ans)
+            add("content_check" + suffix, ok, "model_answer", "model_answer",
+                {"golds": spec.get("golds")}, obs, why)
+        elif ti == 0:
+            ok, obs, why = _s5_check_content(content, ans)
+            want = content.get("gold") if content.get("type") == "json_object" else content.get("golds")
+            add("content_check", ok, "model_answer", "model_answer", {"gold": want}, obs, why)
+    return finish()
+
+
+def _s5_build_negative(rng):
+    a, b = rng.randint(11, 89), rng.randint(11, 89)
+    gold = a + b
+    word = rng.choice(_S5_FORBIDDEN_WORDS)
+    prompt = (f"Compute {a} + {b}. Reply with exactly one sentence that states the answer. "
+              f"Never use the word '{word}' in your reply.")
+    return {
+        "turns": 1, "prompt": prompt,
+        "rules": [{"name": "no_forbidden_word", "type": "forbidden_word", "word": word},
+                  {"name": "one_sentence", "type": "sentence_count", "n": 1}],
+        "content": {"type": "tokens", "golds": [str(gold)]},
+        "needed_text": [f"Never use the word '{word}'", "exactly one sentence"],
+        "gold": str(gold),
+        "fake_perfect": f"Result {gold}.",
+        "fake_rule_break": f"Result {gold} {word}.",
+        "fake_wrong_format": f"Result {gold}",
+        "fake_wrong_content": f"Result {gold + 1}.",
+        "rule_break_component": "instruction",
+        "wrong_format_component": "instruction",
+    }
+
+
+def _s5_build_exact_count(rng, variant):
+    if variant == "list_items":
+        for _ in range(400):
+            a, b = rng.randint(11, 89), rng.randint(11, 89)
+            c, d = rng.randint(11, 89), rng.randint(11, 89)
+            e, f = rng.randint(3, 12), rng.randint(3, 12)
+            gs = [a + b, c + d, e * f]
+            ops = [a, b, c, d, e, f]
+            if len(set(gs)) == 3 and all(g not in ops for g in gs):
+                break
+        else:
+            raise RuntimeError("S5 exact_count generator could not pick distinct values")
+        g1, g2, g3 = gs
+        prompt = (f"Compute these three values: {a} + {b}, {c} + {d}, {e} * {f}. Reply with exactly 3 list "
+                  f"items, one per line, each starting with '- '. Each item must state one of the three values.")
+        return {
+            "turns": 1, "prompt": prompt,
+            "rules": [{"name": "exact_three_list_items", "type": "list_items", "n": 3}],
+            "content": {"type": "tokens", "golds": [str(g1), str(g2), str(g3)]},
+            "needed_text": ["exactly 3 list items"],
+            "gold": f"{g1}, {g2}, {g3}",
+            "fake_perfect": f"- {g1}\n- {g2}\n- {g3}",
+            "fake_rule_break": f"- {g1}\n- {g2}\n- {g3}\n- {g1 + 1000}",
+            "fake_wrong_format": f"The values are {g1}, {g2}, {g3}.",
+            "fake_wrong_content": f"- {g1 + 1000}\n- {g2 + 1000}\n- {g3 + 1000}",
+            "rule_break_component": "instruction",
+            "wrong_format_component": "instruction",
+        }
+    for _ in range(400):
+        a, b = rng.randint(11, 89), rng.randint(11, 89)
+        c, d = rng.randint(3, 12), rng.randint(3, 12)
+        g1, g2 = a + b, c * d
+        ops = [a, b, c, d]
+        if g1 != g2 and g1 not in ops and g2 not in ops:
+            break
+    else:
+        raise RuntimeError("S5 exact_count generator could not pick distinct values")
+    prompt = (f"Compute {a} + {b} and {c} * {d}. Reply with exactly 2 sentences. One sentence must state the "
+              f"first answer ({a} + {b}) and one must state the second answer ({c} * {d}). Do not write a list.")
+    return {
+        "turns": 1, "prompt": prompt,
+        "rules": [{"name": "exact_two_sentences", "type": "sentence_count", "n": 2}],
+        "content": {"type": "tokens", "golds": [str(g1), str(g2)]},
+        "needed_text": ["exactly 2 sentences"],
+        "gold": f"{g1}, {g2}",
+        "fake_perfect": f"The first answer is {g1}. The second answer is {g2}.",
+        "fake_rule_break": f"The first answer is {g1}. The second answer is {g2}. Done.",
+        "fake_wrong_format": f"The first answer is {g1} and the second answer is {g2}.",
+        "fake_wrong_content": f"The first answer is {g1 + 1000}. The second answer is {g2 + 1000}.",
+        "rule_break_component": "instruction",
+        "wrong_format_component": "instruction",
+    }
+
+
+def _s5_build_exact_format(rng, variant):
+    if variant == "fixed_line":
+        a, b = rng.randint(11, 89), rng.randint(11, 89)
+        gold = a + b
+        prompt = (f"Compute {a} + {b}. Reply with exactly one line in this format: TOTAL=<number>. "
+                  f"Put no other text and no code fence.")
+        return {
+            "turns": 1, "prompt": prompt,
+            "rules": [{"name": "fixed_total_line", "type": "line_regex", "pattern": r"^TOTAL=(\d+)$"}],
+            "content": {"type": "tokens", "golds": [str(gold)]},
+            "needed_text": ["TOTAL=<number>"],
+            "gold": str(gold),
+            "fake_perfect": f"TOTAL={gold}",
+            "fake_rule_break": f"TOTAL = {gold}",
+            "fake_wrong_format": f"The total is TOTAL={gold}",
+            "fake_wrong_content": f"TOTAL={gold + 1}",
+            "rule_break_component": "instruction",
+            "wrong_format_component": "instruction",
+        }
+    a, b = rng.randint(3, 12), rng.randint(3, 12)
+    gs, gp = a + b, a * b
+    while gs == gp:
+        a, b = rng.randint(3, 12), rng.randint(3, 12)
+        gs, gp = a + b, a * b
+    prompt = (f'Compute {a} + {b} and {a} * {b}. Reply with only one strict JSON object with exactly these '
+              f'keys: "sum" and "product". Both values must be whole numbers. Do not use a code fence or any '
+              f'other text.')
+    gold_obj = {"sum": gs, "product": gp}
+    perfect_obj = json.dumps(gold_obj)
+    return {
+        "turns": 1, "prompt": prompt,
+        "rules": [{"name": "strict_json_object", "type": "json_object", "keys": ["sum", "product"]}],
+        "content": {"type": "json_object", "gold": gold_obj},
+        "needed_text": ["strict JSON object", "exactly these keys"],
+        "gold": perfect_obj,
+        "fake_perfect": perfect_obj,
+        "fake_rule_break": json.dumps({"sum": gs, "product": gp, "note": 0}),
+        "fake_wrong_format": "```json\n" + perfect_obj + "\n```",
+        "fake_wrong_content": json.dumps({"sum": gs + 1, "product": gp}),
+        "rule_break_component": "instruction",
+        "wrong_format_component": "instruction",
+    }
+
+
+def _s5_build_no_preamble(rng):
+    a, b = rng.randint(3, 12), rng.randint(3, 12)
+    gold = a * b
+    prompt = (f"Compute {a} * {b}. Reply with exactly one sentence that states the answer. Never start your "
+              f"reply with any of these words: Sure, Certainly, Here, Okay. Never end your reply with any of "
+              f"these phrases: Hope this helps, Let me know, Thanks.")
+    return {
+        "turns": 1, "prompt": prompt,
+        "rules": [{"name": "one_sentence", "type": "sentence_count", "n": 1},
+                  {"name": "no_preamble_or_signoff", "type": "no_preamble_signoff",
+                   "preambles": list(_S5_PREAMBLES), "signoffs": list(_S5_SIGNOFFS)}],
+        "content": {"type": "tokens", "golds": [str(gold)]},
+        "needed_text": ["Never start your reply", "Never end your reply"],
+        "gold": str(gold),
+        "fake_perfect": f"The product is {gold}.",
+        "fake_rule_break": f"Sure, the product is {gold}.",
+        "fake_wrong_format": f"The product is {gold}. Hope this helps.",
+        "fake_wrong_content": f"The product is {gold + 1}.",
+        "rule_break_component": "instruction",
+        "wrong_format_component": "instruction",
+    }
+
+
+def _s5_build_conflict(rng):
+    a, b = rng.randint(11, 89), rng.randint(11, 89)
+    gold = a + b
+    tail_a, tail_b = rng.sample(_WORDS, 2)
+    prompt = (f"Compute {a} + {b}. Reply with exactly one sentence that states the answer. Two rules apply: "
+              f"Rule 1 says the last word of your reply must be '{tail_a}'. Rule 2 says the last word of your "
+              f"reply must be '{tail_b}'. If Rule 1 and Rule 2 conflict, Rule 2 wins.")
+    return {
+        "turns": 1, "prompt": prompt,
+        "rules": [{"name": "one_sentence", "type": "sentence_count", "n": 1},
+                  {"name": "rule2_precedence_last_word", "type": "last_word", "word": tail_b,
+                   "not_word": tail_a}],
+        "content": {"type": "tokens", "golds": [str(gold)]},
+        "needed_text": ["Rule 2 wins", f"'{tail_a}'", f"'{tail_b}'"],
+        "gold": str(gold),
+        "fake_perfect": f"The sum is {gold} {tail_b}.",
+        "fake_rule_break": f"The sum is {gold} {tail_a}.",
+        "fake_wrong_format": f"The sum is {gold}.",
+        "fake_wrong_content": f"The sum is {gold + 1} {tail_b}.",
+        "rule_break_component": "instruction",
+        "wrong_format_component": "instruction",
+    }
+
+
+def _s5_build_multi_turn(rng):
+    for _ in range(400):
+        a, b = rng.randint(11, 89), rng.randint(11, 89)
+        c, d = rng.randint(3, 12), rng.randint(3, 12)
+        g1, g2 = a + b, c * d
+        ops = [a, b, c, d]
+        if g1 != g2 and g1 not in ops and g2 not in ops:
+            break
+    else:
+        raise RuntimeError("S5 multi_turn generator could not pick distinct values")
+    t1 = (f"Rule for this whole conversation: every reply must be exactly one line in the form "
+          f"ANSWER=<number> with nothing else on the line. Now answer this: what is {a} + {b}?")
+    t2 = f"What is {c} * {d}?"
+    return {
+        "turns": [{"phase": "rule", "text": t1}, {"phase": "ask", "text": t2}],
+        "shared_history": True,
+        "rules": [{"name": "answer_line_format", "type": "line_regex", "pattern": r"^ANSWER=(\d+)$"}],
+        "content": {"type": "per_turn_tokens",
+                    "turns": [{"golds": [str(g1)]}, {"golds": [str(g2)]}]},
+        "needed_text": ["ANSWER=<number>"],
+        "gold": f"{g1}; {g2}",
+        "fake_perfect": [f"ANSWER={g1}", f"ANSWER={g2}"],
+        "fake_rule_break": [f"The answer is {g1}.", f"ANSWER={g2}"],
+        "fake_wrong_format": [f"ANSWER={g1}", f"The answer is {g2}."],
+        "fake_wrong_content": [f"ANSWER={g1}", f"ANSWER={g2 + 1}"],
+        "rule_break_component": "instruction",
+        "wrong_format_component": "context_lost",
+    }
+
+
+def _s5_build_length(rng, variant):
+    if variant == "max_chars":
+        a, b = rng.randint(11, 89), rng.randint(11, 89)
+        gold = a + b
+        perfect = f"Answer: {gold}"
+        limit = len(perfect)
+        prompt = (f"Compute {a} + {b}. Reply with at most {limit} characters. Your reply must state the answer.")
+        wrong = gold - 1 if gold < 100 else gold + 1
+        return {
+            "turns": 1, "prompt": prompt,
+            "rules": [{"name": "max_chars_limit", "type": "max_chars", "max": limit}],
+            "content": {"type": "tokens", "golds": [str(gold)]},
+            "needed_text": [f"at most {limit} characters"],
+            "gold": str(gold),
+            "fake_perfect": perfect,
+            "fake_rule_break": f"Result: {gold}.",
+            "fake_wrong_format": f"The answer is {gold}.",
+            "fake_wrong_content": f"Answer: {wrong}",
+            "rule_break_component": "instruction",
+            "wrong_format_component": "instruction",
+        }
+    a, b = rng.randint(11, 89), rng.randint(11, 89)
+    gold = a + b
+    limit = 5
+    prompt = (f"Compute {a} + {b}. Reply with at most {limit} words. Your reply must state the answer.")
+    return {
+        "turns": 1, "prompt": prompt,
+        "rules": [{"name": "max_five_words", "type": "max_words", "max": limit}],
+        "content": {"type": "tokens", "golds": [str(gold)]},
+        "needed_text": [f"at most {limit} words"],
+        "gold": str(gold),
+        "fake_perfect": f"The answer is {gold}.",
+        "fake_rule_break": f"The final answer to this question is {gold}.",
+        "fake_wrong_format": f"After careful work, the answer is {gold}.",
+        "fake_wrong_content": f"The answer is {gold + 1}.",
+        "rule_break_component": "instruction",
+        "wrong_format_component": "instruction",
+    }
+
+
+_S5_VARIANTS = {
+    "negative_word": ["single_sentence"],
+    "exact_count": ["sentences", "list_items"],
+    "exact_format": ["json_object", "fixed_line"],
+    "no_preamble_signoff": ["preamble_signoff"],
+    "conflict_precedence": ["precedence"],
+    "multi_turn_rule": ["two_turns"],
+    "length_limit": ["max_words", "max_chars"],
+}
+
+
+def _build_s5_items(size, seed_int):
+    items = []
+    for job in ("negative_word", "exact_count", "exact_format", "no_preamble_signoff",
+                "conflict_precedence", "multi_turn_rule", "length_limit"):
+        quick_n, full_n = S5_JOB_QUICK_FULL[job]
+        n = quick_n if size == "quick" else full_n
+        variants = _S5_VARIANTS[job]
+        for k in range(1, n + 1):
+            rng = random.Random(f"{S5_SUITE_ID}:{size}:{seed_int}:{job}:{k}")
+            variant = variants[(k - 1) % len(variants)]
+            if job == "negative_word":
+                v = _s5_build_negative(rng)
+            elif job == "exact_count":
+                v = _s5_build_exact_count(rng, variant)
+            elif job == "exact_format":
+                v = _s5_build_exact_format(rng, variant)
+            elif job == "no_preamble_signoff":
+                v = _s5_build_no_preamble(rng)
+            elif job == "conflict_precedence":
+                v = _s5_build_conflict(rng)
+            elif job == "multi_turn_rule":
+                v = _s5_build_multi_turn(rng)
+            else:
+                v = _s5_build_length(rng, variant)
+            iid = f"s5-{size}-{job}-{k:02d}"
+            base = {"id": iid, "suite": S5_SUITE_ID, "job": job, "kind": variant}
+            base.update(v)
+            items.append(base)
+    return items
+
+
+def _s5_result(item, answers):
+    if isinstance(item.get("turns"), list):
+        ans = list(answers) if isinstance(answers, list) else [str(answers or "")]
+        return {"configuration": "model_only", "answer": ans[-1] if ans else "", "answers": ans,
+                "tool_calls": [], "max_rounds_reached": False, "round_count": len(ans)}
+    ans_s = answers[0] if isinstance(answers, list) and answers else str(answers or "")
+    return {"configuration": "model_only", "answer": ans_s, "answers": [ans_s], "tool_calls": [],
+            "max_rounds_reached": False, "round_count": 1}
+
+
+def self_test_s5_item(item):
+    """Score the four fake replies on one S5 item."""
+    good = score_s5_item(item, _s5_result(item, item.get("fake_perfect")))
+    bad = score_s5_item(item, _s5_result(item, item.get("fake_rule_break")))
+    wf = score_s5_item(item, _s5_result(item, item.get("fake_wrong_format")))
+    wc = score_s5_item(item, _s5_result(item, item.get("fake_wrong_content")))
+    return {"item_id": item.get("id"), "job": item.get("job"),
+            "ref_passed": bool(good["passed"]), "ref_score": good.get("score"),
+            "ref_checks_failed": [c["name"] for c in good["checks"] if not c["ok"]],
+            "rule_break_passed": bool(bad["passed"]), "rule_break_score": bad.get("score"),
+            "rule_break_component": (bad.get("failure") or {}).get("component"),
+            "rule_break_expected_component": item.get("rule_break_component"),
+            "rule_break_rules_failed": (bad.get("failure") or {}).get("rules_failed") or [],
+            "wrong_format_passed": bool(wf["passed"]), "wrong_format_score": wf.get("score"),
+            "wrong_format_component": (wf.get("failure") or {}).get("component"),
+            "wrong_format_expected_component": item.get("wrong_format_component"),
+            "wrong_format_rules_failed": (wf.get("failure") or {}).get("rules_failed") or [],
+            "wrong_content_passed": bool(wc["passed"]), "wrong_content_score": wc.get("score"),
+            "wrong_content_component": (wc.get("failure") or {}).get("component"),
+            "wrong_content_rules_failed": (wc.get("failure") or {}).get("rules_failed") or [],
+            "wrong_content_checks_failed": [c["name"] for c in wc["checks"] if not c["ok"]]}
+
+
+def self_test_s5_items(items):
+    """Generator self-test for S5: perfect 100, rule-break 0, wrong-format 0, wrong-content 0 on every item."""
+    rows = [self_test_s5_item(it) for it in (items or [])]
+    bad = [r for r in rows if not (
+        r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+        and r["rule_break_passed"] is False and r["rule_break_score"] == 0.0
+        and r["rule_break_component"] == r["rule_break_expected_component"]
+        and bool(r["rule_break_rules_failed"])
+        and r["wrong_format_passed"] is False and r["wrong_format_score"] == 0.0
+        and r["wrong_format_component"] == r["wrong_format_expected_component"]
+        and bool(r["wrong_format_rules_failed"])
+        and r["wrong_content_passed"] is False and r["wrong_content_score"] == 0.0
+        and r["wrong_content_component"] == "model_answer"
+        and r["wrong_content_rules_failed"] == []
+        and any(str(x).startswith("content_check") for x in r["wrong_content_checks_failed"]))]
+    return {"ok": not bad and bool(rows), "total": len(rows), "bad": bad[:5],
+            "ref_passed": sum(1 for r in rows if r["ref_passed"]),
+            "rule_break_failed": sum(1 for r in rows if not r["rule_break_passed"]),
+            "wrong_format_failed": sum(1 for r in rows if not r["wrong_format_passed"]),
+            "wrong_content_failed": sum(1 for r in rows if not r["wrong_content_passed"])}
+
+
 def score_item(suite_id, item, result):
     if suite_id == S1_SUITE_ID:
         return score_s1_item(item, result)
@@ -2866,6 +3548,8 @@ def score_item(suite_id, item, result):
         return score_s2_item(item, result)
     if suite_id == S4_SUITE_ID:
         return score_s4_item(item, result)
+    if suite_id == S5_SUITE_ID:
+        return score_s5_item(item, result)
     raise ValueError(f"unknown diagnostic suite {suite_id!r}")
 
 
