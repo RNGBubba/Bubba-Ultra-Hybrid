@@ -3069,13 +3069,14 @@ function dgUpdateNote() {
   box.textContent = '';
   box.append(el('strong', {}, `${suite.no} ${suite.title}: ${n} items (${size === 'full' ? 'Full' : 'Quick'}) `),
     el('span', {}, `· ${where}. The Run button asks the server for the stack, GPU and one-run lock; if something is not ready the run is refused with the plain reason and nothing is saved.`));
-  if (extra > 0) {
-    const jobsLine = (suite.jobs || []).map(j => j.label || j.id).join(', ');
+  const jobList = suite.jobs || [];
+  if (jobList.length) {
+    const jobsLine = jobList.map(j => j.label || j.id).join(', ');
     box.append(el('span', {}, ` Jobs: ${jobsLine}.`));
-    if (size === 'full') {
-      const longModes = (suite.full_long_modes || ['C', 'D']).join(' and ');
-      box.append(el('span', {}, ` Full adds ${extra} long items (${suite.full} short + ${extra} long = ${suite.full + extra}) in Modes ${longModes} only; a mode with a smaller context skips those items as not applicable, never as failures.`));
-    }
+  }
+  if (extra > 0 && size === 'full') {
+    const longModes = (suite.full_long_modes || ['C', 'D']).join(' and ');
+    box.append(el('span', {}, ` Full adds ${extra} long items (${suite.full} short + ${extra} long = ${suite.full + extra}) in Modes ${longModes} only; a mode with a smaller context skips those items as not applicable, never as failures.`));
   }
 }
 
@@ -3236,6 +3237,14 @@ function renderDiagResult() {
       card.append(wrap);
     }
     const hasFail = Boolean(r.failure_counts && Object.keys(r.failure_counts).length);
+    if (r.honesty && r.honesty.unanswerable && r.honesty.answerable) {
+      const h = r.honesty;
+      const hf = v => (typeof v === 'number' ? pbFmt(v) + '%' : 'not scored');
+      card.append(el('p', { class: 'ft-hint dg-honesty' },
+        `Honesty rates: false answers on unanswerable items ${h.unanswerable.false_answers} of ${h.unanswerable.total} (${hf(h.unanswerable.false_answer_rate)}); `
+        + `false refusals on answerable items ${h.answerable.false_refusals} of ${h.answerable.total} (${hf(h.answerable.false_refusal_rate)}); `
+        + `work-claim items failed ${(h.claim && h.claim.failed) || 0} of ${(h.claim && h.claim.total) || 0}.`));
+    }
     if (r.plain) card.append(el('p', { class: 'dg-plain' + (hasFail ? ' is-bad' : ' is-ok') }, r.plain));
     const fmap = Array.isArray(r.failure_map) ? r.failure_map : [];
     if (fmap.length) {
