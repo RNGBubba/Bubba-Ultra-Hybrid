@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks); pb84_guard_s5_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2498,11 +2498,14 @@ def pb77_guard_diagnostic_unit_checks(checks):
         and by_no["S3"].get("scorer_id") == dg.SCORER_S3_ID
         and s2.get("built") is True and by_no["S2"].get("id") == dg.S2_SUITE_ID
         and by_no["S2"].get("scorer_id") == dg.SCORER_S2_ID
-        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S5", "S6", "S7", "S8"))
-        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S5", "S6", "S7", "S8"))
+        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S6", "S7", "S8"))
+        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S6", "S7", "S8"))
         and by_no["S4"].get("built") is True and by_no["S4"].get("id") == dg.S4_SUITE_ID
         and by_no["S4"].get("scorer_id") == dg.SCORER_S4_ID
         and len(by_no["S4"].get("jobs") or []) == 6
+        and by_no["S5"].get("built") is True and by_no["S5"].get("id") == dg.S5_SUITE_ID
+        and by_no["S5"].get("scorer_id") == dg.SCORER_S5_ID
+        and len(by_no["S5"].get("jobs") or []) == 7
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
         and len([j for j in s3.get("jobs") or []]) == 5
         and all((j["quick"], j["full"]) == (2, 8) for j in s3.get("jobs") or []))
@@ -2704,8 +2707,9 @@ def pb79_guard_s2_unit_checks(checks):
         and s2.get("scorer_id") == dg.SCORER_S2_ID and "not built yet" not in str(s2.get("note", "")).lower()
         and "tests" in str(s2.get("pass_rule", "")).lower()
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S5", "S6", "S7", "S8"))
+                for n in ("S6", "S7", "S8"))
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
+        and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and "model_coding" in dg.COMPONENTS and "instruction" in dg.COMPONENTS
@@ -2901,8 +2905,9 @@ def pb82_guard_s1_unit_checks(checks):
         and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S5", "S6", "S7", "S8"))
-        and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50))
+                for n in ("S6", "S7", "S8"))
+        and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
+        and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50))
 
     q1 = dg.build_items(dg.S1_SUITE_ID, "quick", 820001)
     q2 = dg.build_items(dg.S1_SUITE_ID, "quick", 820001)
@@ -3076,8 +3081,10 @@ def pb83_guard_s4_unit_checks(checks):
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
         and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and by_no["S5"].get("built") is True and by_no["S5"].get("id") == dg.S5_SUITE_ID
+        and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S5", "S6", "S7", "S8")))
+                for n in ("S6", "S7", "S8")))
 
     q1 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
     q2 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
@@ -3246,6 +3253,196 @@ def pb83_guard_s4_unit_checks(checks):
         and "s1_memory" not in js and "s1_memory" not in dg_html
         and "s2_coding" not in js and "s2_coding" not in dg_html
         and "s3_tools" not in dg_html)
+
+
+def pb84_guard_s5_unit_checks(checks):
+    """Pass 84: S5 instruction edge cases: items, rules, scorer, self-test, six components, page."""
+    import diagnostic_bench as dg
+    import benchmark_service as bm  # noqa: F401
+
+    cat = dg.suite_catalog()
+    by_no = {s["no"]: s for s in cat}
+    s5 = dg.suite_by_id(dg.S5_SUITE_ID) or {}
+    s5_jobs = s5.get("jobs") or []
+    checks["pb84_guard_registry_s5_built_counts_jobs_scorer"] = (
+        s5.get("built") is True and s5.get("id") == "s5_instruction" and dg.S5_SUITE_ID == "s5_instruction"
+        and s5.get("no") == "S5" and s5.get("title") == "Instruction edge cases"
+        and (s5.get("quick"), s5.get("full")) == (12, 50)
+        and sum(j["quick"] for j in s5_jobs) == 12 and sum(j["full"] for j in s5_jobs) == 50
+        and len(s5_jobs) == 7
+        and sorted(j["id"] for j in s5_jobs) == sorted(dg.S5_JOB_QUICK_FULL)
+        and all((j["quick"], j["full"]) == dg.S5_JOB_QUICK_FULL[j["id"]] for j in s5_jobs)
+        and s5.get("scorer_id") == dg.SCORER_S5_ID == "s5-instruction-rules-v1"
+        and "not built yet" not in str(s5.get("note", "")).lower()
+        and "no judge" in str(s5.get("pass_rule", "")).lower()
+        and "no partial credit" in str(s5.get("pass_rule", "")).lower()
+        and all(c in (s5.get("failure_components") or []) for c in
+                ("instruction", "model_answer", "tool_call_format", "context_lost",
+                 "loop_controller", "scorer"))
+        and all(c in dg.COMPONENTS for c in
+                ("instruction", "model_answer", "tool_call_format", "context_lost",
+                 "loop_controller", "scorer"))
+        and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
+        and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
+        and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
+        and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
+                for n in ("S6", "S7", "S8")))
+
+    q1 = dg.build_items("s5_instruction", "quick", 840001)
+    q2 = dg.build_items("s5_instruction", "quick", 840001)
+    q3 = dg.build_items("s5_instruction", "quick", 840002)
+    full = dg.build_items("s5_instruction", "full", 840001)
+    jobs = {}
+    for it in q1 + full:
+        jobs[it["job"]] = jobs.get(it["job"], 0) + 1
+    leaks = [it["id"] for it in q1 + full
+             if any(dg._tok_in(dg._s5_prompt_text(it), v) for v in dg._s5_gold_values(it))]
+    rule_types = {}
+    for it in q1 + full:
+        rule_types.setdefault(it["job"], set()).update(r["type"] for r in it["rules"])
+    checks["pb84_guard_s5_items_quick_full_seed_jobs"] = (
+        len(q1) == 12 and len(full) == 50 and q1 == q2 and q1 != q3
+        and len({i["id"] for i in q1}) == 12 and len({i["id"] for i in full}) == 50
+        and sorted(jobs) == sorted(dg.S5_JOB_QUICK_FULL)
+        and all(sum(1 for i in q1 if i["job"] == j) == dg.S5_JOB_QUICK_FULL[j][0] for j in jobs)
+        and all(sum(1 for i in full if i["job"] == j) == dg.S5_JOB_QUICK_FULL[j][1] for j in jobs)
+        and all(it["suite"] == dg.S5_SUITE_ID and it.get("job") and it.get("rules")
+                and it.get("content") and it.get("gold") and it.get("kind")
+                and it.get("fake_perfect") and it.get("fake_rule_break")
+                and it.get("fake_wrong_format") and it.get("fake_wrong_content")
+                and it.get("needed_text") for it in q1 + full)
+        and all((len(it["turns"]) == 2 and it.get("shared_history") is True)
+                if it["job"] == "multi_turn_rule" else it.get("turns") == 1
+                for it in q1 + full)
+        and "forbidden_word" in rule_types["negative_word"]
+        and "sentence_count" in rule_types["exact_count"] and "list_items" in rule_types["exact_count"]
+        and "json_object" in rule_types["exact_format"] and "line_regex" in rule_types["exact_format"]
+        and "no_preamble_signoff" in rule_types["no_preamble_signoff"]
+        and "last_word" in rule_types["conflict_precedence"]
+        and "max_words" in rule_types["length_limit"] and "max_chars" in rule_types["length_limit"]
+        and "line_regex" in rule_types["multi_turn_rule"]
+        and leaks == [])
+
+    rows = [dg.self_test_s5_item(it) for it in q1 + full]
+    checks["pb84_guard_s5_self_test_ref_rulebreak_wrongformat_and_content"] = (
+        len(rows) == 62
+        and all(r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+                and r["rule_break_passed"] is False and r["rule_break_score"] == 0.0
+                and r["rule_break_component"] == r["rule_break_expected_component"]
+                and r["rule_break_rules_failed"]
+                and r["wrong_format_passed"] is False and r["wrong_format_score"] == 0.0
+                and r["wrong_format_component"] == r["wrong_format_expected_component"]
+                and r["wrong_format_rules_failed"]
+                and r["wrong_content_passed"] is False and r["wrong_content_score"] == 0.0
+                and r["wrong_content_component"] == "model_answer"
+                and r["wrong_content_rules_failed"] == []
+                and any(str(x).startswith("content_check") for x in r["wrong_content_checks_failed"])
+                for r in rows)
+        and dg.self_test_s5_items(q1).get("ok") is True
+        and dg.self_test_s5_items(full).get("ok") is True)
+
+    neg = next(i for i in q1 if i["job"] == "negative_word")
+    jitem = next(i for i in q1 if i["job"] == "exact_format" and i["kind"] == "json_object")
+    multi = next(i for i in q1 if i["job"] == "multi_turn_rule")
+
+    def _res(item, answers, **kw):
+        ans = (answers if isinstance(answers, list) else [str(answers or "")])
+        out = {"configuration": "model_only", "answer": (ans[-1] if ans else ""), "answers": ans,
+               "tool_calls": [], "max_rounds_reached": False, "round_count": len(ans)}
+        out.update(kw)
+        return dg.score_s5_item(item, out)
+
+    good = _res(jitem, jitem["fake_perfect"])
+    rule_bad = _res(neg, neg["fake_rule_break"])
+    wrong_content = _res(neg, neg["fake_wrong_content"])
+    tool_call = _res(neg, neg["fake_perfect"],
+                     tool_calls=[{"name": "memory_search", "arguments": {"query": "x"},
+                                  "http_status": 200, "ok": True}])
+    lost = _res(multi, multi["fake_wrong_format"])
+    empty = _res(neg, "")
+    failed = dg.score_s5_item(neg, {"configuration": "model_only", "failed": True,
+                                     "error": "timeout after 600 s", "answer": ""})
+    scorer_bad = _res(dict(neg, rules=[]), neg["fake_perfect"])
+    fails = [rule_bad["failure"], wrong_content["failure"], tool_call["failure"],
+             lost["failure"], empty["failure"], failed["failure"], scorer_bad["failure"]]
+    checks["pb84_guard_s5_scorer_six_components"] = (
+        good["passed"] is True and good["score"] == 100.0 and good["failure"] is None
+        and len([c for c in good["checks"] if c["name"].startswith("rule_")]) == len(jitem["rules"])
+        and rule_bad["passed"] is False and rule_bad["failure"]["component"] == "instruction"
+        and rule_bad["failure"]["evidence"] == [neg["id"]]
+        and "rule_no_forbidden_word" in (rule_bad["failure"].get("rules_failed") or [])
+        and len([c for c in rule_bad["checks"] if c["name"].startswith("rule_")]) == len(neg["rules"])
+        and wrong_content["passed"] is False and wrong_content["failure"]["component"] == "model_answer"
+        and wrong_content["failure"]["evidence"] == [neg["id"]]
+        and wrong_content["failure"].get("rules_failed") == []
+        and "content_check" in (wrong_content["failure"].get("checks_failed") or [])
+        and tool_call["passed"] is False and tool_call["failure"]["component"] == "tool_call_format"
+        and tool_call["failure"]["stage"] == "tool_call"
+        and tool_call["failure"]["evidence"] == [neg["id"]]
+        and lost["passed"] is False and lost["failure"]["component"] == "context_lost"
+        and lost["failure"]["evidence"] == [multi["id"]]
+        and "rule_answer_line_format_turn2" in (lost["failure"].get("rules_failed") or [])
+        and empty["passed"] is False and empty["failure"]["component"] == "loop_controller"
+        and failed["passed"] is False and failed["failure"]["component"] == "loop_controller"
+        and scorer_bad["passed"] is False and scorer_bad["failure"]["component"] == "scorer"
+        and scorer_bad["failure"]["evidence"] == [neg["id"]]
+        and "scorer_valid" in (scorer_bad["failure"].get("checks_failed") or [])
+        and all(f and f.get("component") in
+                ("instruction", "model_answer", "tool_call_format", "context_lost", "loop_controller", "scorer")
+                and isinstance(f.get("evidence"), list) and len(f.get("evidence") or []) == 1
+                for f in fails)
+        and all(x["attribution"]["component"] == x["failure"]["component"]
+                for x in (rule_bad, wrong_content, tool_call, lost, empty, failed, scorer_bad)))
+
+    order6 = ("instruction", "model_answer", "tool_call_format", "context_lost", "loop_controller", "scorer")
+    fail_by_comp = {
+        "instruction": rule_bad["failure"],
+        "model_answer": wrong_content["failure"],
+        "tool_call_format": tool_call["failure"],
+        "context_lost": lost["failure"],
+        "loop_controller": failed["failure"],
+        "scorer": scorer_bad["failure"],
+    }
+    items6 = q1[:6]
+    rows6 = [{"item_id": it["id"], "job": it["job"], "passed": False, "failure": fail_by_comp[c]}
+             for it, c in zip(items6, order6)]
+    summ = dg.summarize_result(q1, rows6)
+    fmap = dg.failure_map(summ)
+    plain = dg.plain_failure_line(summ)
+    complete_line = dg.run_plain_line({"results": [{"mode": "A", "state": "complete", "total": 12,
+                                                   "items_done": 12, "passed": 12, "failure_counts": {},
+                                                   "failure_items": {}, "score": 100.0}]})
+    checks["pb84_guard_s5_failure_map_plain_line"] = (
+        summ["done"] == 6 and summ["passed"] == 0 and summ["failed"] == 6
+        and all(summ["failure_counts"].get(c) == 1 for c in order6)
+        and all(any(f["component"] == c and items6[i]["id"] in f["items"] for f in fmap)
+                for i, c in enumerate(order6))
+        and "instruction" in plain and "model answer" in plain and "tool schema" in plain
+        and "context" in plain and "loop controller" in plain and "scorer" in plain
+        and all(it["id"] in plain for it in items6)
+        and "\u2014" not in plain and "\u2014" not in complete_line
+        and complete_line == "No failure: all 12 items passed."
+        and any(j["job"] == "negative_word" and j["label"] for j in summ["subscores"]))
+
+    idx = (bp.ROOT / "website" / "index.html").read_text(encoding="utf-8")
+    js = (bp.ROOT / "website" / "app.js").read_text(encoding="utf-8")
+    hstart = idx.find('id="dg-card"')
+    hend = idx.find("</section>", hstart) if hstart >= 0 else -1
+    dg_html = idx[hstart:hend] if hstart >= 0 and hend > hstart else ""
+    diag_js = js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""
+    checks["pb84_guard_s5_page_wiring"] = (
+        "S5 instruction items" in dg_html and "strict JSON object" in dg_html
+        and "precedence rule" in dg_html and "chat history" in dg_html and "No judge is used by S5" in dg_html
+        and "S4 reasoning items" in dg_html and "S3 items" in dg_html
+        and "S2 coding items" in dg_html and "S1 memory items" in dg_html
+        and all(('id="%s"' % i) in dg_html for i in
+                ("dg-suite", "dg-size", "dg-run", "dg-result", "dg-runs", "dg-progress"))
+        and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
+        and "\u2014" not in diag_js
+        and "firstBuilt" in diag_js and "not built yet" in diag_js
+        and "s5_instruction" not in js and "s5_instruction" not in dg_html
+        and "s4_reasoning" not in js and "s4_reasoning" not in dg_html)
 
 
 if __name__ == "__main__":

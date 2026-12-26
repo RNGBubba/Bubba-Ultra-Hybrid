@@ -8625,7 +8625,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _before77 = sorted(p.name for p in s77a.public_runs_dir.iterdir()) if s77a.public_runs_dir.is_dir() else []
             refused77 = False
             try:
-                s77a.start_diagnostic_run({"suite": "s5_instructions", "size": "quick",
+                s77a.start_diagnostic_run({"suite": "s6_subagents", "size": "quick",
                                            "configuration": "full_stack", "mode": "A"})
             except ValueError as e:
                 refused77 = "not built yet" in str(e)
@@ -9656,8 +9656,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full") == 40 for x in (st82a.get("suites") or []))
                and any(x.get("no") == "S4" and x.get("built") is True and x.get("quick") == 12
                        and x.get("full") == 50 for x in (st82a.get("suites") or []))
+               and any(x.get("no") == "S5" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 50 for x in (st82a.get("suites") or []))
                and all(x.get("built") is False for x in (st82a.get("suites") or [])
-                       if x.get("no") in ("S5", "S6", "S7", "S8"))
+                       if x.get("no") in ("S6", "S7", "S8"))
                and st82a.get("not_public") is True
                and ((st82a.get("latest") or {}).get("s1_memory") or {}).get("A", {}).get("score") == 100.0,
                {"score": rec82a.get("score"), "rows": len(lines82a), "calls": cnt82a["n"],
@@ -9940,8 +9942,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full") == 40 for x in (st83a.get("suites") or []))
                and any(x.get("no") == "S4" and x.get("built") is True and x.get("quick") == 12
                        and x.get("full") == 50 and len(x.get("jobs") or []) == 6 for x in (st83a.get("suites") or []))
+               and any(x.get("no") == "S5" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 50 for x in (st83a.get("suites") or []))
                and all(x.get("built") is False for x in (st83a.get("suites") or [])
-                       if x.get("no") in ("S5", "S6", "S7", "S8"))
+                       if x.get("no") in ("S6", "S7", "S8"))
                and all(c in (dg83.COMPONENTS or {}) for c in
                        ("model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
                         "context_lost", "loop_controller"))
@@ -10043,6 +10047,298 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         except Exception as e83:
             ck("pb83_no_exception", False, {"error": f"{type(e83).__name__}: {e83}"})
             res["pb83_traceback"] = traceback.format_exc()
+
+        # ===== pass 84: diagnostic suite S5 instruction edge cases (fake model, no service calls) =====
+        try:
+            import diagnostic_bench as dg84
+            _p84 = TEST_DIR / "pb84"
+            _p84.mkdir(parents=True, exist_ok=True)
+
+            def _mk84(tag, chat84, rid84):
+                s = bm.BenchmarkService(
+                    ROOT, _p84 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p84 / ("pdata-" + tag),
+                    public_runs_dir=_p84 / ("runs-" + tag),
+                    stack_chat=chat84,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test", "primary": "bubba-4b",
+                          "members": ["bubba-4b", "bubba-slot"], "group": "main-4k"}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._new_diag_run_id = lambda: rid84
+                return s
+
+            def _s5_chat(its, mode):
+                fake_key = {"good": "fake_perfect", "rule_break": "fake_rule_break",
+                            "wrong_format": "fake_wrong_format", "wrong_content": "fake_wrong_content"}[mode]
+                mp = {}
+                for it in its:
+                    fv = it[fake_key]
+                    if isinstance(it.get("turns"), list):
+                        keys = [str(t.get("text") or "") for t in it["turns"]]
+                        vals = fv if isinstance(fv, list) else [fv] * len(keys)
+                        for kk, vv in zip(keys, vals):
+                            mp[kk] = vv
+                    else:
+                        mp[str(it["prompt"])] = fv
+                cnt = {"n": 0, "bodies": []}
+
+                def chat(body):
+                    cnt["n"] += 1
+                    msg = str(body.get("message") or "")
+                    cnt["bodies"].append({"message": msg, "history": body.get("history")})
+                    return {"ok": True, "reply": mp[msg], "elapsed_s": 0.02, "tool_calls": [],
+                            "tool_service": None, "tool_note": "", "auto_reason": "no keyword match",
+                            "tools_attached": [], "round_count": 1, "max_rounds_reached": False,
+                            "thinking": True, "cache_prompt": True, "max_tokens": dg84.S5_MAX_TOKENS,
+                            "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+                return chat, cnt
+
+            def _run84(mode, rid, seed=840101):
+                its = dg84.build_items("s5_instruction", "quick", seed)
+                ch, cnt = _s5_chat(its, mode)
+                s = _mk84(f"{mode}-{rid[-4:]}", ch, rid)
+                r = s.start_diagnostic_run({"suite": "s5_instruction", "size": "quick",
+                                            "configuration": "full_stack", "mode": "A", "seed": seed})
+                rd = s.public_runs_dir / rid
+                rows = [json.loads(x) for x in (rd / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+                md = (rd / "run.md").read_text(encoding="utf-8") if (rd / "run.md").is_file() else ""
+                return s, its, r, rows, md, cnt
+
+            # 1. Item list: 12 Quick, 50 Full, seven jobs, fresh seed, no gold value in the prompt.
+            q84 = dg84.build_items("s5_instruction", "quick", 840001)
+            q84b = dg84.build_items("s5_instruction", "quick", 840001)
+            q84c = dg84.build_items("s5_instruction", "quick", 840002)
+            f84 = dg84.build_items("s5_instruction", "full", 840001)
+            jobs84 = {}
+            for it in q84 + f84:
+                jobs84[it["job"]] = jobs84.get(it["job"], 0) + 1
+            leaks84 = [it["id"] for it in q84 + f84
+                       if any(dg84._tok_in(dg84._s5_prompt_text(it), v) for v in dg84._s5_gold_values(it))]
+            rule_types84 = {}
+            for it in q84 + f84:
+                rule_types84.setdefault(it["job"], set()).update(r["type"] for r in it["rules"])
+            ck("pb84_s5_items_quick_full_seed_jobs",
+               len(q84) == 12 and len(f84) == 50 and q84 == q84b and q84 != q84c
+               and len({i["id"] for i in q84}) == 12 and len({i["id"] for i in f84}) == 50
+               and sorted(jobs84) == sorted(dg84.S5_JOB_QUICK_FULL)
+               and all(sum(1 for i in q84 if i["job"] == j) == dg84.S5_JOB_QUICK_FULL[j][0] for j in jobs84)
+               and all(sum(1 for i in f84 if i["job"] == j) == dg84.S5_JOB_QUICK_FULL[j][1] for j in jobs84)
+               and all(it["suite"] == "s5_instruction" and it.get("job") and it.get("rules")
+                       and it.get("content") and it.get("gold") and it.get("kind")
+                       and it.get("fake_perfect") and it.get("fake_rule_break")
+                       and it.get("fake_wrong_format") and it.get("fake_wrong_content")
+                       and it.get("needed_text") for it in q84 + f84)
+               and all((len(it["turns"]) == 2 and it.get("shared_history") is True)
+                       if it["job"] == "multi_turn_rule" else it.get("turns") == 1
+                       for it in q84 + f84)
+               and "forbidden_word" in rule_types84["negative_word"]
+               and "sentence_count" in rule_types84["exact_count"]
+               and "list_items" in rule_types84["exact_count"]
+               and "json_object" in rule_types84["exact_format"]
+               and "line_regex" in rule_types84["exact_format"]
+               and "no_preamble_signoff" in rule_types84["no_preamble_signoff"]
+               and "last_word" in rule_types84["conflict_precedence"]
+               and "max_words" in rule_types84["length_limit"]
+               and "max_chars" in rule_types84["length_limit"]
+               and "line_regex" in rule_types84["multi_turn_rule"]
+               and leaks84 == [],
+               {"quick": len(q84), "full": len(f84), "jobs": jobs84, "leaks": leaks84})
+
+            # 2. Generator self-test: perfect 100, rule-break 0, wrong-format 0, wrong-content 0.
+            st84_rows = [dg84.self_test_s5_item(it) for it in q84 + f84]
+            ck("pb84_s5_self_test_perfect_rulebreak_wrongformat_and_content",
+               len(st84_rows) == 62
+               and all(r["ref_passed"] is True and r["ref_score"] == 100.0
+                       and r["ref_checks_failed"] == []
+                       and r["rule_break_passed"] is False and r["rule_break_score"] == 0.0
+                       and r["rule_break_component"] == r["rule_break_expected_component"]
+                       and r["rule_break_rules_failed"]
+                       and r["wrong_format_passed"] is False and r["wrong_format_score"] == 0.0
+                       and r["wrong_format_component"] == r["wrong_format_expected_component"]
+                       and r["wrong_format_rules_failed"]
+                       and r["wrong_content_passed"] is False and r["wrong_content_score"] == 0.0
+                       and r["wrong_content_component"] == "model_answer"
+                       and r["wrong_content_rules_failed"] == []
+                       and any(str(x).startswith("content_check") for x in r["wrong_content_checks_failed"])
+                       for r in st84_rows)
+               and dg84.self_test_s5_items(q84).get("ok") is True
+               and dg84.self_test_s5_items(f84).get("ok") is True,
+               {"items": len(st84_rows), "all_ref": sum(1 for r in st84_rows if r["ref_passed"]),
+                "rule_break_failed": sum(1 for r in st84_rows if not r["rule_break_passed"]),
+                "wrong_format_failed": sum(1 for r in st84_rows if not r["wrong_format_passed"]),
+                "wrong_content_failed": sum(1 for r in st84_rows if not r["wrong_content_passed"])})
+
+            # 3. Perfect fake through the real runner: 12 of 12, score 100, record and shared history.
+            rid84a = "dg-20261225-170001-84a001"
+            s84a, its84a, r84a, lines84a, md84a, cnt84a = _run84("good", rid84a)
+            rec84a = r84a.get("run") or {}
+            rd84a = s84a.public_runs_dir / rid84a
+            rec_file84a = json.loads((rd84a / "run.json").read_text(encoding="utf-8")) if (rd84a / "run.json").is_file() else {}
+            items_txt84a = (rd84a / "items.json").read_text(encoding="utf-8") if (rd84a / "items.json").is_file() else ""
+            prog84a = (json.loads((rd84a / "progress.json").read_text(encoding="utf-8"))
+                       if (rd84a / "progress.json").is_file() else {})
+            st84a = s84a.diagnostic_bench_state()
+            gold_by_id84 = {it["id"]: it["gold"] for it in its84a}
+            want_calls84 = sum(len(it["turns"]) if isinstance(it.get("turns"), list) else 1 for it in its84a)
+            multi_ids84 = {it["id"] for it in its84a if isinstance(it.get("turns"), list)}
+            single_prompts84 = {str(it["prompt"]) for it in its84a if not isinstance(it.get("turns"), list)}
+            hist_bodies84 = [b for b in cnt84a["bodies"] if b.get("history")]
+            ck("pb84_s5_perfect_fake_run_scores_100_and_record",
+               r84a.get("ok") is True and rec84a.get("state") == "complete"
+               and rec84a.get("items_done") == 12 and rec84a.get("passed") == 12
+               and rec84a.get("score") == 100.0 and len(lines84a) == 12 and cnt84a["n"] == want_calls84
+               and all(r.get("passed") is True and r.get("score") == 100.0 and r.get("failure") is None
+                       and isinstance(r.get("checks"), list) and r.get("checks")
+                       and any(str(c.get("name")).startswith("rule_") for c in r["checks"])
+                       and all(c.get("ok") for c in r["checks"] if str(c.get("name")).startswith("rule_"))
+                       and r.get("tool_calls") == [] and r.get("tool_call_count") == 0
+                       and str(r.get("gold")) == str(gold_by_id84.get(r.get("item_id"))) for r in lines84a)
+               and all(r.get("turn_count") == 2 and len(r.get("turns") or []) == 2
+                       for r in lines84a if r.get("item_id") in multi_ids84)
+               and all(r.get("turn_count") == 1 for r in lines84a if r.get("item_id") not in multi_ids84)
+               and len(hist_bodies84) == 2
+               and all(len(b["history"]) == 2
+                       and [h.get("role") for h in b["history"]] == ["user", "assistant"]
+                       and all(str(h.get("content") or "").strip() for h in b["history"]) for b in hist_bodies84)
+               and all("Rule for this whole conversation" not in b["message"] for b in hist_bodies84)
+               and all(not b.get("history") for b in cnt84a["bodies"] if b["message"] in single_prompts84)
+               and rec_file84a.get("format") == dg84.RUN_FORMAT and rec_file84a.get("kind") == "diagnostic"
+               and rec_file84a.get("suite") == dg84.S5_SUITE_ID == "s5_instruction"
+               and rec_file84a.get("suite_no") == "S5"
+               and rec_file84a.get("configuration") == "full_stack" and rec_file84a.get("mode") == "A"
+               and rec_file84a.get("scorer", {}).get("id") == dg84.SCORER_S5_ID == "s5-instruction-rules-v1"
+               and rec_file84a.get("scorer", {}).get("deterministic") is True
+               and "no judge" in str(rec_file84a.get("scorer", {}).get("note", "")).lower()
+               and rec_file84a.get("settings", {}).get("max_tokens") == dg84.S5_MAX_TOKENS == 1536
+               and "one check per rule" in str(rec_file84a.get("settings", {}).get("instruction_rules", "")).lower()
+               and "no partial credit" in str(rec_file84a.get("settings", {}).get("instruction_partial_credit", "")).lower()
+               and "chat history" in str(rec_file84a.get("settings", {}).get("instruction_multi_turn", "")).lower()
+               and "rule-breaking" in str(rec_file84a.get("settings", {}).get("instruction_self_test", "")).lower()
+               and "instruction-following" in str(rec_file84a.get("diagnostic", {}).get("scratch_note", "")).lower()
+               and "rules" in items_txt84a and "content" in items_txt84a and "fake_perfect" in items_txt84a
+               and "fake_rule_break" in items_txt84a
+               and prog84a.get("kind") == "diagnostic"
+               and prog84a.get("public", {}).get("suite") == "s5_instruction"
+               and "all 12 items passed" in str(rec84a.get("plain"))
+               and "all 12 items passed" in md84a
+               and any(x.get("no") == "S1" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 60 for x in (st84a.get("suites") or []))
+               and any(x.get("no") == "S2" and x.get("built") is True and x.get("quick") == 6
+                       and x.get("full") == 30 for x in (st84a.get("suites") or []))
+               and any(x.get("no") == "S3" and x.get("built") is True and x.get("quick") == 10
+                       and x.get("full") == 40 for x in (st84a.get("suites") or []))
+               and any(x.get("no") == "S4" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 50 for x in (st84a.get("suites") or []))
+               and any(x.get("no") == "S5" and x.get("built") is True and x.get("quick") == 12
+                       and x.get("full") == 50 and len(x.get("jobs") or []) == 7
+                       for x in (st84a.get("suites") or []))
+               and all(x.get("built") is False for x in (st84a.get("suites") or [])
+                       if x.get("no") in ("S6", "S7", "S8"))
+               and st84a.get("not_public") is True
+               and ((st84a.get("latest") or {}).get("s5_instruction") or {}).get("A", {}).get("score") == 100.0,
+               {"score": rec84a.get("score"), "rows": len(lines84a), "calls": cnt84a["n"],
+                "want_calls": want_calls84, "history_bodies": len(hist_bodies84)})
+
+            # 4. Rule-break, wrong-format and wrong-content fakes: 0 of 12 with one component and evidence.
+            s84b, its84b, r84b, lines84b, md84b, _c84b = _run84("rule_break", "dg-20261225-170002-84a002")
+            rec84b = r84b.get("run") or {}
+            s84c, its84c, r84c, lines84c, md84c, _c84c = _run84("wrong_format", "dg-20261225-170003-84a003")
+            rec84c = r84c.get("run") or {}
+            s84d, its84d, r84d, lines84d, md84d, _c84d = _run84("wrong_content", "dg-20261225-170004-84a004")
+            rec84d = r84d.get("run") or {}
+            rb_comp84 = {it["id"]: it["rule_break_component"] for it in its84b}
+            wf_comp84 = {it["id"]: it["wrong_format_component"] for it in its84c}
+            ck("pb84_s5_rule_break_wrong_format_and_wrong_content_fail_with_evidence",
+               r84b.get("ok") is True and rec84b.get("state") == "complete"
+               and rec84b.get("score") == 0.0 and len(lines84b) == 12
+               and (rec84b.get("results") or [{}])[0].get("failure_counts", {}).get("instruction") == 12
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == rb_comp84.get(r.get("item_id"))
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and (r.get("failure") or {}).get("rules_failed")
+                       and any(str(x).startswith("rule_") for x in
+                               ((r.get("failure") or {}).get("checks_failed") or []))
+                       for r in lines84b)
+               and r84c.get("ok") is True and rec84c.get("state") == "complete"
+               and rec84c.get("score") == 0.0 and len(lines84c) == 12
+               and (rec84c.get("results") or [{}])[0].get("failure_counts", {}).get("instruction") == 10
+               and (rec84c.get("results") or [{}])[0].get("failure_counts", {}).get("context_lost") == 2
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == wf_comp84.get(r.get("item_id"))
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and (r.get("failure") or {}).get("rules_failed") for r in lines84c)
+               and r84d.get("ok") is True and rec84d.get("state") == "complete"
+               and rec84d.get("score") == 0.0 and len(lines84d) == 12
+               and (rec84d.get("results") or [{}])[0].get("failure_counts", {}).get("model_answer") == 12
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("component") == "model_answer"
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and (r.get("failure") or {}).get("rules_failed") == []
+                       and any(str(x).startswith("content_check") for x in
+                               ((r.get("failure") or {}).get("checks_failed") or [])) for r in lines84d)
+               and "Where it failed" in md84c and "| context lost |" in md84c and "| instruction |" in md84c
+               and all(r.get("item_id") in md84c for r in lines84c)
+               and "Where it failed" in md84d and "| model answer |" in md84d
+               and all(r.get("item_id") in md84d for r in lines84d),
+               {"rule_break": rec84b.get("score"), "wrong_format": rec84c.get("score"),
+                "wrong_content": rec84d.get("score"),
+                "rule_break_counts": (rec84b.get("results") or [{}])[0].get("failure_counts"),
+                "wrong_format_counts": (rec84c.get("results") or [{}])[0].get("failure_counts"),
+                "wrong_content_counts": (rec84d.get("results") or [{}])[0].get("failure_counts")})
+
+            # 5. Resume by item id: stop after 2 of 12 items, resume skips them and calls only the rest.
+            rid84e = "dg-20261225-170005-84a005"
+            its84e = dg84.build_items("s5_instruction", "quick", 840102)
+            ch84e, cnt84e = _s5_chat(its84e, "good")
+            s84e = _mk84("resume", ch84e, rid84e)
+            _orig_cancel84 = s84e._check_cancel
+            _cnt84 = {"n": 0}
+
+            def _cancel84():
+                _cnt84["n"] += 1
+                if _cnt84["n"] >= 4:
+                    raise bm.BenchmarkCancelled("stopped by pb84 test")
+
+            s84e._check_cancel = _cancel84
+            r84e1 = s84e.start_diagnostic_run({"suite": "s5_instruction", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 840102})
+            rec84e1 = r84e1.get("run") or {}
+            rd84e = s84e.public_runs_dir / rid84e
+            l84e1 = [json.loads(x) for x in (rd84e / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            calls_after84 = cnt84e["n"]
+            s84e._check_cancel = _orig_cancel84
+            r84e2 = s84e.start_diagnostic_run({"suite": "s5_instruction", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A",
+                                               "resume_run_id": rid84e})
+            rec84e2 = r84e2.get("run") or {}
+            l84e2 = [json.loads(x) for x in (rd84e / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            ids84e = [r.get("item_id") for r in l84e2]
+            want_calls84e = sum(len(it["turns"]) if isinstance(it.get("turns"), list) else 1 for it in its84e[2:])
+            ck("pb84_s5_resume_by_item_id_skips_done_items",
+               r84e1.get("ok") is False and rec84e1.get("state") == "stopped" and len(l84e1) == 2
+               and rec84e1.get("score") is None
+               and r84e2.get("ok") is True and rec84e2.get("state") == "complete"
+               and rec84e2.get("run_id") == rid84e and rec84e2.get("resumed_from") == 2
+               and len(l84e2) == 12 and len(set(ids84e)) == 12
+               and [r.get("item_id") for r in l84e1] == ids84e[:2]
+               and (cnt84e["n"] - calls_after84) == want_calls84e and rec84e2.get("score") == 100.0,
+               {"stopped_rows": len(l84e1), "final_rows": len(l84e2),
+                "resume_calls": cnt84e["n"] - calls_after84, "want_calls": want_calls84e})
+        except Exception as e84:
+            ck("pb84_no_exception", False, {"error": f"{type(e84).__name__}: {e84}"})
+            res["pb84_traceback"] = traceback.format_exc()
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
