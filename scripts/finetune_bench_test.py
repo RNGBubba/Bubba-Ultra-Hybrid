@@ -12018,6 +12018,74 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             ck("pb88_no_exception", False, {"error": f"{type(e88c).__name__}: {e88c}"})
             res["pb88_traceback"] = traceback.format_exc()
 
+        # 11b. Pass 91: card H summary carries subscores and every run/result field the card H page reads.
+        try:
+            _p91 = TEST_DIR / "pb91"
+            _p91.mkdir(parents=True, exist_ok=True)
+            rid91 = "dg-20261226-160001-91a001"
+            s91 = _mk88("pb91", lambda body91: {"ok": False}, rid91)
+            rd91 = s91.public_runs_dir / rid91
+            rd91.mkdir(parents=True, exist_ok=True)
+            subs91 = [
+                {"job": "single_hop", "label": "Single-hop recall", "passed": 1, "total": 2, "score": 50.0},
+                {"job": "temporal", "label": "Temporal order", "passed": 2, "total": 2, "score": 100.0},
+            ]
+            rec91 = {
+                "kind": "diagnostic", "run_id": rid91, "created": "2026-12-26T16:00:01",
+                "date": "2026-12-26 16:00:01", "suite": "s1_memory", "suite_no": "S1",
+                "suite_title": "Memory that actually remembers", "size": "quick", "size_label": "Quick",
+                "seed": 910001, "configuration": "full_stack", "configuration_label": "Full stack, Mode A",
+                "run_label": "Bubba 4B, full stack, Mode A", "label": "card H summary proof",
+                "mode": "A", "mode_name": "Mode A", "model": "all", "variant": "base",
+                "state": "complete", "error": None, "items_done": 12, "items_total": 12,
+                "items_by_mode": {"A": 12}, "not_applicable": None, "passed": 9, "score": 75.0,
+                "judge": None, "plain": "9 of 12 items passed.",
+                "results": [{
+                    "mode": "A", "mode_name": "Mode A", "state": "complete", "score": 75.0,
+                    "partial_score": 75.0, "passed": 9, "total": 12, "items_done": 12,
+                    "not_applicable": {"count": 0, "buckets": [], "item_ids": [], "reason": ""},
+                    "subscores": subs91,
+                    "failure_counts": {"model_answer": 3},
+                    "failure_items": {"model_answer": ["s1-error_recovery-01"]},
+                    "failure_map": [{"component": "model_answer", "label": "Model answer", "count": 3,
+                                     "what": "wrong", "items": ["s1-error_recovery-01"]}],
+                    "honesty": None,
+                    "judge": {"status": "complete", "method": "endpoint",
+                              "method_label": "OpenAI-compatible endpoint", "model": "judge-x",
+                              "prompt_version": "judge-answer-pass-v1", "temperature": 0,
+                              "code_score": 75.0, "judge_score": 100.0, "agreement_rate": 75.0,
+                              "agreement_count": 9, "judge_total": 12, "gap": None,
+                              "plain_code_is_score": dg88.PLAIN_CODE_IS_SCORE},
+                    "plain": "9 of 12 items passed.", "error": None,
+                    "stack_load": {"loaded": []}, "unload_before": None,
+                }],
+            }
+            (rd91 / "run.json").write_text(json.dumps(rec91), encoding="utf-8")
+            st91 = s91.diagnostic_bench_state()
+            sum91 = next((x for x in (st91.get("runs") or []) if x.get("run_id") == rid91), None)
+            r91 = ((sum91 or {}).get("results") or [{}])[0]
+            page91 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+            # Every result and run field that renderDiagResult and renderDiagRuns read from the summary.
+            res_fields91 = {"mode", "mode_name", "state", "score", "passed", "total", "items_done",
+                            "error", "not_applicable", "subscores", "failure_counts", "failure_map",
+                            "honesty", "judge", "plain"}
+            run_fields91 = {"run_id", "run_label", "state", "score", "results", "date", "variant",
+                            "size_label", "size", "seed", "configuration", "configuration_label",
+                            "label", "suite", "plain", "judge", "resumable"}
+            ck("pb91_card_h_summary_carries_subscores_and_all_page_fields",
+               st91.get("ok") is True and sum91 is not None and r91.get("subscores") == subs91
+               and all(f in r91 for f in res_fields91)
+               and all(f in sum91 for f in run_fields91)
+               and r91["subscores"][0]["score"] == 50.0 and r91["subscores"][1]["passed"] == 2
+               and "const parts = r.subscores || [];" in page91
+               and "j.label || j.job" in page91,
+               {"summary_keys": sorted(r91.keys()), "subscores": r91.get("subscores"),
+                "missing_result": sorted(f for f in res_fields91 if f not in r91),
+                "missing_run": sorted(f for f in run_fields91 if f not in (sum91 or {}))})
+        except Exception as e91:
+            ck("pb91_card_h_summary_no_exception", False, {"error": f"{type(e91).__name__}: {e91}"})
+            res["pb91_traceback"] = traceback.format_exc()
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)
