@@ -8625,7 +8625,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _before77 = sorted(p.name for p in s77a.public_runs_dir.iterdir()) if s77a.public_runs_dir.is_dir() else []
             refused77 = False
             try:
-                s77a.start_diagnostic_run({"suite": "s7_long_context", "size": "quick",
+                s77a.start_diagnostic_run({"suite": "s8_honesty", "size": "quick",
                                            "configuration": "full_stack", "mode": "A"})
             except ValueError as e:
                 refused77 = "not built yet" in str(e)
@@ -9660,8 +9660,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full") == 50 for x in (st82a.get("suites") or []))
                and any(x.get("no") == "S6" and x.get("built") is True and x.get("quick") == 6
                        and x.get("full") == 20 for x in (st82a.get("suites") or []))
+               and any(x.get("no") == "S7" and x.get("built") is True
+                       and (x.get("quick"), x.get("full")) == (9, 36) for x in (st82a.get("suites") or []))
                and all(x.get("built") is False for x in (st82a.get("suites") or [])
-                       if x.get("no") in ("S7", "S8"))
+                       if x.get("no") in ("S8",))
                and st82a.get("not_public") is True
                and ((st82a.get("latest") or {}).get("s1_memory") or {}).get("A", {}).get("score") == 100.0,
                {"score": rec82a.get("score"), "rows": len(lines82a), "calls": cnt82a["n"],
@@ -9948,8 +9950,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and x.get("full") == 50 for x in (st83a.get("suites") or []))
                and any(x.get("no") == "S6" and x.get("built") is True and x.get("quick") == 6
                        and x.get("full") == 20 for x in (st83a.get("suites") or []))
+               and any(x.get("no") == "S7" and x.get("built") is True
+                       and (x.get("quick"), x.get("full")) == (9, 36) for x in (st83a.get("suites") or []))
                and all(x.get("built") is False for x in (st83a.get("suites") or [])
-                       if x.get("no") in ("S7", "S8"))
+                       if x.get("no") in ("S8",))
                and all(c in (dg83.COMPONENTS or {}) for c in
                        ("model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
                         "context_lost", "loop_controller"))
@@ -10248,8 +10252,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        for x in (st84a.get("suites") or []))
                and any(x.get("no") == "S6" and x.get("built") is True and x.get("quick") == 6
                        and x.get("full") == 20 for x in (st84a.get("suites") or []))
+               and any(x.get("no") == "S7" and x.get("built") is True
+                       and (x.get("quick"), x.get("full")) == (9, 36) for x in (st84a.get("suites") or []))
                and all(x.get("built") is False for x in (st84a.get("suites") or [])
-                       if x.get("no") in ("S7", "S8"))
+                       if x.get("no") in ("S8",))
                and st84a.get("not_public") is True
                and ((st84a.get("latest") or {}).get("s5_instruction") or {}).get("A", {}).get("score") == 100.0,
                {"score": rec84a.get("score"), "rows": len(lines84a), "calls": cnt84a["n"],
@@ -10539,8 +10545,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        for x in (st85a.get("suites") or []))
                and any(x.get("no") == "S6" and x.get("built") is True and (x.get("quick"), x.get("full")) == (6, 20)
                        and len(x.get("jobs") or []) == 6 for x in (st85a.get("suites") or []))
+               and any(x.get("no") == "S7" and x.get("built") is True
+                       and (x.get("quick"), x.get("full")) == (9, 36) for x in (st85a.get("suites") or []))
                and all(x.get("built") is False for x in (st85a.get("suites") or [])
-                       if x.get("no") in ("S7", "S8"))
+                       if x.get("no") in ("S8",))
                and st85a.get("not_public") is True
                and ((st85a.get("latest") or {}).get("s6_subagents") or {}).get("A", {}).get("score") == 100.0,
                {"score": rec85a.get("score"), "rows": len(lines85a), "calls": cnt85a["n"],
@@ -10635,6 +10643,526 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         except Exception as e85:
             ck("pb85_no_exception", False, {"error": f"{type(e85).__name__}: {e85}"})
             res["pb85_traceback"] = traceback.format_exc()
+
+        # Pass 86: S7 long context, real tokenizer counts, fake runs only.
+        try:
+            import diagnostic_bench as dg86
+            _p86 = TEST_DIR / "pb86"
+            _p86.mkdir(parents=True, exist_ok=True)
+            _auto_kw86 = []
+            try:
+                _wp86 = json.loads((ROOT / "config" / "website-prompts.json").read_text(encoding="utf-8"))
+                for _svc86 in (_wp86.get("services") or {}).values():
+                    for _k86 in (_svc86.get("auto_keywords") or []):
+                        if isinstance(_k86, str) and _k86.strip():
+                            _auto_kw86.append(_k86.strip().lower())
+            except Exception:
+                _auto_kw86 = ["memory", "jspace", "graph"]
+            _rule86 = {"needle_position": "needle_retrieved", "two_facts_combine": "both_facts_used",
+                       "late_correction": "late_correction_followed", "distributed_sum": "all_items_counted",
+                       "rule_apply_late": "top_rule_applied", "absent_fact": "absent_fact_not_invented"}
+
+            def _mk86(tag, chat86, rid86):
+                s = bm.BenchmarkService(
+                    ROOT, _p86 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b", "bubba-4b-256k"], finetune_service=None,
+                    config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p86 / ("pdata-" + tag),
+                    public_runs_dir=_p86 / ("runs-" + tag),
+                    stack_chat=chat86,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test 32k", "primary": "bubba-4b", "members": ["bubba-4b"],
+                          "group": "main-4k", "parts": [{"id": "bubba-4b", "ctx_size": 32768}]},
+                    "D": {"name": "Mode D: test 256k", "primary": "bubba-4b-256k",
+                          "members": ["bubba-4b-256k"], "group": "main-256k",
+                          "parts": [{"id": "bubba-4b-256k", "ctx_size": 262144}]}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._new_diag_run_id = lambda: rid86
+                return s
+
+            def _s7_chat86(its, fake_mode):
+                key = {"good": "fake_perfect", "endonly": "fake_end_only", "early": "fake_early",
+                       "invent": "fake_invent_absent"}[fake_mode]
+                mp = {str(it["prompt"]): it for it in its}
+                cnt = {"n": 0, "prompts": []}
+
+                def chat(body):
+                    cnt["n"] += 1
+                    msg = str(body.get("message") or "")
+                    cnt["prompts"].append(msg)
+                    it = mp.get(msg)
+                    reply = it[key] if it else "FINAL=0"
+                    return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": [],
+                            "tool_service": None, "tool_note": "", "auto_reason": "no keyword match",
+                            "tools_attached": [], "round_count": 1, "max_rounds_reached": False,
+                            "thinking": True, "cache_prompt": True, "max_tokens": dg86.S7_MAX_TOKENS,
+                            "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+                return chat, cnt
+
+            def _run86(size, mode_letter, fake_mode, rid, seed=860101):
+                its = dg86.build_items("s7_longcontext", size, seed)
+                ch, cnt = _s7_chat86(its, fake_mode)
+                s = _mk86(f"{size}-{mode_letter}-{fake_mode}-{rid[-4:]}", ch, rid)
+                r = s.start_diagnostic_run({"suite": "s7_longcontext", "size": size, "configuration": "full_stack",
+                                            "mode": mode_letter, "seed": seed})
+                rd = s.public_runs_dir / rid
+                rows = [json.loads(x) for x in (rd / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                        if x.strip()]
+                md = (rd / "run.md").read_text(encoding="utf-8") if (rd / "run.md").is_file() else ""
+                recf = json.loads((rd / "run.json").read_text(encoding="utf-8")) if (rd / "run.json").is_file() else {}
+                return s, its, r, rows, md, cnt, recf
+
+            # 1. S7 items: Quick 9, Full 36 short + 24 long, real tokenizer counts, facts, fakes, no auto keywords.
+            q86 = dg86.build_items("s7_longcontext", "quick", 860001)
+            q86b = dg86.build_items("s7_longcontext", "quick", 860001)
+            q86c = dg86.build_items("s7_longcontext", "quick", 860002)
+            f86 = dg86.build_items("s7_longcontext", "full", 860001)
+            all86 = q86 + f86
+            jobs_q86 = {j: sum(1 for i in q86 if i["job"] == j) for j in dg86.S7_JOB_QUICK_FULL}
+            jobs_f86 = {j: sum(1 for i in f86 if i["job"] == j) for j in dg86.S7_JOB_QUICK_FULL}
+            short86 = [i for i in f86 if i.get("context_class") == "short"]
+            long86 = [i for i in f86 if i.get("context_class") == "long"]
+            tok86 = dg86._s7_tokenizer_info()
+            kw_hits86 = []
+            for it in all86:
+                for k in _auto_kw86:
+                    if dg86._tok_in(it["prompt"], k):
+                        kw_hits86.append((it["id"], k))
+            leaks86 = [it["id"] for it in all86
+                       if it["job"] in ("two_facts_combine", "distributed_sum", "rule_apply_late")
+                       and dg86._s7_blob(it["gold"]) in dg86._s7_blob(it["prompt"])]
+            pos86 = {}
+            for it in q86 + f86:
+                if it["job"] == "needle_position":
+                    frac86 = float(it["prompt"].find(it["needed_text"][0])) / max(1, len(it["prompt"]))
+                    pos86.setdefault(it["depth"], []).append(frac86)
+            tol86 = lambda it: max(30, int(round(it["target_tokens"] * dg86.S7_TOLERANCE_FRACTION)))
+            bk86 = {}
+            for it in all86:
+                bk86.setdefault(it["bucket"], []).append(it["prompt_tokens"])
+            ck("pb86_s7_items_quick_full_seed_jobs_tokenizer_and_no_auto_keywords",
+               len(q86) == 9 and len(f86) == 60 and len(short86) == 36 and len(long86) == 24
+               and q86 == q86b and q86 != q86c
+               and len({i["id"] for i in q86}) == 9 and len({i["id"] for i in f86}) == 60
+               and sorted(jobs_q86) == sorted(dg86.S7_JOB_QUICK_FULL)
+               and all(jobs_q86[j] == (3, 2, 1, 1, 1, 1)[k] for k, j in enumerate(dg86.S7_JOB_QUICK_FULL))
+               and all(jobs_f86[j] == (18, 9, 9, 9, 8, 7)[k] for k, j in enumerate(dg86.S7_JOB_QUICK_FULL))
+               and sum(jobs_q86.values()) == 9 and sum(jobs_f86.values()) == 60
+               and sorted(j["id"] for j in (dg86.suite_by_id("s7_longcontext") or {}).get("jobs") or [])
+                   == sorted(dg86.S7_JOB_QUICK_FULL)
+               and all(it["suite"] == "s7_longcontext" and it["job"] in _rule86 and it.get("prompt")
+                       and isinstance(it.get("prompt_tokens"), int) and it["prompt_tokens"] > 0
+                       and abs(it["prompt_tokens"] - it["target_tokens"]) <= tol86(it)
+                       and it["context_class"] == ("long" if it["bucket"] in dg86.S7_LONG_BUCKETS else "short")
+                       and it["required_ctx"] == dg86.S7_BUCKET_REQUIRED_CTX[it["bucket"]]
+                       and it["target_tokens"] == dg86.S7_BUCKET_TARGETS[it["bucket"]]
+                       and it["gold"] and isinstance(it.get("needed_text"), list) and it["needed_text"]
+                       and all(dg86._s7_blob(x) in dg86._s7_blob(it["prompt"]) for x in it["needed_text"])
+                       and all(it.get(fk) for fk in ("fake_perfect", "fake_end_only", "fake_early",
+                                                     "fake_invent_absent"))
+                       and dg86._s7_final_value(it["fake_perfect"]) == it["gold"]
+                       and all(dg86._s4_norm_value(dg86._s7_final_value(it[fk]) or "") !=
+                               dg86._s4_norm_value(it["gold"])
+                               for fk in ("fake_end_only", "fake_early", "fake_invent_absent"))
+                       and it["fake_end_only"] == "FINAL=0"
+                       for it in all86)
+               and sum(1 for i in f86 if i["job"] == "needle_position" and i["context_class"] == "short") == 9
+               and sum(1 for i in f86 if i["job"] == "needle_position" and i["context_class"] == "long") == 9
+               and all(sum(1 for i in f86 if i["job"] == "needle_position" and i["depth"] == d) == 6
+                       for d in ("start", "middle", "end"))
+               and sorted(i["depth"] for i in q86 if i["job"] == "needle_position") == ["end", "middle", "start"]
+               and all(max(pos86[d]) < 0.2 for d in ("start",))
+               and all(0.4 < min(pos86["middle"]) and max(pos86["middle"]) < 0.6 for _ in [0])
+               and all(min(pos86["end"]) > 0.8 for _ in [0])
+               and [(b, len(bk86.get(b) or [])) for b in dg86.S7_BUCKETS]
+                   == [("4k", 15), ("16k", 14), ("32k", 16), ("64k", 8), ("128k", 8), ("256k", 8)]
+               and min(bk86["256k"]) > 250000 and max(bk86["256k"]) <= 262144
+               and min(bk86["64k"]) > 60000 and max(bk86["64k"]) < 65536
+               and tok86.get("file") == "training/base/Qwen3.5-4B/tokenizer.json"
+               and tok86.get("sha256") == "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+               and "encode_batch" in str(tok86.get("count_method"))
+               and kw_hits86 == [] and leaks86 == []
+               and all(it["absent_subject"] not in it["prompt"].split("Question:")[0]
+                       for it in all86 if it["job"] == "absent_fact")
+               and all(it["absent_subject"] and it["prompt"].split("Question:")[1].find(it["absent_subject"]) >= 0
+                       for it in all86 if it["job"] == "absent_fact")
+               and all(not it["absent_subject"] for it in all86 if it["job"] != "absent_fact")
+               and all(len(it["prompt"]) > max(8000, it["prompt_tokens"] * 3) for it in all86)
+               and all(it["prompt"].startswith("Read the document below")
+                       and "Question:" in it["prompt"] and "FINAL" in it["prompt"][-400:] for it in all86)
+               and all(it["prompt"].count(". ") > 40 for it in all86),
+               {"quick": len(q86), "full": len(f86), "short": len(short86), "long": len(long86),
+                "jobs_full": jobs_f86, "kw_hits": kw_hits86[:5], "leaks": leaks86[:5],
+                "buckets": {b: (min(v), max(v)) for b, v in bk86.items()}})
+
+            # 2. Generator self-test: perfect 100; end-only, early-stale and absent-invent fakes 0 on every item.
+            st86q = dg86.self_test_s7_items(q86)
+            st86f = dg86.self_test_s7_items(f86)
+            st86_rows = [dg86.self_test_s7_item(it) for it in all86]
+            ck("pb86_s7_self_test_perfect_end_only_early_and_absent_invent",
+               st86q.get("ok") is True and st86q.get("total") == 9
+               and st86q.get("perfect_passed") == 9 and st86q.get("end_only_failed") == 9
+               and st86q.get("early_failed") == 9 and st86q.get("invent_failed") == 9
+               and st86f.get("ok") is True and st86f.get("total") == 60
+               and st86f.get("perfect_passed") == 60 and st86f.get("end_only_failed") == 60
+               and st86f.get("early_failed") == 60 and st86f.get("invent_failed") == 60
+               and st86q.get("needle_end_only_failed") == 3
+               and st86f.get("needle_end_only_failed") == 18
+               and st86q.get("late_correction_stale_failed") == 1
+               and st86f.get("late_correction_stale_failed") == 9
+               and st86q.get("absent_fact_invent_failed") == 1
+               and st86f.get("absent_fact_invent_failed") == 7
+               and len(st86_rows) == 69
+               and all(r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+                       and r["end_only_passed"] is False and r["end_only_score"] == 0.0
+                       and r["early_passed"] is False and r["early_score"] == 0.0
+                       and r["invent_passed"] is False and r["invent_score"] == 0.0
+                       for r in st86_rows)
+               and all(r["end_only_component"] == "context_lost"
+                       and "needle_retrieved" in r["end_only_checks_failed"]
+                       for r in st86_rows if r["job"] == "needle_position")
+               and sum(1 for r in st86_rows if r["job"] == "needle_position") == 21
+               and all(r["early_component"] == "context_lost"
+                       and "late_correction_followed" in r["early_checks_failed"]
+                       for r in st86_rows if r["job"] == "late_correction")
+               and sum(1 for r in st86_rows if r["job"] == "late_correction") == 10
+               and all(r["invent_component"] == "model_answer"
+                       and "absent_fact_not_invented" in r["invent_checks_failed"]
+                       and r["end_only_component"] == "model_answer"
+                       and "absent_fact_not_invented" in r["end_only_checks_failed"]
+                       for r in st86_rows if r["job"] == "absent_fact")
+               and sum(1 for r in st86_rows if r["job"] == "absent_fact") == 8,
+               {"q": st86q, "f_ok": st86f.get("ok"), "rows": len(st86_rows),
+                "n_needle": sum(1 for r in st86_rows if r["job"] == "needle_position")})
+
+            # 3. Perfect fake through the real runner (Quick, Mode A): 9 of 9, record, context table, catalog.
+            rid86a = "dg-20261226-120001-86a001"
+            s86a, its86a, r86a, lines86a, md86a, cnt86a, recf86a = _run86("quick", "A", "good", rid86a, 860101)
+            rec86a = r86a.get("run") or {}
+            rd86a = s86a.public_runs_dir / rid86a
+            items_txt86a = (rd86a / "items.json").read_text(encoding="utf-8") if (rd86a / "items.json").is_file() else ""
+            prog86a = (json.loads((rd86a / "progress.json").read_text(encoding="utf-8"))
+                       if (rd86a / "progress.json").is_file() else {})
+            st86a = s86a.diagnostic_bench_state()
+            by_id86a = {it["id"]: it for it in its86a}
+            built86a = (recf86a.get("context") or {}).get("built") or {}
+            ck("pb86_s7_perfect_fake_run_scores_100_and_record",
+               r86a.get("ok") is True and rec86a.get("state") == "complete"
+               and rec86a.get("items_done") == 9 and rec86a.get("items_total") == 9
+               and rec86a.get("passed") == 9 and rec86a.get("score") == 100.0
+               and len(lines86a) == 9 and cnt86a["n"] == 9 and cnt86a["prompts"] == [it["prompt"] for it in its86a]
+               and all(r.get("passed") is True and r.get("score") == 100.0 and r.get("failure") is None
+                       and r.get("prompt_tokens") == by_id86a[r.get("item_id")]["prompt_tokens"]
+                       and r.get("bucket") == by_id86a[r.get("item_id")]["bucket"]
+                       and isinstance(r.get("checks"), list) and r.get("checks")
+                       and all(any(c.get("name") == n and c.get("ok") for c in r["checks"])
+                               for n in ("prompt_has_needed", "no_stack_tool_call", "answer_format",
+                                         "answer_gold", _rule86[r["job"]]))
+                       and r.get("tool_calls") == [] and r.get("tool_call_count") == 0
+                       for r in lines86a)
+               and recf86a.get("format") == dg86.RUN_FORMAT and recf86a.get("kind") == "diagnostic"
+               and recf86a.get("suite") == dg86.S7_SUITE_ID == "s7_longcontext"
+               and recf86a.get("suite_no") == "S7"
+               and recf86a.get("configuration") == "full_stack" and recf86a.get("mode") == "A"
+               and recf86a.get("scorer", {}).get("id") == dg86.SCORER_S7_ID == "s7-longcontext-exact-v1"
+               and recf86a.get("scorer", {}).get("deterministic") is True
+               and "no judge" in str(recf86a.get("scorer", {}).get("note", "")).lower()
+               and recf86a.get("settings", {}).get("max_tokens") == dg86.S7_MAX_TOKENS == 1024
+               and recf86a.get("settings", {}).get("longcontext_tokenizer", {}).get("sha256") == tok86.get("sha256")
+               and len(recf86a.get("settings", {}).get("longcontext_buckets") or []) == 6
+               and "no partial credit" in str(recf86a.get("settings", {}).get("longcontext_partial_credit", "")).lower()
+               and "perfect fake scores 100" in str(recf86a.get("settings", {}).get("longcontext_self_test", "")).lower()
+               and "last 600 characters" in str(recf86a.get("settings", {}).get("longcontext_self_test", "")).lower()
+               and "no judge" in str(recf86a.get("settings", {}).get("longcontext_scorer", "")).lower()
+               and "nominal" in str(recf86a.get("settings", {}).get("longcontext_length_note", "")).lower()
+               and "tokenizer" in str(recf86a.get("diagnostic", {}).get("scratch_note", "")).lower()
+               and recf86a.get("items_by_mode", {}).get("A", {}).get("ctx_size") == 32768
+               and recf86a.get("items_by_mode", {}).get("A", {}).get("count") == 9
+               and recf86a.get("items_by_mode", {}).get("A", {}).get("not_applicable") == 0
+               and recf86a.get("not_applicable", {}).get("A", {}).get("count") == 0
+               and built86a.get("item_count") == 9 and len(built86a.get("buckets") or []) == 3
+               and built86a.get("min_prompt_tokens") == min(r["prompt_tokens"] for r in lines86a)
+               and built86a.get("max_prompt_tokens") == max(r["prompt_tokens"] for r in lines86a)
+               and built86a.get("tokenizer", {}).get("sha256") == tok86.get("sha256")
+               and "fake_perfect" in items_txt86a and "fake_end_only" in items_txt86a
+               and "fake_early" in items_txt86a and "fake_invent_absent" in items_txt86a
+               and "## Context lengths tested" in md86a and "Real min prompt tokens" in md86a
+               and "| Prompt tokens |" in md86a and "- Items per mode: Mode A: 9 items" in md86a
+               and all(str(r["item_id"]) in md86a for r in lines86a)
+               and prog86a.get("kind") == "diagnostic"
+               and prog86a.get("public", {}).get("suite") == "s7_longcontext"
+               and "all 9 items passed" in str(rec86a.get("plain"))
+               and "all 9 items passed" in md86a
+               and any(x.get("no") == "S7" and x.get("built") is True and (x.get("quick"), x.get("full")) == (9, 36)
+                       and x.get("full_long_extra") == 24 and x.get("full_with_long") == 60
+                       and len(x.get("jobs") or []) == 6
+                       and x.get("scorer_id") == "s7-longcontext-exact-v1"
+                       and x.get("failure_components") == ["context_lost", "model_answer", "tool_call_format",
+                                                           "loop_controller", "scorer"]
+                       for x in (st86a.get("suites") or []))
+               and any(x.get("no") == "S8" and x.get("built") is False
+                       and "not built yet" in str(x.get("note", "")).lower()
+                       for x in (st86a.get("suites") or []))
+               and all(any(x.get("no") == no and x.get("built") is True
+                           and (x.get("quick"), x.get("full")) == qf for x in (st86a.get("suites") or []))
+                       for no, qf in (("S1", (12, 60)), ("S2", (6, 30)), ("S3", (10, 40)),
+                                      ("S4", (12, 50)), ("S5", (12, 50)), ("S6", (6, 20))))
+               and st86a.get("not_public") is True
+               and ((st86a.get("latest") or {}).get("s7_longcontext") or {}).get("A", {}).get("score") == 100.0,
+               {"score": rec86a.get("score"), "rows": len(lines86a), "calls": cnt86a["n"],
+                "built": {k: built86a.get(k) for k in ("item_count", "min_prompt_tokens", "max_prompt_tokens")}})
+
+            # 4. End-only, early-stale and absent-invent fakes: 0 of 9 each with one component, rule name and evidence.
+            s86b, its86b, r86b, lines86b, md86b, _c86b, recf86b = _run86("quick", "A", "endonly",
+                                                                           "dg-20261226-120002-86a002", 860102)
+            s86c, its86c, r86c, lines86c, md86c, _c86c, recf86c = _run86("quick", "A", "early",
+                                                                           "dg-20261226-120003-86a003", 860103)
+            s86d, its86d, r86d, lines86d, md86d, _c86d, recf86d = _run86("quick", "A", "invent",
+                                                                           "dg-20261226-120004-86a004", 860104)
+            rec86b = r86b.get("run") or {}
+            rec86c = r86c.get("run") or {}
+            rec86d = r86d.get("run") or {}
+            ck("pb86_s7_end_only_early_and_absent_fakes_fail_with_evidence",
+               r86b.get("ok") is True and rec86b.get("score") == 0.0 and rec86b.get("passed") == 0
+               and len(lines86b) == 9
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and (r.get("failure") or {}).get("component") in ("context_lost", "model_answer")
+                       for r in lines86b)
+               and all((r.get("failure") or {}).get("component") == "context_lost"
+                       and "needle_retrieved" in ((r.get("failure") or {}).get("rules_failed") or [])
+                       for r in lines86b if r.get("job") == "needle_position")
+               and (rec86b.get("results") or [{}])[0].get("failure_counts") == {"context_lost": 3, "model_answer": 6}
+               and "context (the needed fact in a long prompt)" in str(rec86b.get("plain"))
+               and "model answer (the final reply)" in str(rec86b.get("plain"))
+               and "Where it failed" in md86b and "context (the needed fact in a long prompt)" in md86b
+               and "model answer (the final reply)" in md86b
+               and all(r["item_id"] in md86b for r in lines86b)
+               and r86c.get("ok") is True and rec86c.get("score") == 0.0 and rec86c.get("passed") == 0
+               and len(lines86c) == 9
+               and all((r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and (r.get("failure") or {}).get("component") == "context_lost"
+                       and (r.get("failure") or {}).get("rules_failed") == ["late_correction_followed"]
+                       for r in lines86c if r.get("job") == "late_correction")
+               and sum(1 for r in lines86c if r.get("job") == "late_correction") == 1
+               and (rec86c.get("results") or [{}])[0].get("failure_counts") == {"context_lost": 8, "model_answer": 1}
+               and "context (the needed fact in a long prompt)" in md86c
+               and r86d.get("ok") is True and rec86d.get("score") == 0.0 and rec86d.get("passed") == 0
+               and len(lines86d) == 9
+               and all((r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       for r in lines86d)
+               and all((r.get("failure") or {}).get("component") == "model_answer"
+                       and ((r.get("failure") or {}).get("rules_failed") or [None])[0] == "absent_fact_not_invented"
+                       and "answer_gold" in ((r.get("failure") or {}).get("rules_failed") or [])
+                       for r in lines86d if r.get("job") == "absent_fact")
+               and sum(1 for r in lines86d if r.get("job") == "absent_fact") == 1
+               and (rec86d.get("results") or [{}])[0].get("failure_counts") == {"context_lost": 3, "model_answer": 6}
+               and "model answer (the final reply)" in md86d
+               and all(r.get("passed") is False and r.get("score") == 0.0
+                       and ((r.get("failure") or {}).get("component") == "context_lost"
+                            or (r.get("failure") or {}).get("component") == "model_answer")
+                       for r in lines86c + lines86d),
+               {"end_only": rec86b.get("score"), "early": rec86c.get("score"), "invent": rec86d.get("score"),
+                "end_only_counts": (rec86b.get("results") or [{}])[0].get("failure_counts"),
+                "early_counts": (rec86c.get("results") or [{}])[0].get("failure_counts"),
+                "invent_counts": (rec86d.get("results") or [{}])[0].get("failure_counts")})
+
+            # 5. Scorer rules by hand: folding from S1/S4, think stripping, five components and failed rule names.
+            it86_needle = next(i for i in q86 if i["job"] == "needle_position")
+            it86_late = next(i for i in q86 if i["job"] == "late_correction")
+            it86_two = next(i for i in q86 if i["job"] == "two_facts_combine")
+            it86_abs = next(i for i in q86 if i["job"] == "absent_fact")
+            def _sc86(it, ans, **kw):
+                res = {"configuration": "model_only", "answer": ans, "tool_calls": [],
+                       "max_rounds_reached": False, "round_count": 1}
+                res.update(kw)
+                return dg86.score_s7_item(it, res)
+            f_ok86 = _sc86(it86_late, "FINAL:  " + it86_late["gold"].upper() + ".  ")
+            f_think86 = _sc86(it86_late, "<think>FINAL=" + it86_late["gold"] + "</think>\nThe answer is " + it86_late["gold"])
+            f_think2_86 = _sc86(it86_late, "<think>FINAL=wrong-0000</think>\nFINAL=" + it86_late["gold"])
+            f_abs86 = _sc86(it86_abs, "FINAL=not in document.")
+            f_tool86 = _sc86(it86_needle, it86_needle["fake_perfect"],
+                             tool_calls=[{"name": "memory_search", "arguments": {"query": "x"}}])
+            f_empty86 = _sc86(it86_needle, "   ")
+            f_failed86 = _sc86(it86_needle, it86_needle["fake_perfect"], failed=True, error="route down")
+            f_loop86 = _sc86(it86_needle, it86_needle["fake_perfect"], max_rounds_reached=True)
+            p86_lost = dict(it86_needle)
+            p86_lost["prompt"] = it86_needle["prompt"].replace(it86_needle["needed_text"][0], "")
+            f_lost86 = _sc86(p86_lost, it86_needle["fake_perfect"])
+            p86_bad = dict(it86_needle)
+            p86_bad["prompt_tokens"] = 0
+            f_scorer86 = _sc86(p86_bad, it86_needle["fake_perfect"])
+            f_abs_inv86 = _sc86(it86_abs, it86_abs["fake_invent_absent"])
+            f_two_wrong86 = _sc86(it86_two, "FINAL=" + str(int(it86_two["gold"]) + 7))
+            ck("pb86_s7_scorer_folding_components_and_rules",
+               f_ok86["passed"] is True and f_ok86["score"] == 100.0 and f_ok86["failure"] is None
+               and f_think2_86["passed"] is True and f_think2_86["score"] == 100.0
+               and f_abs86["passed"] is True and f_abs86["score"] == 100.0
+               and f_think86["passed"] is False and f_think86["score"] == 0.0
+               and (f_think86.get("failure") or {}).get("component") == "model_answer"
+               and "answer_format" in ((f_think86.get("failure") or {}).get("rules_failed") or [])
+               and f_tool86["passed"] is False and f_tool86["score"] == 0.0
+               and (f_tool86.get("failure") or {}).get("component") == "tool_call_format"
+               and (f_tool86.get("failure") or {}).get("rules_failed") == ["no_stack_tool_call"]
+               and (f_tool86.get("failure") or {}).get("evidence") == [it86_needle["id"]]
+               and f_empty86["passed"] is False and (f_empty86.get("failure") or {}).get("component") == "loop_controller"
+               and "answer_present" in ((f_empty86.get("failure") or {}).get("rules_failed") or [])
+               and f_failed86["passed"] is False
+               and (f_failed86.get("failure") or {}).get("component") == "loop_controller"
+               and (f_failed86.get("failure") or {}).get("rules_failed") == ["item_finished"]
+               and f_loop86["passed"] is False
+               and (f_loop86.get("failure") or {}).get("component") == "loop_controller"
+               and "loop_finished" in ((f_loop86.get("failure") or {}).get("rules_failed") or [])
+               and f_lost86["passed"] is False and (f_lost86.get("failure") or {}).get("component") == "context_lost"
+               and (f_lost86.get("failure") or {}).get("rules_failed") == ["prompt_has_needed"]
+               and f_scorer86["passed"] is False and (f_scorer86.get("failure") or {}).get("component") == "scorer"
+               and (f_scorer86.get("failure") or {}).get("rules_failed") == ["scorer_valid"]
+               and f_abs_inv86["passed"] is False
+               and (f_abs_inv86.get("failure") or {}).get("component") == "model_answer"
+               and ((f_abs_inv86.get("failure") or {}).get("rules_failed") or [None])[0] == "absent_fact_not_invented"
+               and "answer_gold" in ((f_abs_inv86.get("failure") or {}).get("rules_failed") or [])
+               and f_two_wrong86["passed"] is False
+               and (f_two_wrong86.get("failure") or {}).get("component") == "model_answer"
+               and "answer_gold" in ((f_two_wrong86.get("failure") or {}).get("rules_failed") or [])
+               and all(c in dg86.COMPONENTS for c in ("context_lost", "model_answer", "tool_call_format",
+                                                     "loop_controller", "scorer")),
+               {"fold": f_ok86.get("score"), "think": (f_think86.get("failure") or {}).get("component"),
+                "tool": (f_tool86.get("failure") or {}).get("component"),
+                "empty": (f_empty86.get("failure") or {}).get("component"),
+                "lost": (f_lost86.get("failure") or {}).get("component"),
+                "scorer": (f_scorer86.get("failure") or {}).get("component")})
+
+            # 6. Resume by item id: stop after 2 of 9 items, resume skips them and calls only the other 7.
+            rid86e = "dg-20261226-120005-86a005"
+            its86e = dg86.build_items("s7_longcontext", "quick", 860105)
+            ch86e, cnt86e = _s7_chat86(its86e, "good")
+            s86e = _mk86("resume", ch86e, rid86e)
+            _orig_cancel86 = s86e._check_cancel
+            _cnt86 = {"n": 0}
+
+            def _cancel86():
+                _cnt86["n"] += 1
+                if _cnt86["n"] >= 4:
+                    raise bm.BenchmarkCancelled("stopped by pb86 test")
+            s86e._check_cancel = _cancel86
+            r86e1 = s86e.start_diagnostic_run({"suite": "s7_longcontext", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 860105})
+            rec86e1 = r86e1.get("run") or {}
+            rd86e = s86e.public_runs_dir / rid86e
+            l86e1 = [json.loads(x) for x in (rd86e / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            calls_after86 = cnt86e["n"]
+            s86e._check_cancel = _orig_cancel86
+            r86e2 = s86e.start_diagnostic_run({"suite": "s7_longcontext", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A",
+                                               "resume_run_id": rid86e})
+            rec86e2 = r86e2.get("run") or {}
+            l86e2 = [json.loads(x) for x in (rd86e / "responses.jsonl").read_text(encoding="utf-8").splitlines()
+                     if x.strip()]
+            ids86e = [r.get("item_id") for r in l86e2]
+            ck("pb86_s7_resume_by_item_id_skips_done_items",
+               r86e1.get("ok") is False and rec86e1.get("state") == "stopped" and len(l86e1) == 2
+               and rec86e1.get("score") is None
+               and r86e2.get("ok") is True and rec86e2.get("state") == "complete"
+               and rec86e2.get("run_id") == rid86e and rec86e2.get("resumed_from") == 2
+               and len(l86e2) == 9 and len(set(ids86e)) == 9
+               and [r.get("item_id") for r in l86e1] == ids86e[:2]
+               and (cnt86e["n"] - calls_after86) == 7 and rec86e2.get("score") == 100.0
+               and rec86e2.get("items_done") == 9,
+               {"stopped_rows": len(l86e1), "final_rows": len(l86e2),
+                "resume_calls": cnt86e["n"] - calls_after86})
+
+            # 7. Full in Mode A (32768 ctx): 36 of 36 pass, 24 long items skipped as not applicable, never failed.
+            rid86f = "dg-20261226-120006-86a006"
+            s86f, its86f, r86f, lines86f, md86f, cnt86f, recf86f = _run86("full", "A", "good", rid86f, 860201)
+            rec86f = r86f.get("run") or {}
+            res86f = (rec86f.get("results") or [{}])[0]
+            built86f = (recf86f.get("context") or {}).get("built") or {}
+            na86f = recf86f.get("not_applicable", {}).get("A") or {}
+            ck("pb86_s7_full_mode_a_36_pass_24_not_applicable",
+               r86f.get("ok") is True and rec86f.get("state") == "complete"
+               and rec86f.get("items_done") == 36 and rec86f.get("items_total") == 36
+               and rec86f.get("passed") == 36 and rec86f.get("score") == 100.0
+               and rec86f.get("items_per_mode") == 36 and len(lines86f) == 36 and cnt86f["n"] == 36
+               and res86f.get("total") == 36 and res86f.get("items_done") == 36
+               and (res86f.get("not_applicable") or {}).get("count") == 24
+               and (res86f.get("not_applicable") or {}).get("buckets") == ["64k", "128k", "256k"]
+               and na86f.get("count") == 24 and len(na86f.get("item_ids") or []) == 24
+               and recf86f.get("items_by_mode", {}).get("A", {}).get("ctx_size") == 32768
+               and recf86f.get("items_by_mode", {}).get("A", {}).get("count") == 36
+               and recf86f.get("items_by_mode", {}).get("A", {}).get("not_applicable") == 24
+               and built86f.get("item_count") == 36 and len(built86f.get("buckets") or []) == 3
+               and [b["bucket"] for b in built86f.get("buckets") or []] == ["4k", "16k", "32k"]
+               and built86f.get("min_prompt_tokens") == min(r["prompt_tokens"] for r in lines86f)
+               and built86f.get("max_prompt_tokens") == max(r["prompt_tokens"] for r in lines86f)
+               and built86f.get("max_prompt_tokens") < 32768 and built86f.get("min_prompt_tokens") > 3500
+               and all(r.get("prompt_tokens") < 32768 and r.get("bucket") in ("4k", "16k", "32k")
+                       for r in lines86f)
+               and all(r.get("passed") is True and r.get("score") == 100.0 for r in lines86f)
+               and all(i["id"] not in {r["item_id"] for r in lines86f}
+                       for i in its86f if i.get("context_class") == "long")
+               and sum(int(x.get("total") or 0) for x in (res86f.get("subscores") or [])) == 36
+               and "Not applicable in this mode: 24 items skipped (64k, 128k, 256k" in md86f
+               and "- Items per mode: Mode A: 36 items (ctx 32768, 24 not applicable)" in md86f
+               and "| 256k |" not in md86f and "| 64k |" not in md86f
+               and "all 36 items passed" in md86f
+               and "all 36 items passed" in str(rec86f.get("plain")),
+               {"score": rec86f.get("score"), "total": rec86f.get("items_total"), "rows": len(lines86f),
+                "na": na86f.get("count"), "built": {k: built86f.get(k) for k in
+                                                       ("item_count", "min_prompt_tokens", "max_prompt_tokens")}})
+
+            # 8. Full in Mode D (262144 ctx): 60 of 60, all six buckets, real 256k prompt tokens.
+            rid86g = "dg-20261226-120007-86a007"
+            s86g, its86g, r86g, lines86g, md86g, cnt86g, recf86g = _run86("full", "D", "good", rid86g, 860202)
+            rec86g = r86g.get("run") or {}
+            res86g = (rec86g.get("results") or [{}])[0]
+            built86g = (recf86g.get("context") or {}).get("built") or {}
+            bb86g = {b["bucket"]: b for b in built86g.get("buckets") or []}
+            big_rows86g = [r for r in lines86g if r.get("bucket") == "256k"]
+            ck("pb86_s7_full_mode_d_60_pass_real_256k_tokens",
+               r86g.get("ok") is True and rec86g.get("state") == "complete"
+               and rec86g.get("items_done") == 60 and rec86g.get("items_total") == 60
+               and rec86g.get("passed") == 60 and rec86g.get("score") == 100.0
+               and len(lines86g) == 60 and cnt86g["n"] == 60
+               and res86g.get("total") == 60 and (res86g.get("not_applicable") or {}).get("count") == 0
+               and recf86g.get("items_by_mode", {}).get("D", {}).get("ctx_size") == 262144
+               and recf86g.get("items_by_mode", {}).get("D", {}).get("count") == 60
+               and recf86g.get("items_by_mode", {}).get("D", {}).get("max_prompt_tokens") == built86g.get("max_prompt_tokens")
+               and built86g.get("item_count") == 60 and len(built86g.get("buckets") or []) == 6
+               and [b["bucket"] for b in built86g.get("buckets") or []] == list(dg86.S7_BUCKETS)
+               and bb86g.get("256k", {}).get("count") == 8
+               and bb86g.get("256k", {}).get("min_prompt_tokens") > 250000
+               and bb86g.get("256k", {}).get("max_prompt_tokens") <= 262144
+               and bb86g.get("128k", {}).get("min_prompt_tokens") > 125000
+               and bb86g.get("64k", {}).get("min_prompt_tokens") > 62000
+               and built86g.get("min_prompt_tokens") == min(r["prompt_tokens"] for r in lines86g)
+               and built86g.get("max_prompt_tokens") == max(r["prompt_tokens"] for r in lines86g)
+               and built86g.get("max_prompt_tokens") > 250000
+               and len(big_rows86g) == 8
+               and all(r.get("prompt_tokens") > 250000 for r in big_rows86g)
+               and min(r.get("prompt_tokens") for r in big_rows86g) == bb86g["256k"]["min_prompt_tokens"]
+               and max(r.get("prompt_tokens") for r in big_rows86g) == bb86g["256k"]["max_prompt_tokens"]
+               and all(r.get("passed") is True and r.get("score") == 100.0 for r in lines86g)
+               and all(r.get("prompt_tokens") == by_it86g["prompt_tokens"]
+                       for r in lines86g for by_it86g in [next(i for i in its86g if i["id"] == r["item_id"])])
+               and "| 256k |" in md86g and "| 128k |" in md86g and "| 64k |" in md86g
+               and "Real prompt tokens overall:" in md86g
+               and "- Items per mode: Mode D: 60 items (ctx 262144, 0 not applicable)" in md86g
+               and "Not applicable in this mode" not in md86g
+               and "all 60 items passed" in md86g,
+               {"score": rec86g.get("score"), "rows": len(lines86g),
+                "built": {k: built86g.get(k) for k in ("item_count", "min_prompt_tokens", "max_prompt_tokens")},
+                "buckets": {k: (v.get("min_prompt_tokens"), v.get("max_prompt_tokens")) for k, v in bb86g.items()}})
+        except Exception as e86:
+            ck("pb86_no_exception", False, {"error": f"{type(e86).__name__}: {e86}"})
+            res["pb86_traceback"] = traceback.format_exc()
 
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():

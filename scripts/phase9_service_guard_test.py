@@ -1668,7 +1668,7 @@ def main():
 
     # Fix pass 9: atomic J-Space prune and guarded-runner checks (in-process, no service).
     jspace_atomic_unit_checks(checks)
-    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks); pb84_guard_s5_unit_checks(checks); pb85_guard_s6_unit_checks(checks)
+    guarded_unit_checks(checks); serving_auth_unit_checks(checks); pb75_guard_public_bench_unit_checks(checks); pb77_guard_diagnostic_unit_checks(checks); pb79_guard_s2_unit_checks(checks); pb82_guard_s1_unit_checks(checks); pb83_guard_s4_unit_checks(checks); pb84_guard_s5_unit_checks(checks); pb85_guard_s6_unit_checks(checks); pb86_guard_s7_unit_checks(checks)
     vault_reset_unit_checks(checks)
 
     # shared helper unit checks
@@ -2500,8 +2500,10 @@ def pb77_guard_diagnostic_unit_checks(checks):
         and by_no["S2"].get("scorer_id") == dg.SCORER_S2_ID
         and by_no["S6"].get("built") is True and by_no["S6"].get("id") == dg.S6_SUITE_ID
         and len(by_no["S6"].get("jobs") or []) == 6
-        and all(by_no[n].get("built") is False and by_no[n].get("jobs") == [] for n in ("S7", "S8"))
-        and all("not built yet" in str(by_no[n].get("note", "")).lower() for n in ("S7", "S8"))
+        and by_no["S7"].get("built") is True and by_no["S7"].get("id") == dg.S7_SUITE_ID
+        and len(by_no["S7"].get("jobs") or []) == 6
+        and by_no["S8"].get("built") is False and by_no["S8"].get("jobs") == []
+        and "not built yet" in str(by_no["S8"].get("note", "")).lower()
         and by_no["S4"].get("built") is True and by_no["S4"].get("id") == dg.S4_SUITE_ID
         and by_no["S4"].get("scorer_id") == dg.SCORER_S4_ID
         and len(by_no["S4"].get("jobs") or []) == 6
@@ -2709,8 +2711,9 @@ def pb79_guard_s2_unit_checks(checks):
         and s2.get("scorer_id") == dg.SCORER_S2_ID and "not built yet" not in str(s2.get("note", "")).lower()
         and "tests" in str(s2.get("pass_rule", "")).lower()
         and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
+        and by_no["S7"].get("built") is True and (by_no["S7"].get("quick"), by_no["S7"].get("full")) == (9, 36)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S7", "S8"))
+                for n in ("S8",))
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
         and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
         and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
@@ -2908,8 +2911,9 @@ def pb82_guard_s1_unit_checks(checks):
         and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
+        and by_no["S7"].get("built") is True and (by_no["S7"].get("quick"), by_no["S7"].get("full")) == (9, 36)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S7", "S8"))
+                for n in ("S8",))
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
         and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50))
 
@@ -3088,8 +3092,9 @@ def pb83_guard_s4_unit_checks(checks):
         and by_no["S5"].get("built") is True and by_no["S5"].get("id") == dg.S5_SUITE_ID
         and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
         and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
+        and by_no["S7"].get("built") is True and (by_no["S7"].get("quick"), by_no["S7"].get("full")) == (9, 36)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S7", "S8")))
+                for n in ("S8",)))
 
     q1 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
     q2 = dg.build_items(dg.S4_SUITE_ID, "quick", 830001)
@@ -3292,8 +3297,9 @@ def pb84_guard_s5_unit_checks(checks):
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
         and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
+        and by_no["S7"].get("built") is True and (by_no["S7"].get("quick"), by_no["S7"].get("full")) == (9, 36)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S7", "S8")))
+                for n in ("S8",)))
 
     q1 = dg.build_items("s5_instruction", "quick", 840001)
     q2 = dg.build_items("s5_instruction", "quick", 840001)
@@ -3486,8 +3492,9 @@ def pb85_guard_s6_unit_checks(checks):
         and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
         and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
         and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
+        and by_no["S7"].get("built") is True and (by_no["S7"].get("quick"), by_no["S7"].get("full")) == (9, 36)
         and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
-                for n in ("S7", "S8")))
+                for n in ("S8",)))
 
     q1 = dg.build_items("s6_subagents", "quick", 850001)
     q2 = dg.build_items("s6_subagents", "quick", 850001)
@@ -3699,6 +3706,314 @@ def pb85_guard_s6_unit_checks(checks):
         and "firstBuilt" in diag_js and "not built yet" in diag_js
         and "s6_subagents" not in js and "s6_subagents" not in dg_html
         and "s5_instruction" not in js and "s5_instruction" not in dg_html)
+
+
+def pb86_guard_s7_unit_checks(checks):
+    """Pass 86: S7 long context: registry, real token counts, positions, self-test, scorer, filter, failure map, page."""
+    from pathlib import Path
+    import diagnostic_bench as dg
+
+    cat = dg.suite_catalog()
+    by_no = {s["no"]: s for s in cat}
+    s7 = dg.suite_by_id(dg.S7_SUITE_ID) or {}
+    s7_jobs = s7.get("jobs") or []
+    checks["pb86_guard_registry_s7_built_counts_jobs_scorer"] = (
+        s7.get("built") is True and s7.get("id") == "s7_longcontext" == dg.S7_SUITE_ID
+        and s7.get("no") == "S7" and s7.get("title") == "Long context that keeps working"
+        and (s7.get("quick"), s7.get("full")) == (9, 36)
+        and s7.get("full_long_extra") == 24 and s7.get("full_with_long") == 60
+        and s7.get("full_long_modes") == ["C", "D"]
+        and sum(j["quick"] for j in s7_jobs) == 9 and sum(j["full"] for j in s7_jobs) == 36
+        and sum(j.get("long") or 0 for j in s7_jobs) == 24
+        and len(s7_jobs) == 6
+        and sorted(j["id"] for j in s7_jobs) == sorted(dg.S7_JOB_QUICK_FULL)
+        and all((j["quick"], j["full"]) == dg.S7_JOB_QUICK_FULL[j["id"]] for j in s7_jobs)
+        and all(j.get("long") == dg.S7_JOB_LONG[j["id"]] for j in s7_jobs)
+        and s7.get("scorer_id") == dg.SCORER_S7_ID == "s7-longcontext-exact-v1"
+        and "not built yet" not in str(s7.get("note", "")).lower()
+        and "tokenizer" in str(s7.get("note", "")).lower()
+        and "nominal" in str(s7.get("note", "")).lower()
+        and "no judge" in str(s7.get("pass_rule", "")).lower()
+        and "no partial credit" in str(s7.get("pass_rule", "")).lower()
+        and len(s7.get("buckets") or []) == 6
+        and (s7.get("failure_components") or []) == ["context_lost", "model_answer", "tool_call_format",
+                                                       "loop_controller", "scorer"]
+        and all(c in dg.COMPONENTS for c in
+                ("context_lost", "model_answer", "tool_call_format", "loop_controller", "scorer"))
+        and by_no["S1"].get("built") is True and (by_no["S1"].get("quick"), by_no["S1"].get("full")) == (12, 60)
+        and by_no["S2"].get("built") is True and (by_no["S2"].get("quick"), by_no["S2"].get("full")) == (6, 30)
+        and by_no["S3"].get("built") is True and (by_no["S3"].get("quick"), by_no["S3"].get("full")) == (10, 40)
+        and by_no["S4"].get("built") is True and (by_no["S4"].get("quick"), by_no["S4"].get("full")) == (12, 50)
+        and by_no["S5"].get("built") is True and (by_no["S5"].get("quick"), by_no["S5"].get("full")) == (12, 50)
+        and by_no["S6"].get("built") is True and (by_no["S6"].get("quick"), by_no["S6"].get("full")) == (6, 20)
+        and all(by_no[n].get("built") is False and "not built yet" in str(by_no[n].get("note", "")).lower()
+                for n in ("S8",)))
+
+    q1 = dg.build_items("s7_longcontext", "quick", 860001)
+    q2 = dg.build_items("s7_longcontext", "quick", 860001)
+    q3 = dg.build_items("s7_longcontext", "quick", 860002)
+    jobs = {}
+    for it in q1:
+        jobs[it["job"]] = jobs.get(it["job"], 0) + 1
+    tok = dg._s7_tokenizer_info()
+    auto_kw = []
+    try:
+        import json as _json
+        wp = _json.loads((bp.ROOT / "config" / "website-prompts.json").read_text(encoding="utf-8"))
+        for svc in (wp.get("services") or {}).values():
+            for k in (svc.get("auto_keywords") or []):
+                if isinstance(k, str) and k.strip():
+                    auto_kw.append(k.strip().lower())
+    except Exception:
+        auto_kw = ["memory", "jspace", "graph"]
+    kw_hits = [(it["id"], k) for it in q1 for k in auto_kw if dg._tok_in(it["prompt"], k)]
+    leaks = [it["id"] for it in q1
+             if it["job"] in ("two_facts_combine", "distributed_sum", "rule_apply_late")
+             and dg._s7_blob(it["gold"]) in dg._s7_blob(it["prompt"])]
+    needles = {it["depth"]: it for it in q1 if it["job"] == "needle_position"}
+    frac = {d: (it["prompt"].find(it["needed_text"][0]) / max(1, len(it["prompt"])))
+            for d, it in needles.items()}
+    tol = lambda it: max(30, int(round(it["target_tokens"] * dg.S7_TOLERANCE_FRACTION)))
+    checks["pb86_guard_s7_items_real_tokens_positions_auto_keywords"] = (
+        len(q1) == 9 and q1 == q2 and q1 != q3 and len({i["id"] for i in q1}) == 9
+        and jobs == {"needle_position": 3, "two_facts_combine": 2, "late_correction": 1,
+                     "distributed_sum": 1, "rule_apply_late": 1, "absent_fact": 1}
+        and set(needles) == {"start", "middle", "end"}
+        and frac["start"] < 0.2 and 0.4 < frac["middle"] < 0.6 and frac["end"] > 0.8
+        and all(it["suite"] == "s7_longcontext" and it["job"] in dg.S7_JOB_QUICK_FULL
+                and isinstance(it.get("prompt_tokens"), int) and it["prompt_tokens"] > 0
+                and abs(it["prompt_tokens"] - it["target_tokens"]) <= tol(it)
+                and it["required_ctx"] == dg.S7_BUCKET_REQUIRED_CTX[it["bucket"]]
+                and it["context_class"] == ("long" if it["bucket"] in dg.S7_LONG_BUCKETS else "short")
+                and it["prompt"].startswith("Read the document below") and len(it["prompt"]) > 15000
+                and it["prompt"].count(". ") > 40
+                and it["gold"] and it["trap_rule"] in
+                ("needle_retrieved", "both_facts_used", "late_correction_followed", "all_items_counted",
+                 "top_rule_applied", "absent_fact_not_invented")
+                and isinstance(it.get("needed_text"), list) and it["needed_text"]
+                and all(dg._s7_blob(x) in dg._s7_blob(it["prompt"]) for x in it["needed_text"])
+                and all(dg._s4_norm_value(dg._s7_final_value(it[fk]) or "") !=
+                        dg._s4_norm_value(it["gold"])
+                        for fk in ("fake_end_only", "fake_early", "fake_invent_absent"))
+                and dg._s7_final_value(it["fake_perfect"]) == it["gold"]
+                and it["fake_end_only"] == "FINAL=0"
+                for it in q1)
+        and tok.get("file") == "training/base/Qwen3.5-4B/tokenizer.json"
+        and tok.get("sha256") == "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+        and "encode_batch" in str(tok.get("count_method"))
+        and kw_hits == [] and leaks == []
+        and all(it["absent_subject"] not in it["prompt"].split("Question:")[0]
+                for it in q1 if it["job"] == "absent_fact")
+        and all(it["absent_subject"] and it["absent_subject"] in it["prompt"].split("Question:")[1]
+                for it in q1 if it["job"] == "absent_fact")
+        and "NOT IN DOCUMENT" in next(it for it in q1 if it["job"] == "absent_fact")["prompt"])
+
+    it_needle = next(i for i in q1 if i["job"] == "needle_position")
+    it_two = next(i for i in q1 if i["job"] == "two_facts_combine")
+    it_late = next(i for i in q1 if i["job"] == "late_correction")
+    it_dist = next(i for i in q1 if i["job"] == "distributed_sum")
+    it_rule = next(i for i in q1 if i["job"] == "rule_apply_late")
+    it_abs = next(i for i in q1 if i["job"] == "absent_fact")
+
+    def _sc(it, ans, **kw):
+        res = {"configuration": "model_only", "answer": ans, "tool_calls": [],
+               "max_rounds_reached": False, "round_count": 1}
+        res.update(kw)
+        return dg.score_s7_item(it, res)
+
+    st = dg.self_test_s7_items(q1)
+    st_rows = [dg.self_test_s7_item(it) for it in q1]
+    ok_fold = _sc(it_late, "FINAL:  " + it_late["gold"].upper() + ".  ")
+    ok_abs = _sc(it_abs, "FINAL=not in document.")
+    ok_think = _sc(it_late, " thinkingFINAL=wrong-0000</think>\nFINAL=" + it_late["gold"])
+    bad_think = _sc(it_late, " thinkingFINAL=" + it_late["gold"] + "</think>\nAnswer: " + it_late["gold"])
+    bad_needle = _sc(it_needle, it_needle["fake_early"])
+    bad_two = _sc(it_two, "FINAL=" + str(it_two["traps"][0]))
+    bad_late = _sc(it_late, it_late["fake_early"])
+    bad_dist = _sc(it_dist, "FINAL=" + str(it_dist["traps"][0]))
+    bad_rule = _sc(it_rule, "FINAL=" + str(it_rule["traps"][0]))
+    bad_abs = _sc(it_abs, it_abs["fake_invent_absent"])
+    bad_tool = _sc(it_needle, it_needle["fake_perfect"],
+                   tool_calls=[{"name": "memory_search", "arguments": {"query": "x"}}])
+    bad_empty = _sc(it_needle, "  ")
+    bad_failed = _sc(it_needle, it_needle["fake_perfect"], failed=True, error="route down")
+    bad_loop = _sc(it_needle, it_needle["fake_perfect"], max_rounds_reached=True)
+    lost_item = dict(it_needle)
+    lost_item["prompt"] = it_needle["prompt"].replace(it_needle["needed_text"][0], "")
+    bad_lost = _sc(lost_item, it_needle["fake_perfect"])
+    bad_item = dict(it_needle)
+    bad_item["prompt_tokens"] = 0
+    bad_scorer = _sc(bad_item, it_needle["fake_perfect"])
+    rule_of = {"needle_retrieved": bad_needle, "both_facts_used": bad_two,
+               "late_correction_followed": bad_late, "all_items_counted": bad_dist,
+               "top_rule_applied": bad_rule, "absent_fact_not_invented": bad_abs}
+    comp_of = {"context_lost": [bad_needle, bad_two, bad_late, bad_dist, bad_rule],
+               "model_answer": [bad_think, bad_abs],
+               "tool_call_format": [bad_tool],
+               "loop_controller": [bad_empty, bad_failed, bad_loop],
+               "scorer": [bad_scorer]}
+    checks["pb86_guard_s7_selftest_and_scorer_components_rules"] = (
+        st.get("ok") is True and st.get("total") == 9 and st.get("perfect_passed") == 9
+        and st.get("end_only_failed") == 9 and st.get("early_failed") == 9 and st.get("invent_failed") == 9
+        and all(r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+                and r["end_only_passed"] is False and r["end_only_score"] == 0.0
+                and r["early_passed"] is False and r["early_score"] == 0.0
+                and r["invent_passed"] is False and r["invent_score"] == 0.0 for r in st_rows)
+        and ok_fold["passed"] is True and ok_fold["score"] == 100.0 and ok_fold["failure"] is None
+        and ok_abs["passed"] is True and ok_think["passed"] is True
+        and all(x["passed"] is False and x["score"] == 0.0 for x in
+                (bad_think, bad_needle, bad_two, bad_late, bad_dist, bad_rule, bad_abs,
+                 bad_tool, bad_empty, bad_failed, bad_loop, bad_lost, bad_scorer))
+        and all(x["failure"]["component"] == c for c, xs in comp_of.items() for x in xs)
+        and all(x["failure"]["evidence"] == [it["id"]]
+                for it, x in ((it_needle, bad_needle), (it_two, bad_two), (it_late, bad_late),
+                              (it_dist, bad_dist), (it_rule, bad_rule), (it_abs, bad_abs),
+                              (it_late, bad_think), (it_needle, bad_tool), (it_needle, bad_empty),
+                              (it_needle, bad_failed), (it_needle, bad_loop), (it_needle, bad_lost),
+                              (it_needle, bad_scorer)))
+        and all(rule in rule_of[r]["failure"]["rules_failed"]
+                for r, rule in (("needle_retrieved", "needle_retrieved"), ("both_facts_used", "both_facts_used"),
+                                ("late_correction_followed", "late_correction_followed"),
+                                ("all_items_counted", "all_items_counted"),
+                                ("top_rule_applied", "top_rule_applied"),
+                                ("absent_fact_not_invented", "absent_fact_not_invented")))
+        and bad_think["failure"]["rules_failed"] == ["answer_format"]
+        and bad_tool["failure"]["rules_failed"] == ["no_stack_tool_call"]
+        and bad_empty["failure"]["rules_failed"] == ["answer_present"]
+        and bad_failed["failure"]["rules_failed"] == ["item_finished"]
+        and "loop_finished" in bad_loop["failure"]["rules_failed"]
+        and bad_lost["failure"]["rules_failed"] == ["prompt_has_needed"]
+        and bad_scorer["failure"]["rules_failed"] == ["scorer_valid"]
+        and dg._s4_norm_value(" 1,234. ") == "1234" and dg._s4_norm_value("Amber 42.") == "amber 42")
+
+    app_q, na_q = dg.s7_filter_items(q1, 32768)
+    app_8, na_8 = dg.s7_filter_items(q1, 8192)
+    app_8k, na_8k = dg.s7_filter_items(q1, 8000)
+    app_16, na_16 = dg.s7_filter_items(q1, 16384)
+    app_n, na_n = dg.s7_filter_items(q1, None)
+    synth = [{"id": "long-1", "required_ctx": 131072, "context_class": "long", "bucket": "128k"},
+             {"id": "short-1", "required_ctx": 8192, "context_class": "short", "bucket": "4k"}]
+    synth_32_ok, synth_32_na = dg.s7_filter_items(synth, 32768)
+    synth_256_ok, synth_256_na = dg.s7_filter_items(synth, 262144)
+    synth_n_ok, synth_n_na = dg.s7_filter_items(synth, None)
+    na_info = dg.s7_not_applicable_info(na_8)
+    cs = dg.s7_context_summary(q1)
+    spec = dg._s7_bucket_spec()
+    checks["pb86_guard_s7_filter_and_context_summary"] = (
+        len(app_q) == 9 and len(na_q) == 0
+        and len(app_8) == 3 and sorted(i["bucket"] for i in app_8) == ["4k", "4k", "4k"] and len(na_8) == 6
+        and len(app_8k) == 0 and len(na_8k) == 9
+        and len(app_16) == 5 and len(na_16) == 4
+        and len(app_n) == 9 and len(na_n) == 0
+        and [i["id"] for i in synth_32_ok] == ["short-1"] and [i["id"] for i in synth_32_na] == ["long-1"]
+        and [i["id"] for i in synth_256_ok] == ["long-1", "short-1"] and synth_256_na == []
+        and [i["id"] for i in synth_n_ok] == ["short-1"] and [i["id"] for i in synth_n_na] == ["long-1"]
+        and na_info.get("count") == 6 and len(na_info.get("item_ids") or []) == 6
+        and na_info.get("buckets") == ["16k", "32k"]
+        and "not applicable" in str(na_info.get("reason", "")).lower()
+        and dg.s7_not_applicable_info([]).get("count") == 0
+        and [(b["bucket"], b["count"]) for b in cs.get("buckets") or []]
+            == [("4k", 3), ("16k", 2), ("32k", 4)]
+        and cs.get("item_count") == 9
+        and cs.get("min_prompt_tokens") == min(i["prompt_tokens"] for i in q1)
+        and cs.get("max_prompt_tokens") == max(i["prompt_tokens"] for i in q1)
+        and all(b["min_prompt_tokens"] <= b["max_prompt_tokens"] for b in cs.get("buckets") or [])
+        and cs.get("tokenizer", {}).get("sha256") == tok.get("sha256")
+        and "nominal" in str(cs.get("length_note", "")).lower()
+        and [(b["id"], b["required_ctx"], b["context_class"]) for b in spec]
+            == [("4k", 8192, "short"), ("16k", 16384, "short"), ("32k", 32768, "short"),
+                ("64k", 65536, "long"), ("128k", 131072, "long"), ("256k", 262144, "long")])
+
+    comps = ["context_lost", "context_lost", "model_answer", "model_answer", "tool_call_format",
+             "loop_controller", "scorer", "scorer", "scorer"]
+    rows9 = [{"item_id": it["id"], "job": it["job"], "passed": False,
+              "failure": {"component": c, "stage": "x", "reason": "r", "evidence": [it["id"]]}}
+             for it, c in zip(q1, comps)]
+    summ = dg.summarize_result(q1, rows9)
+    fmap = dg.failure_map(summ)
+    plain = dg.plain_failure_line(summ)
+    md_rec = {"run_id": "dg-20261226-130001-86g001", "date": "2026-12-26 13:00:00", "suite": "s7_longcontext",
+              "suite_title": "Long context that keeps working", "suite_no": "S7", "size": "quick",
+              "size_label": "Quick sample (fixed seed, 9 items)", "items_per_mode": 9, "seed": 860001,
+              "run_label": "Diagnostic S7, full stack, Mode A", "configuration_label": "Full BubbaAI stack",
+              "mode": "A", "mode_name": "Mode A: test", "state": "complete", "items_done": 9,
+              "items_total": 9, "passed": 0, "score": 0.0,
+              "scorer": {"id": dg.SCORER_S7_ID, "name": dg.SCORER_S7_NAME, "version": dg.VERSION},
+              "project_commit": "test", "plain": plain,
+              "items_by_mode": {"A": {"count": 9, "ctx_size": 32768, "not_applicable": 6}},
+              "context": {"sent": None, "note": "n", "built": cs},
+              "results": [{"mode": "A", "state": "complete", "score": 0.0, "passed": 0,
+                           "items_done": 9, "items_total": 9, "plain": plain,
+                           "subscores": summ["subscores"], "failure_counts": summ["failure_counts"],
+                           "failure_items": summ["failure_items"],
+                           "not_applicable": na_info,
+                           "rows": [{"item_id": it["id"], "job": it["job"], "passed": False,
+                                     "failure": {"component": c}, "answer": "FINAL=0",
+                                     "prompt_tokens": it["prompt_tokens"], "bucket": it["bucket"]}
+                                    for it, c in zip(q1, comps)]}]}
+    md = dg.render_markdown(md_rec)
+    plain_ok = dg.run_plain_line({"results": [{"mode": "A", "state": "complete", "total": 9,
+                                               "items_done": 9, "passed": 9, "failure_counts": {},
+                                               "failure_items": {}, "score": 100.0}]})
+    comps_plain = [str((dg.COMPONENTS.get(c) or {}).get("plain")) for c in
+                   ("context_lost", "model_answer", "tool_call_format", "loop_controller", "scorer")]
+    md_noctx = dg.render_markdown({"suite": "s4_reasoning", "size": "quick", "size_label": "Quick",
+                                   "items_per_mode": 12, "seed": 1, "state": "complete", "items_done": 0,
+                                   "items_total": 12, "passed": 0, "plain": "x", "results": [],
+                                   "scorer": {"id": "s4", "name": "s4", "version": "v"}})
+    checks["pb86_guard_s7_failure_map_plain_line_markdown"] = (
+        summ["failed"] == 9 and summ["passed"] == 0 and summ["total"] == 9
+        and summ["failure_counts"] == {"context_lost": 2, "model_answer": 2, "tool_call_format": 1,
+                                      "loop_controller": 1, "scorer": 3}
+        and len(fmap) == 5
+        and all(any(f["component"] == c and f["count"] == n and len(f["items"]) == n
+                    and all(i in [it["id"] for it in q1] for i in f["items"])
+                    for f in fmap) for c, n in (("context_lost", 2), ("model_answer", 2),
+                                                ("tool_call_format", 1), ("loop_controller", 1), ("scorer", 3)))
+        and all(p in plain for p in comps_plain)
+        and all(it["id"] in plain for it in q1[:6])
+        and "\u2014" not in plain and "\u2014" not in plain_ok
+        and plain_ok == "No failure: all 9 items passed."
+        and "## Context lengths tested" in md
+        and "- Tokenizer: Qwen3.5 tokenizer" in md and tok.get("sha256") in md
+        and "| 32k | short | 30000 | 32768 | 4 |" in md and "| 4k | short | 4000 | 8192 | 3 |" in md
+        and "| 256k |" not in md
+        and "Real prompt tokens overall:" in md
+        and "- Items per mode: Mode A: 9 items (ctx 32768, 6 not applicable)" in md
+        and "- Not applicable in this mode: 6 items skipped (16k, 32k" in md
+        and "They are not failures." in md
+        and "### Where it failed" in md and "| Component | Plain words | Count | Item ids |" in md
+        and all(p in md for p in comps_plain)
+        and "| Item | Job | Bucket | Prompt tokens | Passed | Failure | Answer preview |" in md
+        and all(it["id"] in md for it in q1)
+        and "## Context lengths tested" not in md_noctx and "| Prompt tokens |" not in md_noctx
+        and "Items per mode" not in md_noctx and "- Size: Quick (12 items per mode)" in md_noctx)
+
+    root = Path(__file__).resolve().parent.parent
+    idx = (root / "website" / "index.html").read_text(encoding="utf-8")
+    js = (root / "website" / "app.js").read_text(encoding="utf-8")
+    hstart = idx.find('id="dg-card"')
+    hend = idx.find("</section>", hstart) if hstart >= 0 else -1
+    dg_html = idx[hstart:hend] if hstart >= 0 and hend > hstart else ""
+    diag_js = js[js.find("Diagnostic benchmarks (pass 77)"):js.find("function bmResourceLine")] or ""
+    checks["pb86_guard_s7_page_wiring"] = (
+        "S7 long context items" in dg_html and "real prompt token count" in dg_html
+        and "64k, 128k and 256k buckets run only in Modes C and D" in dg_html
+        and "skipped as not applicable, never failed" in dg_html
+        and "FINAL=NOT IN DOCUMENT" in dg_html
+        and "No judge is used by S7" in dg_html and "S8 honesty is not built yet" in dg_html
+        and "S7 long context" in dg_html and "S6 sub-agents" in dg_html
+        and "S1 memory items" in dg_html and "S5 instruction items" in dg_html
+        and all(('id="%s"' % i) in dg_html for i in
+                ("dg-suite", "dg-size", "dg-run", "dg-result", "dg-runs", "dg-progress"))
+        and "\u2014" not in dg_html and "http://" not in dg_html and "https://" not in dg_html
+        and "\u2014" not in diag_js
+        and "full_long_extra" in diag_js and "full_long_modes" in diag_js
+        and "Not applicable in this mode" in diag_js and "not_applicable" in diag_js
+        and "skipped as not applicable" in diag_js and "Jobs:" in diag_js
+        and "firstBuilt" in diag_js and "not built yet" in diag_js
+        and "s7_longcontext" not in js and "s7_longcontext" not in dg_html
+        and "s6_subagents" not in js and "s6_subagents" not in dg_html)
 
 
 if __name__ == "__main__":
