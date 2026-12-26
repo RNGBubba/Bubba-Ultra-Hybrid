@@ -1188,3 +1188,12 @@ The Benchmarks tab used to say "llama-swap is not running at http://127.0.0.1:80
 ## Pass 93b: git history rewrite (2026-12-26)
 
 - **History rewrite:** `GamePlan\93b-history-rewrite.md`: all 189 commits were processed and 185 commit hashes changed so the owner's first name is in 0 blobs and 0 commits; old HEAD `1382f07` to new HEAD `1fba00a2`; backup `backups\slot1\2026-12-26`; map in the report; no push. Links: [[Fine-tuner and Benchmarks]], [[Phase 9 - Tests and Benchmarks]].
+
+## Pass 94: Benchmarks page cleanup (2026-12-26)
+
+- **No new measured rows.** No GPU, no model load, no training and no real benchmark run. No browser page was viewed this pass; the page layout was checked in the HTML, CSS and script files and by syntax check only.
+- **Page layout:** `GamePlan\94-benchmarks-page-cleanup.md`. The 08 Benchmarks tab now has three blocks: System checks (cards A to D in one compact row), Public benchmarks (cards E and F side by side) and Diagnostic benchmarks (card H). Card H has the S1 to S8 suite list in a tight grid, with each suite's Quick and Full counts, last score and Run button in its own small cell, and the optional judge controls plus the gap callout in a panel beside the grid.
+- **Folded detail:** rare detail is closed by default in expand-on-press panels that state their item counts: label and linked fine-tune run (2 fields), test picker (picked of total), test cards, saved runs, per-part and full difference tables (test counts), chart score table and notes (row count), how-to text, per-job score bars (number of jobs) and failure map with item ids (components and items).
+- **Kept behaviour:** every old element id and API call used by the page stays. One press still runs all public benchmarks across Modes A to D in sequence, with the progress bar and finish time; the graph keeps one colour and one label per bar, all benchmarks by default; the judge pass is still optional with the W/O Judge and With Judge labels, agreement rate, 10-point gap callout with up to 3 items, the skipped line and the "judged items only; N skipped" wording.
+- **Root README:** cut to 70 lines with the same six sections, the measured speed table, a short published quality table in place of the ASCII bar chart, and links to vault notes and reports; the licence and revenue-cap wording is unchanged.
+- **Checks:** see `GamePlan\94-benchmarks-page-cleanup.md` for counts and logs. Links: [[Fine-tuner and Benchmarks]], [[Phase 9 - Tests and Benchmarks]].
