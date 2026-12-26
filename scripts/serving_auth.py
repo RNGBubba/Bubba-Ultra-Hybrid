@@ -212,6 +212,36 @@ def current_key(config_dir):
     return a["key"] if a["enabled"] and valid_key(a["key"]) else None
 
 
+JUDGE_AUTH_FILENAME = "judge-auth.json"
+
+
+def judge_auth_path(config_dir):
+    return Path(config_dir) / JUDGE_AUTH_FILENAME
+
+
+def read_judge_key(config_dir):
+    """Read the optional judge endpoint API key (pass 88). Empty string when none is stored."""
+    p = judge_auth_path(config_dir)
+    if not p.is_file():
+        return ""
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        key = data.get("key") if isinstance(data, dict) else ""
+        return str(key or "").strip()
+    except Exception:
+        return ""
+
+
+def save_judge_key(config_dir, key):
+    """Save the optional judge endpoint API key in config/judge-auth.json (gitignored, same store style)."""
+    key = str(key or "").strip()
+    if not key:
+        raise ValueError("the judge endpoint key is empty")
+    data = {"format": "bubba-judge-auth-v1", "key": key, "updated": _now_iso()}
+    _atomic_write(judge_auth_path(config_dir), json.dumps(data, indent=2) + "\n")
+    return read_judge_key(config_dir)
+
+
 def model_ids_from_config(config_path):
     """Read model IDs from the top level `models:` block of a llama-swap config (plain text parse)."""
     try:

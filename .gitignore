@@ -34,3 +34,5 @@ config/phase*-snapshots/
 # Pass 73: the serving API key store, the runtime llama-swap config and their temp files stay out of git.
 config/serving-auth.json*
 config/llama-swap.runtime.yaml*
+# Pass 88: the optional judge endpoint key store stays out of git.
+config/judge-auth.json*

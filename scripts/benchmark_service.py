@@ -1110,6 +1110,11 @@ class BenchmarkService:
         self.stack_meta = dict(stack_meta or {})
         # Pass 75: how long the all-four-modes sweep waits for /running to empty between modes.
         self.public_sweep_unload_wait_s = 20.0
+        # Pass 88: optional judge layer. Off by default; injectable chat callables for no-model tests.
+        self.judge_local_chat = None
+        self.judge_endpoint_chat = None
+        self.judge_gap_points_default = dg.JUDGE_GAP_POINTS_DEFAULT
+        self.judge_unload_wait_s = 20.0
         self.data_dir = Path(data_dir)
         self.upstreams = dict(upstreams or {})
         self.chat_models = list(chat_models or [])
@@ -3705,6 +3710,7 @@ class BenchmarkService:
                     "failure_counts": r.get("failure_counts") or {},
                     "failure_items": r.get("failure_items") or {},
                     "failure_map": r.get("failure_map") or [],
+                    "judge": r.get("judge"),
                     "plain": r.get("plain") or "",
                 }
         defs = self.mode_defs()
@@ -3738,6 +3744,7 @@ class BenchmarkService:
                        "failure_items": r.get("failure_items") or {},
                        "failure_map": r.get("failure_map") or [],
                        "honesty": r.get("honesty"),
+                       "judge": r.get("judge"),
                        "plain": r.get("plain") or "", "error": r.get("error"),
                        "stack_load": bool(r.get("stack_load")), "unload_before": r.get("unload_before")})
         rid = rec.get("run_id")
@@ -3753,6 +3760,7 @@ class BenchmarkService:
                 "items_done": rec.get("items_done"), "items_total": rec.get("items_total"),
                 "items_by_mode": rec.get("items_by_mode"), "not_applicable": rec.get("not_applicable"),
                 "passed": rec.get("passed"), "score": rec.get("score"),
+                "judge": rec.get("judge"),
                 "plain": rec.get("plain") or "", "results": rs,
                 "resumable": rec.get("state") in ("stopped", "failed"),
                 "results_dir": str((self.public_runs_dir / str(rid or "")).resolve()) if rid else ""}
@@ -3789,6 +3797,293 @@ class BenchmarkService:
             out[l] = ctx
         return out
 
+    # ---------- Pass 88: optional judge layer on saved diagnostic answers ----------
+
+    def _diag_judge_config(self, raw):
+        """Validate the optional judge settings for one run or one stored run. Off by default."""
+        if raw in (None, False, {}) or not isinstance(raw, dict):
+            return {"enabled": False}
+        if raw.get("enabled") is not True:
+            return {"enabled": False}
+        method = str(raw.get("method") or "").strip().lower()
+        if method not in dg.JUDGE_METHODS:
+            raise ValueError("The judge method is missing or not known: pick local_model (a local model id) "
+                             "or endpoint (an OpenAI-compatible base URL), or turn the judge off. "
+                             "Nothing ran and no run record was made.")
+        model = str(raw.get("model") or "").strip()[:160]
+        base_url = str(raw.get("base_url") or "").strip()[:400]
+        if not model:
+            if method == "endpoint":
+                raise ValueError("The judge model name is missing. Type the judge model name for the "
+                                 "OpenAI-compatible endpoint, or turn the judge off. Nothing ran and no run record was made.")
+            raise ValueError("The judge model is missing. Pick a local judge model id from the llama-swap list, "
+                             "or turn the judge off. Nothing ran and no run record was made.")
+        if method == "local_model":
+            if not callable(self.judge_local_chat):
+                listed = self.known_models()
+                if not listed or model not in listed:
+                    raise ValueError(f"The judge model {model!r} is missing from the llama-swap model list"
+                                     + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
+                                     + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab, "
+                                       "or turn the judge off. Nothing ran and no run record was made.")
+        else:
+            if not base_url:
+                raise ValueError("The judge endpoint base URL is missing. Type the base URL (http:// or https://) "
+                                 "of the OpenAI-compatible judge endpoint, or turn the judge off. "
+                                 "Nothing ran and no run record was made.")
+            if not re.match(r"^https?://[^\s/]+\.[^\s]+|^https?://[^\s/:]+(:\d+)?$", base_url):
+                raise ValueError("The judge endpoint base URL must start with http:// or https://. "
+                                 "Nothing ran and no run record was made.")
+        key_used = False
+        if method == "endpoint":
+            key_in = raw.get("key")
+            if isinstance(key_in, str) and key_in.strip():
+                sa.save_judge_key(self.auth_dir, key_in.strip())
+                key_used = True
+            else:
+                key_used = bool(sa.read_judge_key(self.auth_dir))
+        thr_raw = raw.get("gap_points")
+        if thr_raw in (None, ""):
+            thr = float(self.judge_gap_points_default)
+        else:
+            try:
+                thr = float(thr_raw)
+            except Exception:
+                raise ValueError("gap_points must be a number (the point gap that shows the gap callout)")
+            if thr < 0 or thr > 100:
+                raise ValueError("gap_points must be between 0 and 100")
+        return {"enabled": True, "method": method, "model": model, "base_url": base_url,
+                "key_used": key_used, "gap_threshold_points": thr,
+                "prompt_version": dg.JUDGE_PROMPT_VERSION, "temperature": dg.JUDGE_TEMPERATURE}
+
+    def _judge_unload_main(self):
+        """Unload the main model through llama-swap and confirm /running is empty before a local judge loads."""
+        base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
+        post_status = None
+        post_error = None
+        try:
+            r = http_json("POST", base + "/api/models/unload", {}, timeout=10.0, headers=self._swap_headers())
+            post_status = r["status"]
+            if post_status != 200:
+                post_error = clip_text(str(r.get("error") or r.get("body")), 200)
+        except Exception as e:
+            post_error = f"{type(e).__name__}: {e}"
+        t0 = time.perf_counter()
+        running = self._swap_running_ids()
+        while not (isinstance(running, list) and len(running) == 0) and time.perf_counter() - t0 < self.judge_unload_wait_s:
+            time.sleep(0.1)
+            running = self._swap_running_ids()
+        confirmed = isinstance(running, list) and len(running) == 0
+        return {"post_status": post_status, "post_ok": post_status == 200, "post_error": post_error,
+                "waited_s": round(time.perf_counter() - t0, 2), "running_after": running,
+                "confirmed_clear": confirmed,
+                "note": "llama-swap /api/models/unload is called, then /running is polled until it lists no model."}
+
+    def _judge_ask(self, cfg, messages):
+        """One judge chat call, local (llama-swap model id) or OpenAI-compatible endpoint."""
+        method = cfg.get("method")
+        model = cfg.get("model")
+        if method == "local_model":
+            if callable(self.judge_local_chat):
+                out = self.judge_local_chat(model, messages)
+                if isinstance(out, dict):
+                    return str(out.get("content") or out.get("reply") or "")
+                return str(out or "")
+            payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 256,
+                       "cache_prompt": False, "chat_template_kwargs": {"enable_thinking": False}}
+            res = self._post_chat_with_cancel(payload, 300)
+            if res.get("status") != 200 or not isinstance(res.get("body"), dict):
+                raise RuntimeError(f"judge model {model} returned HTTP {res.get('status')}: "
+                                   f"{clip_text(str(res.get('error') or res.get('body')), 200)}")
+            msg = ((res["body"].get("choices") or [{}])[0].get("message") or {})
+            content = msg.get("content") or ""
+            if isinstance(content, list):
+                content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+            return str(content)
+        if callable(self.judge_endpoint_chat):
+            out = self.judge_endpoint_chat(cfg, messages)
+            if isinstance(out, dict):
+                return str(out.get("content") or out.get("reply") or "")
+            return str(out or "")
+        url = cfg.get("base_url", "").rstrip("/") + "/chat/completions"
+        headers = {}
+        key = sa.read_judge_key(self.auth_dir)
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 256,
+                   "stream": False}
+        try:
+            r = http_json("POST", url, payload, timeout=120, headers=headers)
+        except Exception as e:
+            raise RuntimeError(f"judge endpoint unreachable: {type(e).__name__}: {e}")
+        if r.get("status") is None:
+            raise RuntimeError(f"judge endpoint unreachable: {r.get('error') or 'no reply'}")
+        if r.get("status") != 200 or not isinstance(r.get("body"), dict):
+            raise RuntimeError(f"judge endpoint returned HTTP {r.get('status')}: "
+                               f"{clip_text(str(r.get('body') or r.get('error')), 200)}")
+        msg = ((r["body"].get("choices") or [{}])[0].get("message") or {})
+        content = msg.get("content") or ""
+        if isinstance(content, list):
+            content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+        return str(content)
+
+    def _judge_saved_run_on_disk(self, run_dir, judge_cfg):
+        """Run the optional judge pass on the saved answers of a finished run folder.
+
+        Reads run.json, items.json and responses.jsonl from disk. Never changes the code score, the code
+        pass/fail of any item, or the code failure records. Stores each raw judge verdict, the prompt
+        version id, temperature 0, the judge model name and pass/fail per item in record['judge'].
+        """
+        run_dir = Path(run_dir)
+        record = read_json(run_dir / "run.json")
+        if not isinstance(record, dict):
+            raise FileNotFoundError(f"diagnostic run record not found: {run_dir / 'run.json'}")
+        items = read_json(run_dir / "items.json", default=[]) or []
+        if not isinstance(items, list):
+            items = []
+        by_id = {it.get("id"): it for it in items if isinstance(it, dict)}
+        rows = []
+        rp = run_dir / "responses.jsonl"
+        if rp.is_file():
+            for line in rp.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except Exception:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+        method = judge_cfg.get("method")
+        model = judge_cfg.get("model")
+        base = {"enabled": True, "method": method, "method_label": dg.judge_method_label(method),
+                "model": model, "base_url": (judge_cfg.get("base_url") or "") if method == "endpoint" else "",
+                "key_used": bool(judge_cfg.get("key_used")), "prompt_version": dg.JUDGE_PROMPT_VERSION,
+                "temperature": dg.JUDGE_TEMPERATURE,
+                "gap_threshold_points": judge_cfg.get("gap_threshold_points", dg.JUDGE_GAP_POINTS_DEFAULT),
+                "created": now_iso(), "verdicts": {}, "plain_code_is_score": dg.PLAIN_CODE_IS_SCORE}
+        unloaded_main = None
+        unloaded_after = None
+        try:
+            if method == "local_model":
+                un = self._judge_unload_main()
+                unloaded_main = bool(un.get("confirmed_clear"))
+                if not unloaded_main:
+                    raise RuntimeError("judge model could not load: the main model was not confirmed unloaded "
+                                       "(llama-swap /running is not empty), so two models would share the card. "
+                                       f"The code score is unchanged.")
+            results = record.get("results") if isinstance(record.get("results"), list) else []
+            for r in results:
+                if not isinstance(r, dict):
+                    continue
+                k = r.get("mode") or ""
+                mode_rows = [row for row in rows if (row.get("mode") or "") == k]
+                order = {it.get("id"): idx for idx, it in enumerate(items) if isinstance(it, dict)}
+                mode_rows.sort(key=lambda row: order.get(row.get("item_id"), 999999))
+                verdicts = {}
+                for row in mode_rows:
+                    iid = row.get("item_id")
+                    item = by_id.get(iid)
+                    if not item:
+                        continue
+                    msgs = dg.judge_prompt(item, row.get("answer") or "")
+                    raw = self._judge_ask(judge_cfg, msgs)
+                    parsed = dg.parse_judge_reply(raw)
+                    verdicts[iid] = {"passed": bool(parsed["passed"]), "verdict": parsed["verdict"],
+                                     "reason": parsed["reason"], "raw": parsed["raw"],
+                                     "parse_ok": bool(parsed["parse_ok"]),
+                                     "judge_model": model, "prompt_version": dg.JUDGE_PROMPT_VERSION,
+                                     "temperature": dg.JUDGE_TEMPERATURE,
+                                     "code_passed": bool(row.get("passed")),
+                                     "code_rule": None if row.get("passed") else dg.code_rule_text(row),
+                                     "job": row.get("job") or item.get("job") or ""}
+                summary = dg.build_judge_mode_summary(items, mode_rows, verdicts, judge_cfg,
+                                                      code_score=r.get("score"),
+                                                      threshold=judge_cfg.get("gap_threshold_points"))
+                r["judge"] = summary
+                base["verdicts"][k or "model_only"] = verdicts
+            if method == "local_model":
+                un2 = self._judge_unload_main()
+                unloaded_after = bool(un2.get("confirmed_clear"))
+            base.update({"status": "complete", "error": None, "error_kind": None,
+                         "unloaded_main": unloaded_main, "unloaded_after": unloaded_after,
+                         "plain": dg.PLAIN_CODE_IS_SCORE})
+            record["judge"] = base
+        except Exception as e:
+            err = str(e) or f"{type(e).__name__}"
+            low = err.lower()
+            if "unreachable" in low or isinstance(e, (ConnectionError, OSError)):
+                kind = "endpoint_unreachable"
+                err = err if "unreachable" in low else f"judge endpoint unreachable: {type(e).__name__}: {e}"
+            elif "missing" in low:
+                kind = "judge_model_missing"
+            elif "not confirmed unloaded" in low:
+                kind = "judge_unload_failed"
+            else:
+                kind = "judge_error"
+            base.update({"status": "failed", "error": err, "error_kind": kind,
+                         "unloaded_main": unloaded_main, "unloaded_after": unloaded_after,
+                         "plain": f"Judge pass failed: {err} {dg.PLAIN_CODE_IS_SCORE}"})
+            record["judge"] = base
+            for r in (record.get("results") if isinstance(record.get("results"), list) else []):
+                if isinstance(r, dict):
+                    r["judge"] = {"status": "failed", "method": method,
+                                  "method_label": dg.judge_method_label(method), "model": model,
+                                  "prompt_version": dg.JUDGE_PROMPT_VERSION,
+                                  "temperature": dg.JUDGE_TEMPERATURE,
+                                  "gap_threshold_points": judge_cfg.get("gap_threshold_points"),
+                                  "code_score": r.get("score"), "error": err, "error_kind": kind,
+                                  "plain": f"Judge pass failed: {err}",
+                                  "plain_code_is_score": dg.PLAIN_CODE_IS_SCORE}
+        self._save_diag_run(run_dir, record)
+        return record
+
+    def judge_diagnostic_run(self, body):
+        """Run (or re-run) the optional judge pass on a stored finished diagnostic run."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        run_id = str(body.get("run_id") or "").strip()
+        if not dg.DG_RUN_ID_RE.match(run_id):
+            raise ValueError("run_id is not a valid diagnostic run id")
+        run_dir = self.public_runs_dir / run_id
+        rec0 = read_json(run_dir / "run.json")
+        if not isinstance(rec0, dict) or rec0.get("kind") not in ("diagnostic", "diagnostic_sweep"):
+            raise FileNotFoundError(f"diagnostic run not found: {run_id}")
+        if rec0.get("state") != "complete":
+            raise ValueError(f"only a finished diagnostic run can be judged; run {run_id} is {rec0.get('state')}. "
+                             "Finish or resume the suite run first. Nothing was changed.")
+        raw_j = body.get("judge") if isinstance(body.get("judge"), dict) else body
+        judge_cfg = self._diag_judge_config(raw_j)
+        if not judge_cfg.get("enabled"):
+            raise ValueError("Turn the judge on first: pick local_model or endpoint, give the model name "
+                             "(and base URL for endpoint), then press the judge button. Nothing was changed.")
+        locked = False
+        if judge_cfg.get("method") == "local_model":
+            try:
+                self._register_run(run_id + "-judge", False)
+                locked = True
+            except BenchmarkBusy as e:
+                return {"ok": False, "busy": True,
+                        "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                                 "the judge did not run and the code score is unchanged.",
+                        "reasons": [str(e)]}
+        try:
+            record = self._judge_saved_run_on_disk(run_dir, judge_cfg)
+        finally:
+            if locked:
+                with self._active_cond:
+                    self._active.discard(run_id + "-judge")
+                    self._active_gpu.discard(run_id + "-judge")
+                    self._active_cond.notify_all()
+        j = record.get("judge") or {}
+        ok = j.get("status") == "complete"
+        out = {"ok": ok, "run": record, "judge": j,
+               "run_file": str(run_dir / "run.json"), "markdown_file": str(run_dir / "run.md")}
+        if not ok:
+            out["error"] = f"Judge pass refused: {j.get('error')}. The code score is unchanged."
+        return out
+
     def start_diagnostic_run(self, body):
         """Start (or resume) one diagnostic suite run: full stack (one mode, the active one or all four) or model only."""
         if not isinstance(body, dict):
@@ -3800,6 +4095,7 @@ class BenchmarkService:
         if not suite.get("built"):
             raise ValueError(f"diagnostic suite {suite['no']} {suite['title']} is registered but not built yet; "
                              f"its items are not written. Nothing ran and no run record was made.")
+        judge_cfg = self._diag_judge_config(body.get("judge"))
         size = str(body.get("size") or "quick").strip().lower()
         if size not in ("quick", "full"):
             raise ValueError("size must be quick or full")
@@ -4271,6 +4567,18 @@ class BenchmarkService:
             settings["honesty_rates"] = (
                 "the result reports false answers on unanswerable items and false refusals on answerable items "
                 "so refusing everything cannot look good; the suite score stays passed items over all items")
+        settings["judge"] = (
+            {"enabled": True, "method": judge_cfg.get("method"),
+             "method_label": dg.judge_method_label(judge_cfg.get("method")),
+             "model": judge_cfg.get("model"), "base_url": judge_cfg.get("base_url") or "",
+             "key_present": bool(judge_cfg.get("key_used")),
+             "prompt_version": dg.JUDGE_PROMPT_VERSION, "temperature": dg.JUDGE_TEMPERATURE,
+             "gap_threshold_points": judge_cfg.get("gap_threshold_points"),
+             "note": "Optional judge pass on the saved answers after the suite run finished; it never changes "
+                     "the code score. " + dg.PLAIN_CODE_IS_SCORE}
+            if judge_cfg.get("enabled") else
+            {"enabled": False, "note": "Judge off (default). The code scorer is the only score. "
+                                        + dg.PLAIN_CODE_IS_SCORE})
         context_rec = {"sent": None, "note": ctx_note}
         if is_s7:
             context_rec["built"] = context_built
@@ -4365,6 +4673,15 @@ class BenchmarkService:
             "items_done": 0, "items_total": items_total, "passed": 0, "correct": 0,
             "score": None, "partial_score": None,
             "tool_use": None, "stack_load": None, "plain": "No item has finished yet.",
+            "judge": ({"enabled": True, "status": "pending", "method": judge_cfg.get("method"),
+                       "method_label": dg.judge_method_label(judge_cfg.get("method")),
+                       "model": judge_cfg.get("model"),
+                       "base_url": (judge_cfg.get("base_url") or "") if judge_cfg.get("method") == "endpoint" else "",
+                       "key_used": bool(judge_cfg.get("key_used")),
+                       "prompt_version": dg.JUDGE_PROMPT_VERSION, "temperature": dg.JUDGE_TEMPERATURE,
+                       "gap_threshold_points": judge_cfg.get("gap_threshold_points"),
+                       "verdicts": {}, "plain_code_is_score": dg.PLAIN_CODE_IS_SCORE}
+                      if judge_cfg.get("enabled") else None),
             "results": [],
             "sweep": ({"modes": list(modes), "unload_between": True} if (full_stack and mode == "all") else None),
             "responses_file": str(run_dir / "responses.jsonl"),
@@ -4377,10 +4694,13 @@ class BenchmarkService:
         if not (run_dir / "responses.jsonl").exists():
             (run_dir / "responses.jsonl").write_text("", encoding="utf-8")
         return self._run_diagnostic(suite, suite_id, size, seed, configuration, defs, modes, items,
-                                     label, variant, resume_rec, prior_rows, run_id, run_dir, created_iso, t0, record)
+                                     label, variant, resume_rec, prior_rows, run_id, run_dir, created_iso, t0, record,
+                                     judge_cfg)
 
     def _run_diagnostic(self, suite, suite_id, size, seed, configuration, defs, letters, items,
-                        label, variant, resume_rec, prior_rows, run_id, run_dir, created, t0, record):
+                        label, variant, resume_rec, prior_rows, run_id, run_dir, created, t0, record,
+                        judge_cfg=None):
+        judge_cfg = judge_cfg if isinstance(judge_cfg, dict) else {"enabled": False}
         full_stack = configuration == "full_stack"
         sweep = len(letters) > 1
         model_all = record.get("mode_model") or ""
@@ -4939,6 +5259,16 @@ class BenchmarkService:
             record["elapsed_s"] = round(time.perf_counter() - t0, 3)
             record["plain"] = dg.run_plain_line(record)
             self._save_diag_run(run_dir, record)
+            if state == "complete" and judge_cfg.get("enabled"):
+                # Judge reads the saved answers from disk after the suite run finished; it never changes the code score.
+                try:
+                    record = self._judge_saved_run_on_disk(run_dir, judge_cfg)
+                except Exception as e:
+                    record["judge"] = {"enabled": True, "status": "failed", "error": f"{type(e).__name__}: {e}",
+                                       "error_kind": "judge_error", "method": judge_cfg.get("method"),
+                                       "model": judge_cfg.get("model"), "verdicts": {},
+                                       "plain_code_is_score": dg.PLAIN_CODE_IS_SCORE}
+                    self._save_diag_run(run_dir, record)
         except BenchmarkCancelled as e:
             err = str(e) or self._cancel_reason()
             for r in results:

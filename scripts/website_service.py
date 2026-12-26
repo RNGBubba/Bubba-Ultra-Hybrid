@@ -35,7 +35,7 @@ It serves the local static website from the website folder set in config/paths.j
   GET  /api/benchmarks/runs     saved benchmark runs from disk; /api/benchmarks/progress live run progress; /api/benchmarks/public public benchmarks: published scores, datasets, saved runs; /api/benchmarks/diagnostic diagnostic suites, saved diagnostic runs and the failure map
   GET  /api/benchmarks/runs/<id> one saved benchmark run
   GET  /api/benchmarks/compare?base=<id>&fine=<id>  base vs fine-tuned scores
-  POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark; /api/benchmarks/diagnostic/run start or resume a diagnostic suite
+  POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark; /api/benchmarks/diagnostic/run start or resume a diagnostic suite; /api/benchmarks/diagnostic/judge run the optional judge pass on a stored finished diagnostic run
   POST /api/chat             chat through llama-swap 8080 with client-side tools
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
@@ -2578,6 +2578,7 @@ def make_handler(service):
                                       "/api/benchmarks/runs", "/api/benchmarks/compare",
                                       "/api/benchmarks/progress", "/api/benchmarks/public", "/api/benchmarks/public/run",
                                       "/api/benchmarks/diagnostic", "/api/benchmarks/diagnostic/run",
+                                      "/api/benchmarks/diagnostic/judge",
                                       "/api/benchmarks/run",
                                       "/api/chat", "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
@@ -2773,6 +2774,17 @@ def make_handler(service):
                         status = 409
                     elif res.get("upstream_error"):
                         status = 502
+                    else:
+                        status = 400
+                    self._send_json(status, res, action=action,
+                                    extra={"run_id": (res.get("run") or {}).get("run_id")})
+                elif path == "/api/benchmarks/diagnostic/judge":
+                    action = "diagnostic_benchmark_judge"
+                    res = service.benchmarks.judge_diagnostic_run(body)
+                    if res.get("ok"):
+                        status = 200
+                    elif res.get("busy"):
+                        status = 409
                     else:
                         status = 400
                     self._send_json(status, res, action=action,
