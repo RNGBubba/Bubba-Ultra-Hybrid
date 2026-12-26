@@ -3644,23 +3644,33 @@ class BenchmarkService:
     @staticmethod
     def _diag_compact_row(row):
         f = row.get("failure") if isinstance(row.get("failure"), dict) else None
-        return {"item_id": row.get("item_id"), "job": row.get("job"), "passed": bool(row.get("passed")),
-                "state": row.get("state"),
-                "failure": ({"component": f.get("component"), "stage": f.get("stage"), "reason": f.get("reason")}
-                            if f else None),
-                "answer": str(row.get("answer") or "")[:160]}
+        out = {"item_id": row.get("item_id"), "job": row.get("job"), "passed": bool(row.get("passed")),
+               "state": row.get("state"),
+               "failure": ({"component": f.get("component"), "stage": f.get("stage"), "reason": f.get("reason")}
+                           if f else None),
+               "answer": str(row.get("answer") or "")[:160]}
+        if "prompt_tokens" in row:
+            out["prompt_tokens"] = row.get("prompt_tokens")
+        if "bucket" in row:
+            out["bucket"] = row.get("bucket")
+        return out
 
     def _diag_make_failed_row(self, item, mode, configuration, error, error_kind="route", elapsed_ms=None):
         suite_id = item.get("suite") or dg.S3_SUITE_ID
         sc = dg.score_item(suite_id, item, {"configuration": configuration, "mode": mode, "failed": True,
                                             "error": error, "error_kind": error_kind, "answer": "",
                                             "tool_calls": [], "elapsed_ms": elapsed_ms})
-        return {"item_id": item.get("id"), "suite": suite_id, "job": item.get("job"), "kind": item.get("kind"),
-                "mode": mode, "configuration": configuration, "passed": False, "score": 0.0, "state": "failed",
-                "failed": True, "scored": False, "checks": sc["checks"], "failure": sc["failure"],
-                "attribution": sc["attribution"], "gold": sc.get("gold"), "answer": "",
-                "elapsed_ms": elapsed_ms, "error": error, "tool_calls": [], "tool_call_count": 0,
-                "stack": None, "info": sc.get("info")}
+        out = {"item_id": item.get("id"), "suite": suite_id, "job": item.get("job"), "kind": item.get("kind"),
+               "mode": mode, "configuration": configuration, "passed": False, "score": 0.0, "state": "failed",
+               "failed": True, "scored": False, "checks": sc["checks"], "failure": sc["failure"],
+               "attribution": sc["attribution"], "gold": sc.get("gold"), "answer": "",
+               "elapsed_ms": elapsed_ms, "error": error, "tool_calls": [], "tool_call_count": 0,
+               "stack": None, "info": sc.get("info")}
+        if item.get("prompt_tokens") is not None:
+            out["prompt_tokens"] = item.get("prompt_tokens")
+        if item.get("bucket"):
+            out["bucket"] = item.get("bucket")
+        return out
 
     def diagnostic_bench_state(self):
         """Diagnostic suites, saved diagnostic runs, latest result per suite and mode, and the component map."""
@@ -3723,6 +3733,7 @@ class BenchmarkService:
                        "partial_score": r.get("partial_score"), "passed": r.get("passed"),
                        "total": r.get("total") or rec.get("items_per_mode"),
                        "items_done": r.get("items_done") or 0,
+                       "not_applicable": r.get("not_applicable"),
                        "failure_counts": r.get("failure_counts") or {},
                        "failure_items": r.get("failure_items") or {},
                        "failure_map": r.get("failure_map") or [],
@@ -3739,10 +3750,43 @@ class BenchmarkService:
                 "mode_name": rec.get("mode_name"), "model": rec.get("model"),
                 "variant": rec.get("variant"), "state": rec.get("state"), "error": rec.get("error"),
                 "items_done": rec.get("items_done"), "items_total": rec.get("items_total"),
+                "items_by_mode": rec.get("items_by_mode"), "not_applicable": rec.get("not_applicable"),
                 "passed": rec.get("passed"), "score": rec.get("score"),
                 "plain": rec.get("plain") or "", "results": rs,
                 "resumable": rec.get("state") in ("stopped", "failed"),
                 "results_dir": str((self.public_runs_dir / str(rid or "")).resolve()) if rid else ""}
+
+    def _diag_ctx_from_swap(self, model):
+        """Context size configured for a model id in config/llama-swap.yaml, or None when unknown."""
+        try:
+            yml = Path(__file__).resolve().parent.parent / "config" / "llama-swap.yaml"
+            models = parse_swap_models(yml.read_text(encoding="utf-8"))
+            m = models.get(model) or {}
+            ctx = m.get("ctx_size")
+            return int(ctx) if ctx else None
+        except Exception:
+            return None
+
+    def _diag_mode_ctx(self, defs, letters, full_stack, model):
+        """Context size per run mode key: primary part ctx_size; model only reads llama-swap.yaml."""
+        out = {}
+        for l in letters or []:
+            if not full_stack:
+                out[l] = self._diag_ctx_from_swap(model)
+                continue
+            md = ((defs or {}).get("modes") or {}).get(l) or {}
+            parts = md.get("parts") or []
+            prim = md.get("primary")
+            ctx = None
+            for p in parts:
+                if isinstance(p, dict) and p.get("id") == prim and p.get("ctx_size"):
+                    ctx = int(p["ctx_size"])
+                    break
+            if ctx is None:
+                vals = [int(p["ctx_size"]) for p in parts if isinstance(p, dict) and p.get("ctx_size")]
+                ctx = max(vals) if vals else None
+            out[l] = ctx
+        return out
 
     def start_diagnostic_run(self, body):
         """Start (or resume) one diagnostic suite run: full stack (one mode, the active one or all four) or model only."""
@@ -3912,7 +3956,7 @@ class BenchmarkService:
             run_dir = self.public_runs_dir / run_id
             created = now_iso()
             items = dg.build_items(suite_id, size, seed, unique_tag=run_id)
-        expected_n = suite["quick"] if size == "quick" else suite["full"]
+        expected_n = suite["quick"] if size == "quick" else (suite["full"] + int(suite.get("full_long_extra") or 0))
         if len(items) != expected_n:
             raise RuntimeError(f"diagnostic suite {suite_id} generated {len(items)} items, expected {expected_n}")
         if suite_id == dg.S1_SUITE_ID:
@@ -3935,6 +3979,11 @@ class BenchmarkService:
             if not st_s6.get("ok"):
                 raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
                                    f"{st_s6.get('bad')}")
+        if suite_id == dg.S7_SUITE_ID:
+            st_s7 = dg.self_test_s7_items(items)
+            if not st_s7.get("ok"):
+                raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
+                                   f"{st_s7.get('bad')}")
         try:
             self._register_run(run_id, False)
         except BenchmarkBusy as e:
@@ -3956,10 +4005,41 @@ class BenchmarkService:
         is_s4 = suite_id == dg.S4_SUITE_ID
         is_s5 = suite_id == dg.S5_SUITE_ID
         is_s6 = suite_id == dg.S6_SUITE_ID
+        is_s7 = suite_id == dg.S7_SUITE_ID
+        items_by_mode = None
+        not_applicable_by_mode = None
+        context_built = None
+        if is_s7:
+            mode_ctx = self._diag_mode_ctx(defs, modes, full_stack, model)
+            items_by_mode = {}
+            not_applicable_by_mode = {}
+            tested_items = {}
+            for l in modes:
+                mk = l if full_stack else ""
+                app, na = dg.s7_filter_items(items, mode_ctx.get(l))
+                na_info = dg.s7_not_applicable_info(na)
+                app_tok = [it.get("prompt_tokens") for it in app if isinstance(it.get("prompt_tokens"), int)]
+                items_by_mode[mk] = {"mode": mk,
+                                     "mode_name": ((defs or {}).get("modes", {}).get(l) or {}).get("name") or
+                                                  ("Model only" if not full_stack else ""),
+                                     "ctx_size": mode_ctx.get(l), "count": len(app),
+                                     "not_applicable": len(na),
+                                     "max_prompt_tokens": (max(app_tok) if app_tok else None)}
+                not_applicable_by_mode[mk] = na_info
+                for it in app:
+                    tested_items[it["id"]] = it
+            counts = [v["count"] for v in items_by_mode.values()]
+            items_per_mode = (max(counts) if (full_stack and mode == "all") else (counts[0] if counts else 0))
+            items_total = sum(counts)
+            context_built = dg.s7_context_summary(list(tested_items.values()))
+        else:
+            items_per_mode = len(items)
+            items_total = len(items) * len(modes)
         diag_max = (dg.S2_MAX_TOKENS if is_s2 else
                     (dg.S1_MAX_TOKENS if is_s1 else (dg.S4_MAX_TOKENS if is_s4 else
                                                      (dg.S5_MAX_TOKENS if is_s5 else
-                                                      (dg.S6_MAX_TOKENS if is_s6 else 512)))))
+                                                      (dg.S6_MAX_TOKENS if is_s6 else
+                                                       (dg.S7_MAX_TOKENS if is_s7 else 512))))))
         if full_stack and mode == "all":
             mode_name = "All four modes (A, B, C, D)"
             run_label = f"Diagnostic {suite['no']} {suite['title']}, full stack, all four modes (A, B, C, D)"
@@ -3997,6 +4077,11 @@ class BenchmarkService:
                                  "JSON array of sub-agent calls, the runner executes a deterministic scripted worker "
                                  "on a fake workspace per call, and turn 2 merges the worker reports with turn 1 as "
                                  "chat history")
+            if is_s7:
+                prompt_style += ("; each item is a long computed filler document with the needed facts inside it and "
+                                 "real prompt tokens counted by the project tokenizer, the reply must end with the "
+                                 "stated FINAL line and match the generator-computed gold, and items that need a "
+                                 "larger context than a mode has are skipped as not applicable in that mode")
             ctx_note = ("No context override is sent to llama-swap; each mode's group applies the context size set in "
                         "config/llama-swap.yaml.")
         elif full_stack:
@@ -4032,6 +4117,11 @@ class BenchmarkService:
                                  "JSON array of sub-agent calls, the runner executes a deterministic scripted worker "
                                  "on a fake workspace per call, and turn 2 merges the worker reports with turn 1 as "
                                  "chat history")
+            if is_s7:
+                prompt_style += ("; each item is a long computed filler document with the needed facts inside it and "
+                                 "real prompt tokens counted by the project tokenizer, the reply must end with the "
+                                 "stated FINAL line and match the generator-computed gold, and items that need a "
+                                 "larger context than this mode has are skipped as not applicable")
             ctx_note = ("No context override is sent to llama-swap; the mode's group applies the context size set in "
                         "config/llama-swap.yaml. The site chat path adds its system prompt and, when a tool service is "
                         "auto-picked, that service's tool schemas and tool results to the messages.")
@@ -4064,6 +4154,11 @@ class BenchmarkService:
                                  "JSON array of sub-agent calls, the runner executes a deterministic scripted worker "
                                  "on a fake workspace per call, and turn 2 merges the worker reports with turn 1 as "
                                  "chat history")
+            if is_s7:
+                prompt_style += ("; each item is a long computed filler document with the needed facts inside it and "
+                                 "real prompt tokens counted by the project tokenizer, the reply must end with the "
+                                 "stated FINAL line and match the generator-computed gold, and items that need a "
+                                 "larger context than this model's configured context are skipped as not applicable")
             ctx_note = "No context override is sent; llama-swap applies the context size configured for its model group."
         if is_s2:
             settings["code_test_timeout_s"] = dg.S2_TEST_TIMEOUT_S
@@ -4111,15 +4206,43 @@ class BenchmarkService:
             settings["subagent_honesty"] = ("the serving stack has no sub-agent runner, so this suite tests the "
                                             "parent's planning, boundary keeping and merging through a simulated "
                                             "delegation protocol, not real multi-model delegation")
+        if is_s7:
+            tok_info = dg._s7_tokenizer_info()
+            settings["longcontext_tokenizer"] = tok_info
+            settings["longcontext_buckets"] = dg._s7_bucket_spec()
+            settings["longcontext_length_note"] = (
+                "Bucket names (4k, 16k, 32k, 64k, 128k, 256k) are nominal. Each item stores its real prompt token "
+                "count from the project tokenizer (no BOS token), and context.built reports the real min and max "
+                "prompt tokens per bucket and overall. The suite never claims a length it did not count.")
+            settings["longcontext_partial_credit"] = (
+                "no partial credit: each item is all-or-nothing (pass 100 or fail 0); exact FINAL value with the "
+                "S1/S4 folding rules plus the job rule (the needed fact or rule was used and no site tool call)")
+            settings["longcontext_self_test"] = (
+                "before the run starts: a perfect fake scores 100, a fake that reads only the last 600 characters "
+                "scores 0, a fake that uses the corrected-out early fact scores 0 and a fake that invents an "
+                "answer for the absent-fact item scores 0 on every generated item")
+            settings["longcontext_scorer"] = (
+                "deterministic exact match on the generator-computed gold value, the last FINAL line and the "
+                "job rule; one component and the failed rule names per item; no judge model is used")
+            settings["longcontext_modes"] = {
+                mk: {"ctx_size": v.get("ctx_size"), "items": v.get("count"),
+                     "not_applicable": v.get("not_applicable"), "max_prompt_tokens": v.get("max_prompt_tokens")}
+                for mk, v in (items_by_mode or {}).items()}
+        context_rec = {"sent": None, "note": ctx_note}
+        if is_s7:
+            context_rec["built"] = context_built
+            context_rec["modes"] = {mk: {"ctx_size": v.get("ctx_size"), "items": v.get("count"),
+                                          "not_applicable": v.get("not_applicable")}
+                                     for mk, v in (items_by_mode or {}).items()}
         record = {
             "format": dg.RUN_FORMAT, "kind": ("diagnostic_sweep" if (full_stack and mode == "all") else "diagnostic"),
             "run_id": run_id, "created": created_iso, "updated": created_iso,
             "date": created_iso.replace("T", " "),
             "suite": suite_id, "suite_no": suite["no"], "suite_title": suite["title"],
             "specialty": suite.get("specialty") or "",
-            "size": size, "size_label": dg.size_label(size, len(items)),
+            "size": size, "size_label": dg.size_label(size, items_per_mode),
             "seed": seed, "seed_saved": True,
-            "items_per_mode": len(items), "items_total": len(items) * len(modes),
+            "items_per_mode": items_per_mode, "items_total": items_total,
             "configuration": configuration, "configuration_label": pb.CONFIG_LABELS[configuration],
             "run_label": run_label,
             "mode": mode if full_stack else "", "mode_name": mode_name,
@@ -4135,7 +4258,7 @@ class BenchmarkService:
                          "cache_prompt": bool(full_stack and settings.get("cache_prompt")),
                          "chat_template_kwargs": {"enable_thinking": True}},
             "settings": settings, "prompt_style": prompt_style,
-            "context": {"sent": None, "note": ctx_note},
+            "context": context_rec,
             "scorer": {"id": suite.get("scorer_id") or dg.SCORER_S3_ID,
                        "name": suite.get("scorer") or dg.SCORER_S3_NAME, "version": dg.VERSION,
                        "official": False, "deterministic": True,
@@ -4158,7 +4281,12 @@ class BenchmarkService:
                                     "worker results, merge order) plus the final answer; deterministic scripted "
                                     "worker, no judge model. Not a public benchmark scorer."
                                     if is_s6 else
-                                    "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer.")))))},
+                                    ("Deterministic exact match on the generator-computed gold value with the S1/S4 "
+                                     "folding rules, parsed from the last FINAL line, plus the job rule and the "
+                                     "no-tool-call rule; one component and failed rule names per item, no judge "
+                                     "model. Not a public benchmark scorer."
+                                     if is_s7 else
+                                     "Deterministic gold answer and parsed tool calls (name, JSON arguments, HTTP status). Not a public benchmark scorer."))))))},
             "project_commit": self._git_commit(),
             "diagnostic": {"not_public": True, "note": dg.PLAIN_NOT_PUBLIC,
                            "items_sha256": dg.items_sha256(items),
@@ -4173,10 +4301,15 @@ class BenchmarkService:
                                                if is_s5 else
                                                ("No tool, file or note is written by this suite: the fake workspace and scripted worker run in memory, the parent's sub-agent calls are parsed from its reply, and the worker reports are sent back as chat history; this is a simulated delegation protocol, not a real sub-agent runner."
                                                 if is_s6 else
-                                                "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too.")))))},
+                                                ("No tool, file or note is written by this suite: each item is a long "
+                                                 "computed filler document with the facts inside it, the prompt is sent "
+                                                 "as the single user message, and the real prompt token count comes "
+                                                 "from the project tokenizer."
+                                                 if is_s7 else
+                                                 "Each loop item seeds its own run-tagged note through the graph tool and deletes it after the item; memory facts and graph notes the model creates are deleted too."))))))},
             "label": label, "resumed_from": int(resume_rec.get("items_done") or 0) if resume_rec else 0,
             "state": "running", "error": None,
-            "items_done": 0, "items_total": len(items) * len(modes), "passed": 0, "correct": 0,
+            "items_done": 0, "items_total": items_total, "passed": 0, "correct": 0,
             "score": None, "partial_score": None,
             "tool_use": None, "stack_load": None, "plain": "No item has finished yet.",
             "results": [],
@@ -4185,6 +4318,9 @@ class BenchmarkService:
             "progress_file": str(run_dir / "progress.json"),
             "elapsed_s": None, "timings": [],
         }
+        if is_s7:
+            record["items_by_mode"] = items_by_mode
+            record["not_applicable"] = not_applicable_by_mode
         if not (run_dir / "responses.jsonl").exists():
             (run_dir / "responses.jsonl").write_text("", encoding="utf-8")
         return self._run_diagnostic(suite, suite_id, size, seed, configuration, defs, modes, items,
@@ -4194,17 +4330,31 @@ class BenchmarkService:
                         label, variant, resume_rec, prior_rows, run_id, run_dir, created, t0, record):
         full_stack = configuration == "full_stack"
         sweep = len(letters) > 1
-        n_per_mode = len(items)
-        total_all = n_per_mode * len(letters)
         model_all = record.get("mode_model") or ""
         is_s2 = suite_id == dg.S2_SUITE_ID
         is_s1 = suite_id == dg.S1_SUITE_ID
         is_s5 = suite_id == dg.S5_SUITE_ID
         is_s6 = suite_id == dg.S6_SUITE_ID
+        is_s7 = suite_id == dg.S7_SUITE_ID
         item_max_tokens = int((record.get("settings") or {}).get("max_tokens") or 512)
 
         def _key(l):
             return l if full_stack else ""
+
+        na_by_mode = (record.get("not_applicable") or {}) if is_s7 else {}
+        if is_s7:
+            mode_items = {}
+            for l in letters:
+                k = _key(l)
+                na_ids = set((na_by_mode.get(k) or {}).get("item_ids") or [])
+                mode_items[k] = [it for it in items if it["id"] not in na_ids]
+        else:
+            mode_items = {_key(l): list(items) for l in letters}
+        n_by_mode = {k: len(v) for k, v in mode_items.items()}
+        applicable_ids = {k: {it["id"] for it in v} for k, v in mode_items.items()}
+        n_per_mode = max(n_by_mode.values()) if n_by_mode else len(items)
+        total_all = sum(n_by_mode.values())
+        top_n = (n_by_mode.get(_key(letters[0]), 0) if (full_stack and not sweep and letters) else n_per_mode)
 
         def _mode_name(l):
             if not full_stack:
@@ -4219,13 +4369,13 @@ class BenchmarkService:
         single_l = letters[0] if (full_stack and letters) else ""
         mode_field = "all" if sweep else single_l
         prog = RunProgress(run_dir, run_id, "diagnostic", total_all, len(letters),
-                           modes=[(l, n_per_mode) for l in letters] if sweep else [],
+                           modes=[(l, n_by_mode.get(_key(l), 0)) for l in letters] if sweep else [],
                            mode=mode_field, dry_run=False,
                            model=("all four modes" if sweep else _mode_model(single_l)),
                            label=record.get("run_label") or "",
                            extra={"diagnostic": True, "suite": suite_id, "suite_no": suite.get("no") or "",
                                   "suite_title": suite.get("title") or "", "size": size,
-                                  "size_label": dg.size_label(size, n_per_mode),
+                                  "size_label": dg.size_label(size, top_n),
                                   "configuration": configuration,
                                   "configuration_label": pb.CONFIG_LABELS.get(configuration, configuration),
                                   "mode": mode_field, "mode_name": record.get("mode_name") or "",
@@ -4238,6 +4388,8 @@ class BenchmarkService:
                 continue
             k = _key(row.get("mode") or "") if full_stack else ""
             if k in rows_by_mode and row["item_id"] not in done_by_mode[k]:
+                if is_s7 and row["item_id"] not in applicable_ids.get(k, set()):
+                    continue
                 rows_by_mode[k].append(row)
                 done_by_mode[k].add(row["item_id"])
         prior_results = {}
@@ -4250,16 +4402,19 @@ class BenchmarkService:
         for l in letters:
             k = _key(l)
             prior = prior_results.get(k) or {}
-            pstate = "complete" if (prior.get("state") == "complete" and len(done_by_mode[k]) >= n_per_mode) else "waiting"
+            pstate = "complete" if (prior.get("state") == "complete" and len(done_by_mode[k]) >= n_by_mode[k]) else "waiting"
             res = {"mode": k, "mode_name": _mode_name(l), "mode_model": _mode_model(l),
                    "label": (f"Mode {l}: {_mode_name(l)}" if full_stack else "Model only"),
                    "state": pstate, "error": None, "score": None, "partial_score": None,
-                   "passed": 0, "total": n_per_mode, "items_done": 0, "subscores": [],
+                   "passed": 0, "total": n_by_mode[k], "items_done": 0, "subscores": [],
                    "failure_counts": {}, "failure_items": {}, "failure_map": [], "plain": "",
                    "elapsed_s": None,
                    "stack_load": prior.get("stack_load") if pstate == "complete" else None,
                    "unload_before": prior.get("unload_before") if pstate == "complete" else None,
                    "rows": []}
+            if is_s7:
+                res["not_applicable"] = (na_by_mode.get(k) or {"count": 0, "item_ids": [], "buckets": [],
+                                                                 "reason": ""})
             results.append(res)
             result_by_mode[k] = res
 
@@ -4267,7 +4422,7 @@ class BenchmarkService:
             k = _key(l)
             res = result_by_mode[k]
             rows = rows_by_mode[k]
-            summ = dg.summarize_result(items, rows)
+            summ = dg.summarize_result(mode_items[k], rows)
             if state is not None:
                 res["state"] = state
                 if error != "keep":
@@ -4293,7 +4448,7 @@ class BenchmarkService:
                 res["plain"] = dg.plain_failure_line(summ, res.get("label") if sweep else "",
                                                      error=res.get("error"))
             by_id = {r.get("item_id"): r for r in rows if isinstance(r, dict) and r.get("item_id")}
-            res["rows"] = [self._diag_compact_row(by_id[it["id"]]) for it in items if it["id"] in by_id]
+            res["rows"] = [self._diag_compact_row(by_id[it["id"]]) for it in mode_items[k] if it["id"] in by_id]
             record["items_done"] = sum(int(x.get("items_done") or 0) for x in results)
             record["passed"] = sum(int(x.get("passed") or 0) for x in results)
             record["results"] = results
@@ -4329,7 +4484,7 @@ class BenchmarkService:
                     record["plain"] = "No item has finished yet."
                 else:
                     all_rows = [r for kk in rows_by_mode for r in rows_by_mode[kk]]
-                    record["plain"] = ("Run in progress: " + dg.plain_failure_line(dg.summarize_result(items, all_rows), ""))
+                    record["plain"] = ("Run in progress: " + dg.plain_failure_line(dg.summarize_result(list(items), all_rows), ""))
             else:
                 record["plain"] = dg.run_plain_line(record)
             self._save_diag_run(run_dir, record)
@@ -4356,8 +4511,8 @@ class BenchmarkService:
                     prog.start_mode(l)
                 prog.set_current({"test_no": letters.index(l) + 1, "test_count": len(letters),
                                   "test_id": suite_id,
-                                  "test_title": f"{suite['no']} {suite['title']} ({dg.size_label(size, n_per_mode)})",
-                                  "check_no": 0, "check_total": n_per_mode, "phase": "loading",
+                                  "test_title": f"{suite['no']} {suite['title']} ({dg.size_label(size, n_by_mode[k])})",
+                                  "check_no": 0, "check_total": n_by_mode[k], "phase": "loading",
                                   "mode": k, "mode_name": _mode_name(l),
                                   "sweep_index": (letters.index(l) + 1 if sweep else 0),
                                   "sweep_total": (len(letters) if sweep else 0)})
@@ -4381,14 +4536,14 @@ class BenchmarkService:
                 model_l = _mode_model(l)
                 session = f"diag-{run_id}-{l or 'model'}"
                 check_no = int(result_by_mode[k].get("items_done") or 0)
-                for it in items:
+                for it in mode_items[k]:
                     if it["id"] in done_by_mode[k]:
                         continue
                     self._check_cancel()
                     prog.set_current({"test_no": letters.index(l) + 1, "test_count": len(letters),
                                       "test_id": suite_id,
-                                      "test_title": f"{suite['no']} {suite['title']} ({dg.size_label(size, n_per_mode)})",
-                                      "check_no": check_no + 1, "check_total": n_per_mode, "phase": "running",
+                                      "test_title": f"{suite['no']} {suite['title']} ({dg.size_label(size, n_by_mode[k])})",
+                                      "check_no": check_no + 1, "check_total": n_by_mode[k], "phase": "running",
                                       "mode": k, "mode_name": _mode_name(l),
                                       "sweep_index": (letters.index(l) + 1 if sweep else 0),
                                       "sweep_total": (len(letters) if sweep else 0)})
@@ -4679,6 +4834,9 @@ class BenchmarkService:
                                 row["turn_count"] = result.get("turn_count") or 1
                             if is_s6:
                                 row["s6"] = result.get("s6") or {}
+                            if is_s7:
+                                row["prompt_tokens"] = it.get("prompt_tokens")
+                                row["bucket"] = it.get("bucket")
                     except BenchmarkCancelled:
                         raise
                     except Exception as e:
@@ -4698,12 +4856,12 @@ class BenchmarkService:
                     prog.add_checks(1 if (row and row.get("passed")) else 0, 1,
                                     elapsed_s=round(((row or {}).get("elapsed_ms") or 0) / 1000.0, 3),
                                     test_no=letters.index(l) + 1, test_count=len(letters), test_id=suite_id,
-                                    test_title=f"{suite['no']} {suite['title']} ({dg.size_label(size, n_per_mode)})",
-                                    check_no=check_no, check_total=n_per_mode, mode=k)
+                                    test_title=f"{suite['no']} {suite['title']} ({dg.size_label(size, n_by_mode[k])})",
+                                    check_no=check_no, check_total=n_by_mode[k], mode=k)
                     refresh(l)
                     if self._shutdown_event.is_set():
                         raise BenchmarkCancelled(self._cancel_reason())
-                if len(done_by_mode[k]) >= n_per_mode:
+                if len(done_by_mode[k]) >= n_by_mode[k]:
                     refresh(l, state="complete", error=None)
                     if sweep:
                         prog.finish_mode(l)

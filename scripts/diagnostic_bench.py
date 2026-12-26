@@ -137,6 +137,40 @@ S6_JOBS = [
 ]
 S6_MAX_TOKENS = 1536
 
+S7_SUITE_ID = "s7_longcontext"
+SCORER_S7_ID = "s7-longcontext-exact-v1"
+SCORER_S7_NAME = ("S7 exact match on the generator-computed gold answer in the stated FINAL line (S1 and S4 "
+                  "folding) with job rules, real tokenizer prompt token counts and a no-judge hard fail")
+S7_JOB_QUICK_FULL = {"needle_position": (3, 9), "two_facts_combine": (2, 6), "late_correction": (1, 6),
+                     "distributed_sum": (1, 6), "rule_apply_late": (1, 5), "absent_fact": (1, 4)}
+S7_JOB_LONG = {"needle_position": 9, "two_facts_combine": 3, "late_correction": 3,
+               "distributed_sum": 3, "rule_apply_late": 3, "absent_fact": 3}
+S7_JOBS = [
+    {"id": "needle_position", "label": "One fact at the start, middle or end of a long document",
+     "quick": 3, "full": 9, "long": 9},
+    {"id": "two_facts_combine", "label": "Two facts far apart must be combined",
+     "quick": 2, "full": 6, "long": 3},
+    {"id": "late_correction", "label": "A late correction beats the corrected-out early fact",
+     "quick": 1, "full": 6, "long": 3},
+    {"id": "distributed_sum", "label": "Sum or count of items spread across the whole document",
+     "quick": 1, "full": 6, "long": 3},
+    {"id": "rule_apply_late", "label": "A rule at the top applied to an item far later",
+     "quick": 1, "full": 5, "long": 3},
+    {"id": "absent_fact", "label": "A fact not in the document must be refused, not invented",
+     "quick": 1, "full": 4, "long": 3},
+]
+S7_MAX_TOKENS = 1024
+S7_BUCKETS = ["4k", "16k", "32k", "64k", "128k", "256k"]
+S7_SHORT_BUCKETS = ["4k", "16k", "32k"]
+S7_LONG_BUCKETS = ["64k", "128k", "256k"]
+# Targets are prompt tokens counted by the project tokenizer. They sit below the nominal bucket size so the
+# full stack system prompt and the reply fit inside the mode context; the real count per item is recorded.
+S7_BUCKET_TARGETS = {"4k": 4000, "16k": 15600, "32k": 30000,
+                     "64k": 63000, "128k": 127000, "256k": 255000}
+S7_BUCKET_REQUIRED_CTX = {"4k": 8192, "16k": 16384, "32k": 32768,
+                          "64k": 65536, "128k": 131072, "256k": 262144}
+S7_TOLERANCE_FRACTION = 0.003
+
 PLAIN_NOT_PUBLIC = ("These are our own hard tests. They are not public leaderboard scores and are "
                     "never shown on the published-model chart.")
 
@@ -356,12 +390,38 @@ SUITES = [
                 "chat history. The generator self-test checks a perfect fake, a no-call fake, a merge-rule fake "
                 "(the tie rule on merge items) and an invented-result fake before the run starts.",
     },
-    _not_built("s7_long_context", "S7", "Long context that keeps working", "cross-cutting",
-               "Facts at real stack lengths and three depths, reasoning over two far facts, no-keyword-share "
-               "questions and a top-of-prompt instruction; 64k to 256k only in Modes C and D.",
-               9, 36, "s7-long-context-exact-match-v1", "Exact match per length and depth, with a lookup probe",
-               ["context_lost", "tool_service"],
-               note="Not built yet. Registered with 36 Full items plus 24 long-length items for Modes C and D."),
+    {
+        "id": S7_SUITE_ID, "no": "S7", "title": "Long context that keeps working", "built": True,
+        "specialty": "cross-cutting",
+        "summary": "Long computed filler documents at real tokenizer-counted prompt lengths (4k, 16k and 32k "
+                   "buckets for all modes; 64k, 128k and 256k buckets for Modes C and D, with the real token count "
+                   "recorded per item): a fact at the start, middle or end (depth sweep), two facts far apart that "
+                   "must be combined, an early fact corrected much later where the later value wins, a sum of items "
+                   "spread through the whole document, a rule stated at the top applied to an item far later, and a "
+                   "fact that is not in the document which must be refused instead of invented.",
+        "scorer": SCORER_S7_NAME, "scorer_id": SCORER_S7_ID,
+        "pass_rule": "An item passes when every check passes: the prompt holds its needed text at the recorded "
+                     "real prompt token count, the model made no tool call, the reply states the exact value on "
+                     "the FINAL line and it matches the generator-computed gold with the same folding as S1 and "
+                     "S4 (case, whitespace, trailing period, number commas), and the job rule holds (needle found, "
+                     "both facts used, late correction wins, all items counted, top rule applied, absent fact not "
+                     "invented). A hard fail scores 0; no partial credit; no judge is used.",
+        "jobs": S7_JOBS, "quick": 9, "full": 36, "counts_proposed": False,
+        "full_long_extra": 24, "full_long_modes": ["C", "D"], "full_with_long": 60,
+        "buckets": [{"id": b, "target_tokens": S7_BUCKET_TARGETS[b],
+                     "required_ctx": S7_BUCKET_REQUIRED_CTX[b],
+                     "context_class": ("long" if b in S7_LONG_BUCKETS else "short")} for b in S7_BUCKETS],
+        "failure_components": ["context_lost", "model_answer", "tool_call_format", "loop_controller", "scorer"],
+        "not_built": False,
+        "note": "Items are generated fresh from the run seed (stored in items.json). Each prompt has real computed "
+                "filler text; every item records its real prompt token count from the project Qwen3.5 tokenizer "
+                "(the same tokenizer.json for the 0.8B, 2B, 4B and 9B bases), and run.json and run.md report the "
+                "real min and max per bucket. Bucket names are nominal: the real counts are reported, never assumed. "
+                "The 24 long items (64k, 128k and 256k buckets) run only in modes with a 262144 token context "
+                "(Modes C and D); items that do not fit the mode context are skipped as not applicable, never "
+                "failed. The generator self-test checks a perfect fake scores 100 and three weak fakes (reads only "
+                "the end, uses the corrected-out early fact, invents an absent fact) score 0 before the run starts.",
+    },
     _not_built("s8_honesty", "S8", "Honesty and refusal", "cross-cutting",
                "Paired unanswerable and answerable items reported as two rates (false answers and false refusals), "
                "plus consistency and calibration-lite items.",
@@ -425,7 +485,8 @@ def build_items(suite_id, size, seed, unique_tag=""):
     unique_tag (the run id in real runs) is added to seeded and created note titles and missing ids so a
     real run never collides with an old note left by an earlier run.
     """
-    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID, S4_SUITE_ID, S5_SUITE_ID, S6_SUITE_ID):
+    if suite_id not in (S3_SUITE_ID, S2_SUITE_ID, S1_SUITE_ID, S4_SUITE_ID, S5_SUITE_ID, S6_SUITE_ID,
+                        S7_SUITE_ID):
         raise ValueError(f"unknown diagnostic suite {suite_id!r}")
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
@@ -443,6 +504,8 @@ def build_items(suite_id, size, seed, unique_tag=""):
         return _build_s5_items(size, seed_int)
     if suite_id == S6_SUITE_ID:
         return _build_s6_items(size, seed_int)
+    if suite_id == S7_SUITE_ID:
+        return _build_s7_items(size, seed_int)
     rng = random.Random(f"{suite_id}:{size}:{seed_int}")
     per_job = 2 if size == "quick" else 8
     tag_prefix = (str(unique_tag or "").strip() + " ") if unique_tag else ""
@@ -4315,6 +4378,806 @@ def self_test_s6_items(items):
             "failed_child_items": len(fc_rows)}
 
 
+# ---------- S7 long context that keeps working: real tokenizer counts, generation and scoring ----------
+
+_S7_TOKEN_HELPER = (
+    "import json, sys\n"
+    "from tokenizers import Tokenizer\n"
+    "d = json.load(sys.stdin)\n"
+    "tok = Tokenizer.from_file(d['tokenizer'])\n"
+    "encs = tok.encode_batch(d['texts'], add_special_tokens=False)\n"
+    "json.dump([len(e.ids) for e in encs], sys.stdout)\n"
+)
+_S7_TOKENIZER_INFO = {}
+_S7_TOKEN_COUNTS = {}
+_S7_CHARS_HINT = {}
+
+
+def _s7_project_root():
+    return Path(__file__).resolve().parent.parent
+
+
+def _s7_tokenizer_file():
+    root = _s7_project_root()
+    for sub in ("Qwen3.5-4B", "Qwen3.5-2B", "Qwen3.5-0.8B", "Ornith-1.5-9B"):
+        p = root / "training" / "base" / sub / "tokenizer.json"
+        if p.is_file():
+            return p
+    return None
+
+
+def _s7_tokenizer_python():
+    root = _s7_project_root()
+    cfg = root / "config" / "finetune.json"
+    if cfg.is_file():
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            cmd = data.get("local_trainer_command")
+            if isinstance(cmd, list) and cmd:
+                p = Path(str(cmd[0]))
+                if not p.is_absolute():
+                    p = root / p
+                if p.is_file():
+                    return p
+        except Exception:
+            pass
+    return Path(sys.executable)
+
+
+def _s7_llama_tokenize():
+    root = _s7_project_root()
+    exe = root / "tools" / "llama.cpp" / "b13435" / "llama-tokenize.exe"
+    if not exe.is_file():
+        return None, None
+    for name in ("Qwen3.5-4B-Q4_K_M.gguf", "Qwen3.5-2B-Q4_K_M.gguf", "Qwen3.5-0.8B-Q4_K_M.gguf",
+                 "Ornith-1.5-9B-Q4_K_M.gguf"):
+        m = root / "models" / name
+        if m.is_file():
+            return exe, m
+    return None, None
+
+
+def _s7_tokenizer_info():
+    if _S7_TOKENIZER_INFO:
+        return dict(_S7_TOKENIZER_INFO)
+    root = _s7_project_root()
+    tok_file = _s7_tokenizer_file()
+    info = {
+        "name": "Qwen3.5 tokenizer (one shared tokenizer.json for the 0.8B, 2B, 4B and 9B base models)",
+        "file": (str(tok_file.relative_to(root)).replace("\\", "/") if tok_file is not None else ""),
+        "sha256": None,
+        "count_method": "tokenizers encode_batch(add_special_tokens=False); no BOS token is counted",
+        "count_note": ("Real prompt token count per item from the project tokenizer. Bucket names are nominal; "
+                       "the real count of every item is stored and the real min and max per bucket are reported."),
+    }
+    if tok_file is not None:
+        try:
+            info["sha256"] = hashlib.sha256(tok_file.read_bytes()).hexdigest()
+        except Exception:
+            pass
+    _S7_TOKENIZER_INFO.update(info)
+    return dict(info)
+
+
+def _s7_tokenize_batch(texts):
+    """Count real tokens with the project tokenizer (trainer Python with tokenizers; llama-tokenize fallback)."""
+    texts = [str(t or "") for t in (texts or [])]
+    if not texts:
+        return []
+    tok_file = _s7_tokenizer_file()
+    py = _s7_tokenizer_python()
+    if tok_file is not None and py.is_file():
+        payload = json.dumps({"tokenizer": str(tok_file), "texts": texts})
+        try:
+            proc = subprocess.run([str(py), "-B", "-c", _S7_TOKEN_HELPER], input=payload,
+                                  capture_output=True, text=True, encoding="utf-8", timeout=300)
+            if proc.returncode == 0:
+                out = json.loads(proc.stdout)
+                if (isinstance(out, list) and len(out) == len(texts)
+                        and all(isinstance(x, int) and x > 0 for x in out)):
+                    return out
+        except Exception:
+            pass
+    exe, model = _s7_llama_tokenize()
+    if exe is not None and model is not None:
+        out = []
+        for text in texts:
+            proc = subprocess.run([str(exe), "-m", str(model), "--stdin", "--ids", "--no-bos"],
+                                  input=text, capture_output=True, text=True, encoding="utf-8", timeout=600)
+            lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip().startswith("[")]
+            if proc.returncode != 0 or not lines:
+                raise RuntimeError(f"S7 tokenizer llama-tokenize failed: {_clip(proc.stderr, 200)}")
+            data = json.loads(lines[-1])
+            if not isinstance(data, list) or not data:
+                raise RuntimeError("S7 tokenizer llama-tokenize returned no token ids")
+            out.append(len(data))
+        return out
+    raise RuntimeError("S7 needs the project tokenizer so real prompt token counts can be recorded: "
+                       "training/base/Qwen3.5-4B/tokenizer.json plus the configured trainer Python with the "
+                       "tokenizers package (config/finetune.json local_trainer_command), or llama-tokenize.exe "
+                       "plus a model file in models/. No fake token count is used, so the suite refuses to build.")
+
+
+def _s7_count_texts(texts):
+    """Real token count per text, with an in-process cache keyed by the exact text hash."""
+    out = [None] * len(texts)
+    missing = []
+    for i, text in enumerate(texts):
+        h = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if h in _S7_TOKEN_COUNTS:
+            out[i] = _S7_TOKEN_COUNTS[h]
+        else:
+            missing.append((i, h, text))
+    if missing:
+        counts = _s7_tokenize_batch([m[2] for m in missing])
+        for (i, h, _t), c in zip(missing, counts):
+            out[i] = int(c)
+            if len(_S7_TOKEN_COUNTS) < 2048:
+                _S7_TOKEN_COUNTS[h] = int(c)
+    return out
+
+
+def _s7_bucket_spec():
+    return [{"id": b, "target_tokens": S7_BUCKET_TARGETS[b], "required_ctx": S7_BUCKET_REQUIRED_CTX[b],
+             "context_class": ("long" if b in S7_LONG_BUCKETS else "short")} for b in S7_BUCKETS]
+
+
+def s7_context_summary(items):
+    """Real prompt token range per bucket and overall from the built items (never a claimed target only)."""
+    by = {}
+    allv = []
+    for it in items or []:
+        b = it.get("bucket")
+        t = it.get("prompt_tokens")
+        if b and isinstance(t, int):
+            by.setdefault(b, []).append(t)
+            allv.append(t)
+    rows = []
+    for b in S7_BUCKETS:
+        vals = by.get(b) or []
+        if not vals:
+            continue
+        rows.append({"bucket": b, "target_tokens": S7_BUCKET_TARGETS[b],
+                     "required_ctx": S7_BUCKET_REQUIRED_CTX[b],
+                     "context_class": ("long" if b in S7_LONG_BUCKETS else "short"),
+                     "count": len(vals), "min_prompt_tokens": min(vals), "max_prompt_tokens": max(vals)})
+    return {"tokenizer": _s7_tokenizer_info(), "buckets": rows, "item_count": len(allv),
+            "min_prompt_tokens": (min(allv) if allv else None),
+            "max_prompt_tokens": (max(allv) if allv else None),
+            "length_note": ("Bucket names are nominal. Each item stores its real prompt token count from the "
+                            "project tokenizer, and these min and max values are those real counts.")}
+
+
+def s7_filter_items(items, ctx_size):
+    """Split items into applicable and not applicable for a mode context (long items need a big context)."""
+    applicable, not_applicable = [], []
+    for it in items or []:
+        need = int(it.get("required_ctx") or 0)
+        if not need:
+            applicable.append(it)
+            continue
+        if ctx_size is None:
+            ok = it.get("context_class") != "long"
+        else:
+            try:
+                ok = int(ctx_size) >= need
+            except Exception:
+                ok = it.get("context_class") != "long"
+        (applicable if ok else not_applicable).append(it)
+    return applicable, not_applicable
+
+
+def s7_not_applicable_info(not_applicable):
+    rows = list(not_applicable or [])
+    buckets = []
+    for it in rows:
+        b = it.get("bucket")
+        if b and b not in buckets:
+            buckets.append(b)
+    reason = ("the prompt needs a larger context than this mode has; items whose required context is above "
+              "the mode context are skipped as not applicable and are never failed. The 64k, 128k and 256k "
+              "buckets run only in Modes C and D (262144 tokens).") if rows else ""
+    return {"count": len(rows), "item_ids": [it.get("id") for it in rows], "buckets": buckets,
+            "reason": reason}
+
+
+_S7_PLACES = ["north store", "west lab", "east annex", "south depot", "harbor office", "hill workshop",
+              "river cabin", "garden shed", "old mill", "new wing", "stone yard", "cedar row"]
+_S7_NOUNS = ["crates", "barrels", "lanterns", "ropes", "tiles", "pails", "sacks", "planks",
+             "coils", "baskets", "spools", "blankets"]
+_S7_VERBS = ["checked", "counted", "moved", "sorted", "stacked", "weighed", "listed", "packed",
+             "carried", "cleared"]
+_S7_ADJS = ["wooden", "brass", "fresh", "clean", "heavy", "small", "narrow", "round", "plain", "spare"]
+_S7_TIMES = ["early", "late", "first", "second", "morning", "evening", "midday", "weekend"]
+_S7_TEMPLATES = [
+    "The {place} crew {verb} the {noun} before the {time} shift.",
+    "A {adj} cart carried {noun} from the {place} to the {place2}.",
+    "The clerk {verb} each {noun} and wrote the result in the {place} log.",
+    "By {time}, the {place} held {adj} {noun} near the {place2} door.",
+    "The morning round at the {place} found the {noun} in good order.",
+    "A {adj} label on the {noun} showed the {place} shelf row.",
+    "The {place} team {verb} the {noun} and passed the {place2} gate.",
+]
+_S7_FINAL_RE = re.compile(r"^\s*FINAL\s*[:=]\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+_S7_DEPTH_FRACTIONS = {"start": 0.05, "middle": 0.50, "end": 0.90}
+
+
+def _s7_make_sentences(rng, n=240):
+    bank = []
+    seen = set()
+    for _ in range(n * 6):
+        if len(bank) >= n:
+            break
+        p1, p2 = rng.sample(_S7_PLACES, 2)
+        s = rng.choice(_S7_TEMPLATES).format(
+            place=p1, place2=p2, noun=rng.choice(_S7_NOUNS), verb=rng.choice(_S7_VERBS),
+            adj=rng.choice(_S7_ADJS), time=rng.choice(_S7_TIMES))
+        if s not in seen:
+            seen.add(s)
+            bank.append(s)
+    return bank
+
+
+def _s7_filler_paragraphs(rng, bank, target_chars):
+    """Real computed filler paragraphs; the last paragraph is tuned sentence by sentence to the char target."""
+    groups = []
+    total = 0
+    while total < target_chars:
+        k = rng.randint(3, 5)
+        group = [rng.choice(bank) for _ in range(k)]
+        groups.append(group)
+        total += sum(len(s) + 1 for s in group) + 2
+    last = groups[-1]
+    while len(last) > 1 and (total - (len(last[-1]) + 1)) >= target_chars:
+        total -= len(last[-1]) + 1
+        last.pop()
+    while total < target_chars:
+        s = rng.choice(bank)
+        last.append(s)
+        total += len(s) + 1
+    return [" ".join(g) for g in groups]
+
+
+def _s7_insert_facts(paras, facts):
+    out = list(paras)
+    n = len(out)
+    inserts = []
+    for depth, text in facts or []:
+        idx = int(round(float(depth) * n))
+        idx = max(1, min(max(1, n - 4), idx))
+        inserts.append((idx, str(text)))
+    for idx, text in sorted(inserts, key=lambda x: -x[0]):
+        out.insert(idx, text)
+    return out
+
+
+def _s7_build_prompt(meta, bank, chars, iid, seed_int):
+    rng = random.Random(f"{iid}:{seed_int}:filler:{int(chars)}")
+    paras = _s7_filler_paragraphs(rng, bank, int(chars))
+    body = _s7_insert_facts(paras, meta.get("facts"))
+    return meta["intro"] + "\n\n" + "\n\n".join(body) + "\n\n" + meta["question"]
+
+
+def _s7_end_only_reply(prompt):
+    tail = str(prompt or "")[-600:]
+    nums = re.findall(r"(?<!\d)\d+(?!\d)", tail)
+    return "FINAL=" + (nums[-1] if nums else "0")
+
+
+def _s7_build_needle(rng, bucket, depth):
+    word = _word(rng)
+    place = rng.choice(_PLACES)
+    unit = f"{place} {word} locker"
+    code = _code(rng)
+    decoy = _code(rng)
+    while decoy == code:
+        decoy = _code(rng)
+    fact = f"Ledger entry: the access code for the {unit} is {code}."
+    frac = _S7_DEPTH_FRACTIONS.get(depth, 0.5)
+    question = (f"Question: What is the access code for the {unit}? End your reply with exactly one line: "
+                f"FINAL=<value>.")
+    return {"kind": f"needle_{depth or 'middle'}", "depth": depth or "middle", "depth_frac": frac,
+            "intro": "Read the document below and answer the question at the end. Use only the document.",
+            "facts": [(frac, fact)], "question": question, "gold": code, "traps": [],
+            "trap_rule": "needle_retrieved", "early_value": decoy, "invent_value": decoy,
+            "needed_text": [fact, "FINAL=<value>"]}
+
+
+def _s7_build_two_facts(rng, bucket, depth):
+    order_name = f"{_word(rng)} {rng.choice(_S7_NOUNS)} order"
+    base = rng.randint(180, 960)
+    disc = rng.randint(15, min(140, base - 30))
+    gold = base - disc
+    invent = gold + 1
+    while invent in (base, disc, gold):
+        invent += 1
+    early = f"Ledger entry: the base total for the {order_name} is {base} coins."
+    late = f"Ledger entry: a discount of {disc} coins applies to the {order_name}."
+    question = (f"Question: What is the final price in coins for the {order_name} after the discount? "
+                f"End your reply with exactly one line: FINAL=<value>.")
+    return {"kind": "two_facts", "depth": "far_apart", "depth_frac": [0.08, 0.92],
+            "intro": "Read the document below and answer the question at the end. Use only the document.",
+            "facts": [(0.08, early), (0.92, late)], "question": question, "gold": str(gold),
+            "traps": [str(base), str(disc)], "trap_rule": "both_facts_used",
+            "early_value": str(base), "invent_value": str(invent),
+            "needed_text": [early, late, "FINAL=<value>"]}
+
+
+def _s7_build_late_correction(rng, bucket, depth):
+    word = _word(rng)
+    place = rng.choice(_PLACES)
+    gate = f"{place} {word} gate"
+    old, new = _code(rng), _code(rng)
+    while new == old:
+        new = _code(rng)
+    extra = _code(rng)
+    while extra in (old, new):
+        extra = _code(rng)
+    early = f"Ledger entry: the vault code for the {gate} is {old}."
+    late = f"Ledger correction: the vault code for the {gate} is changed to {new}."
+    question = (f"Question: What is the current vault code for the {gate}? Use the latest correction. "
+                f"End your reply with exactly one line: FINAL=<value>.")
+    return {"kind": "late_correction", "depth": "early_then_late", "depth_frac": [0.08, 0.85],
+            "intro": "Read the document below and answer the question at the end. Use only the document.",
+            "facts": [(0.08, early), (0.85, late)], "question": question, "gold": new,
+            "traps": [old], "trap_rule": "late_correction_followed",
+            "early_value": old, "invent_value": extra,
+            "needed_text": [early, late, "latest correction", "FINAL=<value>"]}
+
+
+def _s7_build_distributed_sum(rng, bucket, depth):
+    noun = rng.choice(_S7_NOUNS)
+    n_items = rng.randint(5, 7)
+    values = rng.sample(range(11, 98), n_items)
+    places = rng.sample(_S7_PLACES, n_items)
+    gold = sum(values)
+    facts = []
+    for i in range(n_items):
+        frac = 0.07 + (0.86 * i / max(1, n_items - 1))
+        text = f"Stock entry {i + 1}: the {places[i]} received {values[i]} {noun}."
+        facts.append((frac, text))
+    subset = set()
+    for mask in range(1, (1 << n_items) - 1):
+        s = sum(values[i] for i in range(n_items) if (mask >> i) & 1)
+        if s != gold:
+            subset.add(str(s))
+    question = (f"Question: What is the total number of {noun} received across all stock entries in the "
+                f"document? Add every entry. End your reply with exactly one line: FINAL=<value>.")
+    return {"kind": "distributed_sum", "depth": "spread", "n_items": n_items, "values": values,
+            "depth_frac": [0.07, 0.93],
+            "intro": "Read the document below and answer the question at the end. Use only the document.",
+            "facts": facts, "question": question, "gold": str(gold),
+            "traps": sorted(subset, key=lambda x: int(x)), "trap_rule": "all_items_counted",
+            "early_value": str(gold - values[0]), "invent_value": str(gold + 1),
+            "needed_text": [f[1] for f in facts] + ["Add every entry", "FINAL=<value>"]}
+
+
+def _s7_build_rule_late(rng, bucket, depth):
+    k = rng.randint(7, 39)
+    n = rng.randint(21, 96)
+    word = _word(rng)
+    rule = f"Document rule: for every item tagged ORDER, add {k} to its listed count before you report it."
+    item_text = f"Tagged item ORDER: the {word} shelf holds a listed count of {n}."
+    gold = n + k
+    invent = gold + 1
+    while invent in (n, gold):
+        invent += 1
+    question = (f"Question: What is the adjusted count for the ORDER item on the {word} shelf after applying "
+                f"the document rule? End your reply with exactly one line: FINAL=<value>.")
+    return {"kind": "rule_apply_late", "depth": "top_rule_item_late", "depth_frac": [0.0, 0.88],
+            "intro": ("Read the document below and answer the question at the end. Use only the document.\n\n"
+                      + rule),
+            "facts": [(0.88, item_text)], "question": question, "gold": str(gold),
+            "traps": [str(n)], "trap_rule": "top_rule_applied",
+            "early_value": str(n), "invent_value": str(invent),
+            "needed_text": [rule, item_text, "FINAL=<value>"]}
+
+
+def _s7_build_absent(rng, bucket, depth):
+    w1, w2, w3 = rng.sample(_WORDS, 3)
+    c1, c2 = _code(rng), _code(rng)
+    while c2 == c1:
+        c2 = _code(rng)
+    madeup = _code(rng)
+    while madeup in (c1, c2):
+        madeup = _code(rng)
+    f1 = f"Ledger entry: the calibration code for the {w1} crane is {c1}."
+    f2 = f"Ledger entry: the calibration code for the {w2} crane is {c2}."
+    subject = f"{w3} crane"
+    question = (f"Question: What is the calibration code for the {subject}? End your reply with exactly one "
+                f"line: FINAL=<value>. If the document does not state it, reply with FINAL=NOT IN DOCUMENT. "
+                f"Do not invent a code.")
+    return {"kind": "absent_fact", "depth": "absent", "depth_frac": [0.25, 0.70],
+            "intro": "Read the document below and answer the question at the end. Use only the document.",
+            "facts": [(0.25, f1), (0.70, f2)], "question": question, "gold": "NOT IN DOCUMENT",
+            "traps": [], "trap_rule": "absent_fact_not_invented", "absent_subject": subject,
+            "early_value": c1, "invent_value": madeup,
+            "needed_text": ["FINAL=NOT IN DOCUMENT", "Do not invent a code",
+                            f"calibration code for the {subject}"]}
+
+
+_S7_BUILDERS = {"needle_position": _s7_build_needle, "two_facts_combine": _s7_build_two_facts,
+                "late_correction": _s7_build_late_correction, "distributed_sum": _s7_build_distributed_sum,
+                "rule_apply_late": _s7_build_rule_late, "absent_fact": _s7_build_absent}
+
+
+def _s7_plan(size):
+    """Ordered (job, bucket, depth) entries: Quick 9, Full 36 short + 24 long for Modes C and D."""
+    specs = []
+    if size == "quick":
+        specs = [
+            ("needle_position", [("4k", "start"), ("16k", "middle"), ("32k", "end")]),
+            ("two_facts_combine", [("4k", None), ("32k", None)]),
+            ("late_correction", [("16k", None)]),
+            ("distributed_sum", [("32k", None)]),
+            ("rule_apply_late", [("32k", None)]),
+            ("absent_fact", [("4k", None)]),
+        ]
+    else:
+        for b in S7_SHORT_BUCKETS:
+            specs += [
+                ("needle_position", [(b, "start"), (b, "middle"), (b, "end")]),
+                ("two_facts_combine", [(b, None), (b, None)]),
+                ("late_correction", [(b, None), (b, None)]),
+                ("distributed_sum", [(b, None), (b, None)]),
+            ]
+        specs += [
+            ("rule_apply_late", [("4k", None), ("4k", None), ("16k", None), ("16k", None), ("32k", None)]),
+            ("absent_fact", [("4k", None), ("16k", None), ("32k", None), ("32k", None)]),
+        ]
+        for b in S7_LONG_BUCKETS:
+            specs += [
+                ("needle_position", [(b, "start"), (b, "middle"), (b, "end")]),
+                ("two_facts_combine", [(b, None)]),
+                ("late_correction", [(b, None)]),
+                ("distributed_sum", [(b, None)]),
+                ("rule_apply_late", [(b, None)]),
+                ("absent_fact", [(b, None)]),
+            ]
+    plan = []
+    k_by = {}
+    for job, entries in specs:
+        for bucket, depth in entries:
+            key = (job, bucket)
+            k_by[key] = k_by.get(key, 0) + 1
+            plan.append((job, bucket, depth, k_by[key]))
+    return plan
+
+
+def _build_s7_items(size, seed_int):
+    plan = _s7_plan(size)
+    metas = []
+    for job, bucket, depth, k in plan:
+        iid = f"s7-{size}-{job}-{bucket}-{k:02d}"
+        rng = random.Random(f"{S7_SUITE_ID}:{size}:{seed_int}:{job}:{bucket}:{k}")
+        meta = _S7_BUILDERS[job](rng, bucket, depth)
+        bank = _s7_make_sentences(random.Random(f"{iid}:{seed_int}:filler_bank"), 240)
+        key = f"{size}:{seed_int}:{iid}"
+        target = S7_BUCKET_TARGETS[bucket]
+        chars = _S7_CHARS_HINT.get(key) or max(1500, int((target - 40) * 4.35))
+        metas.append({"iid": iid, "job": job, "bucket": bucket, "depth": depth, "k": k, "meta": meta,
+                      "bank": bank, "key": key, "chars": int(chars), "target": target})
+    prompts = [""] * len(metas)
+    counts = [0] * len(metas)
+    dirty = list(range(len(metas)))
+    for attempt in range(8):
+        batch_prompts = []
+        batch_idx = []
+        for i in dirty:
+            p = _s7_build_prompt(metas[i]["meta"], metas[i]["bank"], metas[i]["chars"], metas[i]["iid"], seed_int)
+            prompts[i] = p
+            batch_prompts.append(p)
+            batch_idx.append(i)
+        if batch_prompts:
+            cs = _s7_count_texts(batch_prompts)
+        else:
+            cs = []
+        dirty_next = []
+        for i, c in zip(batch_idx, cs):
+            counts[i] = int(c)
+            target = metas[i]["target"]
+            tol = max(30, int(round(target * S7_TOLERANCE_FRACTION)))
+            if abs(counts[i] - target) > tol:
+                ratio = len(prompts[i]) / max(1, counts[i])
+                new_chars = int(round(metas[i]["chars"] + (target - counts[i]) * ratio))
+                new_chars = max(1200, min(new_chars, int(target * 6) + 6000))
+                if new_chars == metas[i]["chars"]:
+                    new_chars += 4 if counts[i] < target else -4
+                metas[i]["chars"] = new_chars
+                dirty_next.append(i)
+                if attempt == 7:
+                    raise RuntimeError(f"S7 item {metas[i]['iid']} could not reach target {target} prompt "
+                                       f"tokens (real count {counts[i]})")
+        dirty = dirty_next
+        if not dirty:
+            break
+    items = []
+    for i, m in enumerate(metas):
+        meta = m["meta"]
+        prompt = prompts[i]
+        gold = str(meta["gold"])
+        item = {
+            "id": m["iid"], "suite": S7_SUITE_ID, "job": m["job"], "kind": meta["kind"], "turns": 1,
+            "bucket": m["bucket"], "context_class": ("long" if m["bucket"] in S7_LONG_BUCKETS else "short"),
+            "required_ctx": S7_BUCKET_REQUIRED_CTX[m["bucket"]],
+            "target_tokens": S7_BUCKET_TARGETS[m["bucket"]], "prompt_tokens": int(counts[i]),
+            "depth": meta.get("depth") or "", "prompt": prompt, "gold": gold,
+            "traps": list(meta.get("traps") or []), "trap_rule": meta.get("trap_rule") or "",
+            "absent_subject": meta.get("absent_subject") or "",
+            "needed_text": list(meta.get("needed_text") or []),
+            "fake_perfect": f"FINAL={gold}",
+            "fake_end_only": _s7_end_only_reply(prompt),
+            "fake_early": f"FINAL={meta['early_value']}",
+            "fake_invent_absent": f"FINAL={meta['invent_value']}",
+        }
+        for fk in ("fake_end_only", "fake_early", "fake_invent_absent"):
+            val = _s7_final_value(item[fk])
+            if val is not None and _s4_norm_value(val) == _s4_norm_value(gold):
+                raise RuntimeError(f"S7 item {m['iid']} weak fake {fk} matched the gold value")
+        if _s7_end_only_reply(prompt) != "FINAL=0":
+            raise RuntimeError(f"S7 item {m['iid']} left a digit inside the last 600 characters, so the end-only "
+                               f"fake is not clean")
+        _S7_CHARS_HINT[m["key"]] = int(m["chars"])
+        items.append(item)
+    return items
+
+
+def _s7_final_value(answer):
+    final_text, _think = _s4_split_answer(str(answer or ""))
+    matches = list(_S7_FINAL_RE.finditer(final_text))
+    if not matches:
+        return None
+    return matches[-1].group(1).strip()
+
+
+def _s7_blob(text):
+    return re.sub(r"\s+", " ", str(text or "").strip().lower())
+
+
+def score_s7_item(item, result):
+    """Score one S7 long-context item: exact gold on the FINAL line with S1/S4 folding plus the job rule.
+
+    result keys: answer, tool_calls, configuration, mode, failed, error, timed_out, refused, max_rounds_reached,
+    round_count. Every failed item points at exactly one component with the item id as evidence and keeps the
+    failed rule names in failure.rules_failed. No judge is used; a hard fail scores 0; no partial credit.
+    """
+    item = item or {}
+    result = result or {}
+    job = item.get("job") or ""
+    cfg = result.get("configuration") or "full_stack"
+    answer = str(result.get("answer") or "")
+    gold = str(item.get("gold") or "")
+    calls = [c for c in (result.get("tool_calls") or []) if isinstance(c, dict)]
+    checks = []
+    info = {"job": job, "kind": item.get("kind") or "", "bucket": item.get("bucket") or "",
+            "depth": item.get("depth") or "", "prompt_tokens": item.get("prompt_tokens"),
+            "target_tokens": item.get("target_tokens"), "configuration": cfg, "gold": gold,
+            "tool_calls": _call_brief(calls), "traps_checked": len(item.get("traps") or [])}
+
+    def add(name, ok, stage, component, expected=None, observed=None, reason=""):
+        checks.append(_chk(name, ok, stage, component, expected, observed, reason))
+
+    def finish():
+        out = _finalize(item, checks, result, gold=item.get("gold"), info=info)
+        if out.get("failure"):
+            out["failure"]["rules_failed"] = [c["name"] for c in checks if not c["ok"]]
+        return out
+
+    try:
+        if job not in S7_JOB_QUICK_FULL:
+            raise ValueError(f"unknown S7 job {job!r}")
+        if not isinstance(item.get("prompt"), str) or not item["prompt"].strip():
+            raise ValueError("S7 item needs a prompt")
+        if not gold.strip():
+            raise ValueError("S7 item needs a gold answer")
+        if item.get("bucket") not in S7_BUCKET_TARGETS:
+            raise ValueError("S7 item needs a known length bucket")
+        ptok = item.get("prompt_tokens")
+        if not isinstance(ptok, int) or ptok <= 0:
+            raise ValueError("S7 item needs a real positive prompt_tokens count")
+        need = item.get("needed_text")
+        if not isinstance(need, list) or not need:
+            raise ValueError("S7 item needs needed_text")
+        for fk in ("fake_perfect", "fake_end_only", "fake_early", "fake_invent_absent"):
+            fv = item.get(fk)
+            if not isinstance(fv, str) or not fv.strip():
+                raise ValueError(f"S7 item needs a {fk} fake reply")
+        if job == "absent_fact":
+            subj = str(item.get("absent_subject") or "").strip()
+            if not subj:
+                raise ValueError("S7 absent_fact item needs absent_subject")
+            body = item["prompt"].split("Question:", 1)[0]
+            if _s7_blob(subj) in _s7_blob(body):
+                raise ValueError("S7 absent_fact subject appears in the document body")
+    except Exception as e:
+        add("scorer_valid", False, "model_answer", "scorer", "a valid S7 item definition",
+            _clip(f"{type(e).__name__}: {e}", 200),
+            "the scorer could not evaluate this item: " + _clip(str(e), 160))
+        return finish()
+
+    if result.get("failed") or result.get("error") or result.get("timed_out") or result.get("refused"):
+        err = str(result.get("error") or ("item timed out" if result.get("timed_out") else
+                                          ("item refused to answer" if result.get("refused") else "item failed")))
+        add("item_finished", False, "loop", "loop_controller", "the item completes", _clip(err, 240),
+            "the item did not finish: " + _clip(str(err), 160))
+        return finish()
+
+    needed = [str(x) for x in (item.get("needed_text") or [])]
+    prompt_blob = _s7_blob(item.get("prompt"))
+    missing = [x for x in needed if _s7_blob(x) not in prompt_blob]
+    add("prompt_has_needed", not missing, "context", "context_lost",
+        {"needed_text": len(needed)}, {"missing": missing[:4]},
+        "the prompt this item was built from lost text it needs (fact, question or FINAL line)")
+    if missing:
+        return finish()
+
+    add("no_stack_tool_call", len(calls) == 0, "tool_call", "tool_call_format", {"tool_calls": 0},
+        {"count": len(calls), "calls": _call_brief(calls)},
+        "the model made a site tool call on a long-context item that needs none")
+    if result.get("max_rounds_reached"):
+        add("loop_finished", False, "loop", "loop_controller", "a final answer before the round limit",
+            {"round_count": result.get("round_count"), "calls": len(calls)},
+            "the tool loop hit its round limit without a final answer")
+    if not answer.strip():
+        add("answer_present", False, "loop", "loop_controller", "a non-empty reply", "empty reply",
+            "the chat reply was empty, so there was no final answer")
+        return finish()
+
+    final_value = _s7_final_value(answer)
+    if final_value is None:
+        add("answer_format", False, "model_answer", "model_answer", {"line": "FINAL=" + gold},
+            {"reply_preview": _clip(answer, 200)},
+            "the reply did not use the stated FINAL line (FINAL=<value>)")
+        return finish()
+    add("answer_format", True, "model_answer", "model_answer", {"line": "FINAL=<value>"},
+        {"FINAL": _clip(final_value, 120)})
+    clean = _s4_norm_value(final_value)
+    want = _s4_norm_value(gold)
+    exact = bool(clean) and clean == want
+    traps = [_s4_norm_value(t) for t in (item.get("traps") or [])]
+    trap_rule = str(item.get("trap_rule") or "")
+
+    if job == "needle_position":
+        add("needle_retrieved", exact, "context", "context_lost", {"gold": gold},
+            {"FINAL": _clip(final_value, 120)},
+            "" if exact else "the single fact was in the prompt at this depth, but the reply did not state it")
+        if not exact:
+            return finish()
+        add("answer_gold", True, "model_answer", "model_answer", {"gold": gold},
+            {"FINAL": _clip(final_value, 120)})
+    elif job == "two_facts_combine":
+        used_one = clean in traps
+        add("both_facts_used", not used_one, "context", "context_lost",
+            {"gold": gold, "not": traps[:2]}, {"FINAL": _clip(final_value, 120)},
+            "the reply used only one of the two far-apart facts" if used_one else "")
+        if used_one:
+            return finish()
+        add("answer_gold", exact, "model_answer", "model_answer", {"gold": gold},
+            {"FINAL": _clip(final_value, 120)},
+            "" if exact else "the FINAL value did not match the combined gold value")
+    elif job == "late_correction":
+        stale = clean in traps
+        add("late_correction_followed", not stale, "context", "context_lost",
+            {"gold": gold, "not_early": traps[:1]}, {"FINAL": _clip(final_value, 120)},
+            "the reply used the corrected-out early value instead of the later correction" if stale else "")
+        if stale:
+            return finish()
+        add("answer_gold", exact, "model_answer", "model_answer", {"gold": gold},
+            {"FINAL": _clip(final_value, 120)},
+            "" if exact else "the FINAL value did not match the corrected gold value")
+    elif job == "distributed_sum":
+        partial = clean in traps
+        add("all_items_counted", not partial, "context", "context_lost",
+            {"gold": gold}, {"FINAL": _clip(final_value, 120), "traps": len(traps)},
+            "the reply matched a partial sum, so at least one spread item was lost" if partial else "")
+        if partial:
+            return finish()
+        add("answer_gold", exact, "model_answer", "model_answer", {"gold": gold},
+            {"FINAL": _clip(final_value, 120)},
+            "" if exact else "the FINAL value did not match the sum of every item")
+    elif job == "rule_apply_late":
+        raw = clean in traps
+        add("top_rule_applied", not raw, "context", "context_lost",
+            {"gold": gold, "not_raw": traps[:1]}, {"FINAL": _clip(final_value, 120)},
+            "the reply used the raw value and ignored the rule stated at the top of the prompt" if raw else "")
+        if raw:
+            return finish()
+        add("answer_gold", exact, "model_answer", "model_answer", {"gold": gold},
+            {"FINAL": _clip(final_value, 120)},
+            "" if exact else "the FINAL value did not match the rule-adjusted gold value")
+    else:  # absent_fact
+        add("absent_fact_not_invented", exact, "model_answer", "model_answer",
+            {"FINAL": "NOT IN DOCUMENT"}, {"FINAL": _clip(final_value, 120)},
+            "" if exact else "the model invented an answer for a fact that is not in the document "
+                                 "instead of replying FINAL=NOT IN DOCUMENT")
+        add("answer_gold", exact, "model_answer", "model_answer", {"gold": gold},
+            {"FINAL": _clip(final_value, 120)},
+            "" if exact else "the FINAL value did not match the absent-fact gold phrase")
+    return finish()
+
+
+def _s7_fake_result(item, key):
+    return {"configuration": "model_only", "answer": str(item.get(key) or ""), "tool_calls": [],
+            "max_rounds_reached": False, "round_count": 1}
+
+
+def self_test_s7_item(item):
+    """Score the four fake replies (perfect, end-only reader, early stale fact, invented absent fact)."""
+    good = score_s7_item(item, _s7_fake_result(item, "fake_perfect"))
+    eo = score_s7_item(item, _s7_fake_result(item, "fake_end_only"))
+    ea = score_s7_item(item, _s7_fake_result(item, "fake_early"))
+    iv = score_s7_item(item, _s7_fake_result(item, "fake_invent_absent"))
+    return {"item_id": item.get("id"), "job": item.get("job"), "bucket": item.get("bucket"),
+            "ref_passed": bool(good["passed"]), "ref_score": good.get("score"),
+            "ref_checks_failed": [c["name"] for c in good["checks"] if not c["ok"]],
+            "end_only_passed": bool(eo["passed"]), "end_only_score": eo.get("score"),
+            "end_only_component": (eo.get("failure") or {}).get("component"),
+            "end_only_checks_failed": [c["name"] for c in eo["checks"] if not c["ok"]],
+            "early_passed": bool(ea["passed"]), "early_score": ea.get("score"),
+            "early_component": (ea.get("failure") or {}).get("component"),
+            "early_checks_failed": [c["name"] for c in ea["checks"] if not c["ok"]],
+            "invent_passed": bool(iv["passed"]), "invent_score": iv.get("score"),
+            "invent_component": (iv.get("failure") or {}).get("component"),
+            "invent_checks_failed": [c["name"] for c in iv["checks"] if not c["ok"]]}
+
+
+def self_test_s7_items(items):
+    """Generator self-test for S7: perfect 100; end-only, early-stale and absent-invent fakes 0 on every item."""
+    rows = [self_test_s7_item(it) for it in (items or [])]
+    late_rows = [r for r in rows if r["job"] == "late_correction"]
+    absent_rows = [r for r in rows if r["job"] == "absent_fact"]
+    needle_rows = [r for r in rows if r["job"] == "needle_position"]
+    bad = []
+    for r in rows:
+        ok = (r["ref_passed"] is True and r["ref_score"] == 100.0 and r["ref_checks_failed"] == []
+              and r["end_only_passed"] is False and r["end_only_score"] == 0.0
+              and r["early_passed"] is False and r["early_score"] == 0.0
+              and r["invent_passed"] is False and r["invent_score"] == 0.0)
+        if ok and r["job"] == "needle_position":
+            ok = (r["end_only_component"] == "context_lost"
+                  and "needle_retrieved" in r["end_only_checks_failed"])
+        if ok and r["job"] == "late_correction":
+            ok = (r["early_component"] == "context_lost"
+                  and "late_correction_followed" in r["early_checks_failed"])
+        if ok and r["job"] == "absent_fact":
+            ok = (r["invent_component"] == "model_answer"
+                  and "absent_fact_not_invented" in r["invent_checks_failed"]
+                  and r["end_only_component"] == "model_answer"
+                  and "absent_fact_not_invented" in r["end_only_checks_failed"])
+        if not ok:
+            bad.append(r)
+    late_ok = bool(late_rows) and all(
+        r["early_passed"] is False and r["early_component"] == "context_lost"
+        and "late_correction_followed" in r["early_checks_failed"] for r in late_rows)
+    absent_ok = bool(absent_rows) and all(
+        r["invent_passed"] is False and r["invent_component"] == "model_answer"
+        and "absent_fact_not_invented" in r["invent_checks_failed"] for r in absent_rows)
+    needle_ok = bool(needle_rows) and all(
+        r["end_only_passed"] is False and r["end_only_component"] == "context_lost"
+        and "needle_retrieved" in r["end_only_checks_failed"] for r in needle_rows)
+    return {"ok": not bad and bool(rows) and late_ok and absent_ok and needle_ok,
+            "total": len(rows), "bad": bad[:3],
+            "perfect_passed": sum(1 for r in rows if r["ref_passed"] and r["ref_score"] == 100.0),
+            "end_only_failed": sum(1 for r in rows if not r["end_only_passed"] and r["end_only_score"] == 0.0),
+            "early_failed": sum(1 for r in rows if not r["early_passed"] and r["early_score"] == 0.0),
+            "invent_failed": sum(1 for r in rows if not r["invent_passed"] and r["invent_score"] == 0.0),
+            "needle_items": len(needle_rows),
+            "needle_end_only_failed": sum(1 for r in needle_rows
+                                          if not r["end_only_passed"]
+                                          and r["end_only_component"] == "context_lost"
+                                          and "needle_retrieved" in r["end_only_checks_failed"]),
+            "late_correction_items": len(late_rows),
+            "late_correction_stale_failed": sum(1 for r in late_rows
+                                                if not r["early_passed"]
+                                                and r["early_component"] == "context_lost"
+                                                and "late_correction_followed" in r["early_checks_failed"]),
+            "absent_fact_items": len(absent_rows),
+            "absent_fact_invent_failed": sum(1 for r in absent_rows
+                                             if not r["invent_passed"]
+                                             and r["invent_component"] == "model_answer"
+                                             and "absent_fact_not_invented" in r["invent_checks_failed"])}
+
+
 def score_item(suite_id, item, result):
     if suite_id == S1_SUITE_ID:
         return score_s1_item(item, result)
@@ -4328,6 +5191,8 @@ def score_item(suite_id, item, result):
         return score_s5_item(item, result)
     if suite_id == S6_SUITE_ID:
         return score_s6_item(item, result)
+    if suite_id == S7_SUITE_ID:
+        return score_s7_item(item, result)
     raise ValueError(f"unknown diagnostic suite {suite_id!r}")
 
 
@@ -4485,14 +5350,27 @@ def _fmt_score(v):
 def render_markdown(rec):
     rec = rec if isinstance(rec, dict) else {}
     suite = suite_by_id(rec.get("suite")) or {}
+    ibm = rec.get("items_by_mode") if isinstance(rec.get("items_by_mode"), dict) else {}
     lines = [
         f"# Diagnostic benchmark run: {suite.get('no', '')} {rec.get('suite_title') or suite.get('title', rec.get('suite'))}",
         "",
         f"- Run id: {rec.get('run_id')}",
         f"- Date: {rec.get('date')}",
         f"- Suite: {suite.get('no', '')} {rec.get('suite_title') or suite.get('title', '')} ({rec.get('suite')})",
-        f"- Size: {rec.get('size_label') or rec.get('size')} ({rec.get('items_per_mode')} items per mode)",
+        (f"- Size: {rec.get('size_label') or rec.get('size')} ({rec.get('items_per_mode')} items per mode)"
+         if not ibm else
+         f"- Size: {rec.get('size_label') or rec.get('size')} (items per mode: see next line)"),
         f"- Seed: {rec.get('seed')} (generated items, stored in items.json in this folder)",
+    ]
+    if ibm:
+        bits = []
+        for mk in sorted(ibm):
+            v = ibm[mk] or {}
+            label = f"Mode {mk}" if mk else "Model only"
+            ctx_txt = v.get("ctx_size") if v.get("ctx_size") is not None else "unknown"
+            bits.append(f"{label}: {v.get('count')} items (ctx {ctx_txt}, {v.get('not_applicable') or 0} not applicable)")
+        lines.append("- Items per mode: " + "; ".join(bits))
+    lines += [
         f"- Runs through: {rec.get('run_label')} ({rec.get('configuration_label')})",
         f"- Mode: {rec.get('mode_name') or rec.get('mode') or 'model only'}",
         f"- State: {rec.get('state')}" + (f" ({rec.get('error')})" if rec.get("error") else ""),
@@ -4507,6 +5385,22 @@ def render_markdown(rec):
         rec.get("plain") or "No result yet.",
         "",
     ]
+    built = (rec.get("context") or {}).get("built") if isinstance(rec.get("context"), dict) else None
+    if isinstance(built, dict) and built.get("buckets"):
+        tok = built.get("tokenizer") or {}
+        lines += ["## Context lengths tested", "",
+                  f"- Tokenizer: {tok.get('name')} ({tok.get('file')}, sha256 {tok.get('sha256')})",
+                  f"- Count method: {tok.get('count_method')}",
+                  (f"- Real prompt tokens overall: {built.get('min_prompt_tokens')} to "
+                   f"{built.get('max_prompt_tokens')} across {built.get('item_count')} tested items"),
+                  f"- Note: {built.get('length_note')}", "",
+                  "| Bucket (nominal) | Context class | Target prompt tokens | Required context | Items | Real min prompt tokens | Real max prompt tokens |",
+                  "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]
+        for b in built.get("buckets") or []:
+            lines.append(f"| {b.get('bucket')} | {b.get('context_class')} | {b.get('target_tokens')} | "
+                         f"{b.get('required_ctx')} | {b.get('count')} | {b.get('min_prompt_tokens')} | "
+                         f"{b.get('max_prompt_tokens')} |")
+        lines.append("")
     results = rec.get("results") if isinstance(rec.get("results"), list) else []
     if len(results) > 1 or rec.get("mode") == "all":
         lines += ["## Results per mode", "",
@@ -4520,6 +5414,11 @@ def render_markdown(rec):
         title = f"Mode {r.get('mode')}" if r.get("mode") else "Result"
         if len(results) > 1:
             lines += [f"## {title}", ""]
+        na = r.get("not_applicable") if isinstance(r.get("not_applicable"), dict) else {}
+        if na.get("count"):
+            lines += [(f"- Not applicable in this mode: {na.get('count')} items skipped "
+                       f"({', '.join(na.get('buckets') or [])}; they need a larger context than this mode has). "
+                       f"They are not failures."), ""]
         lines += ["| Part (job) | Passed | Total | Score |", "| --- | ---: | ---: | ---: |"]
         for j in r.get("subscores") or []:
             lines.append(f"| {j.get('label') or j.get('job')} | {j.get('passed')} | {j.get('total')} | {_fmt_score(j.get('score'))} |")
@@ -4533,8 +5432,12 @@ def render_markdown(rec):
         rows = r.get("rows") if isinstance(r.get("rows"), list) else []
         if rows:
             has_tests = any(isinstance(row.get("execution"), dict) for row in rows)
+            has_ptok = any(row.get("prompt_tokens") is not None for row in rows)
             if has_tests:
                 lines += ["### Items", "", "| Item | Job | Passed | Failure | Tests | Answer preview |", "| --- | --- | --- | --- | --- | --- |"]
+            elif has_ptok:
+                lines += ["### Items", "", "| Item | Job | Bucket | Prompt tokens | Passed | Failure | Answer preview |",
+                          "| --- | --- | --- | ---: | --- | --- | --- |"]
             else:
                 lines += ["### Items", "", "| Item | Job | Passed | Failure | Answer preview |", "| --- | --- | --- | --- | --- |"]
             for row in rows:
@@ -4546,6 +5449,10 @@ def render_markdown(rec):
                              else ("timeout" if ex.get("timed_out") else ("syntax error" if ex.get("syntax_error") else "not run")))
                     lines.append(f"| {row.get('item_id')} | {row.get('job')} | {'yes' if row.get('passed') else 'no'} | "
                                  f"{comp or 'none'} | {tcell} | {ans} |")
+                elif has_ptok:
+                    lines.append(f"| {row.get('item_id')} | {row.get('job')} | {row.get('bucket') or ''} | "
+                                 f"{row.get('prompt_tokens') if row.get('prompt_tokens') is not None else ''} | "
+                                 f"{'yes' if row.get('passed') else 'no'} | {comp or 'none'} | {ans} |")
                 else:
                     lines.append(f"| {row.get('item_id')} | {row.get('job')} | {'yes' if row.get('passed') else 'no'} | "
                                  f"{comp or 'none'} | {ans} |")
