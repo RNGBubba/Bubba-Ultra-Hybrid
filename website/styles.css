@@ -1573,6 +1573,12 @@ select {
 .dg-plain.is-ok { border-left: 3px solid #3d7a4a; padding-left: 8px; }
 .dg-suite-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .dg-result-head, .dg-suite-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.dg-judge { margin: 8px 0; padding: 8px; border: 1px solid #c9cfd8; border-radius: 6px; overflow-wrap: anywhere; }
+.dg-judge-vals { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.dg-judge-val { font-weight: 600; }
+.dg-judge-gap { margin: 6px 0; padding: 8px; border-left: 4px solid #b26a00; background: #fff4d6; font-weight: 600; }
+.dg-judge-gap ul { margin: 4px 0 0; padding-left: 18px; font-weight: 400; }
+.dg-judge-plain { font-style: italic; }
 .dg-result { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .dg-res-head { flex-wrap: wrap; gap: 6px; }
 .dg-mode-result { padding: 10px 11px; border: 1px solid var(--line-strong); background: var(--paper); }

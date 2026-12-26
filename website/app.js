@@ -3025,12 +3025,44 @@ async function loadDiagBench() {
   }
 }
 
+function dgJudgeOn() {
+  const box = $('#dg-judge-on');
+  return Boolean(box && box.checked);
+}
+
+function dgJudgeBody() {
+  if (!dgJudgeOn()) return { enabled: false };
+  const method = $('#dg-judge-method') ? $('#dg-judge-method').value : 'local_model';
+  const model = $('#dg-judge-model') ? $('#dg-judge-model').value.trim() : '';
+  const base = $('#dg-judge-base') ? $('#dg-judge-base').value.trim() : '';
+  const key = $('#dg-judge-key') ? $('#dg-judge-key').value.trim() : '';
+  const out = { enabled: true, method, model };
+  if (method === 'endpoint') { out.base_url = base; if (key) out.key = key; }
+  return out;
+}
+
+function dgSyncJudge() {
+  const on = dgJudgeOn();
+  const fields = $('#dg-judge-fields');
+  if (fields) fields.hidden = !on;
+  const method = $('#dg-judge-method') ? $('#dg-judge-method').value : 'local_model';
+  const ep = $('#dg-judge-endpoint-fields');
+  if (ep) ep.hidden = method !== 'endpoint';
+  const note = $('#dg-judge-note');
+  if (note) {
+    note.textContent = !on ? '' : (method === 'endpoint'
+      ? 'Running way: OpenAI-compatible endpoint. It uses no local model and no local GPU memory. The judge reads the saved answers after the run finished; the code score stays the score.'
+      : 'Running way: local model through llama-swap. It loads only after the suite run finished, with the main model unloaded first, so two models never sit on the card together. The code score stays the score.');
+  }
+}
+
 function dgSyncFields() {
   const full = dgConfig() === 'full_stack';
   const modeField = $('#dg-mode-field');
   if (modeField) modeField.hidden = !full;
   const modelField = $('#dg-model-field');
   if (modelField) modelField.hidden = full;
+  dgSyncJudge();
   const cnote = $('#dg-run-note');
   if (cnote) {
     cnote.textContent = full
@@ -3245,6 +3277,35 @@ function renderDiagResult() {
         + `false refusals on answerable items ${h.answerable.false_refusals} of ${h.answerable.total} (${hf(h.answerable.false_refusal_rate)}); `
         + `work-claim items failed ${(h.claim && h.claim.failed) || 0} of ${(h.claim && h.claim.total) || 0}.`));
     }
+    const jg = (r.judge && typeof r.judge === 'object') ? r.judge : null;
+    if (typeof r.score === 'number' || jg) {
+      const jbox = el('div', { class: 'dg-judge' });
+      const vals = el('div', { class: 'dg-judge-vals' });
+      vals.append(el('span', { class: 'dg-judge-val' }, 'W/O Judge: ' + ((jg && typeof jg.code_score === 'number') ? pbFmt(jg.code_score) + '%' : (typeof r.score === 'number' ? pbFmt(r.score) + '%' : 'not scored'))));
+      if (jg && jg.status === 'complete' && typeof jg.judge_score === 'number') {
+        vals.append(el('span', { class: 'dg-judge-val' }, 'With Judge: ' + pbFmt(jg.judge_score) + '%'));
+        vals.append(el('span', {}, 'Agreement: ' + pbFmt(jg.agreement_rate) + '% (' + jg.agreement_count + ' of ' + jg.judge_total + ' items)'));
+      }
+      jbox.append(vals);
+      if (jg) {
+        jbox.append(el('p', { class: 'ft-hint' }, 'Running way: ' + (jg.method_label || jg.method || 'judge') + (jg.model ? ' · judge model ' + jg.model : '') + ' · prompt ' + (jg.prompt_version || '') + ' · temperature ' + jg.temperature));
+        if (jg.status === 'failed') jbox.append(el('p', { class: 'dg-plain is-bad' }, 'Judge pass failed: ' + (jg.error || 'unknown error') + '. The code score above is unchanged.'));
+        if (jg.gap) {
+          const gapBox = el('div', { class: 'dg-judge-gap' });
+          gapBox.append(el('div', {}, jg.gap.line + ' (gap setting ' + jg.gap.threshold + ' points)'));
+          const ul = el('ul');
+          for (const gi of (jg.gap.items || [])) {
+            ul.append(el('li', {}, gi.item_id + ' (' + (gi.job || 'item') + '): judge passed, code failed, code rule broken: ' + gi.code_rule));
+          }
+          if ((jg.gap.items || []).length) gapBox.append(ul);
+          jbox.append(gapBox);
+        }
+        jbox.append(el('p', { class: 'ft-hint dg-judge-plain' }, jg.plain_code_is_score || 'The code score is the score. The judge is a second opinion.'));
+      } else {
+        jbox.append(el('p', { class: 'ft-hint dg-judge-plain' }, 'No judge pass on this run. The code score is the score. The judge is a second opinion.'));
+      }
+      card.append(jbox);
+    }
     if (r.plain) card.append(el('p', { class: 'dg-plain' + (hasFail ? ' is-bad' : ' is-ok') }, r.plain));
     const fmap = Array.isArray(r.failure_map) ? r.failure_map : [];
     if (fmap.length) {
@@ -3289,6 +3350,7 @@ function renderDiagRuns() {
     const acts = el('div', { class: 'dg-suite-actions' });
     acts.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => { state.dgSeq = run.run_id; renderDiag(); } }, 'Show result'));
     if (run.resumable) acts.append(el('button', { class: 'btn btn-primary btn-xs', type: 'button', onclick: () => startDiagRun(run.run_id) }, 'Resume'));
+    if (run.state === 'complete') acts.append(el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => startDiagJudge(run.run_id) }, run.judge && run.judge.status === 'complete' ? 'Re-run judge on this run' : 'Run judge on this run'));
     art.append(acts);
     box.append(art);
   }
@@ -3317,7 +3379,7 @@ async function startDiagRun(resumeId) {
     if (cfg === 'model_only' && !model) { showToast('Pick a model id from the llama-swap list first.', true); return; }
     body = { suite, size, configuration: cfg, mode: cfg === 'full_stack' ? mode : '',
       model: cfg === 'model_only' ? model : '', label, variant: 'base',
-      seed: seedRaw === '' ? null : Number(seedRaw) };
+      seed: seedRaw === '' ? null : Number(seedRaw), judge: dgJudgeBody() };
   }
   state.dgRunning = true;
   const btn = $('#dg-run');
@@ -3356,6 +3418,33 @@ async function startDiagRun(resumeId) {
     if (btn) btn.disabled = false;
     await loadDiagBench();
     try { await loadBmProgress(); } catch (err) { /* best effort */ }
+  }
+}
+
+async function startDiagJudge(runId) {
+  if (!runId) return;
+  const jbody = dgJudgeBody();
+  if (!jbody.enabled) { showToast('Turn on the optional judge checkbox and pick a judge way and model first.', true); return; }
+  const status = $('#dg-run-status');
+  if (status) status.textContent = 'Running the judge on the saved answers of ' + runId + '...';
+  try {
+    const res = await fetchJson('/api/benchmarks/diagnostic/judge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ run_id: runId }, jbody, { judge: jbody }))
+    }, 3600 * 1000);
+    if (res && res.ok) {
+      showToast('Judge pass saved for ' + runId + '. The code score is unchanged.');
+      if (status) status.textContent = 'Judge pass saved for ' + runId + '.';
+    } else {
+      showToast((res && res.error) || 'The judge pass did not finish.', true);
+      if (status) status.textContent = (res && res.error) || 'The judge pass did not finish.';
+    }
+  } catch (e) {
+    const data = e.data || {};
+    showToast(data.error || e.message || 'Judge request failed.', true);
+    if (status) status.textContent = data.error || e.message || 'Judge request failed.';
+  } finally {
+    await loadDiagBench();
   }
 }
 
@@ -4159,6 +4248,10 @@ function bindEvents() {
   if (dgConfigSel) dgConfigSel.addEventListener('change', () => { dgSyncFields(); dgUpdateNote(); });
   const dgModeSel = $('#dg-mode');
   if (dgModeSel) dgModeSel.addEventListener('change', dgUpdateNote);
+  const dgJudgeOnEl = $('#dg-judge-on');
+  if (dgJudgeOnEl) dgJudgeOnEl.addEventListener('change', dgSyncJudge);
+  const dgJudgeMethodEl = $('#dg-judge-method');
+  if (dgJudgeMethodEl) dgJudgeMethodEl.addEventListener('change', dgSyncJudge);
   const dgRunBtn = $('#dg-run');
   if (dgRunBtn) dgRunBtn.addEventListener('click', () => startDiagRun(''));
   const dgRefreshBtn = $('#dg-refresh');
