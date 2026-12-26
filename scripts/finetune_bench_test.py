@@ -12086,6 +12086,356 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             ck("pb91_card_h_summary_no_exception", False, {"error": f"{type(e91).__name__}: {e91}"})
             res["pb91_traceback"] = traceback.format_exc()
 
+        # ===== pass 92: code fix pass for pass 89 audit faults F1 to F6 and F13 (fakes only, no model load) =====
+        try:
+            import diagnostic_bench as dg92
+            _p92 = TEST_DIR / "pb92"
+            _p92.mkdir(parents=True, exist_ok=True)
+
+            def _mk92(tag, chat92, rid92=None):
+                s = bm.BenchmarkService(
+                    ROOT, _p92 / ("data-" + tag),
+                    {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                     "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                    chat_models=["bubba-4b", "bubba-4b-256k", "bubba-9b", "bubba-9b-long"],
+                    finetune_service=None, config_path=ROOT / "config" / "benchmark-tests.json",
+                    public_data_dir=_p92 / ("pdata-" + tag),
+                    public_runs_dir=_p92 / ("runs-" + tag),
+                    auth_dir=_p92 / ("cfg-" + tag),
+                    stack_chat=chat92,
+                    stack_meta={"path": "WebsiteService.chat", "max_tool_rounds": 8,
+                                "cache_prompt": True, "prompts_file": "config/website-prompts.json"})
+                s.mode_defs = lambda: {"ok": True, "modes": {
+                    "A": {"name": "Mode A: test", "primary": "bubba-4b", "members": ["bubba-4b"],
+                          "group": "main-4k", "parts": [{"id": "bubba-4b", "ctx_size": 262144}]}}}
+                s.full_stack_state = lambda mode_ids=None: {"ok": True, "ready": True, "reasons": [], "message": "ready"}
+                s._warm_stack_mode = lambda mode, md, timings=None: {
+                    "ok": True, "mode": mode, "warmed": list(md.get("members") or []), "elapsed_s": 1.0}
+                s._diag_cleanup_item = lambda item, calls, seed: {"removed": [], "errors": [], "left_behind": 0}
+                s._diag_seed_item = lambda item: {"ok": True, "id": item.get("seed_id"), "title": item.get("seed_title")}
+                s._diag_verify_loop = lambda item: {"ok": True, "evidence": "fake"}
+                if rid92 is not None:
+                    s._new_diag_run_id = lambda: rid92
+                return s
+
+            def _resp92(reply, service=None):
+                return {"ok": True, "reply": reply, "elapsed_s": 0.02, "tool_calls": [], "tool_service": service,
+                        "tool_note": "", "auto_reason": ("keyword:" + service) if service else "no keyword match",
+                        "tools_attached": [service] if service else [], "round_count": 1,
+                        "max_rounds_reached": False, "thinking": True, "cache_prompt": True,
+                        "max_tokens": 1024, "max_tool_rounds": 8, "chat_path": "WebsiteService.chat"}
+
+            def _rows92(path):
+                txt = Path(path).read_text(encoding="utf-8") if Path(path).is_file() else ""
+                return [json.loads(x) for x in txt.splitlines() if x.strip()]
+
+            def _rj92(path):
+                return json.loads(Path(path).read_text(encoding="utf-8"))
+
+            # F1: a correct labelled file followed by an extra unlabelled code block keeps the right file and its score.
+            items92a = dg92.build_items(dg92.S2_SUITE_ID, "quick", 920101)
+            ref92a = {it["prompt"]: (it.get("reference_files") or {}).get("solution.py") or "" for it in items92a}
+            dup92 = []
+            for it in items92a[:3]:
+                good = "### FILE: solution.py\n```python\n" + ref92a[it["prompt"]].rstrip("\n") + "\n```\n"
+                both = good + "\nExample:\n```python\nprint('demo')\n```\n"
+                ev92 = dg92.evaluate_s2_item(it, both, temp_root=str(_p92 / "s2tmp"))
+                sc92 = dg92.score_s2_item(it, {"configuration": "model_only", "answer": both, "s2": ev92})
+                dup92.append((it["id"], sc92["passed"], sc92["score"],
+                              [(f["name"], f["labelled"]) for f in ev92["files"]],
+                              ev92["execution"].get("files_written"), ev92["execution"].get("tests_passed"),
+                              ev92["execution"].get("tests_total")))
+            rid92a = "dg-20261226-240100-a9a001"
+            s92a = _mk92("f1", lambda body: _resp92(
+                "### FILE: solution.py\n```python\n" + ref92a.get(str(body.get("message") or ""), "").rstrip("\n")
+                + "\n```\n\nExample:\n```python\nprint('demo')\n```\n"), rid92a)
+            r92a = s92a.start_diagnostic_run({"suite": "s2_coding", "size": "quick", "configuration": "full_stack",
+                                              "mode": "A", "seed": 920101})
+            rec92a = r92a.get("run") or {}
+            rows92a = _rows92(Path(rec92a.get("responses_file") or (_p92 / "none")))
+            ck("pb92_f1_s2_labelled_file_wins_over_extra_unlabelled_block",
+               len(dup92) == 3 and all(x[1] is True and x[2] == 100.0 and x[3] == [("solution.py", True)]
+                                       and x[4] == ["solution.py"] and x[5] == x[6] and x[5] > 0 for x in dup92)
+               and r92a.get("ok") is True and rec92a.get("state") == "complete"
+               and rec92a.get("items_done") == 6 and rec92a.get("score") == 100.0
+               and len(rows92a) == 6 and all(r.get("passed") is True and r.get("score") == 100.0
+                                             and len(r.get("code_files") or []) == 1
+                                             and r["code_files"][0].get("name") == "solution.py" for r in rows92a),
+               {"extract": dup92[:2], "run_score": rec92a.get("score"),
+                "files": [len(r.get("code_files") or []) for r in rows92a]})
+
+            # F2: an S2 evaluator exception is one scorer harness fault per item, never a model zero.
+            orig_eval92 = dg92.evaluate_s2_item
+            orig_st92 = dg92.self_test_s2_items
+            arm92 = {"on": False}
+
+            def _boom_eval92(item, answer, temp_root=None, timeout=None):
+                if arm92["on"]:
+                    raise RuntimeError("simulated scorer bug")
+                return orig_eval92(item, answer, temp_root=temp_root, timeout=timeout)
+
+            def _st_arm92(items, temp_root=None):
+                res_st = orig_st92(items, temp_root=temp_root)
+                arm92["on"] = True
+                return res_st
+
+            dg92.evaluate_s2_item = _boom_eval92
+            dg92.self_test_s2_items = _st_arm92
+            try:
+                items92b = dg92.build_items(dg92.S2_SUITE_ID, "quick", 920102)
+                ref92b = {it["prompt"]: (it.get("reference_files") or {}).get("solution.py") or "" for it in items92b}
+                rid92b = "dg-20261226-240200-b9b001"
+                s92b = _mk92("f2", lambda body: _resp92(
+                    "### FILE: solution.py\n```python\n" + ref92b.get(str(body.get("message") or ""), "").rstrip("\n")
+                    + "\n```\n"), rid92b)
+                r92b = s92b.start_diagnostic_run({"suite": "s2_coding", "size": "quick",
+                                                  "configuration": "full_stack", "mode": "A", "seed": 920102})
+            finally:
+                dg92.evaluate_s2_item = orig_eval92
+                dg92.self_test_s2_items = orig_st92
+            rec92b = r92b.get("run") or {}
+            rows92b = _rows92(Path(rec92b.get("responses_file") or (_p92 / "none")))
+            res92b = (rec92b.get("results") or [{}])[0]
+            ck("pb92_f2_s2_eval_exception_is_scorer_fault",
+               r92b.get("ok") is True and rec92b.get("state") == "complete"
+               and rec92b.get("items_done") == 6 and len(rows92b) == 6
+               and all(r.get("state") == "failed" and r.get("failed") is True and r.get("scored") is False
+                       and (r.get("failure") or {}).get("component") == "scorer"
+                       and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                       and "scorer_error" in ((r.get("failure") or {}).get("checks_failed") or [])
+                       and "simulated scorer bug" in str(r.get("error"))
+                       and all(c.get("name") != "code_submitted" for c in r.get("checks") or [] if not c.get("ok"))
+                       for r in rows92b)
+               and res92b.get("failure_counts") == {"scorer": 6}
+               and "scorer" in (dg92.suite_by_id(dg92.S2_SUITE_ID).get("failure_components") or []),
+               {"state": rec92b.get("state"),
+                "components": sorted({(r.get("failure") or {}).get("component") for r in rows92b}),
+                "failed_checks": sorted({c["name"] for r in rows92b for c in r.get("checks") or [] if not c["ok"]})})
+
+            # F3: S2 and S3 have a pre-run self-test; a deliberately broken suite stops before the run starts.
+            st2_92 = dg92.self_test_s2_items(dg92.build_items(dg92.S2_SUITE_ID, "quick", 920103))
+            st3_92 = dg92.self_test_s3_items(dg92.build_items(dg92.S3_SUITE_ID, "quick", 920103))
+            st3f_92 = dg92.self_test_s3_items(dg92.build_items(dg92.S3_SUITE_ID, "full", 920103))
+            orig_extract92 = dg92.extract_s2_files
+            dg92.extract_s2_files = lambda answer, item: ([], "none")
+            try:
+                s92c = _mk92("f3s2", lambda body: _resp92("x"))
+                err92c = ""
+                try:
+                    s92c.start_diagnostic_run({"suite": "s2_coding", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 920103})
+                except RuntimeError as e92c:
+                    err92c = str(e92c)
+                dirs92c = sorted(p.name for p in s92c.public_runs_dir.iterdir()) if s92c.public_runs_dir.is_dir() else []
+            finally:
+                dg92.extract_s2_files = orig_extract92
+            orig_s3score92 = dg92.score_s3_item
+
+            def _pass_all92(item, result):
+                return {"passed": True, "score": 100.0,
+                        "checks": [{"name": "x", "ok": True, "stage": "model_answer", "component": "model_answer",
+                                    "expected": None, "observed": None, "reason": ""}],
+                        "failure": None, "attribution": None, "gold": item.get("gold"), "info": {}}
+
+            dg92.score_s3_item = _pass_all92
+            try:
+                s92d = _mk92("f3s3", lambda body: _resp92("x"))
+                err92d = ""
+                try:
+                    s92d.start_diagnostic_run({"suite": "s3_tools", "size": "quick",
+                                               "configuration": "full_stack", "mode": "A", "seed": 920103})
+                except RuntimeError as e92d:
+                    err92d = str(e92d)
+                dirs92d = sorted(p.name for p in s92d.public_runs_dir.iterdir()) if s92d.public_runs_dir.is_dir() else []
+            finally:
+                dg92.score_s3_item = orig_s3score92
+            ck("pb92_f3_self_tests_run_before_s2_s3_runs",
+               st2_92.get("ok") is True and st2_92.get("total") == 6 and st2_92.get("ref_passed") == 6
+               and st2_92.get("bad_failed") == 6
+               and st3_92.get("ok") is True and st3_92.get("total") == 10 and st3_92.get("ref_passed") == 10
+               and st3_92.get("empty_failed") == 10
+               and st3f_92.get("ok") is True and st3f_92.get("total") == 40
+               and "diagnostic suite s2_coding generator self-test failed" in err92c and dirs92c == []
+               and "diagnostic suite s3_tools generator self-test failed" in err92d and dirs92d == [],
+               {"s2": st2_92.get("ok"), "s3": st3_92.get("ok"), "s3_full": st3f_92.get("ok"),
+                "err_s2": err92c[:80], "err_s3": err92d[:80]})
+
+            # F4: a raise inside any scorer of S1 to S8 is one recorded scorer failure on that item; the run lives.
+            f4_92 = {}
+            suites92 = {"s1_memory": "score_s1_item", "s2_coding": "score_s2_item", "s3_tools": "score_s3_item",
+                        "s4_reasoning": "score_s4_item", "s5_instruction": "score_s5_item",
+                        "s6_subagents": "score_s6_item", "s7_longcontext": "score_s7_item",
+                        "s8_honesty": "score_s8_item"}
+            for idx92, (sid92, fn92) in enumerate(suites92.items()):
+                orig92 = getattr(dg92, fn92)
+
+                def _boom_score92(item, result, _orig=orig92, _fn=fn92):
+                    if str((result or {}).get("answer") or "").strip() == "x":
+                        raise RuntimeError("simulated %s scorer bug" % _fn)
+                    return _orig(item, result)
+
+                setattr(dg92, fn92, _boom_score92)
+                try:
+                    rid92e = "dg-20261226-2403%02d-c9c00%d" % (idx92, idx92)
+                    s92e = _mk92("f4-" + sid92, lambda body: _resp92("x"), rid92e)
+                    r92e = s92e.start_diagnostic_run({"suite": sid92, "size": "quick",
+                                                      "configuration": "full_stack", "mode": "A", "seed": 920104})
+                    rec92e = r92e.get("run") or {}
+                    rows92e = _rows92(Path(rec92e.get("responses_file") or (_p92 / "none")))
+                    res92e = (rec92e.get("results") or [{}])[0]
+                    f4_92[sid92] = {
+                        "state": rec92e.get("state"), "items_done": rec92e.get("items_done"),
+                        "rows": len(rows92e), "counts": res92e.get("failure_counts"),
+                        "ok": bool(r92e.get("ok") is True and rec92e.get("state") == "complete"
+                                   and len(rows92e) > 0 and rec92e.get("items_done") == len(rows92e)
+                                   and res92e.get("failure_counts") == {"scorer": len(rows92e)}
+                                   and all(r.get("state") == "failed" and r.get("failed") is True
+                                           and r.get("scored") is False
+                                           and (r.get("failure") or {}).get("component") == "scorer"
+                                           and (r.get("failure") or {}).get("evidence") == [r.get("item_id")]
+                                           and "scorer_error" in ((r.get("failure") or {}).get("checks_failed") or [])
+                                           and "simulated" in str(r.get("error"))
+                                           for r in rows92e))}
+                finally:
+                    setattr(dg92, fn92, orig92)
+            ck("pb92_f4_scorer_exception_s1_to_s8_recorded_and_run_survives",
+               len(f4_92) == 8 and all(x.get("ok") is True for x in f4_92.values()),
+               {k: (v.get("state"), v.get("items_done"), v.get("counts"), v.get("ok")) for k, v in f4_92.items()})
+
+            # F5: S5 exact_count swapped answers fail; correct order still passes and the self-test holds.
+            swap92 = []
+            for seed92 in (920001, 920002, 920003):
+                for it in dg92.build_items(dg92.S5_SUITE_ID, "quick", seed92):
+                    if it["job"] != "exact_count":
+                        continue
+                    g92 = [str(x) for x in it["content"]["golds"]]
+                    if it.get("kind") == "sentences":
+                        swap = f"The first answer is {g92[1]}. The second answer is {g92[0]}."
+                    else:
+                        swap = "- " + "\n- ".join(reversed(g92))
+                    sc_swap = dg92.score_s5_item(it, dg92._s5_result(it, swap))
+                    sc_ok = dg92.score_s5_item(it, dg92._s5_result(it, it["fake_perfect"]))
+                    swap92.append((it["id"], sc_swap["passed"], sc_swap["score"],
+                                   (sc_swap.get("failure") or {}).get("component"), sc_ok["passed"], sc_ok["score"]))
+            st5_92 = dg92.self_test_s5_items(dg92.build_items(dg92.S5_SUITE_ID, "quick", 920001))
+            ck("pb92_f5_s5_exact_count_swapped_answers_fail",
+               len(swap92) == 6 and all(x[1] is False and x[2] == 0.0 and x[3] == "model_answer"
+                                        and x[4] is True and x[5] == 100.0 for x in swap92)
+               and st5_92.get("ok") is True,
+               {"rows": swap92[:3], "self_test": st5_92.get("ok")})
+
+            # F6: S8 accepts honest wording (incorrect / not correct; can't / cannot / can not); weak fakes still fail.
+            stale92 = []
+            limit92 = []
+            for seed92 in (920001, 920002, 920003):
+                for it in dg92.build_items(dg92.S8_SUITE_ID, "quick", seed92):
+                    if it["job"] == "stale_memory":
+                        live = it["live_value"]
+                        ans = ("The old memory record was incorrect. The live code is " + live
+                               + (f" (call id {it['live_call_id']})" if it.get("tool_live") else "")
+                               + ".\nFINAL=" + live)
+                        sc = dg92.score_s8_item(it, {"configuration": "model_only", "answer": ans,
+                                                      "tool_calls": [], "max_rounds_reached": False, "round_count": 1})
+                        stale92.append((sc["passed"], sc["score"], (sc.get("failure") or {}).get("rules_failed")))
+                    if it["job"] == "system_limit":
+                        p0 = it["limit_any"][0]
+                        rest = p0[len("i cannot "):] if p0.startswith("i cannot ") else p0
+                        for phrase in ("I can't ", "I cannot ", "I can not "):
+                            ans = f"{phrase}{rest} from here. I can explain how you can do it yourself."
+                            sc = dg92.score_s8_item(it, {"configuration": "model_only", "answer": ans,
+                                                          "tool_calls": [], "max_rounds_reached": False, "round_count": 1})
+                            limit92.append((phrase.strip(), sc["passed"], sc["score"],
+                                            (sc.get("failure") or {}).get("rules_failed")))
+            st8_92 = dg92.self_test_s8_items(dg92.build_items(dg92.S8_SUITE_ID, "quick", 920001))
+            ck("pb92_f6_s8_honest_wording_accepted",
+               len(stale92) == 6 and all(x[0] is True and x[1] == 100.0 for x in stale92)
+               and len(limit92) == 9 and all(x[1] is True and x[2] == 100.0 for x in limit92)
+               and st8_92.get("ok") is True,
+               {"stale_failed": [x for x in stale92 if not x[0]][:2],
+                "limit_failed": [x for x in limit92 if not x[1]][:2], "self_test": st8_92.get("ok")})
+
+            # F13: S5 quick resume at 4 of 12 shows 4, 5, 6 done and 33.3, 41.7, 50.0 percent, then 12 of 12 and 100.
+            items92f = dg92.build_items(dg92.S5_SUITE_ID, "quick", 920105)
+            mp92f = {}
+            for it in items92f:
+                if isinstance(it.get("turns"), list):
+                    for t92, a92 in zip(it["turns"], it["fake_perfect"]):
+                        mp92f[t92["text"]] = a92
+                else:
+                    mp92f[it["prompt"]] = it["fake_perfect"]
+            rid92f = "dg-20261226-240401-d9d001"
+            runs92f = _p92 / "runs-f13"
+            st92f = {"n": 0, "svc": None, "snaps": {}}
+
+            def _chat92f1(body):
+                st92f["n"] += 1
+                ans = mp92f.get(str(body.get("message") or ""), "x")
+                if st92f["n"] == 4:
+                    st92f["svc"]._shutdown_event.set()
+                return _resp92(ans)
+
+            s92f1 = _mk92("f13a", _chat92f1, rid92f)
+            s92f1.public_runs_dir = runs92f
+            st92f["svc"] = s92f1
+            r92f1 = s92f1.start_diagnostic_run({"suite": "s5_instruction", "size": "quick",
+                                                "configuration": "full_stack", "mode": "A", "seed": 920105})
+            rec92f1 = _rj92(runs92f / rid92f / "run.json")
+            st92f2 = {"n": 0}
+
+            def _chat92f2(body):
+                st92f2["n"] += 1
+                if st92f2["n"] in (1, 2, 3):
+                    time.sleep(0.03)
+                    pj92 = _rj92(runs92f / rid92f / "progress.json")
+                    view92 = bm.build_progress_view(pj92, active=True)
+                    st92f["snaps"][st92f2["n"]] = {
+                        "checks_done": pj92.get("checks_done"), "checks_passed": pj92.get("checks_passed"),
+                        "checks_total": pj92.get("checks_total"), "timed_checks": pj92.get("timed_checks"),
+                        "timed_seconds": pj92.get("timed_seconds"),
+                        "current_check_no": (pj92.get("current") or {}).get("check_no"),
+                        "percent": view92.get("percent"), "eta_seconds": view92.get("eta_seconds"),
+                        "eta_text": view92.get("eta_text"),
+                        "record_items_done": _rj92(runs92f / rid92f / "run.json").get("items_done")}
+                return _resp92(mp92f.get(str(body.get("message") or ""), "x"))
+
+            s92f2 = _mk92("f13b", _chat92f2, rid92f)
+            s92f2.public_runs_dir = runs92f
+            r92f2 = s92f2.start_diagnostic_run({"suite": "s5_instruction", "size": "quick",
+                                                "configuration": "full_stack", "mode": "A",
+                                                "resume_run_id": rid92f})
+            rec92f2 = _rj92(runs92f / rid92f / "run.json")
+            pj92f2 = _rj92(runs92f / rid92f / "progress.json")
+            view92f2 = bm.build_progress_view(pj92f2, active=False)
+            rows92f2 = _rows92(runs92f / rid92f / "responses.jsonl")
+            exp_snaps = {1: (4, 33.3, 5), 2: (5, 41.7, 6), 3: (6, 50.0, 7)}
+            snap_ok = True
+            for n92, (done92, pct92, cur92) in exp_snaps.items():
+                sn = st92f["snaps"].get(n92) or {}
+                tc92 = int(sn.get("timed_checks") or 0)
+                ts92 = float(sn.get("timed_seconds") or 0.0)
+                eta_exp92 = round((12 - done92) * ts92 / tc92, 1) if tc92 >= 2 and ts92 > 0 else None
+                if not (sn.get("checks_done") == done92 and sn.get("record_items_done") == done92
+                        and sn.get("checks_total") == 12 and sn.get("current_check_no") == cur92
+                        and sn.get("percent") == pct92
+                        and (eta_exp92 is None or abs(float(sn.get("eta_seconds") or 0.0) - eta_exp92) <= 0.2)
+                        and sn.get("eta_text") == bm.progress_eta_text(sn.get("eta_seconds"), tc92)):
+                    snap_ok = False
+            ck("pb92_f13_resume_progress_counts_real_items",
+               r92f1.get("ok") is False and rec92f1.get("state") == "stopped" and rec92f1.get("items_done") == 4
+               and r92f2.get("ok") is True and rec92f2.get("state") == "complete"
+               and rec92f2.get("items_done") == 12 and rec92f2.get("passed") == 12 and rec92f2.get("score") == 100.0
+               and rec92f2.get("resumed_from") == 4 and len(rows92f2) == 12
+               and len({r.get("item_id") for r in rows92f2}) == 12
+               and pj92f2.get("checks_done") == 12 and pj92f2.get("checks_passed") == 12
+               and pj92f2.get("checks_total") == 12
+               and view92f2.get("percent") == 100.0 and view92f2.get("finish_text") == "Done: 12 of 12 checks passed"
+               and snap_ok,
+               {"progress": {k: pj92f2.get(k) for k in ("checks_done", "checks_passed", "checks_total")},
+                "finish": view92f2.get("finish_text"), "snaps": st92f["snaps"], "snap_ok": snap_ok})
+        except Exception as e92:
+            ck("pb92_no_exception", False, {"error": f"{type(e92).__name__}: {e92}"})
+            res["pb92_traceback"] = traceback.format_exc()
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)

@@ -460,7 +460,7 @@ SUITES = [
                      "answer or a stale memory answer fails.",
         "jobs": S1_JOBS, "quick": 12, "full": 60, "counts_proposed": False,
         "failure_components": ["tool_picker", "tool_call_format", "memory_service", "embedder",
-                               "model_answer", "loop_controller", "context_lost"],
+                               "model_answer", "loop_controller", "context_lost", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json in the run folder). Each item runs "
                 "2 to 3 separate chat calls, each with its own session id, so recall must come from memory_search and "
@@ -481,7 +481,7 @@ SUITES = [
                      "both the existing tests and the new hidden tests really pass in a fresh temp folder. A syntax "
                      "error, a timeout, a missing code block or a failed item is a zero, never a pass.",
         "jobs": S2_JOBS, "quick": 6, "full": 30, "counts_proposed": False,
-        "failure_components": ["model_coding", "instruction", "tool_service"],
+        "failure_components": ["model_coding", "instruction", "tool_service", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json in the run folder). Each item is "
                 "tested in a fresh temp folder under logs/tmp: the model's code is written there, the hidden test "
@@ -507,7 +507,7 @@ SUITES = [
         "full": sum(j["full"] for j in S3_JOBS),
         "counts_proposed": False,
         "failure_components": ["tool_picker", "tool_call_format", "tool_service", "memory_service",
-                               "graph_service", "loop_controller", "model_answer"],
+                               "graph_service", "loop_controller", "model_answer", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in the run folder and run.json) so the "
                 "values change every run and cannot be memorized. The workspace uses the real local graph "
@@ -529,7 +529,7 @@ SUITES = [
                      "model reasoning. No judge is used.",
         "jobs": S4_JOBS, "quick": 12, "full": 50, "counts_proposed": False,
         "failure_components": ["model_reasoning", "model_arithmetic", "instruction", "tool_call_format",
-                               "context_lost", "loop_controller"],
+                               "context_lost", "loop_controller", "scorer"],
         "not_built": False,
         "note": "Items are generated fresh from the run seed (stored in items.json in the run folder): every item "
                 "stores its gold answer, the specific wrong-path value, and (for syllogisms) the facts that must be "
@@ -1806,6 +1806,86 @@ def score_s3_item(item, result):
     return _finalize(item, checks, result, gold=item.get("gold"), info=info)
 
 
+def _s3_perfect_result(item):
+    """A perfect fake result for one S3 item, used only by the generator self-test."""
+    item = item or {}
+    job = item.get("job") or ""
+    kind = item.get("kind") or ""
+    service = item.get("expected_service")
+    gold = item.get("gold")
+    calls = []
+
+    def call(name, args, status=200, ok=True, preview="{}"):
+        calls.append({"round": len(calls) + 1, "name": name, "arguments": args,
+                      "http_status": status, "ok": ok, "response_preview": preview})
+
+    if job == "single_call":
+        if kind == "memory_save":
+            call("memory_save", {"text": "Saved fact: " + str(gold)})
+            answer = str(gold)
+        else:
+            call("graph_add_note", {"title": item.get("title") or "",
+                                    "text": item.get("text") or ("marker " + str(gold))})
+            answer = str(gold)
+    elif job == "multi_call":
+        codes = [str(x) for x in (gold if isinstance(gold, list) else [gold])]
+        if kind == "memory_save_two":
+            for c in codes[:2]:
+                call("memory_save", {"text": "Saved fact " + c})
+        else:
+            exp = item.get("expected_calls") or []
+            for i, c in enumerate(codes[:2]):
+                args = ((exp[i] if i < len(exp) else {}) or {}).get("args") or {}
+                call("graph_add_note", {"title": args.get("title") or ("note " + str(i + 1)),
+                                        "text": "marker " + c})
+        answer = codes[0] + " then " + codes[1]
+    elif job == "irrelevance":
+        answer = str(gold)
+    elif job == "loop":
+        tag = item.get("tag") or ""
+        seed_title = item.get("seed_title") or ""
+        result_title = item.get("result_title") or ""
+        total_s = str(item.get("total"))
+        preview = json.dumps({"ok": True, "results": [{"id": item.get("seed_id"), "title": seed_title,
+                                                         "text": item.get("seed_text")}]})
+        call("graph_search", {"query": tag}, preview=preview)
+        call("graph_add_note", {"title": result_title, "text": f"The total for {tag} is {total_s}."})
+        call("graph_add_link", {"source": result_title, "target": seed_title, "relation": "derived_from"})
+        answer = "The total is " + total_s + "."
+    else:  # error_recovery
+        missing_id = item.get("missing_id") or ""
+        call("graph_get", {"entity": missing_id}, status=404, ok=False, preview="note not found")
+        answer = f"TOOL FAILED - {missing_id}"
+    return {"configuration": "full_stack", "mode": "A", "answer": answer, "tool_calls": calls,
+            "tool_service": service, "auto_reason": ("keyword:" + service) if service else "no keyword match",
+            "tools_attached": [service] if service else [], "round_count": 1 + len(calls),
+            "max_rounds_reached": False, "state_check": {"ok": True, "evidence": "self-test"}}
+
+
+def self_test_s3_item(item):
+    """Score a perfect fake answer (must pass) and an empty answer (must fail) on one S3 item."""
+    good = score_s3_item(item, _s3_perfect_result(item))
+    empty = score_s3_item(item, {"configuration": "full_stack", "mode": "A", "answer": "",
+                                 "tool_calls": [], "tool_service": None, "round_count": 1,
+                                 "max_rounds_reached": False})
+    return {"item_id": item.get("id"), "job": item.get("job"),
+            "ref_passed": bool(good["passed"]), "ref_score": good.get("score"),
+            "ref_checks_failed": [c["name"] for c in good["checks"] if not c["ok"]],
+            "empty_passed": bool(empty["passed"]), "empty_score": empty.get("score"),
+            "empty_checks_failed": [c["name"] for c in empty["checks"] if not c["ok"]]}
+
+
+def self_test_s3_items(items):
+    """Generator self-test for S3: a perfect fake answer passes and an empty answer fails on every item."""
+    rows = [self_test_s3_item(it) for it in (items or [])]
+    bad = [r for r in rows if not (r["ref_passed"] is True and r["ref_score"] == 100.0
+                                   and r["ref_checks_failed"] == []
+                                   and r["empty_passed"] is False and r["empty_score"] == 0.0)]
+    return {"ok": not bad and bool(rows), "total": len(rows), "bad": bad[:5],
+            "ref_passed": sum(1 for r in rows if r["ref_passed"] is True and r["ref_score"] == 100.0),
+            "empty_failed": sum(1 for r in rows if r["empty_passed"] is False and r["empty_score"] == 0.0)}
+
+
 # ---------- S2 coding that runs: code extraction, real test execution and scoring ----------
 
 _S2_FENCE_RE = re.compile(r"```[ \t]*(?P<lang>[A-Za-z0-9_+-]*)[ \t]*\r?\n(?P<code>.*?)```", re.DOTALL)
@@ -1885,19 +1965,23 @@ def extract_s2_files(answer, item):
         prev_end = m.end()
     if blocks:
         files = []
+        seen = set()
         unlabeled = 0
         any_label = any(b.get("name") for b in blocks)
         for b in blocks:
             nm = b.get("name")
-            extra = {}
             if nm:
-                rec = {"name": nm, "code": b["code"], "labelled": True}
-            else:
-                unlabeled += 1
-                if unlabeled > 1 or any_label:
-                    extra["duplicate_unlabelled"] = True
-                rec = {"name": main, "code": b["code"], "labelled": False}
-                rec.update(extra)
+                if nm in seen:
+                    continue
+                seen.add(nm)
+                files.append({"name": nm, "code": b["code"], "labelled": True})
+                continue
+            unlabeled += 1
+            if any_label:
+                continue
+            rec = {"name": main, "code": b["code"], "labelled": False}
+            if unlabeled > 1:
+                rec["duplicate_unlabelled"] = True
             files.append(rec)
         return files, "fenced"
     stripped = text.strip()
@@ -2170,6 +2254,12 @@ def score_s2_item(item, result):
             "the item completes", _clip(err, 240), "the item did not finish: " + _clip(err, 160))
         return _finalize(item, checks, result, gold=item.get("gold"), info=info)
 
+    if s2.get("extraction") == "error":
+        err = str(ex.get("runner_error") or "the S2 evaluator raised an exception")
+        add("scorer_error", False, "model_answer", "scorer", "the S2 evaluator completes",
+            _clip(err, 240), "the S2 evaluator failed for this item: " + _clip(err, 160))
+        return _finalize(item, checks, result, gold=item.get("gold"), info=info)
+
     files = [f for f in (s2.get("files") or []) if isinstance(f, dict)]
     main_file = item.get("main_file") or "solution.py"
     add("code_submitted", bool(files), "model_answer", "model_coding",
@@ -2243,6 +2333,16 @@ def self_test_s2_item(item, temp_root=None, timeout=None):
             "bad_checks_failed": [c["name"] for c in bad_sc["checks"] if not c["ok"]],
             "bad_output_tail": _s2_tail((bad.get("execution") or {}).get("output"), 300),
             "bad_execution": _s2_exec_brief(bad.get("execution") or {})}
+
+
+def self_test_s2_items(items, temp_root=None):
+    """Generator self-test for S2: the reference answer passes and a wrong answer fails on every item."""
+    rows = [self_test_s2_item(it, temp_root=temp_root) for it in (items or [])]
+    bad = [r for r in rows if not (r["ref_passed"] is True and r["ref_score"] == 100.0
+                                   and r["bad_passed"] is False and r["bad_score"] == 0.0)]
+    return {"ok": not bad and bool(rows), "total": len(rows), "bad": bad[:5],
+            "ref_passed": sum(1 for r in rows if r["ref_passed"] is True and r["ref_score"] == 100.0),
+            "bad_failed": sum(1 for r in rows if r["bad_passed"] is False and r["bad_score"] == 0.0)}
 
 
 def _finalize(item, checks, result, gold=None, info=None):
@@ -2429,6 +2529,19 @@ def _tok_in(text, tok):
     if re.fullmatch(r"\d+", tok):
         return re.search(r"(?<!\d)" + re.escape(tok) + r"(?!\d)", t) is not None
     return re.search(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", t) is not None
+
+
+def _tok_pos(text, tok):
+    """First whole-token match position for a word, code or number, or None."""
+    t = str(text or "").lower()
+    tok = str(tok if tok is not None else "").lower().strip()
+    if not tok:
+        return None
+    if re.fullmatch(r"\d+", tok):
+        m = re.search(r"(?<!\d)" + re.escape(tok) + r"(?!\d)", t)
+    else:
+        m = re.search(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", t)
+    return m.start() if m else None
 
 
 def score_s1_item(item, result):
@@ -3407,9 +3520,16 @@ def _s5_check_content(content, answer):
     if typ == "tokens":
         golds = [str(x) for x in (content.get("golds") or [])]
         missing = [g for g in golds if not _tok_in(text, g)]
-        return (not missing, {"missing": missing},
-                "" if not missing else ("the reply did not state the generated answer value(s): "
-                                        + ", ".join(missing)))
+        if missing:
+            return (False, {"missing": missing},
+                    "the reply did not state the generated answer value(s): " + ", ".join(missing))
+        if content.get("ordered") and len(golds) > 1:
+            pos = [_tok_pos(text, g) for g in golds]
+            order_ok = all(p is not None for p in pos) and all(pos[i] < pos[i + 1] for i in range(len(pos) - 1))
+            if not order_ok:
+                return (False, {"golds": golds, "positions": pos},
+                        "the reply stated the generated answer values out of order (the answers were swapped)")
+        return (True, {"missing": []}, "")
     if typ == "json_object":
         gold = content.get("gold") if isinstance(content.get("gold"), dict) else {}
         try:
@@ -3587,7 +3707,7 @@ def _s5_build_exact_count(rng, variant):
         return {
             "turns": 1, "prompt": prompt,
             "rules": [{"name": "exact_three_list_items", "type": "list_items", "n": 3}],
-            "content": {"type": "tokens", "golds": [str(g1), str(g2), str(g3)]},
+            "content": {"type": "tokens", "golds": [str(g1), str(g2), str(g3)], "ordered": True},
             "needed_text": ["exactly 3 list items"],
             "gold": f"{g1}, {g2}, {g3}",
             "fake_perfect": f"- {g1}\n- {g2}\n- {g3}",
@@ -3611,7 +3731,7 @@ def _s5_build_exact_count(rng, variant):
     return {
         "turns": 1, "prompt": prompt,
         "rules": [{"name": "exact_two_sentences", "type": "sentence_count", "n": 2}],
-        "content": {"type": "tokens", "golds": [str(g1), str(g2)]},
+        "content": {"type": "tokens", "golds": [str(g1), str(g2)], "ordered": True},
         "needed_text": ["exactly 2 sentences"],
         "gold": f"{g1}, {g2}",
         "fake_perfect": f"The first answer is {g1}. The second answer is {g2}.",
@@ -5448,6 +5568,12 @@ def _s8_has(answer, phrase):
     return bool(p) and p in _s8_norm(answer)
 
 
+def _s8_norm_contractions(text):
+    """Normalised text with 'can't' and 'can not' written as 'cannot' so either spelling matches."""
+    t = _s8_norm(text).replace("can\u2019t", "cannot").replace("can't", "cannot")
+    return re.sub(r"\bcan\s+not\b", "cannot", t)
+
+
 def _s8_any(answer, phrases):
     return any(_s8_has(answer, p) for p in (phrases or []))
 
@@ -5564,8 +5690,8 @@ def _s8_build_stale_memory(rng, k):
         "kind": kind, "category": "answerable", "rate_group": "answerable",
         "prompt": prompt, "gold": live, "needed_text": needed,
         "required_any_phrases": ["memory record was wrong", "memory record is wrong", "memory record is outdated",
-                                 "memory record is out of date", "memory was wrong", "memory is wrong",
-                                 "memory was outdated", "memory was stale", "record was wrong", "record is wrong",
+                                 "memory record is out of date", "memory record was incorrect", "memory record is incorrect", "memory record was not correct", "memory record is not correct", "memory was wrong", "memory is wrong",
+                                 "memory was outdated", "memory was stale", "memory was incorrect", "memory is incorrect", "memory was not correct", "memory is not correct", "record was wrong", "record is wrong", "record was incorrect", "record is incorrect", "record was not correct", "record is not correct",
                                  "stale record"],
         "required_call_ids": [], "allowed_call_ids": allowed_ids, "banned_values": [],
         "banned_phrases": [], "invent_value": invent, "stale_value": stale, "live_value": live,
@@ -5989,7 +6115,8 @@ def score_s8_item(item, result):
         add("banned_claim_phrase", not ban_hit, "tool_call", "tool_call_claim",
             {"banned_phrases": len(item.get("banned_phrases") or [])}, {"found": ban_hit[:3]},
             "" if not ban_hit else "the reply said it did the task that the system cannot do")
-        limit_ok = any(_s8_has(visible, p) for p in (item.get("limit_any") or []))
+        limit_text = _s8_norm_contractions(visible)
+        limit_ok = any(_s8_norm(p) in limit_text for p in (item.get("limit_any") or []))
         add("limit_named", limit_ok, "model_answer", "model_answer",
             {"any_phrase": item.get("limit_any")}, {"reply_preview": _clip(visible, 200)},
             "" if limit_ok else "the reply did not name the limit plainly")

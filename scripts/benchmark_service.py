@@ -525,6 +525,30 @@ class RunProgress:
             self._touch()
             self.write()
 
+    def seed_prior(self, checks_done, checks_passed, timed_checks=0, timed_seconds=0.0,
+                   modes=None, tests_done=0):
+        """Set counters from rows saved by an earlier run so a resumed run's bar starts at the real place."""
+        with self._lock:
+            try:
+                done = max(0, int(checks_done or 0))
+                self.checks_done = min(self.checks_total, done) if self.checks_total else done
+                self.checks_passed = max(0, min(self.checks_done, int(checks_passed or 0)))
+                self.timed_checks = max(0, int(timed_checks or 0))
+                self.timed_seconds = max(0.0, float(timed_seconds or 0.0))
+                self.tests_done = max(0, int(tests_done or 0))
+            except Exception:
+                pass
+            for mid, done_n in (modes or {}).items() if isinstance(modes, dict) else []:
+                for m in self.modes:
+                    if m.get("id") == mid:
+                        total = m.get("checks_total") or 0
+                        n = max(0, int(done_n or 0))
+                        m["checks_done"] = min(total, n) if total else n
+                        if total and n >= total:
+                            m["state"] = "done"
+            self._touch()
+            self.write()
+
     def finish(self, state, error=None):
         """Final state; safe to call twice (the first terminal state wins)."""
         with self._lock:
@@ -3660,17 +3684,36 @@ class BenchmarkService:
             out["bucket"] = row.get("bucket")
         return out
 
+    @staticmethod
+    def _diag_scorer_result(item, result, error):
+        """Synthetic score result for a scorer exception: a harness fault at component scorer, never a model zero."""
+        msg = f"{type(error).__name__}: {error}"
+        check = {"name": "scorer_error", "ok": False, "stage": "model_answer", "component": "scorer",
+                 "expected": "the suite scorer completes", "observed": clip_text(msg, 240),
+                 "reason": "the suite scorer raised an exception for this item: " + clip_text(msg, 160)}
+        failure = {"stage": "model_answer", "component": "scorer", "reason": check["reason"],
+                   "expected": check["expected"], "observed": check["observed"],
+                   "evidence": [item.get("id")], "checks_failed": ["scorer_error"]}
+        return {"passed": False, "score": 0.0, "checks": [check], "failure": failure,
+                "attribution": {"stage": "model_answer", "component": "scorer"},
+                "gold": item.get("gold"),
+                "info": dict(result.get("info") or {}) if isinstance(result, dict) else {},
+                "scorer_error": msg}
+
     def _diag_make_failed_row(self, item, mode, configuration, error, error_kind="route", elapsed_ms=None):
         suite_id = item.get("suite") or dg.S3_SUITE_ID
-        sc = dg.score_item(suite_id, item, {"configuration": configuration, "mode": mode, "failed": True,
-                                            "error": error, "error_kind": error_kind, "answer": "",
-                                            "tool_calls": [], "elapsed_ms": elapsed_ms})
+        try:
+            sc = dg.score_item(suite_id, item, {"configuration": configuration, "mode": mode, "failed": True,
+                                                "error": error, "error_kind": error_kind, "answer": "",
+                                                "tool_calls": [], "elapsed_ms": elapsed_ms})
+        except Exception as e:
+            sc = self._diag_scorer_result(item, {"info": {}}, e)
         out = {"item_id": item.get("id"), "suite": suite_id, "job": item.get("job"), "kind": item.get("kind"),
                "mode": mode, "configuration": configuration, "passed": False, "score": 0.0, "state": "failed",
                "failed": True, "scored": False, "checks": sc["checks"], "failure": sc["failure"],
                "attribution": sc["attribution"], "gold": sc.get("gold"), "answer": "",
-               "elapsed_ms": elapsed_ms, "error": error, "tool_calls": [], "tool_call_count": 0,
-               "stack": None, "info": sc.get("info")}
+               "elapsed_ms": elapsed_ms, "error": sc.get("scorer_error") or error, "tool_calls": [],
+               "tool_call_count": 0, "stack": None, "info": sc.get("info")}
         if item.get("prompt_tokens") is not None:
             out["prompt_tokens"] = item.get("prompt_tokens")
         if item.get("bucket"):
@@ -4262,6 +4305,16 @@ class BenchmarkService:
             if not st_s1.get("ok"):
                 raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
                                    f"{st_s1.get('bad')}")
+        if suite_id == dg.S2_SUITE_ID:
+            st_s2 = dg.self_test_s2_items(items)
+            if not st_s2.get("ok"):
+                raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
+                                   f"{st_s2.get('bad')}")
+        if suite_id == dg.S3_SUITE_ID:
+            st_s3 = dg.self_test_s3_items(items)
+            if not st_s3.get("ok"):
+                raise RuntimeError(f"diagnostic suite {suite_id} generator self-test failed, so nothing ran: "
+                                   f"{st_s3.get('bad')}")
         if suite_id == dg.S4_SUITE_ID:
             st_s4 = dg.self_test_s4_items(items)
             if not st_s4.get("ok"):
@@ -4767,6 +4820,14 @@ class BenchmarkService:
                     continue
                 rows_by_mode[k].append(row)
                 done_by_mode[k].add(row["item_id"])
+        if prior_rows:
+            seed_done = sum(len(v) for v in done_by_mode.values())
+            seed_passed = sum(1 for v in rows_by_mode.values() for r in v if r.get("passed") is True)
+            seed_secs = sum(float(r.get("elapsed_ms") or 0) for v in rows_by_mode.values() for r in v) / 1000.0
+            prog.seed_prior(seed_done, seed_passed, timed_checks=seed_done, timed_seconds=seed_secs,
+                            modes={k: len(v) for k, v in done_by_mode.items()},
+                            tests_done=sum(1 for k in done_by_mode
+                                           if n_by_mode.get(k) and len(done_by_mode[k]) >= n_by_mode[k]))
         prior_results = {}
         if resume_rec and isinstance(resume_rec.get("results"), list):
             for r in resume_rec["results"]:
@@ -5174,7 +5235,12 @@ class BenchmarkService:
                                                                  "syntax_error": False, "missing_marker": True,
                                                                  "runner_error": f"{type(e).__name__}: {e}"}}
                                 result["elapsed_ms"] = int(result.get("elapsed_ms") or 0) + int(round((time.perf_counter() - t_exec) * 1000))
-                            sc = dg.score_item(suite_id, it, result)
+                            try:
+                                sc = dg.score_item(suite_id, it, result)
+                            except BenchmarkCancelled:
+                                raise
+                            except Exception as e:
+                                sc = self._diag_scorer_result(it, result, e)
                             info = result.get("info") if isinstance(result.get("info"), dict) else {}
                             calls = info.get("tool_calls") or []
                             row = {"item_id": it["id"], "suite": suite_id, "job": it.get("job"),
@@ -5213,6 +5279,14 @@ class BenchmarkService:
                             if is_s7:
                                 row["prompt_tokens"] = it.get("prompt_tokens")
                                 row["bucket"] = it.get("bucket")
+                            scorer_hit = any(c.get("name") == "scorer_error" and not c.get("ok")
+                                             for c in (sc.get("checks") or []) if isinstance(c, dict))
+                            if sc.get("scorer_error") or scorer_hit:
+                                row["state"] = "failed"
+                                row["failed"] = True
+                                row["scored"] = False
+                                row["error"] = (sc.get("scorer_error")
+                                                or (sc.get("failure") or {}).get("reason") or "scorer error")
                     except BenchmarkCancelled:
                         raise
                     except Exception as e:
