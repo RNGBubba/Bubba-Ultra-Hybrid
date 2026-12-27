@@ -36,6 +36,10 @@
     "jspace",
     "graph"
   ],
+  "skills": {
+    "dir": "",
+    "max_attach": 3
+  },
   "auto": {
     "roles": {
       "general": "bubba-4b",

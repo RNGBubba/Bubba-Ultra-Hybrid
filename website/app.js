@@ -240,6 +240,9 @@ function cmdKeyResult(key, ctx) {
     const c = matches[active];
     const lead = cmdLeading(value);
     const args = lead && lead.name === c.name ? lead.args : '';
+    if (c.kind === 'skill') {
+      return { handled: true, close: true, skill: { id: c.id || c.name, name: c.name } };
+    }
     if (c.kind === 'action') {
       if ((c.name === 'model' || c.name === 'rename') && !args) {
         return { handled: true, close: true, complete: '/' + c.name + ' ' };
@@ -250,15 +253,25 @@ function cmdKeyResult(key, ctx) {
   }
   return { handled: false };
 }
+function cmdMenuList(commands, skills) {
+  const cmds = (commands || []).map(c => Object.assign({}, c));
+  const sk = (skills || []).filter(s => s && s.id && s.enabled !== false).map(s => ({
+    name: s.id, id: s.id, kind: 'skill', hint: s.description || '', badge: 'Skills',
+    label: s.name || s.id, custom: false, instructions: ''
+  }));
+  return cmds.concat(sk);
+}
 /* COMMANDS-CORE-END */
 
 const CMD_TARGETS = {
   chat: { input: 'chat-input', menu: 'chat-cmd-menu', edit: 'chat-cmd-edit', toggle: 'chat-cmd-edit-toggle',
           name: 'chat-cmd-name', hint: 'chat-cmd-hint', instructions: 'chat-cmd-instructions',
-          save: 'chat-cmd-save', del: 'chat-cmd-delete', badge: 'chat-cmd-badge', note: 'chat-cmd-note' },
+          save: 'chat-cmd-save', del: 'chat-cmd-delete', badge: 'chat-cmd-badge', note: 'chat-cmd-note',
+          picked: 'chat-skills-picked' },
   coding: { input: 'cw-chat-input', menu: 'cw-cmd-menu', edit: 'cw-cmd-edit', toggle: 'cw-cmd-edit-toggle',
             name: 'cw-cmd-name', hint: 'cw-cmd-hint', instructions: 'cw-cmd-instructions',
-            save: 'cw-cmd-save', del: 'cw-cmd-delete', badge: 'cw-cmd-badge', note: 'cw-cmd-note' }
+            save: 'cw-cmd-save', del: 'cw-cmd-delete', badge: 'cw-cmd-badge', note: 'cw-cmd-note',
+            picked: 'cw-skills-picked' }
 };
 const CMD_UI = {
   chat: { open: false, active: 0, matches: [] },
@@ -296,7 +309,7 @@ function cmdRenderMenu(tab) {
     },
       el('span', { class: 'cmd-name' }, '/' + c.name),
       el('span', { class: 'cmd-hint' }, c.hint || ''),
-      c.custom ? el('span', { class: 'cmd-badge' }, 'Custom') : null
+      c.kind === 'skill' ? el('span', { class: 'cmd-badge' }, 'Skills') : (c.custom ? el('span', { class: 'cmd-badge' }, 'Custom') : null)
     );
     btn.addEventListener('mousedown', (ev) => ev.preventDefault());
     btn.addEventListener('click', () => cmdRunAction(tab, c.name, cmdArgsFromValue(tab, c.name), c));
@@ -315,7 +328,7 @@ function cmdInputChanged(tab) {
   const q = cmdMenuQuery(input.value);
   if (q === null) { cmdClose(tab); return; }
   st.open = true;
-  st.matches = cmdFilter(state.commands || [], q);
+  st.matches = cmdFilter(menuCommandsAndSkills(), q);
   if (st.active >= st.matches.length || st.active < 0) st.active = st.matches.length ? 0 : -1;
   cmdRenderMenu(tab);
 }
@@ -323,7 +336,7 @@ function cmdKeyDown(tab, ev) {
   const st = CMD_UI[tab];
   const input = cmdEl(tab, 'input');
   if (!st || !st.open || !input) return false;
-  const res = cmdKeyResult(ev.key, { value: input.value, commands: state.commands || [], active: st.active });
+  const res = cmdKeyResult(ev.key, { value: input.value, commands: menuCommandsAndSkills(), active: st.active });
   if (!res.handled) return false;
   ev.preventDefault();
   ev.stopPropagation();
@@ -331,6 +344,7 @@ function cmdKeyDown(tab, ev) {
   if (res.active !== undefined && st.open) { st.active = res.active; cmdRenderMenu(tab); }
   if (res.complete !== undefined) { input.value = res.complete; cmdClose(tab); input.focus(); }
   if (res.fill !== undefined) { input.value = res.fill; cmdClose(tab); input.focus(); }
+  if (res.skill) { input.value = ''; attachSkill(tab, res.skill.id); }
   if (res.run) cmdRunAction(tab, res.run.name, res.run.args);
   return true;
 }
@@ -338,11 +352,62 @@ function cmdShowNote(tab, text, isError = false) {
   const note = cmdEl(tab, 'note');
   if (note) { note.textContent = text; note.className = 'cmd-note' + (isError ? ' is-error' : ''); }
 }
+function menuCommandsAndSkills() {
+  return cmdMenuList(state.commands || [], state.skills || []);
+}
+function pickedSkills(tab) {
+  if (tab === 'chat') {
+    if (!Array.isArray(state.chatSkills)) state.chatSkills = [];
+    return state.chatSkills;
+  }
+  if (!Array.isArray(CW.skillsPicked)) CW.skillsPicked = [];
+  return CW.skillsPicked;
+}
+function renderPickedSkills(tab) {
+  const box = cmdEl(tab, 'picked');
+  if (!box) return;
+  const list = pickedSkills(tab);
+  const kept = list.filter(id => {
+    const s = (state.skills || []).find(x => x.id === id);
+    return s && s.enabled !== false;
+  });
+  if (tab === 'chat') state.chatSkills = kept; else CW.skillsPicked = kept;
+  box.textContent = '';
+  box.hidden = kept.length === 0;
+  if (!kept.length) return;
+  box.append(el('span', { class: 'composer-skills-label' }, 'Skills:'));
+  for (const id of kept) {
+    const s = (state.skills || []).find(x => x.id === id);
+    const x = el('button', { type: 'button', class: 'composer-skill-x', title: 'Remove this skill from the next message', 'aria-label': 'Remove skill ' + (s ? s.name : id) }, '\u00d7');
+    x.addEventListener('click', () => removeSkill(tab, id));
+    box.append(el('span', { class: 'composer-skill-chip' }, (s ? s.name : id), x));
+  }
+}
+function attachSkill(tab, id) {
+  const s = (state.skills || []).find(x => x.id === id);
+  if (!s || s.enabled === false) { showToast('That skill is disabled or not found.', true); return; }
+  const list = pickedSkills(tab);
+  if (list.includes(id)) { showToast('Skill already attached: ' + s.name); return; }
+  list.push(id);
+  renderPickedSkills(tab);
+  showToast('Skill attached: ' + s.name);
+}
+function removeSkill(tab, id) {
+  const list = pickedSkills(tab);
+  const i = list.indexOf(id);
+  if (i >= 0) list.splice(i, 1);
+  renderPickedSkills(tab);
+}
+function clearPickedSkills(tab) {
+  if (tab === 'chat') state.chatSkills = []; else CW.skillsPicked = [];
+  renderPickedSkills(tab);
+}
 function cmdHelp(tab) {
   const box = tab === 'chat' ? $('#chat-messages') : document.getElementById('cw-chat-messages');
   if (!box) return;
   hideEmptyIn(box);
-  const lines = (state.commands || []).map(c => '/' + c.name + ' — ' + (c.hint || '') + (c.custom ? ' (Custom)' : ''));
+  const lines = menuCommandsAndSkills().map(c => '/' + c.name + ' — ' + (c.hint || '') +
+    (c.kind === 'skill' ? ' (Skills)' : (c.custom ? ' (Custom)' : '')));
   box.append(el('div', { class: 'msg assistant cmd-help' },
     el('div', { class: 'msg-role' }, 'Commands'),
     el('div', { class: 'msg-bubble' }, lines.join('\n'))));
@@ -382,10 +447,15 @@ function cmdSetModel(tab, value) {
   return true;
 }
 function cmdRunAction(tab, name, args, cmdObj) {
-  const cmd = cmdObj || (state.commands || []).find(c => c.name === name);
+  const cmd = cmdObj || menuCommandsAndSkills().find(c => c.name === name);
   if (!cmd) return false;
   const input = cmdEl(tab, 'input');
   cmdClose(tab);
+  if (cmd.kind === 'skill') {
+    if (input) input.value = '';
+    attachSkill(tab, cmd.id || cmd.name);
+    return true;
+  }
   if (cmd.kind === 'action') {
     if (name === 'new' || name === 'clear') {
       if (input) input.value = '';
@@ -420,8 +490,14 @@ function cmdRunAction(tab, name, args, cmdObj) {
 function handleLeadingCommand(tab, text) {
   const lead = cmdLeading(text);
   if (!lead) return false;
-  const cmd = (state.commands || []).find(c => c.name === lead.name);
+  const cmd = menuCommandsAndSkills().find(c => c.name === lead.name);
   if (!cmd) return false;
+  if (cmd.kind === 'skill') {
+    const input = cmdEl(tab, 'input');
+    if (input) input.value = lead.args || '';
+    attachSkill(tab, cmd.id || cmd.name);
+    return true;
+  }
   if (cmd.kind === 'action' && (lead.name === 'model' || lead.name === 'rename') && !lead.args) {
     const input = cmdEl(tab, 'input');
     if (input) { input.value = '/' + lead.name + ' '; input.focus(); }
@@ -442,6 +518,22 @@ async function loadCommands() {
     cmdSyncEditFromName('coding');
   } catch (e) {
     state.commands = [];
+  }
+}
+async function loadSkills() {
+  try {
+    const res = await fetchJson('/api/skills');
+    state.skills = Array.isArray(res.skills) ? res.skills : [];
+    state.skillsMaxAttach = res.max_attach || 3;
+    state.skillsDir = res.dir || 'website/data/skills';
+  } catch (e) {
+    state.skills = [];
+  }
+  if (typeof renderSkillsList === 'function') renderSkillsList();
+  if (typeof renderSkillEditor === 'function') renderSkillEditor();
+  for (const tab of ['chat', 'coding']) {
+    if (CMD_UI[tab].open) cmdInputChanged(tab);
+    renderPickedSkills(tab);
   }
 }
 function cmdSyncEditFromName(tab) {
@@ -1660,6 +1752,9 @@ function appendAssistantMessage(res, opts = {}) {
       if (res.reasoning_note) bits.push(res.reasoning_note);
     }
     if (res.agent_note) bits.push(res.agent_note);
+    if (Array.isArray(res.skills_attached) && res.skills_attached.length) {
+      bits.push('skills: ' + res.skills_attached.map(s => (s.name || s.id) + ' (' + s.source + ')').join(', '));
+    }
     if (res.reasoning_true_top) bits.push('true top level: ' + res.reasoning_true_top);
     if (Array.isArray(res.reasoning_extras) && res.reasoning_extras.length) bits.push('extras: ' + res.reasoning_extras.join(', '));
     if (res.resumed) bits.push(res.resumed);
@@ -2402,7 +2497,7 @@ async function sendChat(message, toolOverride) {
   setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${reasoning !== 'auto' ? ' · reasoning ' + reasoning : ''}`, 'loading');
 
   try {
-    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior, acceptance: 'ask', subagent: ($('#chat-agent') || {}).value || '' };
+    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior, acceptance: 'ask', subagent: ($('#chat-agent') || {}).value || '', skills: pickedSkills('chat').slice() };
     const limEl = $('#chat-token-limit');
     if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
     if (state.chatId) payload.chat_id = state.chatId;
@@ -2415,6 +2510,7 @@ async function sendChat(message, toolOverride) {
     typing.remove();
     if (res.chat_id) state.chatId = res.chat_id;
     if (res.auto_pin !== undefined) state.chatPin = res.auto_pin;
+    clearPickedSkills('chat');
     appendAssistantMessage(res);
     if (res.paused) showLimitPause('chat', res); else clearLimitPause('chat');
     loadAgentRun();
@@ -7920,7 +8016,8 @@ async function cwSendCodingChat() {
   const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, abortMs);
   try {
     const payload = { project_id: CW.current.id, message: text, model, tool, acceptance, thinking,
-                      history: prior, open_file: openFile, selection, subagent: (cwEl('cw-chat-agent') || {}).value || '' };
+                      history: prior, open_file: openFile, selection, subagent: (cwEl('cw-chat-agent') || {}).value || '',
+                      skills: pickedSkills('coding').slice() };
     const cwLimEl = cwEl('cw-chat-token-limit');
     if (cwLimEl) payload.token_limit = String(cwLimEl.value || '').trim() === '' ? '' : Number(String(cwLimEl.value).trim());
     if (CW.chatId) payload.chat_id = CW.chatId;
@@ -7934,6 +8031,7 @@ async function cwSendCodingChat() {
     if (res.chat_id) CW.chatId = res.chat_id;
     if (res.auto_pin !== undefined) CW.chatPin = res.auto_pin;
     if (res.context) CW.chatLastContext = res.context;
+    clearPickedSkills('coding');
     appendAssistantMessage(res, { box, ctx });
     if (res.paused) showLimitPause('coding', res); else clearLimitPause('coding');
     loadAgentRun();
@@ -8116,12 +8214,14 @@ async function cwMissionAction(verb) {
     body.acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
     body.thinking = (cwEl('cw-chat-thinking') || {}).value || 'medium';
     body.subagent = (cwEl('cw-chat-agent') || {}).value || '';
+    body.skills = pickedSkills('coding').slice();
   }
   if (verb === 'clear') delete body.mission_id;
   const paths = { start: 'mission/start', pause: 'mission/pause', stop: 'mission/stop',
                   resume: 'mission/resume', clear: 'mission/clear' };
   try {
     await cwPost(paths[verb] || ('mission/' + verb), body);
+    if (verb === 'start') clearPickedSkills('coding');
     CW.missionNoteIsError = false;
     if (verb === 'start' && goalElValue()) { CW.missionGoalDraft = ''; goalElValue(''); }
     showToast({ start: 'Mission started on the server.', pause: 'Pause asked; it lands at the end of the current step.',
@@ -8961,6 +9061,9 @@ function initAgents() {
       if (res.model) bits.push(res.model_source === 'endpoint' ? ((res.endpoint_name || 'endpoint') + ' / ' + res.model) : res.model);
       if (res.reasoning) bits.push('reasoning: ' + res.reasoning);
       if (res.agent_note) bits.push(res.agent_note);
+      if (Array.isArray(res.skills_attached) && res.skills_attached.length) {
+        bits.push('skills: ' + res.skills_attached.map(s => (s.name || s.id) + ' (' + s.source + ')').join(', '));
+      }
       const tot = res.usage_total && res.usage_total.total_tokens ? res.usage_total.total_tokens : 0;
       if (tot) bits.push(tot + ' tokens');
       if (res.elapsed_s != null) bits.push(res.elapsed_s + ' s');
@@ -9123,6 +9226,130 @@ function renderSettings(data) {
     box.append(det);
   }
   fillPresetButtons(data && data.presets);
+}
+
+/* ---------------- Pass 107: Skills editor in Settings ---------------- */
+
+function skillsNote(text, isError = false) {
+  const n = document.getElementById('skills-note');
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'skills-note' + (isError ? ' is-error' : '');
+}
+
+function skillById(id) {
+  return (state.skills || []).find(s => s.id === id) || null;
+}
+
+function renderSkillsList() {
+  const list = document.getElementById('skills-list');
+  if (!list) return;
+  list.textContent = '';
+  const rows = state.skills || [];
+  if (!rows.length) {
+    list.append(el('p', { class: 'skills-empty' }, 'No skills yet. Press New skill to add one.'));
+  }
+  for (const s of rows) {
+    const btn = el('button', {
+      type: 'button', class: 'skills-row' + (s.id === state.skillSelected ? ' is-active' : '') +
+        (s.enabled === false ? ' is-off' : ''),
+      role: 'listitem', 'aria-pressed': s.id === state.skillSelected ? 'true' : 'false',
+      dataset: { skillId: s.id }
+    },
+      el('span', { class: 'skills-row-top' },
+        el('strong', {}, s.name || s.id),
+        s.builtin ? el('span', { class: 'skills-tag' }, 'Built-in') : el('span', { class: 'skills-tag is-custom' }, 'Custom'),
+        el('span', { class: 'skills-state' + (s.enabled === false ? ' is-off' : '') }, s.enabled === false ? 'Off' : 'On')),
+      el('span', { class: 'skills-row-desc' }, s.description || ''),
+      el('span', { class: 'skills-row-id' }, '/' + s.id));
+    btn.addEventListener('click', () => {
+      state.skillSelected = s.id;
+      renderSkillsList();
+      renderSkillEditor();
+    });
+    list.append(btn);
+  }
+  const pathEl = document.getElementById('skills-path');
+  if (pathEl) pathEl.textContent = 'Skill files live in ' + (state.skillsDir || 'website/data/skills') + '. Up to ' + (state.skillsMaxAttach || 3) + ' attach to one message.';
+}
+
+function renderSkillEditor() {
+  const s = skillById(state.skillSelected);
+  const nameEl = document.getElementById('skills-name');
+  const descEl = document.getElementById('skills-description');
+  const kwEl = document.getElementById('skills-keywords');
+  const enEl = document.getElementById('skills-enabled');
+  const instEl = document.getElementById('skills-instructions');
+  const delBtn = document.getElementById('skills-delete');
+  const resetBtn = document.getElementById('skills-reset');
+  if (nameEl) nameEl.value = s ? (s.name || '') : '';
+  if (descEl) descEl.value = s ? (s.description || '') : '';
+  if (kwEl) kwEl.value = s ? (s.keywords || []).join(', ') : '';
+  if (enEl) enEl.checked = s ? s.enabled !== false : true;
+  if (instEl) instEl.value = s ? (s.instructions || '') : '';
+  if (delBtn) delBtn.disabled = !s || !!s.builtin;
+  if (resetBtn) resetBtn.disabled = !(s && s.builtin);
+}
+
+function initSkills() {
+  const newBtn = document.getElementById('skills-new');
+  if (newBtn) newBtn.addEventListener('click', () => {
+    state.skillSelected = null;
+    renderSkillsList();
+    renderSkillEditor();
+    skillsNote('New skill: fill the fields and press Save.');
+    const nameEl = document.getElementById('skills-name');
+    if (nameEl) nameEl.focus();
+  });
+  const saveBtn = document.getElementById('skills-save');
+  if (saveBtn) saveBtn.addEventListener('click', async () => {
+    const body = {
+      name: (document.getElementById('skills-name') || {}).value || '',
+      description: (document.getElementById('skills-description') || {}).value || '',
+      keywords: (document.getElementById('skills-keywords') || {}).value || '',
+      enabled: !!((document.getElementById('skills-enabled') || {}).checked),
+      instructions: (document.getElementById('skills-instructions') || {}).value || ''
+    };
+    if (state.skillSelected) body.id = state.skillSelected;
+    try {
+      const res = await fetchJson('/api/skills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      state.skills = Array.isArray(res.skills) ? res.skills : [];
+      state.skillSelected = res.skill ? res.skill.id : state.skillSelected;
+      renderSkillsList();
+      renderSkillEditor();
+      for (const tab of ['chat', 'coding']) { if (CMD_UI[tab].open) cmdInputChanged(tab); renderPickedSkills(tab); }
+      skillsNote(res.note || 'Skill saved.');
+      showToast('Skill saved.');
+    } catch (e) { skillsNote(e.message || 'Could not save the skill', true); }
+  });
+  const delBtn = document.getElementById('skills-delete');
+  if (delBtn) delBtn.addEventListener('click', async () => {
+    const id = state.skillSelected;
+    if (!id) return;
+    try {
+      const res = await fetchJson('/api/skills/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+      state.skills = Array.isArray(res.skills) ? res.skills : [];
+      state.skillSelected = null;
+      renderSkillsList();
+      renderSkillEditor();
+      for (const tab of ['chat', 'coding']) { if (CMD_UI[tab].open) cmdInputChanged(tab); renderPickedSkills(tab); }
+      skillsNote(res.note || 'Skill deleted.');
+      showToast('Skill deleted.');
+    } catch (e) { skillsNote(e.message || 'Could not delete the skill', true); }
+  });
+  const resetBtn = document.getElementById('skills-reset');
+  if (resetBtn) resetBtn.addEventListener('click', async () => {
+    const id = state.skillSelected;
+    if (!id) return;
+    try {
+      const res = await fetchJson('/api/skills/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+      state.skills = Array.isArray(res.skills) ? res.skills : [];
+      renderSkillsList();
+      renderSkillEditor();
+      skillsNote(res.note || 'Built-in skill reset.');
+      showToast('Built-in skill reset.');
+    } catch (e) { skillsNote(e.message || 'Could not reset the skill', true); }
+  });
 }
 
 let settingsSearchTimer = null;
@@ -9654,10 +9881,12 @@ async function init() {
   bindEvents();
   initEndpoints();
   await loadCommands();
+  await loadSkills();
   await loadEndpoints();
   await loadPrefsDefaults();
   initAgents();
   initSettings();
+  initSkills();
   await loadAgents();
   await loadSettings('');
   await loadUsage();

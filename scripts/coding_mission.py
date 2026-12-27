@@ -381,6 +381,9 @@ class CodingMissionService:
                 "status": "queued", "created": _now_iso_us(), "updated": _now_iso(),
                 "model": model, "thinking": thinking, "acceptance": acceptance,
                 "subagent": str(body.get("subagent") or ""),
+                "skills": [s for s in (body.get("skills") or [])
+                           if isinstance(s, str) and s.strip()][:20]
+                if isinstance(body.get("skills"), list) else [],
                 "counters": {"rounds_used": 0, "wall_time_s": 0.0, "actions_applied": 0},
                 "steps_used": 0, "resume_prompt": "", "pending_changes": [],
                 "pause_requested": False, "stop_requested": False, "soft_noted": False,
@@ -1035,6 +1038,7 @@ class CodingMissionService:
                               "model": rec["model"], "tool": "auto",
                               "thinking": rec["thinking"], "acceptance": rec["acceptance"],
                               "subagent": rec.get("subagent") or "",
+                              "skills": rec.get("skills") or [],
                               "chat_id": rec["chat_id"], "history": []}, timeout,
                              time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:
@@ -1093,6 +1097,7 @@ class CodingMissionService:
                                "model": rec["model"], "tool": "auto", "read_only": True,
                                "thinking": rec["thinking"], "acceptance": "auto",
                                "subagent": rec.get("subagent") or "",
+                               "skills": rec.get("skills") or [],
                                "chat_id": rec["chat_id"], "history": []}, timeout,
                               time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:
@@ -1136,6 +1141,7 @@ class CodingMissionService:
                               "model": rec["model"], "tool": "auto", "read_only": True,
                               "thinking": rec["thinking"], "acceptance": "auto",
                               "subagent": rec.get("subagent") or "",
+                              "skills": rec.get("skills") or [],
                               "chat_id": rec["chat_id"], "history": []}, timeout,
                              time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:

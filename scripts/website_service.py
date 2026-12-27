@@ -108,6 +108,7 @@ import serving_auth as sa  # noqa: E402
 import model_reasoning as mr  # noqa: E402
 import token_limits as tl  # noqa: E402
 import agent_concurrency as ac  # noqa: E402
+import skills_store as skl  # noqa: E402
 import freedive_orchestrator as fo  # noqa: E402
 import stop_bubba as sb  # noqa: E402
 from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
@@ -175,16 +176,21 @@ def load_prompts(path=None):
 # ---------- Pass 97: Auto model rules, reply details, chat storage constants ----------
 
 VOTE_REASONS = ("wrong", "ignored an instruction", "too long", "wrong tool", "unsafe or refused", "other")
-CODING_SYSTEM_PROMPT = (
-    "You are Bubba, a coding helper inside a local coding workspace on the user's PC. "
-    "You work on one open project folder. Use the file tools to look at and change files in that project only: "
-    "list_files, read_file, search_files, write_file, edit_file and create_folder. "
-    "Read a file before you change it. For edit_file, copy the exact old text and include enough lines so it matches once. "
-    "You cannot delete or rename files and you cannot run commands. "
-    "Every write, edit or new folder is recorded in the Change log where the user can Keep or Undo it. "
-    "Say clearly what you changed and name each file. If a tool returns an error, read the message and try another way. "
-    "Use the project memory BUBBA.md for facts about the project. Answer in short, plain English."
-)
+
+
+def load_coding_prompt(path=None):
+    """Read the coding chat system prompt from config/website-prompts.json."""
+    p = Path(path) if path else PROMPTS_FILE
+    if not p.is_file():
+        raise SystemExit(f"website prompts file does not exist: {p}")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise SystemExit(f"website prompts file is not valid JSON: {p}: {e}")
+    text = data.get("coding_system") if isinstance(data, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise SystemExit("website prompts file must hold a non-empty coding_system")
+    return text.strip()
 CHAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 AUTO_CODE_WORD_RE = re.compile(
     r"\b(debug|debugging|debugged|refactor|refactoring|refactored|compile|compiles|compiled|compiler|"
@@ -1620,6 +1626,7 @@ class WebsiteService:
         self.name = svc.get("name", "bubba-website")
         self.system_prompts, self.plain_system, self.auto_keywords = load_prompts(
             svc.get("prompts_file") or None)
+        self.coding_system_prompt = load_coding_prompt(svc.get("prompts_file") or None)
         self.root, self.dirs, self.raw_paths = bp.load_paths()
         self.paths_file = bp.PATHS_FILE
         self.static_dir = Path(static_dir) if static_dir else bp.resolve_value(
@@ -1705,6 +1712,24 @@ class WebsiteService:
             self._ensure_builtin_commands()
         except Exception as e:
             self.log(f"commands seed error: {type(e).__name__}: {e}")
+        # Pass 107: saved instruction packs (skills) under data_dir/skills or the configured folder.
+        skills_cfg = raw.get("skills")
+        if skills_cfg is None:
+            skills_cfg = {}
+        if not isinstance(skills_cfg, dict):
+            raise SystemExit("website.json 'skills' must be an object with dir and max_attach")
+        max_attach_in = skills_cfg.get("max_attach", 3)
+        if isinstance(max_attach_in, bool) or not isinstance(max_attach_in, int) or not (1 <= max_attach_in <= 20):
+            raise SystemExit(f"website.json skills.max_attach must be a whole number 1-20, got {max_attach_in!r}")
+        self.skills_max_attach = int(max_attach_in)
+        skills_dir_in = str(skills_cfg.get("dir") or "").strip()
+        self.skills_dir = (bp.resolve_value(skills_dir_in, self.root) if skills_dir_in
+                           else self.data_dir / "skills")
+        if not self.skills_dir.is_absolute():
+            self.skills_dir = bp.resolve_value(self.skills_dir, self.root)
+        bp.validate_inside(self.skills_dir, self.root, "website skills dir")
+        self.skills = skl.SkillsStore(self.root, self.data_dir, skills_dir=self.skills_dir,
+                                      max_attach=self.skills_max_attach, log=self.log)
         # Pass 98: coding workspace records live under data_dir/coding (never served).
         self.coding = cw.CodingWorkspace(self.root, self.data_dir, lambda: self.upstreams["memory"], log=self.log)
         # Pass 104: optional FreeDive computer-use bridge (off by default).
@@ -2633,6 +2658,47 @@ class WebsiteService:
         path.unlink()
         self.log(f"command deleted name={name}")
         return self.list_commands()
+
+    # ---------- Pass 107: Skills (saved instruction packs under data_dir/skills) ----------
+
+    def _skills_dir_public(self):
+        try:
+            return self.skills.base.relative_to(self.root).as_posix()
+        except Exception:
+            return str(self.skills.base)
+
+    def list_skills(self):
+        out = self.skills.list_skills()
+        out["dir"] = self._skills_dir_public()
+        return out
+
+    def save_skill(self, body):
+        out = self.skills.save_skill(body)
+        out["note"] = "Saved skill " + out["skill"]["name"] + "."
+        return out
+
+    def delete_skill(self, body):
+        out = self.skills.delete_skill(body)
+        out["note"] = "Deleted skill."
+        return out
+
+    def reset_skill(self, body):
+        out = self.skills.reset_skill(body)
+        out["note"] = "Reset built-in skill " + out["skill"]["name"] + "."
+        return out
+
+    def _attach_skills(self, body, message):
+        manual = body.get("skills") if isinstance(body, dict) else None
+        if isinstance(manual, str):
+            manual = [manual] if manual.strip() else []
+        if not isinstance(manual, list):
+            manual = []
+        manual = [m for m in manual if isinstance(m, str)][:20]
+        try:
+            return self.skills.match(message, manual_ids=manual, cap=self.skills_max_attach)
+        except Exception as e:
+            self.log(f"skill match error: {type(e).__name__}: {e}")
+            return {"attached": [], "instructions": [], "skipped": [], "cap": self.skills_max_attach}
 
     # ---------- Pass 103a: OpenAI-compatible endpoints ----------
 
@@ -3831,7 +3897,7 @@ class WebsiteService:
                 tool_paths[name] = service_base + "/tools/" + name
             prompts.append(self.system_prompts[skey])
         if linked_id:
-            system_prompt = CODING_SYSTEM_PROMPT
+            system_prompt = self.coding_system_prompt
             if project_context_text:
                 system_prompt += ("\n\nContext for this turn (each part is capped; if you need more, use read_file):\n\n"
                                   + project_context_text)
@@ -3841,6 +3907,14 @@ class WebsiteService:
             system_prompt = "\n\n".join(prompts)
         else:
             system_prompt = self.plain_system
+        skill_pick = self._attach_skills(body, message)
+        skill_attached = skill_pick.get("attached") or []
+        skill_block = skl.prompt_block(skill_pick.get("instructions"))
+        skills_usage = skl.usage_marks(skill_attached)
+        skill_names = skills_usage.get("skills") or []
+        skill_source = skills_usage.get("skill_source") or ""
+        if skill_block:
+            system_prompt += "\n\n" + skill_block
 
         messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
         user_message_id = f"u-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
@@ -3848,7 +3922,8 @@ class WebsiteService:
         self._append_chat_record(chat_id, {"type": "message", "role": "user", "message_id": user_message_id,
                                            "created": iso_now(), "content": message,
                                            "model_requested": model_requested, "tool_requested": sel["requested"],
-                                           "project_id": linked_id, "thinking": bool(thinking)})
+                                           "project_id": linked_id, "thinking": bool(thinking),
+                                           "skills": [a["id"] for a in skill_attached]})
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []
@@ -3932,7 +4007,8 @@ class WebsiteService:
             try:
                 self.usage_counter.report_model(usage_source, route_model, usage_agent, usage,
                                                 self._usage_prompt_text(messages), content,
-                                                float(res.get("elapsed_ms") or 0) / 1000.0)
+                                                float(res.get("elapsed_ms") or 0) / 1000.0,
+                                                skills=skill_names, skill_source=skill_source)
             except Exception as e:
                 self.log(f"usage model report error: {type(e).__name__}: {e}")
             rd = {"round": r, "status": res["status"], "elapsed_s": round(res["elapsed_ms"] / 1000, 3),
@@ -4076,6 +4152,7 @@ class WebsiteService:
             "tool_requested": sel["requested"], "tool_service": tool_service_out,
             "tool_note": sel["note"], "auto_reason": sel["auto_reason"],
             "tools_attached": attached, "changes": changes, "freedive_changes": fd_changes,
+            "skills_attached": skill_attached, "skills_note": skl.attach_summary(skill_attached),
             "notices": notices, "agent_note": agent_note, "agent": (usage_agent or None),
             "reasoning": reasoning_mode or "auto", "reasoning_note": reasoning_note,
             "reasoning_requested": reasoning_requested, "reasoning_true_top": reasoning_true_top,
@@ -4104,6 +4181,7 @@ class WebsiteService:
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
             "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
+            "skills_attached": skill_attached, "skills_note": skl.attach_summary(skill_attached),
             "elapsed_s": elapsed, "thinking": bool(thinking), "max_tokens": max_tokens,
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": out["finished"], "sampling": sampling, "reply_details": reply_details,
@@ -4478,9 +4556,17 @@ class WebsiteService:
             tool_service_out = service_keys[0] if len(service_keys) == 1 else "+".join(service_keys)
         attached = [((t.get("function") or {}).get("name")) for t in tools]
         context_text = self._coding_context_text(context)
-        system_prompt = CODING_SYSTEM_PROMPT
+        system_prompt = self.coding_system_prompt
         if context_text:
             system_prompt += "\n\nContext for this turn (each part is capped; if you need more, use read_file):\n\n" + context_text
+        skill_pick = self._attach_skills(body, message)
+        skill_attached = skill_pick.get("attached") or []
+        skill_block = skl.prompt_block(skill_pick.get("instructions"))
+        skills_usage = skl.usage_marks(skill_attached)
+        skill_names = skills_usage.get("skills") or []
+        skill_source = skills_usage.get("skill_source") or ""
+        if skill_block:
+            system_prompt += "\n\n" + skill_block
         messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
         ts_tag = datetime.now().strftime("%Y%m%d-%H%M%S")
         user_message_id = f"cu-{ts_tag}-{secrets.token_hex(2)}"
@@ -4488,7 +4574,8 @@ class WebsiteService:
         self._append_coding_chat_record(pid, {"type": "message", "role": "user", "chat_id": chat_id,
                                               "message_id": user_message_id, "created": iso_now(),
                                               "content": message, "model_requested": model_requested,
-                                              "tool_requested": sel["requested"], "project_id": pid})
+                                              "tool_requested": sel["requested"], "project_id": pid,
+                                              "skills": [a["id"] for a in skill_attached]})
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []
@@ -4578,7 +4665,8 @@ class WebsiteService:
             try:
                 self.usage_counter.report_model(usage_source, route_model, usage_agent, usage,
                                                 self._usage_prompt_text(messages), content,
-                                                float(res.get("elapsed_ms") or 0) / 1000.0)
+                                                float(res.get("elapsed_ms") or 0) / 1000.0,
+                                                skills=skill_names, skill_source=skill_source)
             except Exception as e:
                 self.log(f"usage model report error: {type(e).__name__}: {e}")
             rd = {"round": r, "status": res["status"], "elapsed_s": round(res["elapsed_ms"] / 1000, 3),
@@ -4591,8 +4679,7 @@ class WebsiteService:
                 paused_info = tl.check_limit(limit, usage_total["total_tokens"],
                                              usage_total["prompt_tokens"], usage_total["completion_tokens"])
                 self._pause_context[chat_id] = tl.pause_context(
-                    message, done=[f"round {r} completed"],
-                    in_progress="turn paused at the token limit",
+                    message, done=[f"round {r} completed"], in_progress="turn paused at the token limit",
                     next_step="continue the answer after your choice",
                     todo=["Continue the paused answer"], model=route_model,
                     reasoning=thinking_mode or "auto", limit=limit,
@@ -4762,7 +4849,8 @@ class WebsiteService:
             try:
                 self.usage_counter.report_model(usage_source, route_model, usage_agent, cusage,
                                                 self._usage_prompt_text(messages), ctext,
-                                                float(cres.get("elapsed_ms") or 0) / 1000.0)
+                                                float(cres.get("elapsed_ms") or 0) / 1000.0,
+                                                skills=skill_names, skill_source=skill_source)
             except Exception as e:
                 self.log(f"usage check report error: {type(e).__name__}: {e}")
             check_info = {"ran": True, "kind": check_kind, "used": bool(ctext), "chars": len(ctext),
@@ -4795,6 +4883,7 @@ class WebsiteService:
             "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid, chat_id), chat_id),
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
+            "skills_attached": skill_attached, "skills_note": skl.attach_summary(skill_attached),
             "file_tools_attached": [n for n in attached if n in file_tool_names],
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
             "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
@@ -4822,6 +4911,7 @@ class WebsiteService:
             "route_role": route_role, "route_pinned": route_pinned, "auto_fallback": auto_fallback,
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
+            "skills_attached": skill_attached, "skills_note": skl.attach_summary(skill_attached),
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
             "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
             "changes": changes, "notices": notices, "context": context,
@@ -5552,6 +5642,8 @@ def make_handler(service):
                     self._send_json(200, service.get_chat(wanted), action="chat_history")
                 elif path == "/api/commands":
                     self._send_json(200, service.list_commands(), action="commands")
+                elif path == "/api/skills":
+                    self._send_json(200, service.list_skills(), action="skills")
                 elif path == "/api/endpoints":
                     self._send_json(200, service.list_endpoints(), action="endpoints")
                 elif path == "/api/agents":
@@ -5712,6 +5804,7 @@ def make_handler(service):
                                       "/api/chat/action", "/api/chat/prefs", "/api/chat/search",
                                       "/api/chat/delete-info", "/api/chat/delete", "/api/coding/chats",
                                       "/api/commands", "/api/commands/delete",
+                                      "/api/skills", "/api/skills/delete", "/api/skills/reset",
                                       "/api/endpoints", "/api/endpoints/delete", "/api/endpoints/models",
                                       "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
                                       "/api/reasoning", "/api/limits", "/api/limits/action",
@@ -5809,6 +5902,15 @@ def make_handler(service):
                 elif path == "/api/commands/delete":
                     action = "commands_delete"
                     self._send_json(200, service.delete_command(body), action=action)
+                elif path == "/api/skills":
+                    action = "skills_save"
+                    self._send_json(200, service.save_skill(body), action=action)
+                elif path == "/api/skills/delete":
+                    action = "skills_delete"
+                    self._send_json(200, service.delete_skill(body), action=action)
+                elif path == "/api/skills/reset":
+                    action = "skills_reset"
+                    self._send_json(200, service.reset_skill(body), action=action)
                 elif path == "/api/chat/rename":
                     action = "chat_rename"
                     self._send_json(200, service.chat_rename(body), action=action)

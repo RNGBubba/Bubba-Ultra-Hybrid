@@ -4,7 +4,7 @@
 Light test: real website handler in-process on a free temp port outside 8080-8089
 with a temp data folder and fake memory / graph / J-Space / model servers.
 Live services are never called. All temp files live under tmp/ or a temp project
-folder under website/data/coding/test-projects and are removed at the end.
+folder under tmp/ and are removed at the end.
 
 Checks:
   - grouping and order (Pinned, Today, Yesterday, Previous 7 days, Older) in Node
@@ -52,7 +52,7 @@ OUT_JSON = LOGS / "pass103b-website-history-test.json"
 RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_website_history_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
-TEST_PROJECTS = SITE / "data" / "coding" / "test-projects"
+TEST_PROJECTS = TEST_DIR / "test-projects"
 PARENT = TEST_PROJECTS / RUN_ID
 
 

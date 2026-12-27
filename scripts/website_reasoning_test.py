@@ -364,13 +364,15 @@ def main():
            and (agents.get("agents") or []), {"status": st_ag})
 
         # ---------- real data untouched check (guard source scan) ----------
-        bad_refs = []
+        import website_data_check as wdc
+        bad_refs = wdc.scan_test_sources(ROOT)
         for p in sorted((ROOT / "scripts").glob("*test*.py")):
             text = p.read_text(encoding="utf-8", errors="replace")
             for m in re.finditer(r"rmtree\s*\(([^\n]{0,160})", text):
                 seg = m.group(1)
                 if "website" in seg and "data" in seg and "TEST_DATA" not in seg and "tmp" not in seg.lower():
-                    bad_refs.append(p.name)
+                    if p.name not in bad_refs:
+                        bad_refs.append(p.name)
         ck(checks, "no_suite_deletes_real_website_data",
            data_hash(REAL_DATA) == before_hash and not bad_refs,
            {"hash_same": data_hash(REAL_DATA) == before_hash, "files": bad_refs})

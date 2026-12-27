@@ -363,3 +363,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Agent run panel | The compact panel in 02 Chat and 03 Coding that lists running and queued agents with model, state, Stop and Stop all; hidden when nothing is running. |
 | FreeDive orchestrator | FreeDive acting as a planner when its toggle is on and consent is given: it splits a goal into steps and delegates them to Agent Hub agents or FreeDive tools, with compact rows in chat. Unavailable when FreeDive is off. |
 | Delegated row | One small chat row for an orchestrated step: which agent, which model, what it did and its status. |
+| Skill | A saved instruction pack under `website/data/skills/` that loads into the prompt when a task matches its name, description or keywords. See [[Skills]]. |
+| Skills badge | The small label beside a skill in the "/" menu that marks it as a skill, not a slash command. |
+| Skill attach cap | The most skills one message may carry, set by `skills.max_attach` in `config/website.json` (default 3). Manual picks go first. |
+| Skill source | How a skill attached to a message: `manual` (picked by hand) or `auto` (matched from the message text). Usage rows store it with the skill names. |

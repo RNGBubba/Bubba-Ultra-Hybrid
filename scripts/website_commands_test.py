@@ -4,7 +4,7 @@
 Starts the real website handler in-process on a free temp port outside 8080-8089
 with a temp data folder, fake memory / graph / J-Space services, a fake llama-swap
 model server and a fake OpenAI-compatible endpoint server. Live services are never
-called. All temp files live under tmp/ or website/data/coding/test-projects and are
+called. All temp files live under tmp/ and are
 removed at the end.
 
 Checks:
@@ -53,7 +53,7 @@ OUT_JSON = LOGS / "pass103a-website-commands-test.json"
 RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_website_commands_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
-TEST_PROJECTS = bp.WEBSITE / "data" / "coding" / "test-projects"
+TEST_PROJECTS = TEST_DIR / "test-projects"
 PARENT = TEST_PROJECTS / RUN_ID
 CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")

@@ -4,7 +4,7 @@
 Starts the real website handler in-process on a free temp port outside 8080-8089
 with a temp data folder and a fake memory service on another temp port (the live
 memory service on 8084 is never called, so no embed model loads). Test projects
-are created under website/data/coding/test-projects and deleted at the end.
+are created in a temp folder under tmp/ and deleted at the end.
 
 Checks:
   - project create, validation (names, parents), open folder, reopen, forget;
@@ -58,7 +58,7 @@ RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_coding_ws_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
 OUTSIDE_DIR = TEST_DIR / "outside"
-TEST_PROJECTS = bp.WEBSITE / "data" / "coding" / "test-projects"
+TEST_PROJECTS = TEST_DIR / "test-projects"
 PARENT = TEST_PROJECTS / RUN_ID
 CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")

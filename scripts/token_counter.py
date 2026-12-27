@@ -102,7 +102,7 @@ class TokenCounter:
 
     def record(self, source, model="", agent="", prompt_tokens=0, completion_tokens=0,
                total_tokens=None, elapsed_s=0.0, reported=True, note="", group=None,
-               ts=None, write=True):
+               ts=None, write=True, skills=None, skill_source=""):
         if source not in SOURCE_GROUP:
             raise ValueError(f"unknown token source: {source!r}")
         want_group = SOURCE_GROUP[source]
@@ -126,32 +126,38 @@ class TokenCounter:
             "reported": bool(reported),
             "note": str(note or "")[:200],
         }
+        if skills:
+            row["skills"] = [str(s) for s in (skills if isinstance(skills, (list, tuple)) else [skills])]
+            row["skill_source"] = str(skill_source or "")
         if write:
             self._append(row)
         return row
 
     def report_model(self, source, model="", agent="", usage=None, prompt_text="", answer_text="",
-                     elapsed_s=0.0, write=True):
+                     elapsed_s=0.0, write=True, skills=None, skill_source=""):
         """Record one model call. Real usage is marked reported; otherwise estimated."""
         got = extract_usage(usage)
         if got is not None:
             p, c, t = got
             return self.record(source, model=model, agent=agent, prompt_tokens=p,
                                completion_tokens=c, total_tokens=t, elapsed_s=elapsed_s,
-                               reported=True, note="reported by the model", write=write)
+                               reported=True, note="reported by the model", write=write,
+                               skills=skills, skill_source=skill_source)
         p = estimate_chars(prompt_text)
         c = estimate_chars(answer_text)
         return self.record(source, model=model, agent=agent, prompt_tokens=p,
                            completion_tokens=c, total_tokens=p + c, elapsed_s=elapsed_s,
-                           reported=False, note=ESTIMATE_NOTE, write=write)
+                           reported=False, note=ESTIMATE_NOTE, write=write,
+                           skills=skills, skill_source=skill_source)
 
     def report_estimated(self, source, model="", agent="", prompt_text="", answer_text="",
-                         elapsed_s=0.0, note="", write=True):
+                         elapsed_s=0.0, note="", write=True, skills=None, skill_source=""):
         p = estimate_chars(prompt_text)
         c = estimate_chars(answer_text)
         return self.record(source, model=model, agent=agent, prompt_tokens=p,
                            completion_tokens=c, total_tokens=p + c, elapsed_s=elapsed_s,
-                           reported=False, note=note or ESTIMATE_NOTE, write=write)
+                           reported=False, note=note or ESTIMATE_NOTE, write=write,
+                           skills=skills, skill_source=skill_source)
 
     def rows(self, since=None):
         """Read all saved rows (optionally only rows at or after an aware datetime)."""

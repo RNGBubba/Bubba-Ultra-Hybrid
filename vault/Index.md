@@ -66,6 +66,7 @@ Read in this order:
   - [[Model Reasoning Levels]]
   - [[Token Limits and Resume]]
   - [[Agent Concurrency and Resource Guard]]
+  - [[Skills]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

@@ -5,7 +5,7 @@ Starts the real website handler in-process on a free temp port outside 8080-8089
 with a temp data folder, a fake memory service on another temp port and a fake
 llama-swap model server on another temp port. The live services on 8080, 8084,
 8087, 8088 and 8089 are never called. Test projects are created under
-website/data/coding/test-projects and deleted at the end.
+a temp folder under tmp/ and deleted at the end.
 
 Checks:
   - file tool loop: create_folder, write_file, edit_file, read_file, list_files;
@@ -54,7 +54,7 @@ RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_coding_chat_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
 OUTSIDE_DIR = TEST_DIR / "outside"
-TEST_PROJECTS = bp.WEBSITE / "data" / "coding" / "test-projects"
+TEST_PROJECTS = TEST_DIR / "test-projects"
 PARENT = TEST_PROJECTS / RUN_ID
 CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")

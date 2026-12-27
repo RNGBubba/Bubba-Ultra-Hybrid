@@ -238,6 +238,7 @@
               </div>
             </div>
             <div class="composer-meta-row">
+              <span id="chat-skills-picked" class="composer-skills" role="status" aria-label="Skills on the next message" hidden></span>
               <label class="composer-pick composer-limit" for="chat-token-limit"><span>Token limit</span><input id="chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
               <p id="chat-model-note" class="composer-note">Auto picks one model for this chat, then keeps it.</p>
               <button id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again</button>
@@ -549,6 +550,7 @@
               </div>
             </div>
             <div class="cw-chat-actions">
+              <span id="cw-skills-picked" class="composer-skills" role="status" aria-label="Skills on the next message" hidden></span>
               <label class="composer-pick composer-limit" for="cw-chat-token-limit"><span>Token limit</span><input id="cw-chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
               <span id="cw-chat-reasoning-hint" class="composer-hint"></span>
               <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
@@ -1371,6 +1373,32 @@
         </div>
         <div id="settings-import-preview" class="settings-import-preview" hidden></div>
         <div id="settings-sections" class="settings-sections"></div>
+        <div id="settings-skills" class="ledger-card skills-card" aria-label="Skills">
+          <div class="card-head"><span class="card-no">S</span><h3>Skills</h3><span class="card-note">Saved instruction packs</span></div>
+          <p class="front-door-plain">A skill is a short instruction pack the model loads when a task matches its name, description or keywords. Type <code>/</code> in 02 Chat or 03 Coding to pick an enabled skill by hand. Disabled skills never attach.</p>
+          <div class="skills-layout">
+            <aside class="skills-list-wrap" aria-label="Skill list">
+              <div id="skills-list" class="skills-list" role="list"></div>
+              <p id="skills-path" class="footnote"></p>
+            </aside>
+            <div class="skills-editor">
+              <div class="skills-fields">
+                <label for="skills-name">Name<input id="skills-name" type="text" maxlength="80" spellcheck="false" autocomplete="off" placeholder="My skill"></label>
+                <label for="skills-description">One-line description<input id="skills-description" type="text" maxlength="240" spellcheck="false" autocomplete="off" placeholder="What this skill helps with"></label>
+                <label for="skills-keywords">Keywords<input id="skills-keywords" type="text" maxlength="600" spellcheck="false" autocomplete="off" placeholder="memory, remember, recall"></label>
+                <label class="skills-enabled-label" for="skills-enabled"><input id="skills-enabled" type="checkbox" checked> Enabled</label>
+              </div>
+              <label class="skills-text-label" for="skills-instructions">Instructions (Markdown)<textarea id="skills-instructions" rows="10" maxlength="12000" spellcheck="false" placeholder="Short instructions the model loads when this skill matches"></textarea></label>
+              <div class="skills-actions">
+                <button id="skills-save" class="btn btn-primary btn-sm" type="button">Save</button>
+                <button id="skills-new" class="btn btn-ghost btn-sm" type="button">New skill</button>
+                <button id="skills-reset" class="btn btn-ghost btn-sm" type="button" disabled>Reset built-in</button>
+                <button id="skills-delete" class="btn btn-ghost btn-sm" type="button" disabled>Delete</button>
+                <span id="skills-note" class="skills-note" role="status"></span>
+              </div>
+            </div>
+          </div>
+        </div>
         <div id="settings-presets" class="ledger-card settings-presets" aria-label="Add a local server">
           <div class="card-head"><span class="card-no">L</span><h3>Add a local server</h3><span class="card-note">No API key needed</span></div>
           <p class="front-door-plain">One click adds a local server as a model source in the same endpoint store as 04 Models. Any local server then gets chat, coding, memory, graph, J-Space, tools and themes.</p>
