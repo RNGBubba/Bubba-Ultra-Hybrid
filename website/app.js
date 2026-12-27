@@ -10049,6 +10049,10 @@ function renderScopePanel(res) {
   const errBox = document.getElementById('scope-errors');
   if (!box) return;
   box.textContent = '';
+  const activeLine = document.getElementById('scope-active');
+  if (activeLine) {
+    activeLine.textContent = res.active_list || ('Active list: ' + (res.os || 'this operating system') + ' rules');
+  }
   const rows = Array.isArray(res.defaults) ? res.defaults : [];
   const byCat = new Map();
   for (const row of rows) {
@@ -10067,9 +10071,10 @@ function renderScopePanel(res) {
     for (const row of list) {
       const targets = Array.isArray(row.targets) && row.targets.length
         ? el('span', { class: 'scope-targets' }, row.targets.join(' · ')) : null;
+      const tag = row.mode ? (row.mode + (row.risk ? ' · ' + row.risk : '') + ' · read-only') : 'Built-in · read-only';
       const item = el('div', { class: 'scope-rule', role: 'listitem' },
         el('code', { class: 'scope-rule-id' }, row.id),
-        el('span', { class: 'scope-badge' }, 'Built-in · read-only'),
+        el('span', { class: 'scope-badge' }, tag),
         el('span', { class: 'scope-reason' }, row.reason || ''),
         targets);
       group.append(item);

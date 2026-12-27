@@ -576,7 +576,7 @@ class CodingWorkspace:
         # Pass 110b: built-in do-not-touch guard before every file action.
         self.guard = dnt.DoNotTouchGuard(
             root=self.root,
-            defaults_path=self.root / "config" / "computer-scope-defaults.json",
+            defaults_path=dnt.defaults_path_for(self.root),
             owner_path=self.root / "config" / "computer-scope.json",
             log_path=self.data_dir / "safety" / "do-not-touch-log.jsonl")
 

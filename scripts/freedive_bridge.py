@@ -109,7 +109,7 @@ class FreediveBridge:
         # Pass 110b: built-in do-not-touch default rules plus the owner file (additive only).
         self.guard = dnt.DoNotTouchGuard(
             root=self.root,
-            defaults_path=self.root / "config" / "computer-scope-defaults.json",
+            defaults_path=dnt.defaults_path_for(self.root),
             owner_path=self.deny_file,
             log_path=self.fd_dir / "safety" / "do-not-touch-log.jsonl")
         self.service_dir = _rel(self.config.get("dataDir") or "data/freedive", self.root)
@@ -252,7 +252,7 @@ class FreediveBridge:
         """Re-read the shipped defaults and owner entries at run time."""
         self.guard = dnt.DoNotTouchGuard(
             root=self.root,
-            defaults_path=self.root / "config" / "computer-scope-defaults.json",
+            defaults_path=dnt.defaults_path_for(self.root),
             owner_path=self.deny_file,
             log_path=self.fd_dir / "safety" / "do-not-touch-log.jsonl")
         return self.guard
@@ -312,6 +312,8 @@ class FreediveBridge:
                      "cannot be removed or weakened; your own entries only add protection. No allow entries exist."),
             "defaults": defaults,
             "default_count": len(defaults),
+            "os": self.guard.os_name,
+            "active_list": self.guard.active_list_label(),
             "defaults_error": self.guard.defaults_error,
             "owner": owner,
             "owner_errors": list(owner.get("errors") or []),

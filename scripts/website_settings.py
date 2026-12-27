@@ -27,7 +27,8 @@ from token_counter import default_usage_dir  # noqa: F401  (kept close to data p
 
 SECTIONS = ("General", "Models", "Endpoints", "Chat", "Coding", "Agents", "Tools",
             "Memory", "Missions", "Benchmarks", "Fine-Tune", "Backups", "Advanced")
-SKIP_FILES = {"serving-auth.json", "llama-swap.runtime.yaml", "computer-scope-defaults.json"}
+SKIP_FILES = {"serving-auth.json", "llama-swap.runtime.yaml", "computer-scope-defaults.json",
+              "computer-scope-defaults-linux-macos.json"}
 SKIP_KEYS = {"_comment", "_auto_merge_comment", "_memory_service_comment"}
 ENUMS = {
     "defaultAcceptanceMode": ("ask", "ask_once", "auto"),

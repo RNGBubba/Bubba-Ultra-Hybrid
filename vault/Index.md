@@ -103,7 +103,7 @@ Read in this order:
     - [[Phase 9 - Tests and Benchmarks]]
 - `85 Computer Use\`
   - [[Computer Use Scope and Stop]]
-  - [[Do-Not-Touch List]]
+  - [[Do-Not-Touch List]] (Windows pass 110b; Linux and macOS lists pass 110c, report `GamePlan/110c-do-not-touch-linux-macos.md`)
 - `90 Reference\`
   - [[Vault Rules - HARD]]
   - [[Words List]]

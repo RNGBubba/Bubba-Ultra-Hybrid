@@ -36,6 +36,15 @@ A shipped default list now protects the PC even when the owner list is empty. De
 - **Settings:** card `#settings-scope` shows every default rule read-only and lets the owner add or remove owner entries only.
 - **Tests:** `scripts/do_not_touch_test.py` 21/21 and all earlier light suites green; see `GamePlan/110b-do-not-touch-defaults.md`.
 
+## Pass 110c Linux and macOS lists
+
+- **Rules file:** `config/computer-scope-defaults-linux-macos.json` ships beside `config/computer-scope-defaults.json` and holds 128 entries: 12 shared (`SHR-*`), 65 Linux (`L-*`) and 51 macOS (`M-*`). The guard `scripts/do_not_touch.py` picks the list by the running OS through `defaults_path_for(root, os_name)`: Windows uses the pass 110b file unchanged, Linux uses the shared plus `L-*` rules, macOS uses the shared plus `M-*` rules. The new POSIX engine is `scripts/do_not_touch_posix.py`.
+- **Matching:** strictest and most specific first (`BLOCK-ALL` over `BLOCK-CHANGE` over `WARN`); whole compound or recursive command blocked when any part touches a protected target; paths normalised with `~` only to the real current user's home and checked as both raw path and link target; merged `/usr` aliases on Linux and `/private` aliases plus `/System/Volumes/Data` on macOS checked both ways; macOS paths case-insensitive and Linux paths case-sensitive; commands parsed and wrappers unwrapped; wildcards and empty variables checked; secret-bearing files blocked for reads and copies. Approved system binaries still run but cannot bypass a blocked command or give direct file-tool access to a protected tree.
+- **Refusal:** names rule ID, exact target or command, risk, mode and what would break; no bypass is offered. `WARN` rules set `warn` and `needs_confirmation` and ask for a fresh yes to that exact action. Log rows use the same fields and redaction as pass 110b.
+- **Owner file:** `config/computer-scope.json` stays empty in the repo; on Linux and macOS `paths` take POSIX or `~/` paths and only add protection.
+- **Settings:** the Do-not-touch card shows the rules for the running OS read-only, with mode and risk, plus an active-list line (`#scope-active`).
+- **Tests:** `scripts/do_not_touch_test.py` 32/32 (the Linux and macOS cases run as data with the OS name passed in, on Windows too; nothing skipped). Report: `GamePlan/110c-do-not-touch-linux-macos.md`. Missing or unreadable Linux or macOS defaults fail closed with `DEF-APP`.
+
 ## Pass 110 extras
 
 - **Emergency stop:** Esc twice within one second or the big Emergency stop button calls `POST /api/computer/emergency-stop` (the Stop now button also sends the user reason). It releases held keys and buttons, stops the helper and the orchestrator, sets the toggle off and marks the stop as coming from the user. The model receives `The user stopped computer use with the emergency stop; the stop came from the user. Do not continue acting.` The panel and banner state this in plain words.

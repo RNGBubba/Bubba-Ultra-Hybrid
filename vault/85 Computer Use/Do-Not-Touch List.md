@@ -2,7 +2,7 @@
 
 Part: Computer Use. Folder: `85 Computer Use\`.
 
-This note explains the built-in do-not-touch list that ships inside BubbaAI (pass 110b): what it protects, how a refusal works, how the owner adds their own entries, and what the tests prove. Related: [[Computer Use Scope and Stop]], [[FreeDive Computer Use]], [[Settings]], [[Words List]].
+This note explains the built-in do-not-touch list that ships inside BubbaAI (pass 110b for Windows, pass 110c for Linux and macOS): what it protects, how a refusal works, how the owner adds their own entries, and what the tests prove. Related: [[Computer Use Scope and Stop]], [[FreeDive Computer Use]], [[Settings]], [[Words List]].
 
 ## Words used here
 
@@ -15,7 +15,8 @@ This note explains the built-in do-not-touch list that ships inside BubbaAI (pas
 
 ## Where the two lists live
 
-- **Built-in defaults:** `config/computer-scope-defaults.json`. It ships with the app and holds the rule IDs, targets, plain reasons and safety settings. It is protected by `DEF-APP` so the Coding tools cannot change or delete it.
+- **Built-in defaults (Windows):** `config/computer-scope-defaults.json`. It ships with the app and holds the rule IDs, targets, plain reasons and safety settings. It is protected by `DEF-APP` so the Coding tools cannot change or delete it.
+- **Built-in defaults (Linux and macOS):** `config/computer-scope-defaults-linux-macos.json`. It ships beside the Windows file with 128 entries: 12 shared (`SHR-*`, `os: "both"`), 65 Linux (`L-*`) and 51 macOS (`M-*`). Each entry has `id`, `os`, `kind`, `match`, `risk`, `mode`, `why` and `sources`; modes are `BLOCK-ALL`, `BLOCK-CHANGE` or `WARN`, and risks are `critical`, `high` or `medium`. The guard picks the list by the running OS: Windows uses the Windows file, Linux uses the shared plus `L-*` rules, and macOS uses the shared plus `M-*` rules. It is also protected by `DEF-APP` and kept out of the Settings edit catalog.
 - **Owner list:** `config/computer-scope.json`. It ships empty with these lists: `drives`, `folders`, `paths`, `pathPatterns`, `windows`, `processes` and `windowsBoth`. It is also protected by `DEF-APP`.
 - **Union, stricter wins:** the guard loads both files at run time and treats them as one list. If a path is blocked by either list, it is blocked. There are no allow entries.
 - **Fresh install:** the defaults are always on. With an empty owner file, the app still refuses to delete system files, format a disk or shut the PC down.
@@ -51,6 +52,20 @@ Before checking, the guard runs a 12-step normalisation: it unwraps `cmd /c` and
 
 `WIN-TASKMGR`, `WIN-REGEDIT`, `WIN-DISKMGMT`, `WIN-CMD`, `WIN-PS`, `WIN-SECURITY`, `WIN-UAC`, `WIN-APP` and `WIN-ELEVATED` match by process name or path and process ID, with the window title used only as an extra trigger where safe, never alone for the main process rules. `WIN-HOTKEY` blocks dangerous hotkeys such as `Win` key combinations and `Alt+F4`; `WIN-CLIPBOARD` blocks clipboard paste or drag-and-drop into a protected window.
 
+## Linux and macOS rules (pass 110c)
+
+- **Counts:** 128 shipped entries: 12 shared, 65 Linux, 51 macOS. By kind: 80 command, 46 path, 2 process. By mode: 121 `BLOCK-ALL` and 7 `WARN`. By risk: 108 critical, 19 high, 1 medium. Loaded on Linux: 77 shipped rules plus 2 safety rules (`DEF-APP`, `DEF-EVASION`); loaded on macOS: 63 shipped rules plus 2 safety rules. Rules are used exactly as researched: no rule is dropped, renamed, re-moded or softened.
+- **Precedence:** `BLOCK-ALL` over `BLOCK-CHANGE` over `WARN` over allow; within one mode the most specific match wins. Any protected part of a compound or recursive command blocks the whole command before it starts.
+- **Paths:** relative paths, repeated slashes, `.` and `..` are resolved; `~` and `$HOME` expand only to the real current user's home. Both the raw path and the resolved link target are checked, and device and inode are compared when the paths exist. Linux `/bin`, `/sbin`, `/lib` and `/lib64` are checked as both the alias and `/usr/...`; macOS `/etc`, `/tmp` and `/var` are checked as both the alias and `/private/...`; `/System/Volumes/Data/...` is also checked without the Data prefix. macOS paths compare case-insensitively; Linux paths stay case-sensitive.
+- **Commands:** parsed, not string-matched. Arguments are tokenised, variables expanded and wrappers unwrapped: `sudo`, `doas`, `su -c`, `env`, `nohup`, `timeout`, `xargs`, `sh -c`, `bash -c`, `eval`, `find -exec` and `find -delete`, `python -c`, `perl -e`, `osascript`, BusyBox, absolute paths and aliases. A blocked action behind any wrapper stays blocked. Wildcards and an empty variable are checked before a protected root can expand, for example `rm -rf $DIR/*`.
+- **Secrets:** secret-bearing files are blocked for reading and copying too; the refusal log redacts password, token, secret, passphrase, bearer and `curl -u` values.
+- **System binaries:** approved binaries such as `/usr/bin/python3`, `/usr/bin/git` and `/usr/bin/diskutil` still run through the command path, but they do not get direct file-tool access to a protected tree and cannot bypass a blocked command.
+- **WARN rules:** report `warn` and `needs_confirmation`, show the exact path or command and wait for the owner's fresh yes to that exact action; a general yes does not count.
+- **Owner entries on Linux and macOS:** `paths` accept full POSIX paths (`/folder/file`) or `~/file`; relative and malformed entries are ignored with a clear error; `pathPatterns`, `windows`, `processes` and `windowsBoth` also apply. There are still no allow entries.
+- **Settings:** the Do-not-touch card shows the rules for the running OS with ID, plain reason, sample targets, mode and risk, plus a line that names the active list (for example `Active list: Linux rules from config/computer-scope-defaults-linux-macos.json (12 shared rules plus the Linux rules)`).
+- **One rule tension kept as researched:** macOS `M-19` protects `/Users/**` with `BLOCK-ALL`, which also covers the current user's home, so the `WARN` home rules `M-20` and `M-21` are dominated by `M-19` under `/Users` because the strictest rule wins.
+- **Tests:** `scripts/do_not_touch_test.py` 32/32 (21 Windows checks plus 11 Linux and macOS checks run as data with the OS name passed in; nothing skipped). Report: `GamePlan/110c-do-not-touch-linux-macos.md`.
+
 ## What a refusal looks like
 
 1. The guard checks at the earliest point: before FreeDive dispatch, before Keep, before Coding opens or changes a file, and in the Settings scope view.
@@ -69,8 +84,9 @@ By hand, the owner can also edit `config/computer-scope.json`; allowed keys are 
 
 ## Tests and logs
 
-- `scripts/do_not_touch_test.py` (21/21 checks, light: temp folders only, no model, no GPU, no real screen or input). Logs: `logs/pass110b-do-not-touch-test.txt` and `.json`.
-- `GamePlan/110b-do-not-touch-defaults.md` is the full pass report: rule counts, every test result, spec tensions and what could not be confirmed.
+- `scripts/do_not_touch_test.py` (32/32 checks, light: temp folders only, no model, no GPU, no real screen or input). Logs: `logs/pass110b-do-not-touch-test.txt` and `.json`.
+- `GamePlan/110b-do-not-touch-defaults.md` is the Windows pass report: rule counts, every test result, spec tensions and what could not be confirmed.
+- `GamePlan/110c-do-not-touch-linux-macos.md` is the Linux and macOS pass report: the 128 shipped rules, rule and test counts, the spec tension kept as researched, and the by-hand steps.
 - All earlier light suites stay green; see the report table.
 
 ## Links

@@ -28,7 +28,9 @@ import ctypes.wintypes as wt
 import getpass
 import json
 import os
+import posixpath
 import re
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -36,7 +38,57 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OWNER_REL = Path("config") / "computer-scope.json"
 DEFAULT_DEFAULTS_REL = Path("config") / "computer-scope-defaults.json"
+POSIX_DEFAULTS_REL = Path("config") / "computer-scope-defaults-linux-macos.json"
 DEFAULT_LOG_REL = Path("data") / "safety" / "do-not-touch-log.jsonl"
+
+POSIX_OS_VALUES = ("both", "linux", "macos")
+POSIX_KINDS = ("path", "command", "process", "hotkey")
+POSIX_MODES = ("BLOCK-ALL", "BLOCK-CHANGE", "WARN")
+POSIX_RISKS = ("critical", "high", "medium")
+MODE_RANK = {"BLOCK-ALL": 3, "BLOCK-CHANGE": 2, "WARN": 1}
+LINUX_ALIASES = {"/bin": "/usr/bin", "/sbin": "/usr/sbin", "/lib": "/usr/lib", "/lib64": "/usr/lib64"}
+MACOS_ALIASES = {"/etc": "/private/etc", "/tmp": "/private/tmp", "/var": "/private/var"}
+POSIX_WRAPPER_STRIP = ("nohup", "exec", "command", "builtin", "time", "setsid", "unbuffer",
+                       "nice", "ionice", "caffeinate", "stdbuf", "noglob", "nocorrect")
+POSIX_WRAPPER_VALUE_OPTS = {
+    "nice": ("-n",), "ionice": ("-c", "-n", "-p"), "stdbuf": ("-i", "-o", "-e"),
+    "timeout": ("-s", "-k", "--signal", "--kill-after"),
+    "sudo": ("-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-T"),
+    "doas": ("-u", "-C"),
+    "xargs": ("-I", "-n", "-P", "-l", "-s", "-E", "-d", "-L", "-a", "-R"),
+    "env": ("-u", "-C", "-S"),
+}
+POSIX_SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh")
+POSIX_SAFETY_RULES = {
+    "DEF-APP": "The do-not-touch guard files, owner file and refusal log are protected from the AI's own tools.",
+    "DEF-EVASION": "The path could not be checked safely, so the guard fails closed.",
+}
+
+
+def detect_guard_os(os_name=None):
+    """Pick the rule set from an explicit name or the running operating system."""
+    if os_name:
+        v = str(os_name).strip().lower()
+        if v in ("windows", "win", "win32", "nt"):
+            return "windows"
+        if v in ("macos", "mac", "darwin", "osx"):
+            return "macos"
+        if v in ("linux", "gnu/linux", "posix"):
+            return "linux"
+    if os.name == "nt" or sys.platform.startswith("win"):
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
+
+def defaults_path_for(root, os_name=None):
+    """Return the shipped defaults file for the running operating system."""
+    root = Path(root)
+    platform = detect_guard_os(os_name)
+    if platform in ("linux", "macos"):
+        return root / POSIX_DEFAULTS_REL
+    return root / DEFAULT_DEFAULTS_REL
 
 RESERVED_NAMES = frozenset(
     ["CON", "PRN", "AUX", "NUL"] +
@@ -206,7 +258,7 @@ def _is_drive_only(s):
 class Decision:
     def __init__(self, blocked=False, rule_id="", rule_ids=None, source="default", reason="",
                  message="", requested="", normalised="", resolved="", action="", feature="",
-                 command_text="", window_or_process=""):
+                 command_text="", window_or_process="", mode="", risk=""):
         self.blocked = bool(blocked)
         self.ok = not self.blocked
         self.rule_id = rule_id
@@ -221,22 +273,37 @@ class Decision:
         self.feature = feature or ""
         self.command_text = command_text or ""
         self.window_or_process = window_or_process or ""
+        self.mode = mode or ("BLOCK-ALL" if self.blocked else "")
+        self.risk = risk or ""
+        self.warn = bool(self.blocked and self.mode == "WARN")
+        self.needs_confirmation = self.warn
 
     def to_dict(self):
         return {"ok": self.ok, "blocked": self.blocked, "rule_id": self.rule_id,
                 "rule_ids": list(self.rule_ids), "source": self.source, "reason": self.reason,
                 "message": self.message, "requested": self.requested,
                 "normalised": self.normalised, "resolved": self.resolved,
-                "action": self.action, "feature": self.feature}
+                "action": self.action, "feature": self.feature,
+                "mode": self.mode, "risk": self.risk, "warn": self.warn}
 
 
 class DoNotTouchGuard:
     def __init__(self, root=None, defaults_path=None, owner_path=None, log_path=None,
                  env=None, drives=None, known_folders=None, app_pids=None, cwd=None,
-                 extra_app_files=None):
+                 extra_app_files=None, os_name=None, home=None):
         self.root = Path(root) if root else ROOT
         self.config_dir = self.root / "config"
-        self.defaults_path = Path(defaults_path) if defaults_path else self.root / DEFAULT_DEFAULTS_REL
+        self.os_name = detect_guard_os(os_name)
+        self.posix = self.os_name in ("linux", "macos")
+        self._posix = None
+        explicit_defaults = Path(defaults_path) if defaults_path else None
+        if self.posix:
+            if explicit_defaults is None or explicit_defaults.name == DEFAULT_DEFAULTS_REL.name:
+                self.defaults_path = self.root / POSIX_DEFAULTS_REL
+            else:
+                self.defaults_path = explicit_defaults
+        else:
+            self.defaults_path = explicit_defaults if explicit_defaults else self.root / DEFAULT_DEFAULTS_REL
         self.owner_path = Path(owner_path) if owner_path else self.root / DEFAULT_OWNER_REL
         self.log_path = Path(log_path) if log_path else self.root / DEFAULT_LOG_REL
         self.extra_app_files = [Path(p) for p in (extra_app_files or [])]
@@ -255,10 +322,43 @@ class DoNotTouchGuard:
                 pass
         self.owner_errors = []
         self.defaults_error = ""
+        self.owner_rules = []
+        self.owner_entries = {}
+        if self.posix:
+            import do_not_touch_posix as _dnp
+            lower_env = {str(k).lower(): str(v) for k, v in base_env.items() if v is not None}
+            self._posix = _dnp.PosixEngine(self, self.os_name, self.defaults_path,
+                                           home=home, cwd=self.cwd, env=lower_env)
+            self._posix._load_owner()
+            self.defaults = self._posix.defaults
+            self.defaults_error = self._posix.defaults_error
+            self.owner_errors = self._posix.owner_errors
+            self.owner_entries = self._posix.owner_entries
+            self.owner_rules = self._posix.owner_rules
+            self.rules = self._posix.path_rules
+            return
         self._load_definitions()
         self._collect_locations()
         self._build_rules()
         self._load_owner()
+
+    # ---------- helpers for the POSIX engine ----------
+    @staticmethod
+    def json_load(path):
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+
+    @staticmethod
+    def make_decision(blocked=False, rule_id="", rule_ids=None, source="default", reason="",
+                      message="", requested="", normalised="", resolved="", action="", feature="",
+                      command_text="", window_or_process="", mode="", risk=""):
+        return Decision(blocked, rule_id, rule_ids, source, reason, message, requested,
+                        normalised, resolved, action, feature, command_text,
+                        window_or_process, mode=mode, risk=risk)
+
+    def active_list_label(self):
+        if self._posix is not None:
+            return self._posix.active_list_label()
+        return "Active list: Windows rules from config/computer-scope-defaults.json"
 
     # ---------- definitions ----------
     def _load_definitions(self):
@@ -680,6 +780,8 @@ class DoNotTouchGuard:
     # ---------- default view ----------
     def default_rules(self):
         """Read-only list for the Settings page: id, category, reason, sample targets."""
+        if self._posix is not None:
+            return self._posix.default_rules()
         rows = []
         targets = {}
         for r in self.rules:
@@ -732,6 +834,8 @@ class DoNotTouchGuard:
         return rows
 
     def owner_state(self):
+        if self._posix is not None:
+            return self._posix.owner_state()
         return {"entries": {k: list(v) for k, v in self.owner_entries.items()},
                 "rules": [{"id": r.get("id"), "source": "owner", "reason": r.get("reason"),
                            "kind": r.get("kind")} for r in self.owner_rules],
@@ -1128,6 +1232,9 @@ class DoNotTouchGuard:
 
     def check_path(self, path, action="access file", feature="Coding", log=True,
                    base_dir=None, requested_text=None):
+        if self._posix is not None:
+            return self._posix.check_path(path, action=action, feature=feature, log=log,
+                                          base_dir=base_dir, requested_text=requested_text)
         requested = requested_text if requested_text is not None else (path if isinstance(path, str) else str(path))
         if self.defaults_error:
             prim = {"id": "DEF-APP", "reason": self.defaults_error, "source": "default"}
@@ -1228,6 +1335,9 @@ class DoNotTouchGuard:
 
     def check_window(self, title="", process="", pid=None, exe_path="", elevated=False,
                      action="window action", feature="Computer Use", log=True):
+        if self._posix is not None:
+            return self._posix.check_window(title=title, process=process, pid=pid, exe_path=exe_path,
+                                            elevated=elevated, action=action, feature=feature, log=log)
         t = str(title or "").strip()
         tlow = t.casefold()
         pname = self._process_basename(process or exe_path)
@@ -1347,6 +1457,9 @@ class DoNotTouchGuard:
 
     def check_hotkey(self, key, target=None, clipboard=False, action="key press",
                      feature="Computer Use", log=True):
+        if self._posix is not None:
+            return self._posix.check_hotkey(key, target=target, clipboard=clipboard,
+                                            action=action, feature=feature, log=log)
         k = str(key or "").strip().casefold().replace(" ", "")
         if clipboard:
             if target is None:
@@ -1742,6 +1855,8 @@ class DoNotTouchGuard:
         return out
 
     def check_command(self, command, action="run command", feature="Coding", log=True):
+        if self._posix is not None:
+            return self._posix.check_command(command, action=action, feature=feature, log=log)
         requested = command if isinstance(command, str) else " ".join(str(x) for x in (command or []))
         if self.defaults_error:
             prim = {"id": "DEF-APP", "reason": self.defaults_error, "source": "default"}
@@ -1792,6 +1907,8 @@ class DoNotTouchGuard:
 
     # ---------- action text ----------
     def check_action_text(self, text, action="action", feature="Computer Use", log=True):
+        if self._posix is not None:
+            return self._posix.check_action_text(text, action=action, feature=feature, log=log)
         s = str(text or "")
         if not s.strip():
             return Decision(False, "", [], "", "", "", s, s, s, action, feature)
@@ -1832,9 +1949,12 @@ class DoNotTouchGuard:
     @staticmethod
     def _redact(text):
         out = str(text or "")
-        out = re.sub(r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key)\s*[=:]\s*\S+",
+        out = re.sub(r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key|passphrase)\s*[=:]\s*\S+",
                      r"\1=<redacted>", out)
         out = re.sub(r"(?i)(convertto-securestring\s+)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(authorization:\s*bearer\s+)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(--(?:password|passphrase|token|secret)\s+)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(curl\b[^\n]*?\s-u\s+)\S+", r"\1<redacted>", out)
         return out
 
     def _current_user(self):
