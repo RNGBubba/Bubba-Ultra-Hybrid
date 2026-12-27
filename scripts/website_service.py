@@ -138,7 +138,7 @@ BUILTIN_COMMANDS = {
     "review": ("Ask Bubba to review the current work", "prompt",
                "Review the current work carefully. List what is wrong, what is missing and what to check next. "
                "Give a short, plain answer."),
-    "clear": ("Clear this chat", "action", "Clear this chat."),
+    "clear": ("Clear the chat messages (keep model, reasoning, tool and project picks)", "action", "Clear the chat messages only. Keep the model, reasoning, tool and project picks."),
     "compact": ("Summarise the chat so far", "prompt",
                 "Summarise our conversation so far in short bullet points. Keep the facts, decisions and open "
                 "tasks that matter for the next message."),

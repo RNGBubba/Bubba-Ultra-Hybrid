@@ -323,6 +323,29 @@ out.leading_name_args = lead && lead.name === 'plan' && lead.args === 'ship it';
 out.leading_mid_message_null = ctx.cmdLeading('please /new') === null;
 out.fill_args = ctx.cmdFillText(list[2], 'ship it') === 'Make a short step-by-step plan.\n\nship it';
 out.fill_no_args = ctx.cmdFillText(list[2], '') === 'Make a short step-by-step plan.';
+const builtinNames = ['new','model','plan','review','clear','compact','rename','help'];
+const mixCase = s => s.split('').map((ch, i) => i % 2 ? ch.toUpperCase() : ch).join('');
+const caseForms = n => ['/' + n, '/' + n.toUpperCase(), '/' + mixCase(n)];
+out.leading_case_all_without_args = builtinNames.every(n => caseForms(n).every(t => {
+  const h = ctx.cmdLeadingMatch(list, t);
+  return !!(h && h.name === n && h.args === '' && h.cmd && h.cmd.name === n);
+}));
+out.leading_case_all_with_args = builtinNames.every(n => caseForms(n).every(t => {
+  const h = ctx.cmdLeadingMatch(list, t + ' my task');
+  return !!(h && h.name === n && h.args === 'my task' && h.cmd && h.cmd.name === n);
+}));
+out.leading_unknown_any_case = ['/zzz','/ZZZ','/ZzZ','/zzz my task','/ZZZ my task','/ZzZ my task'].every(t => {
+  const h = ctx.cmdLeadingMatch(list, t);
+  const k = ctx.cmdKeyResult('Enter', {value: t, commands: list, active: -1});
+  return h === null && !k.handled && !k.run && !k.fill && !k.complete && !k.skill;
+});
+const picks = {model:'endpoint:one:remote-a', reasoning:'high', tool:'all', project_id:'proj-1', acceptance:'auto'};
+const cleared = ctx.cmdAfterClear(picks);
+out.clear_keeps_picks_clears_chat = !!(cleared && cleared.chatId === null && cleared.chatPin === null
+  && JSON.stringify(cleared.chatVotes || {}) === '{}' && Array.isArray(cleared.history) && cleared.history.length === 0
+  && cleared.picks && cleared.picks.model === picks.model && cleared.picks.reasoning === picks.reasoning
+  && cleared.picks.tool === picks.tool && cleared.picks.project_id === picks.project_id
+  && cleared.picks.acceptance === picks.acceptance);
 console.log(JSON.stringify(out));
 ''', encoding="utf-8")
     proc = subprocess.run([node, str(harness), str(app_js_path)], capture_output=True, text=True, timeout=30)
@@ -475,6 +498,17 @@ def main():
             missing = {k: node_res.get(k) for k in expected_node if node_res.get(k) is not True}
             ck(checks, "command_core_node_harness", not missing, {"bad": missing, "all": node_res})
             res["node_checks"] = len(expected_node)
+        ck(checks, "command_case_insensitive_all_builtins",
+           bool(node_res) and node_res.get("leading_case_all_without_args") is True
+           and node_res.get("leading_case_all_with_args") is True,
+           {"without_args": (node_res or {}).get("leading_case_all_without_args"),
+            "with_args": (node_res or {}).get("leading_case_all_with_args")})
+        ck(checks, "clear_command_keeps_picks_clears_messages",
+           bool(node_res) and node_res.get("clear_keeps_picks_clears_chat") is True,
+           {"clear_keeps_picks_clears_chat": (node_res or {}).get("clear_keeps_picks_clears_chat")})
+        ck(checks, "unknown_command_case_falls_through",
+           bool(node_res) and node_res.get("leading_unknown_any_case") is True,
+           {"leading_unknown_any_case": (node_res or {}).get("leading_unknown_any_case")})
 
         # ---------- commands API and files ----------
         st_cm, cm, _h = c.req("GET", "/api/commands")
@@ -490,6 +524,14 @@ def main():
            and kinds.get("help") == "action" and kinds.get("plan") == "prompt"
            and kinds.get("review") == "prompt" and kinds.get("compact") == "prompt",
            {"names": names, "kinds": kinds})
+        clear_cmd = next((x for x in cmds if x.get("name") == "clear"), {})
+        clear_hint = (clear_cmd.get("hint") or "").lower()
+        clear_inst = (clear_cmd.get("instructions") or "").lower()
+        ck(checks, "clear_help_text_and_wiring",
+           "messages" in clear_hint and "keep" in clear_hint
+           and "messages" in clear_inst and "keep" in clear_inst
+           and all(s in app_js for s in ("clearChatKeepPicks", "cwClearCodingChat", "cmdLeadingMatch", "cmdAfterClear")),
+           {"hint": clear_cmd.get("hint"), "instructions": clear_cmd.get("instructions")})
         cmd_files = sorted(p.name for p in (TEST_DATA / "commands").glob("*.md"))
         ck(checks, "builtin_command_files_seeded",
            all(f"{n}.md" in cmd_files for n in BUILTINS)
@@ -545,14 +587,23 @@ def main():
         # Pass 122: pass 118 made unknown slash commands go as plain messages.
         # Prove the live chat route accepts one instead of running a command.
         FakeModel.calls = []
-        FakeModel.script = [{"content": "Plain slash reply."}]
-        st_us, rep_us = c.post("/api/chat", {"message": "/zzz not a command", "model": "bubba-4b",
-                                            "tool": "none", "reasoning": "auto"})
-        sent_us = FakeModel.calls[-1]["body"] if FakeModel.calls else {}
+        plain_msgs = ["/zzz not a command", "/ZZZ not a command", "/ZzZ not a command"]
+        FakeModel.script = [{"content": f"Plain slash reply {i}."} for i in range(len(plain_msgs))]
+        plain_statuses = []
+        plain_sent_ok = []
+        plain_replies = []
+        for m in plain_msgs:
+            st_us, rep_us = c.post("/api/chat", {"message": m, "model": "bubba-4b",
+                                                "tool": "none", "reasoning": "auto"})
+            plain_statuses.append(st_us)
+            plain_replies.append(rep_us.get("reply"))
+            sent_us = FakeModel.calls[-1]["body"] if FakeModel.calls else {}
+            plain_sent_ok.append(m in json.dumps(sent_us, ensure_ascii=False))
         ck(checks, "unknown_slash_message_plain_chat",
-           st_us == 200 and rep_us.get("reply") == "Plain slash reply."
-           and "/zzz not a command" in json.dumps(sent_us, ensure_ascii=False),
-           {"status": st_us, "reply": rep_us.get("reply"), "sent": str(sent_us)[:300]})
+           all(s == 200 for s in plain_statuses)
+           and all(r == f"Plain slash reply {i}." for i, r in enumerate(plain_replies))
+           and all(plain_sent_ok),
+           {"statuses": plain_statuses, "replies": plain_replies, "sent_ok": plain_sent_ok})
 
         # ---------- Tools: Auto and All in 02 Chat ----------
         FakeModel.calls = []

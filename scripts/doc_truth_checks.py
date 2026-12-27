@@ -89,7 +89,7 @@ DOC_TEST_COUNTS = {
     "website_mcp_test.py": (27, 27),
     "freedive_runtime_test.py": (8, 8),
     "website_history_test.py": (44, 44),
-    "website_commands_test.py": (47, 47),
+    "website_commands_test.py": (51, 51),
 }
 
 

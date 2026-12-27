@@ -311,9 +311,29 @@ function cmdFillText(cmd, args) {
 function cmdLeading(text) {
   const t = String(text || '').trim();
   if (!t.startsWith('/')) return null;
-  const m = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(t);
+  const m = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(t);
   if (!m) return null;
-  return { name: m[1], args: (m[2] || '').trim() };
+  return { name: m[1].toLowerCase(), args: (m[2] || '').trim() };
+}
+function cmdLeadingMatch(commands, text) {
+  const lead = cmdLeading(text);
+  if (!lead) return null;
+  const cmd = (commands || []).find(c => c && String(c.name || '').toLowerCase() === lead.name);
+  if (!cmd) return null;
+  return { cmd, name: cmd.name, args: lead.args };
+}
+function cmdAfterClear(picks) {
+  const p = picks || {};
+  return {
+    chatId: null, chatPin: null, chatVotes: {}, history: [],
+    picks: {
+      model: p.model === undefined ? 'auto' : p.model,
+      reasoning: p.reasoning === undefined ? 'auto' : p.reasoning,
+      tool: p.tool === undefined ? 'auto' : p.tool,
+      project_id: p.project_id === undefined ? '' : p.project_id,
+      acceptance: p.acceptance === undefined ? 'ask' : p.acceptance
+    }
+  };
 }
 function cmdKeyResult(key, ctx) {
   const value = String((ctx && ctx.value) || '');
@@ -526,7 +546,6 @@ async function cmdRename(tab, title) {
   }
 }
 function cmdSetModel(tab, value) {
-  const sel = cmdEl(tab, tab === 'chat' ? 'input' : 'input') ? null : null;
   const modelSel = document.getElementById(tab === 'chat' ? 'chat-model' : 'cw-chat-model');
   if (!modelSel) return false;
   const want = String(value || '').trim().toLowerCase();
@@ -553,9 +572,14 @@ function cmdRunAction(tab, name, args, cmdObj) {
     return true;
   }
   if (cmd.kind === 'action') {
-    if (name === 'new' || name === 'clear') {
+    if (name === 'new') {
       if (input) input.value = '';
       if (tab === 'chat') startNewChat(); else cwNewCodingChat();
+      return true;
+    }
+    if (name === 'clear') {
+      if (input) input.value = '';
+      if (tab === 'chat') clearChatKeepPicks(); else cwClearCodingChat();
       return true;
     }
     if (name === 'model') {
@@ -584,23 +608,22 @@ function cmdRunAction(tab, name, args, cmdObj) {
   return true;
 }
 function handleLeadingCommand(tab, text) {
-  const lead = cmdLeading(text);
-  if (!lead) return false;
-  const cmd = menuCommandsAndSkills().find(c => c.name === lead.name);
-  if (!cmd) return false;
+  const hit = cmdLeadingMatch(menuCommandsAndSkills(), text);
+  if (!hit) return false;
+  const cmd = hit.cmd;
   if (cmd.kind === 'skill') {
     const input = cmdEl(tab, 'input');
-    if (input) input.value = lead.args || '';
+    if (input) input.value = hit.args || '';
     attachSkill(tab, cmd.id || cmd.name);
     return true;
   }
-  if (cmd.kind === 'action' && (lead.name === 'model' || lead.name === 'rename') && !lead.args) {
+  if (cmd.kind === 'action' && (hit.name === 'model' || hit.name === 'rename') && !hit.args) {
     const input = cmdEl(tab, 'input');
-    if (input) { input.value = '/' + lead.name + ' '; input.focus(); }
+    if (input) { input.value = '/' + hit.name + ' '; input.focus(); }
     cmdClose(tab);
     return true;
   }
-  cmdRunAction(tab, cmd.name, lead.args, cmd);
+  cmdRunAction(tab, cmd.name, hit.args, cmd);
   return true;
 }
 async function loadCommands() {
@@ -2656,7 +2679,32 @@ async function sendChat(message, toolOverride) {
 }
 
 function clearChat() {
-  startNewChat();
+  clearChatKeepPicks();
+}
+function clearChatKeepPicks() {
+  if (state.busy) return;
+  const picks = {
+    model: ($('#chat-model') || {}).value || 'auto',
+    reasoning: ($('#chat-reasoning') || {}).value || 'auto',
+    tool: ($('#chat-tool') || {}).value || 'auto',
+    project_id: ($('#chat-project') || {}).value || ''
+  };
+  const next = cmdAfterClear(picks);
+  state.chatId = next.chatId;
+  state.chatPin = next.chatPin;
+  state.chatVotes = next.chatVotes;
+  state.history = next.history;
+  resetChatBox();
+  histApplySelect('chat-model', next.picks.model, next.picks.model);
+  histApplySelect('chat-reasoning', next.picks.reasoning, next.picks.reasoning);
+  histApplySelect('chat-tool', next.picks.tool, next.picks.tool);
+  const projSel = $('#chat-project');
+  if (projSel) projSel.value = next.picks.project_id;
+  const recent = $('#chat-recent');
+  if (recent) recent.value = '';
+  renderChatHist();
+  setChatStatus('Ready. Chat cleared. Picks kept.', '');
+  updateChatModelNote();
 }
 
 /* ---------------- Fine-tuner ---------------- */
@@ -8168,6 +8216,33 @@ function cwNewCodingChat() {
   renderCwHist();
   const note = cwEl('cw-chat-note');
   if (note) { note.textContent = 'New chat.'; note.classList.remove('is-error'); }
+}
+function cwClearCodingChat() {
+  if (CW.chatBusy) return;
+  const picks = {
+    model: (cwEl('cw-chat-model') || {}).value || 'auto',
+    reasoning: (cwEl('cw-chat-thinking') || {}).value || 'medium',
+    tool: (cwEl('cw-chat-tool') || {}).value || 'auto',
+    acceptance: (cwEl('cw-chat-acceptance') || {}).value || 'ask',
+    project_id: CW.current ? CW.current.id : ''
+  };
+  const next = cmdAfterClear(picks);
+  CW.chatId = next.chatId;
+  CW.chatPin = next.chatPin;
+  CW.chatVotes = next.chatVotes;
+  CW.chatHistory = next.history;
+  CW.chatLastContext = null;
+  cwResetCodingChatBox();
+  cwRenderContextDetails();
+  cwSetSelectValue('cw-chat-model', next.picks.model);
+  cwSetSelectValue('cw-chat-tool', next.picks.tool);
+  cwSetSelectValue('cw-chat-acceptance', next.picks.acceptance);
+  cwSetSelectValue('cw-chat-thinking', next.picks.reasoning);
+  cwUpdateModeBadge();
+  cwUpdateReasoningHint();
+  renderCwHist();
+  const note = cwEl('cw-chat-note');
+  if (note) { note.textContent = 'Chat cleared. Picks kept.'; note.classList.remove('is-error'); }
 }
 function cwSetSelectValue(id, value) {
   const sel = cwEl(id);
