@@ -773,6 +773,12 @@ class CodingWorkspace:
         target = parent_real / name
         if not self._inside(str(target), str(parent_real)):
             raise ValueError("new project folder must stay inside the parent folder")
+        # Pass 118: refuse a protected parent before creating any folder or record.
+        for check in (str(parent_real), str(target)):
+            dec = self.guard.check_path(check, action="create project", feature="Coding")
+            if dec.blocked:
+                raise ValueError("This folder is protected (do-not-touch rule " + str(dec.rule_id)
+                                 + "). Pick another parent folder.")
         with self._lock:
             rows = self._load_projects()
             if os.path.exists(target):
@@ -821,6 +827,10 @@ class CodingWorkspace:
         if not path.exists() or not path.is_dir():
             raise ValueError(f"folder does not exist: {path}")
         canon = str(Path(os.path.realpath(str(path))))
+        dec = self.guard.check_path(canon, action="open project folder", feature="Coding")
+        if dec.blocked:
+            raise ValueError("This folder is protected (do-not-touch rule " + str(dec.rule_id)
+                             + "). Pick another folder.")
         with self._lock:
             rows = self._load_projects()
             ts = now_iso()

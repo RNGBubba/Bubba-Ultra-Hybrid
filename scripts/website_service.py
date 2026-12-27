@@ -3141,7 +3141,9 @@ class WebsiteService:
             if res["status"] == 200:
                 break
         if res["status"] is None:
-            raise UpstreamError(f"endpoint did not answer at {base_url} ({res['error']})")
+            self.log(f"endpoint models fetch failed url={base_url} detail={res['error']}")
+            raise UpstreamError(f"The server at {base_url} did not answer. Check that it is running "
+                                f"and that the address and port are right.")
         if res["status"] != 200 or not isinstance(res["body"], dict):
             raise UpstreamError(f"endpoint model list returned HTTP {res['status']}")
         ids = []

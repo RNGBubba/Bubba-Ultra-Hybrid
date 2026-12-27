@@ -13,6 +13,8 @@ const MODEL_INFO = {
   'bubba-9b-long': { label: 'Bubba 9B (Ornith) · long', ctx: '256k', mode: 'Mode C', group: 'ornith-long', role: 'Long coding alone, MTP off' }
 };
 const MODEL_ORDER = ['bubba-4b', 'bubba-slot', 'bubba-4b-256k', 'bubba-slot-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'];
+// Pass 118: helper slots stay on the Models page but are not chat picks.
+const HELPER_MODEL_IDS = ['bubba-slot', 'bubba-slot-256k'];
 const SERVICE_META = {
   memory: {
     title: 'Memory', sub: 'port 8084 · six tiers + graph',
@@ -330,7 +332,7 @@ function cmdKeyResult(key, ctx) {
     return { handled: true, close: true, complete: '/' + c.name + (args ? ' ' + args : ' ') };
   }
   if (key === 'Enter') {
-    if (!matches.length || active < 0) return { handled: true };
+    if (!matches.length || active < 0) return { handled: false };
     const c = matches[active];
     const lead = cmdLeading(value);
     const args = lead && lead.name === c.name ? lead.args : '';
@@ -727,9 +729,10 @@ function modelPlainName(id) {
   return id;
 }
 function populateModelSelects() {
-  const localIds = (state.localModels && state.localModels.length)
+  const localIds = ((state.localModels && state.localModels.length)
     ? state.localModels.slice()
-    : ['bubba-4b', 'bubba-4b-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'];
+    : ['bubba-4b', 'bubba-4b-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'])
+    .filter(id => !HELPER_MODEL_IDS.includes(id));
   const endpoints = state.endpoints || [];
   for (const [selId, defaultModel] of [['chat-model', 'auto'], ['cw-chat-model', 'bubba-4b-coding']]) {
     const sel = document.getElementById(selId);
@@ -998,7 +1001,7 @@ function syncTabFromHash() {
   }
   selectTab(legacy || name, { scrollTop: !legacy });
   if (legacy) openSettingsPage(legacy);
-  if (!raw) history.replaceState({ tab: name }, '', '#' + name);
+  if (!raw) history.replaceState({ tab: name }, '', location.pathname + location.search);
   const lost = before && before !== document.body && (
     before.closest('[hidden]') ||
     (before.getAttribute('role') === 'tab' && before.getAttribute('aria-selected') !== 'true')
@@ -1058,6 +1061,9 @@ function initTabs() {
   window.addEventListener('popstate', syncTabFromHash);
   window.addEventListener('hashchange', syncTabFromHash);
   syncTabFromHash();
+  // Pass 118: first Tab must start at the top of the page, not on the overview panel.
+  const ae = document.activeElement;
+  if (ae && ae.classList && ae.classList.contains('tab-panel')) ae.blur();
 }
 
 /* ---------------- Status rendering ---------------- */
@@ -1231,6 +1237,7 @@ function renderModels(swap, models, runningIds) {
 
   const unload = $('#unload-btn');
   unload.disabled = !(swap.online && runningIds.length);
+  unload.title = unload.disabled ? 'No models are loaded, so there is nothing to unload.' : 'Unload every loaded model from llama-swap';
   if (!state.unloadArmed) unload.textContent = 'Unload llama-swap models';
 }
 
@@ -2416,6 +2423,7 @@ async function histSearch(tab) {
     list.hidden = false;
     if (more) more.hidden = tab === 'coding' ? !(CW.histHasMore) : !CHAT_HIST.hasMore;
     if (tab === 'coding') renderCwHist(); else renderChatHist();
+    histNote(p + '-note', q ? 'Type at least 2 letters to search.' : '');
     return;
   }
   list.hidden = true;
@@ -2586,6 +2594,7 @@ async function sendChat(message, toolOverride) {
   const text = String(message || '').trim();
   if (!text) return;
   if (handleLeadingCommand('chat', text)) return;
+  cmdClose('chat');
   const model = $('#chat-model').value || 'auto';
   const toolSel = toolOverride || $('#chat-tool').value;
   const reasoning = ($('#chat-reasoning') || {}).value || 'auto';
@@ -6315,6 +6324,17 @@ function bindEvents() {
   if (keyNew) keyNew.addEventListener('click', handleServingKeyNew);
   const keyCopy = $('#key-copy');
   if (keyCopy) keyCopy.addEventListener('click', () => copyServingField('key-field', 'key-copy', 'API key copied.'));
+  const keyShow = $('#key-show');
+  if (keyShow) keyShow.addEventListener('click', () => {
+    const field = $('#key-field');
+    if (!field) return;
+    const show = field.type === 'password';
+    field.type = show ? 'text' : 'password';
+    keyShow.textContent = show ? 'Hide' : 'Show';
+    keyShow.setAttribute('aria-pressed', show ? 'true' : 'false');
+    keyShow.setAttribute('aria-label', show ? 'Hide API key' : 'Show API key');
+    field.setAttribute('aria-label', show ? 'Your API key' : 'Your API key, hidden');
+  });
   const epCopy = $('#fd-endpoint-copy');
   if (epCopy) epCopy.addEventListener('click', () => copyServingField('fd-endpoint', 'fd-endpoint-copy', 'Base URL copied.'));
   const killBtn = $('#kill-website');
@@ -8191,6 +8211,7 @@ async function cwSendCodingChat() {
   const text = String(input ? input.value : '').trim();
   if (!text) return;
   if (handleLeadingCommand('coding', text)) return;
+  cmdClose('coding');
   const model = (cwEl('cw-chat-model') || {}).value || 'bubba-4b-coding';
   const tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
   const acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
@@ -9066,9 +9087,10 @@ function fillAgentModelSelect(sel, current) {
   sel.textContent = '';
   sel.append(el('option', { value: 'auto' }, 'Auto'));
   const local = (state.agentModels && state.agentModels.local) || [];
-  if (local.length) {
+  const localPicks = local.filter(m => !HELPER_MODEL_IDS.includes(m));
+  if (localPicks.length) {
     const grp = el('optgroup', { label: 'Local models' });
-    for (const m of local) grp.append(el('option', { value: m }, m));
+    for (const m of localPicks) grp.append(el('option', { value: m }, m));
     sel.append(grp);
   }
   for (const ep of ((state.agentModels && state.agentModels.endpoints) || [])) {
@@ -9090,7 +9112,10 @@ function fillAgentPickers() {
     sel.textContent = '';
     sel.append(el('option', { value: '' }, 'None'));
     for (const a of (state.agents || [])) {
-      sel.append(el('option', { value: a.id }, a.name + ' · ' + a.role));
+      const role = String(a.role || '').trim();
+      const label = (role && role.toLowerCase() !== String(a.name || '').trim().toLowerCase())
+        ? a.name + ' · ' + role : a.name;
+      sel.append(el('option', { value: a.id }, label));
     }
     const vals = Array.from(sel.options).map(o => o.value);
     sel.value = vals.includes(keep) ? keep : '';
@@ -9109,7 +9134,7 @@ function renderAgentsList() {
     btn.append(
       el('span', { class: 'agents-row-top' },
         el('strong', {}, a.name),
-        a.is_template ? el('span', { class: 'agents-bang', title: 'Still on template text' }, '!') : null),
+        a.is_template ? el('span', { class: 'agents-bang', title: 'Not customized yet — edit this text and press Save to make it yours' }, '!') : null),
       el('span', { class: 'agents-row-role' }, a.role),
       el('span', { class: 'agents-row-meta' }, (a.model || 'auto') + ' · ' + (a.reasoning || 'medium'))
     );
@@ -9140,6 +9165,8 @@ function renderAgentEditor() {
     if (roleInput) roleInput.value = '';
     if (jobEl) jobEl.textContent = 'The Agent Hub has no agents. Chat and coding use the current model and built-in template.';
     if (tag) tag.hidden = true;
+    const hint0 = document.getElementById('agents-template-hint');
+    if (hint0) hint0.hidden = true;
     if (textEl) textEl.value = '';
     if (chatName) chatName.textContent = 'no agent';
     return;
@@ -9149,6 +9176,8 @@ function renderAgentEditor() {
   if (roleInput) roleInput.value = a.role || '';
   if (jobEl) jobEl.textContent = a.job || '';
   if (tag) tag.hidden = !a.is_template;
+  const hint = document.getElementById('agents-template-hint');
+  if (hint) hint.hidden = !a.is_template;
   if (textEl) textEl.value = a.text || '';
   if (pathEl) pathEl.textContent = 'agents/' + a.id + '/agents.md';
   fillAgentModelSelect(modelSel, a.model);
@@ -9257,20 +9286,27 @@ function initAgents() {
     } catch (e) { agentNote(e.message || 'Save failed', true); }
   });
   const reset = document.getElementById('agents-reset');
-  if (reset) reset.addEventListener('click', async () => {
+  if (reset) reset.addEventListener('click', () => {
     const a = agentById(state.agentSelected);
     if (!a) return;
-    try {
-      const res = await fetchJson('/api/agents/reset', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id })
-      });
-      state.agents = res.agents || [];
-      applyAgentListMeta(res);
-      agentNote(res.note || 'Reset to template.');
-      showToast('Agent reset to template.');
-      renderAgentsList();
-      renderAgentEditor();
-    } catch (e) { agentNote(e.message || 'Reset failed', true); }
+    cwOpenConfirm({
+      title: 'Reset this agent to the shipped template?',
+      text: 'This replaces ' + a.name + '’s text with the shipped template. Your edits are lost.',
+      okLabel: 'Reset to template',
+      onOk: async () => {
+        try {
+          const res = await fetchJson('/api/agents/reset', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id })
+          });
+          state.agents = res.agents || [];
+          applyAgentListMeta(res);
+          agentNote(res.note || 'Reset to template.');
+          showToast('Agent reset to template.');
+          renderAgentsList();
+          renderAgentEditor();
+        } catch (e) { agentNote(e.message || 'Reset failed', true); }
+      }
+    });
   });
   const clear = document.getElementById('agents-chat-clear');
   if (clear) clear.addEventListener('click', () => {
@@ -9317,9 +9353,11 @@ function initAgents() {
       if (res.fallback) showToast('Agent Hub fallback used.', true);
       loadUsage();
     } catch (e) {
-      rows.push({ role: 'assistant', name: a.name, content: e.message || 'Agent chat failed', meta: 'error' });
-      if (metaEl) metaEl.textContent = e.message || 'Agent chat failed';
+      const msg = e.message || 'Agent chat failed';
+      rows.push({ role: 'assistant', name: a.name, content: msg, meta: 'not sent · error' });
+      if (metaEl) metaEl.textContent = 'Not sent: ' + msg;
       renderAgentChat();
+      showToast('Agent chat failed: ' + msg, true);
     }
   });
 }
@@ -9328,10 +9366,10 @@ function applyAgentListMeta(res) {
   const badge = document.getElementById('agents-badge');
   if (badge) badge.hidden = !res.badge;
   const cnt = document.getElementById('agents-template-count');
-  if (cnt) cnt.textContent = res.template_count ? res.template_count + ' on template text' : 'All edited';
+  if (cnt) cnt.textContent = res.template_count ? res.template_count + ' not customized yet' : 'All customized';
   const sum = document.getElementById('agents-summary');
   if (sum) sum.textContent = (res.available ? (res.agents || []).length + ' agents ready · ' : 'No agents · ') +
-    ((res.template_count || 0) + ' still on template text');
+    ((res.template_count || 0) + ' not customized yet');
 }
 
 async function loadAgents() {
@@ -11040,12 +11078,18 @@ async function computerCarryOn(tab) {
 }
 
 async function computerSaveLog(tab) {
+  const pre = computerPrefix(tab);
+  const log = document.getElementById(pre + '-computer-log');
+  if (log && !log.querySelector('.computer-log-row')) {
+    showToast('No computer actions to save yet.');
+    return;
+  }
   try {
     const res = await fetchJson('/api/computer/log/save', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: computerChatId(tab) })
     });
-    showToast('Action log saved to a text file: ' + (res.path || res.file || 'ok'));
+    showToast('Action log saved: ' + (res.file || 'text file'));
     await computerRefresh(tab);
   } catch (e) {
     showToast(e.message || 'Could not save the action log', true);
@@ -11068,6 +11112,10 @@ function initComputerPanel() {
     const save = document.getElementById(pre + '-computer-log-save');
     if (save) save.addEventListener('click', () => computerSaveLog(tab));
   }
+  const emptyBrowser = document.getElementById('cw-empty-browser');
+  if (emptyBrowser) emptyBrowser.addEventListener('click', () => browserToggle('coding'));
+  const emptyComputer = document.getElementById('cw-empty-computer');
+  if (emptyComputer) emptyComputer.addEventListener('click', () => computerToggle('coding'));
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;
     if (state.activeTab === 'chat') computerRefresh('chat');

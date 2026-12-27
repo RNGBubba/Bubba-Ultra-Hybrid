@@ -387,11 +387,13 @@ class _HttpTransport:
             reason = getattr(e, "reason", e)
             if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
                 raise McpError(f"Tool server {self.name!r} timed out after {timeout:g}s")
-            raise McpError(f"Tool server {self.name!r} could not be reached at {self.url}: {reason}")
+            raise McpError(f"Tool server {self.name!r} did not answer at {self.url}. "
+                           "Check that it is running and that the address and port are right.")
         except TimeoutError:
             raise McpError(f"Tool server {self.name!r} timed out after {timeout:g}s")
-        except OSError as e:
-            raise McpError(f"Tool server {self.name!r} could not be reached at {self.url}: {e}")
+        except OSError:
+            raise McpError(f"Tool server {self.name!r} did not answer at {self.url}. "
+                           "Check that it is running and that the address and port are right.")
 
     @staticmethod
     def _from_sse(body, req_id):

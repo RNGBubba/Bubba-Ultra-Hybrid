@@ -660,16 +660,6 @@
         </form>
       </dialog>
 
-      <dialog id="cw-confirm-dialog" class="cw-dialog" aria-labelledby="cw-confirm-title">
-        <div class="cw-dialog-body">
-          <h3 id="cw-confirm-title">Delete file?</h3>
-          <p id="cw-confirm-text" class="cw-dialog-text"></p>
-          <div class="cw-dialog-actions">
-            <button id="cw-confirm-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
-            <button id="cw-confirm-ok" class="btn btn-danger btn-sm" type="button">Delete</button>
-          </div>
-        </div>
-      </dialog>
 
       <dialog id="cw-new-dialog" class="cw-dialog cw-dialog-wide" aria-labelledby="cw-new-title">
         <div class="cw-dialog-body">
@@ -1664,6 +1654,18 @@
       <div class="kill-dialog-actions">
         <button id="kill-cancel" class="btn" type="button">Cancel</button>
         <button id="kill-confirm" class="btn btn-danger" type="button">Kill website</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Pass 118: shared confirm dialog moved out of Coding so Agents can use it too. -->
+  <dialog id="cw-confirm-dialog" class="cw-dialog" aria-labelledby="cw-confirm-title">
+    <div class="cw-dialog-body">
+      <h3 id="cw-confirm-title">Delete file?</h3>
+      <p id="cw-confirm-text" class="cw-dialog-text"></p>
+      <div class="cw-dialog-actions">
+        <button id="cw-confirm-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+        <button id="cw-confirm-ok" class="btn btn-danger btn-sm" type="button">Delete</button>
       </div>
     </div>
   </dialog>

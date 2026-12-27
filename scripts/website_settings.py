@@ -986,7 +986,9 @@ class SettingsStore:
 
     def _apply_reset(self, rid, file, key, default):
         doc = self._read_doc(file)
-        err = validate_value(file, key, default, _get_path(doc, key))
+        # Pass 118: validate the default against its own saved shape, not the value
+        # a user last saved, so a whole number in a float setting can still reset.
+        err = validate_value(file, key, default, default)
         if err:
             raise ValueError("saved default is not valid: " + err)
         _set_path(doc, key, default)
@@ -1021,8 +1023,8 @@ class SettingsStore:
         if isinstance(raw, str):
             try:
                 data = json.loads(raw)
-            except Exception as e:
-                raise ValueError(f"import text is not valid JSON: {e}")
+            except Exception:
+                raise ValueError("That file is not valid JSON. Check that you picked a settings export file.")
         elif isinstance(raw, dict):
             data = raw
         else:
@@ -1199,11 +1201,17 @@ class SettingsStore:
             if body["model"].strip() not in models:
                 models.append(body["model"].strip())
         if not models:
+            m_port = re.match(r"^https?://(?:127\.0\.0\.1|localhost):(\d+)(?:/|$)", base_url.lower())
+            if m_port and not _local_port_open(int(m_port.group(1)), timeout=0.2):
+                raise ValueError("No local server answered on port " + m_port.group(1)
+                                 + ". Start it first, or type a model id and add it again.")
             try:
                 got = self.service.fetch_endpoint_models({"base_url": base_url})
                 models = [str(x) for x in (got.get("models") or []) if str(x).strip()]
             except Exception as e:
-                raise ValueError(f"could not read the model list from {base_url}: {e}")
+                raise ValueError(f"The server at {base_url} did not answer with a model list. "
+                                 "Check that it is running and that the address and port are right, "
+                                 "or type a model id and add it again.")
         if not models:
             raise ValueError("the server returned no model ids; type a model id and add it again")
         res = self.service.save_endpoint({"name": name, "base_url": base_url, "models": models})
