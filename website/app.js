@@ -103,6 +103,10 @@ const state = {
   activeTab: null,
   folders: null,
   commands: [],
+  mcpServers: [],
+  mcpSelected: null,
+  mcpConfigFile: '',
+  mcpTest: {},
   endpoints: [],
   endpointModels: [],
   localModels: [],
@@ -1737,6 +1741,7 @@ function appendAssistantMessage(res, opts = {}) {
     msg.append(wrap);
   }
   if (!res.error) appendFreediveExtras(msg, res);
+  if (!res.error) appendMcpExtras(msg, res);
   if (!res.error) {
     const bits = [];
     if (res.model) bits.push(res.model_source === 'endpoint' ? `${res.endpoint_name || 'endpoint'} / ${res.model}` : res.model);
@@ -9228,6 +9233,56 @@ function renderSettings(data) {
   fillPresetButtons(data && data.presets);
 }
 
+/* ---------------- Pass 108: MCP tool servers ---------------- */
+
+async function mcpSettle(id, action, row) {
+  const label = row.querySelector('.mcp-pending-text');
+  const btns = row.querySelectorAll('button');
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    const url = action === 'keep' ? '/api/mcp/keep' : '/api/mcp/undo';
+    const res = await fetchJson(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    if (label) {
+      if (action === 'keep') {
+        const out = res.result || {};
+        const srv = out.server_name || out.server || 'tool server';
+        const text = out.result ? ' Result: ' + String(out.result).slice(0, 240) : '';
+        label.textContent = 'Tool: ran on ' + srv + '.' + text;
+      } else {
+        label.textContent = 'Tool: denied. It did not run.';
+      }
+    }
+    btns.forEach(b => b.remove());
+  } catch (e) {
+    btns.forEach(b => { b.disabled = false; });
+    if (label) label.textContent = 'Tool: ' + (e.message || 'approval failed');
+  }
+}
+
+function appendMcpExtras(msg, res) {
+  const rows = Array.isArray(res.mcp_pending) ? res.mcp_pending : [];
+  for (const c of rows) {
+    if (!c || c.kind !== 'mcp' || c.state !== 'pending') continue;
+    const row = el('div', { class: 'mcp-pending' });
+    row.dataset.approvalId = c.id;
+    const srv = c.server_name || c.server || 'tool server';
+    row.append(el('span', { class: 'mcp-pending-text' },
+      'Tool: ' + (c.tool || 'tool') + ' on ' + srv + ' is waiting for your approval. Nothing ran yet.'));
+    const yes = el('button', { type: 'button' }, 'Yes, run it');
+    const no = el('button', { type: 'button' }, 'No');
+    yes.addEventListener('click', () => mcpSettle(c.id, 'keep', row));
+    no.addEventListener('click', () => mcpSettle(c.id, 'undo', row));
+    row.append(yes, no);
+    msg.append(row);
+  }
+  for (const n of (Array.isArray(res.mcp_notes) ? res.mcp_notes : [])) {
+    if (n) msg.append(el('p', { class: 'mcp-note-line' }, n));
+  }
+}
+
 /* ---------------- Pass 107: Skills editor in Settings ---------------- */
 
 function skillsNote(text, isError = false) {
@@ -9349,6 +9404,210 @@ function initSkills() {
       skillsNote(res.note || 'Built-in skill reset.');
       showToast('Built-in skill reset.');
     } catch (e) { skillsNote(e.message || 'Could not reset the skill', true); }
+  });
+}
+
+/* ---------------- Pass 108: MCP tool servers in Settings ---------------- */
+
+function mcpNote(text, isError = false) {
+  const n = document.getElementById('mcp-note');
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'skills-note' + (isError ? ' is-error' : '');
+}
+
+function mcpById(id) {
+  return (state.mcpServers || []).find(s => s.id === id) || null;
+}
+
+function mcpValue(id) {
+  const n = document.getElementById(id);
+  return n ? String(n.value || '') : '';
+}
+
+function mcpSplitArgs(text) {
+  return String(text || '').split(/\r?\n/).map(x => x.trim()).filter(x => x !== '');
+}
+
+function mcpFormBody() {
+  const body = {
+    name: mcpValue('mcp-name'),
+    transport: mcpValue('mcp-transport') || 'stdio',
+    command: mcpValue('mcp-command'),
+    args: mcpSplitArgs(mcpValue('mcp-args')),
+    url: mcpValue('mcp-url'),
+    env: mcpValue('mcp-env'),
+    env_file: mcpValue('mcp-env-file'),
+    enabled: !!((document.getElementById('mcp-enabled') || {}).checked),
+    auto_approve: !!((document.getElementById('mcp-auto') || {}).checked)
+  };
+  const timeout = mcpValue('mcp-timeout').trim();
+  if (timeout !== '') body.timeout = Number(timeout);
+  if (state.mcpSelected) body.id = state.mcpSelected;
+  return body;
+}
+
+function mcpApplyTransportVisibility() {
+  const kind = mcpValue('mcp-transport') || 'stdio';
+  const stdio = document.getElementById('mcp-stdio-fields');
+  const http = document.getElementById('mcp-http-fields');
+  if (stdio) stdio.hidden = kind !== 'stdio';
+  if (http) http.hidden = kind !== 'http';
+}
+
+function renderMcpList() {
+  const list = document.getElementById('mcp-list');
+  if (!list) return;
+  list.textContent = '';
+  const rows = state.mcpServers || [];
+  if (!rows.length) {
+    list.append(el('p', { class: 'skills-empty' }, 'No tool servers yet. Press New server to add one.'));
+  }
+  for (const s of rows) {
+    const where = s.transport === 'http' ? (s.url || 'http') : ([s.command || ''].concat(s.args || []).join(' ') || 'stdio');
+    const btn = el('button', {
+      type: 'button', class: 'skills-row' + (s.id === state.mcpSelected ? ' is-active' : '') +
+        (s.enabled === false ? ' is-off' : ''),
+      role: 'listitem', 'aria-pressed': s.id === state.mcpSelected ? 'true' : 'false',
+      dataset: { serverId: s.id }
+    },
+      el('span', { class: 'skills-row-top' },
+        el('strong', {}, s.name || s.id),
+        el('span', { class: 'skills-tag' }, s.transport || 'stdio'),
+        s.auto_approve ? el('span', { class: 'skills-tag is-custom' }, 'Auto') : null,
+        el('span', { class: 'skills-state' + (s.enabled === false ? ' is-off' : '') }, s.enabled === false ? 'Off' : 'On')),
+      el('span', { class: 'skills-row-desc' }, where.slice(0, 120)),
+      el('span', { class: 'skills-row-id' }, s.id));
+    btn.addEventListener('click', () => {
+      state.mcpSelected = s.id;
+      renderMcpList();
+      renderMcpEditor();
+    });
+    list.append(btn);
+  }
+  const pathEl = document.getElementById('mcp-path');
+  if (pathEl) pathEl.textContent = 'Servers live in ' + (state.mcpConfigFile || 'website/data/mcp/servers.json') + '. Env values stay on disk and are never shown back.';
+}
+
+function renderMcpTest(id) {
+  const box = document.getElementById('mcp-test-result');
+  const toolsEl = document.getElementById('mcp-tools');
+  if (!box || !toolsEl) return;
+  box.textContent = '';
+  toolsEl.textContent = '';
+  const key = id || '__new';
+  const res = (state.mcpTest || {})[key];
+  if (!res) {
+    box.append(el('p', { class: 'footnote' }, 'Test connection to see the server name, version and its tools.'));
+    return;
+  }
+  if (!res.ok) {
+    box.className = 'mcp-test-result is-error';
+    box.append(el('p', {}, 'Test failed: ' + (res.error || 'could not connect')));
+    return;
+  }
+  box.className = 'mcp-test-result is-ok';
+  const ver = res.version ? (' version ' + res.version) : '';
+  box.append(el('p', {}, 'Server: ' + (res.name || '') + ver + ' · ' + (res.tool_count || 0) + ' tool' + ((res.tool_count || 0) === 1 ? '' : 's')));
+  if (res.resources_offered) {
+    box.append(el('p', { class: 'footnote' }, 'Resources offered: ' + (res.resource_count || 0)));
+  }
+  for (const t of (res.tools || [])) {
+    const row = el('div', { class: 'mcp-tool-row' });
+    row.append(el('strong', {}, t.name || ''));
+    row.append(el('span', { class: 'mcp-tool-desc' }, t.description || 'No description.'));
+    toolsEl.append(row);
+  }
+  if (!(res.tools || []).length) {
+    toolsEl.append(el('p', { class: 'footnote' }, 'This server reported no tools.'));
+  }
+}
+
+function renderMcpEditor() {
+  const s = mcpById(state.mcpSelected);
+  const set = (id, val) => { const n = document.getElementById(id); if (n) n.value = val == null ? '' : val; };
+  set('mcp-name', s ? s.name : '');
+  set('mcp-transport', s ? (s.transport || 'stdio') : 'stdio');
+  set('mcp-command', s ? (s.command || '') : '');
+  set('mcp-args', s ? (s.args || []).join('\n') : '');
+  set('mcp-url', s ? (s.url || '') : '');
+  set('mcp-env', s ? (s.env_keys || []).map(k => k + '=').join('\n') : '');
+  set('mcp-env-file', s ? (s.env_file || '') : '');
+  set('mcp-timeout', s ? String(s.timeout || 30) : '');
+  const en = document.getElementById('mcp-enabled');
+  const au = document.getElementById('mcp-auto');
+  if (en) en.checked = s ? s.enabled !== false : true;
+  if (au) au.checked = s ? !!s.auto_approve : false;
+  const del = document.getElementById('mcp-delete');
+  if (del) del.disabled = !s;
+  mcpApplyTransportVisibility();
+  renderMcpTest(state.mcpSelected || '__new');
+}
+
+async function loadMcp() {
+  try {
+    const res = await fetchJson('/api/mcp');
+    state.mcpServers = Array.isArray(res.servers) ? res.servers : [];
+    state.mcpConfigFile = res.config_file || '';
+  } catch (e) {
+    state.mcpServers = [];
+  }
+  if (state.mcpSelected && !mcpById(state.mcpSelected)) state.mcpSelected = null;
+  if (typeof renderMcpList === 'function') renderMcpList();
+  if (typeof renderMcpEditor === 'function') renderMcpEditor();
+}
+
+function initMcp() {
+  const newBtn = document.getElementById('mcp-new');
+  if (newBtn) newBtn.addEventListener('click', () => {
+    state.mcpSelected = null;
+    renderMcpList();
+    renderMcpEditor();
+    mcpNote('New tool server: fill the fields and press Save.');
+    const nameEl = document.getElementById('mcp-name');
+    if (nameEl) nameEl.focus();
+  });
+  const transport = document.getElementById('mcp-transport');
+  if (transport) transport.addEventListener('change', mcpApplyTransportVisibility);
+  const saveBtn = document.getElementById('mcp-save');
+  if (saveBtn) saveBtn.addEventListener('click', async () => {
+    const body = mcpFormBody();
+    try {
+      const res = await fetchJson('/api/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      state.mcpServers = Array.isArray(res.servers) ? res.servers : [];
+      state.mcpSelected = res.server ? res.server.id : state.mcpSelected;
+      renderMcpList();
+      renderMcpEditor();
+      mcpNote(res.note || 'Tool server saved.');
+      showToast('Tool server saved.');
+    } catch (e) { mcpNote(e.message || 'Could not save the tool server', true); }
+  });
+  const testBtn = document.getElementById('mcp-test');
+  if (testBtn) testBtn.addEventListener('click', async () => {
+    const body = mcpFormBody();
+    const key = body.id || '__new';
+    mcpNote('Testing connection...');
+    try {
+      const res = await fetchJson('/api/mcp/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      state.mcpTest[key] = res;
+      renderMcpTest(key);
+      if (res.ok) mcpNote(res.note || 'Connected.'); else mcpNote(res.error || 'Test failed', true);
+    } catch (e) { mcpNote(e.message || 'Test failed', true); }
+  });
+  const delBtn = document.getElementById('mcp-delete');
+  if (delBtn) delBtn.addEventListener('click', async () => {
+    const id = state.mcpSelected;
+    if (!id) return;
+    try {
+      const res = await fetchJson('/api/mcp/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+      state.mcpServers = Array.isArray(res.servers) ? res.servers : [];
+      state.mcpSelected = null;
+      delete state.mcpTest[id];
+      renderMcpList();
+      renderMcpEditor();
+      mcpNote(res.note || 'Tool server deleted.');
+      showToast('Tool server deleted.');
+    } catch (e) { mcpNote(e.message || 'Could not delete the tool server', true); }
   });
 }
 
@@ -9882,11 +10141,13 @@ async function init() {
   initEndpoints();
   await loadCommands();
   await loadSkills();
+  await loadMcp();
   await loadEndpoints();
   await loadPrefsDefaults();
   initAgents();
   initSettings();
   initSkills();
+  initMcp();
   await loadAgents();
   await loadSettings('');
   await loadUsage();

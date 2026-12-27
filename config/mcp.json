@@ -1,0 +1,4 @@
+{
+  "_comment": "Pass 108: MCP tool-server template. No secrets live here. The user copy is website/data/mcp/servers.json, managed from Settings > MCP in the website. Each server has: id, name, transport (stdio or http), command and args (stdio) or url (http), env (extra environment values; a value may be file:private/mcp.env#KEY to point at a private file), env_file (optional private KEY=VALUE file, not in git), enabled, auto_approve (false asks the user first), timeout (seconds, 1-600, default 30). Disabled servers are never contacted.",
+  "servers": []
+}

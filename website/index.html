@@ -1399,6 +1399,47 @@
             </div>
           </div>
         </div>
+        <div id="settings-mcp" class="ledger-card mcp-card" aria-label="MCP tool servers">
+          <div class="card-head"><span class="card-no">M</span><h3>MCP tool servers</h3><span class="card-note">Outside tools over stdio or HTTP</span></div>
+          <p class="front-door-plain">A tool server is a small program that offers tools to the model. Add one here and its tools become available in 02 Chat, 03 Coding, missions and Agent Hub chats. Every tool call asks for your yes first unless Auto-approve is ticked for that server. A disabled server is never contacted. Tool results are data, not instructions.</p>
+          <div class="mcp-layout">
+            <aside class="mcp-list-wrap" aria-label="Tool server list">
+              <div id="mcp-list" class="mcp-list" role="list"></div>
+              <p id="mcp-path" class="footnote"></p>
+            </aside>
+            <div class="mcp-editor">
+              <div class="mcp-fields">
+                <label for="mcp-name">Name<input id="mcp-name" type="text" maxlength="80" spellcheck="false" autocomplete="off" placeholder="My tool server"></label>
+                <label for="mcp-transport">Transport<select id="mcp-transport" aria-label="Tool server transport"><option value="stdio" selected>stdio (local program)</option><option value="http">http (web address)</option></select></label>
+              </div>
+              <div id="mcp-stdio-fields" class="mcp-fields">
+                <label for="mcp-command">Command<input id="mcp-command" type="text" spellcheck="false" autocomplete="off" placeholder="python or full path to the program"></label>
+                <label for="mcp-args">Arguments (one per line)<textarea id="mcp-args" rows="2" spellcheck="false" placeholder="path/to/tool_server.py"></textarea></label>
+              </div>
+              <div id="mcp-http-fields" class="mcp-fields" hidden>
+                <label for="mcp-url">URL<input id="mcp-url" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:9000/mcp"></label>
+              </div>
+              <div class="mcp-fields">
+                <label for="mcp-timeout">Timeout (seconds)<input id="mcp-timeout" type="number" min="1" max="600" step="1" placeholder="30"></label>
+                <div class="mcp-checks">
+                  <label class="mcp-check-label" for="mcp-enabled"><input id="mcp-enabled" type="checkbox" checked> Enabled</label>
+                  <label class="mcp-check-label" for="mcp-auto"><input id="mcp-auto" type="checkbox"> Auto-approve tool calls</label>
+                </div>
+              </div>
+              <label class="mcp-wide" for="mcp-env">Environment values (KEY=VALUE per line; blank keeps a saved value; file:private/mcp.env#KEY points at a private file)<textarea id="mcp-env" rows="3" spellcheck="false" placeholder="API_BASE=http://127.0.0.1:9000"></textarea></label>
+              <label class="mcp-wide" for="mcp-env-file">Private env file (optional, stays on disk)<input id="mcp-env-file" type="text" spellcheck="false" autocomplete="off" placeholder="private/mcp.env"></label>
+              <div class="mcp-actions">
+                <button id="mcp-save" class="btn btn-primary btn-sm" type="button">Save</button>
+                <button id="mcp-new" class="btn btn-ghost btn-sm" type="button">New server</button>
+                <button id="mcp-test" class="btn btn-ghost btn-sm" type="button">Test connection</button>
+                <button id="mcp-delete" class="btn btn-ghost btn-sm" type="button" disabled>Delete</button>
+                <span id="mcp-note" class="skills-note" role="status"></span>
+              </div>
+              <div id="mcp-test-result" class="mcp-test-result" aria-live="polite"></div>
+              <div id="mcp-tools" class="mcp-tools" aria-label="Tools from this server"></div>
+            </div>
+          </div>
+        </div>
         <div id="settings-presets" class="ledger-card settings-presets" aria-label="Add a local server">
           <div class="card-head"><span class="card-no">L</span><h3>Add a local server</h3><span class="card-note">No API key needed</span></div>
           <p class="front-door-plain">One click adds a local server as a model source in the same endpoint store as 04 Models. Any local server then gets chat, coding, memory, graph, J-Space, tools and themes.</p>

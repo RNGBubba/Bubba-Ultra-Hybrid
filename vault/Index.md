@@ -67,6 +67,7 @@ Read in this order:
   - [[Token Limits and Resume]]
   - [[Agent Concurrency and Resource Guard]]
   - [[Skills]]
+  - [[MCP Tool Servers]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

@@ -78,6 +78,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Main brain | The model that answers most requests. Here: Bubba 4B. |
 | max_tokens (output token limit) | The most output tokens a request allows. `finish_reason=length` means the reply stopped at this limit before finishing. llama.cpp counts reasoning (thinking) tokens in this limit too: in Phase 4 Ornith spent 4096 and 8192 tokens thinking on the coding task and wrote no code until thinking was turned off. |
 | MCP, stdio MCP | Model Context Protocol: a standard way to give a model tools as small server programs. Stdio MCP = a tool program the server starts and talks to through input/output pipes (experimental in llama.cpp). |
+| Tool server (MCP server) | A small program that offers tools to the model over stdio pipes or an HTTP address. BubbaAI is the client: the user adds a tool server in Settings > MCP, and each tool call asks for the user's yes first unless the server is marked Auto-approve. |
 | Memory | The add-on memory system: six linked tiers, a unified graph and Graph RAG, run as a local service with tools. |
 | mmproj (projector) | Multimodal projector: a small extra GGUF file that turns an image into tokens the model can read. Here `mmproj-Qwen3.5-4B-Q8_0.gguf`, needed for image input. |
 | Model | A trained file of numbers that reads text and writes a reply. |
