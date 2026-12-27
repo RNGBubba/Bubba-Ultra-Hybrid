@@ -722,15 +722,20 @@ function chatVoteSummaryText(sum) {
   return `Votes: ${s.good || 0} Good · ${s.bad || 0} Bad · ${s.total || 0} total`;
 }
 
-function appendUserMessage(text) {
-  hideChatEmpty();
-  const box = el('div', { class: 'msg user' },
+function msgBox(opts) { return (opts && opts.box) || $('#chat-messages'); }
+function hideEmptyIn(box) { const empty = box ? box.querySelector('.chat-empty, .cw-chat-empty') : null; if (empty) empty.remove(); }
+function scrollBox(box) { if (box) box.scrollTop = box.scrollHeight; }
+
+function appendUserMessage(text, opts = {}) {
+  const box = msgBox(opts);
+  hideEmptyIn(box);
+  const msg = el('div', { class: 'msg user' },
     el('div', { class: 'msg-role' }, 'You'),
     el('div', { class: 'msg-bubble' }, text)
   );
-  $('#chat-messages').append(box);
-  scrollChat();
-  return box;
+  box.append(msg);
+  scrollBox(box);
+  return msg;
 }
 
 function replyDetailsOf(res) {
@@ -901,10 +906,15 @@ function applyVoteButtons(foot, value, info) {
   foot.dataset.vote = value || '';
 }
 
-function wireReplyFoot(msg, res, presetVote) {
+function wireReplyFoot(msg, res, presetVote, ctx) {
   const tpl = $('#chat-reply-template');
   const mid = res && res.message_id ? String(res.message_id) : '';
   if (!tpl || !mid) return null;
+  const vctx = ctx || {};
+  const voteTab = vctx.tab || 'chat';
+  const getChatId = typeof vctx.getChatId === 'function' ? vctx.getChatId : () => state.chatId;
+  const voteStore = vctx.votes || state.chatVotes;
+  const summaryElId = vctx.summaryElId === undefined ? 'chat-vote-summary' : vctx.summaryElId;
   const foot = tpl.content.firstElementChild.cloneNode(true);
   const safe = mid.replace(/[^A-Za-z0-9_-]/g, '');
   const good = foot.querySelector('.vote-btn[data-vote="good"]');
@@ -921,20 +931,25 @@ function wireReplyFoot(msg, res, presetVote) {
     if (typeof note === 'string') comment.value = note;
   }
   async function postVote(value, reason, note, keepBox) {
-    const chatId = state.chatId;
+    const chatId = getChatId();
     if (!chatId) return;
     try {
+      const body = { chat_id: chatId, message_id: mid, value, reason: reason || '', comment: note || '' };
+      if (voteTab !== 'chat') {
+        body.tab = voteTab;
+        if (vctx.projectId) body.project_id = vctx.projectId;
+      }
       const out = await fetchJson('/api/chat/vote', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, message_id: mid, value, reason: reason || '', comment: note || '' })
+        body: JSON.stringify(body)
       });
       const v = out && out.vote ? out.vote : { value };
       const shown = v.value === 'clear' ? '' : v.value;
       applyVoteButtons(foot, shown, v);
-      if (shown) state.chatVotes[mid] = { value: shown, reason: v.reason || '', comment: v.comment || '' };
-      else delete state.chatVotes[mid];
-      if (out && out.summary) {
-        const sumEl = $('#chat-vote-summary');
+      if (shown) voteStore[mid] = { value: shown, reason: v.reason || '', comment: v.comment || '' };
+      else delete voteStore[mid];
+      if (out && out.summary && summaryElId) {
+        const sumEl = $('#' + summaryElId);
         if (sumEl) sumEl.textContent = chatVoteSummaryText(out.summary);
       }
       if (shown !== 'bad' && !keepBox) closeBox();
@@ -1002,7 +1017,8 @@ function wireReplyFoot(msg, res, presetVote) {
 }
 
 function appendAssistantMessage(res, opts = {}) {
-  hideChatEmpty();
+  const box = msgBox(opts);
+  hideEmptyIn(box);
   const msg = el('div', { class: 'msg assistant' });
   const mid = res && res.message_id ? String(res.message_id) : '';
   if (mid) {
@@ -1016,7 +1032,10 @@ function appendAssistantMessage(res, opts = {}) {
   } else {
     msg.append(el('div', { class: 'msg-bubble' }, res.reply || '(empty reply)'));
   }
-  if (!res.error) wireReplyFoot(msg, res, opts.vote || res.vote || null);
+  if (!res.error) wireReplyFoot(msg, res, opts.vote || res.vote || null, opts.ctx || null);
+  if (Array.isArray(res.notices) && res.notices.length) {
+    msg.append(el('div', { class: 'msg-notices' }, ...res.notices.map(n => el('p', { class: 'msg-notice' }, n))));
+  }
   if (Array.isArray(res.tool_calls) && res.tool_calls.length) {
     const wrap = el('div', { class: 'msg-tools' });
     for (const tc of res.tool_calls) {
@@ -1036,7 +1055,10 @@ function appendAssistantMessage(res, opts = {}) {
   if (!res.error) {
     const bits = [];
     if (res.model) bits.push(res.model);
-    if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
+    if (res.tab === 'coding') {
+      if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
+      else if (res.file_tools_attached && res.file_tools_attached.length) bits.push('file tools');
+    } else if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
     else if (res.tools_attached && res.tools_attached.length) bits.push('tool: none called');
     if (res.elapsed_s != null) bits.push(`${res.elapsed_s} s`);
     if (res.rounds) bits.push(`${res.rounds.length} round${res.rounds.length === 1 ? '' : 's'}`);
@@ -1048,19 +1070,20 @@ function appendAssistantMessage(res, opts = {}) {
     }
     msg.append(meta);
   }
-  $('#chat-messages').append(msg);
-  scrollChat();
+  box.append(msg);
+  scrollBox(box);
   return msg;
 }
 
-function appendTyping() {
-  hideChatEmpty();
-  const wrap = el('div', { class: 'msg assistant', id: 'typing-msg' },
+function appendTyping(opts = {}) {
+  const box = msgBox(opts);
+  hideEmptyIn(box);
+  const wrap = el('div', { class: 'msg assistant', id: opts.id || 'typing-msg' },
     el('div', { class: 'msg-role' }, 'Bubba'),
     el('div', { class: 'typing' }, el('i'), el('i'), el('i'))
   );
-  $('#chat-messages').append(wrap);
-  scrollChat();
+  box.append(wrap);
+  scrollBox(box);
   return wrap;
 }
 
@@ -5108,7 +5131,21 @@ const CW = {
   saveTimer: null,
   treeFocus: '',
   statusNote: '',
-  defaultParent: ''
+  defaultParent: '',
+  chatWidth: 380,
+  chatId: null,
+  chatPin: null,
+  chatVotes: {},
+  chatHistory: [],
+  chatBusy: false,
+  chatAbort: null,
+  chatLastContext: null,
+  chatContextDismissed: false,
+  chatCtxSig: '',
+  chatDetailsOpen: false,
+  changes: [],
+  diffOpen: '',
+  diffData: null
 };
 
 function cwEl(id) { return document.getElementById(id); }
@@ -5282,6 +5319,18 @@ async function cwActivateProject(p) {
   CW.flat = [];
   CW.expanded = new Set();
   CW.nameResults = [];
+  CW.changes = [];
+  CW.diffOpen = '';
+  CW.diffData = null;
+  CW.chatId = null;
+  CW.chatPin = null;
+  CW.chatVotes = {};
+  CW.chatHistory = [];
+  CW.chatLastContext = null;
+  CW.chatContextDismissed = false;
+  CW.chatCtxSig = '';
+  cwRenderChanges();
+  cwRenderContextDetails();
   CW.nameSeq += 1;
   CW.contentSeq += 1;
   if (CW.contentAbort) { try { CW.contentAbort.abort(); } catch (e) { /* already done */ } CW.contentAbort = null; }
@@ -5295,11 +5344,14 @@ async function cwActivateProject(p) {
   if (!p.exists) {
     cwMsg('cw-tree-note', 'This project folder is missing on disk: ' + p.path, 'is-error');
     cwRenderTree(); cwRenderTabs(); cwAttachActive(); cwUpdateStatus();
+    cwResetCodingChatBox();
+    cwRenderContextChip();
     return;
   }
   try {
     const st = await fetchJson('/api/coding/state?id=' + encodeURIComponent(p.id));
     CW.sidebarWidth = typeof st.sidebarWidth === 'number' ? Math.max(200, Math.min(560, st.sidebarWidth)) : 260;
+    CW.chatWidth = typeof st.chatWidth === 'number' ? Math.max(280, Math.min(640, st.chatWidth)) : 380;
     CW.sidebarCollapsed = !!st.sidebarCollapsed;
     CW.showHidden = !!st.showHidden;
     cwEl('cw-show-hidden').checked = CW.showHidden;
@@ -5320,6 +5372,8 @@ async function cwActivateProject(p) {
     cwUpdateStatus();
     cwSetNote(skipped.length ? ('Skipped missing files: ' + skipped.join(', ')) : '');
     if (!CW.openTabs.length) cwSetEmptyText('Pick a file in the tree, or search by name or content.');
+    cwRenderContextChip();
+    await Promise.all([cwLoadCodingChat(), cwLoadChanges()]);
   } catch (e) {
     showToast(e.message || 'Could not open the project', true);
     cwMsg('cw-tree-note', 'Could not open the project: ' + (e.message || 'error'), 'is-error');
@@ -5355,6 +5409,8 @@ function cwApplyLayout() {
   ws.dataset.side = CW.sidebarCollapsed ? 'collapsed' : 'open';
   ws.classList.toggle('side-collapsed', CW.sidebarCollapsed);
   side.style.width = CW.sidebarWidth + 'px';
+  const chat = cwEl('cw-chat');
+  if (chat) chat.style.width = CW.chatWidth + 'px';
   const expand = cwEl('cw-expand');
   if (expand) expand.hidden = !CW.sidebarCollapsed;
 }
@@ -5371,7 +5427,8 @@ async function cwSaveState() {
       active: CW.active || '',
       sidebarWidth: CW.sidebarWidth,
       sidebarCollapsed: CW.sidebarCollapsed,
-      showHidden: CW.showHidden
+      showHidden: CW.showHidden,
+      chatWidth: CW.chatWidth
     });
   } catch (e) { /* project state is a convenience; a failed save does not stop editing */ }
 }
@@ -5652,6 +5709,7 @@ function cwEditorCursor(info) {
   if (!tab) return;
   tab.cursor = { line: info.line || 1, col: info.col || 1 };
   cwUpdateStatus();
+  cwContextMaybeChanged();
 }
 function cwTextareaKeydown(ev) {
   const ta = ev.target;
@@ -5685,6 +5743,7 @@ function cwTextareaCursor() {
   const col = pos - lastNl;
   tab.cursor = { line, col };
   cwUpdateStatus();
+  cwContextMaybeChanged();
 }
 function cwUpdateGutter(text) {
   const g = cwEl('cw-gutter');
@@ -5811,6 +5870,9 @@ async function cwOpenFile(path, opts = {}) {
 }
 function cwAttachActive() {
   cwInitEditor();
+  const diff = cwEl('cw-diff');
+  if (diff) diff.hidden = true;
+  CW.diffOpen = '';
   const tab = cwActiveTab();
   const empty = cwEl('cw-editor-empty');
   const cmHost = cwEl('cw-cm-host');
@@ -5844,6 +5906,7 @@ function cwAttachActive() {
   }
   cwUpdateToolbar();
   cwUpdateStatus();
+  cwRenderContextChip();
 }
 async function cwSaveActive() {
   const tab = cwActiveTab();
@@ -6110,15 +6173,20 @@ async function cwSaveMemory() {
 /* ----- search ----- */
 
 function cwSetSideTool(tool) {
-  CW.sideTool = tool === 'search' ? 'search' : 'files';
+  CW.sideTool = (tool === 'search' || tool === 'changes') ? tool : 'files';
   if (CW.sidebarCollapsed) { CW.sidebarCollapsed = false; cwApplyLayout(); cwSaveStateSoon(); }
-  cwEl('cw-tool-files').classList.toggle('is-active', CW.sideTool === 'files');
-  cwEl('cw-tool-search').classList.toggle('is-active', CW.sideTool === 'search');
-  cwEl('cw-tool-files').setAttribute('aria-pressed', CW.sideTool === 'files' ? 'true' : 'false');
-  cwEl('cw-tool-search').setAttribute('aria-pressed', CW.sideTool === 'search' ? 'true' : 'false');
-  cwEl('cw-files-pane').hidden = CW.sideTool !== 'files';
-  cwEl('cw-search-pane').hidden = CW.sideTool !== 'search';
+  for (const key of ['files', 'search', 'changes']) {
+    const on = CW.sideTool === key;
+    const btn = cwEl('cw-tool-' + key);
+    if (btn) {
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    const pane = cwEl('cw-' + key + '-pane');
+    if (pane) pane.hidden = !on;
+  }
   if (CW.sideTool === 'search') { try { (CW.searchMode === 'content' ? cwEl('cw-content-input') : cwEl('cw-name-input')).focus(); } catch (e) { /* focus is optional */ } }
+  if (CW.sideTool === 'changes') cwLoadChanges();
 }
 function cwSetSearchMode(mode) {
   CW.searchMode = mode === 'content' ? 'content' : 'files';
@@ -6284,6 +6352,496 @@ function cwRenderContentResults(res) {
   }
 }
 
+/* ----- coding chat, change log and diff (pass 99) ----- */
+
+function cwChatCtx() {
+  return { getChatId: () => CW.chatId, tab: 'coding', projectId: CW.current ? CW.current.id : null,
+           votes: CW.chatVotes, summaryElId: null };
+}
+function cwResetCodingChatBox() {
+  const box = cwEl('cw-chat-messages');
+  if (!box) return;
+  box.textContent = '';
+  box.append(el('div', { class: 'cw-chat-empty', id: 'cw-chat-empty' },
+    el('div', { class: 'cw-chat-empty-mark', 'aria-hidden': 'true' }, 'B'),
+    el('h3', {}, 'Ask about this project'),
+    el('p', {}, 'Bubba can read and change files in the open project through tools. Every change shows in the Change log with Keep and Undo.')
+  ));
+}
+function cwCurrentSelection() {
+  const tab = cwActiveTab();
+  if (!tab) return null;
+  if (CW.cmMode === 'codemirror' && CW.cm) {
+    try {
+      const st = CW.cm.getState();
+      const r = st.selection.main;
+      if (!r || r.empty) return null;
+      const from = Math.min(r.from, r.to);
+      const to = Math.max(r.from, r.to);
+      return { startLine: st.doc.lineAt(from).number, endLine: st.doc.lineAt(to).number, text: st.sliceDoc(from, to) };
+    } catch (e) { return null; }
+  }
+  const ta = cwEl('cw-textarea');
+  if (!ta) return null;
+  const a = ta.selectionStart || 0;
+  const b = ta.selectionEnd || 0;
+  if (a === b) return null;
+  const value = ta.value || '';
+  const from = Math.min(a, b), to = Math.max(a, b);
+  return { startLine: value.slice(0, from).split('\n').length, endLine: value.slice(0, to).split('\n').length,
+           text: value.slice(from, to) };
+}
+function cwContextMaybeChanged() {
+  const tab = cwActiveTab();
+  const sel = cwCurrentSelection();
+  const sig = (tab ? tab.path : '') + '|' + (sel ? sel.startLine + '-' + sel.endLine : '');
+  if (sig !== CW.chatCtxSig) { CW.chatCtxSig = sig; CW.chatContextDismissed = false; }
+  cwRenderContextChip();
+}
+function cwRenderContextChip() {
+  const chip = cwEl('cw-chat-chip');
+  const drop = cwEl('cw-chat-chip-drop');
+  if (!chip) return;
+  const tab = cwActiveTab();
+  chip.classList.remove('is-off');
+  if (!tab) {
+    chip.textContent = 'No file open';
+    chip.title = '';
+    if (drop) drop.hidden = true;
+    return;
+  }
+  if (CW.chatContextDismissed) {
+    chip.textContent = 'Context dropped for the next message';
+    chip.classList.add('is-off');
+    chip.title = 'The open file and selection are not sent with the next message.';
+    if (drop) drop.hidden = true;
+    return;
+  }
+  const sel = cwCurrentSelection();
+  chip.textContent = tab.path + (sel ? (' · lines ' + sel.startLine + '-' + sel.endLine) : '');
+  chip.title = 'Sent with the next message: open file ' + tab.path
+    + (sel ? (' and selected lines ' + sel.startLine + '-' + sel.endLine) : '') + ', plus BUBBA.md (capped).';
+  if (drop) drop.hidden = false;
+}
+function cwRenderContextDetails() {
+  const box = cwEl('cw-chat-context-details');
+  if (!box) return;
+  box.textContent = '';
+  const ctx = CW.chatLastContext;
+  if (!ctx) {
+    box.append(el('p', { class: 'cw-chat-details-note' }, 'No reply yet. The context that was sent with the last reply shows here.'));
+    return;
+  }
+  const caps = ctx.caps || {};
+  const add = (label, note, text) => {
+    box.append(el('div', { class: 'cw-chat-details-head' }, label));
+    if (note) box.append(el('div', { class: 'cw-chat-details-note' }, note));
+    box.append(el('pre', { class: 'cw-chat-details-text' }, text || '(empty)'));
+  };
+  if (ctx.open_file) {
+    const note = ctx.open_file_error ? ('Error: ' + ctx.open_file_error)
+      : ((ctx.open_file_chars || 0) + ' characters sent; cap ' + caps.open_file + (ctx.open_file_truncated ? ' (clipped to the cap)' : ''));
+    add('Open file: ' + ctx.open_file, note, ctx.open_file_text);
+  } else {
+    add('Open file', 'No open file was sent.', '');
+  }
+  const sel = ctx.selection;
+  if (sel && (sel.text || sel.chars)) {
+    const lines = sel.startLine ? (' lines ' + sel.startLine + '-' + sel.endLine) : '';
+    add('Selected text' + lines, (sel.chars || 0) + ' characters sent; cap ' + caps.selection + (sel.truncated ? ' (clipped to the cap)' : ''), sel.text);
+  } else {
+    add('Selected text', 'No text was selected.', '');
+  }
+  const mem = ctx.memory || {};
+  add('Project memory (' + (mem.path || 'BUBBA.md') + ')',
+    mem.exists ? ((mem.chars || 0) + ' characters sent; cap ' + caps.memory + (mem.truncated ? ' (clipped to the cap)' : ''))
+      : 'BUBBA.md is missing in this project.', mem.text);
+}
+async function cwLoadCodingChat() {
+  if (!CW.current) { cwResetCodingChatBox(); cwRenderContextDetails(); return; }
+  const box = cwEl('cw-chat-messages');
+  try {
+    const data = await fetchJson('/api/coding/chat/history?id=' + encodeURIComponent(CW.current.id));
+    CW.chatId = data.chat_id || null;
+    CW.chatPin = data.auto_pin || null;
+    CW.chatVotes = data.votes && typeof data.votes === 'object' ? data.votes : {};
+    CW.chatHistory = [];
+    CW.chatLastContext = null;
+    cwResetCodingChatBox();
+    const ctx = cwChatCtx();
+    let lastModelReq = null;
+    for (const m of (data.messages || [])) {
+      if (m.role === 'user') {
+        appendUserMessage(m.content || '', { box });
+        CW.chatHistory.push({ role: 'user', content: m.content || '' });
+        if (m.model_requested) lastModelReq = m.model_requested;
+      } else if (m.role === 'assistant') {
+        appendAssistantMessage(m, { box, ctx, vote: m.vote || CW.chatVotes[m.message_id] || null });
+        CW.chatHistory.push({ role: 'assistant', content: m.reply || m.content || '' });
+        if (m.context) CW.chatLastContext = m.context;
+      }
+    }
+    const sel = cwEl('cw-chat-model');
+    if (sel && lastModelReq) {
+      const opts = Array.from(sel.options).map(o => o.value);
+      if (opts.includes(lastModelReq)) sel.value = lastModelReq;
+    }
+    cwRenderContextDetails();
+    const note = cwEl('cw-chat-note');
+    if (note && data.messages && data.messages.length) {
+      note.classList.remove('is-error');
+      note.textContent = 'Restored chat · ' + data.messages.length + ' message' + (data.messages.length === 1 ? '' : 's');
+    }
+  } catch (e) {
+    cwResetCodingChatBox();
+    const note = cwEl('cw-chat-note');
+    if (note) { note.textContent = e.message || 'Could not read the coding chat.'; note.classList.add('is-error'); }
+  }
+}
+function cwNewCodingChat() {
+  if (CW.chatBusy) return;
+  CW.chatId = null;
+  CW.chatPin = null;
+  CW.chatVotes = {};
+  CW.chatHistory = [];
+  CW.chatLastContext = null;
+  cwResetCodingChatBox();
+  cwRenderContextDetails();
+  const sel = cwEl('cw-chat-model');
+  if (sel) sel.value = 'bubba-4b-coding';
+  const note = cwEl('cw-chat-note');
+  if (note) { note.textContent = 'New chat.'; note.classList.remove('is-error'); }
+}
+async function cwRefreshTabsFromChanges(changes) {
+  if (!CW.current) return;
+  const paths = changes ? new Set((changes || []).map(c => c.path)) : null;
+  for (const tab of CW.openTabs) {
+    if (paths && !paths.has(tab.path)) continue;
+    if (tab.dirty) continue;
+    try {
+      const res = await cwPost('read', { id: CW.current.id, path: tab.path });
+      tab.content = res.content;
+      tab.saved = res.content;
+      tab.size = res.size;
+      tab.type = res.type || tab.type;
+      tab.state = null;
+    } catch (e) { /* a file removed by Undo stays in its tab until the user closes it */ }
+  }
+  cwRenderTabs();
+  if (CW.active && !CW.diffOpen) cwAttachActive();
+}
+async function cwSendCodingChat() {
+  if (CW.chatBusy || !CW.current) return;
+  const input = cwEl('cw-chat-input');
+  const text = String(input ? input.value : '').trim();
+  if (!text) return;
+  const model = (cwEl('cw-chat-model') || {}).value || 'bubba-4b-coding';
+  const tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
+  const tab = cwActiveTab();
+  const sel = cwCurrentSelection();
+  const useContext = !CW.chatContextDismissed;
+  const openFile = useContext && tab ? tab.path : null;
+  const selection = useContext && sel ? { startLine: sel.startLine, endLine: sel.endLine, text: sel.text } : null;
+  const prior = CW.chatHistory.slice(-8);
+  const ctx = cwChatCtx();
+  const box = cwEl('cw-chat-messages');
+  const sendBtn = cwEl('cw-chat-send');
+  const stopBtn = cwEl('cw-chat-stop');
+  const note = cwEl('cw-chat-note');
+  CW.chatBusy = true;
+  if (input) input.value = '';
+  if (sendBtn) sendBtn.disabled = true;
+  if (stopBtn) stopBtn.hidden = false;
+  appendUserMessage(text, { box });
+  CW.chatHistory.push({ role: 'user', content: text });
+  const typing = appendTyping({ box, id: 'cw-typing-msg' });
+  if (note) { note.textContent = 'Bubba is working...'; note.classList.remove('is-error'); }
+  const ctrl = new AbortController();
+  CW.chatAbort = ctrl;
+  const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, 305000);
+  try {
+    const payload = { project_id: CW.current.id, message: text, model, tool, history: prior,
+                      open_file: openFile, selection };
+    if (CW.chatId) payload.chat_id = CW.chatId;
+    const res = await fetchJson('/api/coding/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: ctrl.signal
+    });
+    clearTimeout(timer);
+    typing.remove();
+    if (res.chat_id) CW.chatId = res.chat_id;
+    if (res.auto_pin !== undefined) CW.chatPin = res.auto_pin;
+    if (res.context) CW.chatLastContext = res.context;
+    appendAssistantMessage(res, { box, ctx });
+    CW.chatHistory.push({ role: 'assistant', content: res.reply || '' });
+    cwRenderContextDetails();
+    if (note) {
+      note.classList.remove('is-error');
+      const used = res.tool_calls && res.tool_calls.length
+        ? (res.tool_calls.length + ' tool call' + (res.tool_calls.length === 1 ? '' : 's')) : 'no tool calls';
+      const chg = res.changes && res.changes.length
+        ? (' · ' + res.changes.length + ' change' + (res.changes.length === 1 ? '' : 's')) : '';
+      note.textContent = 'Done in ' + res.elapsed_s + ' s · ' + used + chg + (res.model ? ' · ' + res.model : '');
+    }
+    if (res.changes && res.changes.length) {
+      await cwReloadTree(true);
+      await cwRefreshTabsFromChanges(res.changes);
+      await cwLoadChanges();
+    }
+  } catch (e) {
+    clearTimeout(timer);
+    typing.remove();
+    if (ctrl.signal.aborted) {
+      if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped. The reply was cancelled in the page.'; }
+    } else {
+      appendAssistantMessage({ error: e.message || 'Request failed' }, { box });
+      CW.chatHistory.push({ role: 'assistant', content: 'Error: ' + (e.message || 'Request failed') });
+      if (note) { note.classList.add('is-error'); note.textContent = 'Request failed: ' + (e.message || 'unknown error'); }
+      showToast(e.message || 'Coding chat request failed', true);
+    }
+  } finally {
+    CW.chatBusy = false;
+    CW.chatAbort = null;
+    if (sendBtn) sendBtn.disabled = false;
+    if (stopBtn) stopBtn.hidden = true;
+    if (input) { try { input.focus(); } catch (e) { /* focus is optional */ } }
+  }
+}
+async function cwLoadChanges() {
+  if (!CW.current) { CW.changes = []; cwRenderChanges(); return; }
+  try {
+    const res = await fetchJson('/api/coding/changes?id=' + encodeURIComponent(CW.current.id));
+    CW.changes = res.changes || [];
+    cwRenderChanges();
+  } catch (e) {
+    cwMsg('cw-changes-note', e.message || 'Could not read the change log.', 'is-error');
+  }
+}
+function cwRenderChanges() {
+  const badge = cwEl('cw-changes-badge');
+  const pending = (CW.changes || []).filter(c => c.state === 'pending').length;
+  if (badge) { badge.textContent = String(pending); badge.hidden = pending === 0; }
+  const box = cwEl('cw-changes-list');
+  if (!box) return;
+  box.textContent = '';
+  if (!CW.changes.length) {
+    box.append(el('p', { class: 'cw-note' }, CW.current
+      ? 'No model changes in this project yet. Ask the coding chat to change a file.'
+      : 'Open a project first.'));
+    return;
+  }
+  const groups = new Map();
+  for (const ch of CW.changes) {
+    const key = ch.message_id || 'none';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ch);
+  }
+  for (const [mid, list] of groups) {
+    const groupPending = list.filter(c => c.state === 'pending');
+    const head = el('div', { class: 'cw-change-group-head' },
+      el('span', {}, (mid === 'none' ? 'Change' : 'Message ' + String(mid).slice(-6)) + ' · ' + fmtWhen(list[0].createdAt)),
+      groupPending.length ? el('span', { class: 'cw-change-group-actions' },
+        el('button', { class: 'btn btn-ghost btn-xs', type: 'button', title: 'Keep all pending changes of this message',
+          onclick: () => cwChangeAction('keep', { messageId: mid }) }, 'Keep all'),
+        el('button', { class: 'btn btn-ghost btn-xs', type: 'button', title: 'Undo all pending changes of this message',
+          onclick: () => cwChangeAction('undo', { messageId: mid }) }, 'Undo all')
+      ) : null
+    );
+    const groupEl = el('div', { class: 'cw-change-group' }, head);
+    for (const ch of list) {
+      const stateWord = ch.isUndo ? 'undo' : ch.state;
+      const row = el('div', {
+        class: 'cw-change-item' + (CW.diffOpen === ch.id ? ' is-open' : ''), role: 'button', tabindex: '0',
+        title: 'Open the diff for ' + ch.path, dataset: { changeId: ch.id }
+      },
+        el('div', { class: 'cw-change-top' },
+          el('span', { class: 'cw-change-path' }, ch.path),
+          el('span', { class: 'cw-change-counts' },
+            el('span', { class: 'cw-add' }, '+' + (ch.added || 0)), ' ',
+            el('span', { class: 'cw-del' }, '-' + (ch.removed || 0)))
+        ),
+        el('div', { class: 'cw-change-sub' },
+          el('span', {}, (ch.tool || 'tool') + (ch.isFolder ? ' (folder)' : '')),
+          el('span', { class: 'cw-change-state st-' + (ch.state || 'pending') }, stateWord),
+          ch.state === 'pending' ? el('span', { class: 'cw-change-actions' },
+            el('button', { class: 'btn btn-ghost btn-xs', type: 'button',
+              onclick: (ev) => { ev.stopPropagation(); cwChangeAction('keep', { changeId: ch.id }); } }, 'Keep'),
+            el('button', { class: 'btn btn-ghost btn-xs', type: 'button',
+              onclick: (ev) => { ev.stopPropagation(); cwChangeAction('undo', { changeId: ch.id }); } }, 'Undo')
+          ) : null
+        )
+      );
+      row.addEventListener('click', () => { cwOpenDiff(ch.id).catch(e => showToast(e.message || 'Could not open the diff', true)); });
+      row.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          cwOpenDiff(ch.id).catch(e => showToast(e.message || 'Could not open the diff', true));
+        }
+      });
+      groupEl.append(row);
+    }
+    box.append(groupEl);
+  }
+}
+async function cwChangeAction(action, opts) {
+  if (!CW.current) return;
+  const body = { id: CW.current.id };
+  if (opts.changeId) body.change_id = opts.changeId;
+  if (opts.messageId) body.message_id = opts.messageId;
+  try {
+    const res = await cwPost('changes/' + action, body);
+    if (action === 'undo') {
+      const done = res.undone || 0;
+      const refused = res.refused || [];
+      showToast('Undid ' + done + ' change' + (done === 1 ? '' : 's')
+        + (refused.length ? ('; ' + refused.length + ' refused: ' + refused[0].error) : ''), refused.length > 0);
+      await cwReloadTree(true);
+      await cwLoadChanges();
+      await cwRefreshTabsFromChanges(null);
+    } else {
+      const kept = res.kept || 0;
+      showToast('Kept ' + kept + ' change' + (kept === 1 ? '' : 's') + '. Snapshots dropped.');
+      await cwLoadChanges();
+    }
+    if (CW.diffOpen) {
+      try { await cwOpenDiff(CW.diffOpen); } catch (e) { cwCloseDiff(); }
+    }
+  } catch (e) {
+    showToast(e.message || 'That change action failed', true);
+    await cwLoadChanges();
+  }
+}
+async function cwOpenDiff(changeId) {
+  if (!CW.current) return;
+  const data = await fetchJson('/api/coding/changes/get?id=' + encodeURIComponent(CW.current.id)
+    + '&change_id=' + encodeURIComponent(changeId));
+  CW.diffOpen = changeId;
+  CW.diffData = data;
+  cwRenderDiff(data);
+  const diff = cwEl('cw-diff');
+  const empty = cwEl('cw-editor-empty');
+  const cmHost = cwEl('cw-cm-host');
+  const taWrap = cwEl('cw-textarea-wrap');
+  const findbar = cwEl('cw-findbar');
+  if (findbar) findbar.hidden = true;
+  if (empty) empty.hidden = true;
+  if (cmHost) cmHost.hidden = true;
+  if (taWrap) taWrap.hidden = true;
+  if (diff) diff.hidden = false;
+  cwRenderChanges();
+}
+function cwCloseDiff() {
+  CW.diffOpen = '';
+  CW.diffData = null;
+  const diff = cwEl('cw-diff');
+  if (diff) diff.hidden = true;
+  cwAttachActive();
+  cwRenderChanges();
+}
+function cwDiffOps(before, after) {
+  const a = String(before || '').split('\n');
+  const b = String(after || '').split('\n');
+  if (String(before || '') === '' && a.length === 1 && a[0] === '') a.length = 0;
+  if (String(after || '') === '' && b.length === 1 && b[0] === '') b.length = 0;
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+  const ops = [];
+  for (let i = 0; i < pre; i++) ops.push({ t: ' ', text: a[i], oldNo: i + 1, newNo: i + 1 });
+  const am = a.slice(pre, a.length - suf);
+  const bm = b.slice(pre, b.length - suf);
+  if (am.length * bm.length <= 1500000) {
+    const n = am.length, m = bm.length;
+    const dp = new Array((n + 1) * (m + 1)).fill(0);
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        dp[i * (m + 1) + j] = am[i] === bm[j]
+          ? dp[(i + 1) * (m + 1) + (j + 1)] + 1
+          : Math.max(dp[(i + 1) * (m + 1) + j], dp[i * (m + 1) + j + 1]);
+      }
+    }
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (am[i] === bm[j]) { ops.push({ t: ' ', text: am[i], oldNo: pre + i + 1, newNo: pre + j + 1 }); i++; j++; }
+      else if (dp[(i + 1) * (m + 1) + j] >= dp[i * (m + 1) + j + 1]) {
+        ops.push({ t: '-', text: am[i], oldNo: pre + i + 1, newNo: null }); i++;
+      } else {
+        ops.push({ t: '+', text: bm[j], oldNo: null, newNo: pre + j + 1 }); j++;
+      }
+    }
+    while (i < n) { ops.push({ t: '-', text: am[i], oldNo: pre + i + 1, newNo: null }); i++; }
+    while (j < m) { ops.push({ t: '+', text: bm[j], oldNo: null, newNo: pre + j + 1 }); j++; }
+  } else {
+    for (let i = 0; i < am.length; i++) ops.push({ t: '-', text: am[i], oldNo: pre + i + 1, newNo: null });
+    for (let j = 0; j < bm.length; j++) ops.push({ t: '+', text: bm[j], oldNo: null, newNo: pre + j + 1 });
+  }
+  for (let k = 0; k < suf; k++) {
+    ops.push({ t: ' ', text: a[a.length - suf + k], oldNo: a.length - suf + k + 1, newNo: b.length - suf + k + 1 });
+  }
+  return ops;
+}
+function cwRenderDiff(d) {
+  const title = cwEl('cw-diff-title');
+  const kind = cwEl('cw-diff-kind');
+  const meta = cwEl('cw-diff-meta');
+  const body = cwEl('cw-diff-body');
+  if (!body) return;
+  body.textContent = '';
+  if (title) title.textContent = 'Diff: ' + (d.path || '');
+  if (kind) kind.textContent = (d.isFolder ? 'folder' : (d.kind || 'modified')) + ' · ' + (d.isUndo ? 'undo entry' : (d.state || 'pending'));
+  if (meta) {
+    meta.textContent = 'tool ' + (d.tool || '?') + ' · ' + fmtWhen(d.createdAt)
+      + ' · +' + (d.added || 0) + ' -' + (d.removed || 0) + (d.note ? ' · ' + d.note : '');
+  }
+  if (d.isFolder) {
+    body.append(el('p', { class: 'cw-diff-empty' }, 'This change made a folder. There is no file text to compare.'));
+    return;
+  }
+  if (!d.snapshots && !d.before && !d.after) {
+    body.append(el('p', { class: 'cw-diff-empty' }, d.note || 'No snapshot is kept for this change.'));
+    return;
+  }
+  const ops = cwDiffOps(d.before || '', d.after || '');
+  if (!ops.length) {
+    body.append(el('p', { class: 'cw-diff-empty' }, 'No line differs between before and after.'));
+    return;
+  }
+  const limit = 4000;
+  for (const op of ops.slice(0, limit)) {
+    const cls = op.t === '+' ? 'cw-diff-line cw-diff-add'
+      : op.t === '-' ? 'cw-diff-line cw-diff-del' : 'cw-diff-line cw-diff-ctx';
+    const sign = op.t === '+' ? '+' : op.t === '-' ? '-' : ' ';
+    body.append(el('div', { class: cls },
+      el('span', { class: 'cw-diff-sign' }, sign),
+      el('span', { class: 'cw-diff-no' }, String(op.oldNo || op.newNo || '')),
+      el('span', { class: 'cw-diff-text' }, op.text || ' ')));
+  }
+  if (ops.length > limit) {
+    body.append(el('p', { class: 'cw-diff-empty' }, 'Diff is long: showing the first ' + limit + ' of ' + ops.length + ' lines.'));
+  }
+}
+function cwStartChatResize(ev) {
+  ev.preventDefault();
+  const startX = ev.clientX;
+  const startW = CW.chatWidth;
+  const resizer = cwEl('cw-chat-resizer');
+  resizer.classList.add('is-dragging');
+  const move = (e) => {
+    CW.chatWidth = Math.max(280, Math.min(640, Math.round(startW - (e.clientX - startX))));
+    const chat = cwEl('cw-chat');
+    if (chat) chat.style.width = CW.chatWidth + 'px';
+  };
+  const up = () => {
+    resizer.classList.remove('is-dragging');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    cwSaveStateSoon();
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+}
+
 /* ----- sidebar resize and wiring ----- */
 
 function cwStartResize(ev) {
@@ -6318,8 +6876,32 @@ function initCoding() {
   cwUpdateToolbar();
   cwUpdateStatus();
 
+  cwRenderContextChip();
+  cwRenderChanges();
+  cwRenderContextDetails();
+
   cwEl('cw-tool-files').addEventListener('click', () => cwSetSideTool('files'));
   cwEl('cw-tool-search').addEventListener('click', () => cwSetSideTool('search'));
+  cwEl('cw-tool-changes').addEventListener('click', () => cwSetSideTool('changes'));
+  cwEl('cw-changes-reload').addEventListener('click', cwLoadChanges);
+  cwEl('cw-chat-new').addEventListener('click', cwNewCodingChat);
+  cwEl('cw-chat-stop').addEventListener('click', () => { if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } } });
+  cwEl('cw-chat-form').addEventListener('submit', (ev) => { ev.preventDefault(); cwSendCodingChat(); });
+  cwEl('cw-chat-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); cwSendCodingChat(); }
+  });
+  cwEl('cw-chat-chip-drop').addEventListener('click', () => { CW.chatContextDismissed = true; cwRenderContextChip(); });
+  cwEl('cw-chat-details-btn').addEventListener('click', () => {
+    const btn = cwEl('cw-chat-details-btn');
+    const box = cwEl('cw-chat-context-details');
+    const open = btn.getAttribute('aria-expanded') === 'true';
+    btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+    box.hidden = open;
+    if (!open) cwRenderContextDetails();
+  });
+  cwEl('cw-diff-close').addEventListener('click', cwCloseDiff);
+  cwEl('cw-chat-resizer').addEventListener('pointerdown', cwStartChatResize);
+  cwEl('cw-chat-resizer').addEventListener('dblclick', () => { CW.chatWidth = 380; cwApplyLayout(); cwSaveStateSoon(); });
   cwEl('cw-project-toggle').addEventListener('click', (ev) => { ev.stopPropagation(); cwToggleProjects(); });
   document.addEventListener('click', (ev) => {
     const list = cwEl('cw-projects');

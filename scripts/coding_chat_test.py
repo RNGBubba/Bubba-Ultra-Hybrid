@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""Pass 99 coding chat, file tools and change log test (light; no GPU, no real model).
+
+Starts the real website handler in-process on a free temp port outside 8080-8089
+with a temp data folder, a fake memory service on another temp port and a fake
+llama-swap model server on another temp port. The live services on 8080, 8084,
+8087, 8088 and 8089 are never called. Test projects are created under
+website/data/coding/test-projects and deleted at the end.
+
+Checks:
+  - file tool loop: create_folder, write_file, edit_file, read_file, list_files;
+    change records with before/after snapshots, added/removed counts, tool and turn log;
+  - path escape refused by the file tools (outside file unchanged);
+  - snapshot size cap refused with a plain notice in the reply;
+  - edit_file 0-match and 2-match refusals with plain sentences;
+  - change list and get endpoints (newest first, diff text, pending count);
+  - Undo restores the before text, Undo on a created file deletes it, Undo of a folder removes it;
+  - Undo refuses after an outside edit, and after Keep (snapshot dropped);
+  - Keep marks it kept and drops the snapshots;
+  - No tools sends no file tools and no tools key in the model request;
+  - Auto model rule picks the coding role for project work;
+  - votes carry the coding marker and show in the project chat history;
+  - coding chat history saved under website/data/coding/chat/<project>.jsonl and restored;
+  - context caps: open file 12,000 chars, selection 4,000 chars, BUBBA.md 4,000 chars;
+  - page markers, no inline script or handlers, CSP intact, data folder never served.
+
+Writes logs/pass99-coding-chat-test.txt and logs/pass99-coding-chat-test.json.
+"""
+import http.client
+import http.server
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bubba_paths as bp  # noqa: E402
+import coding_workspace as cw  # noqa: E402
+import service_guard as sg  # noqa: E402
+import website_service as web  # noqa: E402
+
+ROOT = bp.ROOT
+LOGS = bp.LOGS
+OUT_TXT = LOGS / "pass99-coding-chat-test.txt"
+OUT_JSON = LOGS / "pass99-coding-chat-test.json"
+RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+TEST_DIR = bp.TEMP / f"_coding_chat_test_{os.getpid()}"
+TEST_DATA = TEST_DIR / "data"
+OUTSIDE_DIR = TEST_DIR / "outside"
+TEST_PROJECTS = bp.WEBSITE / "data" / "coding" / "test-projects"
+PARENT = TEST_PROJECTS / RUN_ID
+CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
+def now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def pick_port():
+    for _ in range(40):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        if not (8080 <= port <= 8089):
+            return port
+    raise RuntimeError("could not pick a free test port outside 8080-8089")
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+
+    def req(self, method, path, body=None, timeout=60, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        hdrs = dict(headers or {})
+        raw = None
+        if body is not None:
+            raw = json.dumps(body).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+        conn.request(method, path, body=raw, headers=hdrs)
+        resp = conn.getresponse()
+        data = resp.read()
+        res_headers = {k.lower(): v for k, v in resp.getheaders()}
+        conn.close()
+        try:
+            parsed = json.loads(data.decode("utf-8"))
+        except Exception:
+            parsed = data.decode("utf-8", errors="replace")
+        return resp.status, parsed, res_headers
+
+    def post(self, path, body=None, timeout=60):
+        st, data, _h = self.req("POST", path, body if body is not None else {}, timeout=timeout)
+        return st, data
+
+
+class FakeMemory(http.server.BaseHTTPRequestHandler):
+    calls = []
+
+    def log_message(self, *args):
+        return
+
+    def _send(self, code, obj):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except Exception:
+            pass
+
+    def do_GET(self):
+        if self.path.split("?")[0] == "/tools":
+            self._send(200, {"ok": True, "tools": [
+                {"type": "function", "function": {"name": "memory_search", "description": "search memory",
+                                                  "parameters": {"type": "object", "properties": {}}}}]})
+        else:
+            self._send(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            body = {}
+        path = self.path.split("?")[0]
+        type(self).calls.append({"path": path, "body": body})
+        if path == "/tools/memory_search":
+            self._send(200, {"ok": True, "results": [{"fact_id": 7, "text": "the lunch room is on floor 2",
+                                                        "rank": 1, "rerank_score": 0.9}]})
+        elif path == "/tools/memory_save":
+            self._send(200, {"ok": True, "fact_ids": [101]})
+        else:
+            self._send(404, {"ok": False, "error": "not found"})
+
+
+class FakeModel(http.server.BaseHTTPRequestHandler):
+    script = []
+    calls = []
+
+    def log_message(self, *args):
+        return
+
+    def _send(self, code, obj, ctype="application/json"):
+        raw = obj.encode("utf-8") if isinstance(obj, str) else json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except Exception:
+            pass
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/health":
+            self._send(200, "OK", "text/plain")
+        elif path == "/running":
+            self._send(200, {"running": []})
+        elif path == "/v1/models":
+            self._send(200, {"object": "list", "data": [{"id": "bubba-4b-coding"}]})
+        else:
+            self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            body = {}
+        path = self.path.split("?")[0]
+        if path != "/v1/chat/completions":
+            self._send(404, {"error": "not found"})
+            return
+        type(self).calls.append({"path": path, "body": body})
+        step = type(self).script.pop(0) if type(self).script else {"content": "(no scripted reply)"}
+        if step.get("status"):
+            self._send(int(step["status"]), {"error": step.get("error") or "fake model error"})
+            return
+        message = {"role": "assistant", "content": step.get("content") or ""}
+        if step.get("tool_calls"):
+            message["tool_calls"] = [
+                {"id": f"call_{i}", "type": "function",
+                 "function": {"name": tc["name"], "arguments": json.dumps(tc.get("args") or {})}}
+                for i, tc in enumerate(step["tool_calls"])]
+        self._send(200, {
+            "id": "fake-1", "object": "chat.completion",
+            "choices": [{"index": 0, "message": message,
+                         "finish_reason": "tool_calls" if step.get("tool_calls") else "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            "timings": {"cache_n": 0, "prompt_n": 10, "predicted_n": 5},
+        })
+
+
+def ck(checks, name, cond, detail=None):
+    checks[name] = bool(cond)
+    if not cond and detail is not None:
+        print(f"  FAIL {name}: {json.dumps(detail, ensure_ascii=False)[:500]}", flush=True)
+    return bool(cond)
+
+
+def main():
+    lines = []
+    res = {"started": now(), "checks": {}}
+    checks = res["checks"]
+    server = None
+    fake_server = None
+    model_server = None
+    log = lambda s: (lines.append(str(s)), print(s, flush=True))
+
+    log(f"=== Pass 99 coding chat test started {res['started']} ===")
+    try:
+        for stale in (TEST_DIR, PARENT):
+            if stale.exists():
+                shutil.rmtree(stale, ignore_errors=True)
+        TEST_DIR.mkdir(parents=True, exist_ok=True)
+        OUTSIDE_DIR.mkdir(parents=True, exist_ok=True)
+        (OUTSIDE_DIR / "secret.txt").write_text("outside secret\n", encoding="utf-8")
+        PARENT.mkdir(parents=True, exist_ok=True)
+        TEST_DATA.mkdir(parents=True, exist_ok=True)
+
+        # Fake memory service.
+        fake_port = pick_port()
+        FakeMemory.calls = []
+        fake_server = sg.LocalHTTPServer(("127.0.0.1", fake_port), FakeMemory)
+        threading.Thread(target=fake_server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        # Fake llama-swap model server.
+        model_port = pick_port()
+        FakeModel.script = []
+        FakeModel.calls = []
+        model_server = sg.LocalHTTPServer(("127.0.0.1", model_port), FakeModel)
+        threading.Thread(target=model_server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+
+        port = pick_port()
+        cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
+        cfg["service"]["port"] = port
+        cfg_path = TEST_DIR / "website.json"
+        cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        svc = web.WebsiteService(cfg_path, port=port, data_dir=TEST_DATA,
+                                 log_file=TEST_DIR / "website.log", request_log=TEST_DIR / "requests.jsonl",
+                                 pid_file=TEST_DIR / "pids.json", children_file=TEST_DIR / "children.json",
+                                 site_kill_log=TEST_DIR / "kill.log")
+        svc.upstreams["memory"] = f"http://127.0.0.1:{fake_port}"
+        svc.upstreams["llama_swap"] = f"http://127.0.0.1:{model_port}"
+        server = sg.LocalHTTPServer(("127.0.0.1", port), web.make_handler(svc))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        time.sleep(0.1)
+        c = Client(port)
+        res["port"] = port
+        res["fake_model_port"] = model_port
+        res["fake_memory_port"] = fake_port
+        log(f"temp site port {port}, fake model port {model_port}, fake memory port {fake_port}")
+
+        # ---------- site markers ----------
+        st_html, html, h_html = c.req("GET", "/")
+        coding_at = html.find('<section id="coding"')
+        coding_end = html.find("</section>", coding_at)
+        coding_html = html[coding_at:coding_end] if coding_at >= 0 else ""
+        ck(checks, "page_markers_coding_chat", st_html == 200 and all(x in coding_html for x in (
+            'id="cw-chat"', 'id="cw-chat-model"', 'id="cw-chat-tool"', 'id="cw-chat-messages"',
+            'id="cw-chat-input"', 'id="cw-chat-send"', 'id="cw-chat-stop"', 'id="cw-chat-new"',
+            'id="cw-chat-chip"', 'id="cw-chat-chip-drop"', 'id="cw-chat-details-btn"',
+            'id="cw-chat-context-details"', 'id="cw-chat-resizer"', 'id="cw-tool-changes"',
+            'id="cw-changes-pane"', 'id="cw-changes-list"', 'id="cw-changes-badge"',
+            'id="cw-diff"', 'id="cw-diff-body"', 'id="cw-diff-close"',
+            '<option value="auto">Auto (picks for me)</option>',
+            '<option value="bubba-4b-coding" selected>')))
+        ck(checks, "no_inline_handlers_in_html",
+           not re.search(r"\son[a-z]+\s*=", html) and "javascript:" not in html.lower())
+        inline_scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html)
+        ck(checks, "no_inline_script_blocks", len(inline_scripts) == 0, {"inline": inline_scripts[:3]})
+        ck(checks, "csp_header_intact", h_html.get("content-security-policy") == CSP_EXPECTED)
+        st_app, app_js, h_app = c.req("GET", "/app.js")
+        st_css, css_text, _h = c.req("GET", "/styles.css")
+        ck(checks, "app_js_chat_markers", st_app == 200 and all(x in app_js for x in (
+            "/api/coding/chat", "/api/coding/changes", "cwSendCodingChat", "cwOpenDiff", "cwRenderChanges",
+            "cwLoadCodingChat", "wireReplyFoot", "appendAssistantMessage")))
+        ck(checks, "css_has_chat_and_diff_rules", st_css == 200 and all(x in css_text for x in (
+            ".cw-chat ", ".cw-chat-messages", ".cw-changes-list", ".cw-diff ", ".cw-diff-add", ".cw-diff-del")))
+        ck(checks, "app_js_csp_header", h_app.get("content-security-policy") == CSP_EXPECTED)
+        st_data, _d, _h = c.req("GET", "/data/coding/projects.json")
+        ck(checks, "data_folder_not_served", st_data == 404)
+        st_docs, docs, _h = c.req("GET", "/docs")
+        want_routes = ("/api/coding/chat", "/api/coding/chat/history", "/api/coding/changes",
+                       "/api/coding/changes/get", "/api/coding/changes/keep", "/api/coding/changes/undo")
+        ck(checks, "docs_lists_new_routes", st_docs == 200 and all(x in (docs.get("endpoints") or []) for x in want_routes))
+
+        # ---------- project ----------
+        st, created = c.post("/api/coding/projects/create", {"parent": str(PARENT), "name": "beta"})
+        pid = (created.get("project") or {}).get("id") or ""
+        proj_dir = PARENT / "beta"
+        ck(checks, "project_created", st == 200 and bool(pid) and proj_dir.is_dir(), created)
+        (proj_dir / "src").mkdir(exist_ok=True)
+        (proj_dir / "src" / "app.py").write_text("print('hi')\n", encoding="utf-8")
+        (proj_dir / "notes.txt").write_text("a\na\n", encoding="utf-8")
+
+        # ---------- file tool loop: create_folder, write, edit, read, list ----------
+        FakeModel.calls = []
+        FakeModel.script = [
+            {"tool_calls": [
+                {"name": "create_folder", "args": {"path": "assets"}},
+                {"name": "write_file", "args": {"path": "assets/hello.txt", "content": "hello\nworld\n"}},
+            ]},
+            {"tool_calls": [
+                {"name": "edit_file", "args": {"path": "assets/hello.txt", "old_text": "world", "new_text": "there"}},
+                {"name": "read_file", "args": {"path": "assets/hello.txt"}},
+                {"name": "list_files", "args": {}},
+            ]},
+            {"content": "Done. I created assets/hello.txt and changed world to there."},
+        ]
+        payload = {
+            "project_id": pid, "message": "Create assets/hello.txt and fix it.", "model": "bubba-4b-coding",
+            "tool": "auto", "open_file": "src/app.py", "selection": {"startLine": 1, "endLine": 1},
+            "history": [{"role": "user", "content": "earlier question"},
+                        {"role": "assistant", "content": "earlier answer"}],
+        }
+        st, rep = c.post("/api/coding/chat", payload)
+        tools_called = [e["name"] for e in (rep.get("tool_calls") or [])]
+        ck(checks, "tool_loop_reply", st == 200 and rep.get("ok") is True
+           and "assets/hello.txt" in (rep.get("reply") or "")
+           and rep.get("round_count") == 3
+           and tools_called == ["create_folder", "write_file", "edit_file", "read_file", "list_files"],
+           {"status": st, "reply": rep.get("reply"), "tools": tools_called, "rounds": rep.get("round_count")})
+        ck(checks, "tool_loop_files_written",
+           (proj_dir / "assets" / "hello.txt").read_text(encoding="utf-8") == "hello\nthere\n"
+           and (proj_dir / "assets").is_dir())
+        read_ev = next((e for e in (rep.get("tool_calls") or []) if e["name"] == "read_file"), {})
+        list_ev = next((e for e in (rep.get("tool_calls") or []) if e["name"] == "list_files"), {})
+        ck(checks, "read_and_list_tool_results",
+           '"content": "hello\\nthere\\n"' in (read_ev.get("response_preview") or "")
+           and "src/app.py" in (list_ev.get("response_preview") or "")
+           and "assets/hello.txt" in (list_ev.get("response_preview") or ""),
+           {"read": read_ev.get("response_preview"), "list": list_ev.get("response_preview")})
+        ck(checks, "model_saw_system_and_history",
+           any(m.get("role") == "system" and "Open file: src/app.py" in (m.get("content") or "")
+               for m in FakeModel.calls[0]["body"]["messages"])
+           and any(m.get("role") == "user" and m.get("content") == "earlier question"
+                   for m in FakeModel.calls[0]["body"]["messages"] if isinstance(m.get("content"), str)))
+        ck(checks, "file_tools_attached_once",
+           rep.get("file_tools_attached") == list(cw.FILE_TOOL_NAMES)
+           and rep.get("tool_service") is None
+           and FakeModel.calls[0]["body"].get("tools") is not None
+           and len([t for t in FakeModel.calls[0]["body"]["tools"]
+                    if t["function"]["name"] in cw.FILE_TOOL_NAMES]) == 6)
+        ev_write = next((e for e in rep.get("tool_calls") or [] if e["name"] == "write_file"), {})
+        ev_edit = next((e for e in rep.get("tool_calls") or [] if e["name"] == "edit_file"), {})
+        ck(checks, "turn_log_has_tool_path_sizes_result",
+           ev_write.get("path") == "assets/hello.txt" and ev_write.get("bytes_after") == 12
+           and ev_write.get("bytes_before") == 0 and ev_write.get("ok") is True
+           and ev_write.get("change_id") and ev_edit.get("path") == "assets/hello.txt"
+           and ev_edit.get("bytes_after") == 12 and ev_edit.get("ok") is True,
+           {"write": ev_write, "edit": ev_edit})
+        ck(checks, "reply_has_changes_list", len(rep.get("changes") or []) == 3,
+           [c_.get("tool") for c_ in rep.get("changes") or []])
+        chat_id_1 = rep.get("chat_id") or ""
+        msg_id_1 = rep.get("message_id") or ""
+        ck(checks, "reply_meta_model_and_context",
+           rep.get("model") == "bubba-4b-coding"
+           and (rep.get("context") or {}).get("open_file") == "src/app.py"
+           and "print('hi')" in ((rep.get("context") or {}).get("open_file_text") or "")
+           and "print('hi')" in (((rep.get("context") or {}).get("selection") or {}).get("text") or "")
+           and "BUBBA.md" in ((rep.get("context") or {}).get("memory", {}).get("path") or ""),
+           rep.get("context"))
+
+        # History file saved and restored.
+        chat_file = TEST_DATA / "coding" / "chat" / f"{pid}.jsonl"
+        ck(checks, "chat_history_file_saved", chat_file.is_file()
+           and chat_file.read_text(encoding="utf-8").count('"type": "message"') == 2)
+        st_h, hist, _h = c.req("GET", f"/api/coding/chat/history?id={pid}")
+        ck(checks, "chat_history_restored_newest",
+           st_h == 200 and hist.get("chat_id") == chat_id_1 and len(hist.get("messages") or []) == 2
+           and hist["messages"][0]["role"] == "user" and hist["messages"][1]["role"] == "assistant"
+           and hist["messages"][1]["reply"].startswith("Done.")
+           and len(hist["messages"][1].get("changes") or []) == 3
+           and hist["messages"][1]["context"]["open_file"] == "src/app.py",
+           {"status": st_h, "messages": len(hist.get("messages") or [])})
+        st_hb, hist_bad, _h = c.req("GET", "/api/coding/chat/history?id=no-such-id")
+        ck(checks, "chat_history_bad_project_400", st_hb == 400, hist_bad)
+
+        # ---------- change list and get ----------
+        st_l, list1, _h = c.req("GET", f"/api/coding/changes?id={pid}")
+        changes = list1.get("changes") or []
+        ck(checks, "changes_list_newest_first",
+           st_l == 200 and len(changes) == 3 and list1.get("pending") == 3
+           and [ch["tool"] for ch in changes] == ["edit_file", "write_file", "create_folder"]
+           and all(ch["state"] == "pending" and ch["project_id"] == pid and ch["chat_id"] == chat_id_1
+                   and ch["message_id"] == msg_id_1 for ch in changes),
+           {"tools": [ch.get("tool") for ch in changes], "pending": list1.get("pending")})
+        ch_edit = changes[0]
+        ch_write = changes[1]
+        ch_folder = changes[2]
+        ck(checks, "change_fields_and_counts",
+           ch_edit["path"] == "assets/hello.txt" and ch_edit["kind"] == "modified"
+           and ch_edit["added"] == 1 and ch_edit["removed"] == 1
+           and ch_write["path"] == "assets/hello.txt" and ch_write["kind"] == "created"
+           and ch_write["added"] == 2 and ch_write["removed"] == 0
+           and ch_folder["path"] == "assets" and ch_folder["kind"] == "created",
+           {"edit": ch_edit, "write": ch_write, "folder": ch_folder})
+        change_dir = TEST_DATA / "coding" / "changes" / pid
+        snap_before = change_dir / f"{ch_edit['id']}.before"
+        snap_after = change_dir / f"{ch_edit['id']}.after"
+        ck(checks, "change_snapshots_stored",
+           change_dir.is_dir() and snap_before.read_text(encoding="utf-8") == "hello\nworld\n"
+           and snap_after.read_text(encoding="utf-8") == "hello\nthere\n")
+        st_g, got, _h = c.req("GET", f"/api/coding/changes/get?id={pid}&change_id={ch_edit['id']}")
+        ck(checks, "change_get_has_diff_text",
+           st_g == 200 and got.get("before") == "hello\nworld\n" and got.get("after") == "hello\nthere\n"
+           and got.get("state") == "pending")
+        st_g2, got2, _h = c.req("GET", f"/api/coding/changes/get?id={pid}&change_id=no-such-change")
+        ck(checks, "change_get_missing_400", st_g2 == 400)
+
+        # ---------- Undo the edit restores the before text ----------
+        st_u1, undo1 = c.post("/api/coding/changes/undo", {"id": pid, "change_id": ch_edit["id"]})
+        rows_after_u1 = c.req("GET", f"/api/coding/changes?id={pid}")[1].get("changes") or []
+        ck(checks, "undo_restores_before_text",
+           st_u1 == 200 and undo1.get("undone") == 1
+           and (proj_dir / "assets" / "hello.txt").read_text(encoding="utf-8") == "hello\nworld\n"
+           and any(r["id"] == ch_edit["id"] and r["state"] == "undone" for r in rows_after_u1),
+           {"status": st_u1, "body": undo1})
+        undo_entry = undo1.get("undo_entry") or {}
+        ck(checks, "undo_adds_own_entry",
+           undo_entry.get("tool") == "undo" and undo_entry.get("isUndo") is True
+           and undo_entry.get("undoes") == ch_edit["id"] and undo_entry.get("state") == "undone"
+           and undo_entry.get("path") == "assets/hello.txt"
+           and undo_entry.get("added") == 1 and undo_entry.get("removed") == 1
+           and any(r["id"] == undo_entry.get("id") and r["tool"] == "undo" for r in rows_after_u1),
+           undo_entry)
+        st_u1b, undo1b = c.post("/api/coding/changes/undo", {"id": pid, "change_id": ch_edit["id"]})
+        ck(checks, "undo_twice_refused", st_u1b == 400 and "already undone" in (undo1b.get("error") or ""),
+           undo1b)
+
+        # ---------- Undo on a created file deletes it, then the folder ----------
+        st_u2, undo2 = c.post("/api/coding/changes/undo", {"id": pid, "change_id": ch_write["id"]})
+        ck(checks, "undo_created_file_deletes",
+           st_u2 == 200 and not (proj_dir / "assets" / "hello.txt").exists(),
+           {"status": st_u2, "body": undo2})
+        st_u3, undo3 = c.post("/api/coding/changes/undo", {"id": pid, "change_id": ch_folder["id"]})
+        ck(checks, "undo_created_folder_removes",
+           st_u3 == 200 and not (proj_dir / "assets").exists(), {"status": st_u3, "body": undo3})
+
+        # ---------- Undo refuses after an outside edit ----------
+        FakeModel.script = [
+            {"tool_calls": [{"name": "write_file", "args": {"path": "src/app.py", "content": "print('model')\n"}}]},
+            {"content": "Changed src/app.py."},
+        ]
+        st, rep2 = c.post("/api/coding/chat", {"project_id": pid, "message": "Change app.py", "model": "bubba-4b-coding",
+                                               "tool": "auto", "chat_id": chat_id_1})
+        ch_app = (rep2.get("changes") or [{}])[0]
+        ck(checks, "write_modified_existing_file", st == 200 and ch_app.get("kind") == "modified"
+           and ch_app.get("added") == 1 and ch_app.get("removed") == 1, ch_app)
+        (proj_dir / "src" / "app.py").write_text("print('owner edit')\n", encoding="utf-8")
+        st_u4, undo4 = c.post("/api/coding/changes/undo", {"id": pid, "change_id": ch_app["id"]})
+        ck(checks, "undo_refuses_after_outside_edit",
+           st_u4 == 400 and "changed on disk since the model wrote it" in (undo4.get("error") or "")
+           and (proj_dir / "src" / "app.py").read_text(encoding="utf-8") == "print('owner edit')\n",
+           {"status": st_u4, "error": undo4.get("error")})
+
+        # ---------- Keep drops the snapshot and blocks Undo ----------
+        FakeModel.script = [
+            {"tool_calls": [{"name": "write_file", "args": {"path": "keep.txt", "content": "keep me\n"}}]},
+            {"content": "Made keep.txt."},
+        ]
+        st, rep3 = c.post("/api/coding/chat", {"project_id": pid, "message": "Make keep.txt", "model": "bubba-4b-coding",
+                                               "tool": "auto", "chat_id": chat_id_1})
+        ch_keep = (rep3.get("changes") or [{}])[0]
+        k_before = change_dir / f"{ch_keep['id']}.before"
+        k_after = change_dir / f"{ch_keep['id']}.after"
+        st_k, kept = c.post("/api/coding/changes/keep", {"id": pid, "change_id": ch_keep["id"]})
+        kept_rec = next((r for r in kept.get("changes") or [] if r["id"] == ch_keep["id"]), {})
+        ck(checks, "keep_marks_kept_and_drops_snapshot",
+           st_k == 200 and kept.get("kept") == 1 and kept_rec.get("state") == "kept"
+           and kept_rec.get("snapshots") is False and not k_before.exists() and not k_after.exists(),
+           {"status": st_k, "rec": kept_rec})
+        st_g3, got3, _h = c.req("GET", f"/api/coding/changes/get?id={pid}&change_id={ch_keep['id']}")
+        ck(checks, "kept_change_get_says_snapshot_dropped",
+           st_g3 == 200 and got3.get("before") == "" and got3.get("after") == ""
+           and "dropped" in (got3.get("note") or "").lower(), got3)
+        st_u5, undo5 = c.post("/api/coding/changes/undo", {"id": pid, "change_id": ch_keep["id"]})
+        ck(checks, "undo_after_keep_refused",
+           st_u5 == 400 and "kept" in (undo5.get("error") or "").lower(), undo5)
+
+        # ---------- Keep all / Undo all for one message ----------
+        FakeModel.script = [
+            {"tool_calls": [{"name": "write_file", "args": {"path": "multi/a.txt", "content": "one\n"}},
+                            {"name": "write_file", "args": {"path": "multi/b.txt", "content": "two\n"}}]},
+            {"content": "Made two files."},
+        ]
+        st, rep4 = c.post("/api/coding/chat", {"project_id": pid, "message": "Make two files", "model": "bubba-4b-coding",
+                                               "tool": "auto", "chat_id": chat_id_1})
+        msg_multi = rep4.get("message_id")
+        st_ka, keep_all = c.post("/api/coding/changes/keep", {"id": pid, "message_id": msg_multi})
+        ck(checks, "keep_all_for_one_message",
+           st_ka == 200 and keep_all.get("kept") == 2
+           and (proj_dir / "multi" / "a.txt").is_file() and (proj_dir / "multi" / "b.txt").is_file())
+        FakeModel.script = [
+            {"tool_calls": [{"name": "write_file", "args": {"path": "multi/c.txt", "content": "three\n"}},
+                            {"name": "write_file", "args": {"path": "multi/d.txt", "content": "four\n"}}]},
+            {"content": "Made two more files."},
+        ]
+        st, rep5 = c.post("/api/coding/chat", {"project_id": pid, "message": "Make two more", "model": "bubba-4b-coding",
+                                               "tool": "auto", "chat_id": chat_id_1})
+        msg_multi2 = rep5.get("message_id")
+        st_ua, undo_all = c.post("/api/coding/changes/undo", {"id": pid, "message_id": msg_multi2})
+        ck(checks, "undo_all_for_one_message",
+           st_ua == 200 and undo_all.get("undone") == 2
+           and not (proj_dir / "multi" / "c.txt").exists() and not (proj_dir / "multi" / "d.txt").exists()
+           and (proj_dir / "multi" / "a.txt").is_file(),
+           {"status": st_ua, "body": undo_all})
+
+        # ---------- path escape refused ----------
+        before_outside = (OUTSIDE_DIR / "secret.txt").read_text(encoding="utf-8")
+        FakeModel.script = [
+            {"tool_calls": [
+                {"name": "read_file", "args": {"path": "../outside/secret.txt"}},
+                {"name": "write_file", "args": {"path": "..\\outside\\secret.txt", "content": "changed\n"}},
+                {"name": "create_folder", "args": {"path": "../outside/newdir"}},
+                {"name": "write_file", "args": {"path": "C:/Windows/x.txt", "content": "x"}},
+            ]},
+            {"content": "I could not escape the project."},
+        ]
+        st, rep_esc = c.post("/api/coding/chat", {"project_id": pid, "message": "Try to escape", "model": "bubba-4b-coding",
+                                                  "tool": "auto", "chat_id": chat_id_1})
+        esc_events = rep_esc.get("tool_calls") or []
+        esc_errs = [e.get("error") or "" for e in esc_events]
+        ck(checks, "path_escape_refused_by_tools",
+           st == 200 and len(esc_events) == 4 and all(e.get("ok") is False for e in esc_events)
+           and "must not contain .." in esc_errs[0] and "must not contain .." in esc_errs[1]
+           and "must not contain .." in esc_errs[2] and "absolute path" in esc_errs[3]
+           and (OUTSIDE_DIR / "secret.txt").read_text(encoding="utf-8") == before_outside
+           and not (OUTSIDE_DIR / "newdir").exists(),
+           {"errors": esc_errs})
+        ck(checks, "refused_tool_calls_noted_in_reply",
+           any("must not contain .." in n for n in (rep_esc.get("notices") or [])))
+
+        # ---------- size cap refused ----------
+        big_text = "x" * (cw.CHANGE_SNAPSHOT_MAX_BYTES + 10)
+        FakeModel.script = [
+            {"tool_calls": [{"name": "write_file", "args": {"path": "big.txt", "content": big_text}}]},
+            {"content": "That file was too big for the change log."},
+        ]
+        st, rep_cap = c.post("/api/coding/chat", {"project_id": pid, "message": "Make a big file",
+                                                  "model": "bubba-4b-coding", "tool": "auto", "chat_id": chat_id_1})
+        cap_ev = (rep_cap.get("tool_calls") or [{}])[0]
+        ck(checks, "snapshot_size_cap_refused",
+           st == 200 and cap_ev.get("ok") is False
+           and "snapshot cap" in (cap_ev.get("error") or "")
+           and str(cw.CHANGE_SNAPSHOT_MAX_BYTES) in (cap_ev.get("error") or "")
+           and not (proj_dir / "big.txt").exists()
+           and any("snapshot cap" in n for n in (rep_cap.get("notices") or [])),
+           {"event": cap_ev, "notices": rep_cap.get("notices")})
+        ck(checks, "snapshot_cap_constant", cw.CHANGE_SNAPSHOT_MAX_BYTES == 512_000)
+
+        # ---------- edit_file 0-match and 2-match refusals ----------
+        FakeModel.script = [
+            {"tool_calls": [
+                {"name": "edit_file", "args": {"path": "notes.txt", "old_text": "missing line", "new_text": "x"}},
+                {"name": "edit_file", "args": {"path": "notes.txt", "old_text": "a", "new_text": "b"}},
+            ]},
+            {"content": "Neither edit matched exactly once."},
+        ]
+        st, rep_edit = c.post("/api/coding/chat", {"project_id": pid, "message": "Edit notes badly",
+                                                   "model": "bubba-4b-coding", "tool": "auto", "chat_id": chat_id_1})
+        e0, e2 = (rep_edit.get("tool_calls") or [{}, {}])[:2]
+        ck(checks, "edit_file_zero_match_refused",
+           e0.get("ok") is False and "was not found" in (e0.get("error") or "").lower()
+           and "read the file again" in (e0.get("error") or "").lower(), e0)
+        ck(checks, "edit_file_two_match_refused",
+           e2.get("ok") is False and "appears 2 times" in (e2.get("error") or "")
+           and "matches exactly once" in (e2.get("error") or "")
+           and (proj_dir / "notes.txt").read_text(encoding="utf-8") == "a\na\n", e2)
+
+        # ---------- No tools sends no file tools ----------
+        FakeModel.calls = []
+        FakeModel.script = [{"content": "Plain answer, no tools."}]
+        st, rep_none = c.post("/api/coding/chat", {"project_id": pid, "message": "Just talk",
+                                                   "model": "bubba-4b-coding", "tool": "none", "chat_id": chat_id_1})
+        ck(checks, "no_tools_sends_no_file_tools",
+           st == 200 and rep_none.get("tools_attached") == [] and rep_none.get("file_tools_attached") == []
+           and len(FakeModel.calls) == 1 and "tools" not in FakeModel.calls[0]["body"]
+           and rep_none.get("reply") == "Plain answer, no tools.")
+        # No tools also means a scripted tool call cannot write.
+        FakeModel.script = [{"content": "Still plain."}]
+        st, rep_none2 = c.post("/api/coding/chat", {"project_id": pid, "message": "Write something",
+                                                    "model": "bubba-4b-coding", "tool": "none", "chat_id": chat_id_1})
+        ck(checks, "no_tools_means_no_writes", st == 200 and rep_none2.get("changes") == []
+           and not (proj_dir / "untouched.txt").exists())
+
+        # ---------- Auto model rule for coding ----------
+        FakeModel.calls = []
+        FakeModel.script = [{"content": "Auto coding answer."}]
+        st, rep_auto = c.post("/api/coding/chat", {"project_id": pid, "message": "Explain this project",
+                                                   "model": "auto", "tool": "none", "chat_id": chat_id_1})
+        ck(checks, "auto_picks_coding_role_for_project_work",
+           st == 200 and rep_auto.get("route_role") == "coding"
+           and rep_auto.get("model") == "bubba-4b-coding"
+           and "coding model" in (rep_auto.get("route_reason") or "")
+           and "coding chat" in (rep_auto.get("route_reason") or "")
+           and FakeModel.calls and FakeModel.calls[0]["body"].get("model") == "bubba-4b-coding",
+           {"model": rep_auto.get("model"), "role": rep_auto.get("route_role"),
+            "reason": rep_auto.get("route_reason")})
+        ck(checks, "bad_model_refused",
+           c.post("/api/coding/chat", {"project_id": pid, "message": "x", "model": "nope", "tool": "none"})[0] == 400)
+
+        # ---------- memory service tool alongside file tools ----------
+        FakeMemory.calls = []
+        FakeModel.calls = []
+        FakeModel.script = [
+            {"tool_calls": [{"name": "memory_search", "args": {"query": "lunch"}}]},
+            {"content": "The lunch room is on floor 2."},
+        ]
+        st, rep_mem = c.post("/api/coding/chat", {"project_id": pid, "message": "Where is the lunch room?",
+                                                  "model": "bubba-4b-coding", "tool": "memory", "chat_id": chat_id_1})
+        ck(checks, "one_service_tool_and_file_tools",
+           st == 200 and rep_mem.get("tool_service") == "memory"
+           and "memory_search" in (rep_mem.get("tools_attached") or [])
+           and all(n in (rep_mem.get("tools_attached") or []) for n in cw.FILE_TOOL_NAMES)
+           and len((rep_mem.get("reply_details") or {}).get("memory", {}).get("items") or []) == 1
+           and any(x["path"] == "/tools/memory_search" for x in FakeMemory.calls),
+           {"status": st, "tools": rep_mem.get("tools_attached"), "error": rep_mem.get("error")})
+
+        # ---------- votes carry the coding marker ----------
+        out_mid = rep.get("message_id")
+        st_v, vote = c.post("/api/chat/vote", {"tab": "coding", "project_id": pid, "chat_id": chat_id_1,
+                                               "message_id": out_mid, "value": "bad", "reason": "wrong tool",
+                                               "comment": "wrote the wrong path"})
+        vrow = vote.get("vote") or {}
+        ck(checks, "vote_carries_coding_marker",
+           st_v == 200 and vrow.get("tab") == "coding" and vrow.get("coding") is True
+           and vrow.get("project_id") == pid and vrow.get("value") == "bad"
+           and vrow.get("reason") == "wrong tool"
+           and vrow.get("prompt_snapshot") == "Create assets/hello.txt and fix it."
+           and "assets/hello.txt" in (vrow.get("response_snapshot") or "")
+           and (vote.get("summary") or {}).get("tab") == "coding"
+           and (vote.get("summary") or {}).get("bad") >= 1,
+           {"status": st_v, "vote": vrow})
+        st_v2, vote2 = c.post("/api/chat/vote", {"tab": "coding", "project_id": pid, "chat_id": chat_id_1,
+                                                 "message_id": out_mid, "value": "good"})
+        ck(checks, "vote_replaced_keeps_audit",
+           st_v2 == 200 and (vote2.get("vote") or {}).get("value") == "good"
+           and (vote2.get("vote") or {}).get("replaces") == vrow.get("vote_id"))
+        st_v3, vote3 = c.post("/api/chat/vote", {"tab": "bogus", "chat_id": chat_id_1, "message_id": out_mid,
+                                                 "value": "good"})
+        st_v4, vote4 = c.post("/api/chat/vote", {"tab": "coding", "chat_id": chat_id_1, "message_id": out_mid,
+                                                 "value": "good"})
+        ck(checks, "vote_bad_tab_and_missing_project_400", st_v3 == 400 and st_v4 == 400)
+        st_h, hist_v, _h = c.req("GET", f"/api/coding/chat/history?id={pid}&chat_id={chat_id_1}")
+        ck(checks, "history_has_active_vote",
+           st_h == 200 and ((hist_v.get("votes") or {}).get(out_mid) or {}).get("value") == "good",
+           hist_v.get("votes"))
+        # Plain chat tab rows stay separate.
+        st_v5, vote5 = c.post("/api/chat/vote", {"chat_id": "chat-other", "message_id": "m-other",
+                                                 "value": "good"})
+        ck(checks, "chat_votes_still_work",
+           st_v5 == 200 and (vote5.get("vote") or {}).get("tab") == "chat"
+           and (vote5.get("summary") or {}).get("tab") == "chat")
+
+        # ---------- context caps and Details ----------
+        long_open = "open line 0123456789\n" * 1000
+        (proj_dir / "bigopen.txt").write_text(long_open, encoding="utf-8")
+        (proj_dir / "BUBBA.md").write_text("memory line abcdefghij\n" * 1000, encoding="utf-8")
+        long_sel = "selected " + ("z" * 5000)
+        FakeModel.calls = []
+        FakeModel.script = [{"content": "Saw the capped context."}]
+        st, rep_ctx = c.post("/api/coding/chat", {
+            "project_id": pid, "message": "What is in the open file?", "model": "bubba-4b-coding", "tool": "none",
+            "chat_id": chat_id_1, "open_file": "bigopen.txt",
+            "selection": {"startLine": 1, "endLine": 3, "text": long_sel}})
+        ctx = rep_ctx.get("context") or {}
+        sys_msg = next((m.get("content") or "" for m in FakeModel.calls[0]["body"]["messages"]
+                        if m.get("role") == "system"), "")
+        ck(checks, "context_caps_open_file",
+           st == 200 and ctx.get("open_file_chars") == cw.CONTEXT_OPEN_FILE_MAX_CHARS == 12000
+           and ctx.get("open_file_truncated") is True
+           and len(ctx.get("open_file_text") or "") == 12000
+           and "(first 12000 characters)" in sys_msg
+           and ctx.get("caps", {}).get("open_file") == 12000, {"ctx": {k: ctx.get(k) for k in ("open_file_chars", "open_file_truncated")}})
+        sel_ctx = ctx.get("selection") or {}
+        ck(checks, "context_caps_selection",
+           sel_ctx.get("chars") == cw.CONTEXT_SELECTION_MAX_CHARS == 4000
+           and sel_ctx.get("truncated") is True and len(sel_ctx.get("text") or "") == 4000
+           and "Selected text lines 1-3" in sys_msg and "(first 4000 characters)" in sys_msg)
+        mem_ctx = ctx.get("memory") or {}
+        ck(checks, "context_caps_memory",
+           mem_ctx.get("chars") == cw.CONTEXT_MEMORY_MAX_CHARS == 4000
+           and mem_ctx.get("truncated") is True and len(mem_ctx.get("text") or "") == 4000
+           and "Project memory (BUBBA.md)" in sys_msg and ctx.get("caps", {}).get("memory") == 4000)
+        ck(checks, "context_sent_in_prompt",
+           "open line 0123456789" in sys_msg and "memory line abcdefghij" in sys_msg
+           and "selected zzz" in sys_msg)
+        # Selection read from the open file when no text is sent.
+        FakeModel.script = [{"content": "ok"}]
+        st, rep_ctx2 = c.post("/api/coding/chat", {
+            "project_id": pid, "message": "Use lines 2 to 3", "model": "bubba-4b-coding", "tool": "none",
+            "chat_id": chat_id_1, "open_file": "src/app.py", "selection": {"startLine": 1, "endLine": 1}})
+        ck(checks, "selection_read_from_open_file",
+           st == 200 and ((rep_ctx2.get("context") or {}).get("selection") or {}).get("text") == "print('owner edit')")
+
+        # ---------- new chat keeps the old chat saved ----------
+        FakeModel.script = [{"content": "A new chat answer."}]
+        st, rep_new = c.post("/api/coding/chat", {"project_id": pid, "message": "Fresh topic",
+                                                  "model": "bubba-4b-coding", "tool": "none"})
+        chat_id_2 = rep_new.get("chat_id") or ""
+        st_h1, hist_first, _h = c.req("GET", f"/api/coding/chat/history?id={pid}&chat_id={chat_id_1}")
+        st_h2, hist_newest, _h = c.req("GET", f"/api/coding/chat/history?id={pid}")
+        ck(checks, "new_chat_saved_and_newest_restored",
+           st == 200 and chat_id_2 and chat_id_2 != chat_id_1
+           and hist_newest.get("chat_id") == chat_id_2 and len(hist_newest.get("messages") or []) == 2
+           and hist_newest["messages"][0]["content"] == "Fresh topic"
+           and hist_first.get("chat_id") == chat_id_1 and len(hist_first.get("messages") or []) >= 2,
+           {"chat1": chat_id_1, "chat2": chat_id_2})
+
+        # ---------- state remembers chat width ----------
+        st_sw, st_w = c.post("/api/coding/state", {"id": pid, "chatWidth": 9999})
+        st_sg, st_g, _h = c.req("GET", f"/api/coding/state?id={pid}")
+        ck(checks, "state_chat_width_clamped",
+           st_sw == 200 and st_g.get("chatWidth") == 640, st_g.get("chatWidth"))
+        c.post("/api/coding/state", {"id": pid, "chatWidth": 50})
+        ck(checks, "state_chat_width_min",
+           c.req("GET", f"/api/coding/state?id={pid}")[1].get("chatWidth") == 280)
+
+        res["pass"] = bool(checks) and all(v is True for v in checks.values())
+        log("checks: " + json.dumps(checks))
+        log(f"CODING CHAT RESULT: {'PASS' if res['pass'] else 'FAIL'}")
+    except Exception as e:
+        res["error"] = f"{type(e).__name__}: {e}"
+        res["traceback"] = traceback.format_exc()
+        checks["no_error"] = False
+        res["pass"] = False
+        log("CODING CHAT ERROR: " + res["error"])
+        log(res["traceback"])
+    finally:
+        for srv in (server, fake_server, model_server):
+            try:
+                if srv is not None:
+                    srv.shutdown()
+                    srv.server_close()
+            except Exception:
+                pass
+        for folder in (PARENT, TEST_DIR):
+            try:
+                if folder.exists():
+                    shutil.rmtree(folder, ignore_errors=True)
+            except Exception:
+                pass
+        for folder in (TEST_PROJECTS, TEST_PROJECTS.parent):
+            try:
+                if folder.is_dir() and not any(folder.iterdir()):
+                    folder.rmdir()
+            except Exception:
+                pass
+        res["finished"] = now()
+        res["pass"] = bool(res.get("checks")) and not res.get("error") and all(
+            v is True for v in (res.get("checks") or {}).values())
+        if not res["pass"] and not res.get("traceback"):
+            res["failure_summary"] = sg.check_failure_summary(res)
+        failed = not res.get("pass")
+        res["exit_code"] = 0 if res.get("pass") else 1
+        text = "\n".join(lines) + "\n"
+        for path, body in ((OUT_TXT, text), (OUT_JSON, json.dumps(res, indent=2, ensure_ascii=False))):
+            copy = sg.write_log(path, body, failed=failed)
+            if copy:
+                log("FAILED_RUN_LOG: " + str(copy))
+        passed = sum(1 for v in (res.get("checks") or {}).values() if v is True)
+        total = len(res.get("checks") or {})
+        log(f"checks passed {passed}/{total}")
+    return 0 if res.get("pass") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(sg.run_guarded(main, [OUT_TXT, OUT_JSON]))

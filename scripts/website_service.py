@@ -49,6 +49,10 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/coding/tree|read|write|create|rename|delete  file tree and file actions inside the project folder only
   POST /api/coding/search/files|search/content  file-name fuzzy search and literal or regex content search
   POST /api/coding/state|memory  save per-project state; save BUBBA.md and one project memory row (session project:<id>)
+  GET  /api/coding/chat/history  coding chat messages for one project (newest chat, or ?chat_id=)
+  POST /api/coding/chat      coding chat through llama-swap 8080 with file tools inside the project only
+  GET  /api/coding/changes|changes/get  change log list and one change with before/after text (diff view)
+  POST /api/coding/changes/keep|undo  Keep one change or one message (drop snapshot); Undo restores the before text
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
 
@@ -137,6 +141,16 @@ def load_prompts(path=None):
 # ---------- Pass 97: Auto model rules, reply details, chat storage constants ----------
 
 VOTE_REASONS = ("wrong", "ignored an instruction", "too long", "wrong tool", "unsafe or refused", "other")
+CODING_SYSTEM_PROMPT = (
+    "You are Bubba, a coding helper inside a local coding workspace on the user's PC. "
+    "You work on one open project folder. Use the file tools to look at and change files in that project only: "
+    "list_files, read_file, search_files, write_file, edit_file and create_folder. "
+    "Read a file before you change it. For edit_file, copy the exact old text and include enough lines so it matches once. "
+    "You cannot delete or rename files and you cannot run commands. "
+    "Every write, edit or new folder is recorded in the Change log where the user can Keep or Undo it. "
+    "Say clearly what you changed and name each file. If a tool returns an error, read the message and try another way. "
+    "Use the project memory BUBBA.md for facts about the project. Answer in short, plain English."
+)
 CHAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 AUTO_CODE_WORD_RE = re.compile(
     r"\b(debug|debugging|debugged|refactor|refactoring|refactored|compile|compiles|compiled|compiler|"
@@ -2345,6 +2359,16 @@ class WebsiteService:
         """Save one Good/Bad vote (or clear) for a reply. Older rows for the reply stay as audit."""
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
+        tab = body.get("tab") or "chat"
+        if tab not in ("chat", "coding"):
+            raise ValueError("tab must be chat or coding")
+        pid = None
+        if tab == "coding":
+            pid = body.get("project_id")
+            if not isinstance(pid, str) or not pid.strip():
+                raise ValueError("project_id is required for a coding vote")
+            pid = pid.strip()
+            self.coding.project_record(pid)
         cid = self._check_chat_id(body.get("chat_id"))
         mid = body.get("message_id")
         if not isinstance(mid, str) or not mid.strip() or len(mid.strip()) > 80:
@@ -2368,12 +2392,17 @@ class WebsiteService:
             now = iso_now()
             vid = f"vote-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
             old = [r for r in rows if r.get("chat_id") == cid and r.get("message_id") == mid
+                   and (r.get("tab") or "chat") == tab
                    and not r.get("replaced") and r.get("value") in ("good", "bad")]
             for r in old:
                 r["replaced"] = True
                 r["replaced_by"] = vid
                 r["updated"] = now
-            msgs = self._chat_messages(cid)
+            if tab == "coding":
+                msgs = [m for m in self._read_coding_chat_records(pid)
+                        if m.get("type") == "message" and m.get("chat_id") == cid]
+            else:
+                msgs = self._chat_messages(cid)
             idx = next((i for i, m in enumerate(msgs)
                         if m.get("message_id") == mid and m.get("role") == "assistant"), None)
             asst = msgs[idx] if idx is not None else {}
@@ -2387,7 +2416,8 @@ class WebsiteService:
             usage = asst.get("usage_total") if isinstance(asst.get("usage_total"), dict) else {}
             row = {
                 "vote_id": vid, "created": now, "updated": now, "user": "owner",
-                "value": value, "reason": reason, "comment": comment, "tab": "chat",
+                "value": value, "reason": reason, "comment": comment, "tab": tab,
+                "coding": tab == "coding", "project_id": pid,
                 "chat_id": cid, "message_id": mid,
                 "prompt_snapshot": prompt, "response_snapshot": response,
                 "prompt_hash": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
@@ -2402,8 +2432,8 @@ class WebsiteService:
             }
             rows.append(row)
             self._write_vote_rows(rows)
-        self.log(f"chat vote chat={cid} message={mid} value={value} reason={reason!r}")
-        return {"ok": True, "vote": row, "summary": self.votes_summary("chat")}
+        self.log(f"chat vote tab={tab} chat={cid} message={mid} value={value} reason={reason!r}")
+        return {"ok": True, "vote": row, "summary": self.votes_summary(tab)}
 
     # ---------- memory item actions (pass 97) ----------
 
@@ -2689,6 +2719,419 @@ class WebsiteService:
         self.log(f"chat chat={chat_id} model={route_model} requested={model_requested} tool={key or 'none'} "
                  f"tools_called={[e['name'] for e in tool_events]} rounds={len(rounds)} elapsed_s={elapsed}"
                  + (f" route={route_reason}" if route_reason else ""))
+        return out
+
+    # ---------- coding chat (pass 99) ----------
+
+    def _coding_chat_path(self, pid):
+        return self.data_dir / "coding" / "chat" / f"{pid}.jsonl"
+
+    def _read_coding_chat_records(self, pid):
+        path = self._coding_chat_path(pid)
+        if not path.is_file():
+            return []
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
+        return out
+
+    def _append_coding_chat_record(self, pid, rec):
+        with self._chat_lock:
+            path = self._coding_chat_path(pid)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    def _coding_pin_from(self, recs, chat_id):
+        pin = None
+        for rec in recs:
+            if rec.get("chat_id") != chat_id:
+                continue
+            if rec.get("type") == "pin":
+                pin = {"role": rec.get("role"), "model": rec.get("model"),
+                       "reason": rec.get("reason"), "created": rec.get("created")}
+            elif rec.get("type") == "unpin":
+                pin = None
+        return pin
+
+    def get_coding_chat(self, pid, chat_id=None):
+        """Coding chat messages for one project: newest chat, or ?chat_id=."""
+        if not isinstance(pid, str) or not pid.strip():
+            raise ValueError("project id is required")
+        pid = pid.strip()
+        self.coding.project_record(pid)
+        recs = self._read_coding_chat_records(pid)
+        cid = None
+        if chat_id not in (None, ""):
+            cid = self._check_chat_id(chat_id)
+        else:
+            for rec in reversed(recs):
+                if rec.get("type") == "message" and rec.get("chat_id"):
+                    cid = rec["chat_id"]
+                    break
+        active = {}
+        if cid:
+            for row in self._read_vote_rows():
+                if row.get("tab") == "coding" and row.get("project_id") == pid and row.get("chat_id") == cid \
+                        and row.get("message_id") and not row.get("replaced") and row.get("value") in ("good", "bad"):
+                    active[str(row["message_id"])] = {"value": row.get("value"), "reason": row.get("reason") or "",
+                                                       "comment": row.get("comment") or "", "vote_id": row.get("vote_id")}
+        messages = []
+        if cid:
+            for rec in recs:
+                if rec.get("type") != "message" or rec.get("chat_id") != cid:
+                    continue
+                if rec.get("role") == "user":
+                    messages.append({"role": "user", "content": rec.get("content") or "",
+                                     "message_id": rec.get("message_id"), "created": rec.get("created"),
+                                     "model_requested": rec.get("model_requested"),
+                                     "tool_requested": rec.get("tool_requested")})
+                elif rec.get("role") == "assistant":
+                    item = dict(rec)
+                    item["role"] = "assistant"
+                    item["tab"] = "coding"
+                    item["content"] = rec.get("reply") or ""
+                    item["vote"] = active.get(str(rec.get("message_id")))
+                    messages.append(item)
+        return {"ok": True, "project_id": pid, "chat_id": cid, "messages": messages,
+                "auto_pin": self._coding_pin_from(recs, cid) if cid else None, "votes": active}
+
+    def auto_route_coding(self, pid, project_name, chat_id, history):
+        """Auto for coding chat: project work always uses the coding role (one pin per chat)."""
+        recs = self._read_coding_chat_records(pid)
+        pin = self._coding_pin_from(recs, chat_id)
+        if pin and pin.get("model") in self.chat_models and pin.get("role") in self.auto_roles:
+            role = pin["role"]
+            return {"role": role, "model": pin["model"], "pinned": True, "fallback": False,
+                    "reason": f"Auto kept the {role} model for this chat: it was chosen on an earlier message."}
+        role = "coding"
+        wanted = self.auto_roles.get("coding") or ""
+        if wanted not in self.chat_models:
+            general = self.auto_roles.get("general") or ""
+            model = general if general in self.chat_models else self.chat_models[0]
+            reason = (f"Auto chose the general model instead: the coding model {wanted} "
+                      f"is not in the chat_models list.")
+            return {"role": "general", "model": model, "pinned": False, "fallback": True, "reason": reason}
+        return {"role": role, "model": wanted, "pinned": False, "fallback": False,
+                "reason": (f"Auto chose the coding model: this is a coding chat for project {project_name}, "
+                           f"so project work uses the coding role.")}
+
+    @staticmethod
+    def _coding_context_text(ctx):
+        parts = []
+        if ctx.get("open_file"):
+            head = f"--- Open file: {ctx['open_file']} ---"
+            if ctx.get("open_file_error"):
+                parts.append(head + "\n" + ctx["open_file_error"])
+            elif ctx.get("open_file_text"):
+                if ctx.get("open_file_truncated"):
+                    head += f" (first {ctx['caps']['open_file']} characters)"
+                parts.append(head + "\n" + ctx["open_file_text"])
+        sel = ctx.get("selection")
+        if sel and sel.get("text"):
+            lines = f" lines {sel.get('startLine')}-{sel.get('endLine')}" if sel.get("startLine") else ""
+            head = f"--- Selected text{lines} ---"
+            if sel.get("truncated"):
+                head += f" (first {ctx['caps']['selection']} characters)"
+            parts.append(head + "\n" + sel["text"])
+        mem = ctx.get("memory") or {}
+        if mem.get("text"):
+            head = f"--- Project memory ({mem.get('path') or 'BUBBA.md'}) ---"
+            if mem.get("truncated"):
+                head += f" (first {ctx['caps']['memory']} characters)"
+            parts.append(head + "\n" + mem["text"])
+        return "\n\n".join(parts)
+
+    def coding_chat(self, body):
+        """Coding chat: the model talks about the open project and changes files through file tools."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        pid = body.get("project_id")
+        if not isinstance(pid, str) or not pid.strip():
+            raise ValueError("project_id is required")
+        pid = pid.strip()
+        project_rec = self.coding.project_record(pid)
+        message = body.get("message")
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("message is required")
+        message = message.strip()
+        if len(message) > self.max_message_chars:
+            raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
+        chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
+        model_in = body.get("model")
+        model_requested = str(model_in).strip() if model_in not in (None, "") else "auto"
+        if model_requested != "auto" and model_requested not in self.chat_models:
+            raise ValueError(f"model {model_requested!r} is not in the website chat_models list: "
+                             f"use auto or one of: {', '.join(self.chat_models)}")
+        history_in = body.get("history")
+        history = []
+        if isinstance(history_in, list):
+            for item in history_in:
+                if not isinstance(item, dict):
+                    continue
+                role = item.get("role")
+                content = item.get("content")
+                if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+                    history.append({"role": role, "content": clip(content.strip(), 4000)})
+        history = history[-self.max_history:] if self.max_history > 0 else []
+
+        sel = self.select_tools(body, message)
+        raw_tool = body.get("tool")
+        if raw_tool is None:
+            raw_tool = "auto"
+        tools_off = isinstance(raw_tool, str) and raw_tool.strip().lower().replace("-", "").replace("_", "") \
+            in ("", "none", "off", "no", "disabled")
+        context = self.coding.chat_context({"id": pid, "open_file": body.get("open_file"),
+                                            "selection": body.get("selection")})
+        hd = self.swap_headers()
+        swap_health = http_json("GET", self.upstreams["llama_swap"] + "/health", timeout=0.8, headers=hd)
+        if swap_health["status"] == 401:
+            raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                               + sa.KEY_NEXT_STEP)
+        if swap_health["status"] != 200 or not swap_health_ok(swap_health["body"]):
+            raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
+                               f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']) + ' (not llama-swap)')})")
+        shape_ok, _rows, rr_chat = swap_running_shape(self.upstreams["llama_swap"], timeout=1.5, headers=hd)
+        if not shape_ok:
+            raise UpstreamDown(f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
+                               f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
+
+        route_role = None
+        route_reason = None
+        route_pinned = False
+        auto_fallback = False
+        if model_requested == "auto":
+            route = self.auto_route_coding(pid, project_rec.get("name") or pid, chat_id, history)
+            model = route["model"]
+            route_role = route["role"]
+            route_reason = route["reason"]
+            route_pinned = bool(route["pinned"])
+            auto_fallback = bool(route["fallback"])
+            if not route_pinned:
+                self._append_coding_chat_record(pid, {"type": "pin", "created": iso_now(), "chat_id": chat_id,
+                                                       "role": route_role, "model": model, "reason": route_reason})
+        else:
+            model = model_requested
+        route_model = model
+
+        key = None if tools_off else sel["selected"]
+        tools = []
+        service_paths = {}
+        file_tool_names = set()
+        if not tools_off:
+            tools = [json.loads(json.dumps(t)) for t in cw.FILE_TOOLS]
+            file_tool_names = set(cw.FILE_TOOL_NAMES)
+        if key:
+            service_schemas = self.tool_schemas(key)
+            service_base = self.upstreams[key]
+            for t in service_schemas:
+                name = t["function"]["name"]
+                if name in file_tool_names:
+                    continue
+                tools.append(t)
+                service_paths[name] = service_base + "/tools/" + name
+        attached = [((t.get("function") or {}).get("name")) for t in tools]
+        context_text = self._coding_context_text(context)
+        system_prompt = CODING_SYSTEM_PROMPT
+        if context_text:
+            system_prompt += "\n\nContext for this turn (each part is capped; if you need more, use read_file):\n\n" + context_text
+        messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
+        ts_tag = datetime.now().strftime("%Y%m%d-%H%M%S")
+        user_message_id = f"cu-{ts_tag}-{secrets.token_hex(2)}"
+        assistant_message_id = f"cm-{ts_tag}-{secrets.token_hex(3)}"
+        self._append_coding_chat_record(pid, {"type": "message", "role": "user", "chat_id": chat_id,
+                                              "message_id": user_message_id, "created": iso_now(),
+                                              "content": message, "model_requested": model_requested,
+                                              "tool_requested": sel["requested"], "project_id": pid})
+        t0 = time.perf_counter()
+        started_at = now_str()
+        rounds = []
+        tool_events = []
+        notices = []
+        change_ids = []
+        reply_details = empty_reply_details()
+        usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        final_content = None
+        max_rounds_reached = False
+        model_url = self.upstreams["llama_swap"] + "/v1/chat/completions"
+        session = f"coding-{pid}-{ts_tag}"
+        for r in range(1, self.max_tool_rounds + 1):
+            payload = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0,
+                "seed": 42,
+                "max_tokens": self.max_tokens,
+                "cache_prompt": self.cache_prompt,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            if tools:
+                payload["tools"] = tools
+                payload["tool_choice"] = "auto"
+            res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s, headers=hd)
+            if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
+                    and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
+                old_role, old_model = route_role, route_model
+                fallback = self.auto_general_model()
+                detail = clip(res["body"], 160)
+                model = fallback
+                route_model = fallback
+                route_role = "general"
+                auto_fallback = True
+                route_reason = (f"Auto fell back to the general model: the {old_role} model {old_model} "
+                                f"failed to load ({detail}).")
+                self._append_coding_chat_record(pid, {"type": "pin", "created": iso_now(), "chat_id": chat_id,
+                                                       "role": route_role, "model": model, "reason": route_reason})
+                payload["model"] = model
+                self.log(f"coding chat auto fallback old={old_model} new={model} chat={chat_id}")
+                res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s, headers=hd)
+            if res["status"] is None:
+                raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({res['error']})")
+            if res["status"] == 401:
+                raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                                   + sa.KEY_NEXT_STEP)
+            if res["status"] != 200 or not isinstance(res["body"], dict):
+                raise UpstreamError(f"llama-swap returned HTTP {res['status']}: {clip(res['body'], 400)}")
+            resp = res["body"]
+            choice = (resp.get("choices") or [{}])[0]
+            msg = choice.get("message") or {}
+            content = msg.get("content") or ""
+            reasoning = msg.get("reasoning_content") or ""
+            tcs = msg.get("tool_calls") or []
+            timings = resp.get("timings") or {}
+            usage = resp.get("usage") or {}
+            for k in usage_total:
+                if isinstance(usage.get(k), (int, float)):
+                    usage_total[k] += int(usage[k])
+            rd = {"round": r, "status": res["status"], "elapsed_s": round(res["elapsed_ms"] / 1000, 3),
+                  "finish_reason": choice.get("finish_reason"), "content_chars": len(content),
+                  "reasoning_chars": len(reasoning), "cache_n": timings.get("cache_n"),
+                  "prompt_n": timings.get("prompt_n"), "predicted_n": timings.get("predicted_n"),
+                  "tool_calls": [((tc.get("function") or {}).get("name")) for tc in tcs],
+                  "usage": usage}
+            if not tcs:
+                messages.append({"role": "assistant", "content": content})
+                final_content = content
+                rounds.append(rd)
+                break
+            messages.append({"role": "assistant", "content": content, "tool_calls": tcs})
+            for i, tc in enumerate(tcs):
+                fn = tc.get("function") or {}
+                name = fn.get("name")
+                args_raw = fn.get("arguments")
+                try:
+                    args = json.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
+                except Exception:
+                    args = {"_raw": args_raw}
+                if not isinstance(args, dict):
+                    args = {"_raw": args}
+                call_id = tc.get("id") or f"call_{r}_{i}"
+                t_tool = time.perf_counter()
+                if name in file_tool_names:
+                    tool_result = self.coding.run_file_tool(pid, name, args, chat_id, assistant_message_id)
+                    if not isinstance(tool_result, dict):
+                        tool_result = {"ok": False, "error": "tool returned no result"}
+                    ok = tool_result.get("ok") is True
+                    ev = {"round": r, "name": name, "arguments": args,
+                          "http_status": 200 if ok else 400, "elapsed_s": round(time.perf_counter() - t_tool, 3),
+                          "ok": ok, "path": tool_result.get("path"),
+                          "bytes_before": tool_result.get("bytes_before"),
+                          "bytes_after": tool_result.get("bytes_after"),
+                          "change_id": tool_result.get("change_id"),
+                          "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
+                    if not ok:
+                        ev["error"] = tool_result.get("error") or "tool failed"
+                        notices.append(f"{name}: {ev['error']}")
+                    if tool_result.get("change_id") and tool_result["change_id"] not in change_ids:
+                        change_ids.append(tool_result["change_id"])
+                    self.log(f"coding tool chat={chat_id} message={assistant_message_id} tool={name} "
+                             f"path={tool_result.get('path')} bytes_before={tool_result.get('bytes_before')} "
+                             f"bytes_after={tool_result.get('bytes_after')} ok={ok}")
+                elif name in service_paths:
+                    tr = http_json("POST", service_paths[name], args,
+                                   timeout=180 if key == "memory" else 60)
+                    if tr["status"] is None:
+                        tool_result = {"ok": False, "error": f"tool service did not answer: {tr['error']}"}
+                    else:
+                        tool_result = tr["body"]
+                    ok = isinstance(tool_result, dict) and tool_result.get("ok") is True
+                    ev = {"round": r, "name": name, "arguments": args, "http_status": tr["status"],
+                          "elapsed_s": round(tr["elapsed_ms"] / 1000, 3),
+                          "ok": ok if isinstance(tool_result, dict) else None,
+                          "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
+                    if ok:
+                        try:
+                            collect_reply_details(reply_details, name, args, tool_result)
+                        except Exception as e:
+                            self.log(f"coding chat reply_details error tool={name}: {type(e).__name__}: {e}")
+                    else:
+                        err = tool_result.get("error") if isinstance(tool_result, dict) else None
+                        if err or tr["status"] is None:
+                            notices.append(f"{name}: {err or 'tool failed'}")
+                else:
+                    err = f"unknown tool {name}"
+                    tool_result = {"ok": False, "error": err}
+                    ev = {"round": r, "name": name, "arguments": args, "http_status": 400,
+                          "elapsed_s": round(time.perf_counter() - t_tool, 3), "ok": False,
+                          "response_preview": json.dumps(tool_result), "error": err}
+                    notices.append(f"{name}: {err}")
+                tool_events.append(ev)
+                messages.append({"role": "tool", "tool_call_id": call_id,
+                                 "content": clip(json.dumps(tool_result, ensure_ascii=False), 8000)})
+            rounds.append(rd)
+        else:
+            max_rounds_reached = True
+            final_content = (messages[-1].get("content") if messages and messages[-1].get("role") == "assistant" else "") or ""
+            if not final_content:
+                final_content = "I stopped after the maximum number of tool rounds without a final answer."
+
+        elapsed = round(time.perf_counter() - t0, 3)
+        changes = [c for c in (self.coding.change_public(pid, cid) for cid in change_ids) if c]
+        out = {
+            "ok": True, "reply": final_content or "", "model": route_model, "tab": "coding",
+            "project_id": pid, "chat_id": chat_id, "user_message_id": user_message_id,
+            "message_id": assistant_message_id, "model_requested": model_requested,
+            "route_model": route_model, "route_reason": route_reason, "route_role": route_role,
+            "route_pinned": route_pinned, "auto_fallback": auto_fallback,
+            "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid), chat_id),
+            "tool_requested": sel["requested"], "tool_service": key, "tool_note": sel["note"],
+            "auto_reason": sel["auto_reason"], "tools_attached": attached,
+            "file_tools_attached": [n for n in attached if n in file_tool_names],
+            "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
+            "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
+            "changes": changes, "notices": notices, "context": context,
+            "elapsed_s": elapsed, "thinking": False, "cache_prompt": self.cache_prompt,
+            "max_tokens": self.max_tokens, "max_tool_rounds": self.max_tool_rounds,
+            "usage_total": usage_total, "session": session, "started": started_at,
+            "finished": now_str(), "sampling": {"temperature": 0, "seed": 42},
+            "reply_details": reply_details,
+        }
+        self._append_coding_chat_record(pid, {
+            "type": "message", "role": "assistant", "tab": "coding", "chat_id": chat_id, "project_id": pid,
+            "message_id": assistant_message_id, "created": now_str(), "reply": out["reply"],
+            "model": route_model, "model_requested": model_requested, "route_reason": route_reason,
+            "route_role": route_role, "route_pinned": route_pinned, "auto_fallback": auto_fallback,
+            "tool_requested": sel["requested"], "tool_service": key, "tool_note": sel["note"],
+            "auto_reason": sel["auto_reason"], "tools_attached": attached,
+            "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
+            "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
+            "changes": changes, "notices": notices, "context": context,
+            "elapsed_s": elapsed, "thinking": False, "max_tokens": self.max_tokens,
+            "usage_total": usage_total, "session": session, "started": started_at,
+            "finished": out["finished"], "sampling": {"temperature": 0, "seed": 42},
+            "reply_details": reply_details,
+        })
+        self.log(f"coding chat project={pid} chat={chat_id} model={route_model} requested={model_requested} "
+                 f"tool={key or 'file-only' if not tools_off else 'none'} tools_called={[e['name'] for e in tool_events]} "
+                 f"changes={len(changes)} rounds={len(rounds)} elapsed_s={elapsed}")
         return out
 
     # ---------- model unload control ----------
@@ -3158,6 +3601,21 @@ def make_handler(service):
                     q = parse_qs(query)
                     wanted = (q.get("id") or [None])[0]
                     self._send_json(200, service.coding.read_memory({"id": wanted}), action="coding_memory")
+                elif path == "/api/coding/chat/history":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [None])[0]
+                    wanted_chat = (q.get("chat_id") or [None])[0]
+                    self._send_json(200, service.get_coding_chat(wanted, wanted_chat), action="coding_chat_history")
+                elif path == "/api/coding/changes":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [None])[0]
+                    self._send_json(200, service.coding.list_changes({"id": wanted}), action="coding_changes")
+                elif path == "/api/coding/changes/get":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [None])[0]
+                    wanted_change = (q.get("change_id") or [None])[0]
+                    self._send_json(200, service.coding.get_change({"id": wanted, "change_id": wanted_change}),
+                                    action="coding_change_get")
                 elif path == "/api/config":
                     self._send_json(200, {"ok": True, "website": service.website_info(),
                                           "graph_database": str(service.graph_db)}, action="config")
@@ -3232,7 +3690,11 @@ def make_handler(service):
                                       "/api/coding/tree", "/api/coding/read", "/api/coding/write",
                                       "/api/coding/create", "/api/coding/rename", "/api/coding/delete",
                                       "/api/coding/search/files", "/api/coding/search/content",
-                                      "/api/coding/state", "/api/coding/memory", "/api/models/unload",
+                                      "/api/coding/state", "/api/coding/memory",
+                                      "/api/coding/chat", "/api/coding/chat/history",
+                                      "/api/coding/changes", "/api/coding/changes/get",
+                                      "/api/coding/changes/keep", "/api/coding/changes/undo",
+                                      "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
                                       "/api/llama-swap/stop", "/api/llama-swap/key",
                                       "/api/llama-swap/key/new", "/api/site/kill", "/admin/shutdown"],
@@ -3343,6 +3805,19 @@ def make_handler(service):
                     res = service.coding.save_memory(body)
                     self._send_json(200, res, action=action,
                                     extra={"memory_saved": (res.get("memory") or {}).get("saved")})
+                elif path == "/api/coding/chat":
+                    action = "coding_chat"
+                    res = service.coding_chat(body)
+                    extra = {"project_id": res.get("project_id"), "chat_id": res.get("chat_id"),
+                             "tool_calls": res.get("tool_call_count"), "changes": len(res.get("changes") or []),
+                             "elapsed_s": res.get("elapsed_s"), "route_model": res.get("route_model")}
+                    self._send_json(200, res, action=action, extra=extra)
+                elif path == "/api/coding/changes/keep":
+                    action = "coding_change_keep"
+                    self._send_json(200, service.coding.keep_change(body), action=action)
+                elif path == "/api/coding/changes/undo":
+                    action = "coding_change_undo"
+                    self._send_json(200, service.coding.undo_change(body), action=action)
                 elif path == "/api/models/unload":
                     action = "unload_models"
                     unload = service.unload_models()

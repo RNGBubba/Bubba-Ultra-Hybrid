@@ -2,7 +2,7 @@
 
 Part: Website. Folder: `60 Website\`. Built in pass 98 (2026-12-27). No model was loaded and no training ran for this pass. The full benchmark suite and the offline website smoke test were not run clean, because the live stack was up with the owner playing; they are listed under "to run next" in `GamePlan\98-coding-workspace.md`.
 
-This note explains the **03 Coding** tab in plain words. It is a small local coding workspace inside the website on `127.0.0.1:8089`: you pick a project folder, look at its files, edit them in tabs, save them, search file names and file contents, and keep a short memory file for each project.
+This note explains the **03 Coding** tab in plain words. It is a small local coding workspace inside the website on `127.0.0.1:8089`: you pick a project folder, look at its files, edit them in tabs, save them, search file names and file contents, keep a short memory file for each project, and talk to a coding model that can read and change the project files through tools. Every change the model makes lands in a **Change log** where you can read it, **Keep** it or **Undo** it. Pass 99 (2026-12-27) added the coding chat, the file tools, the Change log and the diff view; the Chat tab passed 97 code (votes and reply panels) is shared, not copied.
 
 ## Tab numbers moved by one
 
@@ -29,6 +29,14 @@ Pass 98 put the new Coding tab in position 03. The tabs are now: 01 Overview, 02
 | Project state | Small settings kept per project: open tabs, active tab, sidebar width, sidebar collapsed, hidden-file toggle and the memory row ID. It lives outside the project folder, under `website\data\coding\state\`. |
 | CodeMirror | The open-source text editor library used for the editor area (CodeMirror 6). Its bundle is stored inside the project at `website\vendor\codemirror.bundle.js`, with licence texts in `website\vendor\LICENSES.txt`. |
 | Fallback editor | A plain text box with line numbers and Tab handling that the page uses if the CodeMirror bundle fails to load. |
+| Coding chat | The chat column on the right of the Coding tab (pass 99). You type a message, pick a model and a tool option, and the model answers about the open project. Its messages are saved per project. |
+| Context chip | The small label above the chat input that names the open file (and the selected line range when text is selected). The small **x** on it drops the context for the next message. |
+| File tool | One of the six actions the coding model may call inside the project only: `list_files`, `read_file`, `search_files`, `write_file`, `edit_file`, `create_folder`. There is no delete, no rename and no command run. |
+| Change log | The list of file changes the model made in one project, newest first, grouped by chat message. Each row shows the path, `+added -removed` line counts, the time, the state and **Keep** / **Undo** buttons. It lives in the **Changes** view on the left icon strip with a count badge for unreviewed changes. |
+| Snapshot | The saved copy of a file before and after one model change, stored under `website\data\coding\changes\<project id>\`. Snapshots are kept so Undo can put the old text back, and are dropped when you press Keep. |
+| Keep | Accept one change (or every pending change of one message with **Keep all**). The change is marked `kept` and its snapshots are deleted. A kept change cannot be undone. |
+| Undo | Put the before text back (or delete a file the model created). The change is marked `undone` and the undo adds its own entry so it is visible. Undo refuses when the file changed on disk since the model wrote it. |
+| Diff | A line-by-line comparison of the before and after text. The diff view opens in the editor area when you click a change. Added lines are green and start with `+`; removed lines are red and start with `-`; unchanged lines have no sign. Colour is never the only sign. |
 
 ## What the tab looks like
 
@@ -76,12 +84,39 @@ Pass 98 put the new Coding tab in position 03. The tabs are now: 01 Overview, 02
 - The editor keeps each project's state under `website\data\coding\state\<id>.json`: open tabs (up to 40), active tab, sidebar width (200 to 560), sidebar collapsed, show hidden files, memory row ID, memory session and save time.
 - Records under `website\data\` are never served by the website; `/data/...` returns 404.
 
+## Coding chat (pass 99)
+
+- The chat column sits on the right of the workspace, 380 px wide by default. Drag its left edge (280 to 640 px) to resize it; the width is saved in the project state. The editor keeps at least about 600 px at 1366 px and wider.
+- The header has a **Model** picker in the same shape as the 02 Chat tab: `Auto (picks for me)` first, then the same five models, with the coding model (`bubba-4b-coding`) selected by default. **Auto** in the coding chat always picks the **coding role** for project work and pins that pick for the chat. The answer meta line shows the answering model and the route reason, exactly like the Chat tab.
+- The **Tools** picker has `Auto · file tools`, `Memory + file tools`, `J-Space + file tools`, `Graph + file tools` and `No tools · plain chat`. At most one service tool set is attached with the file tools. `No tools` sends no tools at all, so the model cannot write a file.
+- Messages, an input box, **Send**, Ctrl+Enter to send and a **Stop** button while a reply runs. **New chat** clears the page; the old chat stays saved. The newest chat for the project is restored when the project opens.
+- A **context chip** above the input names the open file, and its line range when text is selected; the **x** drops that context for the next message. The server puts the open file, the selected lines and the project memory file `BUBBA.md` into the prompt, each capped: open file 12,000 characters, selection 4,000 characters, `BUBBA.md` 4,000 characters. The cap sizes are in `CONTEXT_OPEN_FILE_MAX_CHARS`, `CONTEXT_SELECTION_MAX_CHARS` and `CONTEXT_MEMORY_MAX_CHARS` in `scripts\coding_workspace.py`. A **Details** toggle shows the exact text that was sent with the last reply and the cap notes.
+- Each reply uses the pass 97 reply foot: Good / Bad / Clear votes with the Bad reason chips, written to the same votes log with `tab: "coding"`, `coding: true` and the project id, and the folded Memory, J-Space and Graph panels from `reply_details` (the shared page functions, not a copy).
+- Server route: `POST /api/coding/chat` takes `project_id`, `message`, `model` (`auto` or a model id), `chat_id`, `open_file`, `selection` (`startLine`, `endLine`, `text`), `tool` and `history`. The tool loop is the same as the Chat tab: up to 8 rounds, 300 s per model call, one tool service per request. Each tool call is logged in the turn record (tool, path, sizes before and after, ok, error, result preview, change id).
+- History is saved per project in `website\data\coding\chat\<project id>.jsonl` (user message, assistant reply, model, route reason, tool calls, changes, context, `reply_details`, pin records) and read back with `GET /api/coding/chat/history?id=<project id>` (newest chat, or `&chat_id=`).
+
+## File tools
+
+- The model may call six tools: `list_files` (names and folders), `read_file` (text, clipped to 12,000 characters), `search_files` (text inside files, at most 60 hits), `write_file` (whole file; makes it if missing), `edit_file` (replace one exact text; must match exactly once) and `create_folder`. There is no delete, no rename and no command run from the model.
+- Every call uses the pass 98 path safety: relative path only, no `..`, no absolute path, no drive letter or colon, no null byte, reserved names refused; the resolved path must stay inside the project folder, so a link that points out is refused. Read and write size caps and the binary refusal apply too.
+- `edit_file` refuses 0 matches with "the old text was not found in <path>. Read the file again and copy the exact text to replace." and more than 1 match with "the old text appears N times in <path>. Add more surrounding text so it matches exactly once."
+- Every error is plain text the model can act on, and the reply shows a plain notice line for a refused call.
+
+## Change log, Keep and Undo
+
+- Every model `write_file`, `edit_file` or `create_folder` records one change: `id`, `project_id`, `chat_id`, `message_id`, `path`, `kind` (`created` or `modified`), the before and after snapshots, `added` and `removed` line counts, `tool`, `createdAt` and `state` (`pending`, `kept`, `undone`). Snapshot cap: 512,000 bytes (500 KB) per snapshot. A file over the cap is refused before it is written, with a plain sentence in the reply saying why.
+- Snapshots and records live under `website\data\coding\changes\<project id>\` (`changes.jsonl` plus `<change id>.before` and `<change id>.after`). They are never served by the website.
+- **Changes** view (third button on the left icon strip, with a count badge for pending changes): the project's changes newest first, grouped by chat message, each row with path, `+n -n`, time, tool and state, plus **Keep** and **Undo**. A group offers **Keep all** and **Undo all** for that one message. **Undo all** works newest first so several edits of the same file undo in the right order; a refusal on any row is shown and the other rows still undo.
+- **Undo** restores the before text, or deletes a file the model created, or removes an empty folder the model created. It marks the change `undone` and adds its own entry (`tool: "undo"`, `isUndo: true`) so the undo is visible in the list. Undo refuses when the file text on disk no longer matches the after snapshot ("the file changed on disk since the model wrote it, so Undo was refused"), and refuses a kept change because its snapshot was dropped.
+- **Keep** marks the change `kept` and drops its snapshot files. `GET /api/coding/changes?id=<project id>` lists changes; `GET /api/coding/changes/get?id=<project id>&change_id=<change id>` returns one change with its before and after text; `POST /api/coding/changes/keep` and `POST /api/coding/changes/undo` take `change_id` or `message_id`.
+- **Diff view:** click a change row to open a hand-made line diff in the editor area (the vendored editor bundle has no merge view, so the diff is built in the page). It shows a sign and a colour: green `+` added lines, red `-` removed lines, unchanged lines with no sign. **Close diff** returns to the file editor.
+
 ## Files and tests
 
-- Backend: `scripts\coding_workspace.py` (projects, file tree, file actions, search, state, memory row). Website routes: `scripts\website_service.py` (all under `/api/coding/`).
+- Backend: `scripts\coding_workspace.py` (projects, file tree, file actions, search, state, memory row, file tools, change log, chat context). Website chat loop and routes: `scripts\website_service.py` (all under `/api/coding/`).
 - Page: `website\index.html` (section `#coding`, dialogs, arrow icon set), `website\styles.css` (`.cw-*` rules), `website\app.js` (`cw*` functions, `initCoding`), `website\vendor\codemirror.bundle.js` and `website\vendor\LICENSES.txt`.
-- Test: `scripts\coding_workspace_test.py` (105 checks on a temp data folder and a temp port with a fake memory service; test projects under `website\data\coding\test-projects` are removed after the run). Logs: `logs\pass98-coding-workspace-test.txt` and `.json`. Browser screenshots: `logs\qa\pass98-1920x1080.png` and `logs\qa\pass98-1366x768.png`.
-- Report: `GamePlan\98-coding-workspace.md`.
+- Tests: `scripts\coding_workspace_test.py` (105 checks on a temp data folder and a temp port with a fake memory service; test projects under `website\data\coding\test-projects` are removed after the run) and `scripts\coding_chat_test.py` (62 checks with a fake model server and a fake memory server; no real model call). Logs: `logs\pass98-coding-workspace-test.txt`, `logs\pass99-coding-chat-test.txt` and `.json`. Browser screenshots: `logs\qa\pass98-*.png`, `logs\qa\pass99-1920x1080.png` and `logs\qa\pass99-1366x768.png`.
+- Reports: `GamePlan\98-coding-workspace.md`, `GamePlan\99-coding-chat-and-change-log.md`.
 
 ## Related notes
 

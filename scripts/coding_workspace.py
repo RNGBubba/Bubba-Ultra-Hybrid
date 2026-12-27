@@ -24,6 +24,8 @@ service HTTP tools (POST <memory>/tools/memory_save or /tools/memory_update)
 under the session label "project:<project id>". This module never writes the
 memory database directly. Pass 98 only stores the row.
 """
+import difflib
+import hashlib
 import json
 import os
 import re
@@ -34,6 +36,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 VERSION = 1
@@ -47,9 +50,18 @@ MEMORY_FILENAME = "BUBBA.md"
 MEMORY_TEXT_MAX = 8_000             # memory service raw text cap
 MEMORY_FACT_MAX = 2_000             # memory service fact cap
 MEMORY_SOURCE = "coding-memory"
+# Pass 99: coding chat, file tool and change log limits.
+CHANGE_SNAPSHOT_MAX_BYTES = 512_000      # one before or after snapshot, 500 KB cap
+CONTEXT_OPEN_FILE_MAX_CHARS = 12_000     # open file text put into the coding prompt
+CONTEXT_SELECTION_MAX_CHARS = 4_000      # selected lines put into the coding prompt
+CONTEXT_MEMORY_MAX_CHARS = 4_000         # BUBBA.md text put into the coding prompt
+TOOL_LIST_MAX = 200                      # list_files tool result cap
+TOOL_SEARCH_MAX_HITS = 60                # search_files tool result cap
+TOOL_READ_MAX_CHARS = 12_000             # read_file tool text cap
+FILE_TOOL_NAMES = ("list_files", "read_file", "search_files", "write_file", "edit_file", "create_folder")
 IGNORED_DIRS = ("node_modules", ".git", "__pycache__", ".venv")
 STATE_DEFAULT = {"openTabs": [], "active": "", "sidebarWidth": 260, "sidebarCollapsed": False,
-                 "showHidden": False, "memoryFactId": None}
+                 "showHidden": False, "memoryFactId": None, "chatWidth": 380}
 MEMORY_TEMPLATE = (
     "# Project memory\n"
     "\n"
@@ -248,6 +260,65 @@ def rg_args(rg_path, query, regex, case_sensitive, include, exclude):
     return args
 
 
+FILE_TOOLS = [
+    {"type": "function", "function": {
+        "name": "list_files",
+        "description": "List files and folders inside the project folder. Folders end with a slash. Ignored folders are skipped.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "Optional folder path relative to the project root. Empty lists the whole project."}},
+            "required": []}}},
+    {"type": "function", "function": {
+        "name": "read_file",
+        "description": "Read one text file inside the project folder. Give a path relative to the project root.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "File path relative to the project root, for example src/app.py."}},
+            "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "search_files",
+        "description": "Search text inside the project files. Returns matching lines with path and line number.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "Plain text to find."},
+            "include": {"type": "string", "description": "Optional comma separated file patterns, for example *.py, src/**"},
+            "exclude": {"type": "string", "description": "Optional comma separated file patterns to skip."}},
+            "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "write_file",
+        "description": "Write the whole text of one file inside the project folder. Makes the file if it is missing. Every write is recorded in the Change log with Keep and Undo.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "File path relative to the project root."},
+            "content": {"type": "string", "description": "The full new text of the file."}},
+            "required": ["path", "content"]}}},
+    {"type": "function", "function": {
+        "name": "edit_file",
+        "description": "Replace one exact piece of text in a file inside the project folder. The old text must match exactly once. Every edit is recorded in the Change log with Keep and Undo.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "File path relative to the project root."},
+            "old_text": {"type": "string", "description": "The exact text to replace. Include surrounding lines so it matches once."},
+            "new_text": {"type": "string", "description": "The text to put in its place."}},
+            "required": ["path", "old_text", "new_text"]}}},
+    {"type": "function", "function": {
+        "name": "create_folder",
+        "description": "Create a folder inside the project folder. Parent folders are made if needed.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "Folder path relative to the project root."}},
+            "required": ["path"]}}},
+]
+
+
+def diff_line_counts(before, after):
+    """Return (added, removed) line counts between two texts."""
+    a = str(before or "").splitlines()
+    b = str(after or "").splitlines()
+    added = removed = 0
+    sm = difflib.SequenceMatcher(None, a, b)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag in ("replace", "delete"):
+            removed += i2 - i1
+        if tag in ("replace", "insert"):
+            added += j2 - j1
+    return added, removed
+
+
 class CodingWorkspace:
     """Projects, file tree, file read/write, search and per-project memory."""
 
@@ -257,6 +328,8 @@ class CodingWorkspace:
         self.coding_dir = self.data_dir / "coding"
         self.projects_file = self.coding_dir / "projects.json"
         self.state_dir = self.coding_dir / "state"
+        self.chat_dir = self.coding_dir / "chat"
+        self.changes_dir = self.coding_dir / "changes"
         self._memory_url = memory_url if callable(memory_url) else (lambda: str(memory_url))
         self._log = log or (lambda msg: None)
         self._lock = threading.RLock()
@@ -1025,6 +1098,11 @@ class CodingWorkspace:
                 if isinstance(width, bool) or not isinstance(width, (int, float)):
                     raise ValueError("sidebarWidth must be a number")
                 state["sidebarWidth"] = int(max(200, min(560, round(float(width)))))
+            if "chatWidth" in body:
+                width = body.get("chatWidth")
+                if isinstance(width, bool) or not isinstance(width, (int, float)):
+                    raise ValueError("chatWidth must be a number")
+                state["chatWidth"] = int(max(280, min(640, round(float(width)))))
             for flag in ("sidebarCollapsed", "showHidden"):
                 if flag in body:
                     if not isinstance(body.get(flag), bool):
@@ -1161,3 +1239,558 @@ class CodingWorkspace:
             self._log(f"coding memory save id={pid} bytes={len(data)} memory={memory.get('mode')} saved={memory.get('saved')}")
             return {"ok": True, "path": MEMORY_FILENAME, "size": len(data), "saved": True,
                     "memory": memory, "note": memory.get("note") or "BUBBA.md saved."}
+
+    # ---------- coding chat context (pass 99) ----------
+
+    def project_record(self, project_id):
+        """Public copy of one project record (id, name, path)."""
+        with self._lock:
+            rec = self._project(project_id)
+            return self._public_project(rec)
+
+    def chat_context(self, body):
+        """Build the capped prompt context: open file, selected lines and BUBBA.md."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            root = self._project_root(project)
+            out = {
+                "open_file": None, "open_file_text": "", "open_file_chars": 0,
+                "open_file_truncated": False, "open_file_error": "",
+                "selection": None, "memory": {"path": MEMORY_FILENAME, "exists": False, "text": "",
+                                                       "chars": 0, "truncated": False},
+                "caps": {"open_file": CONTEXT_OPEN_FILE_MAX_CHARS,
+                         "selection": CONTEXT_SELECTION_MAX_CHARS,
+                         "memory": CONTEXT_MEMORY_MAX_CHARS},
+            }
+            file_text = ""
+            open_file = body.get("open_file")
+            if isinstance(open_file, str) and open_file.strip():
+                try:
+                    _lexical, real, rel = self._resolve(project, open_file.strip())
+                    out["open_file"] = rel
+                    if not real.is_file():
+                        out["open_file_error"] = f"the open file does not exist: {rel}"
+                    elif real.stat().st_size > READ_MAX_BYTES:
+                        out["open_file_error"] = f"the open file is over the 1 MB read limit: {rel}"
+                    else:
+                        raw = real.read_bytes()
+                        if b"\x00" in raw[:8192]:
+                            out["open_file_error"] = f"the open file looks binary: {rel}"
+                        else:
+                            file_text = raw.decode("utf-8", errors="replace")
+                            if len(file_text) > CONTEXT_OPEN_FILE_MAX_CHARS:
+                                out["open_file_text"] = file_text[:CONTEXT_OPEN_FILE_MAX_CHARS]
+                                out["open_file_truncated"] = True
+                            else:
+                                out["open_file_text"] = file_text
+                            out["open_file_chars"] = len(out["open_file_text"])
+                except ValueError as exc:
+                    out["open_file_error"] = str(exc)
+            sel = body.get("selection")
+            if isinstance(sel, dict) or isinstance(sel, str):
+                if isinstance(sel, str):
+                    sel = {"text": sel}
+                text = sel.get("text")
+                start = sel.get("startLine")
+                end = sel.get("endLine")
+                if not isinstance(text, str) or not text:
+                    if isinstance(start, (int, float)) and file_text:
+                        lines = file_text.splitlines()
+                        s = max(1, int(start))
+                        e = max(s, min(len(lines), int(end) if isinstance(end, (int, float)) else s))
+                        text = "\n".join(lines[s - 1:e])
+                    else:
+                        text = ""
+                if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+                    sel_out = {"startLine": int(start), "endLine": int(end)}
+                else:
+                    sel_out = {"startLine": None, "endLine": None}
+                if len(text) > CONTEXT_SELECTION_MAX_CHARS:
+                    text = text[:CONTEXT_SELECTION_MAX_CHARS]
+                    sel_out["truncated"] = True
+                else:
+                    sel_out["truncated"] = False
+                sel_out["text"] = text
+                sel_out["chars"] = len(text)
+                out["selection"] = sel_out
+            target = root / MEMORY_FILENAME
+            mem = out["memory"]
+            if target.is_file() and self._inside(str(target), str(root)):
+                mem["exists"] = True
+                if target.stat().st_size <= READ_MAX_BYTES:
+                    raw = target.read_bytes()
+                    if b"\x00" not in raw[:8192]:
+                        text = raw.decode("utf-8", errors="replace")
+                        if len(text) > CONTEXT_MEMORY_MAX_CHARS:
+                            mem["text"] = text[:CONTEXT_MEMORY_MAX_CHARS]
+                            mem["truncated"] = True
+                        else:
+                            mem["text"] = text
+                        mem["chars"] = len(mem["text"])
+            return out
+
+    # ---------- change log (pass 99) ----------
+
+    def _changes_file(self, pid):
+        return self.changes_dir / pid / "changes.jsonl"
+
+    def _read_changes(self, pid):
+        path = self._changes_file(pid)
+        if not path.is_file():
+            return []
+        rows = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(rec, dict) and rec.get("id"):
+                rows.append(rec)
+        return rows
+
+    def _write_changes(self, pid, rows):
+        path = self._changes_file(pid)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{secrets.token_hex(3)}")
+        with open(tmp, "w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+
+    def _snapshot_path(self, pid, cid, which):
+        return self.changes_dir / pid / f"{cid}.{which}"
+
+    @staticmethod
+    def _public_change(rec):
+        keys = ("id", "project_id", "chat_id", "message_id", "path", "kind", "added", "removed",
+                "tool", "createdAt", "state", "beforeSize", "afterSize", "snapshots", "isFolder",
+                "isUndo", "undoes", "keptAt", "undoneAt")
+        return {k: rec.get(k) for k in keys}
+
+    def _record_change(self, project, chat_id, message_id, rel, kind, before, after, tool, extra=None):
+        pid = project["id"]
+        cid = f"chg-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        before_s = "" if before is None else str(before)
+        after_s = "" if after is None else str(after)
+        before_b = before_s.encode("utf-8")
+        after_b = after_s.encode("utf-8")
+        added, removed = diff_line_counts(before_s, after_s)
+        is_folder = bool((extra or {}).get("folder"))
+        snapshots = not is_folder
+        if snapshots:
+            folder = self.changes_dir / pid
+            folder.mkdir(parents=True, exist_ok=True)
+            self._snapshot_path(pid, cid, "before").write_bytes(before_b)
+            self._snapshot_path(pid, cid, "after").write_bytes(after_b)
+        rec = {
+            "id": cid, "project_id": pid, "chat_id": chat_id or "", "message_id": message_id or "",
+            "path": rel, "kind": kind, "added": added, "removed": removed, "tool": tool,
+            "createdAt": now_iso(), "state": (extra or {}).get("state", "pending"), "beforeSize": len(before_b),
+            "afterSize": len(after_b), "beforeHash": hashlib.sha256(before_b).hexdigest(),
+            "afterHash": hashlib.sha256(after_b).hexdigest(), "snapshots": snapshots,
+            "isFolder": is_folder, "isUndo": bool((extra or {}).get("isUndo")),
+            "undoes": (extra or {}).get("undoes"),
+            "beforeExists": (extra or {}).get("beforeExists", kind == "modified"),
+        }
+        rows = self._read_changes(pid)
+        rows.append(rec)
+        self._write_changes(pid, rows)
+        return rec
+
+    def list_changes(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            pid = project["id"]
+            rows = self._read_changes(pid)
+            changes = [self._public_change(r) for r in reversed(rows)]
+            pending = sum(1 for c in changes if c.get("state") == "pending")
+            return {"ok": True, "project": pid, "changes": changes, "count": len(changes),
+                    "pending": pending, "snapshotCapBytes": CHANGE_SNAPSHOT_MAX_BYTES}
+
+    def get_change(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            pid = project["id"]
+            cid = body.get("change_id")
+            if not isinstance(cid, str) or not cid.strip():
+                raise ValueError("change_id is required")
+            rec = next((r for r in self._read_changes(pid) if r.get("id") == cid), None)
+            if not rec:
+                raise ValueError(f"change not found: {cid}")
+            out = self._public_change(rec)
+            before = after = ""
+            if rec.get("snapshots"):
+                bpth = self._snapshot_path(pid, cid, "before")
+                apth = self._snapshot_path(pid, cid, "after")
+                if bpth.is_file():
+                    before = bpth.read_text(encoding="utf-8", errors="replace")
+                if apth.is_file():
+                    after = apth.read_text(encoding="utf-8", errors="replace")
+            out["before"] = before
+            out["after"] = after
+            out["note"] = ("Snapshot was dropped after Keep." if not rec.get("snapshots") and not rec.get("isFolder")
+                           else ("Folder change has no file snapshot." if rec.get("isFolder") else ""))
+            out["ok"] = True
+            return out
+
+    def keep_change(self, body):
+        """Mark one pending change (or every pending change of one message) as kept and drop snapshots."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            pid = project["id"]
+            cid = body.get("change_id")
+            mid = body.get("message_id")
+            if not cid and not mid:
+                raise ValueError("change_id or message_id is required")
+            rows = self._read_changes(pid)
+            targets = [r for r in rows if (r.get("id") == cid if cid else r.get("message_id") == mid)]
+            if not targets:
+                raise ValueError("change not found")
+            kept = 0
+            for rec in targets:
+                if rec.get("state") != "pending":
+                    if cid:
+                        raise ValueError(f"change is already {rec.get('state')}, so it was not kept again")
+                    continue
+                rec["state"] = "kept"
+                rec["keptAt"] = now_iso()
+                if rec.get("snapshots"):
+                    for which in ("before", "after"):
+                        try:
+                            self._snapshot_path(pid, rec["id"], which).unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                    rec["snapshots"] = False
+                kept += 1
+            self._write_changes(pid, rows)
+            self._log(f"coding change keep id={pid} count={kept}")
+            return {"ok": True, "kept": kept, "changes": [self._public_change(r) for r in reversed(rows)]}
+
+    def _undo_one(self, project, rows, rec):
+        """Undo one pending change. Returns the new undo entry; raises ValueError when refused."""
+        pid = project["id"]
+        rel = rec.get("path") or ""
+        _lexical, real, rel = self._resolve(project, rel)
+        if rec.get("isFolder"):
+            if not real.exists():
+                raise ValueError(f"the folder is already gone on disk: {rel}")
+            if not real.is_dir():
+                raise ValueError(f"the path is not a folder now: {rel}")
+            try:
+                os.rmdir(str(real))
+            except OSError:
+                raise ValueError(f"the folder is not empty, so Undo was refused: {rel}")
+            rec["state"] = "undone"
+            rec["undoneAt"] = now_iso()
+            self._write_changes(pid, rows)
+            entry = self._record_change(project, rec.get("chat_id"), rec.get("message_id"), rel, rec.get("kind"),
+                                        "", "", "undo", {"folder": True, "isUndo": True, "undoes": rec.get("id"),
+                                                         "state": "undone"})
+            return entry
+        if not real.is_file():
+            raise ValueError(f"the file is missing on disk, so Undo was refused: {rel}")
+        if real.stat().st_size > READ_MAX_BYTES:
+            raise ValueError(f"the file is now over the 1 MB read limit, so Undo was refused: {rel}")
+        raw = real.read_bytes()
+        if b"\x00" in raw[:8192]:
+            raise ValueError(f"the file is now binary, so Undo was refused: {rel}")
+        current = raw.decode("utf-8", errors="replace")
+        if hashlib.sha256(current.encode("utf-8")).hexdigest() != rec.get("afterHash"):
+            raise ValueError(f"the file changed on disk since the model wrote it, so Undo was refused: {rel}")
+        before = ""
+        if rec.get("snapshots"):
+            bpth = self._snapshot_path(pid, rec["id"], "before")
+            if bpth.is_file():
+                before = bpth.read_text(encoding="utf-8", errors="replace")
+        if rec.get("kind") == "created":
+            try:
+                real.unlink()
+            except OSError as exc:
+                raise ValueError(f"the created file could not be removed for Undo: {rel} ({exc})")
+            restored = ""
+        else:
+            self._atomic_write(real, before.encode("utf-8"))
+            restored = before
+        rec["state"] = "undone"
+        rec["undoneAt"] = now_iso()
+        self._write_changes(pid, rows)
+        entry = self._record_change(project, rec.get("chat_id"), rec.get("message_id"), rel, rec.get("kind", "modified"),
+                                    current, restored, "undo", {"isUndo": True, "undoes": rec.get("id"),
+                                                                    "beforeExists": True, "state": "undone"})
+        return entry
+
+    def undo_change(self, body):
+        """Undo one pending change (or every pending change of one message, newest first)."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            pid = project["id"]
+            cid = body.get("change_id")
+            mid = body.get("message_id")
+            if not cid and not mid:
+                raise ValueError("change_id or message_id is required")
+            rows = self._read_changes(pid)
+            targets = [r for r in rows if (r.get("id") == cid if cid else r.get("message_id") == mid)]
+            if not targets:
+                raise ValueError("change not found")
+            if cid:
+                rec = targets[0]
+                if rec.get("state") == "kept":
+                    raise ValueError("this change was kept, so its snapshot was dropped and it cannot be undone")
+                if rec.get("state") == "undone":
+                    raise ValueError("this change is already undone")
+                entry = self._undo_one(project, rows, rec)
+                rows = self._read_changes(pid)
+                self._log(f"coding change undo id={pid} change={cid} path={rec.get('path')}")
+                return {"ok": True, "undone": 1, "refused": [], "undo_entry": self._public_change(entry),
+                        "changes": [self._public_change(r) for r in reversed(rows)]}
+            pending = [r for r in reversed(targets) if r.get("state") == "pending"]
+            if not pending:
+                raise ValueError("no pending change in this message to undo")
+            undone = 0
+            refused = []
+            for rec in pending:
+                try:
+                    self._undo_one(project, rows, rec)
+                    undone += 1
+                    rows = self._read_changes(pid)
+                except ValueError as exc:
+                    refused.append({"change_id": rec.get("id"), "path": rec.get("path"), "error": str(exc)})
+            if not pending:
+                raise ValueError("no pending change in this message to undo")
+            rows = self._read_changes(pid)
+            self._log(f"coding change undo-all id={pid} undone={undone} refused={len(refused)}")
+            if undone == 0 and refused:
+                raise ValueError(refused[0]["error"])
+            return {"ok": True, "undone": undone, "refused": refused,
+                    "changes": [self._public_change(r) for r in reversed(rows)]}
+
+    # ---------- file tools for the coding chat model (pass 99) ----------
+
+    def change_public(self, project_id, change_id):
+        with self._lock:
+            project = self._project(project_id)
+            rec = next((r for r in self._read_changes(project["id"]) if r.get("id") == change_id), None)
+            return self._public_change(rec) if rec else None
+
+    def run_file_tool(self, project_id, name, args, chat_id="", message_id=""):
+        """Run one file tool for the model. Returns a result dict with ok true or a plain error."""
+        if name not in FILE_TOOL_NAMES:
+            return {"ok": False, "error": f"unknown file tool: {name}"}
+        if not isinstance(args, dict):
+            return {"ok": False, "error": "tool arguments must be a JSON object"}
+        try:
+            with self._lock:
+                project = self._project(project_id)
+                if name == "list_files":
+                    return self._tool_list_files(project, args)
+                if name == "read_file":
+                    return self._tool_read_file(project, args)
+                if name == "search_files":
+                    return self._tool_search_files(project, args)
+                if name == "write_file":
+                    return self._tool_write_file(project, args, chat_id, message_id)
+                if name == "edit_file":
+                    return self._tool_edit_file(project, args, chat_id, message_id)
+                if name == "create_folder":
+                    return self._tool_create_folder(project, args, chat_id, message_id)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except FileNotFoundError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError as exc:
+            return {"ok": False, "error": f"file action failed: {exc}"}
+        return {"ok": False, "error": f"unknown file tool: {name}"}
+
+    def _tool_list_files(self, project, args):
+        root = self._project_root(project)
+        base = args.get("path") or ""
+        _lex, real, rel = self._resolve(project, base, allow_root=True)
+        if not real.is_dir():
+            return {"ok": False, "error": f"folder does not exist: {rel or '.'}"}
+        entries = []
+        truncated = False
+        stack = [(rel, real)]
+        while stack:
+            prefix, folder = stack.pop()
+            try:
+                items = sorted(os.scandir(str(folder)), key=lambda e: (not e.is_dir(), e.name.lower()))
+            except OSError:
+                continue
+            for entry in items:
+                if len(entries) >= TOOL_LIST_MAX:
+                    truncated = True
+                    break
+                if entry.name.startswith("."):
+                    continue
+                ep = f"{prefix}/{entry.name}" if prefix else entry.name
+                try:
+                    if self._entry_is_link(entry):
+                        if not self._inside(os.path.realpath(entry.path), str(root)):
+                            continue
+                        if os.path.isdir(entry.path):
+                            entries.append(ep + "/")
+                            continue
+                        entries.append(ep)
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        entries.append(ep + "/")
+                        if entry.name not in IGNORED_DIRS:
+                            stack.append((ep, Path(entry.path)))
+                    else:
+                        entries.append(ep)
+                except OSError:
+                    continue
+            if truncated:
+                break
+        entries.sort()
+        out = {"ok": True, "path": rel or ".", "entries": entries, "count": len(entries),
+               "truncated": truncated}
+        if truncated:
+            out["note"] = f"Showing the first {TOOL_LIST_MAX} entries."
+        return out
+
+    def _tool_read_file(self, project, args):
+        res = self.read_file({"id": project["id"], "path": args.get("path")})
+        text = res.get("content") or ""
+        truncated = len(text) > TOOL_READ_MAX_CHARS
+        if truncated:
+            text = text[:TOOL_READ_MAX_CHARS]
+        out = {"ok": True, "path": res.get("path"), "size": res.get("size"), "lines": res.get("lines"),
+               "content": text, "truncated": truncated}
+        if truncated:
+            out["note"] = f"Text is clipped to the first {TOOL_READ_MAX_CHARS} characters."
+        return out
+
+    def _tool_search_files(self, project, args):
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            return {"ok": False, "error": "search text is required"}
+        res = self.search_content({"id": project["id"], "query": query.strip()[:200],
+                                   "include": args.get("include") or "", "exclude": args.get("exclude") or ""})
+        hits = res.get("hits") or []
+        shown = hits[:TOOL_SEARCH_MAX_HITS]
+        out = {"ok": True, "query": query.strip(), "hits": [{"path": h["path"], "line": h["line"],
+                                                             "text": h["text"]} for h in shown],
+               "count": len(shown), "total": len(hits), "truncated": len(hits) > TOOL_SEARCH_MAX_HITS}
+        if out["truncated"]:
+            out["note"] = f"Showing the first {TOOL_SEARCH_MAX_HITS} matches."
+        return out
+
+    def _check_snapshot_cap(self, rel, *texts):
+        for text in texts:
+            size = len(str(text or "").encode("utf-8"))
+            if size > CHANGE_SNAPSHOT_MAX_BYTES:
+                return {"ok": False, "error": (f"{rel} is larger than the change log snapshot cap of "
+                                                f"{CHANGE_SNAPSHOT_MAX_BYTES} bytes, so the change was not "
+                                                f"recorded and the file was not changed")}
+        return None
+
+    def _tool_write_file(self, project, args, chat_id, message_id):
+        path = args.get("path")
+        content = args.get("content")
+        if not isinstance(content, str):
+            return {"ok": False, "error": "content must be a text string"}
+        if "\x00" in content:
+            return {"ok": False, "error": "file content must not hold null bytes"}
+        data = content.encode("utf-8")
+        if len(data) > WRITE_MAX_BYTES:
+            return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
+        _lexical, real, rel = self._resolve(project, path)
+        if real.is_dir():
+            return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
+        existed = real.is_file()
+        before = ""
+        if existed:
+            if real.stat().st_size > READ_MAX_BYTES:
+                return {"ok": False, "error": f"the existing file is over the 1 MB read limit: {rel}"}
+            raw = real.read_bytes()
+            if b"\x00" in raw[:8192]:
+                return {"ok": False, "error": f"the existing file looks binary: {rel}"}
+            before = raw.decode("utf-8", errors="replace")
+        cap = self._check_snapshot_cap(rel, before, content)
+        if cap:
+            return cap
+        kind = "modified" if existed else "created"
+        real.parent.mkdir(parents=True, exist_ok=True)
+        if not self._inside(str(real.parent), str(self._project_root(project))):
+            return {"ok": False, "error": f"path is outside the project folder: {rel}"}
+        self._atomic_write(real, data)
+        rec = self._record_change(project, chat_id, message_id, rel, kind, before, content, "write_file",
+                                  {"beforeExists": existed})
+        self._log(f"coding tool write id={project['id']} path={rel} kind={kind} bytes={len(data)} change={rec['id']}")
+        return {"ok": True, "path": rel, "kind": kind, "bytes_before": len(before.encode("utf-8")),
+                "bytes_after": len(data), "added": rec["added"], "removed": rec["removed"],
+                "change_id": rec["id"]}
+
+    def _tool_edit_file(self, project, args, chat_id, message_id):
+        path = args.get("path")
+        old_text = args.get("old_text")
+        new_text = args.get("new_text")
+        if not isinstance(old_text, str) or not old_text:
+            return {"ok": False, "error": "old_text is required and must not be empty"}
+        if not isinstance(new_text, str):
+            return {"ok": False, "error": "new_text must be a text string"}
+        if "\x00" in new_text:
+            return {"ok": False, "error": "new text must not hold null bytes"}
+        _lexical, real, rel = self._resolve(project, path)
+        if real.is_dir():
+            return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
+        if not real.is_file():
+            return {"ok": False, "error": f"file does not exist: {rel}. Use write_file to make a new file."}
+        if real.stat().st_size > READ_MAX_BYTES:
+            return {"ok": False, "error": f"file is over the 1 MB read limit: {rel}"}
+        raw = real.read_bytes()
+        if b"\x00" in raw[:8192]:
+            return {"ok": False, "error": f"file looks binary: {rel}"}
+        before = raw.decode("utf-8", errors="replace")
+        hits = before.count(old_text)
+        if hits == 0:
+            return {"ok": False, "error": (f"the old text was not found in {rel}. Read the file again and "
+                                            f"copy the exact text to replace.")}
+        if hits > 1:
+            return {"ok": False, "error": (f"the old text appears {hits} times in {rel}. Add more surrounding "
+                                            f"text so it matches exactly once.")}
+        after = before.replace(old_text, new_text, 1)
+        data = after.encode("utf-8")
+        if len(data) > WRITE_MAX_BYTES:
+            return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
+        cap = self._check_snapshot_cap(rel, before, after)
+        if cap:
+            return cap
+        self._atomic_write(real, data)
+        rec = self._record_change(project, chat_id, message_id, rel, "modified", before, after, "edit_file",
+                                  {"beforeExists": True})
+        self._log(f"coding tool edit id={project['id']} path={rel} bytes={len(data)} change={rec['id']}")
+        return {"ok": True, "path": rel, "kind": "modified", "bytes_before": len(before.encode("utf-8")),
+                "bytes_after": len(data), "added": rec["added"], "removed": rec["removed"],
+                "change_id": rec["id"]}
+
+    def _tool_create_folder(self, project, args, chat_id, message_id):
+        path = args.get("path")
+        _lexical, real, rel = self._resolve(project, path)
+        if real.is_dir():
+            return {"ok": True, "path": rel, "kind": "created", "folder": True, "existed": True,
+                    "note": "the folder already exists"}
+        if real.exists():
+            return {"ok": False, "error": f"a file already exists at this path: {rel}"}
+        real.mkdir(parents=True, exist_ok=True)
+        if not self._inside(str(real), str(self._project_root(project))):
+            return {"ok": False, "error": f"path is outside the project folder: {rel}"}
+        rec = self._record_change(project, chat_id, message_id, rel, "created", "", "", "create_folder",
+                                  {"folder": True, "beforeExists": False})
+        self._log(f"coding tool create_folder id={project['id']} path={rel} change={rec['id']}")
+        return {"ok": True, "path": rel, "kind": "created", "folder": True, "existed": False,
+                "change_id": rec["id"]}

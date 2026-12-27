@@ -282,6 +282,11 @@
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m15 15 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             <span>Search</span>
           </button>
+          <button id="cw-tool-changes" class="cw-tool" type="button" aria-pressed="false" title="Changes" aria-label="Changes">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 4h14v16H5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 9h8M8 13h8M8 17h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <span>Changes</span>
+            <span id="cw-changes-badge" class="cw-tool-badge" hidden>0</span>
+          </button>
         </div>
         <aside id="cw-side" class="cw-side" aria-label="Project and files">
           <div class="cw-side-head">
@@ -333,6 +338,14 @@
               <div id="cw-content-results" class="cw-results cw-content-results" aria-label="Content search results"></div>
             </div>
           </div>
+          <div id="cw-changes-pane" class="cw-pane" hidden>
+            <div class="cw-changes-head">
+              <strong>Change log</strong>
+              <button id="cw-changes-reload" class="cw-mini-btn" type="button" title="Reload the change log">Refresh</button>
+            </div>
+            <p id="cw-changes-note" class="cw-note">Changes the model makes in this project, newest first. Click a change to see its diff. Keep saves it; Undo puts the old text back.</p>
+            <div id="cw-changes-list" class="cw-changes-list" aria-label="Change log"></div>
+          </div>
         </aside>
         <div id="cw-resizer" class="cw-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag to resize the sidebar"></div>
         <div class="cw-main">
@@ -354,6 +367,16 @@
               <pre id="cw-gutter" class="cw-gutter" aria-hidden="true"></pre>
               <textarea id="cw-textarea" class="cw-textarea" spellcheck="false" wrap="off" aria-label="File text"></textarea>
             </div>
+            <div id="cw-diff" class="cw-diff" hidden>
+              <div class="cw-diff-head">
+                <span id="cw-diff-title" class="cw-diff-title">Diff</span>
+                <span id="cw-diff-kind" class="cw-diff-kind"></span>
+                <button id="cw-diff-close" class="btn btn-ghost btn-xs" type="button">Close diff</button>
+              </div>
+              <p id="cw-diff-meta" class="cw-diff-meta"></p>
+              <p class="cw-diff-legend"><span class="cw-diff-legend-add">+ added line</span> <span class="cw-diff-legend-del">- removed line</span> <span>no sign = unchanged line</span></p>
+              <div id="cw-diff-body" class="cw-diff-body" tabindex="0"></div>
+            </div>
           </div>
           <div id="cw-findbar" class="cw-findbar" hidden>
             <label for="cw-find-input">Find in this file</label>
@@ -371,6 +394,59 @@
             <span id="cw-status-note" class="cw-status-note"></span>
           </div>
         </div>
+        <div id="cw-chat-resizer" class="cw-resizer cw-chat-resizer" role="separator" aria-orientation="vertical" aria-label="Resize coding chat" title="Drag to resize the chat column"></div>
+        <aside id="cw-chat" class="cw-chat" aria-label="Coding chat">
+          <div class="cw-chat-head">
+            <div class="cw-chat-title-row">
+              <strong class="cw-chat-title">Coding chat</strong>
+              <button id="cw-chat-new" class="btn btn-ghost btn-xs" type="button" title="Start a new coding chat">New chat</button>
+            </div>
+            <div class="cw-chat-pickers">
+              <label class="cw-chat-pick" for="cw-chat-model"><span>Model</span>
+                <select id="cw-chat-model" aria-label="Coding chat model">
+                  <option value="auto">Auto (picks for me)</option>
+                  <option value="bubba-4b">Bubba 4B · Mode A (32k, MTP)</option>
+                  <option value="bubba-4b-256k">Bubba 4B · 256k (Mode D/E)</option>
+                  <option value="bubba-4b-coding" selected>Bubba 4B plain · Mode B</option>
+                  <option value="bubba-9b">Bubba 9B (Ornith) · Mode B</option>
+                  <option value="bubba-9b-long">Bubba 9B long · Mode C (256k)</option>
+                </select>
+              </label>
+              <label class="cw-chat-pick" for="cw-chat-tool"><span>Tools</span>
+                <select id="cw-chat-tool" aria-label="Coding chat tools">
+                  <option value="auto" selected>Auto · file tools</option>
+                  <option value="memory">Memory + file tools</option>
+                  <option value="jspace">J-Space + file tools</option>
+                  <option value="graph">Graph + file tools</option>
+                  <option value="none">No tools · plain chat</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div id="cw-chat-messages" class="cw-chat-messages" aria-live="polite">
+            <div id="cw-chat-empty" class="cw-chat-empty">
+              <div class="cw-chat-empty-mark" aria-hidden="true">B</div>
+              <h3>Ask about this project</h3>
+              <p>Bubba can read and change files in the open project through tools. Every change shows in the Change log with Keep and Undo.</p>
+            </div>
+          </div>
+          <div class="cw-chat-context">
+            <div class="cw-chat-chip-row">
+              <span id="cw-chat-chip" class="cw-chat-chip">No file open</span>
+              <button id="cw-chat-chip-drop" class="cw-chip-x" type="button" title="Drop context for the next message" aria-label="Drop context" hidden>&#215;</button>
+              <button id="cw-chat-details-btn" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-chat-context-details">Details</button>
+            </div>
+            <div id="cw-chat-context-details" class="cw-chat-context-details" hidden></div>
+          </div>
+          <form id="cw-chat-form" class="cw-chat-form" autocomplete="off">
+            <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
+            <div class="cw-chat-actions">
+              <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
+              <button id="cw-chat-send" class="btn btn-primary btn-xs" type="submit">Send</button>
+            </div>
+          </form>
+          <p id="cw-chat-note" class="cw-chat-note" role="status"></p>
+        </aside>
         <button id="cw-expand" class="cw-expand" type="button" title="Show sidebar" aria-label="Show sidebar" hidden>&#8250;</button>
       </div>
 
