@@ -66,7 +66,11 @@ POSIX_SAFETY_RULES = {
 
 
 def detect_guard_os(os_name=None):
-    """Pick the rule set from an explicit name or the running operating system."""
+    """Pick the rule set from an explicit name or the running operating system.
+
+    Returns "unsupported" for an unknown explicit name or an unknown host, so
+    the guard loads the shared strict rules and fails closed instead of guessing.
+    """
     if os_name:
         v = str(os_name).strip().lower()
         if v in ("windows", "win", "win32", "nt"):
@@ -75,18 +79,21 @@ def detect_guard_os(os_name=None):
             return "macos"
         if v in ("linux", "gnu/linux", "posix"):
             return "linux"
+        return "unsupported"
     if os.name == "nt" or sys.platform.startswith("win"):
         return "windows"
     if sys.platform == "darwin":
         return "macos"
-    return "linux"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    return "unsupported"
 
 
 def defaults_path_for(root, os_name=None):
     """Return the shipped defaults file for the running operating system."""
     root = Path(root)
     platform = detect_guard_os(os_name)
-    if platform in ("linux", "macos"):
+    if platform in ("linux", "macos", "unsupported"):
         return root / POSIX_DEFAULTS_REL
     return root / DEFAULT_DEFAULTS_REL
 
@@ -294,7 +301,7 @@ class DoNotTouchGuard:
         self.root = Path(root) if root else ROOT
         self.config_dir = self.root / "config"
         self.os_name = detect_guard_os(os_name)
-        self.posix = self.os_name in ("linux", "macos")
+        self.posix = self.os_name in ("linux", "macos", "unsupported")
         self._posix = None
         explicit_defaults = Path(defaults_path) if defaults_path else None
         if self.posix:
@@ -1213,6 +1220,22 @@ class DoNotTouchGuard:
                     score = 1 if r.get("source") == "default" else 0
                 if score:
                     matches.append((r, score))
+        # Owner folder rules (folders and pathPatterns) also block matching paths.
+        for r in self.owner_rules:
+            if r.get("kind") != "folder_name":
+                continue
+            names = [str(n).casefold() for n in (r.get("names") or [])]
+            if not names:
+                continue
+            for candidate in path_candidates:
+                if not candidate or candidate.startswith("\\\\") or not self._is_fixed_path(candidate):
+                    continue
+                segs = [s.casefold() for s in candidate.split("\\")[1:] if s]
+                if any(n in segs for n in names):
+                    rule = {"id": r.get("id"), "source": "owner", "reason": r.get("reason") or "",
+                            "kind": "folder_name", "path": r.get("id"), "names": names}
+                    matches.append((rule, 1))
+                    break
         # De-duplicate by rule id, keeping the strongest score.
         order = {}
         for idx, r in enumerate(self.rules):
@@ -1575,6 +1598,16 @@ class DoNotTouchGuard:
         return out
 
     @staticmethod
+    def _tokenize_ex(part):
+        """Return (value, was_quoted) pairs so unquoted paths can be rejoined."""
+        toks = re.findall(r'"[^"]*"|\'[^\']*\'|\S+', part)
+        out = []
+        for t in toks:
+            quoted = len(t) >= 2 and ((t[0] == t[-1] == '"') or (t[0] == t[-1] == "'"))
+            out.append((t[1:-1] if quoted else t, quoted))
+        return out
+
+    @staticmethod
     def _verb_of(token):
         v = str(token or "").strip().strip('"').replace("/", "\\").casefold()
         if "\\" in v:
@@ -1705,7 +1738,8 @@ class DoNotTouchGuard:
         cmd_reason = lambda rid: self.cmd_reasons.get(rid, "") or f"rule {rid} blocks this command."
         lower_full = full_text.casefold()
         for part in parts:
-            tokens = self._tokenize(part)
+            toks_ex = self._tokenize_ex(part)
+            tokens = [t for t, _q in toks_ex]
             if not tokens:
                 continue
             low = part.casefold()
@@ -1900,32 +1934,53 @@ class DoNotTouchGuard:
                 if any(self._core_process_name(x) for x in names) or pids:
                     hits.append(("SHP-KILL-SYS", cmd_reason("SHP-KILL-SYS"), None))
                     continue
-            # Path arguments inside the command.
-            for tok in raw_args:
+            # Path arguments inside the command. Unquoted paths with spaces are
+            # rejoined from adjacent tokens so a protected prefix cannot hide.
+            path_action = ("read command" if verb in
+                           ("get-content", "get-childitem", "findstr", "more", "wmic")
+                           else "run command")
+            for idx in range(1, len(toks_ex)):
+                tok, was_quoted = toks_ex[idx]
                 if not tok:
                     continue
-                if tok.startswith("/") or tok.startswith("-"):
-                    continue
-                if tok.startswith("http://") or tok.startswith("https://"):
-                    continue
-                if re.match(r"^(?:hklm|hkcu|hkcr|hku|hkcc):", tok, re.I) or tok.lower().startswith("registry::"):
-                    continue
-                if "\\" not in tok and "/" not in tok and not re.match(r"^[A-Za-z]:", tok) \
-                        and not tok.startswith("~") and "%" not in tok:
-                    continue
-                check_tok = tok
-                if "*" in check_tok or "?" in check_tok:
-                    idx = min([i for i in (check_tok.find("*"), check_tok.find("?")) if i >= 0] or [len(check_tok)])
-                    check_tok = check_tok[:idx].rstrip("\\/") or check_tok
-                    if re.fullmatch(r"[A-Za-z]:\\?", check_tok):
+                candidates = [tok]
+                if not was_quoted and (re.match(r"^[A-Za-z]:", tok) or tok.startswith("\\\\")
+                                       or "\\" in tok or "/" in tok):
+                    joined_parts = [tok]
+                    for jdx in range(idx + 1, min(len(toks_ex), idx + 9)):
+                        nxt, nxt_quoted = toks_ex[jdx]
+                        if nxt_quoted or not nxt or nxt.startswith(("-", "/")) \
+                                or re.match(r"^[A-Za-z]:", nxt):
+                            break
+                        joined_parts.append(nxt)
+                        joined = " ".join(joined_parts)
+                        if " " in joined:
+                            candidates.append(joined)
+                for tok_c in candidates:
+                    if not tok_c:
                         continue
-                path_action = ("read command" if verb in
-                               ("get-content", "get-childitem", "findstr", "more", "wmic")
-                               else "run command")
-                dec = self.check_path(check_tok, action=path_action, feature="Coding",
-                                      log=False, requested_text=tok)
-                if dec.blocked:
-                    hits.append((dec.rule_id, dec.reason, dec))
+                    if tok_c.startswith("/") or tok_c.startswith("-"):
+                        continue
+                    if tok_c.startswith("http://") or tok_c.startswith("https://"):
+                        continue
+                    if re.match(r"^(?:hklm|hkcu|hkcr|hku|hkcc):", tok_c, re.I) \
+                            or tok_c.lower().startswith("registry::"):
+                        continue
+                    if "\\" not in tok_c and "/" not in tok_c \
+                            and not re.match(r"^[A-Za-z]:", tok_c) \
+                            and not tok_c.startswith("~") and "%" not in tok_c:
+                        continue
+                    check_tok = tok_c
+                    if "*" in check_tok or "?" in check_tok:
+                        star = min([i for i in (check_tok.find("*"), check_tok.find("?")) if i >= 0]
+                                   or [len(check_tok)])
+                        check_tok = check_tok[:star].rstrip("\\/") or check_tok
+                        if re.fullmatch(r"[A-Za-z]:\\?", check_tok):
+                            continue
+                    dec = self.check_path(check_tok, action=path_action, feature="Coding",
+                                          log=False, requested_text=tok_c)
+                    if dec.blocked:
+                        hits.append((dec.rule_id, dec.reason, dec))
         # De-duplicate while keeping order.
         seen, out = set(), []
         for rid, reason, dec in hits:
@@ -2031,11 +2086,17 @@ class DoNotTouchGuard:
     @staticmethod
     def _redact(text):
         out = str(text or "")
+        out = re.sub(r"(?i)([a-z][a-z0-9+.-]*://)([^/\s@]+)@", r"\1<redacted>@", out)
+        out = re.sub(r"(?i)\b((?:[A-Za-z0-9]+_)*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|PASSPHRASE))\s*=\s*\S+",
+                     r"\1=<redacted>", out)
         out = re.sub(r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key|passphrase)\s*[=:]\s*\S+",
                      r"\1=<redacted>", out)
         out = re.sub(r"(?i)(convertto-securestring\s+)\S+", r"\1<redacted>", out)
-        out = re.sub(r"(?i)(authorization:\s*bearer\s+)\S+", r"\1<redacted>", out)
-        out = re.sub(r"(?i)(--(?:password|passphrase|token|secret)\s+)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(authorization:\s*(?:bearer\s+)?)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(\bbearer\s+)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(--(?:password|passwd|pwd|passphrase|token|secret|api[-_]?key)(?:\s+|[=:]\s*))\S+",
+                     r"\1<redacted>", out)
+        out = re.sub(r"(?i)(\s-p)\S+", r"\1<redacted>", out)
         out = re.sub(r"(?i)(curl\b[^\n]*?\s-u\s+)\S+", r"\1<redacted>", out)
         return out
 

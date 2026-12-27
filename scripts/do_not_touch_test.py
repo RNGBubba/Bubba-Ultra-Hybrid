@@ -987,6 +987,57 @@ def main():
                       f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
             next_idx += 1
 
+        # ---- Pass 110f: last four review items ----
+        # 66. Windows FAIL 67 / fix 7: unquoted path with a space is not split past protection.
+        d67 = g_win.check_command(r"del C:\Program Files\App\x.txt", action="run command",
+                                  feature="Coding", log=False)
+        res.check("66 110f Win #67 unquoted path with space blocked: del C:\\Program Files\\App\\x.txt",
+                  d67.blocked and d67.rule_id == "DEF-PROGFILES",
+                  f"blocked={d67.blocked} rule={d67.rule_id}")
+        # 67. Quote safety: a normal command with a quoted path containing a space still runs.
+        qpath1 = scratch + "\\my file.txt"
+        qpath2 = scratch + "\\other file.txt"
+        dq = g_win.check_command(f'copy "{qpath1}" "{qpath2}"', action="run command",
+                                 feature="Coding", log=False)
+        res.check("67 110f quoted safe path with a space stays allowed", not dq.blocked,
+                  f"blocked={dq.blocked} rule={dq.rule_id} cmd=copy {qpath1} {qpath2}")
+        # 68. Redaction gaps from fix 8.
+        redact_cases = [
+            ("mysql -u root -pSecret123", "Secret123"),
+            ("curl https://user:pass123@example.com/x", "pass123"),
+            ("set AWS_SECRET_ACCESS_KEY=AKIA12345", "AKIA12345"),
+            ("git clone https://ghp_abc123@github.com/x/y", "ghp_abc123"),
+        ]
+        red_bad = []
+        for raw_cmd, secret in redact_cases:
+            out = dnt.DoNotTouchGuard._redact(raw_cmd)
+            if secret in out or "<redacted>" not in out:
+                red_bad.append((raw_cmd, out))
+        res.check("68 110f log redaction covers -p, URL userinfo and *_KEY= forms",
+                  not red_bad, f"bad={red_bad}")
+        # 69. Owner folder on Windows is evaluated by check_path (fix 9).
+        g_own_folder = fresh_guard({"folders": ["Custom"]})
+        d_own_folder = g_own_folder.check_path(sysdrive + "\\Data\\Custom\\f.txt",
+                                               action="delete file", feature="Coding", log=False)
+        res.check("69 110f Windows owner folder blocks check_path: C:\\Data\\Custom\\f.txt",
+                  d_own_folder.blocked and d_own_folder.rule_id == "OWNER-FOLDER-1"
+                  and d_own_folder.source == "owner",
+                  f"blocked={d_own_folder.blocked} rule={d_own_folder.rule_id} source={d_own_folder.source}")
+        # 70. Unknown OS fails closed with shared strict rules (fix 10).
+        g_uns = posix_guard("plan9")
+        uns_ids = {r["id"] for r in g_uns.default_rules()}
+        d_uns_p = g_uns.check_path("/home/tester/x", action="read file", feature="Coding", log=False)
+        d_uns_c = g_uns.check_command("echo hi", action="run command", feature="Coding", log=False)
+        d_uns_s = g_uns.check_command("rm -rf /etc", action="run command", feature="Coding", log=False)
+        res.check("70 110f unknown OS plan9 loads shared strict rules and fails closed",
+                  dnt.detect_guard_os("plan9") == "unsupported"
+                  and "SHR-01" in uns_ids and not any(i.startswith(("L-", "M-")) for i in uns_ids)
+                  and d_uns_p.blocked and d_uns_p.rule_id == "DEF-APP"
+                  and d_uns_c.blocked and d_uns_c.rule_id == "DEF-APP"
+                  and d_uns_s.blocked and d_uns_s.rule_id == "SHR-02",
+                  f"detect={dnt.detect_guard_os('plan9')} shared={'SHR-01' in uns_ids} "
+                  f"p={d_uns_p.rule_id} c={d_uns_c.rule_id} s={d_uns_s.rule_id}")
+
     except Exception:
         res.check("unhandled test error", False, traceback.format_exc()[-390:])
     finally:

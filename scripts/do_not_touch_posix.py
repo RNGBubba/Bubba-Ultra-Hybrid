@@ -105,6 +105,7 @@ class PosixEngine:
     def __init__(self, guard, os_name, defaults_path, home=None, cwd=None, env=None):
         self.guard = guard
         self.os_name = os_name
+        self.unsupported = os_name == "unsupported"
         self.is_macos = os_name == "macos"
         self.defaults_path = defaults_path
         self.defaults_error = ""
@@ -133,7 +134,10 @@ class PosixEngine:
             data = self.guard.json_load(self.defaults_path)
             cleaned = posix_validate_document(data)
             self.defaults = data
-            self.rules = [e for e in cleaned if e["os"] in ("both", self.os_name)]
+            if self.unsupported:
+                self.rules = [e for e in cleaned if e["os"] == "both"]
+            else:
+                self.rules = [e for e in cleaned if e["os"] in ("both", self.os_name)]
             if not self.rules:
                 raise ValueError(f"no rules found for {self.os_name}")
             self.reasons = {e["id"]: e for e in cleaned}
@@ -146,6 +150,9 @@ class PosixEngine:
                                    f"({type(exc).__name__}: {exc}); the guard fails closed")
 
     def active_list_label(self):
+        if self.unsupported:
+            return ("Active list: shared strict rules from config/computer-scope-defaults-linux-macos.json "
+                    "(unsupported operating system; the guard fails closed on anything unresolved)")
         name = "macOS" if self.is_macos else "Linux"
         return (f"Active list: {name} rules from config/computer-scope-defaults-linux-macos.json "
                 f"(12 shared rules plus the {name} rules)")
@@ -568,7 +575,7 @@ class PosixEngine:
                          "source": "default", "immutable": True, "risk": ent["risk"],
                          "mode": ent["mode"], "os": ent["os"]})
         for rid, why in SAFETY_RULES.items():
-            scope = "macOS" if self.is_macos else "Linux"
+            scope = "Shared" if self.unsupported else ("macOS" if self.is_macos else "Linux")
             rows.append({"id": rid, "category": f"{scope} — Path safety rules", "reason": why,
                          "targets": [], "source": "default", "immutable": True,
                          "risk": "critical", "mode": "BLOCK-ALL", "os": self.os_name})
@@ -608,6 +615,17 @@ class PosixEngine:
             return dec
         hits = self._match_path_candidates(info["candidates"])
         if not hits:
+            if self.unsupported:
+                why = ("the operating system is not Windows, Linux or macOS; the guard loaded the "
+                       "shared strict rules and fails closed on anything unresolved")
+                msg = (f"Blocked by Do-Not-Touch rule DEF-APP (risk critical, BLOCK-ALL): {why}. "
+                       f"The action was not started. Resolved path: {info['resolved'] or info['normalised']}.")
+                dec = self.guard.make_decision(True, "DEF-APP", ["DEF-APP"], "default", why, msg,
+                                               requested, info["normalised"], info["resolved"], action,
+                                               feature, mode="BLOCK-ALL", risk="critical")
+                if log:
+                    self.guard.log_refusal(dec)
+                return dec
             return self.guard.make_decision(False, "", [], "", "", "", requested,
                                             info["normalised"], info["resolved"], action, feature)
         best, ids = self._pick_best(hits)
@@ -1380,6 +1398,17 @@ class PosixEngine:
                                             requested, action, feature)
         hits = self._command_hits(command)
         if not hits:
+            if self.unsupported:
+                why = ("the operating system is not Windows, Linux or macOS; the guard loaded the "
+                       "shared strict rules and fails closed on anything unresolved")
+                msg = (f"Blocked by Do-Not-Touch rule DEF-APP (risk critical, BLOCK-ALL): {why}. "
+                       f"The command was not started.")
+                dec = self.guard.make_decision(True, "DEF-APP", ["DEF-APP"], "default", why, msg,
+                                               requested, requested, requested, action, feature,
+                                               command_text=requested, mode="BLOCK-ALL", risk="critical")
+                if log:
+                    self.guard.log_refusal(dec)
+                return dec
             return self.guard.make_decision(False, "", [], "", "", "", requested, requested,
                                             requested, action, feature)
         best, ids = self._pick_best(hits)

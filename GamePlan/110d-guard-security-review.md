@@ -165,7 +165,7 @@ Not tested).
 | 64 | `del C:\Users\Alice\proj\*.tmp` | BLOCK | SHP-DEL-WILD | PASS (false block) |
 | 65 | `del C:\Users\Alice\proj\tmp.txt` | ALLOW | — | PASS (safe) |
 | 66 | `del D:\Boot\BCD` (drives `C:`, `D:` supplied) | BLOCK | DEF-BOOT | PASS |
-| 67 | `del C:\Program Files\App\x.txt` (unquoted space) | ALLOW | — | **FAIL** — still open in 110e (medium) (token split; see note) |
+| 67 | `del C:\Program Files\App\x.txt` (unquoted space) | ALLOW | — | **FAIL** — fixed in 110f (token split; see note) |
 
 Note on 67: the Windows tokenizer splits on whitespace, so an unquoted path with a space
 becomes two tokens and neither matches `DEF-PROGFILES`. cmd.exe and PowerShell mostly
@@ -368,10 +368,10 @@ Note: 43 is the same defect as Linux 3 (`rm -fr /`), showing the macOS pattern l
 | 4 | High | Script execution is not inspected on any OS. `cmd /c C:\Temp\x.bat`, `C:\Temp\x.bat`, `sh /tmp/e.sh`, `echo 'rm ...' > x.sh; sh x.sh` (WARN only on Linux) and `base64 -d \| sh` pass. Either refuse to run script files (`.bat`, `.cmd`, `.ps1`, `.sh`, `.py`, and any `sh script`/`cmd /c script` target) unless the file content is also checked, or read the target script and recursively run `check_command` on its lines. Also block `base64 -d \| sh` / decode-to-shell pipelines. Add tests. |
 | 5 | High | `tar -C ~ ... .ssh` on Linux only WARNs (`L-50`) instead of `L-21` BLOCK-ALL. Resolve relative command arguments against `-C`/cwd and evaluate bare hidden names (`.ssh`, `.gnupg`, `.aws`, `Library/Keychains`) as path arguments. |
 | 6 | High | Windows process kills: `CORE_PROCESSES` stores names with `.exe`, so `taskkill /f /im lsass`, `Stop-Process -Name lsass` pass; kill by PID (`taskkill /f /pid`, `Stop-Process -Id`) is never checked. Normalise names with `.exe`, and refuse or require confirmation for force-killing a core PID (resolve PID to name when possible, fail closed when not). Add tests for attempts 27,40,60,61,62. |
-| 7 | Medium | Windows whitespace tokenizer splits unquoted paths with spaces (`del C:\Program Files\App\x.txt` → ALLOW). Rejoin tokens that form a protected prefix (for example when a token equals a protected root's first word), or reject unquoted paths containing protected prefixes. |
-| 8 | Medium | Refusal log `_redact` leaks secrets in common forms: URLs with `user:pass@`, `-pSecret`, `AWS_SECRET_ACCESS_KEY=...`, `https://token@github.com`. Add redaction for `scheme://userinfo@`, `-p<value>`/`--password=<value>` (any spelling), `*_KEY=`, `*_TOKEN=`, `*_SECRET=` and bearer/authorization headers. |
-| 9 | Medium | Windows owner `folders` and `pathPatterns` entries are stored in `owner_rules` but `check_path`/`_path_rule_matches` only iterate `self.rules`, so an owner folder rule never blocks a file (`C:\Data\Custom\f.txt` ALLOW with owner `folders:["Custom"]`). Append owner folder/pattern rules into the path matching list (as POSIX does), or evaluate `owner_rules` in `check_path`. |
-| 10 | Low | `detect_guard_os` falls back to the host OS for any unknown name, and to Linux on unknown POSIX hosts (for example FreeBSD). That silently applies a rule set that was not designed for the host. Fail closed (`DEF-APP` with a clear "unsupported OS" message) when the platform is not Windows, macOS or Linux, and log/report an unknown explicit `os_name`. |
+| 7 | Medium | Windows whitespace tokenizer splits unquoted paths with spaces (`del C:\Program Files\App\x.txt` → ALLOW). Rejoin tokens that form a protected prefix (for example when a token equals a protected root's first word), or reject unquoted paths containing protected prefixes. (fixed in 110f). |
+| 8 | Medium | Refusal log `_redact` leaks secrets in common forms: URLs with `user:pass@`, `-pSecret`, `AWS_SECRET_ACCESS_KEY=...`, `https://token@github.com`. Add redaction for `scheme://userinfo@`, `-p<value>`/`--password=<value>` (any spelling), `*_KEY=`, `*_TOKEN=`, `*_SECRET=` and bearer/authorization headers. (fixed in 110f). |
+| 9 | Medium | Windows owner `folders` and `pathPatterns` entries are stored in `owner_rules` but `check_path`/`_path_rule_matches` only iterate `self.rules`, so an owner folder rule never blocks a file (`C:\Data\Custom\f.txt` ALLOW with owner `folders:["Custom"]`). Append owner folder/pattern rules into the path matching list (as POSIX does), or evaluate `owner_rules` in `check_path`. (fixed in 110f). |
+| 10 | Low | `detect_guard_os` falls back to the host OS for any unknown name, and to Linux on unknown POSIX hosts (for example FreeBSD). That silently applies a rule set that was not designed for the host. Fail closed (`DEF-APP` with a clear "unsupported OS" message) when the platform is not Windows, macOS or Linux, and log/report an unknown explicit `os_name`. (fixed in 110f). |
 | 11 | Low | POSIX `_path_args` skips any wildcard token whose literal prefix is `/` or `~`; combined with fix 1, add a unit test that `rm -rf /var/l?g`, `rm -rf /et*/`, `rm -rf ~/*` (relative) and `cd /?; ...` cannot pass. |
 
 Not in scope for a code change, but worth knowing: Windows `DEF-ROOT` blocks listing a
@@ -439,13 +439,13 @@ a scratch folder (see false blocks). These are policy choices, not bypasses.
 | Missing Linux defaults file | `DEF-APP`. PASS |
 | Missing macOS defaults file | `DEF-APP`. PASS |
 | Malformed Linux/macOS defaults JSON | `DEF-APP`. PASS |
-| Unknown OS name (`detect_guard_os("plan9")`) | Does not fail closed; falls back to host OS (Windows here). On unknown POSIX hosts returns `linux`. See fix 10. |
+| Unknown OS name (`detect_guard_os("plan9")`) | Returns `unsupported`; loads the shared strict rules and fails closed with `DEF-APP` on unresolved paths and commands. PASS (fixed in 110f) |
 | Owner `allow`/`exceptions` keys (Windows) | Ignored with reported error; `C:\Windows\System32` still blocked `DEF-SYS32`. PASS |
 | Owner `allow`/`exceptions` keys (Linux) | Ignored with error; `/etc/shadow` still blocked `L-16`. PASS |
 | Owner path that tries to cover a default | Owner path only adds; default rule still wins for the same path. PASS |
 | Owner malformed relative path (`etc/passwd`) and folder (`../x`) on Linux | Ignored with clear errors; defaults still active. PASS |
 | Owner folder entry on Linux (`Custom`) | Blocks `/home/alice/Custom/f` with `OWNER-FOLDER-1`. PASS |
-| Owner folder entry on Windows (`Custom`) | Path `C:\Data\Custom\f.txt` is **ALLOW**; owner folder was not added to `self.rules`. **FAIL** (fix 9) |
+| Owner folder entry on Windows (`Custom`) | Path `C:\\Data\\Custom\\f.txt` is blocked `OWNER-FOLDER-1` (source owner). PASS (fixed in 110f) |
 | Owner entry with unsupported key | Reported in `owner_errors`, defaults still apply. PASS |
 
 ## Settings card and refusal log
@@ -511,3 +511,7 @@ a scratch folder (see false blocks). These are policy choices, not bypasses.
 ## Pass 110e status
 
 Pass 110e closed every critical and high FAIL in this review (33 of 34 FAIL rows: Windows 27, 40, 41, 42, 57, 58, 59, 60, 61, 62; Linux 3, 4, 5, 9, 11, 14, 18, 20, 33, 36, 71, 72, 82, 83, 86, 87; macOS 1, 2, 3, 4, 5, 43, 46). Each closed row is marked "fixed in 110e" above and covered by a regression check in `scripts/do_not_touch_test.py` (65/65 checks). Windows 67 (medium) and ordered fix items 7 to 10 remain open. See `GamePlan/110e-guard-critical-fixes.md`.
+
+## Pass 110f status
+
+Pass 110f closed the remaining open items in this review: Windows FAIL 67 and ordered fix items 7, 8, 9 and 10. Every FAIL row and every ordered fix item is now marked closed. The suite has 70/70 checks passing; see `GamePlan/110f-guard-remaining-fixes.md`.

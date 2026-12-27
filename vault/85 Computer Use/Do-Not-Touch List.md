@@ -64,7 +64,7 @@ Before checking, the guard runs a 12-step normalisation: it unwraps `cmd /c` and
 - **Owner entries on Linux and macOS:** `paths` accept full POSIX paths (`/folder/file`) or `~/file`; relative and malformed entries are ignored with a clear error; `pathPatterns`, `windows`, `processes` and `windowsBoth` also apply. There are still no allow entries.
 - **Settings:** the Do-not-touch card shows the rules for the running OS with ID, plain reason, sample targets, mode and risk, plus a line that names the active list (for example `Active list: Linux rules from config/computer-scope-defaults-linux-macos.json (12 shared rules plus the Linux rules)`).
 - **One rule tension kept as researched:** macOS `M-19` protects `/Users/**` with `BLOCK-ALL`, which also covers the current user's home, so the `WARN` home rules `M-20` and `M-21` are dominated by `M-19` under `/Users` because the strictest rule wins.
-- **Tests:** `scripts/do_not_touch_test.py` 65/65 after pass 110e (the 32 checks from passes 110b and 110c plus 33 regression checks for the critical and high security-review FAILs; the Linux and macOS checks run as data with the OS name passed in; nothing skipped). Reports: `GamePlan/110c-do-not-touch-linux-macos.md` and `GamePlan/110e-guard-critical-fixes.md`.
+- **Tests:** `scripts/do_not_touch_test.py` 70/70 after pass 110f (the 32 checks from passes 110b and 110c, 33 regression checks from pass 110e and 5 checks from pass 110f; the Linux and macOS checks run as data with the OS name passed in; nothing skipped). Reports: `GamePlan/110c-do-not-touch-linux-macos.md`, `GamePlan/110e-guard-critical-fixes.md` and `GamePlan/110f-guard-remaining-fixes.md`.
 
 ## Pass 110e guard hardening
 
@@ -76,7 +76,7 @@ Pass 110e closed the critical and high FAILs from the independent guard review i
 - **Relative hidden paths:** bare hidden names such as `.ssh` are checked against the `-C` directory or current directory, so a secret tree no longer gets only a warning.
 - **Raw device paths on Windows:** `\\.\PhysicalDrive*`, `\\.\HarddiskVolume*` and other device namespace paths are refused for writes, deletes and commands; a read-only action is allowed.
 - **Windows scripts and process kills:** `.bat`, `.cmd`, `.ps1` and similar script execution is refused, core process names match with or without `.exe`, and force-kill by PID or `Stop-Process -Id` fails closed.
-- **Still open:** the medium Windows unquoted-space path case (FAIL 67), log redaction gaps, Windows owner folder evaluation and unknown-OS fail-closed behaviour.
+- **Pass 110f closed the last four review items:** unquoted Windows paths with a space are rejoined and checked without changing quoted safe paths; log redaction covers `-p` values, URL userinfo and `*_KEY=`/`*_TOKEN=`/`*_SECRET=` forms; Windows owner folder rules now block `check_path`; and an unknown operating system loads the shared strict rules and fails closed with `DEF-APP` on unresolved paths and commands. Nothing from the review is left open.
 
 ## What a refusal looks like
 
@@ -153,8 +153,9 @@ The full source list with primary/secondary marks is in the repo copy: [research
 
 ## Tests and logs
 
-- `scripts/do_not_touch_test.py` (65/65 checks after pass 110e, light: temp folders only, no model, no GPU, no real screen or input). Logs: `logs/pass110b-do-not-touch-test.txt` and `.json`.
-- `GamePlan/110e-guard-critical-fixes.md` is the pass 110e report: the critical and high guard fixes, the 33 closed FAILs, and what is still open.
+- `scripts/do_not_touch_test.py` (70/70 checks after pass 110f, light: temp folders only, no model, no GPU, no real screen or input). Logs: `logs/pass110b-do-not-touch-test.txt` and `.json`.
+- `GamePlan/110e-guard-critical-fixes.md` is the pass 110e report: the critical and high guard fixes and the 33 closed FAILs.
+- `GamePlan/110f-guard-remaining-fixes.md` is the pass 110f report: the last four review items and the 70/70 test result.
 - `GamePlan/110b-do-not-touch-defaults.md` is the Windows pass report: rule counts, every test result, spec tensions and what could not be confirmed.
 - `GamePlan/110c-do-not-touch-linux-macos.md` is the Linux and macOS pass report: the 128 shipped rules, rule and test counts, the spec tension kept as researched, and the by-hand steps.
 - All earlier light suites stay green; see the report table.
