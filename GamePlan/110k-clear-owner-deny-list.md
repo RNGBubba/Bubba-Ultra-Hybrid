@@ -126,3 +126,35 @@ public archive.
 
 Local commit by MrBubba: `110k: clear personal deny-list entries from shipped files`.
 Not pushed.
+
+## History rewrite (2026-12-27)
+
+- Old HEAD: `8fdf5ab34b413cfdf2e7fdee204e62043d4c5d2a`.
+- Rewrite HEAD: `ec00bce0e510bfb1ab39b1e0f1332ca12148c679`.
+- Backup: `backups/slot1/2026-12-27/history-rewrite/` (51 GB: `repo/` 50 GB,
+  `git-dir/` 912 MB); the old HEAD and tree were verified in the backup.
+- Tool: `git filter-repo` 2.47.0 (installed in ignored `tmp/filterrepo`) with
+  `--replace-text`, exact case, `--preserve-commit-hashes` and
+  `--preserve-commit-encoding`.
+- N1–N6 were replaced in the two old doc blobs with neutral placeholders
+  `F:\Example Game 1` through `F:\Example Game 6`. No current tracked file
+  held N1–N6, so no current tracked file changed.
+- Old-to-new commits: `40a3e95` ->
+  `9d2f8d2be17c089bf263d4a903b8b8a3e087bb3c`; `e32a18f` ->
+  `bc2d3a413807651a53f989e54aed1dec7ba796a7`; old HEAD `8fdf5ab` -> rewrite
+  HEAD `ec00bce`. All 232 commits changed hash because the root commit changed.
+  All 232 commit messages, authors, committer dates and parent order match the
+  old history.
+- Checks: `git log --all -S` and `-G` return 0 matches for N1–N6 and N7, and 0
+  matches in the new root doc blobs. HEAD tree ID is unchanged
+  (`62482b84307030c8c614481907253173866d2f04`); `git status` is clean. No tags,
+  stashes, notes or remotes existed. A case-insensitive search still finds
+  lowercase product-name identifiers in public code and research docs; these
+  are not the folder name and were left unchanged.
+- Tests after rewrite: `do_not_touch_test.py` 327/327;
+  `no_hardcoded_pc_test.py` 4/4; `freedive_test.py` 14/14;
+  `computer_use_extras_test.py` 18/18; `coding_workspace_test.py` 128/128;
+  `website_settings_v2_test.py` 35/35; `phase2_vault_check.py` PASS;
+  `node --check website/app.js` PASS.
+- A note commit by MrBubba ("history rewrite: remove private folder names from
+  all commits") sits on top of `ec00bce`. Not pushed.
