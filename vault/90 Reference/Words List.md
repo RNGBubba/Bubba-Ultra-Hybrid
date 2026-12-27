@@ -339,7 +339,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Usage row | One line in `website\data\usage\usage.jsonl` with source, model, agent, prompt tokens, answer tokens, total tokens, time, whether the number was reported or estimated, and the estimate note. |
 | Reported number | A token count taken from the model server's own `usage` block (`reported: true`). |
 | Estimated row | A usage row with no model usage block (`reported: false`). It is marked `est.` in the tables and carries a short note; prompt characters divided by four is one estimate. |
-| WORK group | The usage group for everyday work: Chat, Agents, Sub-agents, Coding, Tools, Missions. It never mixes with SEPARATE. |
+| WORK group | The usage group for everyday work: Chat, Agents, Sub-agents, Coding, Tools, Missions, Browser. It never mixes with SEPARATE. |
 | SEPARATE group | The usage group for tests and training: Benchmarks, Judge, Fine-Tuning. It never mixes with WORK. |
 | Usage card | The card in Settings > Usage that shows RAM, disk free and backups beside the time window dropdown and the two group tables. |
 | Time window | The Usage dropdown with 1 Day (default, on top), 7 Days, 14 Days, 30 Days and Total (bottom). It filters rows by time stamp. |
@@ -368,3 +368,9 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Skills badge | The small label beside a skill in the "/" menu that marks it as a skill, not a slash command. |
 | Skill attach cap | The most skills one message may carry, set by `skills.max_attach` in `config/website.json` (default 3). Manual picks go first. |
 | Skill source | How a skill attached to a message: `manual` (picked by hand) or `auto` (matched from the message text). Usage rows store it with the skill names. |
+| Fetch mode | The browser level that needs nothing installed: a page is downloaded with the Python standard library and turned into clean title, text and links. |
+| Debug port | A local control port on 127.0.0.1 that an installed Chromium-based browser opens so the browser service can send it page actions. |
+| Headless | A browser running with no visible window; used for the built-in browser so pages open inside the site. |
+| Browser session | The one browser view that belongs to one chat; it is closed with the chat, with Stop or when the site stops. |
+| Browser panel | The side panel in 02 Chat and 03 Coding opened by the Browser button: page picture, address, last action and Stop. |
+| Browser kind | The usage row marker `kind: browser` on browser tool calls under the Browser source. |

@@ -28,7 +28,7 @@ from pathlib import Path
 WORK_GROUP = "WORK"
 SEPARATE_GROUP = "SEPARATE"
 GROUPS = {
-    WORK_GROUP: ("Chat", "Agents", "Sub-agents", "Coding", "Tools", "Missions"),
+    WORK_GROUP: ("Chat", "Agents", "Sub-agents", "Coding", "Tools", "Missions", "Browser"),
     SEPARATE_GROUP: ("Benchmarks", "Judge", "Fine-Tuning"),
 }
 SOURCE_GROUP = {s: g for g, sources in GROUPS.items() for s in sources}
@@ -102,7 +102,7 @@ class TokenCounter:
 
     def record(self, source, model="", agent="", prompt_tokens=0, completion_tokens=0,
                total_tokens=None, elapsed_s=0.0, reported=True, note="", group=None,
-               ts=None, write=True, skills=None, skill_source="", server=""):
+               ts=None, write=True, skills=None, skill_source="", server="", kind=""):
         if source not in SOURCE_GROUP:
             raise ValueError(f"unknown token source: {source!r}")
         want_group = SOURCE_GROUP[source]
@@ -131,12 +131,14 @@ class TokenCounter:
             row["skill_source"] = str(skill_source or "")
         if server:
             row["server"] = str(server)[:80]
+        if kind:
+            row["kind"] = str(kind)[:40]
         if write:
             self._append(row)
         return row
 
     def report_model(self, source, model="", agent="", usage=None, prompt_text="", answer_text="",
-                     elapsed_s=0.0, write=True, skills=None, skill_source="", server=""):
+                     elapsed_s=0.0, write=True, skills=None, skill_source="", server="", kind=""):
         """Record one model call. Real usage is marked reported; otherwise estimated."""
         got = extract_usage(usage)
         if got is not None:
@@ -144,22 +146,22 @@ class TokenCounter:
             return self.record(source, model=model, agent=agent, prompt_tokens=p,
                                completion_tokens=c, total_tokens=t, elapsed_s=elapsed_s,
                                reported=True, note="reported by the model", write=write,
-                               skills=skills, skill_source=skill_source, server=server)
+                               skills=skills, skill_source=skill_source, server=server, kind=kind)
         p = estimate_chars(prompt_text)
         c = estimate_chars(answer_text)
         return self.record(source, model=model, agent=agent, prompt_tokens=p,
                            completion_tokens=c, total_tokens=p + c, elapsed_s=elapsed_s,
                            reported=False, note=ESTIMATE_NOTE, write=write,
-                           skills=skills, skill_source=skill_source, server=server)
+                           skills=skills, skill_source=skill_source, server=server, kind=kind)
 
     def report_estimated(self, source, model="", agent="", prompt_text="", answer_text="",
-                         elapsed_s=0.0, note="", write=True, skills=None, skill_source="", server=""):
+                         elapsed_s=0.0, note="", write=True, skills=None, skill_source="", server="", kind=""):
         p = estimate_chars(prompt_text)
         c = estimate_chars(answer_text)
         return self.record(source, model=model, agent=agent, prompt_tokens=p,
                            completion_tokens=c, total_tokens=p + c, elapsed_s=elapsed_s,
                            reported=False, note=note or ESTIMATE_NOTE, write=write,
-                           skills=skills, skill_source=skill_source, server=server)
+                           skills=skills, skill_source=skill_source, server=server, kind=kind)
 
     def rows(self, since=None):
         """Read all saved rows (optionally only rows at or after an aware datetime)."""
@@ -218,7 +220,7 @@ class TokenCounter:
         for gname, sources in GROUPS.items():
             by_source = {s: {"source": s, "group": gname, "total_tokens": 0, "prompt_tokens": 0,
                              "completion_tokens": 0, "rows": 0, "estimated_rows": 0,
-                             "_models": {}, "_agents": {}, "_servers": {}} for s in sources}
+                             "_models": {}, "_agents": {}, "_servers": {}, "_kinds": {}} for s in sources}
             for row in rows:
                 if row["group"] != gname:
                     continue
@@ -245,6 +247,11 @@ class TokenCounter:
                     a = b["_agents"].setdefault(agent, {"agent": agent, "total_tokens": 0, "rows": 0})
                     a["total_tokens"] += t
                     a["rows"] += 1
+                kind = str(row.get("kind") or "")
+                if kind:
+                    kd = b["_kinds"].setdefault(kind, {"kind": kind, "total_tokens": 0, "rows": 0})
+                    kd["total_tokens"] += t
+                    kd["rows"] += 1
                 server = str(row.get("server") or "")
                 if server:
                     sv = b["_servers"].setdefault(server, {"server": server, "total_tokens": 0, "rows": 0})
@@ -259,9 +266,11 @@ class TokenCounter:
                 models = sorted(b.pop("_models").values(), key=lambda x: (-x["total_tokens"], x["model"]))
                 agents = sorted(b.pop("_agents").values(), key=lambda x: (-x["total_tokens"], x["agent"]))
                 servers = sorted(b.pop("_servers").values(), key=lambda x: (-x["total_tokens"], x["server"]))
+                kinds = sorted(b.pop("_kinds").values(), key=lambda x: (-x["total_tokens"], x["kind"]))
                 b["models"] = models
                 b["agents"] = agents
                 b["servers"] = servers
+                b["kinds"] = kinds
                 src_list.append(b)
                 g_total += b["total_tokens"]
                 g_rows += b["rows"]

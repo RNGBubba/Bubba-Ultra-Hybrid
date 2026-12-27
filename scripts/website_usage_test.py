@@ -432,7 +432,7 @@ def main():
         work_sources = [s["source"] for s in (groups.get("WORK") or {}).get("sources", [])]
         sep_sources = [s["source"] for s in (groups.get("SEPARATE") or {}).get("sources", [])]
         ck(checks, "groups_never_mix",
-           st_u == 200 and work_sources == ["Chat", "Agents", "Sub-agents", "Coding", "Tools", "Missions"]
+           st_u == 200 and work_sources == ["Chat", "Agents", "Sub-agents", "Coding", "Tools", "Missions", "Browser"]
            and sep_sources == ["Benchmarks", "Judge", "Fine-Tuning"]
            and usage.get("window") == "1d"
            and all((r["group"] == "WORK") == (r["source"] in work_sources)

@@ -1,0 +1,22 @@
+{
+  "_comment": "Pass 109: built-in browser settings. Fetch mode (browser_open, browser_read) uses the Python standard library and works with nothing installed. Real browser actions (click, type, screenshot, back) use an installed Chromium-based browser over its loopback debug port in headless mode. browserPath is empty to auto-find from browserCandidates (environment tokens like %ProgramFiles% are expanded); browserArgs adds extra launch arguments (used by tests). headless true hides the browser window. timeout_s limits each browser step (1 to 120). fetch_timeout_s limits a plain page fetch. max_text_chars caps how much page text is returned to the model. max_fetch_bytes caps one fetched page. max_sessions caps open browser sessions (the oldest idle session is closed first).",
+  "browserPath": "",
+  "browserCandidates": [
+    "%ProgramFiles(x86)%/Microsoft/Edge/Application/msedge.exe",
+    "%ProgramFiles%/Microsoft/Edge/Application/msedge.exe",
+    "%ProgramFiles%/Google/Chrome/Application/chrome.exe",
+    "%ProgramFiles(x86)%/Google/Chrome/Application/chrome.exe",
+    "%ProgramFiles%/Chromium/Application/chrome.exe",
+    "%ProgramFiles(x86)%/Chromium/Application/chrome.exe",
+    "%ProgramFiles%/BraveSoftware/Brave-Browser/Application/brave.exe",
+    "%ProgramFiles(x86)%/BraveSoftware/Brave-Browser/Application/brave.exe"
+  ],
+  "browserArgs": [],
+  "headless": true,
+  "timeout_s": 20,
+  "fetch_timeout_s": 12,
+  "max_fetch_bytes": 2000000,
+  "max_text_chars": 12000,
+  "max_links": 80,
+  "max_sessions": 4
+}

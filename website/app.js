@@ -869,6 +869,7 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
     if (panel) panel.hidden = !on;
   }
   if (name === 'coding' && typeof cwOnShow === 'function') cwOnShow();
+  if ((name === 'chat' || name === 'coding') && typeof browserRefresh === 'function') browserRefresh(name);
   if (name === 'agents' && typeof loadAgents === 'function') loadAgents();
   if (name === 'settings') {
     if (typeof loadSettings === 'function') loadSettings(($('#settings-search') || {}).value || '');
@@ -1742,6 +1743,7 @@ function appendAssistantMessage(res, opts = {}) {
   }
   if (!res.error) appendFreediveExtras(msg, res);
   if (!res.error) appendMcpExtras(msg, res);
+  if (!res.error) appendBrowserExtras(msg, res);
   if (!res.error) {
     const bits = [];
     if (res.model) bits.push(res.model_source === 'endpoint' ? `${res.endpoint_name || 'endpoint'} / ${res.model}` : res.model);
@@ -10134,6 +10136,152 @@ function initReasoningAndRuns() {
   setInterval(loadAgentRun, 1500);
 }
 
+/* ---------------- Pass 109: built-in browser panel ---------------- */
+
+const BROWSER_UI = { chat: { open: false }, coding: { open: false } };
+
+function browserPrefix(tab) { return tab === 'coding' ? 'cw' : 'chat'; }
+
+function browserChatId(tab) {
+  return tab === 'coding' ? (CW.chatId || '') : (state.chatId || '');
+}
+
+function browserRender(tab, data) {
+  const pre = browserPrefix(tab);
+  const d = data || {};
+  const panel = document.getElementById(pre + '-browser-panel');
+  if (!panel) return;
+  const mode = document.getElementById(pre + '-browser-mode');
+  if (mode) mode.textContent = d.available ? 'real browser' : 'fetch mode';
+  const img = document.getElementById(pre + '-browser-shot');
+  if (img) {
+    if (d.shot_id) {
+      img.src = '/api/browser/shot?id=' + encodeURIComponent(d.shot_id) + '&chat_id=' + encodeURIComponent(browserChatId(tab));
+      img.hidden = false;
+    } else {
+      img.hidden = true;
+      img.removeAttribute('src');
+    }
+  }
+  const url = document.getElementById(pre + '-browser-url');
+  if (url) url.textContent = d.url || 'No page open yet.';
+  const title = document.getElementById(pre + '-browser-title');
+  if (title) title.textContent = d.title || '';
+  const last = document.getElementById(pre + '-browser-last');
+  if (last) last.textContent = 'Last action: ' + (d.last_action || 'none') + (d.busy ? ' (busy)' : '');
+  const stop = document.getElementById(pre + '-browser-stop');
+  if (stop) stop.disabled = !d.open;
+}
+
+async function browserRefresh(tab) {
+  if (!BROWSER_UI[tab] || !BROWSER_UI[tab].open) return;
+  try {
+    const res = await fetchJson('/api/browser/state?chat_id=' + encodeURIComponent(browserChatId(tab)) +
+      '&tab=' + encodeURIComponent(tab));
+    browserRender(tab, res);
+  } catch (e) {
+    const pre = browserPrefix(tab);
+    const last = document.getElementById(pre + '-browser-last');
+    if (last) last.textContent = 'Last action: ' + (e.message || 'could not read browser state');
+  }
+}
+
+function browserToggle(tab, forceOpen) {
+  const pre = browserPrefix(tab);
+  const panel = document.getElementById(pre + '-browser-panel');
+  const btn = document.getElementById(pre + '-browser-btn');
+  if (!panel) return;
+  const want = typeof forceOpen === 'boolean' ? forceOpen : !BROWSER_UI[tab].open;
+  BROWSER_UI[tab].open = want;
+  panel.hidden = !want;
+  if (btn) btn.setAttribute('aria-expanded', want ? 'true' : 'false');
+  if (want) browserRefresh(tab);
+}
+
+async function browserStop(tab) {
+  try {
+    const res = await fetchJson('/api/browser/stop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: browserChatId(tab), tab })
+    });
+    showToast(res.message || 'Browser stopped.');
+    await browserRefresh(tab);
+  } catch (e) {
+    showToast(e.message || 'Could not stop the browser.');
+  }
+}
+
+async function browserSettle(id, action, row) {
+  const label = row.querySelector('.browser-pending-text');
+  const btns = row.querySelectorAll('button');
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    const url = action === 'keep' ? '/api/browser/keep' : '/api/browser/undo';
+    const res = await fetchJson(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    if (label) {
+      if (action === 'keep') {
+        const out = res.result || {};
+        const bits = [];
+        if (out.clicked) bits.push('clicked ' + out.clicked);
+        if (out.typed) bits.push('typed ' + out.typed);
+        if (out.url) bits.push('at ' + out.url);
+        label.textContent = 'Browser: ran. ' + bits.join(', ');
+      } else {
+        label.textContent = 'Browser: denied. Nothing was clicked or typed.';
+      }
+    }
+    btns.forEach(b => b.remove());
+  } catch (e) {
+    btns.forEach(b => { b.disabled = false; });
+    if (label) label.textContent = 'Browser: ' + (e.message || 'approval failed');
+  }
+  browserRefresh('chat');
+  browserRefresh('coding');
+}
+
+function appendBrowserExtras(msg, res) {
+  const rows = Array.isArray(res.browser_pending) ? res.browser_pending : [];
+  for (const c of rows) {
+    if (!c || c.kind !== 'browser' || c.state !== 'pending') continue;
+    const row = el('div', { class: 'browser-pending' });
+    row.dataset.approvalId = c.id;
+    row.append(el('span', { class: 'browser-pending-text' },
+      'Browser: ' + (c.summary || c.tool || 'action') + ' is waiting for your approval. Nothing ran yet.'));
+    const yes = el('button', { type: 'button' }, 'Yes, run it');
+    const no = el('button', { type: 'button' }, 'No');
+    yes.addEventListener('click', () => browserSettle(c.id, 'keep', row));
+    no.addEventListener('click', () => browserSettle(c.id, 'undo', row));
+    row.append(yes, no);
+    msg.append(row);
+  }
+  if (res.browser_state && res.browser_state.shot_id) {
+    const tab = res.tab === 'coding' ? 'coding' : 'chat';
+    const pre = browserPrefix(tab);
+    const img = document.getElementById(pre + '-browser-shot');
+    if (img && BROWSER_UI[tab].open) browserRefresh(tab);
+  }
+}
+
+function initBrowser() {
+  for (const tab of ['chat', 'coding']) {
+    const pre = browserPrefix(tab);
+    const btn = document.getElementById(pre + '-browser-btn');
+    if (btn) btn.addEventListener('click', () => browserToggle(tab));
+    const hide = document.getElementById(pre + '-browser-hide');
+    if (hide) hide.addEventListener('click', () => browserToggle(tab, false));
+    const stop = document.getElementById(pre + '-browser-stop');
+    if (stop) stop.addEventListener('click', () => browserStop(tab));
+  }
+  setInterval(() => {
+    if (document.hidden || state.siteClosing || state.siteClosed) return;
+    if (state.activeTab === 'chat') browserRefresh('chat');
+    if (state.activeTab === 'coding') browserRefresh('coding');
+  }, 2500);
+}
+
 async function init() {
   initTheme();
   initTabs();
@@ -10157,6 +10305,7 @@ async function init() {
   await initChat();
   initCoding();
   await fdInit();
+  initBrowser();
   initReasoningAndRuns();
   await refreshAll(false);
   setInterval(() => {

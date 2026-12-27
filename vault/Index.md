@@ -68,6 +68,7 @@ Read in this order:
   - [[Agent Concurrency and Resource Guard]]
   - [[Skills]]
   - [[MCP Tool Servers]]
+  - [[Built-in Browser]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

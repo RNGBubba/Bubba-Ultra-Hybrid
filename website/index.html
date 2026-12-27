@@ -231,6 +231,7 @@
                 </label>
                 <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
                 <button id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled title="FreeDive orchestrator is unavailable while FreeDive is off.">Orchestrate</button>
+                <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
                 <button id="chat-send" class="btn btn-primary send-btn" type="submit">
                   <span>Send</span>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -246,6 +247,18 @@
             </div>
           </form>
         </div>
+      </div>
+      <div id="chat-browser-panel" class="browser-panel" hidden aria-label="Browser view">
+        <div class="browser-panel-head">
+          <strong>Browser</strong>
+          <span id="chat-browser-mode" class="browser-mode"></span>
+          <button id="chat-browser-stop" class="btn btn-ghost btn-xs" type="button">Stop</button>
+          <button id="chat-browser-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide browser panel">Hide</button>
+        </div>
+        <div class="browser-shot-wrap"><img id="chat-browser-shot" class="browser-shot" alt="Picture of the current page" hidden></div>
+        <p id="chat-browser-url" class="browser-url">No page open yet.</p>
+        <p id="chat-browser-title" class="browser-title"></p>
+        <p id="chat-browser-last" class="browser-last" role="status">Last action: none</p>
       </div>
       <p class="footnote">Each reply shows its tool calls, rounds, time, the tools attached, Good and Bad vote buttons, and Memory, J-Space and Graph panels when a tool returned items. Slash commands are saved as markdown files under <code>website/data/commands</code>. Chats are saved on this PC under <code>website/data/chat</code>. Votes are saved under <code>website/data/votes</code> as data for later training; nothing trains by itself. Tool schemas come from each service's <code>/tools</code> endpoint. There is no web tool.</p>
       <template id="chat-reply-template">
@@ -555,10 +568,24 @@
               <span id="cw-chat-reasoning-hint" class="composer-hint"></span>
               <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
               <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
+              <button id="cw-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-browser-panel" title="Browser view for this chat">Browser</button>
               <button id="cw-chat-send" class="btn btn-primary btn-xs" type="submit">Send</button>
             </div>
           </form>
           <p id="cw-chat-note" class="cw-chat-note" role="status"></p>
+      <div id="cw-browser-panel" class="browser-panel" hidden aria-label="Browser view">
+        <div class="browser-panel-head">
+          <strong>Browser</strong>
+          <span id="cw-browser-mode" class="browser-mode"></span>
+          <button id="cw-browser-stop" class="btn btn-ghost btn-xs" type="button">Stop</button>
+          <button id="cw-browser-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide browser panel">Hide</button>
+        </div>
+        <div class="browser-shot-wrap"><img id="cw-browser-shot" class="browser-shot" alt="Picture of the current page" hidden></div>
+        <p id="cw-browser-url" class="browser-url">No page open yet.</p>
+        <p id="cw-browser-title" class="browser-title"></p>
+        <p id="cw-browser-last" class="browser-last" role="status">Last action: none</p>
+      </div>
+
         </aside>
         <button id="cw-expand" class="cw-expand" type="button" title="Show sidebar" aria-label="Show sidebar" hidden>&#8250;</button>
       </div>
