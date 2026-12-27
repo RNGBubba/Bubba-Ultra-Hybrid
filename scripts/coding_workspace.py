@@ -568,6 +568,9 @@ class CodingWorkspace:
         self._memory_url = memory_url if callable(memory_url) else (lambda: str(memory_url))
         self._log = log or (lambda msg: None)
         self._lock = threading.RLock()
+        # Pass 104: FreeDive approval hooks set by the website service.
+        self.freedive_apply = None
+        self.freedive_undo = None
 
     # ---------- storage helpers ----------
 
@@ -1735,11 +1738,47 @@ class CodingWorkspace:
         keys = ("id", "project_id", "chat_id", "message_id", "path", "kind", "added", "removed",
                 "tool", "createdAt", "state", "beforeSize", "afterSize", "snapshots", "isFolder",
                 "isUndo", "undoes", "keptAt", "undoneAt", "action", "applied", "oldPath", "appliedAt")
-        return {k: rec.get(k) for k in keys}
+        out = {k: rec.get(k) for k in keys}
+        if rec.get("kind") == "freedive":
+            out["tool_name"] = rec.get("tool_name")
+            out["snapshots"] = False
+        return out
+
+    def record_freedive_change(self, project_id, chat_id, message_id, tool_name, change_id=None):
+        """Pass 104: mirror one pending FreeDive action in the project Change log."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            return None
+        with self._lock:
+            project = self._project(project_id)
+            rec = self._record_change(project, chat_id, message_id, tool_name, "freedive", "", "", "freedive",
+                                      {"folder": True, "state": "pending", "action": tool_name,
+                                       "applied": False, "change_id": change_id, "tool_name": tool_name})
+            self._log(f"coding freedive pending id={project['id']} tool={tool_name} change={rec['id']}")
+            return rec
+
+    def mark_freedive_change(self, project_id, change_id, state):
+        """Update the mirrored FreeDive change row to kept or undone."""
+        if not isinstance(project_id, str) or not project_id.strip():
+            return None
+        with self._lock:
+            try:
+                project = self._project(project_id)
+            except Exception:
+                return None
+            rows = self._read_changes(project["id"])
+            for r in rows:
+                if r.get("id") == change_id:
+                    r["state"] = state
+                    r["applied"] = state == "kept"
+                    if state == "undone":
+                        r["undoneAt"] = now_iso()
+                    self._write_changes(project["id"], rows)
+                    return r
+        return None
 
     def _record_change(self, project, chat_id, message_id, rel, kind, before, after, tool, extra=None):
         pid = project["id"]
-        cid = f"chg-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        cid = (extra or {}).get("change_id") or f"chg-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
         before_s = "" if before is None else str(before)
         after_s = "" if after is None else str(after)
         added, removed = diff_line_counts(before_s, after_s)
@@ -1758,6 +1797,7 @@ class CodingWorkspace:
         rec = {
             "id": cid, "project_id": pid, "chat_id": chat_id or "", "message_id": message_id or "",
             "path": rel, "kind": kind, "added": added, "removed": removed, "tool": tool,
+            "tool_name": (extra or {}).get("tool_name"),
             "createdAt": now_iso(), "state": (extra or {}).get("state", "pending"), "beforeSize": before_size,
             "afterSize": after_size, "beforeHash": before_hash,
             "afterHash": after_hash, "snapshots": snapshots,
@@ -1923,7 +1963,15 @@ class CodingWorkspace:
                     if cid:
                         raise ValueError(f"change is already {rec.get('state')}, so it was not kept again")
                     continue
-                if rec.get("applied", True) is False:
+                if rec.get("kind") == "freedive":
+                    if callable(self.freedive_apply):
+                        ok, err = self.freedive_apply(rec)
+                        if not ok:
+                            self._write_changes(pid, rows)
+                            raise ValueError(err or "FreeDive did not run the action")
+                    rec["applied"] = True
+                    rec["appliedAt"] = now_iso()
+                elif rec.get("applied", True) is False:
                     try:
                         self._apply_change_to_disk(project, rec)
                     except ValueError:
@@ -1950,6 +1998,15 @@ class CodingWorkspace:
         pid = project["id"]
         rel = rec.get("path") or ""
         action = rec.get("action") or ("make_folder" if rec.get("isFolder") else "write")
+        if rec.get("kind") == "freedive":
+            if rec.get("applied", True) is False:
+                if callable(self.freedive_undo):
+                    self.freedive_undo(rec)
+                rec["state"] = "undone"
+                rec["undoneAt"] = now_iso()
+                rec["applied"] = False
+                self._write_changes(pid, rows)
+                return rec
         if rec.get("applied", True) is False:
             # A change that never touched disk (ask mode): rejecting it changes no file.
             rec["state"] = "undone"

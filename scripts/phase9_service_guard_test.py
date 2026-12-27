@@ -1498,7 +1498,7 @@ def vault_reset_unit_checks(checks):
     out_fail = base / "reset_fail.json"
     log_fail = base / "reset_fail.jsonl"
     out_fail.write_text(json.dumps(fake), encoding="utf-8")
-    fail_py = make_copy("vault_floor", out_fail, log_fail, min_notes=50)
+    fail_py = make_copy("vault_floor", out_fail, log_fail, min_notes=live_notes + 1)
     r_fail = run(fail_py, ("--reset-baseline", "round10 floor fail"))
     fail_data = json.loads(out_fail.read_text(encoding="utf-8")) if out_fail.exists() else {}
     fail_lines = log_fail.read_text(encoding="utf-8").splitlines() if log_fail.exists() else []

@@ -48,3 +48,7 @@ The upstream model licence texts are stored under `LICENSES/models/` for the own
 1. Owner: decide the revenue-cap terms (none is set today).
 2. Owner: confirm the two model-licence TODO items above (embedding/reranker attribution wording; Ornith upstream Qwen3.5/Gemma 4 notices).
 3. Owner: read the NVIDIA CUDA EULA redistribution terms before publishing.
+
+## Not model licences: FreeDive speech models
+
+FreeDive is a separate optional computer-use helper (MIT; see `NOTICE` and `LICENSES/FreeDive-LICENSE.txt`). Its speech-to-text models are not shipped in FreeDive's repository and are not shipped here: FreeDive downloads them from Hugging Face on the user's PC. Their licences are not in FreeDive's repository and were not checked for this project. If this project ever ships those model files, check their licences and add them here first.

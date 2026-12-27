@@ -45,7 +45,7 @@
       <button type="button" class="theme-btn" data-theme-choice="dark" aria-pressed="false" title="Use the dark theme">Dark</button>
     </div>
     <div class="topbar-status">
-      <span class="pill pill-local" title="All traffic stays on this PC">LOCAL ONLY</span>
+      <span class="pill pill-local" title="BubbaAI's own models and services stay on this PC. Exception: when FreeDive is on, it sends screen pictures and requests to the AI service chosen in FreeDive.">LOCAL ONLY*</span>
       <button id="kill-website" class="kill-btn" type="button" title="Close the website, the front door and every local service">Kill website</button>
       <span id="status-pill" class="pill pill-wait">CONNECTING</span>
     </div>
@@ -65,8 +65,10 @@
           <h1>A local mind,<br>kept on<br><em>your own desk.</em></h1>
           <p class="hero-lede">
             Bubba 4B Ultra Hybrid is a private model room: chat, long-term memory, J-Space
-            workspaces and a linked knowledge graph, all on this PC. No cloud, no CDNs, all
-            files stay on your own drives. Every number below comes from the local services on <code>127.0.0.1</code>.
+            workspaces and a linked knowledge graph, all on this PC. No cloud for BubbaAI's own
+            models, no CDNs, all files stay on your own drives. Exception: the optional FreeDive
+            computer-use helper; while its switch is on, it sends screen images and requests to the
+            AI service chosen in FreeDive. Every number below comes from the local services on <code>127.0.0.1</code>.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#chat">
@@ -104,7 +106,7 @@
             </div>
           </div>
           <div class="plate-stamp">
-            <span>LOCAL<br>ONLY</span>
+            <span>LOCAL<br>ONLY*</span>
             <small>No. 04</small>
           </div>
         </div>
@@ -158,6 +160,10 @@
           <button id="chat-hist-more" class="btn btn-ghost btn-xs hist-more" type="button" hidden>Show older</button>
         </aside>
         <div class="chat-panel">
+          <div id="freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
+            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop.</span>
+            <button id="chat-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
+          </div>
           <div class="chat-toolbar">
             <div class="chat-status" id="chat-status"><i class="dot"></i><span>Ready. No conversation yet.</span></div>
             <div class="chat-toolbar-actions">
@@ -217,6 +223,7 @@
                     <option value="none">No tools · plain chat</option>
                   </select>
                 </label>
+                <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
                 <button id="chat-send" class="btn btn-primary send-btn" type="submit">
                   <span>Send</span>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -465,6 +472,10 @@
             <ol id="cw-mission-steps" class="cw-mission-steps" aria-label="Mission steps"></ol>
             <p id="cw-mission-note" class="cw-note" role="status"></p>
           </div>
+          <div id="cw-freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
+            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop.</span>
+            <button id="cw-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
+          </div>
           <div id="cw-chat-messages" class="cw-chat-messages" aria-live="polite">
             <div id="cw-chat-empty" class="cw-chat-empty">
               <div class="cw-chat-empty-mark" aria-hidden="true">B</div>
@@ -520,6 +531,7 @@
                     <option value="none">No tools · plain chat</option>
                   </select>
                 </label>
+                <button id="cw-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
               </div>
             </div>
             <div class="cw-chat-actions">
@@ -1264,12 +1276,43 @@
       <span class="footer-monogram" aria-hidden="true">B</span>
       <div>
         <strong>BubbaAI</strong>
-        <span>Local only · 127.0.0.1:8089</span>
+        <span>Local only* · 127.0.0.1:8089</span>
       </div>
     </div>
-    <div class="footer-note">No external services · No CDNs · All files stay local</div>
+    <div class="footer-note">No external services · No CDNs · *BubbaAI's own models stay local; FreeDive is the exception when on</div>
     <div id="refresh-time">Last refresh: —</div>
   </footer>
+
+  <dialog id="freedive-consent-dialog" class="cw-dialog fd-dialog" aria-labelledby="freedive-consent-title">
+    <div class="cw-dialog-body">
+      <h3 id="freedive-consent-title">Turn on FreeDive?</h3>
+      <p class="fd-consent-text">FreeDive is a computer-use helper. While it is on, it can see your screen, move the mouse and type on this PC. It can click, type, send or delete things. A vision provider or a signed-in assistant CLI may send screen pictures off this PC. It sends what it sees and your requests to the AI service you chose in FreeDive. It is not local-only while it is on. Press Esc twice within one second to stop, or click Stop now. Stop key may not work while a window running as administrator has focus.</p>
+      <details class="fd-consent-more">
+        <summary>What you agree to</summary>
+        <ol class="fd-consent-list">
+          <li>When FreeDive is on, this site can ask FreeDive to work on this PC. FreeDive uses the AI service set in FreeDive, not in BubbaAI. Your requests, the last 15 minutes of FreeDive's conversation, your notes and screen images go to that service. If a safety-check service key is saved in FreeDive and you did not pick a local model or Demo, the action and the screen go there too before clicks and typing. A cloud voice model sends your voice. Check that service's terms and privacy policy.</li>
+          <li>FreeDive captures the screen of the active window's monitor, or one app's windows in In app mode. Password field values are never read. Everything else on screen is visible, including messages, email, documents and passwords shown as plain text.</li>
+          <li>The privacy shield covers CPF and CNPJ numbers, card numbers that pass a checksum, security codes and balances next to balance words. It can fail to read a frame and then send it uncovered. It does not cover names, addresses, email, tokens or health data.</li>
+          <li>Whole screen mode uses your real keyboard and mouse and can act in any normal window. In app mode acts only in the chosen app's windows and never opens other apps or links. Dry run only plans. Guide only points.</li>
+          <li>Before sending or deleting, FreeDive shows what it will do and waits 2 seconds; touch the mouse or keyboard to cancel. Payments, cards, passwords and sign-in codes wait for an explicit Yes in the FreeDive window.</li>
+          <li>Stop key: press Esc twice within one second. In Whole screen mode, moving the mouse or typing also stops FreeDive at once. If a window running as administrator has focus, Esc twice may not reach FreeDive: click Stop now, or click a normal window first. Never run FreeDive as administrator.</li>
+          <li>FreeDive stays installed when you turn it off here. Its own window can still run requests and scheduled routines while it is open. Close FreeDive on the PC to make sure nothing runs. The Stop now button stops the request this site started and asks FreeDive to stop.</li>
+          <li>Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. This site refuses requests that name them. FreeDive itself has no folder lock, so this is a rule, not a guarantee.</li>
+          <li>The installer is not code-signed. Download it only from the FreeDive GitHub release page and check the SHA-256 shown there. Do not disable Microsoft Defender.</li>
+          <li>FreeDive can be removed from Windows' installed apps list. Its speech model stays in your user folder unless you delete it.</li>
+        </ol>
+      </details>
+      <p class="fd-consent-text" id="freedive-scope-line">Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. The list is shown when the page connects to the local server.</p>
+      <p class="fd-consent-text fd-scope" id="freedive-scope-list" hidden></p>
+      <p class="fd-consent-text" id="freedive-scope-note">This site refuses any request that names these places. FreeDive itself has no folder lock, so this is a rule, not a guarantee.</p>
+      <label class="fd-consent-line"><input id="freedive-consent-agree" type="checkbox"> I understand what FreeDive can do and I agree.</label>
+      <label class="fd-consent-line fd-consent-whole"><input id="freedive-consent-whole" type="checkbox"> Whole-screen use (drive mode): let FreeDive move the real mouse and type on the whole screen. I agree to this too.</label>
+      <div class="cw-dialog-actions">
+        <button id="freedive-consent-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+        <button id="freedive-consent-ok" class="btn btn-primary btn-sm" type="button" disabled>I agree — turn on FreeDive</button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="kill-dialog" class="kill-dialog" aria-labelledby="kill-dialog-title">
     <div class="kill-dialog-body">

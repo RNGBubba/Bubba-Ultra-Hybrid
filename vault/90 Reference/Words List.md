@@ -298,3 +298,30 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Per-chat picks | The Model, Reasoning, Tool service and linked Project choices saved with one chat and restored when that chat is reopened. |
 | New-chat default | The last picks saved for the next brand new chat (Auto, Default reasoning, Tool None, Project None at first), so a returning user is not reset every time. |
 | Ctrl+K / Ctrl+N | Keyboard shortcuts: Ctrl+K (Cmd+K on a Mac) focuses the history search box for the open tab; Ctrl+N (Cmd+N) starts a new chat. |
+
+## Pass 104: computer-use words
+
+| Word | Plain meaning |
+| --- | --- |
+| Computer-use helper | A program that can look at the screen and use the mouse and keyboard for you. |
+| FreeDive | The optional computer-use helper that the 02 Chat and 03 Coding tabs can turn on and off. It is a separate program with an MIT licence. |
+| FreeDive toggle | The button that turns FreeDive on or off. It reads `FreeDive: OFF` in grey, `FreeDive: ON` highlighted, and it starts OFF every time the page opens. |
+| Consent dialog | The question box that lists what FreeDive can do. The toggle turns on only after the user clicks "I agree — turn on FreeDive". |
+| Control banner | The bar in the chat while FreeDive is on: "Computer is being controlled by FreeDive." It has no close button and carries the Stop now button. |
+| Stop key | Esc pressed twice within one second. It stops FreeDive. In Whole screen mode, moving the mouse or typing also stops it. It may not reach FreeDive while a window running as administrator has focus. |
+| Whole screen mode | FreeDive uses the real mouse and keyboard on any normal window. It can click, type, send or delete. |
+| In app mode | FreeDive works only in one chosen app's windows and never opens other apps or links. |
+| Dry run | FreeDive plans and shows the steps but does not click or type. This is the default mode. |
+| Review pause | The wait before FreeDive sends or deletes; touching the mouse or keyboard cancels it. |
+| Privacy shield | FreeDive's helper that boxes over numbers and balances before a screen image goes to the AI. It can fail, so it is not a guarantee. |
+| Screen capture | A JPEG picture of the screen, or of one app's windows, that FreeDive sends to the AI as a frame. |
+| Prompt injection | Text on a web page, email or document that tries to give the AI new orders. FreeDive reads the screen, so this text can reach the model. |
+| Local speech model | The voice-to-text model on the PC. FreeDive downloads it once into the user folder and checks its SHA-256. |
+| Windows Credential Manager | The Windows key store where FreeDive keeps a saved API key under entries named `FreeDive/...`. |
+| Administrator window | A window that runs with administrator rights. FreeDive, which runs as a normal user, cannot drive it, and Esc twice may not reach FreeDive while it has focus. |
+| Unsigned installer | An installer with no code-signing certificate. Download it only from the official release page. |
+| Scheduled routine | A saved FreeDive request that runs by itself at a set time while the FreeDive window is open. |
+| Scope rule (FreeDive) | The site rule that FreeDive must never touch the system drive or the private folders listed for this PC. The bridge refuses requests that name them; FreeDive itself has no folder lock. |
+| Approval mode (FreeDive) | Ask (every action waits for Keep), ask once per kind per chat, or auto. The site defaults to ask. |
+| Bridge service (FreeDive) | The local service on a guarded loopback port that runs the helper and owns the off-by-default toggle, consent, deny list and approvals. |
+| Fake helper | A test stand-in for FreeDive that has no screen and no real input. It proves the wrapper without touching the desktop. |

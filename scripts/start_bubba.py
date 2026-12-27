@@ -90,6 +90,8 @@ SERVICES = [
      sg.SERVICE_PORTS["graph"], configured_name(bp.CONFIG / "graph.json", sg.SERVICE_NAMES["graph"])),
     ("website", "scripts/website_service.py", ["--config", str(bp.CONFIG / "website.json")],
      sg.SERVICE_PORTS["website"], configured_name(bp.CONFIG / "website.json", sg.SERVICE_NAMES["website"])),
+    ("freedive", "scripts/freedive_service.py", ["--config", str(bp.CONFIG / "freedive.json")],
+     sg.SERVICE_PORTS["freedive"], sg.SERVICE_NAMES["freedive"]),
 ]
 
 

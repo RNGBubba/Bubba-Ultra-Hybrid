@@ -60,6 +60,7 @@ Read in this order:
   - [[Trainer Sidecars Build]]
   - [[Chat Model Choice Votes Panels]]
   - [[Coding Workspace]]
+  - [[FreeDive Computer Use]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]
@@ -90,6 +91,8 @@ Read in this order:
     - [[Phase 7 - Graph and Graph RAG]]
     - [[Phase 8 - Website]]
     - [[Phase 9 - Tests and Benchmarks]]
+- `85 Computer Use\`
+  - [[Computer Use Scope and Stop]]
 - `90 Reference\`
   - [[Vault Rules - HARD]]
   - [[Words List]]

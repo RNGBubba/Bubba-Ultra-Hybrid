@@ -99,6 +99,7 @@ import benchmark_service as bm  # noqa: E402
 import coding_workspace as cw  # noqa: E402
 import coding_mission as cm  # noqa: E402
 import finetune_service as ft  # noqa: E402
+import freedive_bridge as fb  # noqa: E402
 import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
 import stop_bubba as sb  # noqa: E402
@@ -108,7 +109,8 @@ ROOT = bp.ROOT
 DEFAULT_CONFIG = bp.CONFIG / "website.json"
 GRAPH_CONFIG = bp.CONFIG / "graph.json"
 TOOL_KEYS = ("memory", "jspace", "graph")
-SERVICE_LABEL = {"memory": "memory service", "jspace": "J-Space service", "graph": "graph service"}
+SERVICE_LABEL = {"memory": "memory service", "jspace": "J-Space service", "graph": "graph service",
+                 "freedive": "FreeDive computer-use helper"}
 UPSTREAM_PORTS = {"llama_swap": sg.PORTS["llama_swap"], "memory": sg.PORTS["memory"],
                   "jspace": sg.PORTS["jspace"], "graph": sg.PORTS["graph"]}
 
@@ -1698,6 +1700,14 @@ class WebsiteService:
             self.log(f"commands seed error: {type(e).__name__}: {e}")
         # Pass 98: coding workspace records live under data_dir/coding (never served).
         self.coding = cw.CodingWorkspace(self.root, self.data_dir, lambda: self.upstreams["memory"], log=self.log)
+        # Pass 104: optional FreeDive computer-use bridge (off by default).
+        self.freedive = fb.FreediveBridge(self.root, self.data_dir, log=self.log)
+        self.coding.freedive_apply = lambda rec: self._freedive_apply_from_log(rec)
+        self.coding.freedive_undo = lambda rec: self.freedive.undo(rec.get("id"))
+        self.freedive.record_change_hook = (
+            lambda pid, cid, mid, tool, rid: self.coding.record_freedive_change(pid, cid, mid, tool, rid))
+        self.freedive.mark_change_hook = (
+            lambda pid, rid, state: self.coding.mark_freedive_change(pid, rid, state))
         # Pass 99b: coding write routes use the limits from config/coding.json (body cap and timeout).
         self.coding_max_body_bytes = int(cw.MAX_BODY_BYTES)
         self.coding_write_timeout_s = float(cw.WRITE_ROUTE_TIMEOUT_S)
@@ -2141,7 +2151,7 @@ class WebsiteService:
 
     @staticmethod
     def _sel(requested, keys, note="", auto_reason=None):
-        keys = [k for k in ("memory", "jspace", "graph") if k in keys]
+        keys = [k for k in ("memory", "jspace", "graph", "freedive") if k in keys]
         if not keys:
             selected = None
         elif len(keys) == 1:
@@ -2167,6 +2177,8 @@ class WebsiteService:
                     k = "jspace"
                 elif k in ("graph", "graphtool"):
                     k = "graph"
+                elif k in ("freedive", "computer", "computeruse") and self.freedive.enabled:
+                    k = "freedive"
                 else:
                     raise ValueError(f"unknown tool service {item!r}; use memory, jspace or graph")
                 if k not in picked:
@@ -2196,15 +2208,66 @@ class WebsiteService:
             return self._sel(raw_tool, ["jspace"])
         if normalized in ("graph", "graphtool"):
             return self._sel(raw_tool, ["graph"])
+        if normalized in ("freedive", "computer", "computeruse") and self.freedive.enabled:
+            return self._sel(raw_tool, ["freedive"])
         if normalized == "all":
-            return self._sel(raw_tool, ["memory", "jspace", "graph"],
-                             note="all tool services attached: memory, J-Space, graph")
+            keys_all = ["memory", "jspace", "graph"] + (["freedive"] if self.freedive.enabled else [])
+            return self._sel(raw_tool, keys_all,
+                             note="all tool services attached: " + ", ".join(keys_all))
         if normalized == "auto":
             keys, reason = self.auto_pick(message)
             return self._sel(raw_tool, keys, note="auto-selected", auto_reason=reason)
         raise ValueError(f"unknown tool value {raw_tool!r}; use auto, none, all, memory, jspace or graph")
 
+    def _freedive_apply_from_log(self, rec):
+        res = self.freedive.keep(rec.get("id"))
+        return bool(res.get("ok")), res.get("error")
+
+    def freedive_state(self):
+        return self.freedive.state_public()
+
+    def freedive_toggle(self, body):
+        return self.freedive.toggle(body)
+
+    def freedive_stop(self):
+        return self.freedive.stop()
+
+    def freedive_keep(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        cid = body.get("change_id") or body.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            raise ValueError("change_id is required")
+        return self.freedive.keep(cid.strip())
+
+    def freedive_undo(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        cid = body.get("change_id") or body.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            raise ValueError("change_id is required")
+        return self.freedive.undo(cid.strip())
+
+    def scope_state(self):
+        return self.freedive.scope_state()
+
+    def freedive_shot_path(self, shot_id):
+        if not isinstance(shot_id, str) or not re.fullmatch(r"[a-z0-9]{4,64}", shot_id):
+            raise ValueError("shot id is not valid")
+        p = (self.freedive.shots_dir / f"{shot_id}.jpg").resolve()
+        try:
+            p.relative_to(self.freedive.shots_dir.resolve())
+        except Exception:
+            raise ValueError("shot id is not valid")
+        if not p.is_file():
+            raise FileNotFoundError("screenshot not found")
+        return p
+
     def tool_schemas(self, key):
+        if key == "freedive":
+            if not self.freedive.enabled:
+                raise UpstreamError("FreeDive is off")
+            return fb.tool_schemas()
         base = self.upstreams[key]
         tr = http_json("GET", base + "/tools", timeout=1.5)
         if tr["status"] is None:
@@ -3526,6 +3589,10 @@ class WebsiteService:
         route_model = model
 
         keys = list(sel.get("keys") or [])
+        raw_tool_in = str(body.get("tool") or "auto").strip().lower().replace("-", "").replace("_", "")
+        if (self.freedive.enabled and raw_tool_in not in ("", "none", "off", "no", "disabled")
+                and "freedive" not in keys):
+            keys.append("freedive")
         tools = []
         tool_paths = {}
         file_tool_names = []
@@ -3542,7 +3609,7 @@ class WebsiteService:
         prompts = []
         for skey in keys:
             service_schemas = self.tool_schemas(skey)
-            service_base = self.upstreams[skey]
+            service_base = self.upstreams.get(skey) or "freedive://"
             for t in service_schemas:
                 name = t["function"]["name"]
                 if name in file_tool_names or name in tool_paths:
@@ -3670,6 +3737,22 @@ class WebsiteService:
                         notices.append(f"{name}: {ev['error']}")
                     if tool_result.get("change_id") and tool_result["change_id"] not in change_ids:
                         change_ids.append(tool_result["change_id"])
+                elif name in fb.TOOL_NAMES:
+                    chat_acc = (self._normalize_acceptance(body.get("acceptance"))
+                                if body.get("acceptance") not in (None, "") else (project_acceptance or "ask"))
+                    tool_result = self.freedive.dispatch(name, args, chat_id=chat_id,
+                                                        message_id=assistant_message_id,
+                                                        acceptance=chat_acc, project_id=linked_id or None)
+                    ok = isinstance(tool_result, dict) and tool_result.get("ok") is True
+                    ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
+                          "elapsed_s": 0.0, "ok": ok,
+                          "change_id": tool_result.get("change_id") if isinstance(tool_result, dict) else None,
+                          "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
+                    if not ok:
+                        ev["error"] = tool_result.get("error") or "FreeDive call failed"
+                        notices.append(f"{name}: {ev['error']}")
+                    elif tool_result.get("change_id") and linked_id and tool_result["change_id"] not in change_ids:
+                        change_ids.append(tool_result["change_id"])
                 elif name not in tool_paths:
                     ev = {"round": r, "name": name, "arguments": args, "http_status": 400,
                           "elapsed_s": 0.0, "ok": False,
@@ -3720,6 +3803,12 @@ class WebsiteService:
         changes = []
         if linked_id and change_ids:
             changes = [c for c in (self.coding.change_public(linked_id, cid) for cid in change_ids) if c]
+        fd_changes = self.freedive.pending_for_message(assistant_message_id)
+        if fd_changes and linked_id:
+            seen = {c.get("id") for c in changes}
+            changes.extend(c for c in fd_changes if c.get("id") not in seen)
+        elif fd_changes:
+            changes = list(fd_changes)
         model_source = "endpoint" if model_choice["kind"] == "endpoint" else "local"
         out = {
             "ok": True, "reply": final_content or "", "model": route_model,
@@ -3731,7 +3820,8 @@ class WebsiteService:
             "project_id": linked_id,
             "tool_requested": sel["requested"], "tool_service": tool_service_out,
             "tool_note": sel["note"], "auto_reason": sel["auto_reason"],
-            "tools_attached": attached, "changes": changes, "notices": notices,
+            "tools_attached": attached, "changes": changes, "freedive_changes": fd_changes,
+            "notices": notices,
             "reasoning": reasoning_mode or "auto", "reasoning_note": reasoning_note,
             "tool_calls": tool_events, "rounds": rounds,
             "round_count": len(rounds), "tool_call_count": len(tool_events),
@@ -4094,6 +4184,9 @@ class WebsiteService:
             tool_note = "memory and graph both on for this thinking tier"
             if sel.get("note"):
                 tool_note = sel["note"] + "; " + tool_note
+        if (self.freedive.enabled and not tools_off and not read_only
+                and "freedive" not in service_keys):
+            service_keys.append("freedive")
         tools = []
         service_paths = {}
         file_tool_names = set()
@@ -4104,7 +4197,7 @@ class WebsiteService:
             file_tool_names = set(cw.READ_ONLY_FILE_TOOLS if read_only else cw.FILE_TOOL_NAMES)
         for skey in service_keys:
             service_schemas = self.tool_schemas(skey)
-            service_base = self.upstreams[skey]
+            service_base = self.upstreams.get(skey) or "freedive://"
             for t in service_schemas:
                 name = t["function"]["name"]
                 if name in file_tool_names or name in service_paths:
@@ -4250,6 +4343,21 @@ class WebsiteService:
                     self.log(f"coding tool chat={chat_id} message={assistant_message_id} tool={name} "
                              f"path={tool_result.get('path')} bytes_before={tool_result.get('bytes_before')} "
                              f"bytes_after={tool_result.get('bytes_after')} ok={ok}")
+                elif name in fb.TOOL_NAMES:
+                    tool_result = self.freedive.dispatch(name, args, chat_id=chat_id,
+                                                        message_id=assistant_message_id,
+                                                        acceptance=acceptance, project_id=pid)
+                    ok = isinstance(tool_result, dict) and tool_result.get("ok") is True
+                    ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
+                          "elapsed_s": 0.0, "ok": ok,
+                          "change_id": tool_result.get("change_id") if isinstance(tool_result, dict) else None,
+                          "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
+                    if not ok:
+                        ev["error"] = tool_result.get("error") or "FreeDive call failed"
+                        notices.append(f"{name}: {ev['error']}")
+                    elif tool_result.get("change_id") and tool_result["change_id"] not in change_ids:
+                        change_ids.append(tool_result["change_id"])
+                    self.log(f"coding freedive chat={chat_id} message={assistant_message_id} tool={name} ok={ok}")
                 elif name in service_paths:
                     # Pass 100a: the thinking tier sets the search width when the model did not pick its own.
                     call_args = dict(args)
@@ -4350,6 +4458,9 @@ class WebsiteService:
 
         elapsed = round(time.perf_counter() - t0, 3)
         changes = [c for c in (self.coding.change_public(pid, cid) for cid in change_ids) if c]
+        fd_changes = self.freedive.pending_for_message(assistant_message_id)
+        seen_fd = {c.get("id") for c in changes}
+        changes.extend(c for c in fd_changes if c.get("id") not in seen_fd)
         thinking_budget = {"rounds": int(tier["rounds"]), "maxTokens": int(tier["maxTokens"]),
                            "historyMessages": int(tier["historyMessages"]),
                            "memoryWidth": int(tier["memoryWidth"]), "graphWidth": int(tier["graphWidth"]),
@@ -4369,7 +4480,7 @@ class WebsiteService:
             "file_tools_attached": [n for n in attached if n in file_tool_names],
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
             "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
-            "changes": changes, "notices": notices, "context": context,
+            "changes": changes, "freedive_changes": fd_changes, "notices": notices, "context": context,
             "elapsed_s": elapsed, "thinking": False, "cache_prompt": self.cache_prompt,
             "acceptance": acceptance, "thinking_mode": thinking_mode,
             "thinking_requested": thinking_requested, "thinking_fallback": thinking_fallback,
@@ -4722,6 +4833,11 @@ class WebsiteService:
         except Exception as e:
             result["mission_error"] = f"{type(e).__name__}: {e}"
             self.log(f"mission shutdown error: {type(e).__name__}: {e}")
+        try:
+            self.freedive.shutdown()
+        except Exception as e:
+            result["freedive_error"] = f"{type(e).__name__}: {e}"
+            self.log(f"freedive shutdown error: {type(e).__name__}: {e}")
         if server is not None:
             try:
                 server.shutdown()
@@ -4804,6 +4920,16 @@ def make_handler(service):
                     status in (403, 413, 415)
                     or (status == 400 and getattr(self, "_body_incomplete", False))):
                 sg.close_after_reply(self)
+
+        def _send_bytes(self, ctype, raw, cache="no-store"):
+            self.send_response(200)
+            self._headers(ctype, len(raw), cache=cache)
+            self.end_headers()
+            self.wfile.write(raw)
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
 
         def _send_file(self, path):
             raw = path.read_bytes()
@@ -4935,6 +5061,33 @@ def make_handler(service):
                     wanted = (q.get("id") or [None])[0]
                     self._send_json(200, service.missions.state({"project_id": wanted}),
                                     action="coding_mission_state")
+                elif path == "/api/freedive/state":
+                    self._send_json(200, service.freedive_state(), action="freedive_state")
+                elif path == "/api/freedive/shot":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [""])[0]
+                    try:
+                        shot_path = service.freedive_shot_path(wanted)
+                    except ValueError as e:
+                        self._send_json(400, {"ok": False, "error": str(e)}, action="freedive_shot")
+                        return
+                    except FileNotFoundError as e:
+                        self._send_json(404, {"ok": False, "error": str(e)}, action="freedive_shot")
+                        return
+                    raw = shot_path.read_bytes()
+                    self.send_response(200)
+                    self._headers("image/jpeg", len(raw), cache="no-store")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    try:
+                        self.wfile.flush()
+                    except Exception:
+                        pass
+                    service.session_log({"ts": iso_now(), "method": "GET", "path": self.path,
+                                         "action": "freedive_shot", "status": 200,
+                                         "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
+                elif path == "/api/computer/scope":
+                    self._send_json(200, service.scope_state(), action="computer_scope")
                 elif path == "/api/config":
                     self._send_json(200, {"ok": True, "website": service.website_info(),
                                           "graph_database": str(service.graph_db)}, action="config")
@@ -5017,6 +5170,9 @@ def make_handler(service):
                                       "/api/coding/chat", "/api/coding/chat/history",
                                       "/api/coding/changes", "/api/coding/changes/get",
                                       "/api/coding/changes/keep", "/api/coding/changes/undo",
+                                      "/api/freedive/state", "/api/freedive/shot", "/api/freedive/toggle",
+                                      "/api/freedive/stop", "/api/freedive/keep", "/api/freedive/undo",
+                                      "/api/computer/scope",
                                       "/api/coding/mission/state", "/api/coding/mission/start",
                                       "/api/coding/mission/pause", "/api/coding/mission/stop",
                                       "/api/coding/mission/resume", "/api/coding/mission/clear",
@@ -5183,6 +5339,24 @@ def make_handler(service):
                 elif path == "/api/coding/changes/undo":
                     action = "coding_change_undo"
                     self._send_json(200, service.coding.undo_change(body), action=action)
+                elif path == "/api/freedive/toggle":
+                    action = "freedive_toggle"
+                    res = service.freedive_toggle(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"on": res.get("on"), "stopped": res.get("stopped")})
+                elif path == "/api/freedive/stop":
+                    action = "freedive_stop"
+                    res = service.freedive_stop()
+                    self._send_json(200, res, action=action,
+                                    extra={"stopped": res.get("stopped"), "confirmed": res.get("confirmed")})
+                elif path == "/api/freedive/keep":
+                    action = "freedive_keep"
+                    res = service.freedive_keep(body)
+                    self._send_json(200 if res.get("ok") else 400, res, action=action)
+                elif path == "/api/freedive/undo":
+                    action = "freedive_undo"
+                    res = service.freedive_undo(body)
+                    self._send_json(200 if res.get("ok") else 400, res, action=action)
                 elif path in ("/api/coding/mission/start", "/api/coding/mission/pause",
                               "/api/coding/mission/stop", "/api/coding/mission/resume",
                               "/api/coding/mission/clear"):

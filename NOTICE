@@ -28,6 +28,19 @@ The Ornith-1.5-9B model card says Ornith-1.0 was developed on top of Qwen3.5 and
 Qwen3.5 is Apache-2.0 (text stored above). Gemma 4 is Apache-2.0: the Google model card https://huggingface.co/google/gemma-4-31B-it and the licence page https://ai.google.dev/gemma/docs/gemma_4_license state Apache License 2.0 (read 2026-12-21).
 Apache-2.0 section 4 duties that apply if those upstream works are redistributed: give recipients a copy of the licence; keep copyright, patent, trademark and attribution notices; state significant changes; include any upstream NOTICE file text. TODO (owner): confirm with the Ornith publisher which Qwen3.5 / Gemma 4 notices, if any, apply to Ornith-1.5-9B.
 
+## FreeDive (optional computer-use helper)
+
+FreeDive is not part of BubbaAI's own code. It is a separate program, downloaded from its own GitHub release or installed by the user. BubbaAI drives it only when the user turns the switch on and agrees to the warning.
+
+| Item | Upstream | Licence | Copyright / notice | Licence text in this repo |
+| --- | --- | --- | --- | --- |
+| FreeDive | https://github.com/lucaslessapacheco/freedive (v0.6.2, tag f9f348f) | MIT | Copyright (c) 2026 FreeDive contributors | `LICENSES/FreeDive-LICENSE.txt` (lines 1-21) |
+| Freefall (parts of FreeDive) | https://github.com/walidboulanouar/freefall | MIT | Copyright (c) 2026 Freefall contributors | `LICENSES/FreeDive-LICENSE.txt` (lines 25-46) |
+
+The licence text in `LICENSES/FreeDive-LICENSE.txt` is a byte-for-byte copy of FreeDive's `LICENSE` (46 lines, SHA-256 `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb`). GitHub's licence API reports "Other" (NOASSERTION) for this file because it has two MIT blocks; both parts are MIT.
+
+Not covered by this notice and not copied into this project: FreeDive's icon set, its flag icons, its speech models (downloaded from Hugging Face by FreeDive on the user's PC), its Python and Rust dependencies, and its Windows key-map port credit. If any of them is added later, add its notice first. See `MODEL-LICENCES.md`.
+
 ## Tools (included in this repo)
 
 The tool programs are included in `tools\` in this project package. They are not covered by our MIT license.

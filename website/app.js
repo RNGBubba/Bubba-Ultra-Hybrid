@@ -1630,6 +1630,7 @@ function appendAssistantMessage(res, opts = {}) {
     }
     msg.append(wrap);
   }
+  if (!res.error) appendFreediveExtras(msg, res);
   if (!res.error) {
     const bits = [];
     if (res.model) bits.push(res.model_source === 'endpoint' ? `${res.endpoint_name || 'endpoint'} / ${res.model}` : res.model);
@@ -1648,6 +1649,8 @@ function appendAssistantMessage(res, opts = {}) {
     if (attachedNames.length) bits.push('tools attached: ' + attachedNames.join(', '));
     else if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
     else if (res.tab !== 'coding') bits.push('tools attached: none');
+    const fdCalls = (res.tool_calls || []).filter(tc => String(tc.name || '').startsWith('freedive_'));
+    if (fdCalls.length) bits.push('computer use: ' + fdCalls.map(tc => tc.name).join(', '));
     if (res.elapsed_s != null) bits.push(`${res.elapsed_s} s`);
     if (res.rounds) bits.push(`${res.rounds.length} round${res.rounds.length === 1 ? '' : 's'}`);
     if (res.usage_total && res.usage_total.total_tokens) bits.push(`${res.usage_total.total_tokens} tokens`);
@@ -2381,7 +2384,7 @@ async function sendChat(message, toolOverride) {
   setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${reasoning !== 'auto' ? ' · reasoning ' + reasoning : ''}`, 'loading');
 
   try {
-    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior };
+    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior, acceptance: 'ask' };
     if (state.chatId) payload.chat_id = state.chatId;
     const res = await fetchJson('/api/chat', {
       method: 'POST',
@@ -8487,6 +8490,211 @@ function initCoding() {
   if (state.activeTab === 'coding') cwOnShow();
 }
 
+/* ---------------- Pass 104: FreeDive computer use ---------------- */
+
+const FD = { state: { on: false, enabled: false }, escAt: 0, busy: false };
+
+function fdById(id) { return document.getElementById(id); }
+
+function fdApplyState(st) {
+  const on = !!(st && st.on);
+  FD.state = st || { on: false, enabled: false };
+  for (const key of ['chat', 'cw']) {
+    const btn = fdById(key + '-freedive-toggle');
+    if (btn) {
+      btn.classList.toggle('is-on', on);
+      btn.classList.toggle('is-off', !on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.textContent = on ? 'FreeDive: ON' : 'FreeDive: OFF';
+      btn.setAttribute('aria-label', on ? 'FreeDive computer control is on. Turn off.'
+        : 'FreeDive computer control is off. Turn on.');
+    }
+    const banner = fdById(key === 'chat' ? 'freedive-banner' : key + '-freedive-banner');
+    if (banner) banner.hidden = !on;
+  }
+  const dlg = fdById('freedive-consent-dialog');
+  if (!on && dlg && dlg.open) { try { dlg.close(); } catch (e) { /* dialog already closed */ } }
+}
+
+async function fdLoadState() {
+  try {
+    const st = await fetchJson('/api/freedive/state');
+    fdApplyState(st);
+  } catch (e) {
+    fdApplyState({ on: false, enabled: false });
+  }
+}
+
+async function fdLoadScope() {
+  const list = fdById('freedive-scope-list');
+  if (!list) return;
+  try {
+    const res = await fetchJson('/api/computer/scope');
+    const places = Array.isArray(res.places) ? res.places : [];
+    if (places.length) {
+      list.textContent = 'Private places on this PC: ' + places.join(', ');
+      list.hidden = false;
+    }
+  } catch (e) {
+    list.hidden = true;
+  }
+}
+
+function fdOpenConsent() {
+  const dlg = fdById('freedive-consent-dialog');
+  if (!dlg) return;
+  const agree = fdById('freedive-consent-agree');
+  const whole = fdById('freedive-consent-whole');
+  const ok = fdById('freedive-consent-ok');
+  if (agree) agree.checked = false;
+  if (whole) whole.checked = false;
+  if (ok) ok.disabled = true;
+  fdLoadScope();
+  try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); }
+  if (agree) { try { agree.focus(); } catch (e) { /* focus is optional */ } }
+}
+
+async function fdTurnOn(wholeScreen) {
+  const modelSel = fdById('chat-model') || fdById('cw-chat-model');
+  const model = modelSel && modelSel.value ? modelSel.value : 'auto';
+  try {
+    const res = await fetchJson('/api/freedive/toggle', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ on: true, consent: true, whole_screen_consent: !!wholeScreen, model })
+    });
+    fdApplyState(res);
+    showToast('FreeDive is on. Press Esc twice or click Stop to stop it.');
+  } catch (e) {
+    showToast(e.message || 'FreeDive did not turn on', true);
+  }
+}
+
+async function fdStop() {
+  if (FD.busy) return;
+  FD.busy = true;
+  try {
+    const res = await fetchJson('/api/freedive/stop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    });
+    fdApplyState({ on: false, enabled: true });
+    const released = Array.isArray(res.released) ? res.released : [];
+    const tail = released.length ? (' Released: ' + released.join(', ') + '.') : ' No held keys or buttons.';
+    showToast((res.message || 'FreeDive stopped.') + tail);
+    await fdLoadState();
+  } catch (e) {
+    showToast(e.message || 'FreeDive stop failed', true);
+  } finally {
+    FD.busy = false;
+  }
+}
+
+function fdWireButton(btnId) {
+  const btn = fdById(btnId);
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    if (FD.state.on) { await fdStop(); }
+    else { fdOpenConsent(); }
+  });
+}
+
+async function fdInit() {
+  fdWireButton('chat-freedive-toggle');
+  fdWireButton('cw-freedive-toggle');
+  for (const id of ['chat-freedive-stop', 'cw-freedive-stop']) {
+    const el = fdById(id);
+    if (el) el.addEventListener('click', fdStop);
+  }
+  const agree = fdById('freedive-consent-agree');
+  const ok = fdById('freedive-consent-ok');
+  const whole = fdById('freedive-consent-whole');
+  const cancel = fdById('freedive-consent-cancel');
+  if (agree && ok) agree.addEventListener('change', () => { ok.disabled = !agree.checked; });
+  if (ok) {
+    ok.addEventListener('click', async () => {
+      if (!agree || !agree.checked) return;
+      const dlg = fdById('freedive-consent-dialog');
+      if (dlg && dlg.open) { try { dlg.close(); } catch (e) { /* already closed */ } }
+      await fdTurnOn(whole && whole.checked);
+    });
+  }
+  if (cancel) {
+    cancel.addEventListener('click', () => {
+      const dlg = fdById('freedive-consent-dialog');
+      if (dlg && dlg.open) { try { dlg.close(); } catch (e) { /* already closed */ } }
+    });
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !FD.state.on) return;
+    const dlg = fdById('freedive-consent-dialog');
+    if (dlg && dlg.open) return;
+    const now = Date.now();
+    if (now - FD.escAt <= 1000) {
+      FD.escAt = 0;
+      ev.preventDefault();
+      fdStop();
+    } else {
+      FD.escAt = now;
+    }
+  }, true);
+  await fdLoadState();
+}
+
+function fdShotUrl(tc) {
+  let data = null;
+  try { data = JSON.parse(tc.response_preview || tc.response || ''); } catch (e) { data = null; }
+  if (!data || data.ok !== true) return '';
+  const url = typeof data.url === 'string' ? data.url : '';
+  if (/^\/api\/freedive\/shot\?id=[a-z0-9]{4,64}$/.test(url)) return url;
+  const sid = typeof data.shot_id === 'string' ? data.shot_id : '';
+  if (/^[a-z0-9]{4,64}$/.test(sid)) return '/api/freedive/shot?id=' + sid;
+  return '';
+}
+
+async function fdSettle(changeId, action, row) {
+  const label = row.querySelector('.fd-pending-text');
+  const btns = row.querySelectorAll('button');
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    const url = action === 'keep' ? '/api/freedive/keep' : '/api/freedive/undo';
+    const res = await fetchJson(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ change_id: changeId })
+    });
+    if (label) label.textContent = 'FreeDive: ' + (action === 'keep' ? 'kept.' : 'undone.');
+    btns.forEach(b => b.remove());
+    if (res && res.ok === false) showToast(res.error || 'FreeDive action failed', true);
+  } catch (e) {
+    btns.forEach(b => { b.disabled = false; });
+    showToast(e.message || 'FreeDive action failed', true);
+  }
+}
+
+function appendFreediveExtras(msg, res) {
+  for (const tc of (res.tool_calls || [])) {
+    if (tc.name !== 'freedive_screenshot') continue;
+    const url = fdShotUrl(tc);
+    if (!url) continue;
+    const img = el('img', { class: 'fd-shot', alt: 'FreeDive screenshot' });
+    img.src = url;
+    msg.append(img);
+  }
+  const rows = Array.isArray(res.freedive_changes) && res.freedive_changes.length
+    ? res.freedive_changes
+    : (res.changes || []).filter(c => c && c.kind === 'freedive');
+  for (const c of rows) {
+    if (!c || c.kind !== 'freedive' || c.state !== 'pending') continue;
+    const row = el('div', { class: 'fd-pending' });
+    row.dataset.changeId = c.id;
+    row.append(el('span', { class: 'fd-pending-text' }, 'FreeDive: ' + (c.tool_name || c.action || 'action') + ' is waiting for approval.'));
+    const keep = el('button', { type: 'button' }, 'Keep');
+    const undo = el('button', { type: 'button' }, 'Undo');
+    keep.addEventListener('click', () => fdSettle(c.id, 'keep', row));
+    undo.addEventListener('click', () => fdSettle(c.id, 'undo', row));
+    row.append(keep, undo);
+    msg.append(row);
+  }
+}
+
 async function init() {
   initTheme();
   initTabs();
@@ -8500,6 +8708,7 @@ async function init() {
   initBenchmarks();
   await initChat();
   initCoding();
+  await fdInit();
   await refreshAll(false);
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;

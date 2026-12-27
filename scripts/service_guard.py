@@ -57,12 +57,15 @@ PORTS = {
     "jspace": 8087,
     "graph": 8088,
     "website": 8089,
+    "freedive": 8090,
 }
 FIXED_PORTS = frozenset(PORTS.values())
 SERVICE_PORTS = {"memory": PORTS["memory"], "jspace": PORTS["jspace"],
-                 "graph": PORTS["graph"], "website": PORTS["website"]}
+                 "graph": PORTS["graph"], "website": PORTS["website"],
+                 "freedive": PORTS["freedive"]}
 SERVICE_NAMES = {"memory": "bubba-memory", "jspace": "bubba-jspace",
-                 "graph": "bubba-graph", "website": "bubba-website"}
+                 "graph": "bubba-graph", "website": "bubba-website",
+                 "freedive": "bubba-freedive"}
 CHILD_PORTS = {"embed": PORTS["memory_embed"], "rerank": PORTS["memory_rerank"]}
 WEBSITE_PORT = PORTS["website"]
 

@@ -1,7 +1,7 @@
 # BubbaAI
 
-BubbaAI is a local-only AI assistant that runs on one Windows PC.
-"Local-only" means every model and service stays on `127.0.0.1` (this PC only); nothing goes to the internet.
+BubbaAI is a local AI assistant that runs on one Windows PC. Every BubbaAI model and service stays on `127.0.0.1` (this PC only); nothing goes to the internet.
+Exception: the optional FreeDive computer-use helper. When its switch is on, it sends screen images and requests to the AI service chosen in FreeDive (see [NOTICE](NOTICE)).
 Plain words for technical terms are in [Words List](vault/90%20Reference/Words%20List.md); the full start steps are in [START.md](START.md).
 
 ## 1. What BubbaAI is
@@ -9,12 +9,12 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - A small **drafter slot** model (Bubba 0.8B by default; Bubba 2B is the other choice) routes requests and can draft tokens ahead. **Bubba 9B** (upstream Ornith-1.5-9B) swaps in for heavy coding.
 - Memory (Bubba Embed 0.6B + Bubba Rerank 0.6B), J-Space and the graph run as local tool services on ports 8084, 8087 and 8088.
 - The local website runs on `http://127.0.0.1:8089` with nine tabs (Overview, Chat, Coding, Models, Services, Graph, Folders, Fine-tuner, Benchmarks); llama-swap on `http://127.0.0.1:8080` is the one address for model requests. The **03 Coding** tab is a small workspace for one project folder: file tree, tabbed editor, file-name search, content search around a search term, and a short project memory in `BUBBA.md`; a coding chat on the right where the coding model can change project files through tools, with a Change log for Keep and Undo and a diff view (details: [Coding Workspace](vault/60%20Website/Coding%20Workspace.md)).
-- The site has real tabs, one at a time on screen, with no login and no wall; a LOCAL ONLY badge marks local use.
+- The site has real tabs, one at a time on screen, with no login and no wall; a LOCAL ONLY badge marks local use (BubbaAI's own models and services; FreeDive is the exception while its switch is on).
 - The Fine-tuner has its own local trainer (QLoRA on the 4-bit Qwen3.5-4B base, 2,048-token steps, checkpoints and an export script), a part picker for all eight parts, auto-merge with snapshots and Rollback, and an embedder switch that re-embeds memory and runs the 18-check recall retest. Only the owner starts runs. Details: [Fine-tuner and Benchmarks](vault/60%20Website/Fine-tuner%20and%20Benchmarks.md).
 
 ## 2. What you need
 - Windows 10 or 11, 64-bit; Python 3.11 or newer (tested with 3.15.2, checked 2026-12-21); a web browser.
-- No internet connection is needed at run time; all services stay on `127.0.0.1`.
+- No internet connection is needed at run time for BubbaAI's own models and services; all of them stay on `127.0.0.1`.
 - An NVIDIA GPU with a driver for CUDA 13.5 (author's test PC, 2026-12-17: RTX 3060 12 GB, NVIDIA-SMI 621.40 / CUDA 13.5; source lines in [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md)).
 - About 32 GB RAM (test PC 2026-12-17: 32 GB total, tests limited to 60% = 19.2 GB) and about 15 GB free disk for the model files; the local trainer adds about 10 GB for the safetensors base weights and caches (`training/`, not in git).
 - Full requirements: [START.md](START.md).
@@ -66,5 +66,6 @@ TAU2-Bench, BFCL-V4, AA-LCR and LongBench v2 for Gemma 3 4B are not measured; sp
 The 09 Benchmarks tab has three compact blocks: System checks (cards A to D), Public benchmarks (cards E and F) and Diagnostic benchmarks (card H, suites S1 to S8 plus an optional judge pass). Every run is saved on disk and old runs are never overwritten. Full tables and notes: [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md); reports: `GamePlan/82-diagnostic-suite-s1.md` to `GamePlan/88-optional-judge-layer.md` and `GamePlan/94-benchmarks-page-cleanup.md`.
 
 Licence: MIT for our own scripts, website and docs ([LICENSE](LICENSE)); tool licences are in [LICENSES](LICENSES/README.md); renamed models keep their upstream licences ([NOTICE](NOTICE), [MODEL-LICENCES.md](MODEL-LICENCES.md)).
+FreeDive (optional computer-use helper, https://github.com/lucaslessapacheco/freedive): MIT Licence, Copyright (c) 2026 FreeDive contributors; portions from Freefall, Copyright (c) 2026 Freefall contributors; full text in [LICENSES/FreeDive-LICENSE.txt](LICENSES/FreeDive-LICENSE.txt) and [NOTICE](NOTICE).
 Revenue cap: none is set yet; the owner must decide any cap before publishing (see [MODEL-LICENCES.md](MODEL-LICENCES.md)).
 Vault: [Start Here](vault/Start%20Here.md), [Index](vault/Index.md). Start guide: [START.md](START.md).

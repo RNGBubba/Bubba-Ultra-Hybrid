@@ -1,4 +1,4 @@
-# Licence texts (tools and models)
+# Licence texts (tools, helper and models)
 
 Copied or fetched 2026-12-21. Each licence file is byte-for-byte the same as its source.
 
@@ -12,6 +12,12 @@ Copied or fetched 2026-12-21. Each licence file is byte-for-byte the same as its
 | `NVIDIA-CUDA-EULA-NOTE.md` | written here (note, not a licence copy) | NVIDIA CUDA runtime DLLs in `tools\llama.cpp\b13435\` | Points to the NVIDIA CUDA Toolkit EULA; no NVIDIA licence file ships with the DLLs | — |
 
 The text of each licence is in its file; the full licence bodies are not repeated in `NOTICE`.
+
+## Computer-use helper licence text
+
+| File here | Source | Tool and version | What it is | SHA-256 |
+| --- | --- | --- | --- | --- |
+| `FreeDive-LICENSE.txt` | copied from `E:\reedive-main\LICENSE` (FreeDive v0.6.2, tag f9f348f, https://github.com/lucaslessapacheco/freedive/blob/v0.6.2/LICENSE) | FreeDive v0.6.2 (optional computer-use helper) | MIT License, Copyright (c) 2026 FreeDive contributors; second part: Freefall, MIT, Copyright (c) 2026 Freefall contributors (46 lines) | `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb` |
 
 ## Model licence texts
 
@@ -31,3 +37,4 @@ Each shipped model has its upstream licence text under `LICENSES/models/`, with 
 - **NVIDIA CUDA runtime DLLs:** `cublas64_13.dll`, `cublasLt64_13.dll` and `cudart64_13.dll` in `tools\llama.cpp\b13435\` ship without a licence file in the folder. They are shipped inside the NVIDIA CUDA 13.5 runtime used by this llama.cpp build; the NVIDIA CUDA Toolkit EULA governs use and redistribution. Read its redistribution terms before publishing. The terms were not copied or checked line by line here. See `NVIDIA-CUDA-EULA-NOTE.md` for the link.
 - **Qwen3-Embedding-0.6B and Qwen3-Reranker-0.6B:** their Hugging Face repos have no `LICENSE` file (HTTP 404 on 2026-12-21); their cards list `apache-2.0` and name `Qwen/Qwen3-0.6B-Base` as base model. The stored text is the base model repo's Apache-2.0 `LICENSE`. TODO (owner): confirm whether Qwen requires a separate copyright or attribution wording for these two models.
 - **Ornith-1.5-9B:** the Hugging Face card's licence link is 404; the MIT text is stored from the publisher's GitHub repo `ornith-ai/Ornith-1` (`Copyright (c) 2026 deepreinforce.ai`).
+- **FreeDive speech models and dependencies:** not in this repo and not copied here. FreeDive downloads its speech models from Hugging Face on the user's PC; its Python and Rust dependencies keep their own licences. If the FreeDive installer or those models are ever bundled here, collect their notices and licences first.
