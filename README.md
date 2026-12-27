@@ -23,7 +23,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 ## 3. Install
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
 - Copy or clone this folder to any local drive or folder; set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
-- All 148 tool files are in `tools/`; the 33 DLLs use Git LFS (install it first: `git lfs install`): llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
+- All 150 tool files are in `tools/`; the 33 DLLs use Git LFS (install it first: `git lfs install`): llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
 - FreeDive's own runtime is vendored in `tools/freedive/vendor/` (embeddable Python 3.12.10 plus 35 pinned wheel files; rebuild offline with `install-offline.cmd`; licences in [NOTICE](NOTICE)).
 - Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 

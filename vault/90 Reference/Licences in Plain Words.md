@@ -1,6 +1,6 @@
 # Licences in Plain Words
 
-Status: added 2026-12-27 (pass 115). Part: Reference. Folder: `90 Reference\`.
+Status: added 2026-12-27 (pass 115); updated 2026-12-27 (pass 117). Part: Reference. Folder: `90 Reference\`.
 Plain words for other terms are in [[Words List]]. Related: [[Start Here]], [[Fine-tuner and Benchmarks]], [[Python Requirements]], [[Index]].
 
 ## What a licence is
@@ -22,8 +22,10 @@ The project's own scripts, website and docs use the MIT License in `LICENSE`. A 
 - Keep the upstream copyright holder names in tool binaries and vendor metadata. Pass 115 restored the upstream MIT notice in `tools/llama.cpp/b13435/llama-connect.exe` after the history rewrite had changed it; `llama-connect.exe --license` now prints the original notice again.
 - Keep the Apache-2.0 licence text, copyright lines and any upstream notice text for the Qwen models and other Apache-2.0 parts.
 - Keep the licence text for each bundled Python wheel and the FreeDive licence text in `LICENSES/`.
+- Keep the NVIDIA CUDA Toolkit EULA Release 13.5 PDF (`tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf`), the OpenSSL Apache-2.0 notice files, and the other embedded Python runtime notices (SQLite, Expat, mpdecimal, liblzma, zlib).
 - If you modify a work under Apache-2.0, state that you changed it.
-- Read the NVIDIA CUDA Toolkit EULA before you share the CUDA runtime DLLs.
+- The NVIDIA CUDA runtime DLLs follow the NVIDIA CUDA Toolkit EULA, Release 13.5. Its Attachment A allows these DLLs to travel with the app. If you share them, share them only inside the app (not alone), keep the full EULA text (`tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf`) and do not remove NVIDIA notices. The sample-source notice in section 1.1.2(3) is only for NVIDIA sample source code, which is not shipped.
+- For OpenSSL 3.0.16 in the Python runtime, keep the Apache-2.0 text and the attribution notice in `LICENSES/OpenSSL-3.0.16-LICENSE.txt` and `LICENSES/OpenSSL-3.0.16-NOTICE.md`. Keep the notices for SQLite, Expat, mpdecimal, liblzma, zlib, libffi and bzip2 too.
 
 ## What you must not claim
 
@@ -44,8 +46,13 @@ The project's own scripts, website and docs use the MIT License in `LICENSE`. A 
 - `tools/freedive/vendor/venv/Lib/site-packages/*.dist-info/`: the licence files for each bundled Python wheel.
 - `website/vendor/LICENSES.txt`: one full notice per package in the editor bundle.
 
+## Closed in pass 117
+
+- NVIDIA CUDA runtime DLLs: read the CUDA Toolkit EULA, Release 13.5; Attachment A allows redistribution with the app. Decision: keep the three DLLs and ship the full EULA PDF and notice line.
+- OpenSSL 3.0.16 in the embeddable Python runtime: Apache-2.0 licence text, attribution and section 4 duties added. Also added notices for SQLite, Expat, mpdecimal, liblzma, zlib; libffi and bzip2 were already in CPython `LICENSE.txt`; Tcl/Tk is not present.
+- Notices are checked by `scripts/notices_test.py` (every table entry has its licence text on disk; every shipped binary folder has a licence file).
+
 ## Open checks for the owner
 
-- Read the NVIDIA CUDA Toolkit EULA redistribution terms.
 - Confirm the Qwen3-Embedding / Qwen3-Reranker attribution wording and the Ornith Qwen3.5 / Gemma 4 notices (see `MODEL-LICENCES.md`).
-- Check the OpenSSL 3 notice for the two DLLs (`libcrypto-3.dll`, `libssl-3.dll`) in the embeddable Python runtime.
+- Decide the revenue cap before publishing.

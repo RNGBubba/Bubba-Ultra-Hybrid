@@ -27,18 +27,18 @@ The tool programs are included in `tools\` in this project package. The llama.cp
 
 **Git LFS first:** the repo keeps the 33 DLLs in Git LFS (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). Install it before cloning with `git lfs install`; a clone without Git LFS gets small pointer files instead of those DLLs. If you cannot use Git LFS, download the two release archives from the links above and check that `tools\llama.cpp\b13435\cublasLt64_13.dll` is 499,102,832 bytes.
 
-- **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build) — included at `tools\llama.cpp\b13435\` (56 files, 845,901,421 bytes):
+- **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build) — included at `tools\llama.cpp\b13435\` (58 files, 846,131,318 bytes):
   - Release page: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
   - `llama-b13435-bin-win-cuda-13.5-x64.zip` — 230,106,910 bytes — SHA-256 `87fbc108d57e6aad439463efa6d1753702eae45fecbca133616247e5b6737dde`
   - `cudart-llama-bin-win-cuda-13.5-x64.zip` — 426,314,199 bytes — SHA-256 `c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba`
-  - The two release archives were unpacked into that folder; `llama-server.exe`, the DLLs and `LICENSE-LLVM-OpenMP` are there.
+  - The two release archives were unpacked into that folder; `llama-server.exe`, the DLLs and `LICENSE-LLVM-OpenMP` are there. Pass 117 added `LICENSE` (MIT) and `NVIDIA-CUDA-13.5-EULA.pdf` in that folder.
 - **llama-swap v284** (commit d243996, built 2026-12-17T06:14:48Z) — included at `tools\llama-swap\v284\` (92 files, 47,892,632 bytes):
   - Release page: https://github.com/mostlygeek/llama-swap/releases/tag/v284
   - `llama-swap_284_windows_amd64.zip` — 24,999,209 bytes — SHA-256 `8f9c9ce6a1890f8f9d5d60a313d7f97002a9fd17f2e63c998235dcc5ce2a5d4c`
   - The release archive was unpacked into that folder; `llama-swap.exe` and `LICENSE.md` are there.
-- Licence texts: `LICENSES\README.md` lists every source. llama-swap v284 ships MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 is MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repository at tag b13435) and ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs have no shipped licence file (`LICENSES\NVIDIA-CUDA-EULA-NOTE.md`, EULA link only).
+- Licence texts: `LICENSES\README.md` lists every source. llama-swap v284 ships MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 is MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repository at tag b13435; copy in `tools\llama.cpp\b13435\LICENSE`) and ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs stay in the build and the full NVIDIA CUDA Toolkit EULA, Release 13.5, is saved as `tools\llama.cpp\b13435\NVIDIA-CUDA-13.5-EULA.pdf`, with quoted terms in `LICENSES\NVIDIA-CUDA-EULA-NOTE.md`.
 - Check a file in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above for a re-downloaded archive.
-- Size and storage (2026-12-21): `tools\` holds 148 files and 893,794,053 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (33 DLLs); all 148 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
+- Size and storage (2026-12-27): `tools\` tool programs hold 150 files and 894,023,950 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (33 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
 
 ## 4. Model files (download these)
 
@@ -155,6 +155,6 @@ The script checks hosts, ports and paths, writes a temp file, validates it with 
 ## 9. Licence and revenue cap
 
 - Our own scripts, website and docs are under the MIT License (`LICENSE`).
-- The tools included in `tools\` keep their own licences: llama-swap v284 MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repo at tag b13435) and `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs are shipped inside the NVIDIA CUDA 13.5 runtime used by this build; the NVIDIA CUDA Toolkit EULA governs their use and redistribution, and its redistribution terms were not read line by line (`LICENSES\NVIDIA-CUDA-EULA-NOTE.md`). See `LICENSES\README.md`.
+- The tools included in `tools\` keep their own licences: llama-swap v284 MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repo at tag b13435; copy in `tools\llama.cpp\b13435\LICENSE`) and `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs stay in the build: NVIDIA CUDA Toolkit EULA, Release 13.5 (Nov 02, 2026), Attachment A allows them to be distributed with the app. Full EULA PDF and notice line: `tools\llama.cpp\b13435\NVIDIA-CUDA-13.5-EULA.pdf`, `LICENSES\NVIDIA-CUDA-EULA-NOTE.md`. See `LICENSES\README.md`.
 - The renamed models keep their upstream licences (`NOTICE`, `MODEL-LICENCES.md`); the licence text and copyright notice for all six shipped models are stored under `LICENSES\models\`, with the GGUF download repo named beside each (`LICENSES\models\README.md`).
 - Revenue cap: none is set yet; the owner must decide any cap before publishing (`MODEL-LICENCES.md`).
