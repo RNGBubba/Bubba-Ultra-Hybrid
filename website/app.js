@@ -9844,7 +9844,8 @@ function renderUsage(res) {
     const items = [
       ['RAM', ramUsed + ' of ' + ramTotal + ramLimit],
       ['Disk free', disk.free_bytes != null ? fmtBytes(disk.free_bytes) + (disk.total_bytes ? ' of ' + fmtBytes(disk.total_bytes) : '') : '—'],
-      ['Backups', backups.bytes != null ? fmtBytes(backups.bytes) + ' · ' + backups.files + ' files' : '—']
+      ['Backups', backups.bytes != null ? fmtBytes(backups.bytes) + ' · ' + backups.files + ' files' : '—'],
+      ['Computer actions', String(res.computer_actions != null ? res.computer_actions : 0)]
     ];
     for (const [k, v] of items) {
       storage.append(el('div', { class: 'usage-store' }, el('span', { class: 'usage-store-key' }, k), el('strong', {}, v)));
@@ -10282,6 +10283,160 @@ function initBrowser() {
   }, 2500);
 }
 
+/* ---------------- Pass 110: Computer Use panel (stop, read-only, window, action log) ---------------- */
+
+const COMPUTER_UI = { chat: { open: false }, coding: { open: false } };
+
+function computerPrefix(tab) { return tab === 'coding' ? 'cw' : 'chat'; }
+
+function computerChatId(tab) {
+  return tab === 'coding' ? (CW.chatId || '') : (state.chatId || '');
+}
+
+function computerRender(tab, data) {
+  const pre = computerPrefix(tab);
+  const d = data || {};
+  const status = document.getElementById(pre + '-computer-status');
+  if (status) status.textContent = d.on ? (d.read_only ? 'on · read-only' : 'on') : 'off';
+  const win = document.getElementById(pre + '-computer-window');
+  if (win) win.textContent = d.window ? d.window : (d.on ? 'No window name yet.' : 'No window read yet (computer use is off).');
+  const ro = document.getElementById(pre + '-computer-readonly');
+  if (ro) ro.checked = !!d.read_only;
+  const count = document.getElementById(pre + '-computer-count');
+  if (count) count.textContent = String(d.computer_actions != null ? d.computer_actions : (d.action_count != null ? d.action_count : 0));
+  const note = document.getElementById(pre + '-computer-note');
+  if (note) {
+    const bits = [];
+    if (d.steps_used != null) bits.push('steps this chat: ' + d.steps_used + (d.max_actions_in_row ? ' of ' + d.max_actions_in_row : ''));
+    if (d.shot_count != null) bits.push('screenshots kept: ' + d.shot_count + (d.max_shots_per_chat ? ' of ' + d.max_shots_per_chat : ''));
+    if (d.needs_continue) bits.push('Step limit reached: press Carry on to allow more actions.');
+    note.textContent = bits.join(' · ');
+  }
+  const carry = document.getElementById(pre + '-computer-carry-on');
+  if (carry) carry.hidden = !d.needs_continue;
+  const log = document.getElementById(pre + '-computer-log');
+  if (log) {
+    log.textContent = '';
+    const rows = Array.isArray(d.action_log) ? d.action_log : [];
+    if (!rows.length) log.append(el('p', { class: 'computer-log-empty' }, 'No computer actions in this chat yet.'));
+    for (const r of rows) {
+      const row = el('div', { class: 'computer-log-row' + (r.allowed ? ' is-allowed' : ' is-denied') });
+      row.append(
+        el('span', { class: 'computer-log-time' }, r.time || ''),
+        el('span', { class: 'computer-log-action' }, r.action || ''),
+        el('span', { class: 'computer-log-detail' }, r.detail || ''),
+        el('span', { class: 'computer-log-meta' },
+          'window: ' + (r.window || '(unknown)') + ' · ' + (r.allowed ? 'allowed' : 'not allowed') +
+          ' · ' + (r.approval || ''))
+      );
+      log.append(row);
+    }
+  }
+}
+
+async function computerRefresh(tab) {
+  if (!COMPUTER_UI[tab] || !COMPUTER_UI[tab].open) return;
+  try {
+    const res = await fetchJson('/api/computer/state?chat_id=' + encodeURIComponent(computerChatId(tab)) +
+      '&tab=' + encodeURIComponent(tab));
+    computerRender(tab, res);
+  } catch (e) {
+    const pre = computerPrefix(tab);
+    const note = document.getElementById(pre + '-computer-note');
+    if (note) note.textContent = e.message || 'Could not read computer-use state.';
+  }
+}
+
+function computerToggle(tab, forceOpen) {
+  const pre = computerPrefix(tab);
+  const panel = document.getElementById(pre + '-computer-panel');
+  const btn = document.getElementById(pre + '-computer-btn');
+  if (!panel) return;
+  const want = typeof forceOpen === 'boolean' ? forceOpen : !COMPUTER_UI[tab].open;
+  COMPUTER_UI[tab].open = want;
+  panel.hidden = !want;
+  if (btn) btn.setAttribute('aria-expanded', want ? 'true' : 'false');
+  if (want) computerRefresh(tab);
+}
+
+async function computerEmergencyStop(tab) {
+  try {
+    const res = await fetchJson('/api/computer/emergency-stop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: computerChatId(tab) })
+    });
+    fdApplyState({ on: false, enabled: true });
+    showToast(res.message || 'Stopped by the user: emergency stop. Every computer action stopped.');
+    await fdLoadState();
+    await computerRefresh(tab);
+  } catch (e) {
+    showToast(e.message || 'Emergency stop failed', true);
+  }
+}
+
+async function computerSetReadOnly(tab, on) {
+  try {
+    const res = await fetchJson('/api/computer/readonly', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ read_only: !!on })
+    });
+    showToast(res.message || ('Read-only mode: ' + (on ? 'on' : 'off') + '.'));
+    await computerRefresh(tab);
+  } catch (e) {
+    showToast(e.message || 'Could not change read-only mode', true);
+    await computerRefresh(tab);
+  }
+}
+
+async function computerCarryOn(tab) {
+  try {
+    const res = await fetchJson('/api/computer/continue', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: computerChatId(tab) })
+    });
+    showToast(res.message || 'Carry on allowed by the user.');
+    await computerRefresh(tab);
+  } catch (e) {
+    showToast(e.message || 'Could not allow carrying on', true);
+  }
+}
+
+async function computerSaveLog(tab) {
+  try {
+    const res = await fetchJson('/api/computer/log/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: computerChatId(tab) })
+    });
+    showToast('Action log saved to a text file: ' + (res.path || res.file || 'ok'));
+    await computerRefresh(tab);
+  } catch (e) {
+    showToast(e.message || 'Could not save the action log', true);
+  }
+}
+
+function initComputerPanel() {
+  for (const tab of ['chat', 'coding']) {
+    const pre = computerPrefix(tab);
+    const btn = document.getElementById(pre + '-computer-btn');
+    if (btn) btn.addEventListener('click', () => computerToggle(tab));
+    const hide = document.getElementById(pre + '-computer-hide');
+    if (hide) hide.addEventListener('click', () => computerToggle(tab, false));
+    const emergency = document.getElementById(pre + '-computer-emergency');
+    if (emergency) emergency.addEventListener('click', () => computerEmergencyStop(tab));
+    const ro = document.getElementById(pre + '-computer-readonly');
+    if (ro) ro.addEventListener('change', () => computerSetReadOnly(tab, ro.checked));
+    const carry = document.getElementById(pre + '-computer-carry-on');
+    if (carry) carry.addEventListener('click', () => computerCarryOn(tab));
+    const save = document.getElementById(pre + '-computer-log-save');
+    if (save) save.addEventListener('click', () => computerSaveLog(tab));
+  }
+  setInterval(() => {
+    if (document.hidden || state.siteClosing || state.siteClosed) return;
+    if (state.activeTab === 'chat') computerRefresh('chat');
+    if (state.activeTab === 'coding') computerRefresh('coding');
+  }, 2000);
+}
+
 async function init() {
   initTheme();
   initTabs();
@@ -10306,6 +10461,7 @@ async function init() {
   initCoding();
   await fdInit();
   initBrowser();
+  initComputerPanel();
   initReasoningAndRuns();
   await refreshAll(false);
   setInterval(() => {

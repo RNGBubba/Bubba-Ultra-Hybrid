@@ -279,6 +279,7 @@ class TokenCounter:
                                  "rows": g_rows, "estimated_rows": g_est}
             total_rows += g_rows
             estimated_rows += g_est
+        computer_actions = sum(1 for row in rows if str(row.get("kind") or "") == "computer_use")
         return {
             "ok": True,
             "window": key,
@@ -288,5 +289,6 @@ class TokenCounter:
             "groups": out_groups,
             "total_rows": total_rows,
             "estimated_rows": estimated_rows,
+            "computer_actions": computer_actions,
             "estimated_note": "Rows marked estimated were not reported by the model; the note on each row says how they were estimated.",
         }

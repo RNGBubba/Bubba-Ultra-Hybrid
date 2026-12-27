@@ -1816,6 +1816,7 @@ class WebsiteService:
         self._log_lock = threading.Lock()
         # Pass 105: token counter, Agent Hub and the settings catalog/store.
         self.usage_counter = tc_usage.TokenCounter(self.data_dir / "usage")
+        self.freedive.usage_sink = self._record_computer_usage
         self.agent_defaults = ah.load_agent_config(self.config_path.parent)
         self.agents = ah.AgentHub(self.data_dir, defaults=self.agent_defaults, log=self.log)
         self.settings = ws.SettingsStore(self.root, self.config_path.parent, self.data_dir, service=self)
@@ -2464,8 +2465,52 @@ class WebsiteService:
     def freedive_toggle(self, body):
         return self.freedive.toggle(body)
 
-    def freedive_stop(self):
+    def freedive_stop(self, body=None):
+        if isinstance(body, dict) and (body.get("emergency") is True
+                                       or str(body.get("reason") or "").lower() in ("user", "emergency", "stop_now")):
+            return self.computer_emergency_stop()
         return self.freedive.stop()
+
+    # ---------- Pass 110: computer-use extras (panel, read-only, step limit, action log) ----------
+    def computer_panel_state(self, chat_id="", tab="chat"):
+        st = self.freedive.panel_state(chat_id)
+        st["tab"] = str(tab or "chat")
+        try:
+            st["computer_actions"] = sum(1 for r in self.usage_counter.rows()
+                                         if r.get("kind") == "computer_use")
+        except Exception:
+            st["computer_actions"] = 0
+        return st
+
+    def computer_readonly(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        if "read_only" not in body:
+            raise ValueError("read_only is required (true or false)")
+        return self.freedive.set_read_only(bool(body.get("read_only")))
+
+    def computer_continue(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        return self.freedive.continue_chat(str(body.get("chat_id") or ""))
+
+    def computer_log_save(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        return self.freedive.save_action_log(str(body.get("chat_id") or ""))
+
+    def computer_emergency_stop(self, body=None):
+        if isinstance(body, dict):
+            chat_id = str(body.get("chat_id") or "")
+        else:
+            chat_id = ""
+        res = self.freedive.emergency_stop(chat_id)
+        try:
+            if getattr(self, "orchestrator", None) is not None:
+                self.orchestrator._stop.set()
+        except Exception:
+            pass
+        return res
 
     def freedive_keep(self, body):
         if not isinstance(body, dict):
@@ -3643,10 +3688,15 @@ class WebsiteService:
                 if len(keepv) != len(rows):
                     self._write_vote_rows(keepv)
                     erased["votes"] = len(rows) - len(keepv)
-            erased["changes"] = self.coding.delete_chat_changes(pid, cid)
+            erased["changes"] =             self.coding.delete_chat_changes(pid, cid)
             erased["missions"] = self.missions.delete_for_chat(pid, cid)
             for ns in plan["memory_sessions"]:
                 erased["memory"].append(self._delete_memory_session(ns))
+        try:
+            erased["computer_shots"] = self.freedive.delete_chat_shots(cid)
+        except Exception as e:
+            self.log(f"chat delete freedive shots error: {type(e).__name__}: {e}")
+            erased["computer_shots"] = 0
         self.log(f"chat delete tab={tab} chat={cid} project={plan.get('project_id') or 'none'} "
                  f"votes={erased['votes']} changes={erased['changes']} missions={erased['missions']}")
         return {"ok": True, "tab": tab, "chat_id": cid, "project_id": plan.get("project_id"),
@@ -5301,6 +5351,15 @@ class WebsiteService:
         except Exception:
             return ""
 
+    def _record_computer_usage(self, action, detail="", allowed=True):
+        try:
+            note = "estimated: computer action (FreeDive)" + ("" if allowed else " (refused)")
+            self.usage_counter.report_estimated(
+                "Tools", model="freedive_" + str(action or "action"), agent="computer use",
+                prompt_text=str(detail or ""), answer_text="", note=note, kind="computer_use")
+        except Exception as e:
+            self.log(f"usage computer report error: {type(e).__name__}: {e}")
+
     def _record_tool_usage(self, ev, agent="", extra_prompt=""):
         try:
             name = str(ev.get("name") or "tool")
@@ -5509,6 +5568,11 @@ class WebsiteService:
             self.concurrency.reload()
         elif file == "browser.json":
             self.browser_svc.config = self.browser_svc._load_config()
+        elif file == "freedive.json":
+            self.freedive.reload_config()
+        elif file == "computer-scope.json":
+            # The do-not-touch list is read at run time; nothing to reload.
+            pass
 
     # ---------- model unload control ----------
 
@@ -6146,6 +6210,11 @@ def make_handler(service):
                                          "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
                 elif path == "/api/computer/scope":
                     self._send_json(200, service.scope_state(), action="computer_scope")
+                elif path == "/api/computer/state":
+                    q = parse_qs(query)
+                    self._send_json(200, service.computer_panel_state((q.get("chat_id") or [""])[0],
+                                                                      (q.get("tab") or ["chat"])[0]),
+                                    action="computer_state")
                 elif path == "/api/config":
                     self._send_json(200, {"ok": True, "website": service.website_info(),
                                           "graph_database": str(service.graph_db)}, action="config")
@@ -6242,7 +6311,9 @@ def make_handler(service):
                                       "/api/coding/changes/keep", "/api/coding/changes/undo",
                                       "/api/freedive/state", "/api/freedive/shot", "/api/freedive/toggle",
                                       "/api/freedive/stop", "/api/freedive/keep", "/api/freedive/undo",
-                                      "/api/computer/scope",
+                                      "/api/computer/scope", "/api/computer/state", "/api/computer/readonly",
+                                      "/api/computer/continue", "/api/computer/log/save",
+                                      "/api/computer/emergency-stop",
                                       "/api/coding/mission/state", "/api/coding/mission/start",
                                       "/api/coding/mission/pause", "/api/coding/mission/stop",
                                       "/api/coding/mission/resume", "/api/coding/mission/clear",
@@ -6501,9 +6572,23 @@ def make_handler(service):
                                     extra={"on": res.get("on"), "stopped": res.get("stopped")})
                 elif path == "/api/freedive/stop":
                     action = "freedive_stop"
-                    res = service.freedive_stop()
+                    res = service.freedive_stop(body)
                     self._send_json(200, res, action=action,
                                     extra={"stopped": res.get("stopped"), "confirmed": res.get("confirmed")})
+                elif path == "/api/computer/readonly":
+                    action = "computer_readonly"
+                    self._send_json(200, service.computer_readonly(body), action=action)
+                elif path == "/api/computer/continue":
+                    action = "computer_continue"
+                    self._send_json(200, service.computer_continue(body), action=action)
+                elif path == "/api/computer/log/save":
+                    action = "computer_log_save"
+                    self._send_json(200, service.computer_log_save(body), action=action)
+                elif path == "/api/computer/emergency-stop":
+                    action = "computer_emergency_stop"
+                    res = service.computer_emergency_stop(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"stopped_by_user": res.get("stopped_by_user")})
                 elif path == "/api/freedive/keep":
                     action = "freedive_keep"
                     res = service.freedive_keep(body)

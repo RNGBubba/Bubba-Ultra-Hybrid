@@ -1,5 +1,5 @@
 {
-  "_comment": "Pass 104: optional FreeDive computer-use helper settings. scripts/freedive_service.py and scripts/freedive_bridge.py read this file. Nothing is on by default (enabledDefault false) and the toggle is never saved on across a restart. installHome is our vendored copy of the FreeDive source under tools/freedive (source of truth, no install-time download). pythonExe is the vendored runtime Python; vendor/ holds the runtime and the pinned wheel folder that must ship with it, so a clean Hugging Face download runs with no internet. All FreeDive home, cache, temp, models and shot files point under data/freedive (config/paths.json data folder). browserPath lets the user pick Edge, Chromium or Brave; browserCandidates are checked in order when browserPath is empty and may use environment tokens such as %PROGRAMFILES%. portCandidates is the small loopback port list for the service; the fixed stack ports 8080 and 8084 to 8089 are never used. denyListFile is your own deny list file (config/computer-scope.json by default, empty and editable in Settings); nothing is hardcoded and an empty list blocks nothing. requireWholeScreenConsent keeps acting tools (click, type, key, open) behind a second, separate consent line.",
+  "_comment": "Pass 104: optional FreeDive computer-use helper settings. scripts/freedive_service.py and scripts/freedive_bridge.py read this file. Nothing is on by default (enabledDefault false) and the toggle is never saved on across a restart. installHome is our vendored copy of the FreeDive source under tools/freedive (source of truth, no install-time download). pythonExe is the vendored runtime Python; vendor/ holds the runtime and the pinned wheel folder that must ship with it, so a clean Hugging Face download runs with no internet. All FreeDive home, cache, temp, models and shot files point under data/freedive (config/paths.json data folder). browserPath lets the user pick Edge, Chromium or Brave; browserCandidates are checked in order when browserPath is empty and may use environment tokens such as %PROGRAMFILES%. portCandidates is the small loopback port list for the service; the fixed stack ports 8080 and 8084 to 8089 are never used. denyListFile is your own deny list file (config/computer-scope.json by default, empty and editable in Settings); nothing is hardcoded and an empty list blocks nothing. requireWholeScreenConsent keeps acting tools (click, type, key, open) behind a second, separate consent line. maxActionsInARow is the most computer actions in a row before BubbaAI must ask the user to carry on; readOnlyMode lets BubbaAI look and read the screen but never click or type; maxShotsPerChat is how many screenshots stay per chat and minShotIntervalS is the least time between screenshots. The do-not-touch list (window titles, folder names and full paths) lives in denyListFile, your own settings file, and is enforced before every action.",
   "enabledDefault": false,
   "version": "0.6.2",
   "installHome": "tools/freedive",
@@ -29,6 +29,10 @@
   "idleStopS": 120,
   "maxTurns": 8,
   "maxActionsPerTurn": 12,
+  "maxActionsInARow": 10,
+  "readOnlyMode": false,
+  "maxShotsPerChat": 20,
+  "minShotIntervalS": 2,
   "maxShotBytes": 400000,
   "screenshotMaxEdge": 1280,
   "requireWholeScreenConsent": true,

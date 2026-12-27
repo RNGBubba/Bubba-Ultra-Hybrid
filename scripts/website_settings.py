@@ -40,7 +40,8 @@ POSITIVE_INT_KEYS = {
     "missionHardCapSteps", "missionExtraSteps", "modelReadWindowLines",
     "maxSnippetChars", "modelSearchContextLines", "max_dataset_bytes",
     "context_min", "context_max", "default_context", "maxShotBytes",
-    "screenshotMaxEdge", "maxTurns", "maxActionsPerTurn", "maxTypeChars",
+    "screenshotMaxEdge", "maxTurns", "maxActionsPerTurn", "maxActionsInARow",
+    "maxShotsPerChat", "maxTypeChars",
     "idleStopS", "helperTimeoutS", "callTimeoutS", "memory_service_stop_timeout_s",
     "memory_service_start_timeout_s", "memory_service_port",
     "max_notes", "max_links", "max_title_chars", "max_text_chars", "default_hops",
@@ -95,7 +96,12 @@ LABELS = {
     "defaultAcceptanceMode": "Default coding approval mode",
     "defaultThinkingMode": "Default coding thinking tier",
     "enabledDefault": "FreeDive starts ON", "browserPath": "FreeDive browser path",
+    "readOnlyMode": "Read-only mode for computer use",
+    "maxActionsInARow": "Most computer actions in a row",
+    "maxShotsPerChat": "Most screenshots kept per chat",
+    "minShotIntervalS": "Seconds between screenshots",
     "drives": "Blocked drives", "folders": "Blocked folder names", "paths": "Blocked full paths",
+    "windows": "Blocked window titles",
     "missionSoftCapSteps": "Mission soft step cap",
     "missionExtraSteps": "Extra mission steps after the soft cap",
     "missionHardCapSteps": "Mission hard step cap",
@@ -135,6 +141,11 @@ HELPS = {
     "missionMaxSeconds": "Wall-time limit for one mission, in seconds.",
     "missionPollS": "How often the mission worker checks pause and stop, in seconds.",
     "enabledDefault": "Keep this off. FreeDive is optional and off by default.",
+    "readOnlyMode": "When on, BubbaAI may look and read the screen but never click or type.",
+    "maxActionsInARow": "Most computer actions in a row before BubbaAI must ask the user to carry on.",
+    "maxShotsPerChat": "Most screenshots kept for one chat; older ones are deleted first.",
+    "minShotIntervalS": "Least time in seconds between two screenshots in one chat (0 means no wait).",
+    "windows": "Window titles your do-not-touch list blocks; a match is refused before any action.",
     "database": "Path to the local database or data folder, relative to the main folder.",
     "root": "Main folder that the other folders are relative to.",
 }
@@ -293,7 +304,12 @@ PLAIN_HELP = {
     "homeDir": "Home folder used by the browser.",
     "installHome": "Folder where the browser helper is installed.",
     "idleStopS": "Seconds idle before the browser helper stops.",
-    "maxActionsPerTurn": "Most browser actions in one turn.",
+    "maxActionsPerTurn": "Most computer actions in one turn.",
+    "maxActionsInARow": "Most computer actions in a row before BubbaAI must ask the user to carry on.",
+    "maxShotsPerChat": "Most screenshots kept for one chat; older ones are deleted first.",
+    "minShotIntervalS": "Least time in seconds between two screenshots in one chat (0 means no wait).",
+    "readOnlyMode": "When on, BubbaAI may look and read the screen but never click or type.",
+    "windows": "Window titles your do-not-touch list blocks; a match is refused before any action.",
     "maxShotBytes": "Largest screenshot file kept, in bytes.",
     "maxTurns": "Most turns one FreeDive task may take.",
     "maxTypeChars": "Most characters typed in one action.",
@@ -500,6 +516,9 @@ def validate_value(file, key, value, original=None):
     if last in NONNEG_INT_KEYS and last not in FLOAT_KEYS:
         if not _is_int(value) or value < 0:
             return f"{_human_key(key)} must be a whole number of 0 or more (0 means no limit)"
+    if last == "minShotIntervalS":
+        if not _is_num(value) or value < 0:
+            return "minShotIntervalS must be a number of 0 or more"
     if last in POSITIVE_INT_KEYS and last not in ("dry_run_step_delay_ms", "maxSubscription"):
         if last == "dry_run_step_delay_ms":
             if not _is_int(value) or value < 0:
@@ -510,7 +529,7 @@ def validate_value(file, key, value, original=None):
         if (not isinstance(value, list) or not value
                 or not all(_is_int(x) and 1 <= x <= 65535 for x in value)):
             return "port candidates must be a list of port numbers"
-    if file == "computer-scope.json" and last in ("drives", "folders", "paths"):
+    if file == "computer-scope.json" and last in ("drives", "folders", "paths", "windows"):
         if (not isinstance(value, list)
                 or not all(isinstance(x, str) and x.strip() for x in value)):
             return f"{last} must be a list of non-empty text items"

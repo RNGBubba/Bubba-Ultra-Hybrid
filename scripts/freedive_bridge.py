@@ -4,15 +4,20 @@
 A small stdlib client that the website service embeds. It owns:
 - the off-by-default toggle state (never saved on across a restart);
 - the every-time consent record and the separate whole-screen consent line;
-- the user deny list loaded at run time from config/freedive.json (empty by default);
+- the user do-not-touch list loaded at run time from the user's own settings
+  file (empty by default): drives, folders, full paths and window titles;
 - approval through the existing ask / ask_once / auto modes (pending actions
   wait in the change log; Keep sends the action, Undo drops it);
-- calls to the loopback FreeDive service with its per-run token.
+- calls to the loopback FreeDive service with its per-run token;
+- Pass 110 extras: emergency stop that tells the model the stop came from the
+  user, read-only mode, a step limit that asks the user to carry on, a per-chat
+  action log, and per-chat screenshots with limits and cleanup.
 
 It also keeps a clean hook for the later pass that will let FreeDive act as an
 orchestrator (take a goal, split it and delegate to agents).
 """
 import json
+import math
 import os
 import re
 import secrets
@@ -34,6 +39,10 @@ ACCEPTANCE_MODES = ("ask", "ask_once", "auto")
 SWITCH_TEXT = "Computer use is on (FreeDive). It can see your screen, move the mouse and type. Press Esc twice or click Stop."
 WHOLE_SCREEN_LINE = ("Whole-screen use (drive mode): let FreeDive use the real mouse and keyboard anywhere on the screen. "
                      "I agree to this too.")
+EMERGENCY_TEXT = ("Emergency stop: press Esc twice within one second, or click Emergency stop. It stops every "
+                  "running computer action at once and tells BubbaAI the stop came from the user.")
+READ_ONLY_ERROR = "read-only mode is on: BubbaAI may look and read the screen but cannot click or type."
+WINDOW_BLOCK_ERROR = "blocked by the deny list: the current window is on your do-not-touch list."
 
 
 def _rel(value, root=None):
@@ -108,6 +117,10 @@ class FreediveBridge:
         self.service_url = None
         self.actions_this_turn = {}
         self.max_actions_per_turn = int(self.config.get("maxActionsPerTurn", 12))
+        self.max_actions_in_row = int(self.config.get("maxActionsInARow", 20))
+        self.read_only = bool(self.config.get("readOnlyMode", False))
+        self.max_shots_per_chat = max(1, int(self.config.get("maxShotsPerChat", 20)))
+        self.min_shot_interval_s = float(self.config.get("minShotIntervalS", 0))
         self.call_timeout_s = float(self.config.get("callTimeoutS", 12))
         self.require_whole = bool(self.config.get("requireWholeScreenConsent", True))
         self._lock = threading.Lock()
@@ -116,6 +129,16 @@ class FreediveBridge:
                       "turned_on_at": None, "consent": False}
         self._write_state()
         self._pending = self._load_pending()
+        # Pass 110 extras: per-chat log, action counts, screenshot index and emergency stop.
+        self._action_log = []
+        self._log_lock = threading.Lock()
+        self._run_actions = {}
+        self._needs_continue = {}
+        self._last_stop = None
+        self.shot_index_file = self.shots_dir / "index.json"
+        self._shot_index = self._load_shot_index()
+        self._shot_last = {}
+        self.usage_sink = None
         # Clean hook for the later FreeDive orchestrator pass: set a callable to take a goal and
         # split it into agent tasks. This pass does not call FreeDive's own planner.
         self.orchestrator_hook = None
@@ -145,6 +168,48 @@ class FreediveBridge:
         except Exception:
             pass
 
+    def reload_config(self):
+        """Re-read the FreeDive config file so Settings changes apply at once."""
+        try:
+            cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        except Exception:
+            return self.config
+        if isinstance(cfg, dict):
+            self.config = cfg
+            self.read_only = bool(cfg.get("readOnlyMode", self.read_only))
+            self.max_actions_in_row = int(cfg.get("maxActionsInARow", self.max_actions_in_row))
+            self.max_shots_per_chat = max(1, int(cfg.get("maxShotsPerChat", self.max_shots_per_chat)))
+            self.min_shot_interval_s = float(cfg.get("minShotIntervalS", self.min_shot_interval_s))
+            self.max_actions_per_turn = int(cfg.get("maxActionsPerTurn", self.max_actions_per_turn))
+            self.require_whole = bool(cfg.get("requireWholeScreenConsent", self.require_whole))
+        return self.config
+
+    def _write_config(self):
+        try:
+            doc = json.loads(self.config_path.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict):
+                doc = dict(self.config)
+        except Exception:
+            doc = dict(self.config)
+        doc["readOnlyMode"] = bool(self.read_only)
+        tmp = self.config_path.with_name(self.config_path.name + f".tmp-{os.getpid()}")
+        tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, self.config_path)
+        self.config = doc
+
+    def set_read_only(self, on):
+        with self._lock:
+            self.read_only = bool(on)
+            self.config["readOnlyMode"] = self.read_only
+            try:
+                self._write_config()
+            except Exception as e:
+                self.log(f"freedive read-only save error: {type(e).__name__}: {e}")
+        self.log("freedive read_only=" + str(self.read_only))
+        return {"ok": True, "read_only": self.read_only, "message":
+                ("Read-only mode is on. BubbaAI may look and read the screen but cannot click or type."
+                 if self.read_only else "Read-only mode is off. BubbaAI may act again.")}
+
     def _load_pending(self):
         try:
             data = json.loads(self.pending_file.read_text(encoding="utf-8"))
@@ -160,6 +225,22 @@ class FreediveBridge:
         except Exception:
             pass
 
+    def _load_shot_index(self):
+        try:
+            data = json.loads(self.shot_index_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_shot_index(self):
+        try:
+            self.shots_dir.mkdir(parents=True, exist_ok=True)
+            tmp = self.shot_index_file.with_name(self.shot_index_file.name + f".tmp-{os.getpid()}")
+            tmp.write_text(json.dumps(self._shot_index, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self.shot_index_file)
+        except Exception:
+            pass
+
     def _deny_files(self):
         # The user list plus an optional owner-private list if it exists on this PC.
         files = [self.deny_file]
@@ -172,7 +253,7 @@ class FreediveBridge:
         return files
 
     def load_deny(self):
-        out = {"drives": [], "folders": [], "paths": []}
+        out = {"drives": [], "folders": [], "paths": [], "windows": []}
         for path in self._deny_files():
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
@@ -180,7 +261,7 @@ class FreediveBridge:
                 continue
             if not isinstance(data, dict):
                 continue
-            for key in ("drives", "folders", "paths"):
+            for key in ("drives", "folders", "paths", "windows"):
                 for item in data.get(key) or []:
                     s = str(item).strip()
                     if s and s not in out[key]:
@@ -193,15 +274,20 @@ class FreediveBridge:
         for n in deny.get("folders") or []:
             if n not in names:
                 names.append(n)
+        for n in deny.get("windows") or []:
+            label = "window: " + n
+            if label not in names:
+                names.append(label)
         return {
             "ok": True,
-            "loaded": bool(deny.get("drives") or deny.get("folders") or deny.get("paths")),
-            "static": ("Scope rule: FreeDive must not touch the places in your deny list for this PC. "
+            "loaded": bool(any(deny.get(k) for k in ("drives", "folders", "paths", "windows"))),
+            "static": ("Scope rule: FreeDive must not touch the places in your do-not-touch list for this PC. "
                        "The list is shown when the page connects to the local server."),
             "places": names,
             "drives": len(deny.get("drives") or []),
-            "note": ("This site refuses any request that names these places. FreeDive itself has no folder lock, "
-                     "so this is a rule, not a guarantee."),
+            "windows": len(deny.get("windows") or []),
+            "note": ("This site refuses any request that names these places. The list is enforced before every "
+                     "action by the bridge, the service and the helper; it is a text match, not a lock."),
         }
 
     def denied(self, text):
@@ -216,6 +302,18 @@ class FreediveBridge:
                 return True
         for item in deny["paths"]:
             if item.lower() in low:
+                return True
+        for title in deny["windows"]:
+            if title.lower() in low:
+                return True
+        return False
+
+    def window_blocked(self, title):
+        low = str(title or "").lower()
+        if not low:
+            return False
+        for w in self.load_deny().get("windows") or []:
+            if w.lower() in low:
                 return True
         return False
 
@@ -274,6 +372,138 @@ class FreediveBridge:
         except Exception:
             return {"ok": False, "error": "FreeDive is off: the FreeDive service is not running."}
 
+    def _current_window(self):
+        res = self._service_call("GET", "/window")
+        if isinstance(res, dict) and res.get("ok") is True:
+            return str(res.get("window") or "")
+        return ""
+
+    # ---------- action log, usage, shots ----------
+    @staticmethod
+    def _describe(name, args):
+        a = args if isinstance(args, dict) else {}
+        if name == "freedive_click":
+            return f"click x={a.get('x')}, y={a.get('y')}, button={a.get('button') or 'left'}, count={a.get('count') or 1}"
+        if name == "freedive_type":
+            return 'type "' + str(a.get("text") or "")[:200] + '"'
+        if name == "freedive_key":
+            return "key " + str(a.get("name") or a.get("keys") or "")
+        if name == "freedive_open":
+            return "open " + str(a.get("target") or a.get("app") or a.get("url") or "")
+        if name == "freedive_screenshot":
+            return "screenshot"
+        if name == "freedive_stop":
+            return "stop"
+        return name
+
+    def _log_action(self, chat_id, action, detail, window, allowed, approval, error=""):
+        row = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "ts": time.time(),
+               "chat_id": str(chat_id or ""), "action": str(action), "detail": str(detail)[:300],
+               "window": str(window or ""), "allowed": bool(allowed), "approval": str(approval),
+               "error": str(error or "")[:200]}
+        with self._log_lock:
+            self._action_log.append(row)
+            if len(self._action_log) > 2000:
+                del self._action_log[:1000]
+        return row
+
+    def action_log(self, chat_id="", limit=200):
+        cid = str(chat_id or "")
+        with self._log_lock:
+            rows = [r for r in self._action_log if not cid or r.get("chat_id") == cid]
+        rows.reverse()
+        return rows[:max(1, int(limit or 200))]
+
+    def save_action_log(self, chat_id):
+        cid = str(chat_id or "")
+        rows = self.action_log(cid, 1000)
+        lines = ["BubbaAI computer action log",
+                 "Chat: " + (cid or "(all chats)"),
+                 "Saved: " + time.strftime("%Y-%m-%d %H:%M:%S"),
+                 ""]
+        for r in rows:
+            line = (f"{r.get('time')} | {r.get('action')} | allowed={'yes' if r.get('allowed') else 'no'}"
+                    f" | approval={r.get('approval')} | window={r.get('window') or '(unknown)'}"
+                    f" | {r.get('detail')}")
+            if r.get("error"):
+                line += " | error=" + str(r.get("error"))
+            lines.append(line)
+        text = "\n".join(lines) + "\n"
+        safe = re.sub(r"[^A-Za-z0-9_-]", "_", cid or "all")[:60] or "all"
+        out_dir = self.fd_dir / "action-logs"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"action-log-{safe}.txt"
+        path.write_text(text, encoding="utf-8")
+        return {"ok": True, "path": str(path), "file": path.name, "lines": len(rows), "text": text}
+
+    def _emit_usage(self, action, detail, allowed):
+        sink = self.usage_sink
+        if callable(sink):
+            try:
+                sink(str(action), str(detail), bool(allowed))
+            except Exception as e:
+                self.log(f"freedive usage sink error: {type(e).__name__}: {e}")
+
+    def register_shot(self, shot_id, chat_id):
+        cid = str(chat_id or "")
+        now = time.time()
+        self._shot_index[shot_id] = {"shot_id": shot_id, "chat_id": cid,
+                                     "created": time.strftime("%Y-%m-%d %H:%M:%S"), "ts": now}
+        self._shot_last[cid] = now
+        mine = sorted([(rid, r) for rid, r in self._shot_index.items() if r.get("chat_id") == cid],
+                      key=lambda kv: kv[1].get("ts", 0))
+        removed = []
+        while len(mine) > self.max_shots_per_chat:
+            rid, _rec = mine.pop(0)
+            self._shot_index.pop(rid, None)
+            try:
+                (self.shots_dir / f"{rid}.jpg").unlink(missing_ok=True)
+            except Exception:
+                pass
+            removed.append(rid)
+        self._save_shot_index()
+        return removed
+
+    def shots_for_chat(self, chat_id):
+        cid = str(chat_id or "")
+        return [r for r in self._shot_index.values() if r.get("chat_id") == cid]
+
+    def delete_chat_shots(self, chat_id):
+        cid = str(chat_id or "")
+        ids = [rid for rid, r in self._shot_index.items() if r.get("chat_id") == cid]
+        for rid in ids:
+            try:
+                (self.shots_dir / f"{rid}.jpg").unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._shot_index.pop(rid, None)
+        self._shot_last.pop(cid, None)
+        self._run_actions.pop(cid, None)
+        self._needs_continue.pop(cid, None)
+        self._save_shot_index()
+        return len(ids)
+
+    def clear_all_shots(self):
+        removed = 0
+        for rid in list(self._shot_index.keys()):
+            try:
+                (self.shots_dir / f"{rid}.jpg").unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._shot_index.pop(rid, None)
+            removed += 1
+        try:
+            for f in self.shots_dir.glob("*.jpg"):
+                f.unlink(missing_ok=True)
+        except Exception:
+            pass
+        try:
+            self.shot_index_file.unlink(missing_ok=True)
+        except Exception:
+            pass
+        self._shot_last.clear()
+        return removed
+
     # ---------- public state / toggle / stop ----------
     def state_public(self):
         port, _token = self._service_target()
@@ -284,10 +514,30 @@ class FreediveBridge:
             "installed": bool(self.runtime_ready), "service_online": self.service_online(),
             "service_port": port, "turned_on_at": self.state.get("turned_on_at"),
             "banner": SWITCH_TEXT, "whole_screen_line": WHOLE_SCREEN_LINE,
-            "deny_loaded": any(self.load_deny().get(k) for k in ("drives", "folders", "paths")),
+            "emergency_text": EMERGENCY_TEXT,
+            "read_only": bool(self.read_only),
+            "max_actions_in_row": self.max_actions_in_row,
+            "max_shots_per_chat": self.max_shots_per_chat,
+            "min_shot_interval_s": self.min_shot_interval_s,
+            "deny_loaded": bool(any(self.load_deny().get(k) for k in ("drives", "folders", "paths", "windows"))),
             "orchestrator_hook": "reserved for a later pass",
             "tools": list(TOOL_NAMES),
+            "stopped_by_user": bool(self._last_stop and self._last_stop.get("by") == "user"),
         }
+
+    def panel_state(self, chat_id=""):
+        cid = str(chat_id or "")
+        st = self.state_public()
+        st.update({
+            "chat_id": cid,
+            "window": self._current_window() if self.enabled else "",
+            "needs_continue": bool(self._needs_continue.get(cid, False)),
+            "steps_used": int(self._run_actions.get(cid, 0)),
+            "action_log": self.action_log(cid, 200),
+            "action_count": len(self.action_log(cid, 100000)),
+            "shot_count": len(self.shots_for_chat(cid)),
+        })
+        return st
 
     def toggle(self, body):
         if not isinstance(body, dict):
@@ -301,6 +551,7 @@ class FreediveBridge:
                               "whole_screen_consent": bool(body.get("whole_screen_consent")),
                               "model": str(body.get("model") or self.state.get("model") or "auto"),
                               "turned_on_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+                self._last_stop = None
                 self._write_state()
             self.log("freedive toggle on whole_screen_consent=" + str(self.state["whole_screen_consent"]))
             return self.state_public()
@@ -326,6 +577,26 @@ class FreediveBridge:
         self.log("freedive stop stopped=" + str(out["stopped"]) + " confirmed=" + str(out["confirmed"]))
         return out
 
+    def emergency_stop(self, chat_id=""):
+        """Stop every running computer action at once and record that the user stopped it."""
+        win = self._current_window() if self.enabled else ""
+        res = self.stop()
+        released = list(res.get("released") or [])
+        with self._lock:
+            self._last_stop = {"by": "user", "at": time.time(), "reason": "emergency_stop",
+                               "message": "The user pressed Emergency stop."}
+            self._run_actions.clear()
+            self._needs_continue.clear()
+        tail = f" Released: {', '.join(r for r in released if r)}." if released else ""
+        msg = "Stopped by the user: emergency stop. Every computer action stopped." + tail
+        out = dict(res)
+        out.update({"stopped_by_user": True, "stop_source": "user", "on": False,
+                    "message": msg, "ok": True, "stopped": True})
+        self._log_action(chat_id, "emergency_stop", "emergency stop pressed by the user",
+                         win, True, "user_emergency_stop")
+        self.log("freedive emergency stop released=" + str(released))
+        return out
+
     def shutdown(self):
         try:
             self._service_call("POST", "/tools/freedive_stop", {}, timeout=5)
@@ -340,6 +611,8 @@ class FreediveBridge:
             self.state["consent"] = False
             self.state["whole_screen_consent"] = False
             self._write_state()
+        # Screenshots are kept only while the chat is open and the service runs.
+        self.clear_all_shots()
 
     # ---------- approval ----------
     def _approved_action(self, chat_id, action):
@@ -364,41 +637,115 @@ class FreediveBridge:
         self.actions_this_turn[key] = n + 1
         return True
 
+    def _note_step(self, chat_id):
+        """Count one action in a row; False when the user must allow carrying on."""
+        cid = str(chat_id or "")
+        n = int(self._run_actions.get(cid, 0))
+        if self.max_actions_in_row > 0 and n >= self.max_actions_in_row:
+            self._needs_continue[cid] = True
+            return False
+        self._run_actions[cid] = n + 1
+        return True
+
+    def continue_chat(self, chat_id):
+        cid = str(chat_id or "")
+        self._run_actions[cid] = 0
+        self._needs_continue.pop(cid, None)
+        self._log_action(cid, "continue", "user allowed BubbaAI to carry on", "", True, "user_continue")
+        self.log(f"freedive continue chat={cid}")
+        return {"ok": True, "chat_id": cid, "needs_continue": False,
+                "message": "Carry on allowed by the user."}
+
+    def _step_limit_result(self, chat_id, name, detail, win):
+        err = (f"step limit reached: BubbaAI did the most computer actions in a row "
+               f"({self.max_actions_in_row}). BubbaAI must ask the user to carry on before more actions.")
+        self._log_action(chat_id, name, detail, win, False, "step_limit", err)
+        return {"ok": False, "error": err, "need_continue": True, "ask_user": True,
+                "step_limit": self.max_actions_in_row}
+
     def dispatch(self, name, args, chat_id="", message_id="", acceptance="ask", project_id=None):
         """Run one FreeDive tool for the model. Returns a result dict (never raises)."""
         if name not in TOOL_NAMES:
             return {"ok": False, "error": f"unknown FreeDive tool {name}"}
-        if not self.enabled:
-            return {"ok": False, "error": "FreeDive is off. Turn on the computer-use toggle in the chat first."}
         if not isinstance(args, dict):
             return {"ok": False, "error": "tool arguments must be a JSON object"}
+        if not self.enabled:
+            if self._last_stop and self._last_stop.get("by") == "user":
+                return {"ok": False, "stopped_by_user": True, "stop_source": "user",
+                        "error": ("FreeDive is off. The user stopped computer use with the emergency stop; "
+                                  "the stop came from the user. Do not continue acting.")}
+            return {"ok": False, "error": "FreeDive is off. Turn on the computer-use toggle in the chat first."}
+        detail = self._describe(name, args)
         blob = " ".join(str(v) for v in args.values() if isinstance(v, (str, int)))
         if self.denied(blob):
-            return {"ok": False, "error": "blocked by the deny list: the request names a protected place."}
+            err = "blocked by the deny list: the request names a protected place."
+            self._log_action(chat_id, name, detail, "", False, "refused", err)
+            self._emit_usage(name, detail, False)
+            return {"ok": False, "error": err}
         if name == "freedive_stop":
-            return self.stop()
+            res = self.stop()
+            self._log_action(chat_id, "stop", "stop", "", True, "stop")
+            return res
+        if name in ACTING_TOOLS and self.read_only:
+            self._log_action(chat_id, name, detail, self._current_window(), False, "read_only", READ_ONLY_ERROR)
+            self._emit_usage(name, detail, False)
+            return {"ok": False, "error": READ_ONLY_ERROR, "read_only": True}
+        win = self._current_window()
+        if self.window_blocked(win):
+            self._log_action(chat_id, name, detail, win, False, "refused", WINDOW_BLOCK_ERROR)
+            self._emit_usage(name, detail, False)
+            return {"ok": False, "error": WINDOW_BLOCK_ERROR, "window": win, "blocked_window": True}
         if name in ACTING_TOOLS:
             if self.require_whole and not self.state.get("whole_screen_consent"):
-                return {"ok": False, "error": ("whole-screen consent is not on. Turn on FreeDive again and tick the "
-                                               "whole-screen consent line before acting.")}
+                err = ("whole-screen consent is not on. Turn on FreeDive again and tick the "
+                       "whole-screen consent line before acting.")
+                self._log_action(chat_id, name, detail, win, False, "refused", err)
+                self._emit_usage(name, detail, False)
+                return {"ok": False, "error": err}
             if acceptance not in ACCEPTANCE_MODES:
                 acceptance = "ask"
             if self._needs_approval(chat_id, name, acceptance):
-                return self._create_pending(name, args, chat_id, message_id, project_id)
+                res = self._create_pending(name, args, chat_id, message_id, project_id, detail, win)
+                self._log_action(chat_id, name, detail, win, False, "pending",
+                                 "waiting for user approval")
+                return res
+        if not self._note_step(chat_id):
+            return self._step_limit_result(chat_id, name, detail, win)
+        if name == "freedive_screenshot" and self.min_shot_interval_s > 0:
+            cid = str(chat_id or "")
+            last = float(self._shot_last.get(cid, 0) or 0)
+            if last and (time.time() - last) < self.min_shot_interval_s:
+                wait = max(1, int(math.ceil(self.min_shot_interval_s - (time.time() - last))))
+                err = f"screenshot too soon: wait {wait} s between screenshots (setting minShotIntervalS)."
+                self._log_action(chat_id, name, detail, win, False, "refused", err)
+                self._emit_usage(name, detail, False)
+                return {"ok": False, "error": err}
         if not self._check_action_budget(chat_id, message_id):
-            return {"ok": False, "error": "too many FreeDive actions in this turn; send another message to continue."}
+            err = "too many FreeDive actions in this turn; send another message to continue."
+            self._log_action(chat_id, name, detail, win, False, "refused", err)
+            return {"ok": False, "error": err}
         res = self._service_call("POST", f"/tools/{name}", args)
         if not isinstance(res, dict):
             res = {"ok": False, "error": "FreeDive is off: the FreeDive service did not answer."}
+        ok = res.get("ok") is True
+        if name == "freedive_screenshot" and ok and res.get("shot_id"):
+            try:
+                self.register_shot(str(res.get("shot_id")), chat_id)
+            except Exception as e:
+                self.log(f"freedive shot index error: {type(e).__name__}: {e}")
+        self._log_action(chat_id, name, detail, win, ok, "allowed" if ok else "refused",
+                         "" if ok else (res.get("error") or ""))
+        self._emit_usage(name, detail, ok)
         res.setdefault("tool", name)
         return res
 
-    def _create_pending(self, name, args, chat_id, message_id, project_id):
+    def _create_pending(self, name, args, chat_id, message_id, project_id, detail="", window=""):
         with self._lock:
             rid = f"fd-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
             rec = {"id": rid, "tool": name, "action": name, "args": args, "chat_id": chat_id,
                    "message_id": message_id, "project_id": project_id or "", "state": "pending",
-                   "applied": False, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+                   "applied": False, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "detail": detail, "window": window}
             self._pending.append(rec)
             self._save_pending()
         if project_id and callable(self.record_change_hook):
@@ -415,14 +762,32 @@ class FreediveBridge:
             return {"ok": False, "error": "pending FreeDive action not found"}
         if rec.get("state") != "pending":
             return {"ok": False, "error": f"this FreeDive action is already {rec.get('state')}, so it was not kept again"}
-        if self.denied(" ".join(str(v) for v in (rec.get("args") or {}).values())):
-            return {"ok": False, "error": "blocked by the deny list: the request names a protected place."}
-        res = self._service_call("POST", f"/tools/{rec['tool']}", rec.get("args") or {})
+        args = rec.get("args") or {}
+        detail = rec.get("detail") or self._describe(rec.get("tool") or "", args)
+        if self.denied(" ".join(str(v) for v in args.values())):
+            err = "blocked by the deny list: the request names a protected place."
+            self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, "", False, "refused", err)
+            return {"ok": False, "error": err}
+        if rec.get("tool") in ACTING_TOOLS and self.read_only:
+            self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, "", False,
+                             "read_only", READ_ONLY_ERROR)
+            return {"ok": False, "error": READ_ONLY_ERROR, "read_only": True}
+        win = self._current_window()
+        if self.window_blocked(win):
+            self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, win, False,
+                             "refused", WINDOW_BLOCK_ERROR)
+            return {"ok": False, "error": WINDOW_BLOCK_ERROR, "window": win}
+        if not self._note_step(rec.get("chat_id") or ""):
+            return self._step_limit_result(rec.get("chat_id") or "", rec.get("tool") or "", detail, win)
+        res = self._service_call("POST", f"/tools/{rec['tool']}", args)
         if res.get("ok") is True:
             rec["state"] = "kept"
             rec["applied"] = True
             rec["kept"] = time.strftime("%Y-%m-%d %H:%M:%S")
             self._save_pending()
+            self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, win, True,
+                             "kept_by_user")
+            self._emit_usage(rec.get("tool") or "", detail, True)
             self.log(f"freedive keep id={change_id} tool={rec['tool']}")
             if rec.get("project_id") and callable(self.mark_change_hook):
                 try:
@@ -430,6 +795,8 @@ class FreediveBridge:
                 except Exception:
                     pass
             return {"ok": True, "result": res, "change": self.public_pending(rec)}
+        self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, win, False, "refused",
+                         res.get("error") or "FreeDive did not run the action.")
         return {"ok": False, "error": res.get("error") or "FreeDive did not run the action."}
 
     def undo(self, change_id):
@@ -442,6 +809,10 @@ class FreediveBridge:
         rec["applied"] = False
         rec["undone"] = time.strftime("%Y-%m-%d %H:%M:%S")
         self._save_pending()
+        detail = rec.get("detail") or self._describe(rec.get("tool") or "", rec.get("args") or {})
+        self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, rec.get("window") or "",
+                         False, "denied_by_user")
+        self._emit_usage(rec.get("tool") or "", detail, False)
         self.log(f"freedive undo id={change_id} tool={rec['tool']}")
         if rec.get("project_id") and callable(self.mark_change_hook):
             try:

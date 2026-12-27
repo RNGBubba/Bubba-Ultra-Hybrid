@@ -341,6 +341,13 @@ class FreediveService:
         return {"ok": True, "stopped": True, "confirmed": confirmed, "released": [r for r in released if r],
                 "message": "FreeDive stopped." + (f" Released: {', '.join(r for r in released if r)}." if released else "")}
 
+    def current_window(self):
+        """Return the focused window title from the helper. No input and no picture."""
+        reply = self._call_helper({"op": "window"})
+        if not reply.get("ok"):
+            return {"ok": False, "window": "", "error": reply.get("error") or "FreeDive is off: the helper did not answer."}
+        return {"ok": True, "window": str(reply.get("window") or "")}
+
     def _idle_loop(self):
         while not self._stop_evt.wait(1.0):
             if self.proc is not None and self.proc.poll() is None and self.idle_stop_s > 0:
@@ -523,9 +530,11 @@ def make_handler(svc):
                 svc.request_count += 1
                 if path == "/tools":
                     self._send_json(200, {"ok": True, "tools": TOOL_SCHEMAS, "tool_names": list(TOOL_NAMES)})
+                elif path == "/window":
+                    self._send_json(200, svc.current_window())
                 elif path in ("/docs", "/api"):
                     self._send_json(200, {"service": "bubba-freedive", "port": svc.port,
-                                          "routes": ["/health", "/tools", "/tools/<name>", "/admin/shutdown"]})
+                                          "routes": ["/health", "/tools", "/tools/<name>", "/window", "/admin/shutdown"]})
                 else:
                     self._send_json(404, {"ok": False, "error": "not found"})
             except BrokenPipeError:

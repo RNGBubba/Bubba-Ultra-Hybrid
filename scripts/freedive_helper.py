@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 VERSION = "0.6.2"
-OPS = ("ping", "shot", "click", "type", "key", "open", "stop", "lines", "selfcheck")
+OPS = ("ping", "shot", "click", "type", "key", "open", "stop", "lines", "selfcheck", "window")
 
 
 def _err(msg):
@@ -221,6 +221,17 @@ class Runtime:
                 "data_paths": paths, "data_paths_inside": inside,
                 "note": "self-check only: no screenshot, no mouse, no keyboard, no window"}
 
+    def window(self):
+        """Return the title of the focused window on this PC. No input, no picture."""
+        if os.name != "nt":
+            return {"ok": True, "window": ""}
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        buf = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, buf, 512)
+        return {"ok": True, "window": buf.value or ""}
+
     def stop(self):
         """Release held keys and mouse buttons first, then confirm the release."""
         released = []
@@ -256,6 +267,11 @@ def handle(req, runtime):
     if op == "selfcheck":
         try:
             return runtime.selfcheck()
+        except Exception as exc:
+            return _err(f"FreeDive is off: {exc}")
+    if op == "window":
+        try:
+            return runtime.window()
         except Exception as exc:
             return _err(f"FreeDive is off: {exc}")
     text_blob = " ".join(str(req.get(k) or "") for k in ("text", "name", "target", "lines"))

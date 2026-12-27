@@ -163,7 +163,7 @@
         </aside>
         <div class="chat-panel">
           <div id="freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
-            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop.</span>
+            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop. Emergency stop stops every action at once and tells BubbaAI the stop came from you.</span>
             <button id="chat-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
           </div>
           <div id="chat-agent-run" class="agent-run-panel" aria-label="Agent run" hidden>
@@ -232,6 +232,7 @@
                 <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
                 <button id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled title="FreeDive orchestrator is unavailable while FreeDive is off.">Orchestrate</button>
                 <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
+                <button id="chat-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
                 <button id="chat-send" class="btn btn-primary send-btn" type="submit">
                   <span>Send</span>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -259,6 +260,22 @@
         <p id="chat-browser-url" class="browser-url">No page open yet.</p>
         <p id="chat-browser-title" class="browser-title"></p>
         <p id="chat-browser-last" class="browser-last" role="status">Last action: none</p>
+      </div>
+      <div id="chat-computer-panel" class="computer-panel" hidden aria-label="Computer Use panel">
+        <div class="computer-panel-head">
+          <strong>Computer Use</strong>
+          <span id="chat-computer-status" class="computer-status">off</span>
+          <button id="chat-computer-emergency" class="btn btn-sm computer-emergency" type="button" aria-label="Emergency stop: stop every computer action now">Emergency stop</button>
+          <button id="chat-computer-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide Computer Use panel">Hide</button>
+        </div>
+        <p class="computer-stop-text">Emergency stop: press Esc twice within one second, or click Emergency stop. It stops every running computer action at once and tells BubbaAI the stop came from the user.</p>
+        <div class="computer-row"><span class="computer-label">Window</span><span id="chat-computer-window" class="computer-window">No window read yet.</span></div>
+        <label class="computer-readonly"><input id="chat-computer-readonly" type="checkbox"> Read-only mode: BubbaAI may look and read the screen but never click or type.</label>
+        <div class="computer-row"><span class="computer-label">Computer actions</span><span id="chat-computer-count" class="computer-count">0</span></div>
+        <p id="chat-computer-note" class="computer-note" role="status"></p>
+        <button id="chat-computer-carry-on" class="btn btn-primary btn-xs" type="button" hidden>Carry on</button>
+        <div class="computer-log-head"><strong>Action log</strong><button id="chat-computer-log-save" class="btn btn-ghost btn-xs" type="button">Save log</button></div>
+        <div id="chat-computer-log" class="computer-log" role="log" aria-label="Computer action log"></div>
       </div>
       <p class="footnote">Each reply shows its tool calls, rounds, time, the tools attached, Good and Bad vote buttons, and Memory, J-Space and Graph panels when a tool returned items. Slash commands are saved as markdown files under <code>website/data/commands</code>. Chats are saved on this PC under <code>website/data/chat</code>. Votes are saved under <code>website/data/votes</code> as data for later training; nothing trains by itself. Tool schemas come from each service's <code>/tools</code> endpoint. There is no web tool.</p>
       <template id="chat-reply-template">
@@ -501,7 +518,7 @@
             <p id="cw-agent-run-note" class="agent-run-note" role="status"></p>
           </div>
           <div id="cw-freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
-            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop.</span>
+            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop. Emergency stop stops every action at once and tells BubbaAI the stop came from you.</span>
             <button id="cw-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
           </div>
           <div id="cw-limit-pause" class="limit-pause" role="alert" hidden></div>
@@ -569,6 +586,7 @@
               <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
               <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
               <button id="cw-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-browser-panel" title="Browser view for this chat">Browser</button>
+              <button id="cw-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
               <button id="cw-chat-send" class="btn btn-primary btn-xs" type="submit">Send</button>
             </div>
           </form>
@@ -584,6 +602,22 @@
         <p id="cw-browser-url" class="browser-url">No page open yet.</p>
         <p id="cw-browser-title" class="browser-title"></p>
         <p id="cw-browser-last" class="browser-last" role="status">Last action: none</p>
+      </div>
+      <div id="cw-computer-panel" class="computer-panel" hidden aria-label="Computer Use panel">
+        <div class="computer-panel-head">
+          <strong>Computer Use</strong>
+          <span id="cw-computer-status" class="computer-status">off</span>
+          <button id="cw-computer-emergency" class="btn btn-sm computer-emergency" type="button" aria-label="Emergency stop: stop every computer action now">Emergency stop</button>
+          <button id="cw-computer-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide Computer Use panel">Hide</button>
+        </div>
+        <p class="computer-stop-text">Emergency stop: press Esc twice within one second, or click Emergency stop. It stops every running computer action at once and tells BubbaAI the stop came from the user.</p>
+        <div class="computer-row"><span class="computer-label">Window</span><span id="cw-computer-window" class="computer-window">No window read yet.</span></div>
+        <label class="computer-readonly"><input id="cw-computer-readonly" type="checkbox"> Read-only mode: BubbaAI may look and read the screen but never click or type.</label>
+        <div class="computer-row"><span class="computer-label">Computer actions</span><span id="cw-computer-count" class="computer-count">0</span></div>
+        <p id="cw-computer-note" class="computer-note" role="status"></p>
+        <button id="cw-computer-carry-on" class="btn btn-primary btn-xs" type="button" hidden>Carry on</button>
+        <div class="computer-log-head"><strong>Action log</strong><button id="cw-computer-log-save" class="btn btn-ghost btn-xs" type="button">Save log</button></div>
+        <div id="cw-computer-log" class="computer-log" role="log" aria-label="Computer action log"></div>
       </div>
 
         </aside>
@@ -1506,7 +1540,7 @@
   <dialog id="freedive-consent-dialog" class="cw-dialog fd-dialog" aria-labelledby="freedive-consent-title">
     <div class="cw-dialog-body">
       <h3 id="freedive-consent-title">Turn on FreeDive?</h3>
-      <p class="fd-consent-text">FreeDive is a computer-use helper. While it is on, it can see your screen, move the mouse and type on this PC. It can click, type, send or delete things. A vision provider or a signed-in assistant CLI may send screen pictures off this PC. It sends what it sees and your requests to the AI service you chose in FreeDive. It is not local-only while it is on. Press Esc twice within one second to stop, or click Stop now. Stop key may not work while a window running as administrator has focus.</p>
+      <p class="fd-consent-text">FreeDive is a computer-use helper. While it is on, it can see your screen, move the mouse and type on this PC. It can click, type, send or delete things. A vision provider or a signed-in assistant CLI may send screen pictures off this PC. It sends what it sees and your requests to the AI service you chose in FreeDive. It is not local-only while it is on. Press Esc twice within one second to stop, or click Stop now. Emergency stop stops every running computer action at once and tells BubbaAI the stop came from the user. Stop key may not work while a window running as administrator has focus.</p>
       <details class="fd-consent-more">
         <summary>What you agree to</summary>
         <ol class="fd-consent-list">

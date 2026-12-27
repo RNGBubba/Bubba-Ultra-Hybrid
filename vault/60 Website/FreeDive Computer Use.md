@@ -52,6 +52,17 @@ With the FreeDive toggle on and consent given, FreeDive can act as an orchestrat
 
 FreeDive's own `data\` folder holds its settings and history (20 requests), `.freedive\models` holds downloaded speech models, and Windows Credential Manager keeps a saved API key under `FreeDive/...` entries. In this build all home, cache, temp, model and screenshot files point under `data\freedive` (not the user profile folder). Uninstall removes the app; the speech model stays in the user folder unless it is deleted. Details: [[Computer Use Scope and Stop]].
 
+## Computer-use extras (pass 110)
+
+- **Emergency stop:** press Esc twice within one second or click the big Emergency stop button in the Computer Use panel. It stops every running computer action at once and tells the model the stop came from the user; later tool calls get `The user stopped computer use ... the stop came from the user. Do not continue acting.`
+- **Do-not-touch list:** the user's own settings file `config/computer-scope.json` holds `drives`, `folders`, `paths` and `windows` (window titles). It ships empty and is editable in Settings. The bridge reads the current window name before every action and refuses a blocked window or a text match with `blocked by the deny list...`. The shipped list is empty; the owner's own folders are never named in a public file.
+- **Computer Use panel:** the Computer Use button beside the input in 02 Chat and 03 Coding opens a panel with the Emergency stop button, the on/off status, the current window name, the read-only switch, the computer action count, the Carry on button when the step limit is reached, and the per-chat action log newest first with Save log to a text file under `data/freedive/action-logs/`. Light and dark follow the theme variables.
+- **Action log:** every action records time, action, what was clicked or typed, the window name, whether it was allowed and how it was approved (allowed, kept_by_user, denied_by_user, refused, read_only, pending, step_limit). It is kept per chat in memory and saved to a text file on request.
+- **Screenshots:** kept per chat while the chat is open. `maxShotsPerChat` (default 20) keeps only the newest shots for that chat; `minShotIntervalS` (default 2) is the least time between two shots. Deleting a chat removes that chat's screenshots; service stop or website shutdown removes every screenshot and the shot index. Screenshots never go into the vault, git or the release.
+- **Steps and limits:** `maxActionsInARow` (default 10) is the most computer actions in a row before BubbaAI must ask the user to carry on; the panel shows Carry on, which calls `POST /api/computer/continue`. `readOnlyMode` (default off) lets BubbaAI look and read the screen but refuses click, type, key and open with `read-only mode is on ...`.
+- **Usage:** every computer action is counted in the usage counter under source Tools with kind `computer_use`; the Usage card and the panel show the Computer actions count.
+- **Routes:** `GET /api/computer/state`, `POST /api/computer/readonly`, `POST /api/computer/continue`, `POST /api/computer/log/save`, `POST /api/computer/emergency-stop`.
+
 ## Licence
 
 > Licence: FreeDive is MIT, Copyright (c) 2026 FreeDive contributors; portions from Freefall are MIT, Copyright (c) 2026 Freefall contributors. The full text is `LICENSES/FreeDive-LICENSE.txt`; the summary is in `NOTICE`. GitHub labels the licence as Other (NOASSERTION) because the file has two MIT blocks. Credit line: FreeDive (https://github.com/lucaslessapacheco/freedive), MIT.
@@ -63,7 +74,7 @@ FreeDive's own `data\` folder holds its settings and history (20 requests), `.fr
 - Service and helper: `scripts/freedive_service.py`, `scripts/freedive_helper.py`, `scripts/freedive_bridge.py`; vendored source at `tools/freedive` with `tools/freedive/vendor/README.md`.
 - Site: `website/index.html`, `website/app.js`, `website/styles.css`; routes in `scripts/website_service.py` for state, shot, toggle, stop, keep, undo and scope; approval hook in `scripts/coding_workspace.py`.
 - Runtime and offline install: `tools/freedive/vendor/python/` (embeddable Python 3.12.10), `tools/freedive/vendor/wheels/` (35 wheels), `tools/freedive/vendor/venv/` (working environment), `tools/freedive/vendor/install-offline.cmd` and `.sh`, `tools/freedive/vendor/README.md`.
-- Tests and logs: `scripts/freedive_test.py`, `scripts/freedive_fake_helper.py`, `scripts/freedive_runtime_test.py`, logs under `logs/pass104-*` and `logs/pass104b-*`; orchestrator checks are in `scripts/website_concurrency_test.py` (logs `logs/pass105b-website-concurrency-test.txt`).
+- Tests and logs: `scripts/freedive_test.py`, `scripts/freedive_fake_helper.py`, `scripts/freedive_runtime_test.py`, `scripts/computer_use_extras_test.py` (pass 110, 18/18 checks, logs `logs/pass110-computer-use-extras-test.txt` and `.json`), logs under `logs/pass104-*`, `logs/pass104b-*` and `logs/pass110-*`; orchestrator checks are in `scripts/website_concurrency_test.py` (logs `logs/pass105b-website-concurrency-test.txt`).
 
 ## Links
 

@@ -3074,6 +3074,36 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
   .mcp-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Pass 110: Computer Use panel (emergency stop, read-only, window and action log) */
+.computer-panel { margin-top: 10px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); display: flex; flex-direction: column; gap: 8px; }
+.computer-panel[hidden] { display: none; }
+.computer-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.computer-panel-head strong { color: var(--ink); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+.computer-status { flex: 1 1 auto; color: var(--muted); font-family: var(--mono); font-size: 10px; }
+.computer-emergency { background: var(--vermilion); color: var(--on-accent); border: 1px solid var(--vermilion-deep); font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.03em; padding: 8px 14px; cursor: pointer; }
+.computer-emergency:hover { background: var(--vermilion-deep); }
+.computer-emergency:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.computer-stop-text { margin: 0; color: var(--ink-soft); font-family: var(--sans); font-size: 12px; line-height: 1.45; }
+.computer-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.computer-label { color: var(--muted); font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
+.computer-window { color: var(--ink); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
+.computer-count { color: var(--ink); font-family: var(--mono); font-size: 11px; font-weight: 700; }
+.computer-readonly { display: flex; align-items: flex-start; gap: 8px; color: var(--ink); font-family: var(--sans); font-size: 12px; line-height: 1.4; }
+.computer-readonly input { margin-top: 3px; }
+.computer-note { margin: 0; color: var(--dim); font-size: 11px; }
+.computer-note:empty { display: none; }
+.computer-log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.computer-log-head strong { color: var(--ink); font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; }
+.computer-log { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+.computer-log-empty { margin: 0; color: var(--dim); font-family: var(--sans); font-size: 12px; }
+.computer-log-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 7px; border: 1px solid var(--line); border-left: 3px solid var(--line-strong); background: var(--paper); font-family: var(--mono); font-size: 10.5px; color: var(--ink); }
+.computer-log-row.is-allowed { border-left-color: var(--pine); }
+.computer-log-row.is-denied { border-left-color: var(--vermilion); }
+.computer-log-time { color: var(--muted); }
+.computer-log-action { color: var(--ink); font-weight: 700; }
+.computer-log-detail { color: var(--ink-soft); overflow-wrap: anywhere; }
+.computer-log-meta { flex: 1 1 100%; color: var(--dim); }
+
 /* Pass 109: built-in browser panel and pending approval rows */
 .browser-toggle { white-space: nowrap; }
 .browser-panel { margin-top: 10px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); display: flex; flex-direction: column; gap: 6px; }

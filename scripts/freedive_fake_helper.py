@@ -43,6 +43,18 @@ def main():
         if op == "ping":
             log({"op": "ping"})
             return {"ok": True, "helper": "freedive-fake-helper", "version": "0.6.2", "pid": os.getpid()}
+        if op == "window":
+            # Window title only; not logged so action-count checks stay clean.
+            title = os.environ.get("FREEDIVEFAKE_WINDOW") or "Fake Test Window"
+            wf = os.environ.get("FREEDIVEFAKE_WINDOW_FILE") or ""
+            if wf:
+                try:
+                    text = Path(wf).read_text(encoding="utf-8").strip()
+                    if text:
+                        title = text
+                except Exception:
+                    pass
+            return {"ok": True, "window": title, "fake": True}
         if op == "shot":
             log({"op": "shot", "max_edge": req.get("max_edge")})
             return {"ok": True, "jpeg_b64": base64.b64encode(TINY_JPEG).decode("ascii"),

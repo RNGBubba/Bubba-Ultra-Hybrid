@@ -326,6 +326,13 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Approval mode (FreeDive) | Ask (every action waits for Keep), ask once per kind per chat, or auto. The site defaults to ask. |
 | Bridge service (FreeDive) | The local service on a guarded loopback port that runs the helper and owns the off-by-default toggle, consent, deny list and approvals. |
 | Fake helper | A test stand-in for FreeDive that has no screen and no real input. It proves the wrapper without touching the desktop. |
+| Emergency stop | Esc pressed twice within one second, or the big Emergency stop button in the Computer Use panel. It stops every running computer action at once and tells the model the stop came from the user. |
+| Do-not-touch list | The user's own list of window titles, folder names, full paths and drives where computer use must never click, type or read. It lives in `config/computer-scope.json`, ships empty, and is checked before every action. |
+| Computer Use panel | The side panel in 02 Chat and 03 Coding opened by the Computer Use button: Emergency stop, on/off status, current window name, read-only switch, computer action count, Carry on and the per-chat action log. |
+| Computer action log | The per-chat list of computer actions with time, action, what was clicked or typed, window, whether it was allowed and how it was approved; newest first, with Save log to a text file. |
+| Read-only mode | A computer-use setting where BubbaAI may look and read the screen but never click or type. |
+| Step limit (computer use) | The most computer actions in a row (`maxActionsInARow`) before BubbaAI must ask the user to carry on. The user allows more with Carry on. |
+| Screenshot limit | The most screenshots kept per chat (`maxShotsPerChat`) and the least time between two shots (`minShotIntervalS`). Old shots are deleted and all shots go when the chat is deleted or the service stops. |
 
 | Agent Hub | Tab 10 Agents of the local website (pass 105). Holds eight preset agents, their files, model picks and reasoning tiers, an editor and a chat box for one agent at a time. See [[Agent Hub]]. |
 | Agent | A saved helper in the Agent Hub: a prompt file plus a model pick and a reasoning tier. It is not a new model. |
