@@ -222,15 +222,50 @@ class Runtime:
                 "note": "self-check only: no screenshot, no mouse, no keyboard, no window"}
 
     def window(self):
-        """Return the title of the focused window on this PC. No input, no picture."""
+        """Return the focused window title, process name, path, PID and elevation. No input, no picture."""
         if os.name != "nt":
             return {"ok": True, "window": ""}
         import ctypes
+        import ctypes.wintypes as wt
         user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:
+            pass
         hwnd = user32.GetForegroundWindow()
         buf = ctypes.create_unicode_buffer(512)
         user32.GetWindowTextW(hwnd, buf, 512)
-        return {"ok": True, "window": buf.value or ""}
+        out = {"ok": True, "window": buf.value or "", "process": "", "exe_path": "",
+               "pid": None, "elevated": False}
+        try:
+            pid = wt.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            out["pid"] = int(pid.value)
+            if pid.value:
+                handle = kernel32.OpenProcess(0x1000, False, pid.value)
+                if handle:
+                    try:
+                        pbuf = ctypes.create_unicode_buffer(32768)
+                        size = wt.DWORD(32768)
+                        if kernel32.QueryFullProcessImageNameW(handle, 0, pbuf, ctypes.byref(size)):
+                            out["exe_path"] = pbuf.value or ""
+                            out["process"] = os.path.basename(out["exe_path"])
+                        tok = wt.HANDLE()
+                        if ctypes.windll.advapi32.OpenProcessToken(handle, 0x0008, ctypes.byref(tok)):
+                            try:
+                                elev = wt.DWORD(0)
+                                ret = wt.DWORD(0)
+                                if ctypes.windll.advapi32.GetTokenInformation(
+                                        tok, 20, ctypes.byref(elev), ctypes.sizeof(elev), ctypes.byref(ret)):
+                                    out["elevated"] = bool(elev.value)
+                            finally:
+                                kernel32.CloseHandle(tok)
+                    finally:
+                        kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+        return out
 
     def stop(self):
         """Release held keys and mouse buttons first, then confirm the release."""
@@ -270,6 +305,11 @@ def handle(req, runtime):
         except Exception as exc:
             return _err(f"FreeDive is off: {exc}")
     if op == "window":
+        try:
+            return runtime.window()
+        except Exception as exc:
+            return _err(f"FreeDive is off: {exc}")
+    if op == "window_extras":
         try:
             return runtime.window()
         except Exception as exc:

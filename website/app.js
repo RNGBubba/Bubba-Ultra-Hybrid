@@ -10016,6 +10016,128 @@ async function loadSettings(query) {
     const sum = document.getElementById('settings-summary');
     if (sum) sum.textContent = 'Could not read settings: ' + (e.message || 'error');
   }
+  loadScopePanel();
+}
+
+/* ---------------- Pass 110b: do-not-touch list in Settings ---------------- */
+const SCOPE_KEYS = {
+  path: 'paths', pathPattern: 'pathPatterns', window: 'windows',
+  process: 'processes', folder: 'folders', drive: 'drives'
+};
+let scopeCache = null;
+function scopeNote(text, isError) {
+  const n = document.getElementById('scope-note');
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'settings-note' + (isError ? ' is-error' : '');
+}
+async function loadScopePanel() {
+  const box = document.getElementById('settings-scope');
+  if (!box) return;
+  try {
+    const res = await fetchJson('/api/computer/scope');
+    scopeCache = res;
+    renderScopePanel(res);
+  } catch (e) {
+    const d = document.getElementById('scope-defaults');
+    if (d) d.textContent = 'Could not read the do-not-touch list: ' + (e.message || 'error');
+  }
+}
+function renderScopePanel(res) {
+  const box = document.getElementById('scope-defaults');
+  const ownerBox = document.getElementById('scope-owner-list');
+  const errBox = document.getElementById('scope-errors');
+  if (!box) return;
+  box.textContent = '';
+  const rows = Array.isArray(res.defaults) ? res.defaults : [];
+  const byCat = new Map();
+  for (const row of rows) {
+    const cat = row.category || 'Rules';
+    if (!byCat.has(cat)) byCat.set(cat, []);
+    byCat.get(cat).push(row);
+  }
+  if (res.defaults_error) {
+    box.append(el('p', { class: 'scope-error-line' }, res.defaults_error));
+  }
+  if (!rows.length && !res.defaults_error) {
+    box.append(el('p', { class: 'footnote' }, 'No default rules were loaded.'));
+  }
+  for (const [cat, list] of byCat) {
+    const group = el('div', { class: 'scope-group' }, el('h5', {}, cat));
+    for (const row of list) {
+      const targets = Array.isArray(row.targets) && row.targets.length
+        ? el('span', { class: 'scope-targets' }, row.targets.join(' · ')) : null;
+      const item = el('div', { class: 'scope-rule', role: 'listitem' },
+        el('code', { class: 'scope-rule-id' }, row.id),
+        el('span', { class: 'scope-badge' }, 'Built-in · read-only'),
+        el('span', { class: 'scope-reason' }, row.reason || ''),
+        targets);
+      group.append(item);
+    }
+    box.append(group);
+  }
+  if (errBox) {
+    const errs = Array.isArray(res.owner_errors) ? res.owner_errors : [];
+    errBox.textContent = '';
+    errBox.hidden = !errs.length;
+    for (const msg of errs) errBox.append(el('p', {}, msg));
+  }
+  if (!ownerBox) return;
+  ownerBox.textContent = '';
+  const entries = (res.owner && res.owner.entries) || {};
+  const labels = { drives: 'Drive', folders: 'Folder name', paths: 'Full path',
+    pathPatterns: 'Folder name pattern', windows: 'Window title', processes: 'Process' };
+  let total = 0;
+  for (const key of Object.keys(labels)) {
+    for (const item of (entries[key] || [])) {
+      total += 1;
+      const remove = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Remove');
+      remove.addEventListener('click', async () => {
+        const current = ((scopeCache && scopeCache.owner && scopeCache.owner.entries) || {})[key] || [];
+        const next = current.filter(x => x !== item);
+        try {
+          await fetchJson('/api/settings/save', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: 'computer-scope.json::' + key, value: next })
+          });
+          scopeNote('Removed your entry from ' + key + '.');
+          showToast('Your entry removed.');
+          await loadScopePanel();
+        } catch (e) { scopeNote(e.message || 'Could not remove the entry', true); }
+      });
+      ownerBox.append(el('div', { class: 'scope-owner-row' },
+        el('span', { class: 'scope-badge is-owner' }, labels[key]),
+        el('code', {}, item), remove));
+    }
+  }
+  if (!total) ownerBox.append(el('p', { class: 'footnote' }, 'No entries of your own yet. The built-in default rules above always apply.'));
+}
+async function addScopeEntry() {
+  const kindEl = document.getElementById('scope-entry-kind');
+  const valEl = document.getElementById('scope-entry-value');
+  if (!kindEl || !valEl) return;
+  const kind = kindEl.value;
+  const value = String(valEl.value || '').trim();
+  const key = SCOPE_KEYS[kind] || 'paths';
+  if (!value) { scopeNote('Type an entry first.', true); return; }
+  const current = ((scopeCache && scopeCache.owner && scopeCache.owner.entries) || {})[key] || [];
+  if (current.includes(value)) { scopeNote('That entry is already on your list.', true); return; }
+  try {
+    await fetchJson('/api/settings/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'computer-scope.json::' + key, value: current.concat([value]) })
+    });
+    valEl.value = '';
+    scopeNote('Added your entry. It only adds protection; default rules cannot be changed here.');
+    showToast('Do-not-touch entry added.');
+    await loadScopePanel();
+  } catch (e) { scopeNote(e.message || 'Could not add the entry', true); }
+}
+function initScopePanel() {
+  const add = document.getElementById('scope-add');
+  if (add) add.addEventListener('click', addScopeEntry);
+  const val = document.getElementById('scope-entry-value');
+  if (val) val.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addScopeEntry(); } });
 }
 
 function renderSettingEndpoints(list) {
@@ -10842,6 +10964,7 @@ async function init() {
   await loadPrefsDefaults();
   initAgents();
   initSettings();
+  initScopePanel();
   initSkills();
   initMcp();
   await loadAgents();

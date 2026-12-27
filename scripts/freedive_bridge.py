@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import service_guard as sg  # noqa: E402
+import do_not_touch as dnt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 ACTING_TOOLS = ("freedive_click", "freedive_type", "freedive_key", "freedive_open")
@@ -105,6 +106,12 @@ class FreediveBridge:
         self.deny_file = _rel(self.config.get("denyListFile") or "config/computer-scope.json", self.root)
         self.fd_dir = self.data_dir / "freedive"
         self.fd_dir.mkdir(parents=True, exist_ok=True)
+        # Pass 110b: built-in do-not-touch default rules plus the owner file (additive only).
+        self.guard = dnt.DoNotTouchGuard(
+            root=self.root,
+            defaults_path=self.root / "config" / "computer-scope-defaults.json",
+            owner_path=self.deny_file,
+            log_path=self.fd_dir / "safety" / "do-not-touch-log.jsonl")
         self.service_dir = _rel(self.config.get("dataDir") or "data/freedive", self.root)
         self.service_dir.mkdir(parents=True, exist_ok=True)
         self.shots_dir = _rel(self.config.get("shotsDir") or "data/freedive/shots", self.root)
@@ -241,6 +248,15 @@ class FreediveBridge:
         except Exception:
             pass
 
+    def reload_guard(self):
+        """Re-read the shipped defaults and owner entries at run time."""
+        self.guard = dnt.DoNotTouchGuard(
+            root=self.root,
+            defaults_path=self.root / "config" / "computer-scope-defaults.json",
+            owner_path=self.deny_file,
+            log_path=self.fd_dir / "safety" / "do-not-touch-log.jsonl")
+        return self.guard
+
     def _deny_files(self):
         # The user list plus an optional owner-private list if it exists on this PC.
         files = [self.deny_file]
@@ -278,16 +294,27 @@ class FreediveBridge:
             label = "window: " + n
             if label not in names:
                 names.append(label)
+        try:
+            self.reload_guard()
+        except Exception as e:
+            self.log(f"freedive guard reload error: {type(e).__name__}: {e}")
+        defaults = self.guard.default_rules()
+        owner = self.guard.owner_state()
         return {
             "ok": True,
             "loaded": bool(any(deny.get(k) for k in ("drives", "folders", "paths", "windows"))),
-            "static": ("Scope rule: FreeDive must not touch the places in your do-not-touch list for this PC. "
-                       "The list is shown when the page connects to the local server."),
+            "static": ("Scope rule: FreeDive must not touch the places on the built-in do-not-touch list "
+                       "or in your own list for this PC. The list is shown when the page connects to the local server."),
             "places": names,
             "drives": len(deny.get("drives") or []),
             "windows": len(deny.get("windows") or []),
-            "note": ("This site refuses any request that names these places. The list is enforced before every "
-                     "action by the bridge, the service and the helper; it is a text match, not a lock."),
+            "note": ("This site refuses any request that names these places. The built-in default rules "
+                     "cannot be removed or weakened; your own entries only add protection. No allow entries exist."),
+            "defaults": defaults,
+            "default_count": len(defaults),
+            "defaults_error": self.guard.defaults_error,
+            "owner": owner,
+            "owner_errors": list(owner.get("errors") or []),
         }
 
     def denied(self, text):
@@ -372,11 +399,24 @@ class FreediveBridge:
         except Exception:
             return {"ok": False, "error": "FreeDive is off: the FreeDive service is not running."}
 
-    def _current_window(self):
+    def _current_window_info(self):
         res = self._service_call("GET", "/window")
         if isinstance(res, dict) and res.get("ok") is True:
-            return str(res.get("window") or "")
-        return ""
+            return {"title": str(res.get("window") or ""), "process": str(res.get("process") or ""),
+                    "pid": res.get("pid"), "exe_path": str(res.get("exe_path") or ""),
+                    "elevated": bool(res.get("elevated"))}
+        return {"title": "", "process": "", "pid": None, "exe_path": "", "elevated": False}
+
+    def _current_window(self):
+        return self._current_window_info().get("title") or ""
+
+    def _guard_refusal(self, decision, chat_id, name, detail, win=""):
+        """Log one guard refusal row (guard log) and return the tool result."""
+        err = decision.message
+        self._log_action(chat_id, name, detail, win, False, "refused", err[:200])
+        self._emit_usage(name, detail, False)
+        return {"ok": False, "error": err, "rule_id": decision.rule_id,
+                "rule_ids": list(decision.rule_ids), "blocked_path": decision.resolved or decision.normalised}
 
     # ---------- action log, usage, shots ----------
     @staticmethod
@@ -690,11 +730,43 @@ class FreediveBridge:
             self._log_action(chat_id, name, detail, self._current_window(), False, "read_only", READ_ONLY_ERROR)
             self._emit_usage(name, detail, False)
             return {"ok": False, "error": READ_ONLY_ERROR, "read_only": True}
-        win = self._current_window()
+        win_info = self._current_window_info()
+        win = str(win_info.get("title") or "")
         if self.window_blocked(win):
             self._log_action(chat_id, name, detail, win, False, "refused", WINDOW_BLOCK_ERROR)
             self._emit_usage(name, detail, False)
             return {"ok": False, "error": WINDOW_BLOCK_ERROR, "window": win, "blocked_window": True}
+        # Pass 110b: built-in default window rules (by process and PID) and owner entries.
+        try:
+            wdec = self.guard.check_window(title=win, process=win_info.get("process") or "",
+                                           pid=win_info.get("pid"), exe_path=win_info.get("exe_path") or "",
+                                           elevated=bool(win_info.get("elevated")), action=name,
+                                           feature="Computer Use")
+            if wdec.blocked:
+                out = self._guard_refusal(wdec, chat_id, name, detail, win)
+                out["window"] = win
+                out["blocked_window"] = True
+                return out
+            # Pass 110b: opening a protected path or protected program is refused before anything runs.
+            if name == "freedive_open":
+                target = str(args.get("target") or args.get("app") or args.get("url") or "").strip()
+                if target and not target.lower().startswith(("http://", "https://")):
+                    tdec = self.guard.check_action_text(target, action="open target", feature="Computer Use")
+                    if not tdec.blocked:
+                        tdec = self.guard.check_path(target, action="open target", feature="Computer Use", log=False) \
+                            if (re.match(r"^[A-Za-z]:", target) or target.startswith("\\\\") or "\\" in target) else tdec
+                    if tdec.blocked:
+                        return self._guard_refusal(tdec, chat_id, name, detail, win)
+                    pdec = self.guard.check_window(title="", process=target, action="open target",
+                                                   feature="Computer Use", log=False)
+                    if pdec.blocked:
+                        self.guard.log_refusal(pdec)
+                        return self._guard_refusal(pdec, chat_id, name, detail, win)
+        except Exception as e:
+            self.log(f"freedive guard error: {type(e).__name__}: {e}")
+            err = f"Blocked by Do-Not-Touch guard: the check failed closed ({type(e).__name__}). No action was started."
+            self._log_action(chat_id, name, detail, win, False, "refused", err)
+            return {"ok": False, "error": err}
         if name in ACTING_TOOLS:
             if self.require_whole and not self.state.get("whole_screen_consent"):
                 err = ("whole-screen consent is not on. Turn on FreeDive again and tick the "
@@ -772,11 +844,32 @@ class FreediveBridge:
             self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, "", False,
                              "read_only", READ_ONLY_ERROR)
             return {"ok": False, "error": READ_ONLY_ERROR, "read_only": True}
-        win = self._current_window()
+        win_info = self._current_window_info()
+        win = str(win_info.get("title") or "")
         if self.window_blocked(win):
             self._log_action(rec.get("chat_id") or "", rec.get("tool") or "", detail, win, False,
                              "refused", WINDOW_BLOCK_ERROR)
             return {"ok": False, "error": WINDOW_BLOCK_ERROR, "window": win}
+        try:
+            wdec = self.guard.check_window(title=win, process=win_info.get("process") or "",
+                                           pid=win_info.get("pid"), exe_path=win_info.get("exe_path") or "",
+                                           elevated=bool(win_info.get("elevated")),
+                                           action=rec.get("tool") or "window action",
+                                           feature="Computer Use")
+            if wdec.blocked:
+                out = self._guard_refusal(wdec, rec.get("chat_id") or "", rec.get("tool") or "", detail, win)
+                out["window"] = win
+                return out
+            if rec.get("tool") == "freedive_open":
+                target = str(args.get("target") or args.get("app") or args.get("url") or "").strip()
+                if target and not target.lower().startswith(("http://", "https://")):
+                    tdec = self.guard.check_action_text(target, action="open target", feature="Computer Use")
+                    if tdec.blocked:
+                        return self._guard_refusal(tdec, rec.get("chat_id") or "", rec.get("tool") or "", detail, win)
+        except Exception as e:
+            self.log(f"freedive guard error: {type(e).__name__}: {e}")
+            err = f"Blocked by Do-Not-Touch guard: the check failed closed ({type(e).__name__}). No action was started."
+            return {"ok": False, "error": err}
         if not self._note_step(rec.get("chat_id") or ""):
             return self._step_limit_result(rec.get("chat_id") or "", rec.get("tool") or "", detail, win)
         res = self._service_call("POST", f"/tools/{rec['tool']}", args)

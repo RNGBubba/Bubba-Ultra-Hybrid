@@ -3141,6 +3141,23 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
 .setting-list-item { flex: 1 1 auto; min-width: 120px; padding: 4px 6px; border: 1px solid var(--line); background: var(--field); color: var(--ink); font: inherit; }
 .setting-list-add { align-self: flex-start; }
 .settings-appearance { margin-bottom: 14px; }
+.settings-scope { margin-bottom: 14px; }
+.settings-scope h4 { margin: 12px 0 6px; font-size: 13px; }
+.settings-scope h5 { margin: 8px 0 4px; font-size: 12px; color: var(--ink-muted, inherit); }
+.scope-defaults { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow: auto; padding-right: 4px; }
+.scope-group { display: flex; flex-direction: column; gap: 4px; }
+.scope-rule { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 8px; align-items: baseline; padding: 5px 7px; border: 1px solid var(--line, #ccc); border-radius: 6px; }
+.scope-rule-id { font-weight: 600; }
+.scope-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line, #ccc); white-space: nowrap; }
+.scope-badge.is-owner { border-color: var(--accent, #b34); }
+.scope-reason { grid-column: 1 / -1; }
+.scope-targets { grid-column: 1 / -1; font-size: 11px; opacity: .8; overflow-wrap: anywhere; }
+.scope-add-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.scope-add-row input[type="text"] { flex: 1 1 260px; min-width: 180px; }
+.scope-owner-list { display: flex; flex-direction: column; gap: 4px; }
+.scope-owner-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.scope-errors { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--danger, #b00); border-radius: 6px; }
+.scope-error-line { margin: 0 0 4px; }
 .theme-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .theme-preview { border: 1px solid var(--line); padding: 10px; margin: 8px 0; background: var(--sheet); }
 .theme-preview-title { margin: 0 0 6px; color: var(--muted); font-size: 0.85rem; }

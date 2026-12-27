@@ -323,6 +323,10 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Unsigned installer | An installer with no code-signing certificate. Download it only from the official release page. |
 | Scheduled routine | A saved FreeDive request that runs by itself at a set time while the FreeDive window is open. |
 | Scope rule (FreeDive) | The site rule for the FreeDive deny list: requests must not touch the places the user listed for this PC (empty by default). The bridge refuses requests that name them; FreeDive itself has no folder lock. |
+| Do-not-touch default list | The built-in list that ships inside BubbaAI in `config/computer-scope-defaults.json` and cannot be removed or weakened by the owner or the AI. It holds path, shell command, window, hotkey and clipboard rules; the owner's own `config/computer-scope.json` entries only add to it. See [[Do-Not-Touch List]]. |
+| Do-not-touch guard | The code in `scripts/do_not_touch.py` that checks every path, command and window before any action reaches Windows or the helper. If the default file is missing or invalid it fails closed and blocks. |
+| Rule ID | The short code in a refusal message, for example `DEF-SYS32`, `SHP-POWER` or `WIN-REGEDIT`, naming the rule that stopped the action. |
+| Resolved path | The real full path after expanding short 8.3 names, trailing dots and spaces, links, junctions and namespace prefixes. A refusal message shows it. |
 | Approval mode (FreeDive) | Ask (every action waits for Keep), ask once per kind per chat, or auto. The site defaults to ask. |
 | Bridge service (FreeDive) | The local service on a guarded loopback port that runs the helper and owns the off-by-default toggle, consent, deny list and approvals. |
 | Fake helper | A test stand-in for FreeDive that has no screen and no real input. It proves the wrapper without touching the desktop. |

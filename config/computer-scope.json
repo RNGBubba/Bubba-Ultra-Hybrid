@@ -1,7 +1,9 @@
 {
-  "_comment": "Optional per-user do-not-touch list for computer use on this PC. Empty by default. Edit here or in Settings. drives are path prefixes (write a drive letter and a colon), folders match by folder name, paths match by full path, windows match the current window title, case-insensitive. Nothing is hardcoded: only the entries you add are blocked.",
+  "_comment": "Optional per-user do-not-touch entries for computer use and coding on this PC. This owner file ships empty and only adds protection; it can never remove or weaken the built-in default rules in config/computer-scope-defaults.json. Edit here or in Settings. drives are path prefixes (write a drive letter and a colon), folders and pathPatterns match a whole folder name on any fixed drive, paths match by full path, windows match part of the window title, processes match a process name or path, case-insensitive. There are no allow entries.",
   "drives": [],
   "folders": [],
   "paths": [],
-  "windows": []
+  "pathPatterns": [],
+  "windows": [],
+  "processes": []
 }

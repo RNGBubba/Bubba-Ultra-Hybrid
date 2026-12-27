@@ -16,6 +16,7 @@ required for a local server and a key is never logged.
 import copy
 import json
 import os
+import re
 import shutil
 import socket
 from datetime import datetime
@@ -26,7 +27,7 @@ from token_counter import default_usage_dir  # noqa: F401  (kept close to data p
 
 SECTIONS = ("General", "Models", "Endpoints", "Chat", "Coding", "Agents", "Tools",
             "Memory", "Missions", "Benchmarks", "Fine-Tune", "Backups", "Advanced")
-SKIP_FILES = {"serving-auth.json", "llama-swap.runtime.yaml"}
+SKIP_FILES = {"serving-auth.json", "llama-swap.runtime.yaml", "computer-scope-defaults.json"}
 SKIP_KEYS = {"_comment", "_auto_merge_comment", "_memory_service_comment"}
 ENUMS = {
     "defaultAcceptanceMode": ("ask", "ask_once", "auto"),
@@ -133,7 +134,8 @@ LABELS = {
     "maxShotsPerChat": "Most screenshots kept per chat",
     "minShotIntervalS": "Seconds between screenshots",
     "drives": "Blocked drives", "folders": "Blocked folder names", "paths": "Blocked full paths",
-    "windows": "Blocked window titles",
+    "windows": "Blocked window titles", "pathPatterns": "Blocked folder name patterns",
+    "processes": "Blocked process names",
     "missionSoftCapSteps": "Mission soft step cap",
     "missionExtraSteps": "Extra mission steps after the soft cap",
     "missionHardCapSteps": "Mission hard step cap",
@@ -178,6 +180,11 @@ HELPS = {
     "maxShotsPerChat": "Most screenshots kept for one chat; older ones are deleted first.",
     "minShotIntervalS": "Least time in seconds between two screenshots in one chat (0 means no wait).",
     "windows": "Window titles your do-not-touch list blocks; a match is refused before any action.",
+    "pathPatterns": "Whole folder names your do-not-touch list blocks on any fixed drive.",
+    "processes": "Process names or paths your do-not-touch list blocks; a window from that process is refused.",
+    "drives": "Drives your do-not-touch list blocks, each written as a letter and a colon.",
+    "folders": "Folder names your do-not-touch list blocks.",
+    "paths": "Full paths your do-not-touch list blocks.",
     "database": "Path to the local database or data folder, relative to the main folder.",
     "root": "Main folder that the other folders are relative to.",
 }
@@ -342,6 +349,8 @@ PLAIN_HELP = {
     "minShotIntervalS": "Least time in seconds between two screenshots in one chat (0 means no wait).",
     "readOnlyMode": "When on, BubbaAI may look and read the screen but never click or type.",
     "windows": "Window titles your do-not-touch list blocks; a match is refused before any action.",
+    "pathPatterns": "Whole folder names your do-not-touch list blocks on any fixed drive.",
+    "processes": "Process names or paths your do-not-touch list blocks; a window from that process is refused.",
     "maxShotBytes": "Largest screenshot file kept, in bytes.",
     "maxTurns": "Most turns one FreeDive task may take.",
     "maxTypeChars": "Most characters typed in one action.",
@@ -479,6 +488,20 @@ def _default_section(file, key):
     return "Advanced"
 
 
+def _valid_owner_drive(value):
+    s = str(value or "").strip()
+    return bool(re.fullmatch(r"[A-Za-z]:\\?", s))
+
+
+def _valid_owner_path(value):
+    s = str(value or "").strip()
+    if not s or "\x00" in s:
+        return False
+    if re.match(r"^[A-Za-z]:[\\/]", s) or s.startswith("\\\\") or s.startswith("//"):
+        return True
+    return bool(re.match(r"^%[^%]+%[\\/]", s))
+
+
 def _is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
@@ -562,10 +585,27 @@ def validate_value(file, key, value, original=None):
         if (not isinstance(value, list) or not value
                 or not all(_is_int(x) and 1 <= x <= 65535 for x in value)):
             return "port candidates must be a list of port numbers"
-    if file == "computer-scope.json" and last in ("drives", "folders", "paths", "windows"):
+    if file == "computer-scope.json" and last in ("drives", "folders", "paths", "windows",
+                                                    "pathPatterns", "processes", "windowsBoth"):
         if (not isinstance(value, list)
                 or not all(isinstance(x, str) and x.strip() for x in value)):
             return f"{last} must be a list of non-empty text items"
+        if last == "drives":
+            bad = [x for x in value if not _valid_owner_drive(x)]
+            if bad:
+                return "drives must each be a drive letter and a colon, such as D:"
+        if last in ("folders", "pathPatterns"):
+            bad = [x for x in value if any(c in x for c in "\\/:*?\"<>|")]
+            if bad:
+                return f"{last} must hold plain folder names only; add a full path under paths instead"
+        if last == "paths":
+            bad = [x for x in value if not _valid_owner_path(x)]
+            if bad:
+                return "paths must each be a full path or start with an environment variable such as %USERPROFILE%"
+        if last == "processes":
+            bad = [x for x in value if any(c in x for c in '\x00/\\') and not x.strip()]
+            if bad:
+                return "processes must hold process names or paths"
     if isinstance(original, bool):
         if not isinstance(value, bool):
             return f"{_human_key(key)} must be true or false"

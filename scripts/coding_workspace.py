@@ -43,6 +43,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+import do_not_touch as dnt
+
 VERSION = 1
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "coding.json"
 # Every byte-size, count and timeout number for the coding workspace lives in
@@ -571,6 +573,12 @@ class CodingWorkspace:
         # Pass 104: FreeDive approval hooks set by the website service.
         self.freedive_apply = None
         self.freedive_undo = None
+        # Pass 110b: built-in do-not-touch guard before every file action.
+        self.guard = dnt.DoNotTouchGuard(
+            root=self.root,
+            defaults_path=self.root / "config" / "computer-scope-defaults.json",
+            owner_path=self.root / "config" / "computer-scope.json",
+            log_path=self.data_dir / "safety" / "do-not-touch-log.jsonl")
 
     # ---------- storage helpers ----------
 
@@ -638,7 +646,11 @@ class CodingWorkspace:
         root = Path(str(project["path"]))
         if not root.is_dir():
             raise ValueError(f"project folder is missing on disk: {root}")
-        return Path(os.path.realpath(str(root)))
+        real_root = Path(os.path.realpath(str(root)))
+        dec = self.guard.check_path(str(real_root), action="open project folder", feature="Coding")
+        if dec.blocked:
+            raise ValueError(dec.message)
+        return real_root
 
     # ---------- path safety ----------
 
@@ -699,6 +711,11 @@ class CodingWorkspace:
         real_str = os.path.realpath(str(lexical))
         if not self._inside(real_str, str(root)):
             raise ValueError(f"path is outside the project folder: {rel}")
+        # Pass 110b: check the raw path, the real path and any link target before the action.
+        for check in (str(lexical), str(real_str)):
+            dec = self.guard.check_path(check, action="access file", feature="Coding")
+            if dec.blocked:
+                raise ValueError(dec.message)
         # A parent segment that is a symlink leaving the project is caught by the realpath check above.
         return lexical, Path(real_str), "/".join(parts)
 
@@ -1060,6 +1077,9 @@ class CodingWorkspace:
             target = parent_real / name
             if not self._inside(str(target), str(self._project_root(project))):
                 raise ValueError("new path must stay inside the project folder")
+            dec = self.guard.check_path(str(target), action="create entry", feature="Coding")
+            if dec.blocked:
+                raise ValueError(dec.message)
             rel = f"{parent_rel}/{name}" if parent_rel else name
             if os.path.exists(target) or os.path.islink(target):
                 raise ValueError(f"already exists: {rel}")
@@ -1090,6 +1110,9 @@ class CodingWorkspace:
             target = lexical.with_name(new_name)
             if os.path.lexists(str(target)):
                 raise ValueError(f"already exists: {new_name}")
+            dec = self.guard.check_path(str(target), action="rename entry", feature="Coding")
+            if dec.blocked:
+                raise ValueError(dec.message)
             os.rename(str(lexical), str(target))
             parent_rel = rel.rsplit("/", 1)[0] if "/" in rel else ""
             new_rel = f"{parent_rel}/{new_name}" if parent_rel else new_name

@@ -342,11 +342,15 @@ class FreediveService:
                 "message": "FreeDive stopped." + (f" Released: {', '.join(r for r in released if r)}." if released else "")}
 
     def current_window(self):
-        """Return the focused window title from the helper. No input and no picture."""
+        """Return the focused window title, process, path, PID and elevation. No input and no picture."""
         reply = self._call_helper({"op": "window"})
         if not reply.get("ok"):
             return {"ok": False, "window": "", "error": reply.get("error") or "FreeDive is off: the helper did not answer."}
-        return {"ok": True, "window": str(reply.get("window") or "")}
+        out = {"ok": True, "window": str(reply.get("window") or "")}
+        for key in ("process", "pid", "exe_path", "elevated"):
+            if key in reply:
+                out[key] = reply.get(key)
+        return out
 
     def _idle_loop(self):
         while not self._stop_evt.wait(1.0):

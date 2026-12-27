@@ -44,7 +44,7 @@ def main():
             log({"op": "ping"})
             return {"ok": True, "helper": "freedive-fake-helper", "version": "0.6.2", "pid": os.getpid()}
         if op == "window":
-            # Window title only; not logged so action-count checks stay clean.
+            # Window title, process and PID; not logged so action-count checks stay clean.
             title = os.environ.get("FREEDIVEFAKE_WINDOW") or "Fake Test Window"
             wf = os.environ.get("FREEDIVEFAKE_WINDOW_FILE") or ""
             if wf:
@@ -54,7 +54,24 @@ def main():
                         title = text
                 except Exception:
                     pass
-            return {"ok": True, "window": title, "fake": True}
+            info = {"process": "", "pid": None, "exe_path": "", "elevated": False}
+            pf = os.environ.get("FREEDIVEFAKE_PROCESS_FILE") or ""
+            if pf:
+                try:
+                    raw = json.loads(Path(pf).read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        for key in ("process", "pid", "exe_path", "elevated", "window"):
+                            if key in raw:
+                                if key == "window":
+                                    if raw.get(key):
+                                        title = str(raw.get(key))
+                                else:
+                                    info[key] = raw.get(key)
+                except Exception:
+                    pass
+            out = {"ok": True, "window": title, "fake": True}
+            out.update(info)
+            return out
         if op == "shot":
             log({"op": "shot", "max_edge": req.get("max_edge")})
             return {"ok": True, "jpeg_b64": base64.b64encode(TINY_JPEG).decode("ascii"),
@@ -84,6 +101,8 @@ def main():
             held.clear()
             log({"op": "stop", "released": released})
             return {"ok": True, "stopped": True, "released": released, "confirmed": True, "fake": True}
+        if op == "window_extras":
+            return handle({"op": "window"})
         if op == "lines":
             lines = req.get("lines") or []
             log({"op": "lines", "lines": lines})
