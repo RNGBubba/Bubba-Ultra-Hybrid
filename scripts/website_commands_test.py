@@ -9,8 +9,9 @@ removed at the end.
 
 Checks:
   - Quick Prompts is gone from the page, styles and script;
-  - slash command menu core in Node (open on "/", filter, arrows, Enter run/fill,
-    Tab complete, Esc close, no match, argument fill, leading only, mid-message never runs);
+  - slash command     menu core in Node (open on "/", filter, arrows, Enter run/fill,
+    Tab complete, Esc close, no match falls through to a plain message, argument fill,
+    leading only, mid-message never runs);
   - command files: eight built-ins with real work, built-in delete refused, custom
     command saved as markdown, reloaded by a fresh service and by hand-dropped file, deleted;
   - Tools All and new Auto: Auto always memory + graph, J-Space joins for earlier steps
@@ -316,7 +317,7 @@ out.tab_completes = r.handled && r.complete === '/rename ';
 r = ctx.cmdKeyResult('Escape', {value:'/pl', commands:list, active:0});
 out.escape_closes = r.handled && r.close === true;
 r = ctx.cmdKeyResult('Enter', {value:'/zzz', commands:list, active:-1});
-out.no_match_enter_no_run = r.handled && !r.run && !r.fill;
+out.no_match_enter_no_run = !r.handled && !r.run && !r.fill && !r.complete && !r.skill;
 let lead = ctx.cmdLeading('/plan ship it');
 out.leading_name_args = lead && lead.name === 'plan' && lead.args === 'ship it';
 out.leading_mid_message_null = ctx.cmdLeading('please /new') === null;
@@ -541,6 +542,17 @@ def main():
            and "tidy" not in [x.get("name") for x in rows4]
            and "by-hand" not in [x.get("name") for x in rows4]
            and [x.get("name") for x in rows4] == BUILTINS, {"names": [x.get("name") for x in rows4]})
+        # Pass 122: pass 118 made unknown slash commands go as plain messages.
+        # Prove the live chat route accepts one instead of running a command.
+        FakeModel.calls = []
+        FakeModel.script = [{"content": "Plain slash reply."}]
+        st_us, rep_us = c.post("/api/chat", {"message": "/zzz not a command", "model": "bubba-4b",
+                                            "tool": "none", "reasoning": "auto"})
+        sent_us = FakeModel.calls[-1]["body"] if FakeModel.calls else {}
+        ck(checks, "unknown_slash_message_plain_chat",
+           st_us == 200 and rep_us.get("reply") == "Plain slash reply."
+           and "/zzz not a command" in json.dumps(sent_us, ensure_ascii=False),
+           {"status": st_us, "reply": rep_us.get("reply"), "sent": str(sent_us)[:300]})
 
         # ---------- Tools: Auto and All in 02 Chat ----------
         FakeModel.calls = []
