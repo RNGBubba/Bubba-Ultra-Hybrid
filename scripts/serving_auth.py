@@ -31,7 +31,7 @@ AUTH_FILENAME = "serving-auth.json"
 RUNTIME_FILENAME = "llama-swap.runtime.yaml"
 FORMAT = "bubba-serving-auth-v1"
 KEY_RE = re.compile(r"^sk-[0-9a-f]{32}$")
-KEY_NEXT_STEP = ("Open the 03 Models tab and turn the API key switch off and on again "
+KEY_NEXT_STEP = ("Open the 04 Models tab and turn the API key switch off and on again "
                  "(or press Stop serving then Start serving), so the site and serving use the same key.")
 
 

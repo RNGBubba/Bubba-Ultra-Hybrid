@@ -58,6 +58,8 @@ Read in this order:
   - [[Own Trainer Design]]
   - [[Trainer Sidecars Design]]
   - [[Trainer Sidecars Build]]
+  - [[Chat Model Choice Votes Panels]]
+  - [[Coding Workspace]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

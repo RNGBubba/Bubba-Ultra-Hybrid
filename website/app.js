@@ -31,7 +31,7 @@ const SERVICE_META = {
   }
 };
 
-const TABS = ['overview', 'chat', 'models', 'services', 'graph', 'folders', 'finetune', 'benchmarks'];
+const TABS = ['overview', 'chat', 'coding', 'models', 'services', 'graph', 'folders', 'finetune', 'benchmarks'];
 const DEFAULT_TAB = 'overview';
 
 const state = {
@@ -187,6 +187,7 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
     }
     if (panel) panel.hidden = !on;
   }
+  if (name === 'coding' && typeof cwOnShow === 'function') cwOnShow();
   const skip = $('.skip-link');
   if (skip) skip.setAttribute('href', '#' + name);
   const want = '#' + name;
@@ -5051,12 +5052,1348 @@ function bindEvents() {
   if (dgRefreshBtn) dgRefreshBtn.addEventListener('click', () => loadDiagBench(true));
 }
 
+/* ---------------- Coding workspace (pass 98) ---------------- */
+
+const CW_ICONS = {
+  chevronRight: '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  chevronDown: '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  folder: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14V13H2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+  folderOpen: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 4h4l1.5 1.5H13V7H4.2L2.4 13H2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M4.2 7H14l-1.7 6H2.4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+  file: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2h5l3 3v9H4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2v3h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+  filePlus: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 2h5l3 3v9H4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 7.5v4M6 9.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  folderPlus: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14V13H2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 7v4M6 9h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  pencil: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 13l1-3 7-7 2 2-7 7Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+  trash: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 5h10M6 5V3h4v2M5 5l.7 8h4.6L11 5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>'
+};
+
+const CW_TYPE = {
+  py: 'Python', pyw: 'Python', js: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', jsx: 'JavaScript',
+  ts: 'TypeScript', tsx: 'TypeScript', json: 'JSON', jsonl: 'JSON lines', md: 'Markdown', markdown: 'Markdown',
+  txt: 'Text', html: 'HTML', htm: 'HTML', css: 'CSS', svg: 'SVG', xml: 'XML', yaml: 'YAML', yml: 'YAML',
+  toml: 'TOML', ini: 'INI', cfg: 'Config', sh: 'Shell script', cmd: 'Command script', bat: 'Command script',
+  ps1: 'PowerShell script', sql: 'SQL', c: 'C', h: 'C', cpp: 'C++', hpp: 'C++', cs: 'C#', java: 'Java',
+  go: 'Go', rs: 'Rust', rb: 'Ruby', php: 'PHP', lua: 'Lua'
+};
+const CW_ENC = new TextEncoder();
+
+const CW = {
+  inited: false,
+  loaded: false,
+  projects: [],
+  current: null,
+  tree: [],
+  flat: [],
+  expanded: new Set(),
+  showHidden: false,
+  openTabs: [],
+  active: '',
+  cm: null,
+  cmMode: 'none',
+  sidebarWidth: 260,
+  sidebarCollapsed: false,
+  sideTool: 'files',
+  searchMode: 'files',
+  nameResults: [],
+  nameSel: 0,
+  nameSeq: 0,
+  nameAbort: null,
+  nameTimer: null,
+  contentSeq: 0,
+  contentAbort: null,
+  contentBusy: false,
+  findMatches: [],
+  findPos: -1,
+  prompt: null,
+  confirm: null,
+  saveTimer: null,
+  treeFocus: '',
+  statusNote: '',
+  defaultParent: ''
+};
+
+function cwEl(id) { return document.getElementById(id); }
+function cwPost(path, body, extra = {}) {
+  return fetchJson('/api/coding/' + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+    ...extra
+  });
+}
+function cwBaseName(path) { return String(path || '').split('/').pop(); }
+function cwDirName(path) { const p = String(path || ''); const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i + 1); }
+function cwTypeLabel(path) {
+  const base = cwBaseName(path);
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0) return 'File';
+  return CW_TYPE[base.slice(dot + 1).toLowerCase()] || 'Text';
+}
+function cwSetNote(text) {
+  CW.statusNote = text || '';
+  const n = cwEl('cw-status-note');
+  if (n) n.textContent = text || '';
+}
+function cwMsg(target, text, cls = '') {
+  const n = typeof target === 'string' ? cwEl(target) : target;
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'cw-note' + (cls ? ' ' + cls : '');
+}
+function cwSetEmptyText(text) { const p = cwEl('cw-editor-empty-text'); if (p) p.textContent = text; }
+
+/* ----- dialogs ----- */
+
+function cwShowDialog(id) {
+  const d = cwEl(id);
+  if (!d) return;
+  if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); }
+  else d.setAttribute('open', '');
+}
+function cwHideDialog(id) {
+  const d = cwEl(id);
+  if (!d) return;
+  if (typeof d.close === 'function' && d.open) d.close();
+  else d.removeAttribute('open');
+}
+function cwOpenPrompt(opts) {
+  CW.prompt = opts;
+  cwEl('cw-prompt-title').textContent = opts.title || 'Name';
+  cwEl('cw-prompt-text').textContent = opts.text || '';
+  cwEl('cw-prompt-label').textContent = opts.label || 'Name';
+  cwEl('cw-prompt-error').textContent = '';
+  cwEl('cw-prompt-ok').textContent = opts.okLabel || 'OK';
+  const input = cwEl('cw-prompt-input');
+  input.value = opts.value || '';
+  cwShowDialog('cw-prompt-dialog');
+  setTimeout(() => { try { input.focus(); input.select(); } catch (e) { /* focus is optional */ } }, 20);
+}
+async function cwPromptSubmit(ev) {
+  if (ev) ev.preventDefault();
+  const p = CW.prompt;
+  if (!p || !p.onOk) return;
+  const value = cwEl('cw-prompt-input').value;
+  const errBox = cwEl('cw-prompt-error');
+  errBox.textContent = '';
+  try {
+    const res = await p.onOk(value);
+    if (res !== false) { CW.prompt = null; cwHideDialog('cw-prompt-dialog'); }
+  } catch (e) {
+    errBox.textContent = (e && e.message) ? e.message : 'That did not work.';
+  }
+}
+function cwOpenConfirm(opts) {
+  CW.confirm = opts;
+  cwEl('cw-confirm-title').textContent = opts.title || 'Are you sure?';
+  cwEl('cw-confirm-text').textContent = opts.text || '';
+  const ok = cwEl('cw-confirm-ok');
+  ok.textContent = opts.okLabel || 'OK';
+  ok.className = 'btn btn-sm ' + (opts.danger === false ? 'btn-primary' : 'btn-danger');
+  cwShowDialog('cw-confirm-dialog');
+}
+async function cwConfirmOk() {
+  const c = CW.confirm;
+  if (!c || !c.onOk) return;
+  cwHideDialog('cw-confirm-dialog');
+  CW.confirm = null;
+  try { await c.onOk(); }
+  catch (e) { showToast(e && e.message ? e.message : 'That did not work.', true); }
+}
+function cwDirtyTabs() { return CW.openTabs.filter(t => t.dirty); }
+function cwGuardDirty(title, text, okLabel, cont) {
+  if (!cwDirtyTabs().length) { cont(); return; }
+  cwOpenConfirm({ title: title || 'Unsaved changes', text: text || 'Some open files have unsaved changes. Continue and lose them?', okLabel: okLabel || 'Continue', onOk: cont });
+}
+
+/* ----- projects ----- */
+
+function cwOnShow() {
+  if (!CW.inited) return;
+  if (!CW.loaded) cwLoadProjects();
+}
+async function cwLoadProjects(wantedId = '') {
+  try {
+    const res = await fetchJson('/api/coding/projects');
+    CW.projects = res.projects || [];
+    CW.loaded = true;
+    cwRenderProjects();
+    if (wantedId) {
+      const hit = CW.projects.find(p => p.id === wantedId);
+      if (hit) { await cwActivateProject(hit); return; }
+    }
+    if (!CW.current && CW.projects.length) await cwActivateProject(CW.projects[0]);
+    else if (!CW.current) { cwRenderTree(); cwRenderTabs(); cwAttachActive(); cwUpdateStatus(); }
+  } catch (e) {
+    cwMsg('cw-tree-note', 'Could not read projects: ' + (e.message || 'server error'), 'is-error');
+  }
+}
+function cwRenderProjects() {
+  const nameEl = cwEl('cw-project-name');
+  if (nameEl) nameEl.textContent = CW.current ? CW.current.name : 'No project';
+  const list = cwEl('cw-projects');
+  if (!list) return;
+  list.textContent = '';
+  if (!CW.projects.length) {
+    list.append(el('p', { class: 'cw-note' }, 'No projects yet. Press New project or Open folder.'));
+    return;
+  }
+  for (const p of CW.projects) {
+    const pick = el('button', {
+      class: 'cw-project-pick', type: 'button', role: 'option', title: p.path,
+      'aria-selected': CW.current && CW.current.id === p.id ? 'true' : 'false',
+      onclick: () => cwPickProject(p)
+    },
+      el('strong', {}, p.name + (p.exists === false ? ' (missing)' : '')),
+      el('small', {}, p.path));
+    const forget = el('button', {
+      class: 'cw-row-act', type: 'button', title: 'Forget this project (files stay)',
+      'aria-label': 'Forget project ' + p.name, html: CW_ICONS.trash,
+      onclick: (ev) => { ev.stopPropagation(); cwAskForget(p); }
+    });
+    list.append(el('div', { class: 'cw-project-item' }, pick, forget));
+  }
+}
+function cwToggleProjects(force) {
+  const list = cwEl('cw-projects');
+  const btn = cwEl('cw-project-toggle');
+  if (!list || !btn) return;
+  const show = typeof force === 'boolean' ? force : list.hidden;
+  list.hidden = !show;
+  btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+}
+function cwPickProject(p) {
+  cwToggleProjects(false);
+  if (CW.current && CW.current.id === p.id) return;
+  cwGuardDirty('Switch project?', 'Some open files have unsaved changes. Switch project and lose them?', 'Switch without saving',
+    () => { cwActivateProject(p); });
+}
+function cwDefaultParent() {
+  if (CW.current && CW.current.path) {
+    const p = CW.current.path.replace(/[\\/]+$/, '');
+    const i = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
+    if (i > 0) return p.slice(0, i);
+  }
+  return '';
+}
+async function cwActivateProject(p) {
+  CW.current = p;
+  CW.openTabs = [];
+  CW.active = '';
+  CW.tree = [];
+  CW.flat = [];
+  CW.expanded = new Set();
+  CW.nameResults = [];
+  CW.nameSeq += 1;
+  CW.contentSeq += 1;
+  if (CW.contentAbort) { try { CW.contentAbort.abort(); } catch (e) { /* already done */ } CW.contentAbort = null; }
+  CW.treeFocus = '';
+  cwEl('cw-name-results').textContent = '';
+  cwEl('cw-content-results').textContent = '';
+  cwEl('cw-name-input').value = '';
+  cwEl('cw-content-note').className = 'cw-note';
+  cwEl('cw-content-note').textContent = 'Searches files in this project. Ignored folders are skipped.';
+  cwRenderProjects();
+  if (!p.exists) {
+    cwMsg('cw-tree-note', 'This project folder is missing on disk: ' + p.path, 'is-error');
+    cwRenderTree(); cwRenderTabs(); cwAttachActive(); cwUpdateStatus();
+    return;
+  }
+  try {
+    const st = await fetchJson('/api/coding/state?id=' + encodeURIComponent(p.id));
+    CW.sidebarWidth = typeof st.sidebarWidth === 'number' ? Math.max(200, Math.min(560, st.sidebarWidth)) : 260;
+    CW.sidebarCollapsed = !!st.sidebarCollapsed;
+    CW.showHidden = !!st.showHidden;
+    cwEl('cw-show-hidden').checked = CW.showHidden;
+    cwApplyLayout();
+    await cwReloadTree(true);
+    const tabs = Array.isArray(st.openTabs) ? st.openTabs : [];
+    const skipped = [];
+    for (const path of tabs) {
+      try { await cwOpenFile(path, { silent: true }); }
+      catch (e) { skipped.push(path); }
+    }
+    CW.active = (st.active && CW.openTabs.some(t => t.path === st.active)) ? st.active
+      : (CW.openTabs.length ? CW.openTabs[0].path : '');
+    cwRenderProjects();
+    cwRenderTabs();
+    cwAttachActive();
+    cwRenderTree();
+    cwUpdateStatus();
+    cwSetNote(skipped.length ? ('Skipped missing files: ' + skipped.join(', ')) : '');
+    if (!CW.openTabs.length) cwSetEmptyText('Pick a file in the tree, or search by name or content.');
+  } catch (e) {
+    showToast(e.message || 'Could not open the project', true);
+    cwMsg('cw-tree-note', 'Could not open the project: ' + (e.message || 'error'), 'is-error');
+  }
+}
+function cwAskForget(p) {
+  cwOpenConfirm({
+    title: 'Forget project?',
+    text: 'Remove "' + p.name + '" from the project list? The folder and its files are not touched.',
+    okLabel: 'Forget project',
+    onOk: async () => {
+      await cwPost('projects/forget', { id: p.id });
+      showToast('Project removed from the list. Files stay.');
+      if (CW.current && CW.current.id === p.id) {
+        CW.current = null;
+        CW.openTabs = [];
+        CW.active = '';
+        CW.tree = [];
+        CW.flat = [];
+        CW.expanded = new Set();
+        cwApplyLayout();
+        cwRenderTree(); cwRenderTabs(); cwAttachActive(); cwUpdateStatus();
+        cwSetEmptyText('Press New project or Open folder to start.');
+      }
+      await cwLoadProjects();
+    }
+  });
+}
+function cwApplyLayout() {
+  const ws = cwEl('coding-workspace');
+  const side = cwEl('cw-side');
+  if (!ws || !side) return;
+  ws.dataset.side = CW.sidebarCollapsed ? 'collapsed' : 'open';
+  ws.classList.toggle('side-collapsed', CW.sidebarCollapsed);
+  side.style.width = CW.sidebarWidth + 'px';
+  const expand = cwEl('cw-expand');
+  if (expand) expand.hidden = !CW.sidebarCollapsed;
+}
+function cwSaveStateSoon() {
+  clearTimeout(CW.saveTimer);
+  CW.saveTimer = setTimeout(() => { cwSaveState(); }, 350);
+}
+async function cwSaveState() {
+  if (!CW.current) return;
+  try {
+    await cwPost('state', {
+      id: CW.current.id,
+      openTabs: CW.openTabs.map(t => t.path),
+      active: CW.active || '',
+      sidebarWidth: CW.sidebarWidth,
+      sidebarCollapsed: CW.sidebarCollapsed,
+      showHidden: CW.showHidden
+    });
+  } catch (e) { /* project state is a convenience; a failed save does not stop editing */ }
+}
+
+/* ----- new project and open folder ----- */
+
+function cwOpenNewDialog() {
+  cwEl('cw-new-name').value = '';
+  cwEl('cw-new-parent').value = CW.defaultParent || cwDefaultParent();
+  cwEl('cw-new-error').textContent = '';
+  cwEl('cw-new-browser').hidden = true;
+  cwEl('cw-new-browser').textContent = '';
+  cwShowDialog('cw-new-dialog');
+  setTimeout(() => { try { cwEl('cw-new-name').focus(); } catch (e) { /* focus is optional */ } }, 20);
+}
+async function cwCreateProject() {
+  const err = cwEl('cw-new-error');
+  err.textContent = '';
+  const name = cwEl('cw-new-name').value;
+  const parent = cwEl('cw-new-parent').value;
+  if (!name.trim()) { err.textContent = 'Type a project name.'; return; }
+  if (!parent.trim()) { err.textContent = 'Pick a parent folder (press Browse).'; return; }
+  try {
+    const res = await cwPost('projects/create', { name, parent });
+    cwHideDialog('cw-new-dialog');
+    CW.defaultParent = parent.trim();
+    showToast('Project created: ' + res.project.name);
+    await cwLoadProjects(res.project.id);
+  } catch (e) { err.textContent = e.message || 'Could not create the project.'; }
+}
+function cwOpenOpenDialog() {
+  cwEl('cw-open-error').textContent = '';
+  cwEl('cw-open-path').value = CW.current ? CW.current.path : (CW.defaultParent || cwDefaultParent());
+  cwShowDialog('cw-open-dialog');
+  cwLoadPicker('cw-open-browser', cwEl('cw-open-path').value, cwEl('cw-open-path'), false);
+}
+async function cwOpenFolderAsProject() {
+  const err = cwEl('cw-open-error');
+  err.textContent = '';
+  const path = cwEl('cw-open-path').value.trim();
+  if (!path) { err.textContent = 'Type or pick a folder path.'; return; }
+  try {
+    const res = await cwPost('projects/open', { path });
+    cwHideDialog('cw-open-dialog');
+    showToast(res.reopened ? ('Reopened ' + res.project.name) : ('Opened ' + res.project.name));
+    await cwLoadProjects(res.project.id);
+  } catch (e) { err.textContent = e.message || 'Could not open the folder.'; }
+}
+function cwLoadPicker(boxId, path, inputEl, hideOnUse) {
+  const box = cwEl(boxId);
+  if (!box) return;
+  box.hidden = false;
+  const url = '/api/paths/browse' + (path ? '?path=' + encodeURIComponent(path) : '');
+  fetchJson(url).then(data => cwRenderPicker(boxId, data, inputEl, hideOnUse)).catch(e => {
+    box.textContent = '';
+    box.append(el('p', { class: 'cw-note is-error' }, e.message || 'Could not open the folder.'));
+  });
+}
+function cwRenderPicker(boxId, data, inputEl, hideOnUse) {
+  const box = cwEl(boxId);
+  if (!box) return;
+  box.textContent = '';
+  box.hidden = false;
+  const row = el('div', { class: 'cw-picker-row' },
+    el('button', {
+      class: 'btn btn-ghost btn-xs', type: 'button',
+      onclick: () => { if (inputEl) inputEl.value = data.path || ''; if (hideOnUse) box.hidden = true; }
+    }, 'Use this folder'),
+    data.parent ? el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => cwLoadPicker(boxId, data.parent, inputEl, hideOnUse) }, 'Up one level') : null
+  );
+  const pathLine = el('p', { class: 'cw-picker-path' }, data.path || '—');
+  const list = el('div', { class: 'cw-picker-list' });
+  for (const d of (data.drives || [])) list.append(el('button', { type: 'button', onclick: () => cwLoadPicker(boxId, d, inputEl, hideOnUse) }, 'Drive ' + d));
+  for (const f of (data.folders || [])) list.append(el('button', { type: 'button', onclick: () => cwLoadPicker(boxId, f.path, inputEl, hideOnUse) }, f.name + '/'));
+  if (!(data.drives || []).length && !(data.folders || []).length) {
+    list.append(el('span', { class: 'cw-note' }, 'No subfolders here. Press Use this folder to pick this one.'));
+  }
+  box.append(row, pathLine, list);
+}
+
+/* ----- file tree ----- */
+
+function cwFindNode(path, nodes = CW.tree) {
+  for (const n of nodes || []) {
+    if (n.path === path) return n;
+    if (n.children && n.children.length) {
+      const hit = cwFindNode(path, n.children);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+function cwTreeIndex() {
+  const rows = [];
+  const walk = (nodes, depth) => {
+    for (const n of nodes || []) {
+      rows.push({ node: n, depth });
+      if (n.type === 'dir' && !n.ignored && n.children && n.children.length && CW.expanded.has(n.path)) {
+        walk(n.children, depth + 1);
+      }
+    }
+  };
+  walk(CW.tree || [], 0);
+  CW.flat = rows;
+  return rows;
+}
+async function cwReloadTree(initial = false) {
+  if (!CW.current) { CW.tree = []; CW.flat = []; cwRenderTree(); return; }
+  try {
+    const res = await cwPost('tree', { id: CW.current.id, showHidden: CW.showHidden });
+    CW.tree = res.tree || [];
+    const note = cwEl('cw-tree-note');
+    if (res.truncated) cwMsg(note, res.message || 'Tree is truncated.', 'is-error');
+    else if (!initial) cwMsg(note, res.entries + ' entries' + (CW.showHidden ? ' (hidden shown)' : ''));
+    else cwMsg(note, '');
+    cwRenderTree();
+  } catch (e) {
+    cwMsg('cw-tree-note', e.message || 'Could not read the file tree.', 'is-error');
+  }
+}
+function cwFocusTreeRow(path) {
+  for (const node of $$('#cw-tree .cw-row')) {
+    if (node.dataset.path === path) { try { node.focus(); } catch (e) { /* focus is optional */ } return; }
+  }
+}
+function cwRenderTree() {
+  const box = cwEl('cw-tree');
+  if (!box) return;
+  box.textContent = '';
+  if (!CW.current) {
+    box.append(el('p', { class: 'cw-note cw-tree-empty' }, 'No project open yet.'));
+    return;
+  }
+  const rows = cwTreeIndex();
+  if (!rows.length) {
+    box.append(el('p', { class: 'cw-note cw-tree-empty' }, 'This folder is empty. Use + File or + Folder to add something.'));
+    return;
+  }
+  if (!CW.treeFocus || !rows.some(r => r.node.path === CW.treeFocus)) CW.treeFocus = rows[0].node.path;
+  for (const row of rows) {
+    const n = row.node;
+    const isDir = n.type === 'dir';
+    const expanded = isDir && !n.ignored && n.children && n.children.length && CW.expanded.has(n.path);
+    const hasKids = isDir && !n.ignored && n.children && n.children.length > 0;
+    const activeFile = !isDir && n.path === CW.active;
+    const cls = ['cw-row'];
+    if (isDir) cls.push('is-dir');
+    if (n.hidden) cls.push('is-hidden-file');
+    if (n.ignored) cls.push('is-ignored');
+    if (activeFile) cls.push('is-active');
+    if (n.path === CW.treeFocus) cls.push('is-focus');
+    const chevron = el('span', { class: 'cw-row-chevron', html: isDir ? (expanded ? CW_ICONS.chevronDown : (hasKids || n.ignored ? CW_ICONS.chevronRight : '')) : '' });
+    const icon = el('span', { class: 'cw-row-icon', html: isDir ? (expanded ? CW_ICONS.folderOpen : CW_ICONS.folder) : CW_ICONS.file });
+    const name = el('span', { class: 'cw-row-name' }, n.name + (isDir ? '/' : ''));
+    const badge = n.ignored ? el('span', { class: 'cw-row-badge' }, 'ignored') : (n.link ? el('span', { class: 'cw-row-badge' }, 'link') : null);
+    const acts = el('span', { class: 'cw-row-actions' });
+    if (isDir && !n.ignored) {
+      acts.append(
+        el('button', { class: 'cw-row-act', type: 'button', title: 'New file in ' + n.name, 'aria-label': 'New file in ' + n.name, html: CW_ICONS.filePlus, onclick: (ev) => { ev.stopPropagation(); cwPromptNewEntry(n.path, 'file'); } }),
+        el('button', { class: 'cw-row-act', type: 'button', title: 'New folder in ' + n.name, 'aria-label': 'New folder in ' + n.name, html: CW_ICONS.folderPlus, onclick: (ev) => { ev.stopPropagation(); cwPromptNewEntry(n.path, 'folder'); } })
+      );
+    }
+    acts.append(
+      el('button', { class: 'cw-row-act', type: 'button', title: 'Rename ' + n.name + ' (F2)', 'aria-label': 'Rename ' + n.name, html: CW_ICONS.pencil, onclick: (ev) => { ev.stopPropagation(); cwPromptRename(n); } }),
+      el('button', { class: 'cw-row-act', type: 'button', title: 'Delete ' + n.name + ' (Delete)', 'aria-label': 'Delete ' + n.name, html: CW_ICONS.trash, onclick: (ev) => { ev.stopPropagation(); cwConfirmDelete(n); } })
+    );
+    const rowEl = el('div', {
+      class: cls.join(' '), role: 'treeitem', 'aria-level': String(row.depth + 1),
+      'aria-expanded': isDir ? (expanded ? 'true' : 'false') : null,
+      'aria-selected': activeFile ? 'true' : 'false',
+      dataset: { path: n.path, type: n.type },
+      tabindex: n.path === CW.treeFocus ? '0' : '-1'
+    },
+      el('span', { class: 'cw-row-indent', style: 'width:' + (row.depth * 12) + 'px' }), chevron, icon, name, badge, acts);
+    rowEl.addEventListener('click', (ev) => { if (ev.target.closest('.cw-row-act')) return; cwTreeActivate(n); });
+    box.append(rowEl);
+  }
+}
+function cwTreeActivate(n) {
+  CW.treeFocus = n.path;
+  if (n.type === 'dir') {
+    if (n.ignored) { cwMsg('cw-tree-note', 'Ignored folder (node_modules, .git, __pycache__, .venv) is not walked.'); return; }
+    if (!n.children || !n.children.length) return;
+    if (CW.expanded.has(n.path)) CW.expanded.delete(n.path); else CW.expanded.add(n.path);
+    cwRenderTree();
+    cwFocusTreeRow(n.path);
+    return;
+  }
+  cwOpenFile(n.path).then(() => cwRenderTree()).catch(e => showToast(e.message || 'Could not open the file', true));
+}
+function cwTreeKeydown(ev) {
+  const rows = CW.flat;
+  if (!rows.length) return;
+  let idx = rows.findIndex(r => r.node.path === CW.treeFocus);
+  if (idx < 0) idx = 0;
+  const cur = rows[idx];
+  const move = (next) => {
+    ev.preventDefault();
+    const r = rows[Math.max(0, Math.min(rows.length - 1, next))];
+    CW.treeFocus = r.node.path;
+    cwRenderTree();
+    cwFocusTreeRow(CW.treeFocus);
+  };
+  if (ev.key === 'ArrowDown') { move(idx + 1); return; }
+  if (ev.key === 'ArrowUp') { move(idx - 1); return; }
+  if (ev.key === 'Home') { move(0); return; }
+  if (ev.key === 'End') { move(rows.length - 1); return; }
+  if (ev.key === 'ArrowRight') {
+    ev.preventDefault();
+    const n = cur.node;
+    if (n.type === 'dir' && !n.ignored && n.children && n.children.length) {
+      if (!CW.expanded.has(n.path)) { CW.expanded.add(n.path); cwRenderTree(); cwFocusTreeRow(n.path); }
+      else if (idx + 1 < rows.length && rows[idx + 1].depth > cur.depth) {
+        CW.treeFocus = rows[idx + 1].node.path;
+        cwRenderTree();
+        cwFocusTreeRow(CW.treeFocus);
+      }
+    }
+    return;
+  }
+  if (ev.key === 'ArrowLeft') {
+    ev.preventDefault();
+    const n = cur.node;
+    if (n.type === 'dir' && CW.expanded.has(n.path)) { CW.expanded.delete(n.path); cwRenderTree(); cwFocusTreeRow(n.path); }
+    else if (cur.depth > 0) {
+      for (let i = idx - 1; i >= 0; i--) {
+        if (rows[i].depth < cur.depth) { CW.treeFocus = rows[i].node.path; cwRenderTree(); cwFocusTreeRow(CW.treeFocus); break; }
+      }
+    }
+    return;
+  }
+  if (ev.key === 'Enter') { ev.preventDefault(); cwTreeActivate(cur.node); return; }
+  if (ev.key === 'F2') { ev.preventDefault(); cwPromptRename(cur.node); return; }
+  if (ev.key === 'Delete') { ev.preventDefault(); cwConfirmDelete(cur.node); return; }
+}
+
+/* ----- editor ----- */
+
+function cwInitEditor() {
+  if (CW.cmMode !== 'none') return;
+  const host = cwEl('cw-cm-host');
+  if (window.BubbaCM && typeof window.BubbaCM.create === 'function' && host) {
+    try {
+      CW.cm = window.BubbaCM.create({
+        parent: host,
+        doc: '',
+        lang: '',
+        onChange: (text) => cwEditorChanged(text),
+        onCursor: (info) => cwEditorCursor(info),
+        onSave: () => { cwSaveActive(); }
+      });
+      CW.cmMode = 'codemirror';
+      return;
+    } catch (e) { CW.cm = null; }
+  }
+  CW.cmMode = 'textarea';
+  const ta = cwEl('cw-textarea');
+  ta.addEventListener('input', () => { cwEditorChanged(ta.value); cwUpdateGutter(ta.value); });
+  ta.addEventListener('keydown', cwTextareaKeydown);
+  ta.addEventListener('keyup', cwTextareaCursor);
+  ta.addEventListener('click', cwTextareaCursor);
+  ta.addEventListener('select', cwTextareaCursor);
+  ta.addEventListener('scroll', () => { const g = cwEl('cw-gutter'); if (g) g.scrollTop = ta.scrollTop; });
+}
+function cwActiveTab() { return CW.openTabs.find(t => t.path === CW.active) || null; }
+function cwEditorChanged(text) {
+  const tab = cwActiveTab();
+  if (!tab) return;
+  tab.content = text;
+  if (CW.cmMode === 'codemirror' && CW.cm) tab.state = CW.cm.getState();
+  const dirty = text !== tab.saved;
+  if (dirty !== tab.dirty) { tab.dirty = dirty; cwUpdateDirtyMark(tab); cwUpdateToolbar(); }
+  tab.size = CW_ENC.encode(text).length;
+  cwUpdateStatus();
+}
+function cwEditorCursor(info) {
+  const tab = cwActiveTab();
+  if (!tab) return;
+  tab.cursor = { line: info.line || 1, col: info.col || 1 };
+  cwUpdateStatus();
+}
+function cwTextareaKeydown(ev) {
+  const ta = ev.target;
+  if (ev.key === 'Tab' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    ev.preventDefault();
+    ta.setRangeText('    ', ta.selectionStart, ta.selectionEnd, 'end');
+    ta.dispatchEvent(new Event('input'));
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === 's' || ev.key === 'S')) {
+    ev.preventDefault();
+    cwSaveActive();
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === 'f' || ev.key === 'F')) {
+    ev.preventDefault();
+    cwOpenFind();
+    return;
+  }
+  if (ev.key === 'Escape' && !cwEl('cw-findbar').hidden) { ev.preventDefault(); cwCloseFind(); }
+}
+function cwTextareaCursor() {
+  const tab = cwActiveTab();
+  if (!tab) return;
+  if (CW.cmMode === 'codemirror') return;
+  const ta = cwEl('cw-textarea');
+  const pos = ta.selectionStart || 0;
+  const before = ta.value.slice(0, pos);
+  const line = before.split('\n').length;
+  const lastNl = before.lastIndexOf('\n');
+  const col = pos - lastNl;
+  tab.cursor = { line, col };
+  cwUpdateStatus();
+}
+function cwUpdateGutter(text) {
+  const g = cwEl('cw-gutter');
+  if (!g) return;
+  const lines = String(text || '').split('\n').length;
+  let s = '';
+  for (let i = 1; i <= lines; i++) s += i + '\n';
+  g.textContent = s;
+}
+function cwUpdateDirtyMark(tab) {
+  for (const node of $$('#cw-tabs .cw-tab')) {
+    if (node.dataset.path !== tab.path) continue;
+    const dot = node.querySelector('.cw-tab-dirty');
+    if (dot) dot.hidden = !tab.dirty;
+    node.title = tab.path + (tab.dirty ? ' (unsaved changes)' : '');
+  }
+}
+function cwUpdateToolbar() {
+  const tab = cwActiveTab();
+  const pathEl = cwEl('cw-editor-path');
+  const dirty = cwEl('cw-editor-dirty');
+  if (pathEl) pathEl.textContent = tab ? tab.path : 'No file open';
+  if (dirty) dirty.hidden = !(tab && tab.dirty);
+  const save = cwEl('cw-save');
+  if (save) save.disabled = !tab;
+}
+function cwUpdateStatus() {
+  const tab = cwActiveTab();
+  const pathEl = cwEl('cw-status-path');
+  const posEl = cwEl('cw-status-pos');
+  const sizeEl = cwEl('cw-status-size');
+  const typeEl = cwEl('cw-status-type');
+  if (!pathEl) return;
+  if (!tab) {
+    pathEl.textContent = 'No file open';
+    pathEl.title = '';
+    posEl.textContent = 'Ln 1, Col 1';
+    sizeEl.textContent = '';
+    typeEl.textContent = '';
+    return;
+  }
+  pathEl.textContent = tab.path;
+  pathEl.title = CW.current ? (CW.current.path.replace(/[\\/]+$/, '') + '\\' + tab.path.replace(/\//g, '\\')) : tab.path;
+  posEl.textContent = 'Ln ' + (tab.cursor.line || 1) + ', Col ' + (tab.cursor.col || 1);
+  sizeEl.textContent = fmtBytes(tab.size || 0);
+  typeEl.textContent = tab.type || cwTypeLabel(tab.path);
+}
+function cwRenderTabs() {
+  const box = cwEl('cw-tabs');
+  if (!box) return;
+  box.textContent = '';
+  if (!CW.openTabs.length) {
+    box.append(el('span', { class: 'cw-tabs-empty' }, CW.current ? 'No open files' : 'No project open'));
+    return;
+  }
+  for (const tab of CW.openTabs) {
+    const name = cwBaseName(tab.path);
+    const active = tab.path === CW.active;
+    const tabEl = el('div', {
+      class: 'cw-tab', role: 'tab', 'aria-selected': active ? 'true' : 'false', tabindex: active ? '0' : '-1',
+      title: tab.path + (tab.dirty ? ' (unsaved changes)' : ''), dataset: { path: tab.path }
+    },
+      el('span', { class: 'cw-tab-name' }, name),
+      el('span', { class: 'cw-tab-dirty', 'aria-label': 'Unsaved changes', hidden: !tab.dirty }, '\u25CF'),
+      el('button', { class: 'cw-tab-close', type: 'button', title: 'Close ' + name, 'aria-label': 'Close ' + name, onclick: (ev) => { ev.stopPropagation(); cwCloseTab(tab.path); } }, '\u00D7')
+    );
+    tabEl.addEventListener('click', () => {
+      if (CW.active === tab.path) return;
+      CW.active = tab.path;
+      cwAttachActive(); cwRenderTabs(); cwRenderTree(); cwSaveStateSoon();
+    });
+    tabEl.addEventListener('mousedown', (ev) => { if (ev.button === 1) { ev.preventDefault(); cwCloseTab(tab.path); } });
+    box.append(tabEl);
+  }
+}
+function cwFocusTab(path) {
+  for (const node of $$('#cw-tabs .cw-tab')) {
+    if (node.dataset.path === path) { try { node.focus(); } catch (e) { /* focus is optional */ } return; }
+  }
+}
+function cwTabsKeydown(ev) {
+  const tabs = CW.openTabs;
+  if (!tabs.length) return;
+  let idx = tabs.findIndex(t => t.path === CW.active);
+  if (idx < 0) idx = 0;
+  let next = null;
+  if (ev.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+  else if (ev.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+  else if (ev.key === 'Home') next = 0;
+  else if (ev.key === 'End') next = tabs.length - 1;
+  if (next === null) return;
+  ev.preventDefault();
+  CW.active = tabs[next].path;
+  cwAttachActive(); cwRenderTabs(); cwRenderTree(); cwSaveStateSoon();
+  cwFocusTab(CW.active);
+}
+function cwExpandParents(path) {
+  const parts = String(path || '').split('/');
+  parts.pop();
+  let acc = '';
+  for (const p of parts) { acc = acc ? acc + '/' + p : p; CW.expanded.add(acc); }
+}
+async function cwOpenFile(path, opts = {}) {
+  if (!CW.current) { showToast('Open or create a project first.', true); return null; }
+  const hit = CW.openTabs.find(t => t.path === path);
+  if (hit) {
+    if (!opts.silent) { CW.active = path; cwAttachActive(); cwRenderTabs(); cwRenderTree(); cwSaveStateSoon(); }
+    return hit;
+  }
+  const res = await cwPost('read', { id: CW.current.id, path });
+  const tab = {
+    path: res.path || path, content: res.content, saved: res.content, dirty: false, state: null,
+    cursor: { line: 1, col: 1 }, size: res.size, type: res.type || cwTypeLabel(path)
+  };
+  CW.openTabs.push(tab);
+  cwExpandParents(tab.path);
+  if (!opts.silent) {
+    CW.active = tab.path;
+    cwAttachActive(); cwRenderTabs(); cwRenderTree(); cwUpdateStatus();
+    cwSaveStateSoon();
+    cwSetNote('');
+  }
+  return tab;
+}
+function cwAttachActive() {
+  cwInitEditor();
+  const tab = cwActiveTab();
+  const empty = cwEl('cw-editor-empty');
+  const cmHost = cwEl('cw-cm-host');
+  const taWrap = cwEl('cw-textarea-wrap');
+  const ta = cwEl('cw-textarea');
+  const findbar = cwEl('cw-findbar');
+  if (findbar) findbar.hidden = true;
+  CW.findMatches = [];
+  CW.findPos = -1;
+  if (!tab) {
+    if (empty) empty.hidden = false;
+    if (cmHost) cmHost.hidden = true;
+    if (taWrap) taWrap.hidden = true;
+    cwUpdateToolbar();
+    cwUpdateStatus();
+    return;
+  }
+  if (empty) empty.hidden = true;
+  if (CW.cmMode === 'codemirror' && CW.cm) {
+    if (cmHost) cmHost.hidden = false;
+    if (taWrap) taWrap.hidden = true;
+    if (!tab.state) tab.state = CW.cm.makeState(tab.content, tab.path);
+    CW.cm.setState(tab.state);
+    try { CW.cm.focus(); } catch (e) { /* focus is optional */ }
+  } else {
+    if (cmHost) cmHost.hidden = true;
+    if (taWrap) taWrap.hidden = false;
+    ta.value = tab.content;
+    cwUpdateGutter(tab.content);
+    try { ta.focus(); } catch (e) { /* focus is optional */ }
+  }
+  cwUpdateToolbar();
+  cwUpdateStatus();
+}
+async function cwSaveActive() {
+  const tab = cwActiveTab();
+  if (!tab || !CW.current) return;
+  if (!tab.dirty) { cwSetNote('No changes to save.'); return; }
+  try {
+    const res = await cwPost('write', { id: CW.current.id, path: tab.path, content: tab.content });
+    tab.saved = tab.content;
+    tab.dirty = false;
+    tab.size = res.size;
+    tab.type = res.type || tab.type;
+    cwUpdateDirtyMark(tab);
+    cwUpdateToolbar();
+    cwUpdateStatus();
+    cwSetNote('Saved ' + tab.path + ' (' + fmtBytes(res.size) + ')');
+    showToast('Saved ' + tab.path);
+  } catch (e) {
+    cwSetNote('Save failed: ' + (e.message || 'error'));
+    showToast(e.message || 'Could not save the file', true);
+  }
+}
+function cwCloseTab(path, force = false) {
+  const tab = CW.openTabs.find(t => t.path === path);
+  if (!tab) return;
+  const drop = () => {
+    const idx = CW.openTabs.findIndex(t => t.path === path);
+    if (idx < 0) return;
+    CW.openTabs.splice(idx, 1);
+    if (CW.active === path) {
+      const next = CW.openTabs[Math.min(idx, CW.openTabs.length - 1)];
+      CW.active = next ? next.path : '';
+      cwAttachActive();
+    }
+    cwRenderTabs(); cwRenderTree(); cwUpdateStatus(); cwSaveStateSoon();
+  };
+  if (tab.dirty && !force) {
+    cwOpenConfirm({ title: 'Close without saving?', text: tab.path + ' has unsaved changes. Close it and lose them?', okLabel: 'Close without saving', onOk: drop });
+    return;
+  }
+  drop();
+}
+function cwSetTextareaCursor(line, col) {
+  const ta = cwEl('cw-textarea');
+  if (!ta) return;
+  const lines = ta.value.split('\n');
+  const ln = Math.max(1, Math.min(lines.length, line));
+  let offset = 0;
+  for (let i = 0; i < ln - 1; i++) offset += lines[i].length + 1;
+  const pos = offset + Math.max(0, Math.min(lines[ln - 1].length, col - 1));
+  ta.focus();
+  ta.setSelectionRange(pos, pos);
+  ta.scrollTop = Math.max(0, (ln - 3) * 21);
+  const tab = cwActiveTab();
+  if (tab) tab.cursor = { line: ln, col: pos - offset + 1 };
+  cwUpdateStatus();
+}
+async function cwOpenFileAt(path, line, col) {
+  try {
+    const tab = await cwOpenFile(path);
+    if (!tab) return;
+    cwRenderTabs(); cwRenderTree();
+    const ln = Math.max(1, Number(line) || 1);
+    const cl = Math.max(1, Number(col) || 1);
+    if (CW.cmMode === 'codemirror' && CW.cm) {
+      CW.cm.setCursor(ln, cl);
+      CW.cm.focus();
+      tab.cursor = { line: ln, col: cl };
+      tab.state = CW.cm.getState();
+    } else {
+      cwSetTextareaCursor(ln, cl);
+    }
+    cwUpdateStatus();
+    cwSetNote('Opened ' + path + ' at line ' + ln);
+  } catch (e) {
+    showToast(e.message || 'Could not open the file', true);
+  }
+}
+function cwOpenFind() {
+  if (!cwActiveTab()) { cwSetNote('Open a file first.'); return; }
+  if (CW.cmMode === 'codemirror' && CW.cm) {
+    try { CW.cm.openSearch(); } catch (e) { /* search panel is optional */ }
+    return;
+  }
+  const bar = cwEl('cw-findbar');
+  bar.hidden = false;
+  const inp = cwEl('cw-find-input');
+  inp.focus();
+  inp.select();
+  cwRunFind(0);
+}
+function cwCloseFind() {
+  cwEl('cw-findbar').hidden = true;
+  if (CW.cmMode === 'textarea') { try { cwEl('cw-textarea').focus(); } catch (e) { /* focus is optional */ } }
+}
+function cwRunFind(dir) {
+  if (CW.cmMode !== 'textarea') return;
+  const ta = cwEl('cw-textarea');
+  const q = cwEl('cw-find-input').value;
+  const note = cwEl('cw-find-note');
+  if (!q) { CW.findMatches = []; CW.findPos = -1; note.textContent = ''; return; }
+  const hay = ta.value.toLowerCase();
+  const needle = q.toLowerCase();
+  const matches = [];
+  let from = 0;
+  while (matches.length < 5000) {
+    const at = hay.indexOf(needle, from);
+    if (at < 0) break;
+    matches.push(at);
+    from = at + Math.max(1, needle.length);
+  }
+  CW.findMatches = matches;
+  if (!matches.length) { CW.findPos = -1; note.textContent = 'No matches'; return; }
+  if (dir === 0) {
+    const cur = ta.selectionStart;
+    let idx = matches.findIndex(m => m >= cur);
+    if (idx < 0) idx = 0;
+    CW.findPos = idx;
+  } else {
+    CW.findPos = CW.findPos <= 0 && dir < 0 ? matches.length - 1 : (CW.findPos + dir + matches.length) % matches.length;
+  }
+  const at = matches[CW.findPos];
+  const lineNo = ta.value.slice(0, at).split('\n').length;
+  ta.setSelectionRange(at, at + q.length);
+  ta.scrollTop = Math.max(0, (lineNo - 3) * 21);
+  note.textContent = (CW.findPos + 1) + ' of ' + matches.length;
+  cwTextareaCursor();
+  ta.focus();
+}
+
+/* ----- entry actions ----- */
+
+function cwPromptNewEntry(parentPath, kind) {
+  if (!CW.current) { showToast('Open a project first.', true); return; }
+  const where = parentPath ? parentPath : 'the project root';
+  cwOpenPrompt({
+    title: kind === 'folder' ? 'New folder' : 'New file',
+    text: 'Inside ' + where + ' (' + CW.current.name + ').',
+    label: kind === 'folder' ? 'Folder name' : 'File name',
+    value: '',
+    okLabel: 'Create',
+    onOk: async (value) => {
+      const res = await cwPost('create', { id: CW.current.id, path: parentPath, name: String(value || '').trim(), kind });
+      if (parentPath) CW.expanded.add(parentPath);
+      await cwReloadTree(true);
+      CW.treeFocus = res.path;
+      cwRenderTree();
+      cwFocusTreeRow(res.path);
+      if (kind === 'file') { await cwOpenFile(res.path); cwSetNote('Created ' + res.path); }
+      else cwSetNote('Created folder ' + res.path);
+      showToast('Created ' + res.path);
+      return true;
+    }
+  });
+}
+function cwRemapPathList(oldPath, newPath) {
+  if (oldPath === newPath) return;
+  const remap = (p) => p === oldPath ? newPath : (p.startsWith(oldPath + '/') ? newPath + p.slice(oldPath.length) : p);
+  for (const t of CW.openTabs) t.path = remap(t.path);
+  CW.active = remap(CW.active);
+  const nextExp = new Set();
+  for (const e of CW.expanded) nextExp.add(remap(e));
+  CW.expanded = nextExp;
+  CW.treeFocus = remap(CW.treeFocus);
+  cwRenderTabs();
+  cwAttachActive();
+  cwUpdateStatus();
+  cwSaveStateSoon();
+}
+function cwPromptRename(node) {
+  if (!CW.current) return;
+  const isDir = node.type === 'dir';
+  cwOpenPrompt({
+    title: 'Rename ' + (isDir ? 'folder' : 'file'),
+    text: 'Current path: ' + node.path,
+    label: 'New name',
+    value: node.name,
+    okLabel: 'Rename',
+    onOk: async (value) => {
+      const newName = String(value || '').trim();
+      if (newName === node.name) return true;
+      const res = await cwPost('rename', { id: CW.current.id, path: node.path, newName });
+      cwRemapPathList(res.oldPath, res.path);
+      await cwReloadTree(true);
+      CW.treeFocus = res.path;
+      cwRenderTree();
+      cwFocusTreeRow(res.path);
+      cwSetNote('Renamed to ' + res.path);
+      showToast('Renamed to ' + res.path);
+      return true;
+    }
+  });
+}
+function cwConfirmDelete(node) {
+  if (!CW.current) return;
+  const isDir = node.type === 'dir';
+  cwOpenConfirm({
+    title: 'Delete ' + (isDir ? 'folder' : 'file') + '?',
+    text: 'Delete ' + node.path + ' from this project? ' + (isDir ? 'Everything inside the folder is deleted. ' : '') + 'This cannot be undone.',
+    okLabel: 'Delete',
+    onOk: async () => {
+      await cwPost('delete', { id: CW.current.id, path: node.path });
+      const gone = (p) => p === node.path || p.startsWith(node.path + '/');
+      const activeGone = gone(CW.active);
+      CW.openTabs = CW.openTabs.filter(t => !gone(t.path));
+      if (activeGone) CW.active = '';
+      for (const p of Array.from(CW.expanded)) { if (gone(p)) CW.expanded.delete(p); }
+      if (gone(CW.treeFocus)) CW.treeFocus = '';
+      await cwReloadTree(true);
+      cwRenderTabs();
+      if (activeGone) cwAttachActive();
+      cwUpdateStatus();
+      cwSaveStateSoon();
+      cwSetNote('Deleted ' + node.path);
+      showToast('Deleted ' + node.path);
+    }
+  });
+}
+
+/* ----- per-project memory ----- */
+
+async function cwOpenMemory() {
+  if (!CW.current) { showToast('Open a project first.', true); return; }
+  const note = cwEl('cw-memory-note');
+  const input = cwEl('cw-memory-input');
+  cwMsg(note, 'Reading BUBBA.md...');
+  try {
+    const res = await fetchJson('/api/coding/memory?id=' + encodeURIComponent(CW.current.id));
+    input.value = res.exists ? res.content : (res.template || '');
+    cwEl('cw-memory-text').textContent = res.exists
+      ? ('This is the project file BUBBA.md of ' + CW.current.name + '. Save it to keep the text in the file and add or update one memory row under the label project:' + CW.current.id + '.')
+      : ('BUBBA.md is missing in ' + CW.current.name + '. Saving creates the file and one memory row under the label project:' + CW.current.id + '.');
+    cwMsg(note, res.memoryFactId ? ('Memory row id: ' + res.memoryFactId + '. Session label: project:' + CW.current.id) : ('No memory row saved yet. Session label: project:' + CW.current.id));
+    cwShowDialog('cw-memory-dialog');
+    setTimeout(() => { try { input.focus(); } catch (e) { /* focus is optional */ } }, 20);
+  } catch (e) {
+    showToast(e.message || 'Could not read BUBBA.md', true);
+  }
+}
+async function cwSaveMemory() {
+  if (!CW.current) return;
+  const input = cwEl('cw-memory-input');
+  const note = cwEl('cw-memory-note');
+  cwMsg(note, 'Saving BUBBA.md and the memory row...');
+  try {
+    const res = await cwPost('memory', { id: CW.current.id, content: input.value });
+    const mem = res.memory || {};
+    cwMsg(note, res.note || 'BUBBA.md saved.', mem.saved ? 'is-ok' : 'is-error');
+    showToast(res.note || 'BUBBA.md saved.', !mem.saved);
+    const tab = CW.openTabs.find(t => t.path === res.path);
+    if (tab && !tab.dirty) {
+      tab.content = input.value;
+      tab.saved = input.value;
+      tab.size = res.size;
+      tab.state = null;
+      if (CW.active === tab.path) cwAttachActive();
+    }
+    await cwReloadTree(true);
+  } catch (e) {
+    cwMsg(note, e.message || 'Could not save BUBBA.md', 'is-error');
+    showToast(e.message || 'Could not save BUBBA.md', true);
+  }
+}
+
+/* ----- search ----- */
+
+function cwSetSideTool(tool) {
+  CW.sideTool = tool === 'search' ? 'search' : 'files';
+  if (CW.sidebarCollapsed) { CW.sidebarCollapsed = false; cwApplyLayout(); cwSaveStateSoon(); }
+  cwEl('cw-tool-files').classList.toggle('is-active', CW.sideTool === 'files');
+  cwEl('cw-tool-search').classList.toggle('is-active', CW.sideTool === 'search');
+  cwEl('cw-tool-files').setAttribute('aria-pressed', CW.sideTool === 'files' ? 'true' : 'false');
+  cwEl('cw-tool-search').setAttribute('aria-pressed', CW.sideTool === 'search' ? 'true' : 'false');
+  cwEl('cw-files-pane').hidden = CW.sideTool !== 'files';
+  cwEl('cw-search-pane').hidden = CW.sideTool !== 'search';
+  if (CW.sideTool === 'search') { try { (CW.searchMode === 'content' ? cwEl('cw-content-input') : cwEl('cw-name-input')).focus(); } catch (e) { /* focus is optional */ } }
+}
+function cwSetSearchMode(mode) {
+  CW.searchMode = mode === 'content' ? 'content' : 'files';
+  cwEl('cw-search-mode-files').classList.toggle('is-active', CW.searchMode === 'files');
+  cwEl('cw-search-mode-content').classList.toggle('is-active', CW.searchMode === 'content');
+  cwEl('cw-search-mode-files').setAttribute('aria-pressed', CW.searchMode === 'files' ? 'true' : 'false');
+  cwEl('cw-search-mode-content').setAttribute('aria-pressed', CW.searchMode === 'content' ? 'true' : 'false');
+  cwEl('cw-name-search').hidden = CW.searchMode !== 'files';
+  cwEl('cw-content-search').hidden = CW.searchMode !== 'content';
+  try { (CW.searchMode === 'content' ? cwEl('cw-content-input') : cwEl('cw-name-input')).focus(); } catch (e) { /* focus is optional */ }
+}
+function cwNameSearchSoon() {
+  clearTimeout(CW.nameTimer);
+  CW.nameTimer = setTimeout(cwNameSearch, 140);
+}
+async function cwNameSearch() {
+  const query = cwEl('cw-name-input').value.trim();
+  const box = cwEl('cw-name-results');
+  const note = cwEl('cw-name-note');
+  if (!CW.current) { box.textContent = ''; cwMsg(note, 'Open a project first.'); return; }
+  if (!query) { CW.nameResults = []; box.textContent = ''; cwMsg(note, 'Type a few letters. Enter opens the first match.'); return; }
+  const seq = ++CW.nameSeq;
+  if (CW.nameAbort) { try { CW.nameAbort.abort(); } catch (e) { /* already done */ } }
+  const ctrl = new AbortController();
+  CW.nameAbort = ctrl;
+  cwMsg(note, 'Searching file names...');
+  try {
+    const res = await cwPost('search/files', { id: CW.current.id, query, showHidden: CW.showHidden }, { signal: ctrl.signal });
+    if (seq !== CW.nameSeq) return;
+    CW.nameResults = res.hits || [];
+    CW.nameSel = 0;
+    cwRenderNameResults(res);
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    if (seq !== CW.nameSeq) return;
+    CW.nameResults = [];
+    box.textContent = '';
+    cwMsg(note, e.message || 'File name search failed.', 'is-error');
+  }
+}
+function cwHighlightPath(path, positions) {
+  const wrap = el('span', { class: 'cw-result-path' });
+  const set = new Set(positions || []);
+  const dir = cwDirName(path);
+  if (dir) wrap.append(el('span', { class: 'cw-result-dir' }, dir));
+  const base = cwBaseName(path);
+  const baseStart = path.length - base.length;
+  let buf = '';
+  let bufMark = null;
+  const flush = () => {
+    if (!buf) return;
+    if (bufMark) wrap.append(el('mark', {}, buf));
+    else wrap.append(document.createTextNode(buf));
+    buf = '';
+  };
+  for (let i = baseStart; i < path.length; i++) {
+    const isMark = set.has(i);
+    if (bufMark === null) bufMark = isMark;
+    if (isMark !== bufMark) { flush(); bufMark = isMark; }
+    buf += path[i];
+  }
+  flush();
+  return wrap;
+}
+function cwRenderNameResults(res) {
+  const box = cwEl('cw-name-results');
+  const note = cwEl('cw-name-note');
+  box.textContent = '';
+  const hits = res.hits || [];
+  if (!hits.length) { cwMsg(note, 'No file name matches "' + (res.query || '') + '".'); return; }
+  cwMsg(note, hits.length + ' match' + (hits.length === 1 ? '' : 'es') + (res.truncated ? ' (showing the first ' + res.cap + ')' : '') + '. Enter opens the first match.');
+  hits.forEach((h, i) => {
+    const btn = el('button', {
+      class: 'cw-result' + (i === CW.nameSel ? ' is-sel' : ''), type: 'button', role: 'option',
+      title: h.path, dataset: { index: String(i) }
+    }, cwHighlightPath(h.path, h.positions));
+    btn.addEventListener('click', () => { cwOpenFileAt(h.path, 1, 1); });
+    box.append(btn);
+  });
+}
+function cwNameKeydown(ev) {
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    if (!CW.nameResults.length) { cwNameSearch(); return; }
+    const pick = CW.nameResults[CW.nameSel] || CW.nameResults[0];
+    if (pick) cwOpenFileAt(pick.path, 1, 1);
+    return;
+  }
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    if (!CW.nameResults.length) return;
+    ev.preventDefault();
+    CW.nameSel = Math.max(0, Math.min(CW.nameResults.length - 1, CW.nameSel + (ev.key === 'ArrowDown' ? 1 : -1)));
+    let selNode = null;
+    $$('#cw-name-results .cw-result').forEach((n, i) => {
+      const on = i === CW.nameSel;
+      n.classList.toggle('is-sel', on);
+      if (on) selNode = n;
+    });
+    if (selNode && selNode.scrollIntoView) selNode.scrollIntoView({ block: 'nearest' });
+  }
+}
+async function cwRunContentSearch() {
+  const note = cwEl('cw-content-note');
+  const box = cwEl('cw-content-results');
+  if (!CW.current) { cwMsg(note, 'Open a project first.'); return; }
+  const query = cwEl('cw-content-input').value;
+  if (!query) { cwMsg(note, 'Type the text to find first.', 'is-error'); return; }
+  if (CW.contentAbort) { try { CW.contentAbort.abort(); } catch (e) { /* already done */ } }
+  const seq = ++CW.contentSeq;
+  const ctrl = new AbortController();
+  CW.contentAbort = ctrl;
+  CW.contentBusy = true;
+  box.textContent = '';
+  cwMsg(note, 'Searching...');
+  try {
+    const res = await cwPost('search/content', {
+      id: CW.current.id, query,
+      regex: cwEl('cw-content-regex').checked,
+      caseSensitive: cwEl('cw-content-case').checked,
+      include: cwEl('cw-content-include').value,
+      exclude: cwEl('cw-content-exclude').value
+    }, { signal: ctrl.signal });
+    if (seq !== CW.contentSeq) return;
+    CW.contentBusy = false;
+    cwRenderContentResults(res);
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+    if (seq !== CW.contentSeq) return;
+    CW.contentBusy = false;
+    cwMsg(note, e.message || 'Content search failed.', 'is-error');
+  }
+}
+function cwCancelContentSearch() {
+  CW.contentSeq += 1;
+  if (CW.contentAbort) { try { CW.contentAbort.abort(); } catch (e) { /* already done */ } CW.contentAbort = null; }
+  CW.contentBusy = false;
+  cwMsg('cw-content-note', 'Search cancelled.');
+}
+function cwRenderContentResults(res) {
+  const box = cwEl('cw-content-results');
+  const note = cwEl('cw-content-note');
+  box.textContent = '';
+  const hits = res.hits || [];
+  if (!hits.length) { cwMsg(note, 'No matches for "' + res.query + '".'); return; }
+  const engineText = res.engine === 'ripgrep' ? 'ripgrep' : 'plain Python scan';
+  let text = hits.length + ' match' + (hits.length === 1 ? '' : 'es') + ' in ' + (res.files || 0) + ' file' + ((res.files || 0) === 1 ? '' : 's') + ' (' + engineText + ').';
+  if (res.truncated) text = res.message || ('Showing the first ' + res.cap + ' matches.');
+  cwMsg(note, text, res.truncated ? 'is-error' : '');
+  const groups = new Map();
+  for (const h of hits) {
+    if (!groups.has(h.path)) groups.set(h.path, []);
+    groups.get(h.path).push(h);
+  }
+  for (const [path, list] of groups) {
+    box.append(el('div', { class: 'cw-group-head' }, el('span', {}, path), el('span', {}, String(list.length))));
+    for (const h of list) {
+      const btn = el('button', { class: 'cw-hit', type: 'button', title: path + ' line ' + h.line },
+        el('span', { class: 'cw-hit-ln' }, String(h.line)),
+        el('span', { class: 'cw-hit-text' }, h.text || ''));
+      btn.addEventListener('click', () => cwOpenFileAt(path, h.line, h.col || 1));
+      box.append(btn);
+    }
+  }
+}
+
+/* ----- sidebar resize and wiring ----- */
+
+function cwStartResize(ev) {
+  if (CW.sidebarCollapsed) return;
+  ev.preventDefault();
+  const startX = ev.clientX;
+  const startW = CW.sidebarWidth;
+  const resizer = cwEl('cw-resizer');
+  resizer.classList.add('is-dragging');
+  const move = (e) => {
+    CW.sidebarWidth = Math.max(200, Math.min(560, Math.round(startW + (e.clientX - startX))));
+    cwEl('cw-side').style.width = CW.sidebarWidth + 'px';
+  };
+  const up = () => {
+    resizer.classList.remove('is-dragging');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    cwSaveStateSoon();
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+}
+
+function initCoding() {
+  if (CW.inited) return;
+  CW.inited = true;
+  cwInitEditor();
+  cwApplyLayout();
+  cwRenderProjects();
+  cwRenderTree();
+  cwRenderTabs();
+  cwUpdateToolbar();
+  cwUpdateStatus();
+
+  cwEl('cw-tool-files').addEventListener('click', () => cwSetSideTool('files'));
+  cwEl('cw-tool-search').addEventListener('click', () => cwSetSideTool('search'));
+  cwEl('cw-project-toggle').addEventListener('click', (ev) => { ev.stopPropagation(); cwToggleProjects(); });
+  document.addEventListener('click', (ev) => {
+    const list = cwEl('cw-projects');
+    if (!list || list.hidden) return;
+    if (ev.target.closest && (ev.target.closest('#cw-projects') || ev.target.closest('#cw-project-toggle'))) return;
+    cwToggleProjects(false);
+  });
+  cwEl('cw-collapse').addEventListener('click', () => { CW.sidebarCollapsed = true; cwApplyLayout(); cwSaveStateSoon(); });
+  cwEl('cw-expand').addEventListener('click', () => { CW.sidebarCollapsed = false; cwApplyLayout(); cwSaveStateSoon(); });
+  cwEl('cw-new-project').addEventListener('click', cwOpenNewDialog);
+  cwEl('cw-open-folder').addEventListener('click', cwOpenOpenDialog);
+  cwEl('cw-new-file').addEventListener('click', () => cwPromptNewEntry('', 'file'));
+  cwEl('cw-new-folder').addEventListener('click', () => cwPromptNewEntry('', 'folder'));
+  cwEl('cw-refresh-tree').addEventListener('click', async () => { await cwReloadTree(false); });
+  cwEl('cw-show-hidden').addEventListener('change', (ev) => { CW.showHidden = !!ev.target.checked; cwReloadTree(false); cwSaveStateSoon(); });
+  cwEl('cw-tree').addEventListener('keydown', cwTreeKeydown);
+  cwEl('cw-tabs').addEventListener('keydown', cwTabsKeydown);
+  cwEl('cw-save').addEventListener('click', cwSaveActive);
+  cwEl('cw-find').addEventListener('click', cwOpenFind);
+  cwEl('cw-find-input').addEventListener('input', () => cwRunFind(0));
+  cwEl('cw-find-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); cwRunFind(ev.shiftKey ? -1 : 1); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); cwCloseFind(); }
+  });
+  cwEl('cw-find-next').addEventListener('click', () => cwRunFind(1));
+  cwEl('cw-find-prev').addEventListener('click', () => cwRunFind(-1));
+  cwEl('cw-find-close').addEventListener('click', cwCloseFind);
+  cwEl('cw-resizer').addEventListener('pointerdown', cwStartResize);
+  cwEl('cw-resizer').addEventListener('dblclick', () => { CW.sidebarWidth = 260; cwApplyLayout(); cwSaveStateSoon(); });
+
+  cwEl('cw-prompt-form').addEventListener('submit', cwPromptSubmit);
+  cwEl('cw-prompt-cancel').addEventListener('click', () => { CW.prompt = null; cwHideDialog('cw-prompt-dialog'); });
+  cwEl('cw-confirm-cancel').addEventListener('click', () => { CW.confirm = null; cwHideDialog('cw-confirm-dialog'); });
+  cwEl('cw-confirm-ok').addEventListener('click', cwConfirmOk);
+
+  cwEl('cw-new-browse').addEventListener('click', () => cwLoadPicker('cw-new-browser', cwEl('cw-new-parent').value.trim(), cwEl('cw-new-parent'), true));
+  cwEl('cw-new-create').addEventListener('click', cwCreateProject);
+  cwEl('cw-new-cancel').addEventListener('click', () => cwHideDialog('cw-new-dialog'));
+  cwEl('cw-new-name').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); cwCreateProject(); } });
+  cwEl('cw-new-parent').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); cwCreateProject(); } });
+
+  cwEl('cw-open-go').addEventListener('click', () => cwLoadPicker('cw-open-browser', cwEl('cw-open-path').value.trim(), cwEl('cw-open-path'), false));
+  cwEl('cw-open-use').addEventListener('click', cwOpenFolderAsProject);
+  cwEl('cw-open-cancel').addEventListener('click', () => cwHideDialog('cw-open-dialog'));
+  cwEl('cw-open-path').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); cwOpenFolderAsProject(); } });
+
+  cwEl('cw-memory-open').addEventListener('click', cwOpenMemory);
+  cwEl('cw-memory-save').addEventListener('click', cwSaveMemory);
+  cwEl('cw-memory-close').addEventListener('click', () => cwHideDialog('cw-memory-dialog'));
+
+  cwEl('cw-search-mode-files').addEventListener('click', () => cwSetSearchMode('files'));
+  cwEl('cw-search-mode-content').addEventListener('click', () => cwSetSearchMode('content'));
+  cwEl('cw-name-input').addEventListener('input', cwNameSearchSoon);
+  cwEl('cw-name-input').addEventListener('keydown', cwNameKeydown);
+  cwEl('cw-content-run').addEventListener('click', cwRunContentSearch);
+  cwEl('cw-content-stop').addEventListener('click', cwCancelContentSearch);
+  cwEl('cw-content-input').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); cwRunContentSearch(); } });
+
+  window.addEventListener('beforeunload', (ev) => {
+    if (!cwDirtyTabs().length) return undefined;
+    ev.preventDefault();
+    ev.returnValue = '';
+    return '';
+  });
+  if (state.activeTab === 'coding') cwOnShow();
+}
+
 async function init() {
   initTabs();
   bindEvents();
   initFinetune();
   initBenchmarks();
   initChat();
+  initCoding();
   await refreshAll(false);
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;

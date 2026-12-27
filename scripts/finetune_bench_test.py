@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end proof for the website Fine-tuner (07) and Benchmarks (08) tabs.
+"""End-to-end proof for the website Fine-tuner (08) and Benchmarks (09) tabs.
 
 Runs the real website service on a per-run loopback test port with a temp
 config and temp data folder under tmp/. No GPU work, no model load, no real
@@ -4534,7 +4534,7 @@ def main():
             _fs_dead69 = _svc_dead69.full_system_options()
             _m_dead69 = {m.get("id"): m for m in (_fs_dead69.get("modes") or [])}
             _why_dead69 = (f"the front door (llama-swap) is not running at {_dead69}. "
-                           "Next step: open the 03 Models tab and press Start serving, then come back here.")
+                           "Next step: open the 04 Models tab and press Start serving, then come back here.")
             ck("kw69_stopped_front_door_exact_text",
                (_m_dead69.get("all") or {}).get("message") ==
                "All four modes need the full stack and the GPU; not ready now: " + _why_dead69
@@ -4621,7 +4621,7 @@ def main():
             ck("kw69_model_list_bad_shape_own_text",
                _b69.get("ready") is False and len(_b69.get("reasons") or []) == 1
                and f"its model list is not readable at {_badm69}/v1/models." in _b69r
-               and "Next step: press Stop serving then Start serving on the 03 Models tab." in _b69r
+               and "Next step: press Stop serving then Start serving on the 04 Models tab." in _b69r
                and "not running" not in str(_b69.get("message")).lower(),
                {"message": _b69.get("message")})
 
@@ -14429,7 +14429,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                    "chat-empty", "chat-form", "chat-input", "chat-send", "chat-new", "chat-recent", "chat-pick-again",
                    "chat-model-note", "chat-vote-summary", "chat-reply-template"))
                and all(_html97.count('id="tab-%s"' % t) == 1 for t in (
-                   "overview", "chat", "models", "services", "graph", "folders", "finetune", "benchmarks"))
+                   "overview", "chat", "coding", "models", "services", "graph", "folders", "finetune", "benchmarks"))
                and all(x in _html97 for x in ('id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again',
                                               "New chat", "Recent chats", '<option value="bubba-4b">', '<option value="bubba-4b-256k">',
                                               '<option value="bubba-4b-coding">', '<option value="bubba-9b">', '<option value="bubba-9b-long">')),

@@ -1,0 +1,1163 @@
+#!/usr/bin/env python3
+"""Coding workspace backend for the local BubbaAI website (pass 98).
+
+A project is a folder on disk plus one record in website/data/coding/projects.json
+(inside data_dir, never served). Per-project state (open tabs, active tab, sidebar
+width, sidebar collapsed, hidden-file toggle, memory fact id) lives in
+website/data/coding/state/<id>.json, outside the user's project folder.
+
+File safety on every file endpoint:
+  - a relative path is checked segment by segment: no null byte, no drive letter,
+    no leading slash, no '..' segment, no ':' or characters that are illegal on Windows;
+  - the joined path is resolved with os.path.realpath and must stay inside the
+    project root; a symlink that points outside the project is refused;
+  - limits: read 1 MB (1,048,576 bytes), write 2 MB (2,000,000 bytes), content
+    search reads files up to 1 MB, tree 20,000 entries, content search 2,000 hits,
+    file-name search 200 results;
+  - there is no command execution here. Content search runs ripgrep only when it
+    is on PATH, as a subprocess with an argument list (never a shell string), and
+    falls back to a pure Python scan.
+
+Per-project memory: BUBBA.md in the project root. Saving it through the memory
+endpoint writes one memory row with the file text as evidence through the memory
+service HTTP tools (POST <memory>/tools/memory_save or /tools/memory_update)
+under the session label "project:<project id>". This module never writes the
+memory database directly. Pass 98 only stores the row.
+"""
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+VERSION = 1
+READ_MAX_BYTES = 1_048_576          # 1 MB
+WRITE_MAX_BYTES = 2_000_000         # 2 MB
+CONTENT_FILE_MAX_BYTES = 1_048_576  # 1 MB per file in content search
+TREE_MAX_ENTRIES = 20_000
+SEARCH_MAX_HITS = 2_000
+FILE_SEARCH_MAX = 200
+MEMORY_FILENAME = "BUBBA.md"
+MEMORY_TEXT_MAX = 8_000             # memory service raw text cap
+MEMORY_FACT_MAX = 2_000             # memory service fact cap
+MEMORY_SOURCE = "coding-memory"
+IGNORED_DIRS = ("node_modules", ".git", "__pycache__", ".venv")
+STATE_DEFAULT = {"openTabs": [], "active": "", "sidebarWidth": 260, "sidebarCollapsed": False,
+                 "showHidden": False, "memoryFactId": None}
+MEMORY_TEMPLATE = (
+    "# Project memory\n"
+    "\n"
+    "This file is the short memory of this project for Bubba.\n"
+    "Bubba reads it before helping with this project.\n"
+    "Write facts here that a new helper must know: what the project is, how to run it, and what to keep unchanged.\n"
+)
+RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"COM{i}" for i in range(1, 10)} | {f"LPT{i}" for i in range(1, 10)}
+BAD_NAME_CHARS = set('<>:"/\\|?*')
+PROJECT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+DRIVE_RE = re.compile(r"^[A-Za-z]:")
+RG_TIMEOUT_S = 20.0
+RG_OVERRIDE = None  # test seam: force a ripgrep path (None = look on PATH)
+
+TYPE_LABELS = {
+    ".py": "Python", ".pyw": "Python", ".js": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
+    ".jsx": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript", ".json": "JSON", ".jsonl": "JSON lines",
+    ".md": "Markdown", ".markdown": "Markdown", ".txt": "Text", ".html": "HTML", ".htm": "HTML",
+    ".css": "CSS", ".svg": "SVG", ".xml": "XML", ".yaml": "YAML", ".yml": "YAML", ".toml": "TOML",
+    ".ini": "INI", ".cfg": "Config", ".sh": "Shell script", ".cmd": "Command script", ".bat": "Command script",
+    ".ps1": "PowerShell script", ".sql": "SQL", ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++",
+    ".cs": "C#", ".java": "Java", ".go": "Go", ".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".lua": "Lua",
+}
+
+
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def clip_text(text, n):
+    text = str(text or "")
+    if len(text) <= n:
+        return text
+    return text[: max(0, n - 3)] + "..."
+
+
+def file_type_label(path):
+    ext = os.path.splitext(str(path))[1].lower()
+    return TYPE_LABELS.get(ext, "Text" if ext else "File")
+
+
+def validate_name(name, label="name"):
+    """Validate one file or folder name (single path segment) for Windows."""
+    if not isinstance(name, str):
+        raise ValueError(f"{label} must be a text string")
+    if not name.strip():
+        raise ValueError(f"{label} is required")
+    if name in (".", "..") or ".." in name:
+        raise ValueError(f"{label} must not contain ..")
+    if len(name) > 120:
+        raise ValueError(f"{label} is too long (max 120 characters)")
+    if name != name.strip():
+        raise ValueError(f"{label} must not start or end with a space")
+    if name.endswith("."):
+        raise ValueError(f"{label} must not end with a dot")
+    for ch in name:
+        code = ord(ch)
+        if code < 32:
+            raise ValueError(f"{label} must not contain control characters")
+        if ch in BAD_NAME_CHARS:
+            raise ValueError(f"{label} must not contain the character {ch} (not allowed on Windows)")
+    base = name.split(".", 1)[0].upper()
+    if base in RESERVED_NAMES:
+        raise ValueError(f"{label} must not be a reserved Windows name: {name}")
+    return name
+
+
+def split_globs(text):
+    """Split a glob list on commas/newlines outside braces; keep {a,b} groups whole."""
+    if text is None:
+        return []
+    if not isinstance(text, str):
+        raise ValueError("globs must be text")
+    out, buf, depth = [], [], 0
+    for ch in text:
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch in ",\n" and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                out.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+    item = "".join(buf).strip()
+    if item:
+        out.append(item)
+    return out[:20]
+
+
+def glob_to_regex(glob):
+    """Translate one glob: * inside a folder, ** across folders, ? one char, {a,b} groups."""
+    g = str(glob).replace("\\", "/").strip()
+    out, i = [], 0
+    while i < len(g):
+        c = g[i]
+        if c == "*":
+            if i + 1 < len(g) and g[i + 1] == "*":
+                if i + 2 < len(g) and g[i + 2] == "/":
+                    out.append("(?:.*/)?")
+                    i += 3
+                    continue
+                out.append(".*")
+                i += 2
+                continue
+            out.append("[^/]*")
+            i += 1
+            continue
+        if c == "?":
+            out.append("[^/]")
+            i += 1
+            continue
+        if c == "{":
+            j = g.find("}", i)
+            if j > i:
+                alts = [re.escape(a) for a in g[i + 1:j].split(",")]
+                out.append("(?:" + "|".join(alts) + ")")
+                i = j + 1
+                continue
+        out.append(re.escape(c))
+        i += 1
+    return re.compile("^" + "".join(out) + "$", re.I)
+
+
+def glob_matches(rel_path, compiled_glob, raw_glob):
+    rel = rel_path.replace("\\", "/")
+    if "/" in str(raw_glob).replace("\\", "/"):
+        return bool(compiled_glob.match(rel))
+    return bool(compiled_glob.match(rel.rsplit("/", 1)[-1]))
+
+
+def fuzzy_score(query, path):
+    """Score a relative path against a query. Returns (score, [matched char indexes])."""
+    q = str(query or "").lower()
+    p = str(path or "").lower()
+    if not q or not p:
+        return 0, []
+    base = p.rsplit("/", 1)[-1]
+    if q == p:
+        return 2000, list(range(len(p)))
+    if q == base:
+        return 1800, list(range(len(p) - len(base), len(p)))
+    idx = base.find(q)
+    if idx >= 0:
+        start = len(p) - len(base) + idx
+        score = 1300 - idx + (60 if idx == 0 else 0)
+        return score, list(range(start, start + len(q)))
+    idx = p.find(q)
+    if idx >= 0:
+        bonus = 120 if idx == 0 or p[idx - 1] in "/._- " else 0
+        return 900 - idx + bonus, list(range(idx, idx + len(q)))
+    score, pos, pi, prev = 0, [], 0, -2
+    base_start = len(p) - len(base)
+    for ch in q:
+        found = -1
+        while pi < len(p):
+            if p[pi] == ch:
+                found = pi
+                break
+            pi += 1
+        if found < 0:
+            return 0, []
+        add = 10
+        if found == prev + 1:
+            add += 18
+        if found == 0 or p[found - 1] in "/._- ":
+            add += 14
+        if "/" not in q and found >= base_start:
+            add += 6
+        score += add
+        pos.append(found)
+        prev = found
+        pi = found + 1
+    return 100 + score + (40 if len(q) == len(p) else 0), pos
+
+
+def rg_args(rg_path, query, regex, case_sensitive, include, exclude):
+    """Argument list for ripgrep (never a shell string)."""
+    args = [str(rg_path), "--no-config", "--no-heading", "--line-number", "--column", "--color", "never",
+            "--max-filesize", str(CONTENT_FILE_MAX_BYTES), "--no-messages"]
+    if not case_sensitive:
+        args.append("-i")
+    if not regex:
+        args.append("-F")
+    for ig in IGNORED_DIRS:
+        args += ["-g", f"!**/{ig}/**", "-g", f"!{ig}/**"]
+    for g in include:
+        args += ["-g", g]
+    for g in exclude:
+        args += ["-g", "!" + g]
+    args += ["--", query, "."]
+    return args
+
+
+class CodingWorkspace:
+    """Projects, file tree, file read/write, search and per-project memory."""
+
+    def __init__(self, root, data_dir, memory_url, log=None):
+        self.root = Path(root)
+        self.data_dir = Path(data_dir)
+        self.coding_dir = self.data_dir / "coding"
+        self.projects_file = self.coding_dir / "projects.json"
+        self.state_dir = self.coding_dir / "state"
+        self._memory_url = memory_url if callable(memory_url) else (lambda: str(memory_url))
+        self._log = log or (lambda msg: None)
+        self._lock = threading.RLock()
+
+    # ---------- storage helpers ----------
+
+    def _load_projects(self):
+        if not self.projects_file.is_file():
+            return []
+        try:
+            data = json.loads(self.projects_file.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        rows = data.get("projects") if isinstance(data, dict) else None
+        return [r for r in rows if isinstance(r, dict) and r.get("id") and r.get("path")] if isinstance(rows, list) else []
+
+    def _save_projects(self, rows):
+        self.coding_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.projects_file.with_name(self.projects_file.name + f".tmp-{os.getpid()}-{secrets.token_hex(3)}")
+        tmp.write_text(json.dumps({"version": VERSION, "projects": rows}, indent=2, ensure_ascii=False) + "\n",
+                       encoding="utf-8")
+        os.replace(tmp, self.projects_file)
+
+    def _state_path(self, project_id):
+        return self.state_dir / f"{project_id}.json"
+
+    def _read_state(self, project_id):
+        out = dict(STATE_DEFAULT)
+        out["openTabs"] = []
+        p = self._state_path(project_id)
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    out.update(data)
+            except Exception:
+                pass
+        return out
+
+    def _write_state(self, project_id, state):
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        p = self._state_path(project_id)
+        tmp = p.with_name(p.name + f".tmp-{os.getpid()}-{secrets.token_hex(3)}")
+        tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, p)
+
+    def _new_project_id(self, name, rows, path=None):
+        base = re.sub(r"[^a-z0-9]+", "-", str(name).lower()).strip("-")[:24] or "project"
+        if path:
+            tail = os.path.basename(os.path.normpath(path)).lower()
+            base = re.sub(r"[^a-z0-9]+", "-", tail).strip("-")[:24] or base
+        taken = {str(r.get("id")) for r in rows}
+        for _ in range(50):
+            cand = f"{base}-{secrets.token_hex(3)}"
+            if cand not in taken and PROJECT_ID_RE.match(cand):
+                return cand
+        return f"p-{secrets.token_hex(6)}"
+
+    def _project(self, project_id):
+        if not isinstance(project_id, str) or not PROJECT_ID_RE.match(project_id):
+            raise ValueError("project id is not valid")
+        for rec in self._load_projects():
+            if rec.get("id") == project_id:
+                return rec
+        raise ValueError(f"project not found: {project_id}")
+
+    def _project_root(self, project):
+        root = Path(str(project["path"]))
+        if not root.is_dir():
+            raise ValueError(f"project folder is missing on disk: {root}")
+        return Path(os.path.realpath(str(root)))
+
+    # ---------- path safety ----------
+
+    @staticmethod
+    def _entry_is_link(entry):
+        """True for a symlink or an NTFS junction (both can point out of the project)."""
+        try:
+            if entry.is_symlink():
+                return True
+            if hasattr(entry, "is_junction") and entry.is_junction():
+                return True
+        except OSError:
+            return False
+        return False
+
+    @staticmethod
+    def _inside(path_str, root_str):
+        try:
+            p = os.path.normcase(os.path.realpath(str(path_str)))
+            r = os.path.normcase(os.path.realpath(str(root_str)))
+        except Exception:
+            return False
+        return p == r or p.startswith(r + os.sep)
+
+    def _rel_parts(self, rel, allow_root=False):
+        if not isinstance(rel, str):
+            raise ValueError("path must be a text string")
+        if "\x00" in rel:
+            raise ValueError("path must not hold null bytes")
+        if len(rel) > 4000:
+            raise ValueError("path is too long")
+        s = rel.replace("\\", "/")
+        if s.startswith("/") or s.startswith("//"):
+            raise ValueError(f"path must be relative to the project folder: {rel}")
+        if DRIVE_RE.match(s):
+            raise ValueError(f"path must not be an absolute path: {rel}")
+        parts = [p for p in s.split("/") if p not in ("", ".")]
+        if ".." in parts:
+            raise ValueError(f"path must not contain ..: {rel}")
+        for seg in parts:
+            if ":" in seg:
+                raise ValueError(f"path must not hold a drive letter or colon: {rel}")
+            if ord(seg[0]) < 32:
+                raise ValueError("path must not hold control characters")
+            if seg != seg.rstrip(" ."):
+                raise ValueError(f"path segment must not end with a dot or space: {rel}")
+            if seg.split(".", 1)[0].upper() in RESERVED_NAMES and seg not in IGNORED_DIRS:
+                raise ValueError(f"path uses a reserved Windows name: {seg}")
+        if not parts and not allow_root:
+            raise ValueError("path is required")
+        return parts
+
+    def _resolve(self, project, rel, allow_root=False):
+        """Return (lexical Path, real Path, normalised relative path)."""
+        root = self._project_root(project)
+        parts = self._rel_parts(rel, allow_root=allow_root)
+        lexical = root.joinpath(*parts) if parts else root
+        real_str = os.path.realpath(str(lexical))
+        if not self._inside(real_str, str(root)):
+            raise ValueError(f"path is outside the project folder: {rel}")
+        # A parent segment that is a symlink leaving the project is caught by the realpath check above.
+        return lexical, Path(real_str), "/".join(parts)
+
+    # ---------- projects ----------
+
+    def list_projects(self):
+        with self._lock:
+            rows = self._load_projects()
+            rows.sort(key=lambda r: str(r.get("lastOpenedAt") or ""), reverse=True)
+            out = []
+            for r in rows:
+                p = Path(str(r.get("path") or ""))
+                item = {k: r.get(k) for k in ("id", "name", "path", "createdAt", "lastOpenedAt", "memoryFile")}
+                item["exists"] = p.is_dir()
+                item["memoryExists"] = (p / MEMORY_FILENAME).is_file() if p.is_dir() else False
+                out.append(item)
+            return {"ok": True, "projects": out, "count": len(out),
+                    "limits": {"readBytes": READ_MAX_BYTES, "writeBytes": WRITE_MAX_BYTES,
+                               "treeEntries": TREE_MAX_ENTRIES, "searchHits": SEARCH_MAX_HITS,
+                               "fileSearchResults": FILE_SEARCH_MAX, "contentFileBytes": CONTENT_FILE_MAX_BYTES},
+                    "ignoredDirs": list(IGNORED_DIRS)}
+
+    def _write_memory_template(self, root, strict=True):
+        target = root / MEMORY_FILENAME
+        if not target.exists():
+            try:
+                target.write_text(MEMORY_TEMPLATE, encoding="utf-8")
+            except OSError:
+                if strict:
+                    raise
+                return False
+            return True
+        return False
+
+    def create_project(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        name = validate_name(body.get("name"), "project name")
+        parent = body.get("parent")
+        if not isinstance(parent, str) or not parent.strip():
+            raise ValueError("parent folder is required")
+        if "\x00" in parent or len(parent) > 4000:
+            raise ValueError("parent folder path is not valid")
+        if parent.startswith("\\\\") or parent.startswith("//"):
+            raise ValueError("parent folder must be a local folder, not a network path")
+        parent_path = Path(parent.strip())
+        if not parent_path.is_absolute():
+            raise ValueError("parent folder must be a full path")
+        if not parent_path.exists() or not parent_path.is_dir():
+            raise ValueError(f"parent folder does not exist: {parent_path}")
+        parent_real = Path(os.path.realpath(str(parent_path)))
+        target = parent_real / name
+        if not self._inside(str(target), str(parent_real)):
+            raise ValueError("new project folder must stay inside the parent folder")
+        with self._lock:
+            rows = self._load_projects()
+            if os.path.exists(target):
+                raise ValueError(f"a folder with that name already exists here: {target}")
+            for rec in rows:
+                if os.path.normcase(os.path.realpath(str(rec.get("path") or ""))) == os.path.normcase(str(target)):
+                    raise ValueError(f"that folder is already a project: {rec.get('name')}")
+            created_dir = False
+            try:
+                os.mkdir(target)
+                created_dir = True
+                self._write_memory_template(target)
+                ts = now_iso()
+                rec = {"id": self._new_project_id(name, rows), "name": name, "path": str(target),
+                       "createdAt": ts, "lastOpenedAt": ts, "memoryFile": MEMORY_FILENAME}
+                rows.append(rec)
+                self._save_projects(rows)
+            except Exception:
+                if created_dir:
+                    shutil.rmtree(target, ignore_errors=True)
+                raise
+            self._write_state(rec["id"], dict(STATE_DEFAULT))
+            self._log(f"coding project created id={rec['id']} path={target}")
+            return {"ok": True, "project": self._public_project(rec), "created": True}
+
+    def _public_project(self, rec):
+        p = Path(str(rec.get("path") or ""))
+        item = {k: rec.get(k) for k in ("id", "name", "path", "createdAt", "lastOpenedAt", "memoryFile")}
+        item["exists"] = p.is_dir()
+        item["memoryExists"] = (p / MEMORY_FILENAME).is_file() if p.is_dir() else False
+        return item
+
+    def open_project(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        raw = body.get("path")
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("folder path is required")
+        if "\x00" in raw or len(raw) > 4000:
+            raise ValueError("folder path is not valid")
+        if raw.startswith("\\\\") or raw.startswith("//"):
+            raise ValueError("folder must be a local folder, not a network path")
+        path = Path(raw.strip())
+        if not path.is_absolute():
+            raise ValueError("folder path must be a full path")
+        if not path.exists() or not path.is_dir():
+            raise ValueError(f"folder does not exist: {path}")
+        canon = str(Path(os.path.realpath(str(path))))
+        with self._lock:
+            rows = self._load_projects()
+            ts = now_iso()
+            for rec in rows:
+                rec_real = os.path.realpath(str(rec.get("path") or ""))
+                if os.path.normcase(rec_real) == os.path.normcase(canon):
+                    rec["lastOpenedAt"] = ts
+                    self._save_projects(rows)
+                    made = self._write_memory_template(Path(canon), strict=False)
+                    self._log(f"coding project reopened id={rec['id']} path={canon}")
+                    return {"ok": True, "project": self._public_project(rec), "created": False,
+                            "reopened": True, "memoryCreated": made}
+            name = os.path.basename(canon) or "project"
+            made = self._write_memory_template(Path(canon), strict=False)
+            rec = {"id": self._new_project_id(name, rows, path=canon), "name": name, "path": canon,
+                   "createdAt": ts, "lastOpenedAt": ts, "memoryFile": MEMORY_FILENAME}
+            rows.append(rec)
+            self._save_projects(rows)
+            self._write_state(rec["id"], dict(STATE_DEFAULT))
+            self._log(f"coding project opened id={rec['id']} path={canon}")
+            return {"ok": True, "project": self._public_project(rec), "created": True,
+                    "reopened": False, "memoryCreated": made}
+
+    def forget_project(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        pid = body.get("id")
+        with self._lock:
+            rows = self._load_projects()
+            keep = [r for r in rows if r.get("id") != pid]
+            if len(keep) == len(rows):
+                raise ValueError(f"project not found: {pid}")
+            self._save_projects(keep)
+            try:
+                self._state_path(str(pid)).unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._log(f"coding project forgotten id={pid}")
+            return {"ok": True, "forgotten": pid,
+                    "note": "Project removed from the list. The folder and its files were not touched."}
+
+    # ---------- tree ----------
+
+    def _tree_walk(self, root_real, dir_path, prefix, show_hidden, budget):
+        nodes = []
+        try:
+            entries = list(os.scandir(str(dir_path)))
+        except OSError:
+            return nodes
+        entries.sort(key=lambda e: (not e.is_dir(), e.name.lower()))
+        for entry in entries:
+            name = entry.name
+            hidden = name.startswith(".")
+            if hidden and not show_hidden:
+                continue
+            if budget["count"] >= TREE_MAX_ENTRIES:
+                budget["truncated"] = True
+                break
+            budget["count"] += 1
+            rel = f"{prefix}/{name}" if prefix else name
+            is_link = self._entry_is_link(entry)
+            try:
+                if is_link:
+                    real = os.path.realpath(entry.path)
+                    if not self._inside(real, str(root_real)):
+                        continue
+                    if os.path.isdir(real):
+                        nodes.append({"name": name, "path": rel, "type": "dir", "hidden": hidden,
+                                      "ignored": False, "link": True, "children": []})
+                    else:
+                        size = os.path.getsize(real) if os.path.exists(real) else 0
+                        nodes.append({"name": name, "path": rel, "type": "file", "hidden": hidden,
+                                      "link": True, "size": size})
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    ignored = name in IGNORED_DIRS
+                    node = {"name": name, "path": rel, "type": "dir", "hidden": hidden,
+                            "ignored": ignored, "link": False, "children": []}
+                    if not ignored and budget.get("depth", 0) < 40:
+                        node["children"] = self._tree_walk_limited(root_real, Path(entry.path), rel, show_hidden, budget)
+                    nodes.append(node)
+                else:
+                    try:
+                        size = entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        size = 0
+                    nodes.append({"name": name, "path": rel, "type": "file", "hidden": hidden,
+                                  "link": False, "size": size})
+            except OSError:
+                continue
+        return nodes
+
+    def _tree_walk_limited(self, root_real, dir_path, prefix, show_hidden, budget):
+        budget["depth"] = budget.get("depth", 0) + 1
+        try:
+            return self._tree_walk(root_real, dir_path, prefix, show_hidden, budget)
+        finally:
+            budget["depth"] -= 1
+
+    def tree(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            root = self._project_root(project)
+            show_hidden = bool(body.get("showHidden"))
+            budget = {"count": 0, "truncated": False, "depth": 0}
+            nodes = self._tree_walk(root, root, "", show_hidden, budget)
+            return {"ok": True, "project": project.get("id"), "tree": nodes, "entries": budget["count"],
+                    "truncated": budget["truncated"], "showHidden": show_hidden,
+                    "ignoredDirs": list(IGNORED_DIRS), "limit": TREE_MAX_ENTRIES,
+                    "message": (f"Showing the first {TREE_MAX_ENTRIES} entries." if budget["truncated"] else "")}
+
+    # ---------- files ----------
+
+    def read_file(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            _lexical, real, rel = self._resolve(project, body.get("path"))
+            if real.is_dir():
+                raise ValueError(f"path is a folder, not a file: {rel}")
+            if not real.exists():
+                raise FileNotFoundError(f"file does not exist: {rel}")
+            size = real.stat().st_size
+            if size > READ_MAX_BYTES:
+                raise ValueError(f"file is too large to open (read limit {READ_MAX_BYTES} bytes): {rel}")
+            raw = real.read_bytes()
+            if b"\x00" in raw[:8192]:
+                raise ValueError(f"file looks binary and cannot open in the text editor: {rel}")
+            try:
+                content = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError(f"file is not UTF-8 text: {rel}")
+            return {"ok": True, "path": rel, "name": real.name, "size": size, "content": content,
+                    "lines": content.count("\n") + (1 if content and not content.endswith("\n") else 0) or len(content.splitlines()) or 1,
+                    "type": file_type_label(rel), "readLimit": READ_MAX_BYTES}
+
+    def _atomic_write(self, path, data):
+        tmp = path.with_name(path.name + f".bubba-tmp-{os.getpid()}-{secrets.token_hex(4)}")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+
+    def write_file(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        content = body.get("content")
+        if not isinstance(content, str):
+            raise ValueError("content must be a text string")
+        if "\x00" in content:
+            raise ValueError("file content must not hold null bytes")
+        data = content.encode("utf-8")
+        if len(data) > WRITE_MAX_BYTES:
+            raise ValueError(f"file is too large to save (write limit {WRITE_MAX_BYTES} bytes)")
+        with self._lock:
+            project = self._project(body.get("id"))
+            _lexical, real, rel = self._resolve(project, body.get("path"))
+            if real.is_dir():
+                raise ValueError(f"path is a folder, not a file: {rel}")
+            if not real.exists():
+                raise ValueError(f"file does not exist: {rel}. Use New file to create it.")
+            self._atomic_write(real, data)
+            self._log(f"coding write id={project['id']} path={rel} bytes={len(data)}")
+            return {"ok": True, "path": rel, "size": len(data), "type": file_type_label(rel)}
+
+    def create_entry(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        kind = body.get("kind")
+        if kind not in ("file", "folder"):
+            raise ValueError("kind must be file or folder")
+        name = validate_name(body.get("name"), "folder name" if kind == "folder" else "file name")
+        with self._lock:
+            project = self._project(body.get("id"))
+            parent_lex, parent_real, parent_rel = self._resolve(project, body.get("path") or "", allow_root=True)
+            if not parent_real.is_dir():
+                raise ValueError(f"parent folder does not exist: {parent_rel or '.'}")
+            target = parent_real / name
+            if not self._inside(str(target), str(self._project_root(project))):
+                raise ValueError("new path must stay inside the project folder")
+            rel = f"{parent_rel}/{name}" if parent_rel else name
+            if os.path.exists(target) or os.path.islink(target):
+                raise ValueError(f"already exists: {rel}")
+            if kind == "folder":
+                os.mkdir(target)
+            else:
+                with open(target, "x", encoding="utf-8"):
+                    pass
+            self._log(f"coding create id={project['id']} kind={kind} path={rel}")
+            return {"ok": True, "path": rel, "kind": kind, "type": file_type_label(rel) if kind == "file" else ""}
+
+    def rename_entry(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        new_name = validate_name(body.get("newName"), "new name")
+        with self._lock:
+            project = self._project(body.get("id"))
+            lexical, real, rel = self._resolve(project, body.get("path"))
+            if rel == "" or os.path.normcase(str(lexical)) == os.path.normcase(str(self._project_root(project))):
+                raise ValueError("the project root cannot be renamed")
+            if not os.path.lexists(str(lexical)):
+                raise FileNotFoundError(f"path does not exist: {rel}")
+            if not self._inside(str(real), str(self._project_root(project))):
+                raise ValueError(f"path is outside the project folder: {rel}")
+            old_name = lexical.name
+            if new_name == old_name:
+                return {"ok": True, "path": rel, "oldPath": rel, "name": new_name}
+            target = lexical.with_name(new_name)
+            if os.path.lexists(str(target)):
+                raise ValueError(f"already exists: {new_name}")
+            os.rename(str(lexical), str(target))
+            parent_rel = rel.rsplit("/", 1)[0] if "/" in rel else ""
+            new_rel = f"{parent_rel}/{new_name}" if parent_rel else new_name
+            self._log(f"coding rename id={project['id']} from={rel} to={new_rel}")
+            return {"ok": True, "path": new_rel, "oldPath": rel, "name": new_name}
+
+    def delete_entry(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            root = self._project_root(project)
+            lexical, real, rel = self._resolve(project, body.get("path"))
+            if os.path.normcase(str(lexical)) == os.path.normcase(str(root)):
+                raise ValueError("the project root cannot be deleted")
+            if not os.path.lexists(str(lexical)):
+                raise FileNotFoundError(f"path does not exist: {rel}")
+            if os.path.islink(str(lexical)) or (hasattr(os.path, "isjunction") and os.path.isjunction(str(lexical))):
+                os.rmdir(str(lexical)) if os.path.isdir(str(lexical)) and not os.path.islink(str(lexical)) else os.unlink(str(lexical))
+                kind = "link"
+            elif lexical.is_dir():
+                shutil.rmtree(str(lexical))
+                kind = "folder"
+            else:
+                os.remove(str(lexical))
+                kind = "file"
+            self._log(f"coding delete id={project['id']} path={rel} kind={kind}")
+            return {"ok": True, "path": rel, "kind": kind}
+
+    # ---------- search ----------
+
+    def _iter_files(self, root, include_hidden=False, limit=TREE_MAX_ENTRIES):
+        """Yield (rel, lexical path, real path, size) for files, skipping ignored folders."""
+        count = 0
+        stack = [("", root)]
+        while stack:
+            prefix, dir_path = stack.pop()
+            try:
+                entries = list(os.scandir(str(dir_path)))
+            except OSError:
+                continue
+            for entry in entries:
+                name = entry.name
+                if name.startswith(".") and not include_hidden:
+                    continue
+                rel = f"{prefix}/{name}" if prefix else name
+                try:
+                    if self._entry_is_link(entry):
+                        real_str = os.path.realpath(entry.path)
+                        if not self._inside(real_str, str(root)):
+                            continue
+                        if os.path.isdir(real_str):
+                            continue  # do not walk linked folders
+                        if not os.path.isfile(real_str):
+                            continue
+                        yield rel, Path(entry.path), Path(real_str), os.path.getsize(real_str)
+                        count += 1
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if name in IGNORED_DIRS:
+                            continue
+                        stack.append((rel, entry.path))
+                        continue
+                    yield rel, Path(entry.path), Path(entry.path), entry.stat(follow_symlinks=False).st_size
+                    count += 1
+                except OSError:
+                    continue
+                if count >= limit:
+                    return
+
+    def search_files(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        query = body.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("search text is required")
+        query = query.strip()[:200]
+        with self._lock:
+            project = self._project(body.get("id"))
+            root = self._project_root(project)
+            include_hidden = bool(body.get("showHidden"))
+            scored = []
+            scanned = 0
+            for rel, _lex, _real, _size in self._iter_files(root, include_hidden=include_hidden):
+                scanned += 1
+                score, pos = fuzzy_score(query, rel)
+                if score > 0:
+                    scored.append({"path": rel, "score": score, "positions": pos})
+            scored.sort(key=lambda h: (-h["score"], h["path"].lower()))
+            total = len(scored)
+            hits = scored[:FILE_SEARCH_MAX]
+            return {"ok": True, "query": query, "hits": hits, "shown": len(hits), "scanned": scanned,
+                    "total": total, "truncated": total > FILE_SEARCH_MAX, "cap": FILE_SEARCH_MAX,
+                    "message": (f"Showing the first {FILE_SEARCH_MAX} file names." if total > FILE_SEARCH_MAX else "")}
+
+    def _compile_globs(self, include, exclude):
+        inc = []
+        for g in include:
+            inc.append((glob_to_regex(g), g))
+        exc = []
+        for g in exclude:
+            exc.append((glob_to_regex(g), g))
+        return inc, exc
+
+    @staticmethod
+    def _glob_allowed(rel, inc, exc):
+        if inc and not any(glob_matches(rel, rx, g) for rx, g in inc):
+            return False
+        if exc and any(glob_matches(rel, rx, g) for rx, g in exc):
+            return False
+        return True
+
+    def search_content(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        query = body.get("query")
+        if not isinstance(query, str) or not query:
+            raise ValueError("search text is required")
+        if len(query) > 500:
+            raise ValueError("search text is too long (max 500 characters)")
+        regex = bool(body.get("regex"))
+        case_sensitive = bool(body.get("caseSensitive"))
+        include = split_globs(body.get("include") or "")
+        exclude = split_globs(body.get("exclude") or "")
+        flags = 0 if case_sensitive else re.IGNORECASE
+        pattern = None
+        if regex:
+            try:
+                pattern = re.compile(query, flags)
+            except re.error as exc:
+                raise ValueError(f"regular expression is not valid: {exc}")
+        inc, exc = self._compile_globs(include, exclude)
+        t0 = time.perf_counter()
+        with self._lock:
+            project = self._project(body.get("id"))
+            root = self._project_root(project)
+        engine = "python"
+        hits = None
+        files_scanned = 0
+        skipped_binary = 0
+        rg_path = RG_OVERRIDE or shutil.which("rg")
+        if rg_path:
+            try:
+                hits, truncated, files_scanned = self._search_with_rg(rg_path, root, query, regex, case_sensitive,
+                                                                      include, exclude)
+                engine = "ripgrep"
+            except Exception as exc:
+                self._log(f"coding content search: ripgrep failed ({type(exc).__name__}: {exc}); using Python scan")
+                hits = None
+        if hits is None:
+            if pattern is None:
+                pattern = re.compile(re.escape(query), flags)
+            hits, truncated, files_scanned, skipped_binary = self._search_with_python(
+                root, pattern, inc, exc)
+        hits.sort(key=lambda h: (h["path"].lower(), h["line"], h.get("col", 1)))
+        shown = len(hits)
+        return {"ok": True, "query": query, "engine": engine, "hits": hits, "shown": shown,
+                "truncated": truncated, "cap": SEARCH_MAX_HITS, "files": files_scanned,
+                "skippedBinary": skipped_binary,
+                "message": (f"Showing the first {SEARCH_MAX_HITS} matches." if truncated else ""),
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
+                "regex": regex, "caseSensitive": case_sensitive, "include": include, "exclude": exclude}
+
+    def _search_with_python(self, root, pattern, inc, exc):
+        hits = []
+        truncated = False
+        files_scanned = 0
+        skipped_binary = 0
+        stack = [("", root)]
+        while stack and not truncated:
+            prefix, dir_path = stack.pop()
+            try:
+                entries = list(os.scandir(str(dir_path)))
+            except OSError:
+                continue
+            entries.sort(key=lambda e: e.name.lower(), reverse=True)
+            for entry in entries:
+                name = entry.name
+                if name.startswith("."):
+                    continue
+                rel = f"{prefix}/{name}" if prefix else name
+                try:
+                    if self._entry_is_link(entry):
+                        real_str = os.path.realpath(entry.path)
+                        if not self._inside(real_str, str(root)):
+                            continue
+                        if os.path.isdir(real_str):
+                            continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if name in IGNORED_DIRS:
+                            continue
+                        stack.append((rel, entry.path))
+                        continue
+                    if entry.is_dir():
+                        continue
+                    if not self._glob_allowed(rel, inc, exc):
+                        continue
+                    if entry.stat(follow_symlinks=False).st_size > CONTENT_FILE_MAX_BYTES:
+                        continue
+                    with open(entry.path, "rb") as fh:
+                        raw = fh.read(CONTENT_FILE_MAX_BYTES + 1)
+                except OSError:
+                    continue
+                if len(raw) > CONTENT_FILE_MAX_BYTES:
+                    continue
+                if b"\x00" in raw[:8192]:
+                    skipped_binary += 1
+                    continue
+                files_scanned += 1
+                text = raw.decode("utf-8", errors="replace")
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    m = pattern.search(line)
+                    if m:
+                        hits.append({"path": rel, "line": lineno, "col": m.start() + 1, "text": line[:400]})
+                        if len(hits) >= SEARCH_MAX_HITS:
+                            truncated = True
+                            break
+                if truncated:
+                    break
+        return hits, truncated, files_scanned, skipped_binary
+
+    def _search_with_rg(self, rg_path, root, query, regex, case_sensitive, include, exclude):
+        args = rg_args(rg_path, query, regex, case_sensitive, include, exclude)
+        hits = []
+        truncated = False
+        timed_out = {"value": False}
+        proc = subprocess.Popen(args, cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                shell=False)
+        timer = threading.Timer(RG_TIMEOUT_S, lambda: (timed_out.update(value=True), proc.kill()))
+        timer.daemon = True
+        timer.start()
+        try:
+            for raw_line in iter(proc.stdout.readline, b""):
+                line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                if not line:
+                    continue
+                first = line.find(":")
+                second = line.find(":", first + 1) if first >= 0 else -1
+                third = line.find(":", second + 1) if second >= 0 else -1
+                if first <= 0 or second <= first or third <= second:
+                    continue
+                rel = line[:first].replace("\\", "/")
+                if rel.startswith("./"):
+                    rel = rel[2:]
+                try:
+                    lineno = int(line[first + 1:second])
+                    col = int(line[second + 1:third])
+                except ValueError:
+                    continue
+                text = line[third + 1:]
+                hits.append({"path": rel, "line": lineno, "col": col, "text": text[:400]})
+                if len(hits) >= SEARCH_MAX_HITS:
+                    truncated = True
+                    proc.kill()
+                    break
+            proc.wait(timeout=5)
+        finally:
+            timer.cancel()
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+        if timed_out["value"]:
+            raise TimeoutError(f"ripgrep took longer than {RG_TIMEOUT_S:.0f} s")
+        if proc.returncode not in (0, 1, -9) and not hits and not truncated:
+            raise RuntimeError(f"ripgrep exit code {proc.returncode}")
+        # ripgrep can print the same line once per match with --vimgrep only; here it prints a line once.
+        return hits, truncated, 0
+
+    # ---------- project state (tabs, sidebar) ----------
+
+    def get_state(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            state = self._read_state(project["id"])
+            state["ok"] = True
+            state["project"] = project["id"]
+            return state
+
+    def save_state(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            pid = project["id"]
+            state = self._read_state(pid)
+            if "openTabs" in body:
+                tabs = body.get("openTabs")
+                if not isinstance(tabs, list):
+                    raise ValueError("openTabs must be a list of paths")
+                clean = []
+                for item in tabs[:40]:
+                    if not isinstance(item, str):
+                        continue
+                    parts = self._rel_parts(item)
+                    rel = "/".join(parts)
+                    if rel and rel not in clean:
+                        clean.append(rel)
+                state["openTabs"] = clean
+            if "active" in body:
+                active = body.get("active")
+                if not isinstance(active, str):
+                    raise ValueError("active must be a path string")
+                if active == "":
+                    state["active"] = ""
+                else:
+                    state["active"] = "/".join(self._rel_parts(active))
+            if "sidebarWidth" in body:
+                width = body.get("sidebarWidth")
+                if isinstance(width, bool) or not isinstance(width, (int, float)):
+                    raise ValueError("sidebarWidth must be a number")
+                state["sidebarWidth"] = int(max(200, min(560, round(float(width)))))
+            for flag in ("sidebarCollapsed", "showHidden"):
+                if flag in body:
+                    if not isinstance(body.get(flag), bool):
+                        raise ValueError(f"{flag} must be true or false")
+                    state[flag] = body[flag]
+            self._write_state(pid, state)
+            out = dict(state)
+            out.update({"ok": True, "project": pid})
+            return out
+
+    # ---------- per-project memory ----------
+
+    def _memory_post(self, name, payload, timeout=180):
+        base = str(self._memory_url() or "").rstrip("/")
+        url = base + "/tools/" + name
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = resp.status
+                raw = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            try:
+                raw = exc.read().decode("utf-8", errors="replace")
+            except Exception:
+                raw = ""
+        except Exception as exc:
+            return {"status": None, "body": None, "error": f"{type(exc).__name__}: {exc}"}
+        try:
+            body = json.loads(raw) if raw else None
+        except Exception:
+            body = None
+        return {"status": status, "body": body, "error": None, "raw": raw}
+
+    def read_memory(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        with self._lock:
+            project = self._project(body.get("id"))
+            root = self._project_root(project)
+            target = root / MEMORY_FILENAME
+            exists = target.is_file() and self._inside(str(target), str(root))
+            content = ""
+            if exists:
+                if target.stat().st_size > READ_MAX_BYTES:
+                    raise ValueError(f"{MEMORY_FILENAME} is too large to open (read limit {READ_MAX_BYTES} bytes)")
+                content = target.read_text(encoding="utf-8", errors="replace")
+            state = self._read_state(project["id"])
+            return {"ok": True, "project": project["id"], "path": MEMORY_FILENAME, "exists": exists,
+                    "content": content, "template": MEMORY_TEMPLATE, "memoryFactId": state.get("memoryFactId"),
+                    "session": f"project:{project['id']}"}
+
+    def save_memory(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        content = body.get("content")
+        if not isinstance(content, str):
+            raise ValueError("content must be a text string")
+        if "\x00" in content:
+            raise ValueError("memory text must not hold null bytes")
+        data = content.encode("utf-8")
+        if len(data) > WRITE_MAX_BYTES:
+            raise ValueError(f"memory file is too large to save (write limit {WRITE_MAX_BYTES} bytes)")
+        with self._lock:
+            project = self._project(body.get("id"))
+            pid = project["id"]
+            root = self._project_root(project)
+            target = root / MEMORY_FILENAME
+            if target.is_symlink() and not self._inside(str(target), str(root)):
+                raise ValueError("BUBBA.md must stay inside the project folder")
+            if target.is_dir():
+                raise ValueError("BUBBA.md is a folder; remove it before saving project memory")
+            self._atomic_write(target, data)
+            session = f"project:{pid}"
+            raw_text = clip_text(
+                f"Project memory file {MEMORY_FILENAME} for project {project.get('name')} ({root}):\n{content}",
+                MEMORY_TEXT_MAX)
+            fact_text = clip_text(f"Project memory for {project.get('name')} (project:{pid}): {content}",
+                                  MEMORY_FACT_MAX)
+            state = self._read_state(pid)
+            fact_id = state.get("memoryFactId")
+            base = str(self._memory_url() or "").rstrip("/")
+            memory = {"ok": False, "saved": False, "mode": "none", "error": "", "note": "", "session": session}
+
+            def down(res):
+                memory.update({"ok": False, "saved": False, "mode": "down",
+                               "error": f"memory service is not running at {base} ({res.get('error')})",
+                               "note": ("BUBBA.md was saved. The memory row was not saved because the memory "
+                                        "service is not running.")})
+
+            def fail(res, what):
+                body_out = res.get("body") if isinstance(res.get("body"), dict) else {}
+                why = body_out.get("error") or (f"HTTP {res.get('status')}" if res.get("status") else res.get("error"))
+                memory.update({"ok": False, "saved": False, "mode": "error",
+                               "error": f"memory {what} failed: {why}",
+                               "note": f"BUBBA.md was saved. The memory row was not saved: {why}."})
+
+            if fact_id:
+                try:
+                    fid_int = int(fact_id)
+                except Exception:
+                    fid_int = None
+                if fid_int is not None:
+                    res = self._memory_post("memory_update", {"fact_id": fid_int, "text": fact_text})
+                    if res["status"] == 200 and isinstance(res["body"], dict) and res["body"].get("ok") is True:
+                        memory.update({"ok": True, "saved": True, "mode": "updated", "factId": fid_int,
+                                       "note": "BUBBA.md saved. The project memory row was updated."})
+                    elif res["status"] is None:
+                        down(res)
+                    else:
+                        fact_id = None  # row is gone; save a new one below
+            if not memory["saved"] and memory["mode"] not in ("down", "error"):
+                res = self._memory_post("memory_save", {"text": raw_text, "facts": [fact_text],
+                                                        "session": session, "source": MEMORY_SOURCE})
+                if res["status"] == 200 and isinstance(res["body"], dict) and res["body"].get("ok") is True:
+                    fids = res["body"].get("fact_ids") or []
+                    new_id = None
+                    try:
+                        new_id = int(fids[0]) if fids else None
+                    except Exception:
+                        new_id = None
+                    if new_id is not None:
+                        state["memoryFactId"] = new_id
+                        state["memorySession"] = session
+                        state["memorySavedAt"] = now_iso()
+                        self._write_state(pid, state)
+                    memory.update({"ok": True, "saved": True, "mode": "saved", "factId": new_id,
+                                   "note": "BUBBA.md saved. One project memory row was saved."})
+                elif res["status"] is None:
+                    down(res)
+                else:
+                    fail(res, "memory_save")
+            self._log(f"coding memory save id={pid} bytes={len(data)} memory={memory.get('mode')} saved={memory.get('saved')}")
+            return {"ok": True, "path": MEMORY_FILENAME, "size": len(data), "saved": True,
+                    "memory": memory, "note": memory.get("note") or "BUBBA.md saved."}

@@ -143,7 +143,7 @@ def start_public_all(service, body):
         if model not in listed:
             err = (f"model {model!r} is not in the llama-swap model list"
                    + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
-                   + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab.")
+                   + ". Next step: pick a listed model id or start llama-swap on the 04 Models tab.")
             return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
                     "note": "Nothing ran and no run record was made."}
     service.public_runs_dir.mkdir(parents=True, exist_ok=True)

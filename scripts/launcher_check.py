@@ -8,7 +8,7 @@ Checks:
   - Start-Bubba.cmd / Stop-Bubba.cmd call start_bubba.py / stop_bubba.py.
   - start_bubba.py lists the website service on 8089 and opens the browser
     after the site is healthy (--no-browser and BUBBA_NO_BROWSER skip it).
-  - The started site serves all 8 tabs, the Fine-tuner and Benchmarks options
+  - The started site serves all 9 tabs, the Fine-tuner and Benchmarks options
     and the new static assets.
   - Stop (through stop_bubba.request_service_shutdown, the same call Stop-Bubba
     uses) stops a running fine-tune worker; the real WebsiteService.shutdown()
@@ -244,11 +244,11 @@ def main():
         healthy = wait_for(lambda: client.req("GET", "/health", timeout=2)[0] == 200, timeout=15)
         ck("website_started_with_launcher_command", bool(healthy) and proc.poll() is None)
 
-        # 4. The started site serves all 8 tabs and the new options.
+        # 4. The started site serves all 9 tabs and the new options.
         st_html, html = client.req("GET", "/")
-        tabs = ["overview", "chat", "models", "services", "graph", "folders", "finetune", "benchmarks"]
-        ck("site_serves_all_8_tabs", st_html == 200 and all(f'id="tab-{t}"' in html and f'id="{t}"' in html for t in tabs)
-           and all(x in html for x in ("Fine-tuner", "Benchmarks")), {"tabs": tabs})
+        tabs = ["overview", "chat", "coding", "models", "services", "graph", "folders", "finetune", "benchmarks"]
+        ck("site_serves_all_9_tabs", st_html == 200 and all(f'id="tab-{t}"' in html and f'id="{t}"' in html for t in tabs)
+           and all(x in html for x in ("Coding", "Fine-tuner", "Benchmarks")), {"tabs": tabs})
         st_css, _ = client.req("GET", "/styles.css")
         st_js, js = client.req("GET", "/app.js")
         ck("site_assets_ok", st_css == 200 and st_js == 200 and "bm-compare" in js and "ft-more-steps" in js)

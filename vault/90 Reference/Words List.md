@@ -213,3 +213,20 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Graph panel | The folded box under a reply that lists the graph notes (id, title, relation) and links (both titles and the relation word) the graph tools returned in that request. |
 | Disclosure button | A real page button that opens and closes a panel. It carries `aria-expanded` (true or false for screen readers) and `aria-controls` (the panel id); Enter and Space press it. The three reply panel buttons start with `aria-expanded="false"`. |
 | reply_details | The block in the `POST /api/chat` answer that holds the panel data: `memory` items and actions, `jspace` workspaces and steps, `graph` notes and links. It is empty when no tool ran. See [[Chat Model Choice Votes Panels]]. |
+| Workspace (coding workspace) | The 03 Coding tab as a whole (pass 98): project picker, file tree, tabbed editor, search panels and the project memory button. It is a local-only helper inside the website on port 8089 and runs no model or code by itself. |
+| Project (coding project) | One folder on disk chosen for coding, with one record in `website\data\coding\projects.json` and one state file in `website\data\coding\state\<id>.json`. Forgetting a project removes the record only; the folder and files stay. |
+| File tree | The list of folders and files inside the project folder in the left sidebar, folders first. Ignored folders carry a badge; hidden files show only with the toggle. |
+| Tab (editor tab) | One open file in the editor area with a close **x** and an unsaved dot. Different from the nine page tabs in the top bar. |
+| Editor | The area where the open file text is shown and changed. Built from the CodeMirror 6 bundle at `website\vendor\codemirror.bundle.js`; a plain text box with line numbers is the fallback if the bundle fails. |
+| Unsaved marker | The small dot on an editor tab that appears after a change and clears after a save. Closing a tab with unsaved changes asks first. |
+| Status bar (coding workspace) | The 22 px dark line at the bottom of the workspace: file path, line and column, size and file type word. |
+| File-name search | A search over file names and folder paths in the project where letters match in order (for example `srcapp` finds `src/app.py`). At most 200 names are shown. |
+| Content search | A search for text inside files: plain or regular expression, optional Match case, Include and Exclude file-pattern lists. One result per matching line, at most 2,000; binary, hidden and ignored files and files over 1 MB are skipped. |
+| Find in file | A small bar in the editor toolbar that finds text in the open file only. |
+| Ignored folder | One of `node_modules`, `.git`, `__pycache__`, `.venv`. It is listed in the tree with an **ignored** badge but the website does not walk inside it. |
+| Hidden file | A file or folder whose name starts with a dot; listed only when **Show hidden files** is ticked. |
+| Project memory | The short memory of one project, kept in `BUBBA.md` at the top of the project folder. Saving it also stores one memory row under session `project:<project id>`. |
+| BUBBA.md | The project memory file itself. A short template is written into it when a folder first becomes a project and the file is missing. |
+| Project state (coding state) | Per-project settings under `website\data\coding\state\<id>.json`: open tabs (up to 40), active tab, sidebar width (200 to 560), sidebar collapsed, show hidden files, memory fact ID and memory save time. |
+| CodeMirror | The open-source text editor library used for the editor area (CodeMirror 6, 29 packages). Its bundle and licence texts are stored inside the project at `website\vendor\`. |
+| Fallback editor | The plain text box with line numbers and Tab handling that the page uses when the CodeMirror bundle is missing or fails to load. |

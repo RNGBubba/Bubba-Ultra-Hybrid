@@ -30,12 +30,13 @@
     <div class="tabs" role="tablist" aria-label="Website sections" aria-orientation="horizontal">
       <a class="tab" id="tab-overview" role="tab" href="#overview" aria-controls="overview" aria-selected="true" tabindex="0"><i>01</i><span>Overview</span></a>
       <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="false" tabindex="-1"><i>02</i><span>Chat</span></a>
-      <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>03</i><span>Models</span></a>
-      <a class="tab" id="tab-services" role="tab" href="#services" aria-controls="services" aria-selected="false" tabindex="-1"><i>04</i><span>Services</span></a>
-      <a class="tab" id="tab-graph" role="tab" href="#graph" aria-controls="graph" aria-selected="false" tabindex="-1"><i>05</i><span>Graph</span></a>
-      <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>06</i><span>Folders</span></a>
-      <a class="tab" id="tab-finetune" role="tab" href="#finetune" aria-controls="finetune" aria-selected="false" tabindex="-1"><i>07</i><span>Fine-tuner</span></a>
-      <a class="tab" id="tab-benchmarks" role="tab" href="#benchmarks" aria-controls="benchmarks" aria-selected="false" tabindex="-1"><i>08</i><span>Benchmarks</span></a>
+      <a class="tab" id="tab-coding" role="tab" href="#coding" aria-controls="coding" aria-selected="false" tabindex="-1"><i>03</i><span>Coding</span></a>
+      <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>04</i><span>Models</span></a>
+      <a class="tab" id="tab-services" role="tab" href="#services" aria-controls="services" aria-selected="false" tabindex="-1"><i>05</i><span>Services</span></a>
+      <a class="tab" id="tab-graph" role="tab" href="#graph" aria-controls="graph" aria-selected="false" tabindex="-1"><i>06</i><span>Graph</span></a>
+      <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>07</i><span>Folders</span></a>
+      <a class="tab" id="tab-finetune" role="tab" href="#finetune" aria-controls="finetune" aria-selected="false" tabindex="-1"><i>08</i><span>Fine-tuner</span></a>
+      <a class="tab" id="tab-benchmarks" role="tab" href="#benchmarks" aria-controls="benchmarks" aria-selected="false" tabindex="-1"><i>09</i><span>Benchmarks</span></a>
     </div>
     <div class="topbar-status">
       <span class="pill pill-local" title="All traffic stays on this PC">LOCAL ONLY</span>
@@ -260,10 +261,202 @@
       </template>
     </section>
 
+    <section id="coding" class="section tab-panel coding-panel" role="tabpanel" aria-labelledby="tab-coding" tabindex="0" hidden>
+      <div class="section-head cw-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>03 / Coding workspace</p>
+          <h2>Write code on your own desk.</h2>
+          <p class="section-lede">Pick a project folder, browse its files, edit in tabs and save. Search file names or file contents. Each project keeps a short memory file, <code>BUBBA.md</code>.</p>
+        </div>
+        <div class="section-actions">
+          <button id="cw-memory-open" class="btn btn-ghost btn-sm" type="button" title="Open and edit this project's BUBBA.md memory file">Project memory</button>
+        </div>
+      </div>
+      <div id="coding-workspace" class="cw" data-side="open">
+        <div class="cw-strip" role="toolbar" aria-label="Workspace tools">
+          <button id="cw-tool-files" class="cw-tool is-active" type="button" aria-pressed="true" title="Files" aria-label="Files">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            <span>Files</span>
+          </button>
+          <button id="cw-tool-search" class="cw-tool" type="button" aria-pressed="false" title="Search" aria-label="Search">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m15 15 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span>Search</span>
+          </button>
+        </div>
+        <aside id="cw-side" class="cw-side" aria-label="Project and files">
+          <div class="cw-side-head">
+            <button id="cw-project-toggle" class="cw-project-btn" type="button" aria-haspopup="listbox" aria-expanded="false" title="Switch project"><span id="cw-project-name">No project</span><span class="cw-caret" aria-hidden="true">&#9662;</span></button>
+            <button id="cw-collapse" class="cw-icon-btn" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">&#8249;</button>
+          </div>
+          <div id="cw-projects" class="cw-projects" role="listbox" aria-label="Projects" hidden></div>
+          <div class="cw-side-actions">
+            <button id="cw-new-project" class="btn btn-ghost btn-xs" type="button">New project</button>
+            <button id="cw-open-folder" class="btn btn-ghost btn-xs" type="button">Open folder</button>
+          </div>
+          <div id="cw-files-pane" class="cw-pane">
+            <div class="cw-tree-tools">
+              <button id="cw-new-file" class="cw-mini-btn" type="button" title="New file in project root">+ File</button>
+              <button id="cw-new-folder" class="cw-mini-btn" type="button" title="New folder in project root">+ Folder</button>
+              <button id="cw-refresh-tree" class="cw-mini-btn" type="button" title="Reload the file tree">Refresh</button>
+            </div>
+            <label class="cw-hidden-toggle" for="cw-show-hidden"><input id="cw-show-hidden" type="checkbox"> Show hidden files</label>
+            <div id="cw-tree" class="cw-tree" role="tree" aria-label="File tree" tabindex="0"></div>
+            <p id="cw-tree-note" class="cw-note"></p>
+          </div>
+          <div id="cw-search-pane" class="cw-pane" hidden>
+            <div class="cw-search-mode" role="group" aria-label="Search type">
+              <button id="cw-search-mode-files" class="cw-mode-btn is-active" type="button" aria-pressed="true">File names</button>
+              <button id="cw-search-mode-content" class="cw-mode-btn" type="button" aria-pressed="false">In files</button>
+            </div>
+            <div id="cw-name-search" class="cw-search-block">
+              <label class="cw-label" for="cw-name-input">Find a file by name</label>
+              <input id="cw-name-input" class="cw-input" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. main.py or cfg">
+              <p id="cw-name-note" class="cw-note">Type a few letters. Enter opens the first match.</p>
+              <div id="cw-name-results" class="cw-results" role="listbox" aria-label="File name results"></div>
+            </div>
+            <div id="cw-content-search" class="cw-search-block" hidden>
+              <label class="cw-label" for="cw-content-input">Find text in files</label>
+              <input id="cw-content-input" class="cw-input" type="text" spellcheck="false" autocomplete="off" placeholder="plain text or a regular expression">
+              <div class="cw-check-row">
+                <label><input id="cw-content-case" type="checkbox"> Match case</label>
+                <label><input id="cw-content-regex" type="checkbox"> Regular expression</label>
+              </div>
+              <label class="cw-label" for="cw-content-include">Include globs <small>comma separated, e.g. *.py, src/**</small></label>
+              <input id="cw-content-include" class="cw-input" type="text" spellcheck="false" autocomplete="off" placeholder="*.py, src/**">
+              <label class="cw-label" for="cw-content-exclude">Exclude globs <small>comma separated</small></label>
+              <input id="cw-content-exclude" class="cw-input" type="text" spellcheck="false" autocomplete="off" placeholder="*.min.js, dist/**">
+              <div class="cw-search-actions">
+                <button id="cw-content-run" class="btn btn-primary btn-xs" type="button">Search</button>
+                <button id="cw-content-stop" class="btn btn-ghost btn-xs" type="button">Cancel</button>
+              </div>
+              <p id="cw-content-note" class="cw-note">Searches files in this project. Ignored folders are skipped.</p>
+              <div id="cw-content-results" class="cw-results cw-content-results" aria-label="Content search results"></div>
+            </div>
+          </div>
+        </aside>
+        <div id="cw-resizer" class="cw-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag to resize the sidebar"></div>
+        <div class="cw-main">
+          <div id="cw-tabs" class="cw-tabs" role="tablist" aria-label="Open files"></div>
+          <div class="cw-editor-toolbar">
+            <span id="cw-editor-path" class="cw-editor-path">No file open</span>
+            <span id="cw-editor-dirty" class="cw-dirty-flag" hidden>Unsaved changes</span>
+            <span class="cw-toolbar-gap"></span>
+            <button id="cw-find" class="btn btn-ghost btn-xs" type="button" title="Find text in this file (Ctrl+F)">Find in file</button>
+            <button id="cw-save" class="btn btn-primary btn-xs" type="button" title="Save this file (Ctrl+S)">Save</button>
+          </div>
+          <div id="cw-editor-host" class="cw-editor-host">
+            <div id="cw-editor-empty" class="cw-editor-empty">
+              <h3>Open a file to start</h3>
+              <p id="cw-editor-empty-text">Press New project or Open folder on the left. Then pick a file in the tree.</p>
+            </div>
+            <div id="cw-cm-host" class="cw-cm-host" hidden></div>
+            <div id="cw-textarea-wrap" class="cw-textarea-wrap" hidden>
+              <pre id="cw-gutter" class="cw-gutter" aria-hidden="true"></pre>
+              <textarea id="cw-textarea" class="cw-textarea" spellcheck="false" wrap="off" aria-label="File text"></textarea>
+            </div>
+          </div>
+          <div id="cw-findbar" class="cw-findbar" hidden>
+            <label for="cw-find-input">Find in this file</label>
+            <input id="cw-find-input" class="cw-input cw-find-input" type="text" spellcheck="false" autocomplete="off">
+            <button id="cw-find-prev" class="btn btn-ghost btn-xs" type="button">Previous</button>
+            <button id="cw-find-next" class="btn btn-primary btn-xs" type="button">Next</button>
+            <span id="cw-find-note" class="cw-note"></span>
+            <button id="cw-find-close" class="cw-icon-btn" type="button" title="Close find" aria-label="Close find">&#215;</button>
+          </div>
+          <div class="cw-status" role="status" aria-live="polite">
+            <span id="cw-status-path" class="cw-status-path" title="">No file open</span>
+            <span id="cw-status-pos" class="cw-status-pos">Ln 1, Col 1</span>
+            <span id="cw-status-size" class="cw-status-size"></span>
+            <span id="cw-status-type" class="cw-status-type"></span>
+            <span id="cw-status-note" class="cw-status-note"></span>
+          </div>
+        </div>
+        <button id="cw-expand" class="cw-expand" type="button" title="Show sidebar" aria-label="Show sidebar" hidden>&#8250;</button>
+      </div>
+
+      <dialog id="cw-prompt-dialog" class="cw-dialog" aria-labelledby="cw-prompt-title">
+        <form class="cw-dialog-body" id="cw-prompt-form">
+          <h3 id="cw-prompt-title">New file</h3>
+          <p id="cw-prompt-text" class="cw-dialog-text"></p>
+          <label class="cw-label" for="cw-prompt-input" id="cw-prompt-label">Name</label>
+          <input id="cw-prompt-input" class="cw-input" type="text" maxlength="120" spellcheck="false" autocomplete="off">
+          <p id="cw-prompt-error" class="cw-dialog-error" role="alert"></p>
+          <div class="cw-dialog-actions">
+            <button id="cw-prompt-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+            <button id="cw-prompt-ok" class="btn btn-primary btn-sm" type="submit">Create</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="cw-confirm-dialog" class="cw-dialog" aria-labelledby="cw-confirm-title">
+        <div class="cw-dialog-body">
+          <h3 id="cw-confirm-title">Delete file?</h3>
+          <p id="cw-confirm-text" class="cw-dialog-text"></p>
+          <div class="cw-dialog-actions">
+            <button id="cw-confirm-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+            <button id="cw-confirm-ok" class="btn btn-danger btn-sm" type="button">Delete</button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="cw-new-dialog" class="cw-dialog cw-dialog-wide" aria-labelledby="cw-new-title">
+        <div class="cw-dialog-body">
+          <h3 id="cw-new-title">New project</h3>
+          <p class="cw-dialog-text">Pick a name and a parent folder. The new folder is created inside the parent. A short <code>BUBBA.md</code> memory file is added at its root.</p>
+          <label class="cw-label" for="cw-new-name">Project name</label>
+          <input id="cw-new-name" class="cw-input" type="text" maxlength="120" spellcheck="false" autocomplete="off" placeholder="e.g. notes-app">
+          <label class="cw-label" for="cw-new-parent">Parent folder</label>
+          <div class="cw-path-row">
+            <input id="cw-new-parent" class="cw-input" type="text" spellcheck="false" autocomplete="off" placeholder="Full folder path">
+            <button id="cw-new-browse" class="btn btn-ghost btn-xs" type="button">Browse</button>
+          </div>
+          <div id="cw-new-browser" class="cw-picker" hidden></div>
+          <p id="cw-new-error" class="cw-dialog-error" role="alert"></p>
+          <div class="cw-dialog-actions">
+            <button id="cw-new-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+            <button id="cw-new-create" class="btn btn-primary btn-sm" type="button">Create project</button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="cw-open-dialog" class="cw-dialog cw-dialog-wide" aria-labelledby="cw-open-title">
+        <div class="cw-dialog-body">
+          <h3 id="cw-open-title">Open folder as a project</h3>
+          <p class="cw-dialog-text">Pick an existing folder. Nothing is moved or copied. If the folder is already in the project list, it is just reopened.</p>
+          <label class="cw-label" for="cw-open-path">Folder path</label>
+          <div class="cw-path-row">
+            <input id="cw-open-path" class="cw-input" type="text" spellcheck="false" autocomplete="off" placeholder="Full folder path">
+            <button id="cw-open-go" class="btn btn-ghost btn-xs" type="button">List</button>
+          </div>
+          <div id="cw-open-browser" class="cw-picker"></div>
+          <p id="cw-open-error" class="cw-dialog-error" role="alert"></p>
+          <div class="cw-dialog-actions">
+            <button id="cw-open-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+            <button id="cw-open-use" class="btn btn-primary btn-sm" type="button">Open this folder</button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="cw-memory-dialog" class="cw-dialog cw-dialog-wide" aria-labelledby="cw-memory-title">
+        <div class="cw-dialog-body">
+          <h3 id="cw-memory-title">Project memory</h3>
+          <p id="cw-memory-text" class="cw-dialog-text">This is the project's <code>BUBBA.md</code> file. Save it to keep the text in the file and add or update one memory row under the label <code>project:&lt;id&gt;</code>.</p>
+          <textarea id="cw-memory-input" class="cw-memory-input" rows="14" spellcheck="false" aria-label="Project memory text"></textarea>
+          <p id="cw-memory-note" class="cw-note" role="status"></p>
+          <div class="cw-dialog-actions">
+            <button id="cw-memory-close" class="btn btn-ghost btn-sm" type="button">Close</button>
+            <button id="cw-memory-save" class="btn btn-primary btn-sm" type="button">Save memory</button>
+          </div>
+        </div>
+      </dialog>
+
+      <p class="footnote">Files stay inside the project folder: every path is resolved inside it and a link that points out is refused. Read limit 1 MB, write limit 2 MB, 20,000 tree entries, 2,000 content matches. Project records and tab state live under <code>website/data/coding</code> and are never served as static files. Content search uses <code>ripgrep</code> when it is on PATH and a plain Python scan otherwise. Saving the memory file writes one memory row under <code>project:&lt;id&gt;</code> through the memory service.</p>
+    </section>
+
     <section id="models" class="section tab-panel" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>03 / Model state</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>04 / Model state</p>
           <h2>Seven models, one front door.</h2>
           <p class="section-lede">Seven local model IDs across four groups. llama-swap starts, swaps and unloads them on demand through one front door on port 8080.</p>
         </div>
@@ -328,7 +521,7 @@
     <section id="services" class="section tab-panel" role="tabpanel" aria-labelledby="tab-services" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>04 / Tool services</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>05 / Tool services</p>
           <h2>Memory, J-Space, and a small graph.</h2>
           <p class="section-lede">Three light Python services on loopback. They add zero model weights and keep their data in the folders set on the Folders tab.</p>
         </div>
@@ -339,7 +532,7 @@
     <section id="graph" class="section tab-panel" role="tabpanel" aria-labelledby="tab-graph" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>05 / Knowledge trail</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>06 / Knowledge trail</p>
           <h2>The two-hop path, drawn plainly.</h2>
           <p class="section-lede">Read-only view of the live graph store. The highlighted trail is the longest linked path found from the saved notes.</p>
         </div>
@@ -355,7 +548,7 @@
     <section id="folders" class="section tab-panel" role="tabpanel" aria-labelledby="tab-folders" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>06 / Folders and setup</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>07 / Folders and setup</p>
           <h2>Where Bubba keeps its files.</h2>
           <p class="section-lede">Each folder is checked and saved in one place. Type a full path or pick a folder. A folder must exist and be writable before it is saved.</p>
         </div>
@@ -372,7 +565,7 @@
     <section id="finetune" class="section tab-panel" role="tabpanel" aria-labelledby="tab-finetune" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>07 / Fine-tuner</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>08 / Fine-tuner</p>
           <h2>Shape a model on your own desk.</h2>
           <p class="section-lede">Pick a base model and a dataset, set the steps and train in nightly sessions. The dry run loads no model and does no GPU work: it writes real run records, progress and text checkpoints so the whole flow can be checked first.</p>
         </div>
@@ -484,7 +677,7 @@
     <section id="benchmarks" class="section tab-panel" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>08 / Benchmarks</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>09 / Benchmarks</p>
           <h2>Score the model. Then score it again.</h2>
           <p class="section-lede">System checks (A to D), public benchmark scores and runs (E and F), and our own diagnostic suites (H). Every run is saved on disk and old runs are never overwritten.</p>
         </div>
@@ -906,6 +1099,7 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/vendor/codemirror.bundle.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

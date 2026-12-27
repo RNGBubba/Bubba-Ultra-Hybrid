@@ -43,6 +43,12 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/chat/vote        one active Good/Bad vote per reply (older rows kept as audit)
   POST /api/chat/pick-again  clear the pinned Auto model for one chat
   POST /api/chat/memory/edit Correct or Remove one memory item through the memory tools
+  GET  /api/coding/projects  coding workspace: saved project records (website/data/coding/projects.json)
+  GET  /api/coding/state     per-project state (open tabs, active tab, sidebar width); /api/coding/memory BUBBA.md text
+  POST /api/coding/projects/create|open|forget  new project folder, open an existing folder, forget a record (files kept)
+  POST /api/coding/tree|read|write|create|rename|delete  file tree and file actions inside the project folder only
+  POST /api/coding/search/files|search/content  file-name fuzzy search and literal or regex content search
+  POST /api/coding/state|memory  save per-project state; save BUBBA.md and one project memory row (session project:<id>)
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
 
@@ -84,6 +90,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import benchmark_service as bm  # noqa: E402
+import coding_workspace as cw  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
@@ -1637,6 +1644,8 @@ class WebsiteService:
         self.chat_dir = self.data_dir / "chat"
         self.votes_file = self.data_dir / "votes" / "votes.jsonl"
         self._chat_lock = threading.Lock()
+        # Pass 98: coding workspace records live under data_dir/coding (never served).
+        self.coding = cw.CodingWorkspace(self.root, self.data_dir, lambda: self.upstreams["memory"], log=self.log)
         self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
         self._key_lock = threading.Lock()
         self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
@@ -3139,6 +3148,16 @@ def make_handler(service):
                     q = parse_qs(query)
                     tab = (q.get("tab") or ["chat"])[0] or "chat"
                     self._send_json(200, service.votes_summary(tab), action="chat_votes_summary")
+                elif path == "/api/coding/projects":
+                    self._send_json(200, service.coding.list_projects(), action="coding_projects")
+                elif path == "/api/coding/state":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [None])[0]
+                    self._send_json(200, service.coding.get_state({"id": wanted}), action="coding_state")
+                elif path == "/api/coding/memory":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [None])[0]
+                    self._send_json(200, service.coding.read_memory({"id": wanted}), action="coding_memory")
                 elif path == "/api/config":
                     self._send_json(200, {"ok": True, "website": service.website_info(),
                                           "graph_database": str(service.graph_db)}, action="config")
@@ -3207,7 +3226,13 @@ def make_handler(service):
                                       "/api/benchmarks/run",
                                       "/api/chat", "/api/chat/list", "/api/chat/history",
                                       "/api/chat/votes/summary", "/api/chat/vote", "/api/chat/pick-again",
-                                      "/api/chat/memory/edit", "/api/models/unload",
+                                      "/api/chat/memory/edit",
+                                      "/api/coding/projects", "/api/coding/projects/create",
+                                      "/api/coding/projects/open", "/api/coding/projects/forget",
+                                      "/api/coding/tree", "/api/coding/read", "/api/coding/write",
+                                      "/api/coding/create", "/api/coding/rename", "/api/coding/delete",
+                                      "/api/coding/search/files", "/api/coding/search/content",
+                                      "/api/coding/state", "/api/coding/memory", "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
                                       "/api/llama-swap/stop", "/api/llama-swap/key",
                                       "/api/llama-swap/key/new", "/api/site/kill", "/admin/shutdown"],
@@ -3277,6 +3302,47 @@ def make_handler(service):
                 elif path == "/api/chat/memory/edit":
                     action = "chat_memory_edit"
                     self._send_json(200, service.memory_edit(body), action=action)
+                elif path == "/api/coding/projects/create":
+                    action = "coding_project_create"
+                    self._send_json(200, service.coding.create_project(body), action=action)
+                elif path == "/api/coding/projects/open":
+                    action = "coding_project_open"
+                    self._send_json(200, service.coding.open_project(body), action=action)
+                elif path == "/api/coding/projects/forget":
+                    action = "coding_project_forget"
+                    self._send_json(200, service.coding.forget_project(body), action=action)
+                elif path == "/api/coding/tree":
+                    action = "coding_tree"
+                    self._send_json(200, service.coding.tree(body), action=action)
+                elif path == "/api/coding/read":
+                    action = "coding_read"
+                    self._send_json(200, service.coding.read_file(body), action=action)
+                elif path == "/api/coding/write":
+                    action = "coding_write"
+                    self._send_json(200, service.coding.write_file(body), action=action)
+                elif path == "/api/coding/create":
+                    action = "coding_create"
+                    self._send_json(200, service.coding.create_entry(body), action=action)
+                elif path == "/api/coding/rename":
+                    action = "coding_rename"
+                    self._send_json(200, service.coding.rename_entry(body), action=action)
+                elif path == "/api/coding/delete":
+                    action = "coding_delete"
+                    self._send_json(200, service.coding.delete_entry(body), action=action)
+                elif path == "/api/coding/search/files":
+                    action = "coding_search_files"
+                    self._send_json(200, service.coding.search_files(body), action=action)
+                elif path == "/api/coding/search/content":
+                    action = "coding_search_content"
+                    self._send_json(200, service.coding.search_content(body), action=action)
+                elif path == "/api/coding/state":
+                    action = "coding_state_save"
+                    self._send_json(200, service.coding.save_state(body), action=action)
+                elif path == "/api/coding/memory":
+                    action = "coding_memory_save"
+                    res = service.coding.save_memory(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"memory_saved": (res.get("memory") or {}).get("saved")})
                 elif path == "/api/models/unload":
                     action = "unload_models"
                     unload = service.unload_models()

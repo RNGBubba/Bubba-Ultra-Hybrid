@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark runs for the BubbaAI local website (08 Benchmarks tab).
+"""Benchmark runs for the BubbaAI local website (09 Benchmarks tab).
 
 Reads the human-readable test catalog from config/benchmark-tests.json.
 Saves every run as a folder on disk under the website data folder:
@@ -704,9 +704,9 @@ def swap_online_reason(probe, swap_base):
     err = str(probe.get("error") or "")
     if "HTTP" in err or "/running" in err:
         return (f"the front door (llama-swap) is answering at {swap_base} but its reply is not the llama-swap "
-                f"healthy reply ({err}). Next step: press Stop serving then Start serving on the 03 Models tab.")
+                f"healthy reply ({err}). Next step: press Stop serving then Start serving on the 04 Models tab.")
     return (f"the front door (llama-swap) is not running at {swap_base}. "
-            "Next step: open the 03 Models tab and press Start serving, then come back here.")
+            "Next step: open the 04 Models tab and press Start serving, then come back here.")
 
 
 def reason_text(reasons):
@@ -1318,7 +1318,7 @@ class BenchmarkService:
             reasons.append(swap_online_reason(pr, swap_base))
         elif not models_ok:
             reasons.append(f"the front door (llama-swap) is running at {swap_base} but its model list is not readable at {swap_base}/v1/models. "
-                           "Next step: press Stop serving then Start serving on the 03 Models tab.")
+                           "Next step: press Stop serving then Start serving on the 04 Models tab.")
         elif models_empty:
             reasons.append("the front door (llama-swap) is running but its model list is empty. "
                            "Next step: check config/llama-swap.yaml and run python -B scripts/phase3_slot_config.py, then start the stack again with Start-Bubba.cmd.")
@@ -4097,7 +4097,7 @@ class BenchmarkService:
                 if not listed or model not in listed:
                     raise ValueError(f"The judge model {model!r} is missing from the llama-swap model list"
                                      + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
-                                     + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab, "
+                                     + ". Next step: pick a listed model id or start llama-swap on the 04 Models tab, "
                                        "or turn the judge off. Nothing ran and no run record was made.")
         else:
             if not base_url:
@@ -4537,7 +4537,7 @@ class BenchmarkService:
             if model not in listed:
                 err = (f"model {model!r} is not in the llama-swap model list"
                        + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
-                       + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab.")
+                       + ". Next step: pick a listed model id or start llama-swap on the 04 Models tab.")
                 return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
                         "note": "Nothing ran and no run record was made."}
         if resume_rec:
@@ -5811,7 +5811,7 @@ class BenchmarkService:
             if model not in listed:
                 err = (f"model {model!r} is not in the llama-swap model list"
                        + (f" ({', '.join(listed[:8])})" if listed else " (the list is empty)")
-                       + ". Next step: pick a listed model id or start llama-swap on the 03 Models tab.")
+                       + ". Next step: pick a listed model id or start llama-swap on the 04 Models tab.")
                 return {"ok": False, "stack_not_ready": True, "busy": False, "error": err, "reasons": [err],
                         "note": "Nothing ran and no run record was made."}
         self.public_runs_dir.mkdir(parents=True, exist_ok=True)
