@@ -17,7 +17,8 @@ This note explains the built-in do-not-touch list that ships inside BubbaAI (pas
 
 - **Built-in defaults (Windows):** `config/computer-scope-defaults.json`. It ships with the app and holds the rule IDs, targets, plain reasons and safety settings. It is protected by `DEF-APP` so the Coding tools cannot change or delete it.
 - **Built-in defaults (Linux and macOS):** `config/computer-scope-defaults-linux-macos.json`. It ships beside the Windows file with 128 entries: 12 shared (`SHR-*`, `os: "both"`), 65 Linux (`L-*`) and 51 macOS (`M-*`). Each entry has `id`, `os`, `kind`, `match`, `risk`, `mode`, `why` and `sources`; modes are `BLOCK-ALL`, `BLOCK-CHANGE` or `WARN`, and risks are `critical`, `high` or `medium`. The guard picks the list by the running OS: Windows uses the Windows file, Linux uses the shared plus `L-*` rules, and macOS uses the shared plus `M-*` rules. It is also protected by `DEF-APP` and kept out of the Settings edit catalog.
-- **Owner list:** `config/computer-scope.json`. It ships empty with these lists: `drives`, `folders`, `paths`, `pathPatterns`, `windows`, `processes` and `windowsBoth`. It is also protected by `DEF-APP`.
+- **Owner list:** `config/computer-scope.json`. It ships empty with these lists: `drives`, `folders`, `paths`, `pathPatterns`, `windows`, `processes` and `windowsBoth`. It is also protected by `DEF-APP`. The Settings card shows this list only, and says plainly that your own list is empty until you add folders, paths or other entries.
+- **Optional local-only owner file:** an existing gitignored owner file under the local private folder is an option for users who do not want their list shipped (the exact path is in `GamePlan/110k-clear-owner-deny-list.md`). When it exists on a PC, the guard and FreeDive service load it for blocking at run time, but pass 110k keeps it out of the Settings card and consent list. It is not tracked and not added by the app. To test with an empty effective list, rename or remove it; this pass left the owner's local file in place.
 - **Union, stricter wins:** the guard loads both files at run time and treats them as one list. If a path is blocked by either list, it is blocked. There are no allow entries.
 - **Fresh install:** the defaults are always on. With an empty owner file, the app still refuses to delete system files, format a disk or shut the PC down.
 - **Fail closed:** if the defaults file is missing, unreadable or invalid, the guard blocks with `DEF-APP` instead of letting actions through. A malformed owner entry is ignored with a clear error and the default rules still apply.
@@ -108,6 +109,16 @@ Pass 110l closed all 27 FAIL rows from the pass 110j home verification report (L
 - **Symlink chain:** on POSIX the guard now resolves symlinks in every containing directory, not only the final path, and fails closed (`DEF-EVASION`) when a link cannot be resolved. This part is implemented but untested on a real POSIX host; the Windows test host skips that branch. A real Linux or macOS run is still needed.
 - **Checks:** `scripts/do_not_touch_test.py` **327/327** (was 236; +91 checks: one per 110j FAIL using the exact command, wipe-shape variants, Linux daemon kills, own-process kills, ordinary project work on Linux and macOS, and current-user paths). Backup: `backups/slot1/2026-12-27/pass110l/`. Report: `GamePlan/110l-guard-home-holes.md`; all 27 rows in `GamePlan/110j-guard-home-verification.md` are marked closed.
 
+## Pass 110k personal deny-list cleanup
+
+Pass 110k stops the Settings/consent list from showing the owner's private machine folders and verifies that no shipped/tracked file holds the seven personal folder names. All 47 of the prior false blocks stay cleared and no rule was widened.
+
+- **UI leak closed:** `scripts/freedive_bridge.py` now loads the private local-only owner file for blocking but excludes it from `scope_state()`. The Settings card and FreeDive consent list show only the user-visible owner list from `config/computer-scope.json`.
+- **Empty-list wording:** the Settings card and consent list now say plainly that the list is empty until you add folders, paths or other entries. The owner-list container in `website/index.html` starts with that sentence, and `website/app.js` repeats it when the list is empty.
+- **Shipped files clean:** `config/computer-scope.json` already ships empty; both defaults files have none of the seven names. Tracked `git grep` had 0 matches before the pass. The remaining matches are in ignored backups, logs, workspace state, the local private owner file and an unrelated generic training-data mention; `GamePlan/110k-clear-owner-deny-list.md` lists every file and line without repeating the names.
+- **History:** `git log -S` found the six F: folder names in commits `40a3e95` and `e32a18f` (the second removed them from current files). The seventh name is not in any commit. History was not rewritten; those commits need a rewrite before any public push.
+- **Checks:** `scripts/do_not_touch_test.py` **327/327**, `no_hardcoded_pc_test.py` 4/4, `freedive_test.py` 14/14, `computer_use_extras_test.py` 18/18; `py_compile` and `phase2_vault_check.py` passed. Backup: `backups/slot1/2026-12-27/pass110k/`. Report: `GamePlan/110k-clear-owner-deny-list.md`.
+
 ## What a refusal looks like
 
 1. The guard checks at the earliest point: before FreeDive dispatch, before Keep, before Coding opens or changes a file, and in the Settings scope view.
@@ -120,7 +131,7 @@ Pass 110l closed all 27 FAIL rows from the pass 110j home verification report (L
 
 The **05 Settings** page has a **Do-not-touch list** card. It shows every default rule read-only with its rule ID, category, plain reason and sample targets. There is no control to edit, remove or disable a default rule.
 
-Below the list, the owner can add entries: a full path, a folder name on any fixed drive, a folder name pattern, window title text, a process name or path, a folder name or a drive. Owner entries appear in a separate list with a Remove button for owner rows only. A bad entry is refused with a plain sentence and never weakens a default.
+Below the list, the owner can add entries: a full path, a folder name on any fixed drive, a folder name pattern, window title text, a process name or path, a folder name or a drive. Owner entries appear in a separate list with a Remove button for owner rows only. When there are no owner entries the card reads: "Your own list is empty until you add folders, paths or other entries. The built-in default rules above always apply." A bad entry is refused with a plain sentence and never weakens a default. An optional gitignored local-only owner file can hold entries that block at run time but are not shown here.
 
 By hand, the owner can also edit `config/computer-scope.json`; allowed keys are `drives`, `folders`, `paths`, `pathPatterns`, `windows`, `processes` and `windowsBoth`. Keys such as `allow` or `exceptions` are rejected with a clear error; there are no allow entries.
 
@@ -191,6 +202,7 @@ The full source list with primary/secondary marks is in the repo copy: [research
 - `GamePlan/110i-guard-false-blocks.md` is the pass 110i report: all 47 remaining false blocks cleared, before/after rule changes, and the 236/236 test result.
 - `GamePlan/110j-guard-home-verification.md` is the independent home verification report: 100 Linux, 112 macOS and 24 Windows attempts, 27 FAIL rows, 45 core cases still blocked and ordinary project work passing.
 - `GamePlan/110l-guard-home-holes.md` is the pass 110l report: all 27 110j FAIL rows closed, `/root` rules, macOS space-path fix, Linux daemon kills, Windows other-profile rule, symlink chain resolver, and the 327/327 test result.
+- `GamePlan/110k-clear-owner-deny-list.md` is the pass 110k report: every ignored/local place the seven personal folder names appeared (with line numbers, names not repeated), the UI leak fix, the empty-list wording, history commits, and the 327/327 test result.
 - `GamePlan/110b-do-not-touch-defaults.md` is the Windows pass report: rule counts, every test result, spec tensions and what could not be confirmed.
 - `GamePlan/110c-do-not-touch-linux-macos.md` is the Linux and macOS pass report: the 128 shipped rules, rule and test counts, the spec tension kept as researched, and the by-hand steps.
 - All earlier light suites stay green; see the report table.

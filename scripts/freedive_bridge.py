@@ -257,20 +257,23 @@ class FreediveBridge:
             log_path=self.fd_dir / "safety" / "do-not-touch-log.jsonl")
         return self.guard
 
-    def _deny_files(self):
+    def _deny_files(self, include_private=True):
         # The user list plus an optional owner-private list if it exists on this PC.
+        # The private local list still blocks actions, but it is not shown in the
+        # Settings card or consent list (pass 110k).
         files = [self.deny_file]
-        extra = _rel("private/computer-scope.json", self.root)
-        try:
-            if extra.is_file() and extra.resolve() != self.deny_file.resolve():
-                files.append(extra)
-        except Exception:
-            pass
+        if include_private:
+            extra = _rel("private/computer-scope.json", self.root)
+            try:
+                if extra.is_file() and extra.resolve() != self.deny_file.resolve():
+                    files.append(extra)
+            except Exception:
+                pass
         return files
 
-    def load_deny(self):
+    def load_deny(self, include_private=True):
         out = {"drives": [], "folders": [], "paths": [], "windows": []}
-        for path in self._deny_files():
+        for path in self._deny_files(include_private=include_private):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except Exception:
@@ -285,7 +288,8 @@ class FreediveBridge:
         return out
 
     def scope_state(self):
-        deny = self.load_deny()
+        # Show only the user-visible owner list, never a local private list.
+        deny = self.load_deny(include_private=False)
         names = [Path(p).name or p for p in deny.get("paths") or []] or list(deny.get("folders") or [])
         for n in deny.get("folders") or []:
             if n not in names:
