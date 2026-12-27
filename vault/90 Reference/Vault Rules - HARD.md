@@ -1,6 +1,6 @@
 # Vault Rules - HARD
 
-Source: `E:\Bubba\VaultTeaching.md`. That file is a HARD rule for every doc in this project. "HARD rule" means: not optional; follow it every time.
+Source: `<project folder>\VaultTeaching.md`. That file is a HARD rule for every doc in this project. "HARD rule" means: not optional; follow it every time.
 This note writes the rule out in full, then adds the owner's rules for this build.
 
 ## The rule, quoted
@@ -26,7 +26,7 @@ This note writes the rule out in full, then adds the owner's rules for this buil
 >
 > **Core principle:** Every development pass must leave behind both an improved project and a more complete technical understanding of how and why it works. Documentation is mandatory, not optional or deferred.
 
-In the source, `/vault` means this vault at `E:\Bubba\vault`.
+In the source, `/vault` means this vault at `<project folder>\vault`.
 
 ## Plain words for the rule
 

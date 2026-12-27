@@ -2,7 +2,7 @@
 
 Date: 2026-12-21. Read-only audit. No GPU, no model load, no stack start or stop, no speed test; one file written (this file).
 Rule used: `E:\Bubba\VaultTeaching.md` (hard rule for every doc). Earlier audits: `09-swarm-audit-c-docs.md` (round 1), `10-swarm-round2-c-docs.md` (round 2), `11-swarm-round3-c-docs.md` (round 3). The parallel round 4 files `12-swarm-round4-a-code.md` and `12-swarm-round4-b-tests.md` appeared in `git status` during this audit; they were not read or edited.
-Sources checked: root files (`README.md`, `START.md`, `LICENSE`, `NOTICE`, `MODEL-LICENCES.md`, `LICENSES\`, `.gitignore`, `.gitattributes`, `download-bubba.cmd`, `download-bubba.sh`), `config/paths.json`, `config/llama-swap.yaml`, `scripts/` (startup, stop, paths, services, generator), `models\`, `tools\`, `website\`, all 42 `vault\**\*.md` notes, all `GamePlan\*.md` docs, the public Hugging Face model cards and licence links (live checks 2026-12-21), the current JSON logs in `logs\`, and git state. Package test: fresh local clone at `C:\Users\MrBub\AppData\Local\Temp\bubba-r4-clone` (HEAD `45f5489`), full Git LFS fetch (33 DLLs), both download scripts run with `--dry-run` in the clone; no model file downloaded.
+Sources checked: root files (`README.md`, `START.md`, `LICENSE`, `NOTICE`, `MODEL-LICENCES.md`, `LICENSES\`, `.gitignore`, `.gitattributes`, `download-bubba.cmd`, `download-bubba.sh`), `config/paths.json`, `config/llama-swap.yaml`, `scripts/` (startup, stop, paths, services, generator), `models\`, `tools\`, `website\`, all 42 `vault\**\*.md` notes, all `GamePlan\*.md` docs, the public Hugging Face model cards and licence links (live checks 2026-12-21), the current JSON logs in `logs\`, and git state. Package test: fresh local clone at `C:\Users\<user>\AppData\Local\Temp\bubba-r4-clone` (HEAD `45f5489`), full Git LFS fetch (33 DLLs), both download scripts run with `--dry-run` in the clone; no model file downloaded.
 
 ## Verdict
 
@@ -230,7 +230,7 @@ Still blocking publishing: (1) no upstream model licence text or copyright notic
 
 ## 7. Package check: fresh clone and `START.md` read-only walkthrough
 
-**Clone result (2026-12-21):** `git clone` of `E:\Bubba` to `C:\Users\MrBub\AppData\Local\Temp\bubba-r4-clone` at HEAD `45f5489` succeeded; `.gitattributes:1` and Git LFS fetched all 33 DLLs (792 MB); the clone has 148 tool files (845,901,421 + 47,892,632 = 893,794,053 bytes), 333 tracked files, 42 vault notes, both download scripts, and all root documents. No model file was downloaded; no stack was started.
+**Clone result (2026-12-21):** `git clone` of `E:\Bubba` to `C:\Users\<user>\AppData\Local\Temp\bubba-r4-clone` at HEAD `45f5489` succeeded; `.gitattributes:1` and Git LFS fetched all 33 DLLs (792 MB); the clone has 148 tool files (845,901,421 + 47,892,632 = 893,794,053 bytes), 333 tracked files, 42 vault notes, both download scripts, and all root documents. No model file was downloaded; no stack was started.
 
 **What a fresh clone contains vs what is missing:**
 

@@ -12,22 +12,22 @@ An **engine** is the program that runs a model file on the GPU. In this build th
 | Program | llama.cpp prebuilt Windows release, CUDA 13.5 build |
 | Version | `llama-server --version` → `version: 1.2.0-dev (build 13435, commit 0c93da0d7)`, `built with Clang 22.1.8 for Windows x86_64` (exit code 0) |
 | Release | GitHub release tag `b13435`, published 2026-12-17T19:03:14Z (nightly build, marked pre-release) |
-| Folder | `E:\Bubba\tools\llama.cpp\b13435\` (56 files, about 807 MB) |
+| Folder | `<project folder>\tools\llama.cpp\b13435\` (56 files, about 807 MB) |
 | Main files | `llama-server.exe`, `llama-server-impl.dll`, `ggml-cuda.dll`, `ggml-base.dll`, `cudart64_13.dll`, `cublas64_13.dll`, `cublasLt64_13.dll`, plus the other llama.cpp tools |
 | ZIPs (deleted after extract) | `llama-b13435-bin-win-cuda-13.5-x64.zip` (230,106,910 bytes, SHA-256 `87fbc108d57e6aad439463efa6d1753702eae45fecbca133616247e5b6737dde`); `cudart-llama-bin-win-cuda-13.5-x64.zip` (426,314,199 bytes, SHA-256 `c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba`) |
 | GPU seen by the engine | `CUDA0: NVIDIA GeForce RTX 3060 (12287 MiB, 11250 MiB free)` from `llama-server.exe --list-devices` (exit code 0) |
 | Build line in the log | `common_params_print_info: build 13435 (0c93da0d7) with Clang 22.1.8 for Windows x86_64` (only with `-lv 4`; see below) |
 
-SHA-256 (a fingerprint of a file: if one byte changes, the fingerprint changes) values and download timings are in `E:\Bubba\logs\phase1-download.log` and `logs/phase1-sha256-actual.txt`.
+SHA-256 (a fingerprint of a file: if one byte changes, the fingerprint changes) values and download timings are in `<project folder>\logs\phase1-download.log` and `logs/phase1-sha256-actual.txt`.
 
 **Why a prebuilt release, not a compile here:** the plan says "llama.cpp built or installed with CUDA". This PC has the CUDA 13.5 toolkit (`nvcc`) and Visual Studio Build Tools 18, but CMake is not on the PATH. The official llama.cpp release already ships a CUDA 13.5 Windows build, so it was installed on E: (no long compile).
 
 ## Start command (direct engine check)
 
 ```
-E:\Bubba\tools\llama.cpp\b13435\llama-server.exe
+<project folder>\tools\llama.cpp\b13435\llama-server.exe
   --host 127.0.0.1 --port 8081
-  --model E:\Bubba\models\Qwen3.5-4B-Q4_K_M.gguf
+  --model <project folder>\models\Qwen3.5-4B-Q4_K_M.gguf
   --alias bubba-4b --ctx-size 4096 --n-gpu-layers 99 -lv 4 --jinja
 ```
 
@@ -42,7 +42,7 @@ E:\Bubba\tools\llama.cpp\b13435\llama-server.exe
 | --- | --- | --- |
 | Version | `llama-server.exe --version` | exit code 0; `version: 1.2.0-dev (build 13435, commit 0c93da0d7)`, Clang 22.1.8, Windows x86_64 (`logs/phase1-engine-version.txt`) |
 | Devices | `llama-server.exe --list-devices` | exit code 0; `CUDA0: NVIDIA GeForce RTX 3060 (12287 MiB, 11250 MiB free)` (`logs/phase1-engine-devices.txt`) |
-| Start and load (4B, 4k) | start command above on `127.0.0.1:8081` | log: `loading model 'E:/Bubba/models/Qwen3.5-4B-Q4_K_M.gguf'` → `model loaded` → `listening on http://localhost:8081`; `netstat` shows `127.0.0.1:8081 LISTENING` (`logs/phase1-llama-server-4b.log`; fresh rerun with `-lv 4`: `logs/phase1-engine-check.txt`) |
+| Start and load (4B, 4k) | start command above on `127.0.0.1:8081` | log: `loading model '<project folder>/models/Qwen3.5-4B-Q4_K_M.gguf'` → `model loaded` → `listening on http://localhost:8081`; `netstat` shows `127.0.0.1:8081 LISTENING` (`logs/phase1-llama-server-4b.log`; fresh rerun with `-lv 4`: `logs/phase1-engine-check.txt`) |
 | Health check | `GET http://127.0.0.1:8081/health` | HTTP 200, body `{"status":"ok"}`, about 1 s after start (`logs/phase1-engine-health.txt`, `logs/phase1-engine-check.txt`) |
 | Model list | `GET http://127.0.0.1:8081/v1/models` | lists `bubba-4b`; meta: `n_ctx` 4096, `n_ctx_train` 262144, `n_params` 4,205,751,296, size 3,021,123,584, `ftype` "Q4_K - Medium" |
 | VRAM while loaded | `nvidia-smi` | 3896 MiB used of 12288 MiB on the first run (idle before: 497 MiB); 3914 MiB on the rerun (`logs/phase1-engine-health.txt`, `logs/phase1-engine-check.txt`) |
@@ -54,7 +54,7 @@ Result: **PASS**. The engine runs with CUDA on the RTX 3060, loads the main mode
 
 ## GGUF load checks (pre-flight #24737, Phase 1 part) — ALL PASS
 
-One model at a time on CUDA, temporary check port 8085, `-c 4096 -ngl 99 -lv 4`. Each log shows `build 13435`, `CUDA0 … RTX 3060`, `loading model`, `model loaded`, `listening on http://localhost:8085`, and 0 error lines. Full output: `E:\Bubba\logs\phase1-load-checks.txt`; per-model logs: `logs/phase1-load-*.log` and `logs/phase1-llama-server-0.8b-lv4.log`.
+One model at a time on CUDA, temporary check port 8085, `-c 4096 -ngl 99 -lv 4`. Each log shows `build 13435`, `CUDA0 … RTX 3060`, `loading model`, `model loaded`, `listening on http://localhost:8085`, and 0 error lines. Full output: `<project folder>\logs\phase1-load-checks.txt`; per-model logs: `logs/phase1-load-*.log` and `logs/phase1-llama-server-0.8b-lv4.log`.
 
 | Model file | Extra flag | Health | Load log |
 | --- | --- | --- | --- |
@@ -80,13 +80,13 @@ Phase 2 ran the 4B directly on `127.0.0.1:8081` (no llama-swap in the request pa
 | Check | Flags | Result |
 | --- | --- | --- |
 | 4B 4k, functional chat | `-c 4096 -ngl 99 -lv 4 --jinja` (default fp16 KV) | loaded in 3.57 s to health; whole-GPU VRAM 3899 MiB (idle 500); server log `build 13435`, `CUDA0 … RTX 3060`, `model loaded`, `listening on http://localhost:8081`; chat/tool/prefill checks ran; 0 error lines (`logs/phase2-functional.txt`, `logs/phase2-server-functional-4k.log`). |
-| 4B + projector, 4k image | `-c 4096 -ngl 99 -lv 4 --jinja -ctk q8_0 -ctv q8_0 -fa on --mmproj E:\Bubba\models\mmproj-Qwen3.5-4B-Q8_0.gguf` | loaded in 4.54 s to health; log `loaded multimodal model, '...mmproj-Qwen3.5-4B-Q8_0.gguf'`, `mtmd_context: CUDA0 compute buffer size = 223.30 MiB`; whole-GPU VRAM 4419 MiB after load, 4445 MiB after the image question; answer `red` (HTTP 200, 0.29 s) (`logs/phase2-resp-image-red-square.json`, `logs/phase2-server-image-4k.log`). |
+| 4B + projector, 4k image | `-c 4096 -ngl 99 -lv 4 --jinja -ctk q8_0 -ctv q8_0 -fa on --mmproj <project folder>\models\mmproj-Qwen3.5-4B-Q8_0.gguf` | loaded in 4.54 s to health; log `loaded multimodal model, '...mmproj-Qwen3.5-4B-Q8_0.gguf'`, `mtmd_context: CUDA0 compute buffer size = 223.30 MiB`; whole-GPU VRAM 4419 MiB after load, 4445 MiB after the image question; answer `red` (HTTP 200, 0.29 s) (`logs/phase2-resp-image-red-square.json`, `logs/phase2-server-image-4k.log`). |
 | 4B 256k with q8_0 KV | `-c 262144 -ngl 99 -lv 4 --jinja -ctk q8_0 -ctv q8_0 -fa on` | loaded in 3.56 s to health; log `CUDA0 KV buffer size = 4352.00 MiB`, `CUDA0 compute buffer size = 1339.02 MiB`, `RS buffer size = 201.00 MiB`, `model buffer size = 2881.17 MiB`; whole-GPU VRAM 9392 MiB after load, 9388 MiB max during runs; 3 runs of a 261,087-token prompt all HTTP 200, no crash (`logs/phase2-server-bench-256k-plain.log`, `logs/phase2-benchmarks.txt`). |
-| 4B 256k + MTP head | above plus `--spec-type draft-mtp --spec-draft-model E:\Bubba\models\mtp-Qwen3.5-4B-Q4_0.gguf --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0` | loaded in 4.54 s to health; log `loading draft model '...mtp-Qwen3.5-4B-Q4_0.gguf'`, `adding speculative implementation 'draft-mtp'`, draft model buffer 405.76 MiB, draft KV 544.00 MiB, `h_nextn buffer size = 20.04 MiB`; whole-GPU VRAM 10366 MiB after load, 10382 MiB max during runs; 3 runs HTTP 200 (`logs/phase2-server-bench-256k-mtp.log`). |
+| 4B 256k + MTP head | above plus `--spec-type draft-mtp --spec-draft-model <project folder>\models\mtp-Qwen3.5-4B-Q4_0.gguf --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0` | loaded in 4.54 s to health; log `loading draft model '...mtp-Qwen3.5-4B-Q4_0.gguf'`, `adding speculative implementation 'draft-mtp'`, draft model buffer 405.76 MiB, draft KV 544.00 MiB, `h_nextn buffer size = 20.04 MiB`; whole-GPU VRAM 10366 MiB after load, 10382 MiB max during runs; 3 runs HTTP 200 (`logs/phase2-server-bench-256k-mtp.log`). |
 
 **MTP head finding:** the chosen main file `Qwen3.5-4B-Q4_K_M.gguf` has no MTP layer tensors (426 tensors, `block_count = 32`, no `blk.32.*` / `nextn.*`, no `nextn_predict_layers` key). The official ggml-org repo ships the head separately as `mtp-Qwen3.5-4B-Q4_0.gguf` (436,417,984 bytes, SHA-256 `ed8be990…`; 45 key-value pairs, 17 tensors, 15 with `blk.32.*`, `block_count = 33`, `nextn_predict_layers = 1`). llama.cpp b13435 loads it as the draft model for `--spec-type draft-mtp`. The plan wording "inside the main model, no extra model" does not match this GGUF packaging; see [[Benchmarks]] and [[Phase 2 - Load Bubba 4B]].
 
-**Projector finding:** the Phase 1 6 files did not include an `mmproj`, so the image test needed the official `mmproj-Qwen3.5-4B-Q8_0.gguf` (366,894,560 bytes, SHA-256 `5a5ba634…`). Added to `E:\Bubba\models\` in Phase 2. Model folder is now 8 files, 12.71 GB (was 11.90 GB). Hashes: `logs/phase2-extra-models-sha256.txt`.
+**Projector finding:** the Phase 1 6 files did not include an `mmproj`, so the image test needed the official `mmproj-Qwen3.5-4B-Q8_0.gguf` (366,894,560 bytes, SHA-256 `5a5ba634…`). Added to `<project folder>\models\` in Phase 2. Model folder is now 8 files, 12.71 GB (was 11.90 GB). Hashes: `logs/phase2-extra-models-sha256.txt`.
 
 **Flags used for the 4k–256k rows:** `-ctk q8_0 -ctv q8_0 -fa on` with `--n-gpu-layers 99`; 3 runs per point, `cache_prompt=false`, `max_tokens=128`, `ignore_eos=true`, thinking off. Full details in [[Benchmarks]].
 
@@ -97,7 +97,7 @@ Phase 3 ran the 4B directly for the draft speed matrix (long-read prompt, 3 runs
 | Check | Flags | Result |
 | --- | --- | --- |
 | `draft-simple` with 0.8B / 2B slot GGUF as draft model, 4k and 32k | 4B flags `-c 4096` / `-c 32768 -ngl 99 -lv 4 --jinja -ctk q8_0 -ctv q8_0 -fa on` plus `--spec-type draft-simple --spec-draft-model <slot GGUF> --spec-draft-n-max 3 --spec-draft-ngl 99 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0` | All 12 runs (2 drafters × 2 contexts × 3) HTTP 200. Logs: `loading draft model '<slot GGUF>'`, `adding speculative implementation 'draft-simple'`, `speculative decoding context initialized`; tokenizer of main and draft both BPE, `n_vocab = 248320`, `pre = qwen35`; `draft_n` > 0 and accepted > 0 in every run; 0 error lines. Draft buffers on CUDA0: 0.8B draft model 497.40 MiB, draft KV 25.50 MiB at 4k; 2B at 32k whole GPU 5944 MiB max. Speed about half of plain (rows in [[Benchmarks]]). Logs: `logs/phase3-server-bubba-0.8b-draft-simple-*.log`, `logs/phase3-server-bubba-2b-draft-simple-*.log`. |
-| `draft-mtp` with the separate head, 4k and 32k | plus `--spec-type draft-mtp --spec-draft-model E:\Bubba\models\mtp-Qwen3.5-4B-Q4_0.gguf --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0` | All 12 runs HTTP 200; log `adding speculative implementation 'draft-mtp'`; `draft_n` 174 (4k) / 155 (32k), accepted 69 / 75; output +25.5–28.4% vs off; whole-GPU max 4292 MiB (4k) / 4966 MiB (32k). Logs: `logs/phase3-server-*-draft-mtp-*.log`. |
+| `draft-mtp` with the separate head, 4k and 32k | plus `--spec-type draft-mtp --spec-draft-model <project folder>\models\mtp-Qwen3.5-4B-Q4_0.gguf --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0` | All 12 runs HTTP 200; log `adding speculative implementation 'draft-mtp'`; `draft_n` 174 (4k) / 155 (32k), accepted 69 / 75; output +25.5–28.4% vs off; whole-GPU max 4292 MiB (4k) / 4966 MiB (32k). Logs: `logs/phase3-server-*-draft-mtp-*.log`. |
 | Final generated config through llama-swap: `bubba-4b` (MTP flags) + `bubba-slot` (0.8B) | generated `config/llama-swap.yaml` | MTP flags in config: `--spec-type draft-mtp`, `--spec-draft-model ...mtp-Qwen3.5-4B-Q4_0.gguf`, `--spec-draft-n-max 3`, `--spec-draft-type-k q8_0`, `--spec-draft-type-v q8_0`. Cold 4B 5.263 s, slot 2.286 s; GPU 5792 MiB; chat 64 tokens 105.76 tok/s, `draft_n=79`, accepted 36. Logs: `logs/phase3-final-check.txt`, `logs/phase3-swap-final.log`. |
 | Slot model default thinking (#20833) | slot server 4k, thinking flag on/off | On b13435 the explicit flag works (off: `42`, 3 tokens, 0 reasoning), but with no flag both 0.8B and 2B think (609 / 451 reasoning chars). The router always sends `enable_thinking: false`. See [[Llama.cpp Pre-flight]]. |
 | 4B 128k + slot (plan §4.2 note, direct server) | 4B `--ctx-size 131072 -ngl 99 -lv 4 --jinja -ctk q8_0 -ctv q8_0 -fa on` on 8081; slot 4k on 8082 | 4B 128k load 3.516 s (0.8B run) / 3.47 s (2B run); slot 1.723 / 2.268 s; whole GPU 7316 / 8038 MiB; chat `4`; 0 error lines in `logs/phase3-server-128k-*.log`. |
@@ -122,13 +122,13 @@ Phase 5 used the same build b13435 for the memory models as child `llama-server.
 
 ## Phase 7 engine checks (2026-12-18)
 
-- **No engine change, no new model flags and no new weights.** Phase 7 added the graph service (`scripts\graph_service.py`), a Python standard-library HTTP service on `127.0.0.1:8088` with SQLite `E:\Bubba\graph\graph.db`. It starts **no `llama-server` child**, loads no GGUF and uses no GPU: measured 0 MiB VRAM and +0.01–0.03 GB RAM in Modes A–D.
+- **No engine change, no new model flags and no new weights.** Phase 7 added the graph service (`scripts\graph_service.py`), a Python standard-library HTTP service on `127.0.0.1:8088` with SQLite `<project folder>\graph\graph.db`. It starts **no `llama-server` child**, loads no GGUF and uses no GPU: measured 0 MiB VRAM and +0.01–0.03 GB RAM in Modes A–D.
 - The same b13435 build served the Phase 7 two-hop plan test through llama-swap (`bubba-4b` 32k MTP + `bubba-slot` 0.8B): 3/3 runs passed (also 3/3 after the audit fix), 1 `graph_search` call each, wall 1.93–2.17 s. The recall regression with graph + J-Space live stayed 18/18 top-1. Modes A–D loaded their existing entries for the budget checks; no new engine issue appeared.
 - Details: [[Phase 7 - Log]], [[Phase 7 - Graph and Graph RAG]], [[Graph and Graph RAG]].
 
 ## Phase 8 engine checks (2026-12-18)
 
-- **No engine change, no new model flags and no new weights.** Phase 8 added the local website (`scripts\website_service.py` on `127.0.0.1:8089`, static files `E:\Bubba\website\`, settings `config\website.json`), a Python standard-library HTTP service. It starts **no `llama-server` child**, loads no GGUF and uses no GPU: measured +0.02–0.03 GB RAM and 0 MiB VRAM in Modes A–D, with no `python.exe` in the GPU compute-app list.
+- **No engine change, no new model flags and no new weights.** Phase 8 added the local website (`scripts\website_service.py` on `127.0.0.1:8089`, static files `<project folder>\website\`, settings `config\website.json`), a Python standard-library HTTP service. It starts **no `llama-server` child**, loads no GGUF and uses no GPU: measured +0.02–0.03 GB RAM and 0 MiB VRAM in Modes A–D, with no `python.exe` in the GPU compute-app list.
 - The same b13435 build served the Phase 8 tool-loop chats through llama-swap (Mode A `bubba-4b` 32k MTP + `bubba-slot` 0.8B); the final chat timings and checks are in [[Benchmarks]] and [[Phase 8 - Log]]. The browser review also ran a Graph quick prompt. The website's 7-model state comes from llama-swap `/v1/models`, `/running`, `/health`.
 - Modes A–D loaded their existing entries for the budget checks (peaks A 7739 MiB / 14.07 GB; B 10931 MiB / 18.08 GB; C 11529 MiB / 14.77 GB; D 10347 MiB / 13.85 GB); no new engine issue appeared.
 - Details: [[Phase 8 - Log]], [[Phase 8 - Website]], [[Trainer Website]].

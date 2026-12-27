@@ -179,7 +179,7 @@ Do this instead:
 **May not say (public files and site text):**
 
 - Any product name from our banned list: the two other computer-use products named in FreeDive's README and site, the "…-style" phrases (README lines 17, 173, 189, 301 and 380-393), the AI vendors, models and command-line assistants FreeDive lists (README lines 37, 135, 197, 320-334, 383-384; site lines 576-586), the app and vendor names in FreeDive's site footer (line 767), or any "like X" comparison. Say "the AI service you choose in FreeDive" instead.
-- Any mention of the owner's private GPU unlock work, or words such as unlock, vBIOS, mining or licence bypass.
+- Any mention of the owner's private hardware-modification work, or words such as vBIOS, mining or licence bypass.
 - Any person's name other than MrBubba / Mr Bubba. Do not name the copyright holder of FreeDive's flag icons; do not copy the flags or the icons.
 - The private drive rule's literal letters or folder names in any public file; use the static "system drive" line plus the runtime list from section 4.5.
 - "Local-only" or "nothing leaves the PC" as a blanket claim for FreeDive. No promise that a paid AI plan is allowed. No "4 seconds". No "stops everything even in administrator windows". No "covers all private data". No "cannot touch your files". No "safe for banking". No "More info, then Run anyway"; do not tell users to bypass SmartScreen or turn off Defender.

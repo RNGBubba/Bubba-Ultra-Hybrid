@@ -1,6 +1,6 @@
 # Six Linked Tiers
 
-Status: **written in Phase 5 (2026-12-18); large-set and 9-fact counts added in Phase 9 Part 2A (2026-12-20)**. The six tiers are implemented in `scripts/memory_service.py` on SQLite (`E:\Bubba\memory\memory.db`) and tested by the recall test and the tool paths. Details: [[Phase 5 - Log]], [[Memory Overview]], [[Phase 9 - Log]].
+Status: **written in Phase 5 (2026-12-18); large-set and 9-fact counts added in Phase 9 Part 2A (2026-12-20)**. The six tiers are implemented in `scripts/memory_service.py` on SQLite (`<project folder>\memory\memory.db`) and tested by the recall test and the tool paths. Details: [[Phase 5 - Log]], [[Memory Overview]], [[Phase 9 - Log]].
 Part: Memory. Folder: `30 Memory\`.
 
 - **Licence:** the two memory models it uses (Bubba Embed 0.6B, Bubba Rerank 0.6B) are listed as Apache-2.0 on their model cards (read 2026-12-17); renamed, weights unchanged; the upstream licence text is not on disk — see `MODEL-LICENCES.md`.
@@ -42,7 +42,7 @@ The response includes `embedding_model`, `rerank_model`, `policy` (device, keep_
 
 After the 6 saves of the recall test: `raw` 6, `episodes` 6, `facts` 6, `chunks` 6, `entities` 14, `summaries` 6, `graph_nodes` 44, `graph_edges` 81, `searches` 0. After the 18 recall searches: `episodes` 24 (6 save + 18 search episodes) and `searches` 18, the rest unchanged (`logs\phase5-recall.json` `stats` and `stats_after`).
 
-After all Phase 5 tests (including the 4B and Ornith tool saves/searches): `raw` 8, `episodes` 47, `facts` 8, `chunks` 8, `entities` 14, `summaries` 8, `graph_nodes` 54, `graph_edges` 95, `searches` 39; database 434,176 bytes at `E:\Bubba\memory\memory.db` (`logs\phase5-clean-stop.txt`).
+After all Phase 5 tests (including the 4B and Ornith tool saves/searches): `raw` 8, `episodes` 47, `facts` 8, `chunks` 8, `entities` 14, `summaries` 8, `graph_nodes` 54, `graph_edges` 95, `searches` 39; database 434,176 bytes at `<project folder>\memory\memory.db` (`logs\phase5-clean-stop.txt`).
 
 Graph lookup checks in the recall test:
 - `graph_lookup("mrbubba", hops 2)`: 8 nodes, 16 edges, 7 paths, fact "mrbubba keeps the lab key in the blue drawer."
@@ -59,7 +59,7 @@ Recall result: 6 queries × 3 runs = **18/18 top-1 hits** and 18/18 in the top 3
 
 ## Data location and size
 
-- Folder: `E:\Bubba\memory\` (plan choice: data on E:). Database: `E:\Bubba\memory\memory.db` (SQLite, WAL mode).
+- Folder: `<project folder>\memory\` (plan choice: data on E:). Database: `<project folder>\memory\memory.db` (SQLite, WAL mode).
 - The database holds all six tiers plus graph, searches and tier descriptions. It started empty in the Phase 5 recall test; the test facts and the two tool-path facts (`maple-77`, `birch-31`) remain as test data (8 facts).
 - The load test gate ran before this database and service were built (gate order per plan).
 

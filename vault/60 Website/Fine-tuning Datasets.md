@@ -53,7 +53,7 @@ Every set is text rows (`{"text": "..."}`). They fit **Main model (Bubba 4B)**, 
 
 ## How to use one set (owner)
 
-1. Pick `E:\Bubba\training\data\<folder>\train.jsonl` in the 07 Fine-tuner dataset box and the part **Main model (Bubba 4B)**. The site fills the safe settings from `config\finetune.json`.
+1. Pick `<project folder>\training\data\<folder>\train.jsonl` in the 07 Fine-tuner dataset box and the part **Main model (Bubba 4B)**. The site fills the safe settings from `config\finetune.json`.
 2. Run a 2-step smoke test first.
 3. Then run the suggested steps for that set from the pick list below. Rebuild `train.jsonl` at any time with the command in the folder's `manifest.json` (kind and flags) or the folder `README.md`.
 

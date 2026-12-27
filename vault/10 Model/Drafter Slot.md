@@ -14,28 +14,28 @@ Plain words for the terms here are in [[Words List]]. Phase 3 page: [[Phase 3 - 
 
 ## One setting and the slot model table
 
-The one config file is `E:\Bubba\config\drafter.json`:
+The one config file is `<project folder>\config\drafter.json`:
 
 - `drafter.model`: `"bubba-0.8b"` (default) or `"bubba-2b"`. **This is the one setting that switches the slot model.**
-- `drafting.mode`: `"off"`, `"draft-simple"` or `"draft-mtp"` (final: `"draft-mtp"`). `drafting.n_max` = 3. `drafting.mtp_head` = `E:\Bubba\models\mtp-Qwen3.5-4B-Q4_0.gguf`.
+- `drafting.mode`: `"off"`, `"draft-simple"` or `"draft-mtp"` (final: `"draft-mtp"`). `drafting.n_max` = 3. `drafting.mtp_head` = `<project folder>\models\mtp-Qwen3.5-4B-Q4_0.gguf`.
 - `models`: the slot table. Each key holds the Bubba name, GGUF path, port (8082) and launch flags:
-  - `bubba-0.8b` → `Bubba 0.8B`, `E:\Bubba\models\Qwen3.5-0.8B-Q4_K_M.gguf`
-  - `bubba-2b` → `Bubba 2B`, `E:\Bubba\models\Qwen3.5-2B-Q4_K_M.gguf`
+  - `bubba-0.8b` → `Bubba 0.8B`, `<project folder>\models\Qwen3.5-0.8B-Q4_K_M.gguf`
+  - `bubba-2b` → `Bubba 2B`, `<project folder>\models\Qwen3.5-2B-Q4_K_M.gguf`
   - flags for both: `--ctx-size 4096 --n-gpu-layers 99 -lv 4 --jinja -ctk q8_0 -ctv q8_0 -fa on`.
 
 `drafting.mode` is an added setting in the same file (the plan named only `drafter.model`). It lets the measured drafting winner be turned on or off with one edit, without hardcoding server flags in other files.
 
-The load script is `E:\Bubba\scripts\phase3_slot_config.py`. It reads `drafter.json`, builds the whole `E:\Bubba\config\llama-swap.yaml` (a generated file: do not edit it by hand), and validates it with `llama-swap.exe -validate`. Command:
+The load script is `<project folder>\scripts\phase3_slot_config.py`. It reads `drafter.json`, builds the whole `<project folder>\config\llama-swap.yaml` (a generated file: do not edit it by hand), and validates it with `llama-swap.exe -validate`. Command:
 
 ```
-python -B E:\Bubba\scripts\phase3_slot_config.py
+python -B <project folder>\scripts\phase3_slot_config.py
 ```
 
-The router (`E:\Bubba\scripts\router.py`) also reads `drafter.json` for the slot model, its port and `drafting.mode`. No other file hardcodes a drafter name or path.
+The router (`<project folder>\scripts\router.py`) also reads `drafter.json` for the slot model, its port and `drafting.mode`. No other file hardcodes a drafter name or path.
 
 ### Changing only `drafter.model` (config diff proof)
 
-Snapshots from the two acceptance runs are in `E:\Bubba\config\phase3-snapshots\`. The diff (`E:\Bubba\logs\phase3-config-diff.txt`):
+Snapshots from the two acceptance runs are in `<project folder>\config\phase3-snapshots\`. The diff (`<project folder>\logs\phase3-config-diff.txt`):
 
 - `drafter-bubba-0.8b.json` vs `drafter-bubba-2b.json`: **one line changed**:
   `"model": "bubba-0.8b"` → `"model": "bubba-2b"`.
@@ -67,7 +67,7 @@ Design notes and deviations from the plan wording:
 
 The same test ran twice, changing only `drafter.model`: first `bubba-0.8b`, then `bubba-2b`. It generated and validated the config, loaded Mode A through llama-swap, checked cold load times, ran the 10 fixed router prompts plus 4 extra rule checks, ran the slot thinking toggle (#20833), loaded Mode E and Mode D at 256k, swapped back to Mode A, then ran the draft speed matrix (direct `llama-server`, same method as Phase 2).
 
-Pass rule from plan §4.6: test completes, VRAM stays within 11.0 GB usable, the router rule set works, and the drafting result is recorded. **Both drafters pass.** Evidence: `E:\Bubba\logs\phase3-acceptance.txt`, `phase3-acceptance.json`, `logs/phase3-summary.txt`.
+Pass rule from plan §4.6: test completes, VRAM stays within 11.0 GB usable, the router rule set works, and the drafting result is recorded. **Both drafters pass.** Evidence: `<project folder>\logs\phase3-acceptance.txt`, `phase3-acceptance.json`, `logs/phase3-summary.txt`.
 
 | Item (through llama-swap unless noted) | Bubba 0.8B slot | Bubba 2B slot |
 | --- | --- | --- |
@@ -100,14 +100,14 @@ Notes:
 
 ## Router rules and the 10 fixed prompts
 
-`E:\Bubba\scripts\router.py` is the router. Data flow:
+`<project folder>\scripts\router.py` is the router. Data flow:
 
 1. Read `drafter.json` (`drafter.model`, slot model table, port, `drafting.mode`).
 2. Ask the loaded slot server on `127.0.0.1:8082` (read its loaded model ID from `/v1/models`) to classify the request. The call always sends `chat_template_kwargs: {"enable_thinking": false}`, `temperature: 0`, `max_tokens: 6`. The system prompt says: "You are a text classifier. You never answer, solve or translate the request ... Output only the label word." Labels: `chat`, `long_output`, `light_code`, `heavy_coding`, `translation`, `hard_reasoning`, `long_reading`.
 3. Apply the fixed server rules from plan §4.4. A server rule wins when it disagrees with the slot model (for example, context over 32k always goes to Mode D or C; context over 262144 is over-limit; audio goes to the sidecar; translation over 8192 tokens cannot use the translator tool).
-4. Append every decision as one JSON line to `E:\Bubba\logs\router-decisions.jsonl` (tag, time, slot model, slot reply, label, mode, group, targets, drafting, rule, reason). 64 lines after Phase 3 (dev checks + acceptance runs).
+4. Append every decision as one JSON line to `<project folder>\logs\router-decisions.jsonl` (tag, time, slot model, slot reply, label, mode, group, targets, drafting, rule, reason). 64 lines after Phase 3 (dev checks + acceptance runs).
 
-Fixed prompt list: `E:\Bubba\config\router-fixed-prompts.json` (10 prompts, same list for both slot models).
+Fixed prompt list: `<project folder>\config\router-fixed-prompts.json` (10 prompts, same list for both slot models).
 
 | Tag | Prompt (short) | Context | 0.8B label | 2B label | Route (rule) | Targets | Pass |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -137,7 +137,7 @@ Targets marked not installed: translator (rule 8), optional audio sidecar (rule 
 
 ## Draft speed results (3 runs each, all kept)
 
-Method: direct `llama-server.exe` on `127.0.0.1:8081`, one server at a time, same as Phase 2: Bubba 4B Q4_K_M, `q8_0` KV, `-fa on`, long-read prompt (3056 tokens at 4k; 31,687 at 32k), 128 forced output tokens (`ignore_eos`), `cache_prompt=false`, `temperature=0`, `seed=42`, thinking off. Full rows: [[Benchmarks]]. Flags added: `draft-simple`: `--spec-type draft-simple --spec-draft-model <slot GGUF from drafter.json> --spec-draft-n-max 3 --spec-draft-ngl 99 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0`; `draft-mtp`: `--spec-type draft-mtp --spec-draft-model E:\Bubba\models\mtp-Qwen3.5-4B-Q4_0.gguf --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0`.
+Method: direct `llama-server.exe` on `127.0.0.1:8081`, one server at a time, same as Phase 2: Bubba 4B Q4_K_M, `q8_0` KV, `-fa on`, long-read prompt (3056 tokens at 4k; 31,687 at 32k), 128 forced output tokens (`ignore_eos`), `cache_prompt=false`, `temperature=0`, `seed=42`, thinking off. Full rows: [[Benchmarks]]. Flags added: `draft-simple`: `--spec-type draft-simple --spec-draft-model <slot GGUF from drafter.json> --spec-draft-n-max 3 --spec-draft-ngl 99 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0`; `draft-mtp`: `--spec-type draft-mtp --spec-draft-model <project folder>\models\mtp-Qwen3.5-4B-Q4_0.gguf --spec-draft-n-max 3 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0`.
 
 | Drafter | Ctx | Mode | Runs tok/s | Mean tok/s | Prompt tok/s | Wall s | GPU max MiB | RAM max GB | Acceptance | Draft n / accepted | vs off tok/s | vs off wall |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

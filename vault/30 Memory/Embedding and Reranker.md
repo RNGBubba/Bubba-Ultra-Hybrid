@@ -5,8 +5,8 @@ Part: Memory. Folder: `30 Memory\`.
 
 ## What the two models are
 
-- **Bubba Embed 0.6B** = `Qwen3-Embedding-0.6B-Q8_0.gguf` (`E:\Bubba\models\`, 639,150,592 bytes). An **embedding model** turns text into a list of numbers (here 1024 numbers) so similar text can be found by cosine similarity.
-- **Bubba Rerank 0.6B** = `qwen3-reranker-0.6b-q8_0.gguf` (`E:\Bubba\models\`, 639,153,184 bytes). A **reranker** reads the query with each found text and gives a relevance score, so the best text goes first.
+- **Bubba Embed 0.6B** = `Qwen3-Embedding-0.6B-Q8_0.gguf` (`<project folder>\models\`, 639,150,592 bytes). An **embedding model** turns text into a list of numbers (here 1024 numbers) so similar text can be found by cosine similarity.
+- **Bubba Rerank 0.6B** = `qwen3-reranker-0.6b-q8_0.gguf` (`<project folder>\models\`, 639,153,184 bytes). A **reranker** reads the query with each found text and gives a relevance score, so the best text goes first.
 - Both run as llama.cpp build 13435 `llama-server.exe` child processes started by `scripts/memory_service.py`:
   - embed: `--embedding` on `127.0.0.1:8085`, endpoint `POST /v1/embeddings`, alias `bubba-embed`.
   - rerank: `--rerank` on `127.0.0.1:8086`, endpoint `POST /v1/rerank`, alias `bubba-rerank`.

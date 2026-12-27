@@ -78,7 +78,7 @@ The Ornith 9B card says it is **QLoRA only at 512 to 1,024 tokens**, that bf16 L
 
 ## Export commands now on disk (pass 56)
 
-Real tools: `training\llama.cpp\convert_hf_to_gguf.py` and `convert_lora_to_gguf.py` (llama.cpp b13435, commit `0c93da0d7`, 142 files, manifest `logs\pass56-llamacpp-scripts.json`), `gguf` 0.19.0 (+ `gguf-dump.exe` in `E:\venvs\bubba\Scripts`), `tools\llama.cpp\b13435\llama-quantize.exe`, `llama-server.exe` and `llama-mtmd-cli.exe` (version `1.2.0-dev (build 13435, commit 0c93da0d7)`). `export_trainer_target.py --plan-only` prints the exact commands and imports no torch.
+Real tools: `training\llama.cpp\convert_hf_to_gguf.py` and `convert_lora_to_gguf.py` (llama.cpp b13435, commit `0c93da0d7`, 142 files, manifest `logs\pass56-llamacpp-scripts.json`), `gguf` 0.19.0 (+ `gguf-dump.exe` in `<python env>\Scripts`), `tools\llama.cpp\b13435\llama-quantize.exe`, `llama-server.exe` and `llama-mtmd-cli.exe` (version `1.2.0-dev (build 13435, commit 0c93da0d7)`). `export_trainer_target.py --plan-only` prints the exact commands and imports no torch.
 
 | Target | Export steps | New file in `models\` | Then (owner) |
 | --- | --- | --- | --- |

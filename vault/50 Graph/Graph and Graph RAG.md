@@ -1,20 +1,20 @@
 # Graph and Graph RAG
 
-Status: **done in Phase 7** (2026-12-18; machine log times 10:40–11:08, including the post-audit fixes and rerun). A new graph tool service runs on `127.0.0.1:8088` (`scripts/graph_service.py`, settings `config/graph.json`, SQLite database `E:\Bubba\graph\graph.db`). It adds no model weights. The plan test passed: 3 linked notes, a two-hop question answered by the real 4B model with the linked path shown, 3/3 runs, one tool call per run, attach way client-side tools. Evidence: `logs/phase7-*`. Details: [[Phase 7 - Log]], [[Phase 7 - Graph and Graph RAG]], [[Benchmarks]]. Phase 8 added a read-only graph explorer and graph tool chat in the local website ([[Trainer Website]]). **Phase 9 Part 2B (2026-12-20, final build b13435):** plan test 3/3 (fresh temp DB, 3 notes, 2 links, 1 `graph_search` per run, 2.03 / 1.99 / 1.99 s), router + precedence **20/20** (memory 8084 > J-Space 8087 > graph 8088, with and without the real slot model), pre-fix model-driven graph pick among 12 attached tools 3/3 (2.69 / 2.37 / 2.53 s), memory pick 3/3, J-Space tool pick 3/3 (saved-value check 0/3 FAIL kept); live graph DB unchanged (3 notes, 2 links, 21 searches, 40,960 bytes). Evidence: `logs/phase9-graph-plan.*`, `logs/phase9-graph-router.json`, `logs/phase9-graph-pick.*`. **J-Space fix and final retest (2026-12-20):** the graph service was not changed. First fix pass 17:10:56–17:19:12: graph 3/3 with `graph_get` (2.37 / 2.25 / 2.25 s), J-Space pick/saved-value 3/3; pick peak 7526 MiB / 11.84 GB; clean stop 17:19:12. After the audit replaced the write-schema example with neutral wording, the fix2 retest (17:42:50–17:48:19) had graph **3/3** with `graph_search` (2.54 / 2.40 / 2.40 s; answer gave Cabinet 9 on the west wall and linked facts 3/3), memory 3/3, J-Space pick/saved-value 3/3 with fresh workspaces; pick peak 7526 MiB / 11.86 GB; live graph DB unchanged; final clean stop PASS at 18:15:19. The plan/router tests were not rerun in either fix pass. Evidence: `logs/phase9-graph-pick-fix.*` (first pass) and `logs/phase9-graph-pick-fix2.*` (final); [[Phase 9 - Log]] sections 11.12–11.23.
+Status: **done in Phase 7** (2026-12-18; machine log times 10:40–11:08, including the post-audit fixes and rerun). A new graph tool service runs on `127.0.0.1:8088` (`scripts/graph_service.py`, settings `config/graph.json`, SQLite database `<project folder>\graph\graph.db`). It adds no model weights. The plan test passed: 3 linked notes, a two-hop question answered by the real 4B model with the linked path shown, 3/3 runs, one tool call per run, attach way client-side tools. Evidence: `logs/phase7-*`. Details: [[Phase 7 - Log]], [[Phase 7 - Graph and Graph RAG]], [[Benchmarks]]. Phase 8 added a read-only graph explorer and graph tool chat in the local website ([[Trainer Website]]). **Phase 9 Part 2B (2026-12-20, final build b13435):** plan test 3/3 (fresh temp DB, 3 notes, 2 links, 1 `graph_search` per run, 2.03 / 1.99 / 1.99 s), router + precedence **20/20** (memory 8084 > J-Space 8087 > graph 8088, with and without the real slot model), pre-fix model-driven graph pick among 12 attached tools 3/3 (2.69 / 2.37 / 2.53 s), memory pick 3/3, J-Space tool pick 3/3 (saved-value check 0/3 FAIL kept); live graph DB unchanged (3 notes, 2 links, 21 searches, 40,960 bytes). Evidence: `logs/phase9-graph-plan.*`, `logs/phase9-graph-router.json`, `logs/phase9-graph-pick.*`. **J-Space fix and final retest (2026-12-20):** the graph service was not changed. First fix pass 17:10:56–17:19:12: graph 3/3 with `graph_get` (2.37 / 2.25 / 2.25 s), J-Space pick/saved-value 3/3; pick peak 7526 MiB / 11.84 GB; clean stop 17:19:12. After the audit replaced the write-schema example with neutral wording, the fix2 retest (17:42:50–17:48:19) had graph **3/3** with `graph_search` (2.54 / 2.40 / 2.40 s; answer gave Cabinet 9 on the west wall and linked facts 3/3), memory 3/3, J-Space pick/saved-value 3/3 with fresh workspaces; pick peak 7526 MiB / 11.86 GB; live graph DB unchanged; final clean stop PASS at 18:15:19. The plan/router tests were not rerun in either fix pass. Evidence: `logs/phase9-graph-pick-fix.*` (first pass) and `logs/phase9-graph-pick-fix2.*` (final); [[Phase 9 - Log]] sections 11.12–11.23.
 Part: Graph. Folder: `50 Graph\`.
 
 ## What the graph is
 
 A **knowledge graph** is a set of notes (nodes) joined by links (edges). Here a note has an id, a title, text and optional tags. A link joins a source note to a target note with a short relation word, for example `Orchid Room -[keeps]-> Hidden store`. **Graph RAG** is search that follows those links to gather context for the model. In this build Graph RAG has two steps: find seed notes by word overlap (no model, no GPU), then walk the links up to N hops and return the reached notes, the readable paths and a context block.
 
-The graph service is separate from the memory service's internal graph. Memory keeps its own `graph_nodes` / `graph_edges` tables inside `E:\Bubba\memory\memory.db` for six-tier linking and `graph_lookup` (see [[Six Linked Tiers]]); the Phase 7 service keeps linked notes in its own database under `E:\Bubba\graph\`.
+The graph service is separate from the memory service's internal graph. Memory keeps its own `graph_nodes` / `graph_edges` tables inside `<project folder>\memory\memory.db` for six-tier linking and `graph_lookup` (see [[Six Linked Tiers]]); the Phase 7 service keeps linked notes in its own database under `<project folder>\graph\`.
 
 ## Decision: port 8088 and a separate graph service (2026-12-18)
 
 | Choice | What was decided | Why |
 | --- | --- | --- |
 | Port | **8088** on `127.0.0.1` only | Memory owns 8084 (children 8085/8086); J-Space owns 8087; the plan allows new tool ports 8087+. 8088 keeps each service independent and loopback-only. |
-| Reuse memory DB or new store? | **New store** `E:\Bubba\graph\graph.db` | Memory's graph tables link its own six tiers (raw, episode, fact, chunk, entity, summary); they are not user-facing linked notes. Phase 7 needs linked notes, a readable two-hop path and data on `E:\Bubba\graph\`. A separate store leaves the live memory DB untouched (its SHA-256 stayed the same through Phase 7). |
+| Reuse memory DB or new store? | **New store** `<project folder>\graph\graph.db` | Memory's graph tables link its own six tiers (raw, episode, fact, chunk, entity, summary); they are not user-facing linked notes. Phase 7 needs linked notes, a readable two-hop path and data on `<project folder>\graph\`. A separate store leaves the live memory DB untouched (its SHA-256 stayed the same through Phase 7). |
 | Model weights | **None** | The plan says graph adds no large weights. Graph search is lexical plus link walking; it does not call the memory pair. Measured cost: **0 MiB VRAM and +0.01–0.03 GB RAM**. |
 | Storage | SQLite (`notes`, `links`, `searches`) on E: | One file, atomic commits, simple joins; small enough that one 3-note DB is 40,960 bytes. |
 | Tool names | `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get` | Avoids a duplicate `graph_lookup` name with the memory service on 8084 in case a client attaches both tool lists. |
@@ -30,8 +30,8 @@ One settings file, like `config\memory.json` and `config\jspace.json`. `scripts/
 | `service.name` | `bubba-graph` | Service name in `/health` and `/stats`. |
 | `service.host` | `127.0.0.1` | Loopback only. |
 | `service.port` | `8088` | Tool-service port after memory 8084 and J-Space 8087. |
-| `service.data_dir` | `E:\Bubba\graph` | Folder for the graph database. |
-| `service.database` | `E:\Bubba\graph\graph.db` | SQLite database file. |
+| `service.data_dir` | `<project folder>\graph` | Folder for the graph database. |
+| `service.database` | `<project folder>\graph\graph.db` | SQLite database file. |
 | `service.ram_limit_gb` | `19.2` | Project RAM limit (60% of 32 GB), shown in `/stats`. |
 | `service.max_notes` / `max_links` | `2000` / `8000` | Hard caps. |
 | `service.max_title_chars` / `max_text_chars` | `200` / `8000` | Input caps. |
@@ -39,15 +39,15 @@ One settings file, like `config\memory.json` and `config\jspace.json`. `scripts/
 | `service.max_paths` | `40` | Maximum returned paths per request (stops dense-graph growth). |
 | `service.max_search_seeds` | `5` | Maximum seed notes (request `k` defaults to 3). |
 | `service.request_timeout_s` | `30` | HTTP handler socket timeout. |
-| `service.log_file` | `E:\Bubba\logs\phase7-graph-service.log` | Service log lines. |
-| `service.request_log` | `E:\Bubba\logs\phase7-graph-requests.jsonl` | One JSON line per HTTP request. |
+| `service.log_file` | `<project folder>\logs\phase7-graph-service.log` | Service log lines. |
+| `service.request_log` | `<project folder>\logs\phase7-graph-requests.jsonl` | One JSON line per HTTP request. |
 | `tools` | `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get` | Four tools offered to the model. |
 
 ## Service: `scripts\graph_service.py`
 
 Run:
 ```
-python -B E:\Bubba\scripts\graph_service.py
+python -B <project folder>\scripts\graph_service.py
 ```
 Optional flags: `--config`, `--host`, `--port`, `--data-dir`, `--database`, `--log-file`. It binds `127.0.0.1:8088`, prints a one-line JSON start summary, and answers JSON.
 
@@ -73,7 +73,7 @@ Aliases: `/graph/add_note`, `/graph/add_link`, `/graph/link`, `/graph/search`, `
 
 ### Storage
 
-SQLite at `E:\Bubba\graph\graph.db` (WAL mode, foreign keys on):
+SQLite at `<project folder>\graph\graph.db` (WAL mode, foreign keys on):
 - `notes(id PK, title UNIQUE NOCASE, text, tags JSON, created, updated)`
 - `links(id PK, src FK, dst FK, relation, created, UNIQUE(src,dst,relation))`
 - `searches(id PK, ts, kind, query, hops, seed_ids JSON, path_count, elapsed_ms)`
@@ -112,7 +112,7 @@ Direct check: `graph_search` with `hops=1` returned only `Orchid Room` and `Hidd
 | J-Space with graph live (Mode A, real 4B) | **PASS** | 3 direct cycles 0.048–0.049 s; 4B task: 5 write tool calls + 1 read-back call, write 3.46 s, read-back 0.86 s, saved file on E:, answers Oak Room / 36 seats | `logs/phase7-recall.*` |
 | Modes A–D budgets with graph + J-Space + one memory search | **4/4 PASS** | Graph delta **0 MiB VRAM, +0.01–0.03 GB RAM**; peaks A 7717 MiB / 13.68 GB; B 10879 MiB / 17.68 GB; C 11527 MiB / 14.34 GB; D 10349 MiB / 13.42 GB | `logs/phase7-modes.txt` / `.json` |
 | Clean stop | **PASS** | 0 `llama-swap`, 0 `llama-server`; no listeners 8080–8088; GPU 564 MiB; RAM 6.81 GB; graph DB 40,960 bytes (3 notes, 2 links, 5 searches); J-Space 44 files (23,904 bytes); memory DB unchanged (434,176 bytes) | `logs/phase7-clean-stop.txt` |
-| Data on E: | **PASS** | `E:\Bubba\graph\graph.db`, 40,960 bytes after stop; `E:\Bubba\graph\` holds only `graph.db` | `logs/phase7-clean-stop.txt` |
+| Data on E: | **PASS** | `<project folder>\graph\graph.db`, 40,960 bytes after stop; `<project folder>\graph\` holds only `graph.db` | `logs/phase7-clean-stop.txt` |
 
 Budget details (whole-GPU `nvidia-smi`; RAM from Windows; limit 19.2 GB):
 
@@ -137,8 +137,8 @@ Budget details (whole-GPU `nvidia-smi`; RAM from Windows; limit 19.2 GB):
 
 ## Phase 8 (Website) delivery (done — see [[Trainer Website]])
 
-- The local site on `127.0.0.1:8089` shows the graph as a **read-only snapshot**: `GET /api/graph` on the website opens `E:\Bubba\graph\graph.db` with `mode=ro` and returns 3 notes, 2 links, DB bytes and the two-hop path `Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9`. It adds no search rows. The page renders a 3-step trail and note cards.
-- The website's **Graph** service panel shows online state, notes, links, searches, DB size, health latency, tool tags and path (`E:\Bubba\graph\graph.db · weights: none`).
+- The local site on `127.0.0.1:8089` shows the graph as a **read-only snapshot**: `GET /api/graph` on the website opens `<project folder>\graph\graph.db` with `mode=ro` and returns 3 notes, 2 links, DB bytes and the two-hop path `Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9`. It adds no search rows. The page renders a 3-step trail and note cards.
+- The website's **Graph** service panel shows online state, notes, links, searches, DB size, health latency, tool tags and path (`<project folder>\graph\graph.db · weights: none`).
 - The website chat exposes the four graph tools through client-side tools via llama-swap 8080. Real `bubba-4b` in Mode A answered the two-hop question in the final live plan test (1 `graph_search`, 2 rounds, 2.049 s; loaded-desktop run 12:21 1.955 s; earlier quiet passes 1.712–1.912 s), and the browser Graph quick prompt returned the linked path (9.055 s including reloading the model after Unload; `graph_search` 1.05 s). Priority stays memory > J-Space > graph. Logic check 20/20 includes the graph path check.
 - By the final Phase 8 clean stop (12:40:34) the graph DB held 3 notes, 2 links and **14 searches** (5 after Phase 7 + 9 from Phase 8: seven plan runs including one failed attempt and two browser graph chats; 40,960 bytes). The test scripts used the live graph DB for searches (only the memory DB was copied). See [[Phase 8 - Log]].
 

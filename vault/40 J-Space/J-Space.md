@@ -7,10 +7,10 @@ Part: J-Space. Folder: `40 J-Space\`.
 
 **J-Space** is the project's local workspace tool service. It gives the model a named workspace where it can write numbered steps or scratch notes and read them back later in the same task or in a later session. In plain words: it is an explicit notebook the model can use with tools, not a hidden part of the model.
 
-From the plan (`E:\Bubba\GamePlan\01-gameplan.md` §5, §7 Phase 6):
+From the plan (`<project folder>\GamePlan\01-gameplan.md` §5, §7 Phase 6):
 
 - J-Space runs as a local tool service over the server. It adds **no large model weights**; it costs RAM and disk only.
-- Workspaces and session files go on **E:**, under `E:\Bubba\jspace\`.
+- Workspaces and session files go on **E:**, under `<project folder>\jspace\`.
 - Plan test: a multi-step task uses J-Space with a few simple tools; the saved workspace is read back; **Bubba 4B answers from it**; record the **attach way** and the **tool-call count**; test with **thinking on** and **prompt cache on/off**.
 
 ## Decisions and design
@@ -18,11 +18,11 @@ From the plan (`E:\Bubba\GamePlan\01-gameplan.md` §5, §7 Phase 6):
 | Choice | What was decided | Why |
 | --- | --- | --- |
 | Port | **8087** on `127.0.0.1` only | Phase 5 gave the plan's single "tool services" port 8084 to the memory service. The plan allows new ports 8087 and up, so J-Space takes the next free one. Port 8088 stays free for the Phase 7 graph service. |
-| Data path | `E:\Bubba\jspace\` | Plan §5 disk table; one JSON file per workspace, stored under the J-Space folder from config/paths.json. |
+| Data path | `<project folder>\jspace\` | Plan §5 disk table; one JSON file per workspace, stored under the J-Space folder from config/paths.json. |
 | Service shape | Python standard-library HTTP server (`scripts\jspace_service.py`) with no child `llama-server` and no model files | J-Space needs no model. It runs on CPU/RAM only and adds 0 MiB VRAM and about 0.01–0.03 GB RAM. |
 | Attach way | **Client-side tools** over `/v1/chat/completions` through llama-swap on port 8080 | The caller sends the tool schemas in `tools`, the model replies with `tool_calls`, the caller executes them against `http://127.0.0.1:8087/tools/...`, and sends each tool result back as a `role: "tool"` message. This is the proven Phase 5 way and the plan's base way. MCP stdio was not used. |
 | Storage | One JSON file per workspace; write to a temporary file in the same folder, then `os.replace` | A crash cannot leave a half-written workspace file. No database is needed for J-Space. |
-| Files kept | All 28 test workspaces were kept under `E:\Bubba\jspace\` (16,910 bytes total) | They are small and serve as test evidence. |
+| Files kept | All 28 test workspaces were kept under `<project folder>\jspace\` (16,910 bytes total) | They are small and serve as test evidence. |
 
 ## Config: `config\jspace.json`
 
@@ -33,15 +33,15 @@ One settings file, like `config\memory.json`, `config\drafter.json` and `config\
 | `service.name` | `bubba-jspace` | Service name shown in `/health` and `/stats`. |
 | `service.host` | `127.0.0.1` | Loopback only; other computers cannot connect. |
 | `service.port` | `8087` | New tool-service port after memory's 8084. |
-| `service.data_dir` | `E:\Bubba\jspace` | Folder for one JSON file per workspace. |
+| `service.data_dir` | `<project folder>\jspace` | Folder for one JSON file per workspace. |
 | `service.ram_limit_gb` | `19.2` | The project RAM limit (60% of 32 GB), recorded in `/stats`. |
 | `service.max_workspaces` | `200` | Cap on workspace files. When full, `jspace_open` deletes the oldest workspace file (least recently updated) only when it has been idle for `workspace_idle_seconds`; otherwise it returns HTTP 409 and deletes nothing (fix pass 7). Removed ids are listed in `pruned_workspaces` (fix pass 6). |
 | `service.workspace_idle_seconds` | `300` (default) | Grace time in seconds since a workspace was last updated. A workspace younger than this is still in use and is not pruned; `0` disables the grace time (used only by the guard test's prune-path service). |
 | `service.max_steps_per_workspace` | `200` | Hard cap on numbered steps in one workspace. |
 | `service.max_text_chars` | `8000` | Task text and step text over this are rejected with HTTP 400 (fix pass 6 stopped silent cutting). |
 | `service.request_timeout_s` | `30` | HTTP request/socket timeout in seconds, applied as the handler socket timeout (a stalled client connection is dropped). |
-| `service.log_file` | `E:\Bubba\logs\phase6-jspace-service.log` | Service log lines. |
-| `service.request_log` | `E:\Bubba\logs\phase6-jspace-requests.jsonl` | One JSON line per HTTP request. |
+| `service.log_file` | `<project folder>\logs\phase6-jspace-service.log` | Service log lines. |
+| `service.request_log` | `<project folder>\logs\phase6-jspace-requests.jsonl` | One JSON line per HTTP request. |
 | `tools` | `jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list` | The four tools offered to the model. |
 
 The config comment records the port decision: memory owns 8084; J-Space uses 8087.
@@ -50,7 +50,7 @@ The config comment records the port decision: memory owns 8084; J-Space uses 808
 
 Run:
 ```
-python -B E:\Bubba\scripts\jspace_service.py
+python -B <project folder>\scripts\jspace_service.py
 ```
 Optional flags: `--config PATH`, `--host`, `--port`, `--data-dir`, `--log-file` (used by the smoke test for a temporary folder). It binds `127.0.0.1:8087`, prints a one-line JSON start summary, and answers JSON.
 
@@ -69,7 +69,7 @@ Admin and info endpoints: `GET /health`, `GET /tools` (also `/v1/tools`), `GET /
 
 ### How a workspace file looks
 
-`E:\Bubba\jspace\<workspace>.json`:
+`<project folder>\jspace\<workspace>.json`:
 ```json
 {
   "workspace": "ws-20261218-101514-bf3c",
@@ -120,7 +120,7 @@ Test scripts: `scripts\phase6_common.py` (service handle, sampler, client-side t
 
 ### 1. Smoke test — PASS
 
-`logs\phase6-smoke.txt` / `.json`, temporary config and data folder `E:\Bubba\jspace\_smoke` (removed after): health OK, four tools returned, open 0.002 s, two writes, read returned both steps, list returned 1, missing workspace 404, stats 1 workspace / 2 steps / 429 bytes, saved file existed, shutdown exit 0. GPU stayed at the idle level (472 MiB); RAM 6.56–6.58 GB.
+`logs\phase6-smoke.txt` / `.json`, temporary config and data folder `<project folder>\jspace\_smoke` (removed after): health OK, four tools returned, open 0.002 s, two writes, read returned both steps, list returned 1, missing workspace 404, stats 1 workspace / 2 steps / 429 bytes, saved file existed, shutdown exit 0. GPU stayed at the idle level (472 MiB); RAM 6.56–6.58 GB.
 
 ### 2. Multi-step J-Space matrix (through Mode A, real `bubba-4b`) — 12/12 PASS
 
@@ -139,11 +139,11 @@ What each run proved (all checks true in all 12 runs):
 - The fresh read-back session called `jspace_read` with the same workspace id and answered with "Oak" and "36". Examples: "The Oak Room with 36 total seats." (thinking off, cache on); "The final room is the Oak Room with 30 seats, and the total seats needed are 36." (several thinking-on runs — the extra 30 is Oak Room's room capacity, not an error).
 - Prompt cache off gave `cache_n = 0` on every round and no reuse; prompt cache on reused cache after round 1 (`cache_n` about 1848–1870 in write and 674–731 in read-back). All model rounds ended with `finish_reason` `stop` or `tool_calls`; none hit the 1024-token limit.
 - **Fastest:** thinking off + cache on: 3.38 s write / 0.77 s read-back mean. **Slowest:** thinking on + cache off: 11.25 s write / 2.35 s read-back mean (one run 14.69 s). Thinking on writes 1600–4200 reasoning chars in the write session and 380–460 in read-back; prompt cache with thinking cuts the mean write time from 11.25 s to 7.16 s. Thinking off remains the clean, fast setting for tool calls.
-- Workspace changes during the matrix: 12 files saved under `E:\Bubba\jspace\`; file names and step counts are in `logs\phase6-matrix.json` (`runs[].summary.workspace`, `saved_steps`).
+- Workspace changes during the matrix: 12 files saved under `<project folder>\jspace\`; file names and step counts are in `logs\phase6-matrix.json` (`runs[].summary.workspace`, `saved_steps`).
 
 ### 3. Memory-recall regression with J-Space live (Mode A) — PASS
 
-`scripts\phase6_recall.py` → `logs\phase6-recall.txt` / `.json`. To avoid touching the live database, the memory service ran on a temporary copy of `E:\Bubba\memory\memory.db` under `memory\_phase6_recall\` (removed after), with a temporary memory config on 8084. J-Space ran on 8087 with the real config; llama-swap ran Mode A.
+`scripts\phase6_recall.py` → `logs\phase6-recall.txt` / `.json`. To avoid touching the live database, the memory service ran on a temporary copy of `<project folder>\memory\memory.db` under `memory\_phase6_recall\` (removed after), with a temporary memory config on 8084. J-Space ran on 8087 with the real config; llama-swap ran Mode A.
 
 - **Recall:** 6 planted facts × 3 runs = **18/18 top-1, 18/18 top-3**. Warm searches 0.41–0.52 s wall; in-service total 280–389 ms (embed 8–41 ms, db+graph 5.5–7 ms, rerank 66–102 ms); first search 3.63 s wall because it loaded the embed/rerank children (in-service total 3502 ms). Device GPU, pair resident. 3 J-Space cycles ran first: each 0.047–0.052 s, 0 MiB GPU delta, +0.01–0.02 GB RAM.
 - **4B memory tool path:** one `memory_search` call, final reply "The launch code is cedar-42.", 2.63 s, pass true.
@@ -176,8 +176,8 @@ What each run proved (all checks true in all 12 runs):
 `scripts\phase6_clean_stop.py` → `logs\phase6-clean-stop.txt` (rerun 2026-12-18 10:31:21 after the audit cleanup):
 
 - 0 `llama-swap.exe`, 0 `llama-server.exe` (tasklist 0 lines each); no listeners on ports 8080–8087; `nvidia-smi` lists only desktop apps; GPU 471 MiB of 12288; RAM 6.57 GB of 31.94 GB.
-- `E:\Bubba\jspace\`: 28 workspace JSON files, 16,910 bytes, no stray non-JSON files.
-- `E:\Bubba\memory\memory.db`: 434,176 bytes; counts raw 8, episodes 47, facts 8, chunks 8, entities 14, summaries 8, graph_nodes 54, graph_edges 95, searches 39 (unchanged from Phase 5 end; live SHA-256 matched before/after the recall test).
+- `<project folder>\jspace\`: 28 workspace JSON files, 16,910 bytes, no stray non-JSON files.
+- `<project folder>\memory\memory.db`: 434,176 bytes; counts raw 8, episodes 47, facts 8, chunks 8, entities 14, summaries 8, graph_nodes 54, graph_edges 95, searches 39 (unchanged from Phase 5 end; live SHA-256 matched before/after the recall test).
 - Disk: E: 261G used / 1.6T free; F: unchanged (56G used / 183G free). Backups 1845 KB total.
 
 ## FAILs and deviations
@@ -190,7 +190,7 @@ What each run proved (all checks true in all 12 runs):
 
 ## Phase 7 (Graph): done, J-Space regression with graph live
 
-Phase 7 built the graph service on 8088 with its own SQLite store `E:\Bubba\graph\graph.db` (no model weights); J-Space on 8087 was not changed. Regression with graph live (Mode A, real `bubba-4b`): 3 direct J-Space cycles 0.048–0.049 s (2 steps each); the 4B J-Space task with fresh read-back passed (`ws-20261218-104434-d468`, 5 write-session calls + 1 read-back, write 3.46 s, read-back 0.86 s, Oak Room / 36 seats); recall with graph + J-Space live stayed 18/18 top-1; J-Space cost 0 MiB VRAM and +0.01–0.02 GB RAM in the mode probes. Workspaces on E: now 44 JSON files, 23,904 bytes (28 from Phase 6 + 16 from Phase 7). Hand-off items from Phase 6 were met: config/generator/router pattern copied for graph, data on E:, client-side tools, light cost (graph: 0 MiB VRAM, +0.01–0.03 GB RAM). See [[Phase 7 - Log]], [[Phase 7 - Graph and Graph RAG]], [[Graph and Graph RAG]].
+Phase 7 built the graph service on 8088 with its own SQLite store `<project folder>\graph\graph.db` (no model weights); J-Space on 8087 was not changed. Regression with graph live (Mode A, real `bubba-4b`): 3 direct J-Space cycles 0.048–0.049 s (2 steps each); the 4B J-Space task with fresh read-back passed (`ws-20261218-104434-d468`, 5 write-session calls + 1 read-back, write 3.46 s, read-back 0.86 s, Oak Room / 36 seats); recall with graph + J-Space live stayed 18/18 top-1; J-Space cost 0 MiB VRAM and +0.01–0.02 GB RAM in the mode probes. Workspaces on E: now 44 JSON files, 23,904 bytes (28 from Phase 6 + 16 from Phase 7). Hand-off items from Phase 6 were met: config/generator/router pattern copied for graph, data on E:, client-side tools, light cost (graph: 0 MiB VRAM, +0.01–0.03 GB RAM). See [[Phase 7 - Log]], [[Phase 7 - Graph and Graph RAG]], [[Graph and Graph RAG]].
 
 ## Phase 8 (Website): done, J-Space in the website tool loop
 

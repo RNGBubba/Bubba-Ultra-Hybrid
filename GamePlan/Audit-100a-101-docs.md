@@ -11,7 +11,7 @@ This audit is read-only. I did not run `scripts/phase2_vault_check.py`, because 
 - **Root `README.md`:** 70 lines and six sections. One idea per line. No vault-level detail. It says "nine tabs" and is still correct at overview level. No change needed.
 - **`GamePlan/README.md`:** 80 lines and six sections. The three newest report paths are present and correct. Two problems on line 80 (M1, M2).
 - **Vault rules:** numbered folders only (00 to 90), root has only `Index.md` and `Start Here.md` plus `.obsidian`, no flat notes. All wikilinks resolve (0 unresolved). `VaultTeaching.md` is quoted by the vault rules note. The new words are almost all in the Words List; two small gaps (m12, m13).
-- **Public wording:** no other coding product is named, there is no "like X" product comparison, there is no GPU-unlock text, and the only person's name is MrBubba / Mr Bubba.
+- **Public wording:** no other coding product is named, there is no "like X" product comparison, there is no private hardware-modification text, and the only person's name is MrBubba / Mr Bubba.
 - **Out-of-date docs not touched:** `vault/20 Server and engine/Server and Ports.md` (M4), parts of `vault/60 Website/Trainer Website.md` (M5), and both config comments (m6 to m9).
 
 ## Findings

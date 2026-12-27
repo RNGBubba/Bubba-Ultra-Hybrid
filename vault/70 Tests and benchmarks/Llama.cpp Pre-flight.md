@@ -12,11 +12,11 @@ A pre-flight check is a set of checks run before normal use. The plan lists know
 
 ## Build under test
 
-- Engine: llama.cpp prebuilt Windows CUDA 13.5 build at `E:\Bubba\tools\llama.cpp\b13435\llama-server.exe`.
+- Engine: llama.cpp prebuilt Windows CUDA 13.5 build at `<project folder>\tools\llama.cpp\b13435\llama-server.exe`.
 - Version: `1.2.0-dev (build 13435, commit 0c93da0d7)`, built with Clang 22.1.8 for Windows x86_64.
 - Release date: 2026-12-17 (GitHub release tag `b13435`, published 2026-12-17T19:03:14Z).
 - GPU: `CUDA0: NVIDIA GeForce RTX 3060 (12287 MiB, 11250 MiB free)`.
-- Server log line that shows the build: `common_params_print_info: build 13435 (0c93da0d7) with Clang 22.1.8 for Windows x86_64`. It appears with `-lv 4`. See `E:\Bubba\logs\phase1-llama-swap.log`, `logs/phase2-server-functional-4k.log`, `logs/phase2-functional.txt`.
+- Server log line that shows the build: `common_params_print_info: build 13435 (0c93da0d7) with Clang 22.1.8 for Windows x86_64`. It appears with `-lv 4`. See `<project folder>\logs\phase1-llama-swap.log`, `logs/phase2-server-functional-4k.log`, `logs/phase2-functional.txt`.
 
 ## Results
 

@@ -61,7 +61,7 @@ Evidence: `logs/phase9-download-test.txt` (local HTTP server on `127.0.0.1` with
 - skip-if-complete: 2 `SKIPPED`, 0 HTTP requests, exit 0;
 - resume: `.part` of 40,000 bytes continued with HTTP 206 `Range: bytes=40000-`, final hash OK, exit 0;
 - SHA-256 mismatch and HTTP 404: `FAILED` row, bad file removed, exit 1;
-- real scripts with `--dry-run` on `E:\Bubba\models`: all 8 `SKIPPED`, total 12,707,151,680 bytes, exit 0 (sh 51.6 s, cmd 57.5 s).
+- real scripts with `--dry-run` on `<project folder>\models`: all 8 `SKIPPED`, total 12,707,151,680 bytes, exit 0 (sh 51.6 s, cmd 57.5 s).
 
 One real bug was caught and fixed by the test: in the Windows `.cmd`, `shift` in the argument parser cleared `%~dp0`, so `--dry-run` without a target folder put `models\` under the current folder. The script now saves `SCRIPT_DIR=%~dp0` at the top before parsing arguments.
 

@@ -1,6 +1,6 @@
 # Own Trainer Design
 
-Status: **built, 2026-12-24; GPU step not yet measured**. Base weights downloaded (SHA-256 match, 9.32 GB), `peft` 0.22.0 and `bitsandbytes` 0.51.0 installed in `E:\venvs\bubba` and importing, `scripts\bubba_trainer.py` and `scripts\export_finetune_model.py` written, `run_local` patched, `local_trainer_command` set. The first 2-step smoke test was cancelled by the owner (PC lag) at the first step and showed 11.98 GB device use; the cause was the full-size logits loss and it is fixed in code (estimated 7-8.5 GB at 2,048 tokens). A real GPU step waits for the owner's go. Design record: `GamePlan\48-own-trainer-design.md`; build record: `GamePlan\51-own-trainer-build.md`. Design backups: `backups\slot4\2026-12-24` (log `logs\backup-20261224-145657.txt`); build backups: `backups\slot5\2026-12-24`, `backups\slot1\2026-12-25`.
+Status: **built, 2026-12-24; GPU step not yet measured**. Base weights downloaded (SHA-256 match, 9.32 GB), `peft` 0.22.0 and `bitsandbytes` 0.51.0 installed in `<python env>` and importing, `scripts\bubba_trainer.py` and `scripts\export_finetune_model.py` written, `run_local` patched, `local_trainer_command` set. The first 2-step smoke test was cancelled by the owner (PC lag) at the first step and showed 11.98 GB device use; the cause was the full-size logits loss and it is fixed in code (estimated 7-8.5 GB at 2,048 tokens). A real GPU step waits for the owner's go. Design record: `GamePlan\48-own-trainer-design.md`; build record: `GamePlan\51-own-trainer-build.md`. Design backups: `backups\slot4\2026-12-24` (log `logs\backup-20261224-145657.txt`); build backups: `backups\slot5\2026-12-24`, `backups\slot1\2026-12-25`.
 
 Part: Website. Folder: `60 Website\`.
 
@@ -29,7 +29,7 @@ This note explains, in plain words, how the website's 07 Fine-tuner can get its 
 
 ## What the website gives the trainer now
 
-The 07 Fine-tuner tab ([[Fine-tuner and Benchmarks]]) runs a **dry run** by default and has a **local trainer** engine that is now set up: `local_trainer_command` in `config\finetune.json` is a list that starts `E:/venvs/bubba/Scripts/python.exe -B E:/Bubba/scripts/bubba_trainer.py`. `scripts\finetune_worker.py` starts that command once for each session and fills in the placeholders:
+The 07 Fine-tuner tab ([[Fine-tuner and Benchmarks]]) runs a **dry run** by default and has a **local trainer** engine that is now set up: `local_trainer_command` in `config\finetune.json` is a list that starts `<python env>/Scripts/python.exe -B <project folder>/scripts/bubba_trainer.py`. `scripts\finetune_worker.py` starts that command once for each session and fills in the placeholders:
 
 `{model}` (the `.gguf` file the owner picked), `{dataset}`, `{context}`, `{rank}`, `{lr}`, `{batch}`, `{grad_accum}`, `{steps}`, `{step}`, `{checkpoint_every}`, `{checkpoint_dir}`, `{resume_checkpoint}`, `{run_dir}`, `{ram_pct}`.
 
@@ -41,7 +41,7 @@ The worker reads the last 500 lines of the trainer log after the process ends an
 
 No, not with our own trainer. GGUF is an inference format: the weights are packed at a quant type for llama.cpp to run. Standard training programs (PyTorch, Transformers, PEFT) train safetensors weights. Transformers can load a GGUF, but it expands it to 32-bit floats first (about 18.6 GB for this model), which does not fit 12 GB and is not "in place". Unsloth added a packed-GGUF LoRA path in 2026 (the GGUF stays frozen and a LoRA adapter trains on top through Triton kernels), and Unsloth Desktop is installed on E:, but that is Unsloth's stack, not a trainer we write.
 
-What this PC has: only GGUF files in `models\` (`Qwen3.5-4B-Q4_K_M.gguf` 3,032,091,584 B, plus mmproj and MTP files and other models). No Qwen3.5-4B safetensors exist in the project folder, and `E:\BubbaAIv2` does not exist on this PC. The base weights to download are `Qwen/Qwen3.5-4B` (two shards, 9,319,828,096 B = 9.32 GB, Apache-2.0). Load the text-only head `Qwen3_5ForCausalLM` so the vision tower is not loaded into VRAM.
+What this PC has: only GGUF files in `models\` (`Qwen3.5-4B-Q4_K_M.gguf` 3,032,091,584 B, plus mmproj and MTP files and other models). No Qwen3.5-4B safetensors exist in the project folder, and `<old project folder>` does not exist on this PC. The base weights to download are `Qwen/Qwen3.5-4B` (two shards, 9,319,828,096 B = 9.32 GB, Apache-2.0). Load the text-only head `Qwen3_5ForCausalLM` so the vision tower is not loaded into VRAM.
 
 ### 2. LoRA or QLoRA on 12 GB?
 
@@ -55,14 +55,14 @@ Unsloth warns that QLoRA loses more quality on Qwen3.5 than on other models. The
 
 System Python is 3.15.2. On paper the stack works: PyTorch 2.16.0 (2026-12-17) has `cp315` Windows CUDA 13.2 wheels, bitsandbytes 0.51.0 (2026-12-11) has a Windows wheel (44.3 MB), triton-windows 3.9 lists Python 3.15, and transformers needs PyYAML 6.0.4+ (which has a 3.15 wheel). But bitsandbytes lists **Windows 11** and Server 2022+ as supported, not Windows 10, and Unsloth needs Python 3.11 to 3.13.
 
-**Fallback that already exists:** `E:\venvs\bubba` (Python 3.12.10) already has torch 2.11.0+cu128, transformers 5.27.1, safetensors 0.8.0, tokenizers, pyarrow and numpy. It needs only `peft` (0.22.0) and `bitsandbytes` (0.51.0). The website stays on Python 3.15; the trainer runs in the 3.12 venv, and `local_trainer_command` names that interpreter. Do not install `datasets`, `accelerate` or `trl`: the trainer reads the dataset with the site's own loader and runs a plain PyTorch loop.
+**Fallback that already exists:** `<python env>` (Python 3.12.10) already has torch 2.11.0+cu128, transformers 5.27.1, safetensors 0.8.0, tokenizers, pyarrow and numpy. It needs only `peft` (0.22.0) and `bitsandbytes` (0.51.0). The website stays on Python 3.15; the trainer runs in the 3.12 venv, and `local_trainer_command` names that interpreter. Do not install `datasets`, `accelerate` or `trl`: the trainer reads the dataset with the site's own loader and runs a plain PyTorch loop.
 
 Cache folders (Hugging Face, pip, torch, triton) stay inside the project folder, for example `training\cache\`. Set `HF_HOME`, `HF_HUB_CACHE`, `PIP_CACHE_DIR`, `TORCH_HOME` and `TRITON_CACHE_DIR` there, and the trainer sets the same variables inside its own process. Flash Attention is not needed (PyTorch SDPA is the fallback).
 
 ### 4. From the checkpoint to a model the site can chat with
 
 1. **Merge** the adapter into the bf16 base on CPU (about 19 GB RAM of the 32 GB this PC has) with PEFT `merge_and_unload`.
-2. **Convert** the merged folder to GGUF with llama.cpp `convert_hf_to_gguf.py --outtype bf16 --no-mtp` (plus `--mmproj` and `--mtp` for the vision and MTP files). The project's `tools\llama.cpp\b13435` has binaries only, so the converter scripts for that llama.cpp tag must be copied into `E:\Bubba\training\llama.cpp\`.
+2. **Convert** the merged folder to GGUF with llama.cpp `convert_hf_to_gguf.py --outtype bf16 --no-mtp` (plus `--mmproj` and `--mtp` for the vision and MTP files). The project's `tools\llama.cpp\b13435` has binaries only, so the converter scripts for that llama.cpp tag must be copied into `<project folder>\training\llama.cpp\`.
 3. **Quantize** with `tools\llama.cpp\b13435\llama-quantize.exe merged-BF16.gguf out-Q4_K_M.gguf Q4_K_M` (about 3.03 GB, the same size as the current 4B file). Keep the same tensor flags as the current served file. The input must be 16-bit; re-quantizing a quant is not allowed. Quantize the MTP head (Q4_0) and mmproj (Q8_0) too.
 4. **Test** with `llama-cli.exe` and `llama-bench.exe` on the 3060 before the site sees the file.
 5. **Update the model list:** copy the new GGUF files into `models\` (new names; never overwrite the base), add a model entry (for example `bubba-4b-ft`) in `scripts\phase3_slot_config.py` and its ID to `chat_models` in `config\website.json`, then run `python -B scripts\phase3_slot_config.py` to regenerate and validate `config\llama-swap.yaml`. The Fine-tuner scans `models\` by itself; the Benchmarks tab reads model IDs from llama-swap. Tests pin the 7-model fleet, so the config, paths and smoke suites need the new expected numbers in the same pass.
@@ -83,8 +83,8 @@ In `config\finetune.json` (list form, forward slashes):
 
 ```json
 "local_trainer_command": [
-  "E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_trainer.py",
-  "--base", "E:/Bubba/training/base/Qwen3.5-4B",
+  "<python env>/Scripts/python.exe", "-B", "<project folder>/scripts/bubba_trainer.py",
+  "--base", "<project folder>/training/base/Qwen3.5-4B",
   "--site-model", "{model}", "--dataset", "{dataset}", "--context", "{context}",
   "--max-seq", "2048",
   "--rank", "{rank}", "--lr", "{lr}", "--batch", "{batch}", "--grad-accum", "{grad_accum}",
@@ -94,15 +94,15 @@ In `config\finetune.json` (list form, forward slashes):
 ]
 ```
 
-`{resume_checkpoint}` is an empty string on a fresh run, so `--resume ""` means fresh. The site passes a `.gguf` as `{model}`; the trainer logs it and trains from `--base`. `--max-seq 2048` caps the website's 4k context to 2,048 training tokens; raise it to 4096 only after a measured 2-step check at 2,048 and then at 4,096 (the guard needs 9,500 MiB free above 2,048). `--loss-chunk` (default 256) is left at its default. `scripts\export_finetune_model.py` turns `adapter_final\` into a new GGUF: merge into the bf16 base on CPU (about 20 GB RAM at peak), convert with `training\llama.cpp\convert_hf_to_gguf.py --outtype bf16 --no-mtp`, quantize with `tools\llama.cpp\b13435\llama-quantize.exe` (Q4_K_M), copy into `models\` under a new name. Run it with `E:\venvs\bubba\Scripts\python.exe`; `--dry-run` checks inputs only.
+`{resume_checkpoint}` is an empty string on a fresh run, so `--resume ""` means fresh. The site passes a `.gguf` as `{model}`; the trainer logs it and trains from `--base`. `--max-seq 2048` caps the website's 4k context to 2,048 training tokens; raise it to 4096 only after a measured 2-step check at 2,048 and then at 4,096 (the guard needs 9,500 MiB free above 2,048). `--loss-chunk` (default 256) is left at its default. `scripts\export_finetune_model.py` turns `adapter_final\` into a new GGUF: merge into the bf16 base on CPU (about 20 GB RAM at peak), convert with `training\llama.cpp\convert_hf_to_gguf.py --outtype bf16 --no-mtp`, quantize with `tools\llama.cpp\b13435\llama-quantize.exe` (Q4_K_M), copy into `models\` under a new name. Run it with `<python env>\Scripts\python.exe`; `--dry-run` checks inputs only.
 
 ## Build plan at a glance
 
 | Step | Work | State 2026-12-24 |
 | --- | --- | --- |
 | 1 | Folders and cache variables on E: | done (`training\cache\`) |
-| 2 | `pip install peft==0.22.0 bitsandbytes==0.51.0` in `E:\venvs\bubba`; import and CUDA check | done; import and CUDA True; real 4-bit step not yet proven on Windows 10 |
-| 3 | Download `Qwen/Qwen3.5-4B` safetensors into `E:\Bubba\training\base\Qwen3.5-4B` | done; 14 files, 9,342,907,469 B, both shard SHA-256 match |
+| 2 | `pip install peft==0.22.0 bitsandbytes==0.51.0` in `<python env>`; import and CUDA check | done; import and CUDA True; real 4-bit step not yet proven on Windows 10 |
+| 3 | Download `Qwen/Qwen3.5-4B` safetensors into `<project folder>\training\base\Qwen3.5-4B` | done; 14 files, 9,342,907,469 B, both shard SHA-256 match |
 | 4 | Smoke run on the 3060: 2 steps, measure VRAM and s/step | cancelled by the owner at step 1 (PC lag); first try loaded 4,313 MiB and reached 11,979 MiB device use, cause fixed; rerun waits for the owner's go |
 | 5 | Write `scripts\bubba_trainer.py` (own loop, sliced loss, progress, control hook, `.pt` checkpoints, resume, adapter save) | done (`135f2a1`) |
 | 6 | Patch `run_local` in `scripts\finetune_worker.py`; set `local_trainer_command`; prove dry suite and a live pause/resume | worker, config and suite done (`1c01ec5`; PASS 69/69); live pause/resume not yet run |

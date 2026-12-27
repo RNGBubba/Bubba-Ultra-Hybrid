@@ -2,7 +2,7 @@
 
 Status: **design only, 2026-12-24** (research and planning; nothing installed, downloaded, loaded, trained or run on the GPU). Design record: `GamePlan\49-trainer-sidecars-design.md`. Pre-edit backup: `backups\slot5\2026-12-24-pass49` (verified copy of vault, scripts, config and website; log `logs\pass49-backup.txt`, 208 files / 4,826,845 bytes, 2026-12-24 15:10:59). Later build: the target picker, config, embed/rerank trainers and export plans are built; see [[Trainer Sidecars Build]] and `GamePlan\52-trainer-sidecars-build.md`.
 
-Part: Website. Folder: `60 Website\`. The 4B base is present at `E:\Bubba\training\base\Qwen3.5-4B` (safetensors, 9.34 GB folder, verified). `scripts\bubba_trainer.py` and `scripts\export_finetune_model.py` exist from the other chat; they were read, not edited.
+Part: Website. Folder: `60 Website\`. The 4B base is present at `<project folder>\training\base\Qwen3.5-4B` (safetensors, 9.34 GB folder, verified). `scripts\bubba_trainer.py` and `scripts\export_finetune_model.py` exist from the other chat; they were read, not edited.
 
 This note explains, in plain words, how the website's 07 Fine-tuner can train every other part of BubbaAI beside the main model. Read [[Own Trainer Design]] first for the main 4B trainer (report 48), and [[Fine-tuner and Benchmarks]] for the tab itself. The hard rules for notes are in [[Vault Rules - HARD]]. Plain words for other terms are in [[Words List]].
 

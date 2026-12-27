@@ -2,7 +2,7 @@
 
 This is the plain-word list for the new BubbaAI build. It lives in `90 Reference\`. Every technical word used in a vault note has a plain meaning here (or in that note). If a word is missing, add it here.
 
-Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and the Phase 0 notes. Numbers marked "estimate" are worked out from reports, not measured on this PC.
+Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\VaultTeaching.md` and the Phase 0 notes. Numbers marked "estimate" are worked out from reports, not measured on this PC.
 
 | Word | Plain meaning |
 | --- | --- |
@@ -53,7 +53,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Git LFS | Git Large File Storage: a Git add-on that keeps big files outside the normal Git store. Here the 33 DLLs under `tools\` (rule `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text`) are kept in Git LFS; all 148 tool files are tracked in the repo. Install it with `git lfs install` before cloning, or the clone gets small pointer files instead of the DLLs. |
 | GPU | Graphics processing unit: the graphics card (here: RTX 3060 12 GB). |
 | Graph RAG | Search that follows the links in a knowledge graph to gather context for the model. Phase 7 graph service: lexical seed search (word overlap) + link walk up to N hops (default 2, max 3), returning reached notes, paths, `best_path` and a context block; no embeddings and no reranker. |
-| Graph service | The local tool service for linked notes and Graph RAG. Phase 7: `127.0.0.1:8088`, `scripts\graph_service.py`, config `config\graph.json`, SQLite `E:\Bubba\graph\graph.db`; no model weights (0 MiB VRAM, +0.01–0.03 GB RAM); tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`. |
+| Graph service | The local tool service for linked notes and Graph RAG. Phase 7: `127.0.0.1:8088`, `scripts\graph_service.py`, config `config\graph.json`, SQLite `<project folder>\graph\graph.db`; no model weights (0 MiB VRAM, +0.01–0.03 GB RAM); tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`. |
 | Graph note | One node in the graph service: id, unique title, text and optional tags; stored in the `notes` table. |
 | Graph link (edge) | A typed edge between two graph notes with a relation word, for example `Orchid Room -[keeps]-> Hidden store`; stored in `links`, unique per source, target and relation; a reverse walk shows `B <-[rel]- A`. |
 | `graph_search` / `graph_get` | Graph RAG search tool (query, hops, k) returning reached notes, paths, `best_path` and context; and a look-up tool for one note's linked neighbourhood (called `graph_get` to avoid a duplicate name with memory's `graph_lookup`). |
@@ -63,9 +63,9 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Group (llama-swap group) | A llama-swap setting that ties model entries together. `main-4k` = [bubba-4b, bubba-slot] (Mode A); `main-256k` = [bubba-4b-256k, bubba-slot-256k] (Mode D); `coding-short` = [bubba-4b-coding, bubba-9b] (Mode B); `ornith-long` = [bubba-9b-long] (Mode C). `swap: false` lets members load together; `exclusive: true` unloads the other group when one group loads. A model ID can sit in one group only. |
 | HDD, SSD | HDD = hard disk drive (slower, larger; here E: 2 TB). SSD = solid-state drive (faster, smaller; here F: 256 GB). |
 | Health check | A small test request that shows a server is up and ready. |
-| J-Space | The project's workspace service on `127.0.0.1:8087` (`scripts\jspace_service.py`, config `config\jspace.json`, data `E:\Bubba\jspace\`). The model writes numbered steps and scratch reasoning there with tools (`jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`) and can read them back in later steps. Phase 6: no model weights, no GPU, +0.01–0.03 GB RAM; 12/12 multi-step runs passed. |
+| J-Space | The project's workspace service on `127.0.0.1:8087` (`scripts\jspace_service.py`, config `config\jspace.json`, data `<project folder>\jspace\`). The model writes numbered steps and scratch reasoning there with tools (`jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`) and can read them back in later steps. Phase 6: no model weights, no GPU, +0.01–0.03 GB RAM; 12/12 multi-step runs passed. |
 | Attach way | How the tools reach the model. The chosen way is **client-side tools** over `/v1/chat/completions`: the caller sends the tool schemas, the model replies with tool calls, the caller runs them and sends the results back. Memory (Phase 5), J-Space (Phase 6) and graph (Phase 7) use this way; MCP stdio was not used. The Phase 7 two-hop plan test made 1 `graph_search` call per run over this path. |
-| Workspace (J-Space) | One saved J-Space task: a JSON file under `E:\Bubba\jspace\` with id, task, created/updated times and numbered steps. |
+| Workspace (J-Space) | One saved J-Space task: a JSON file under `<project folder>\jspace\` with id, task, created/updated times and numbered steps. |
 | Atomic write | Saving a file by writing a temporary file in the same folder and then renaming it over the old file (`os.replace`), so a crash cannot leave a half-written file. J-Space uses this for every workspace save. |
 | Cache reuse (`cache_n`) | The number of prompt tokens llama-server reused from the prompt cache on a request. 0 when prompt cache is off. Phase 6 J-Space matrix with cache on: `cache_n` about 1848–1870 in the write session and 674–731 in read-back, reused after round 1. |
 | Knowledge base | The place where project knowledge is kept for later readers. |
@@ -84,7 +84,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Model | A trained file of numbers that reads text and writes a reply. |
 | MTP (multi-token prediction) | A head trained with the model that guesses several tokens ahead. For the chosen ggml-org 4B file the head is a separate GGUF (`mtp-Qwen3.5-4B-Q4_0.gguf`), loaded as a draft model; the main file has no MTP tensors. Ornith (Bubba 9B) carries its own MTP layer inside the main GGUF (33 blocks, 15 `blk.32.*` tensors): `--spec-type draft-mtp --spec-draft-n-max 2` needs no extra file. |
 | Note | One text file in the vault. |
-| Phase | One step in the project work plan (`E:\Bubba\GamePlan\01-gameplan.md` §7). |
+| Phase | One step in the project work plan (`<project folder>\GamePlan\01-gameplan.md` §7). |
 | Planned note (stub) | A short note (also called a stub) that holds a place for a full note written in the phase named in the stub. |
 | Port | A number that names one network door on this PC (for example 8080). All project ports bind to `127.0.0.1`. |
 | Pre-flight check | A set of checks run before normal use, to find known problems early. |
@@ -102,7 +102,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Router decision | One JSON line logged for each routed request (tag, slot model, label, mode, group, targets, drafting, rule, reason) in `logs/router-decisions.jsonl`. |
 | Server | A local program on `127.0.0.1` (this PC only) that offers models and tools. |
 | Service | A local program that runs on this PC and answers requests. Here: memory on 8084, J-Space on 8087, graph on 8088 and the website on 8089 are local services. |
-| Website (trainer website) | The local-only site on `127.0.0.1:8089` (`scripts\website_service.py`, config `config\website.json`, static files `E:\Bubba\website\`). It shows model and service state, the graph trail, and a tool-loop chat. Python standard library only; no model weights; 0 MiB VRAM and +0.02–0.03 GB RAM in Modes A–D (Phase 8). |
+| Website (trainer website) | The local-only site on `127.0.0.1:8089` (`scripts\website_service.py`, config `config\website.json`, static files `<project folder>\website\`). It shows model and service state, the graph trail, and a tool-loop chat. Python standard library only; no model weights; 0 MiB VRAM and +0.02–0.03 GB RAM in Modes A–D (Phase 8). |
 | Tool loop | The back-and-forth in website chat: the site sends the message and tool schemas to llama-swap; the model asks for a tool; the site runs it on the service and sends the result back; this repeats up to 8 rounds until the model answers. Phase 8 tested graph, memory, J-Space and plain chats. |
 | Host guard | A check in the website service that rejects requests whose `Host` header is not `127.0.0.1` or `localhost` (HTTP 403), so only local browser requests are served. |
 | SHA-256 (hash, checksum) | A fingerprint of a file. If one byte changes, the fingerprint changes. Used to prove a download is complete and unchanged. |
@@ -121,8 +121,8 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Tokenizer | The part that splits text into tokens. Two models with the same tokenizer split text the same way, which a drafter needs. A tokenizer match is proof from the server log (Phase 3: main 4B and 0.8B/2B draft logs all showed BPE, `n_vocab` 248320, `pre qwen35`, and draft tokens were accepted). |
 | Tool call (function call) | The model asks the server to run a function (for example "search memory" or "write a J-Space step") and gets the result back. Phase 6 J-Space matrix: 5–7 write-session calls (open, writes, read) and 1 read-back call. Phase 7 graph plan test: 1 `graph_search` call per run. |
 | Tool service | A local service the model can call through a tool call. Memory runs on 8084, J-Space on 8087, graph on 8088; all three use client-side tools, and the website on 8089 connects them to its chat box (priority memory > J-Space > graph). |
-| Unified graph | The knowledge graph inside the memory system (`graph_nodes` / `graph_edges`), used for six-tier linking and `graph_lookup` on 8084. Different from the Phase 7 graph service on 8088 (`E:\Bubba\graph\graph.db`), which holds user-facing linked notes; see [[Graph and Graph RAG]]. |
-| Vault | A folder of notes that link to each other. Here: `E:\Bubba\vault`. |
+| Unified graph | The knowledge graph inside the memory system (`graph_nodes` / `graph_edges`), used for six-tier linking and `graph_lookup` on 8084. Different from the Phase 7 graph service on 8088 (`<project folder>\graph\graph.db`), which holds user-facing linked notes; see [[Graph and Graph RAG]]. |
+| Vault | A folder of notes that link to each other. Here: `<project folder>\vault`. |
 | Verbosity level (`-lv`) | How much detail the llama.cpp log prints. The default is 3; `-lv 4` adds the build line and the device lines. |
 | VRAM | Memory on the graphics card (GPU). Here: 11.0 GB usable (estimate). |
 | WikiLink | An Obsidian link written as `[[Note name]]`. It opens another note and joins the notes into a graph. |

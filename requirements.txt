@@ -1,0 +1,19 @@
+# BubbaAI Python packages (Python 3.12).
+# The small services use only the Python standard library.
+# These packages are for the local trainer, export scripts and public-benchmark tools.
+# Versions match the author's venv. For a CPU-only PC, see the vault note
+# "Python Requirements" (vault/00 Start here/Python Requirements.md).
+
+--extra-index-url https://download.pytorch.org/whl/cu128
+
+torch==2.11.0+cu128
+transformers==5.27.1
+peft==0.22.0
+bitsandbytes==0.51.0
+accelerate==1.16.0
+safetensors==0.8.0
+pillow==13.0.0
+pyarrow==26.0.1
+nltk==3.10.4
+langdetect==1.0.9
+gguf==0.19.0

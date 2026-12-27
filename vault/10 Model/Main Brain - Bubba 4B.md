@@ -13,7 +13,7 @@ Bubba 4B is the main brain: the model that answers most requests. Its upstream m
 - Long context: at 256k with `q8_0` KV cache it is 7.9 GB (estimate). `q8_0` is 8-bit storage for the cache, about half the size of normal fp16.
 - Default loaded set (Mode A): Bubba 4B + the drafter slot = 5.1 GB (estimate). **Measured in Phase 3** (whole GPU, 32k context for 4B + 4k slot): 5199 MiB with Bubba 0.8B, 5919 MiB with Bubba 2B. With `draft-mtp` added: 5792 MiB (0.8B slot).
 - At 256k the drafter slot is router only (Mode D) or off (Mode E). Measured in Phase 3: Mode E (4B 256k alone) 9368 MiB; Mode D 10131 MiB (0.8B slot) / 10851 MiB (2B slot, tight). The plan says the built-in MTP head is the draft option at 256k. Phase 2 found the chosen GGUF needs a separate official MTP head file (see below). Mode D is kept plain (no MTP).
-- Source: `E:\Bubba\GamePlan\01-gameplan.md` §2–§4.
+- Source: `<project folder>\GamePlan\01-gameplan.md` §2–§4.
 
 ## What Phase 2 measured on this PC
 
