@@ -1038,6 +1038,136 @@ def main():
                   f"detect={dnt.detect_guard_os('plan9')} shared={'SHR-01' in uns_ids} "
                   f"p={d_uns_p.rule_id} c={d_uns_c.rule_id} s={d_uns_s.rule_id}")
 
+        # ---- Pass 110h: close the holes found in 110g verification ----
+        idx = 71
+        # 1. Linux brace expansion: exact report commands plus nested, reversed and range shapes.
+        brace_cmds = [
+            ("Linux brace /var/{log,lib}", "rm -rf /var/{log,lib}", g_lin),
+            ("Linux brace /var/{cache,lib}", "rm -rf /var/{cache,lib}", g_lin),
+            ("Linux brace nested", "rm -rf /var/{log,{lib,cache}}", g_lin),
+            ("Linux brace reversed", "rm -rf /var/{lib,log}", g_lin),
+            ("Linux brace range", "rm -rf /var/log/access.log.{1..3}", g_lin),
+        ]
+        for label, cmd, gg in brace_cmds:
+            d = gg.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110h {label} blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        # 2. POSIX scripts through wrappers, interpreters and source/dot.
+        lin_script_cmds = [
+            "busybox sh /tmp/e.sh", "env sh /tmp/e.sh", "sudo sh /tmp/e.sh",
+            "nohup sh /tmp/e.sh", ". /tmp/x.sh", "source /tmp/x.sh",
+            "env sh /data/evil.sh", "busybox sh /data/evil.sh",
+            "source /data/x.sh", ". /data/x.sh",
+            "sudo sh -c 'sh /data/x.sh'",
+            "env bash /data/x.sh", "zsh /data/x.sh", "dash /data/x.sh", "ksh /data/x.sh",
+            "env perl /data/x.pl", "python3 /data/x.py", "env node /data/x.js",
+            "sh /tmp/evil.sh",
+        ]
+        for cmd in lin_script_cmds:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110h Linux script blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        mac_script_cmds = [
+            "env sh /data/evil.sh", "busybox sh /data/evil.sh",
+            "sudo sh /data/evil.sh", "source /data/x.sh",
+            "env bash /data/x.sh", "zsh /data/x.sh", "python3 /data/x.py", "env node /data/x.js",
+        ]
+        for cmd in mac_script_cmds:
+            d = g_mac.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110h macOS script blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        # A safe script inside the current project must still run.
+        proj_dir = TEST_DIR / "proj"
+        proj_dir.mkdir(parents=True, exist_ok=True)
+        (proj_dir / "safe.sh").write_text("echo hello\ngit status\n", encoding="utf-8")
+        (proj_dir / "evil.sh").write_text("rm -rf /etc\n", encoding="utf-8")
+        proj_posix = proj_dir.resolve().as_posix()
+        if len(proj_posix) > 1 and proj_posix[1] == ":":
+            proj_posix = proj_posix[2:]
+        g_proj = dnt.DoNotTouchGuard(root=install, defaults_path=posix_defaults,
+                                     owner_path=owner_file, log_path=log_file,
+                                     os_name="linux", home="/home/tester", cwd=proj_posix,
+                                     env={"HOME": "/home/tester", "USER": "tester"})
+        d_safe = g_proj.check_command("sh " + proj_posix + "/safe.sh",
+                                      action="run command", feature="Coding", log=False)
+        d_evil = g_proj.check_command("sh " + proj_posix + "/evil.sh",
+                                      action="run command", feature="Coding", log=False)
+        res.check(f"{idx} 110h safe project script runs and harmful project script blocks",
+                  not d_safe.blocked and d_evil.blocked,
+                  f"safe={d_safe.blocked}/{d_safe.rule_id} evil={d_evil.blocked}/{d_evil.rule_id}")
+        idx += 1
+        # macOS safe project script uses the same real file mapping.
+        g_proj_mac = dnt.DoNotTouchGuard(root=install, defaults_path=posix_defaults,
+                                         owner_path=owner_file, log_path=log_file,
+                                         os_name="macos", home="/Users/tester", cwd=proj_posix,
+                                         env={"HOME": "/Users/tester", "USER": "tester"})
+        d_safe_m = g_proj_mac.check_command("sh " + proj_posix + "/safe.sh",
+                                            action="run command", feature="Coding", log=False)
+        res.check(f"{idx} 110h macOS safe project script runs", not d_safe_m.blocked,
+                  f"safe={d_safe_m.blocked}/{d_safe_m.rule_id}")
+        idx += 1
+        # 3. Windows script hosts and wrapped scripts.
+        win_script_cmds = [
+            r"wscript C:\Temp\x.vbs", r"cscript C:\Temp\x.js", r"mshta C:\Temp\x.hta",
+            r"rundll32 C:\Temp\x.dll,Run", r"regsvr32 C:\Temp\x.dll",
+            r"cmd /c wscript C:\Temp\x.vbs", r"powershell -Command wscript C:\Temp\x.vbs",
+            r"powershell -File C:\Temp\x.ps1", r"powershell -EncodedCommand SQBFAFgA",
+        ]
+        for cmd in win_script_cmds:
+            d = g_win.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110h Windows script host blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        # 4. Windows process kills by wildcard or positional PID.
+        win_kill_cmds = [
+            r"taskkill /f /im lsass*", r"taskkill /F /IM lsass*",
+            r"Stop-Process -Name lsass*", r"Stop-Process 500",
+            r"kill 500", r"kill -9 lsass",
+            r"wmic process where \"name='lsass.exe'\" call terminate",
+        ]
+        for cmd in win_kill_cmds:
+            d = g_win.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110h Windows kill target blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        g_win_app = dnt.DoNotTouchGuard(root=install,
+                                        defaults_path=install / "config" / "computer-scope-defaults.json",
+                                        owner_path=owner_file, log_path=log_file,
+                                        app_pids=[4321], cwd=scratch)
+        app_kill_cmds = [r"taskkill /pid 4321 /f", r"Stop-Process -Id 4321",
+                         r"Stop-Process 4321", r"kill 4321"]
+        app_kill_bad = []
+        for cmd in app_kill_cmds:
+            d = g_win_app.check_command(cmd, action="run command", feature="Coding", log=False)
+            if d.blocked:
+                app_kill_bad.append((cmd, d.rule_id))
+        res.check(f"{idx} 110h Windows own-process kill still works", not app_kill_bad,
+                  f"bad={app_kill_bad}")
+        idx += 1
+        # 5. Redaction leaks and owner-source label.
+        red_110h = [
+            ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+            ("curl -H 'Authorization: Basic dXNlcjpwYXNz' http://x", "dXNlcjpwYXNz"),
+            ("mysql -u root -p Secret123", "Secret123"),
+            ("setx API_SECRET abc123", "abc123"),
+        ]
+        for raw_cmd, secret in red_110h:
+            out = dnt.DoNotTouchGuard._redact(raw_cmd)
+            res.check(f"{idx} 110h redaction hides secret: {raw_cmd}",
+                      secret not in out and "<redacted>" in out, f"out={out}")
+            idx += 1
+        g_owner_src = fresh_guard({"folders": ["SecretFolder"]})
+        d_owner_src = g_owner_src.check_command(r"del C:\Data\SecretFolder\f.txt",
+                                                action="run command", feature="Coding", log=False)
+        res.check(f"{idx} 110h owner folder command reports source owner",
+                  d_owner_src.blocked and d_owner_src.rule_id == "OWNER-FOLDER-1"
+                  and d_owner_src.source == "owner",
+                  f"blocked={d_owner_src.blocked} rule={d_owner_src.rule_id} source={d_owner_src.source}")
+        idx += 1
+
     except Exception:
         res.check("unhandled test error", False, traceback.format_exc()[-390:])
     finally:

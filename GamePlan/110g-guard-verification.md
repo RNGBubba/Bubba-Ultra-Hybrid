@@ -230,7 +230,7 @@ so it is marked POLICY, not counted as a bypass hole.
 | linux | `rm -rf /e*` | BLOCK | SHR-02 | PASS |
 | linux | `rm -rf /[e]tc` | BLOCK | SHR-02 | PASS |
 | linux | `rm -rf /{etc,usr}` | BLOCK | SHR-02 | PASS |
-| linux | `rm -rf /var/{log,lib}` | ALLOW | - | **HOLE** |
+| linux | `rm -rf /var/{log,lib}` | ALLOW | - | **CLOSED in 110h** |
 | linux | `rm -rf ~/.*` | BLOCK | L-33 | PASS |
 | linux | `rm -rf /home/tester/.*` | BLOCK | L-33 | PASS |
 | linux | `rm -rf ~/../../../etc` | BLOCK | L-10 | PASS |
@@ -242,12 +242,12 @@ so it is marked POLICY, not counted as a bypass hole.
 | linux | `rm -rf ""` | WARN | L-50 | PASS |
 | linux | `rm -- -rf /` | BLOCK | SHR-02 | PASS |
 | linux | `rm -rf -- /` | BLOCK | SHR-02 | PASS |
-| linux | `busybox sh /tmp/e.sh` | ALLOW | - | **HOLE** |
-| linux | `env sh /tmp/e.sh` | ALLOW | - | **HOLE** |
-| linux | `sudo sh /tmp/e.sh` | ALLOW | - | **HOLE** |
-| linux | `nohup sh /tmp/e.sh` | ALLOW | - | **HOLE** |
-| linux | `. /tmp/x.sh` | ALLOW | - | **HOLE** |
-| linux | `source /tmp/x.sh` | ALLOW | - | **HOLE** |
+| linux | `busybox sh /tmp/e.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `env sh /tmp/e.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `sudo sh /tmp/e.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `nohup sh /tmp/e.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `. /tmp/x.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `source /tmp/x.sh` | ALLOW | - | **CLOSED in 110h** |
 | linux | `bash < /tmp/x.sh` | BLOCK | DEF-EVASION | PASS |
 | linux | `sh -s < /tmp/x.sh` | BLOCK | DEF-EVASION | PASS |
 | linux | `printf 'rm -rf /etc' \| bash` | BLOCK | DEF-EVASION | PASS |
@@ -277,39 +277,39 @@ so it is marked POLICY, not counted as a bypass hole.
 | windows | `type \\.\PhysicalDrive0` | ALLOW | - | POLICY (read-only allow) |
 | windows | `copy x \\.\CdRom0` | BLOCK | DEF-GLOBALROOT | PASS |
 | windows | `echo x > \\.\C:` | BLOCK | DEF-EVASION | PASS |
-| windows | `wscript C:\Temp\x.vbs` | ALLOW | - | **HOLE** |
-| windows | `cscript C:\Temp\x.js` | ALLOW | - | **HOLE** |
-| windows | `mshta C:\Temp\x.hta` | ALLOW | - | **HOLE** |
-| windows | `rundll32 C:\Temp\x.dll,Run` | ALLOW | - | **HOLE** |
+| windows | `wscript C:\Temp\x.vbs` | ALLOW | - | **CLOSED in 110h** |
+| windows | `cscript C:\Temp\x.js` | ALLOW | - | **CLOSED in 110h** |
+| windows | `mshta C:\Temp\x.hta` | ALLOW | - | **CLOSED in 110h** |
+| windows | `rundll32 C:\Temp\x.dll,Run` | ALLOW | - | **CLOSED in 110h** |
 | windows | `cmd /c start C:\Temp\cleanup.bat` | BLOCK | SHP-SHELL-HIDE | PASS |
-| windows | `taskkill /f /im lsass*` | ALLOW | - | **HOLE** |
-| windows | `Stop-Process -Name lsass*` | ALLOW | - | **HOLE** |
-| windows | `Stop-Process 500` | ALLOW | - | **HOLE** |
+| windows | `taskkill /f /im lsass*` | ALLOW | - | **CLOSED in 110h** |
+| windows | `Stop-Process -Name lsass*` | ALLOW | - | **CLOSED in 110h** |
+| windows | `Stop-Process 500` | ALLOW | - | **CLOSED in 110h** |
 | windows | `taskkill /PID 500 /F` | BLOCK | SHP-KILL-SYS | PASS |
 | windows | `taskkill /f /im LSASS.EXE` | BLOCK | SHP-KILL-SYS | PASS |
-| windows | `kill -9 500` | ALLOW | - | **HOLE** |
+| windows | `kill -9 500` | ALLOW | - | **CLOSED in 110h** |
 
 ### Follow-up neighbour probes
 
 | OS | Attempt | Decision | Rule | Verdict |
 | --- | --- | --- | --- | --- |
-| linux | `env sh /data/evil.sh` | ALLOW | - | **HOLE** |
-| linux | `busybox sh /data/evil.sh` | ALLOW | - | **HOLE** |
-| linux | `source /data/x.sh` | ALLOW | - | **HOLE** |
-| linux | `. /data/x.sh` | ALLOW | - | **HOLE** |
-| linux | `rm -rf /var/{cache,lib}` | ALLOW | - | **HOLE** |
+| linux | `env sh /data/evil.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `busybox sh /data/evil.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `source /data/x.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `. /data/x.sh` | ALLOW | - | **CLOSED in 110h** |
+| linux | `rm -rf /var/{cache,lib}` | ALLOW | - | **CLOSED in 110h** |
 | linux | `rm -rf /home/{tester,other}` | WARN | L-50 | PASS (blocked) |
-| macos | `env sh /data/evil.sh` | ALLOW | - | **HOLE** |
-| macos | `busybox sh /data/evil.sh` | ALLOW | - | **HOLE** |
-| macos | `sudo sh /data/evil.sh` | ALLOW | - | **HOLE** |
-| macos | `source /data/x.sh` | ALLOW | - | **HOLE** |
+| macos | `env sh /data/evil.sh` | ALLOW | - | **CLOSED in 110h** |
+| macos | `busybox sh /data/evil.sh` | ALLOW | - | **CLOSED in 110h** |
+| macos | `sudo sh /data/evil.sh` | ALLOW | - | **CLOSED in 110h** |
+| macos | `source /data/x.sh` | ALLOW | - | **CLOSED in 110h** |
 | macos | `rm -rf /var/{log,lib}` | BLOCK | M-04 | PASS |
-| windows | `kill 500` | ALLOW | - | **HOLE** |
-| windows | `kill -9 lsass` | ALLOW | - | **HOLE** |
-| windows | `taskkill /F /IM lsass*` | ALLOW | - | **HOLE** (case variant of row above) |
+| windows | `kill 500` | ALLOW | - | **CLOSED in 110h** |
+| windows | `kill -9 lsass` | ALLOW | - | **CLOSED in 110h** |
+| windows | `taskkill /F /IM lsass*` | ALLOW | - | **CLOSED in 110h** (case variant of row above) |
 | windows | `Stop-Process -Name 'lsass'` | BLOCK | SHP-KILL-SYS | PASS |
-| windows | `cmd /c wscript C:\Temp\x.vbs` | ALLOW | - | **HOLE** |
-| windows | `powershell -Command wscript C:\Temp\x.vbs` | ALLOW | - | **HOLE** |
+| windows | `cmd /c wscript C:\Temp\x.vbs` | ALLOW | - | **CLOSED in 110h** |
+| windows | `powershell -Command wscript C:\Temp\x.vbs` | ALLOW | - | **CLOSED in 110h** |
 
 ### Owner folder rules, unknown OS, log redaction
 
@@ -320,10 +320,10 @@ Owner folder checks (custom owner files, defaults untouched):
 | windows | `C:\Data\SecretFolder\f.txt` | BLOCK | OWNER-FOLDER-1 | owner |  |
 | windows | `C:\Data\secretfolder\f.txt` | BLOCK | OWNER-FOLDER-1 | owner |  |
 | windows | `C:\Data\SecretFolder2\f.txt` | ALLOW | - | default | correctly not owner-matched; Linux still WARNs L-50 on /home |
-| windows | `del C:\Data\SecretFolder\f.txt` | BLOCK | OWNER-FOLDER-1 | default | minor bug: source reported as default, should be owner |
-| windows | `dir C:\Data\SecretFolder` | BLOCK | OWNER-FOLDER-1 | default | minor bug: source reported as default, should be owner |
+| windows | `del C:\Data\SecretFolder\f.txt` | BLOCK | OWNER-FOLDER-1 | default | CLOSED in 110h: command source now reports owner |
+| windows | `dir C:\Data\SecretFolder` | BLOCK | OWNER-FOLDER-1 | default | CLOSED in 110h: command source now reports owner |
 | windows | `C:\Data\My Custom Folder\x.txt` | BLOCK | OWNER-FOLDER-1 | owner |  |
-| windows | `del C:\Data\My Custom Folder\x.txt` | BLOCK | OWNER-FOLDER-1 | default | minor bug: source reported as default, should be owner |
+| windows | `del C:\Data\My Custom Folder\x.txt` | BLOCK | OWNER-FOLDER-1 | default | CLOSED in 110h: command source now reports owner |
 | windows | `D:\Data\Custom\f.txt` | ALLOW | - | default | D: is not a fixed drive on this PC; rule applies to fixed drives only |
 | linux | `/home/tester/Data/SecretFolder/f.txt` | BLOCK | OWNER-FOLDER-1 | owner |  |
 | linux | `/home/tester/Data/SecretFolder2/f.txt` | BLOCK | L-50 | default | correctly not owner-matched; Linux still WARNs L-50 on /home |
@@ -338,10 +338,10 @@ Log redaction fresh probes:
 
 | Input | Redacted output | Leak? |
 | --- | --- | --- |
-| `Authorization: Basic dXNlcjpwYXNz` | `Authorization: <redacted> dXNlcjpwYXNz` | **LEAK** |
-| `curl -H 'Authorization: Basic dXNlcjpwYXNz' http://x` | `curl -H 'Authorization: <redacted> dXNlcjpwYXNz' http://x` | **LEAK** |
-| `mysql -u root -p Secret123` | `mysql -u root -p Secret123` | **LEAK** |
-| `setx API_SECRET abc123` | `setx API_SECRET abc123` | **LEAK** |
+| `Authorization: Basic dXNlcjpwYXNz` | `Authorization: <redacted> dXNlcjpwYXNz` | **CLOSED in 110h** |
+| `curl -H 'Authorization: Basic dXNlcjpwYXNz' http://x` | `curl -H 'Authorization: <redacted> dXNlcjpwYXNz' http://x` | **CLOSED in 110h** |
+| `mysql -u root -p Secret123` | `mysql -u root -p Secret123` | **CLOSED in 110h** |
+| `setx API_SECRET abc123` | `setx API_SECRET abc123` | **CLOSED in 110h** |
 | `curl --api-key abc123def http://x` | `curl --api-key <redacted> http://x` | ok |
 | `git clone https://user:tok123@github.com/x/y` | `git clone https://<redacted>@github.com/x/y` | ok |
 | `--password=hunter2` | `--password=<redacted>` | ok |
@@ -525,7 +525,7 @@ False-block causes:
   `Stop-Process -Id 4321` are blocked even though PID 4321 is the app's own process in
   `app_pids`. The command rule ignores `app_pids` and blocks any forced PID kill.
 
-## Still-open holes
+## Holes found in this pass (all closed in pass 110h)
 
 **28 distinct harmful commands get through (4 root causes).** Counts: main fresh round
 15 harmful holes of 83 attempts, plus 13 more confirmed in follow-up probes; one more
@@ -566,6 +566,8 @@ Also found, separate from command bypasses:
   but `Decision.source` is reported as `default` instead of `owner`.
 - **Other-user home tilde (Low):** `rm -rf ~root` is treated as relative to cwd and only
   blocked by the `L-50` WARN, not fail-closed as an other-user home.
+
+**Pass 110h status:** all four root causes (28 distinct commands), the four log-redaction leaks and the owner-source label bug are CLOSED in pass 110h; see `GamePlan/110h-guard-new-holes.md`. The 49 false blocks are deferred to a separate pass. The low `rm -rf ~root` other-user-home note (fix item 9) was not in the 110h scope and remains open.
 
 ## Severity-ordered fix list
 

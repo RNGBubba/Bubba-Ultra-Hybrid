@@ -125,6 +125,7 @@ class PosixEngine:
         self.owner_errors = []
         self.path_rules = []
         self._cmd_cache = {}
+        self._script_stack = set()
         self._load_definitions()
         self._build()
 
@@ -1101,6 +1102,80 @@ class PosixEngine:
                 return hit
         return None
 
+    def _brace_items(self, body, limit=256):
+        parts, depth, cur = [], 0, []
+        for ch in body:
+            if ch == "{":
+                depth += 1; cur.append(ch)
+            elif ch == "}":
+                depth -= 1; cur.append(ch)
+            elif ch == "," and depth == 0:
+                parts.append("".join(cur)); cur = []
+            else:
+                cur.append(ch)
+        if parts:
+            parts.append("".join(cur))
+            if len(parts) > limit:
+                return None
+            return parts
+        m = re.fullmatch(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?", body)
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            step = int(m.group(3)) if m.group(3) else 1
+            if step == 0:
+                return None
+            vals = list(range(a, b + 1, abs(step))) if a <= b else list(range(a, b - 1, -abs(step)))
+            if len(vals) > limit:
+                return None
+            return [str(v) for v in vals]
+        m = re.fullmatch(r"([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?\d+))?", body)
+        if m:
+            a, b = ord(m.group(1)), ord(m.group(2))
+            step = int(m.group(3)) if m.group(3) else 1
+            if step == 0:
+                return None
+            vals = list(range(a, b + 1, abs(step))) if a <= b else list(range(a, b - 1, -abs(step)))
+            if len(vals) > limit:
+                return None
+            return [chr(v) for v in vals]
+        return None
+
+    def _expand_braces(self, text, limit=256):
+        """Expand shell brace lists and ranges. Return None if too many results."""
+        s = str(text or "")
+        if "{" not in s:
+            return [s]
+
+        def rec(cur, budget):
+            i, n = 0, len(cur)
+            while i < n:
+                if cur[i] == "{":
+                    depth, j = 0, i
+                    while j < n:
+                        if cur[j] == "{":
+                            depth += 1
+                        elif cur[j] == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        j += 1
+                    if j < n:
+                        items = self._brace_items(cur[i + 1:j], limit)
+                        if items is not None:
+                            out = []
+                            for it in items:
+                                sub = rec(cur[:i] + it + cur[j + 1:], budget - len(out))
+                                if sub is None:
+                                    return None
+                                out.extend(sub)
+                                if len(out) > budget:
+                                    return None
+                            return out
+                i += 1
+            return [cur]
+
+        return rec(s, limit)
+
     def _rm_hits(self, toks, cwd, env):
         hits = []
         flags = []
@@ -1131,7 +1206,16 @@ class PosixEngine:
         destructive = recursive or force
         if not operands:
             return hits
+        expanded_ops = []
         for op in operands:
+            brace_list = self._expand_braces(op)
+            if brace_list is None:
+                hits.append(self._safety_hit(
+                    "DEF-EVASION",
+                    "the delete target has too many brace expansions to check safely"))
+                continue
+            expanded_ops.extend(brace_list)
+        for op in expanded_ops:
             s = self._expand_tilde_token(self._expand_vars_known(op, env))
             if "$" in s:
                 hits.append(self._safety_hit(
@@ -1175,6 +1259,137 @@ class PosixEngine:
                 m = self._glob_protected_hit(norm)
                 if m:
                     hits.append(m)
+        return hits
+
+    def _read_script_text(self, raw_path, base_dir=None):
+        info = self.normalize_path(raw_path, base_dir=base_dir)
+        if not info.get("ok") or info.get("deny_rule"):
+            return None, info
+        norm = info.get("normalised") or ""
+        if not norm or not norm.startswith("/"):
+            return None, info
+        try:
+            if not os.path.isfile(norm):
+                return None, info
+            if os.path.getsize(norm) > 1024 * 1024:
+                return None, info
+            with open(norm, "r", encoding="utf-8", errors="replace") as f:
+                return f.read(), info
+        except Exception:
+            return None, info
+
+    def _script_hits(self, raw_path, cwd, env, depth):
+        path = self._expand_tilde_token(self._expand_vars_known(str(raw_path or ""), env))
+        if not path:
+            return [self._safety_hit(
+                "DEF-EVASION",
+                "the command runs or sources a script file the guard cannot read safely")]
+        base = cwd if not path.startswith("/") else None
+        text, info = self._read_script_text(path, base_dir=base)
+        if text is None:
+            return [self._safety_hit(
+                "DEF-EVASION",
+                "the command runs or sources a script file the guard cannot read safely")]
+        if depth >= 6:
+            return [self._safety_hit("DEF-EVASION", "nested script depth limit reached")]
+        norm = info.get("normalised") or path
+        if norm in self._script_stack:
+            return [self._safety_hit(
+                "DEF-EVASION", "a recursive script call cannot be checked safely")]
+        self._script_stack.add(norm)
+        try:
+            return self._command_hits(text, depth=depth + 1)
+        finally:
+            self._script_stack.discard(norm)
+
+    def _shell_script_arg(self, args):
+        i = 0
+        while i < len(args):
+            t = args[i]
+            if t in ("-o", "-O", "+o", "+O", "--rcfile", "--init-file"):
+                i += 2; continue
+            if t in ("-c", "--command"):
+                return None
+            if t.startswith("-") or t.startswith("+"):
+                i += 1; continue
+            return t
+        return None
+
+    def _interpreter_script_arg(self, name, args):
+        if name.startswith("python"):
+            if any(t == "-c" or (t.startswith("-c") and len(t) > 2) for t in args):
+                return None
+            if "-m" in args:
+                return None
+            skip = False
+            for t in args:
+                if skip:
+                    skip = False; continue
+                if t in ("-W", "-X", "-Q", "--check-hash-based-pycs"):
+                    skip = True; continue
+                if t.startswith("-"):
+                    continue
+                return t
+            return None
+        if name == "perl":
+            if any(t in ("-e", "-E") or (t.startswith("-e") and len(t) > 2)
+                   or (t.startswith("-E") and len(t) > 2) for t in args):
+                return None
+            for t in args:
+                if t.startswith("-"):
+                    continue
+                return t
+            return None
+        if name in ("node", "nodejs"):
+            if any(t in ("-e", "--eval", "-p", "--print") for t in args):
+                return None
+            skip = False
+            for t in args:
+                if skip:
+                    skip = False; continue
+                if t in ("-r", "--require", "--loader", "--import"):
+                    skip = True; continue
+                if t.startswith("-"):
+                    continue
+                return t
+            return None
+        return None
+
+    def _runner_script_hits(self, toks, cwd, env, depth, before_op=""):
+        if not toks:
+            return []
+        head_raw = str(toks[0])
+        name = self._exe_name(head_raw)
+        args = toks[1:]
+        hits = []
+        if name in SHELLS or name in ("powershell", "pwsh"):
+            if head_raw.startswith("-") or head_raw.startswith("+"):
+                return hits
+            script = self._shell_script_arg(args)
+            if script:
+                hits.extend(self._script_hits(script, cwd, env, depth))
+            elif before_op == "|":
+                hits.append(self._safety_hit(
+                    "DEF-EVASION",
+                    "the command pipes text into a shell that the guard cannot inspect safely"))
+            return hits
+        if name in ("source", "."):
+            src = None
+            for t in args:
+                if t.startswith("-"):
+                    continue
+                src = t; break
+            if src:
+                hits.extend(self._script_hits(src, cwd, env, depth))
+            return hits
+        script = self._interpreter_script_arg(name, args)
+        if script:
+            hits.extend(self._script_hits(script, cwd, env, depth))
+            return hits
+        base = name.rsplit("/", 1)[-1].lower()
+        if base.endswith((".sh", ".bash", ".zsh", ".ksh", ".dash", ".command",
+                          ".py", ".pl", ".pm", ".rb", ".js", ".mjs", ".cjs", ".php", ".lua")):
+            hits.extend(self._script_hits(head_raw, cwd, env, depth))
         return hits
 
     def _stateful_analysis(self, text, depth=0):
@@ -1235,31 +1450,7 @@ class PosixEngine:
                     sf, ss, sh = self._stateful_analysis(exp[idx + 1], depth + 1)
                     forms.extend(sf); stages.extend(ss); hits.extend(sh)
                     continue
-            if head in SHELLS:
-                rest = exp[1:]
-                script_args = []
-                skip_next = False
-                for t in rest:
-                    if skip_next:
-                        skip_next = False; continue
-                    if t in ("-o", "-O", "+o", "+O", "--rcfile", "--init-file"):
-                        skip_next = True; continue
-                    if t.startswith("-"):
-                        continue
-                    script_args.append(t)
-                if script_args:
-                    hits.append(self._safety_hit(
-                        "DEF-EVASION",
-                        "the command runs a script file that the guard cannot inspect safely"))
-                elif before_op == "|":
-                    hits.append(self._safety_hit(
-                        "DEF-EVASION",
-                        "the command pipes text into a shell that the guard cannot inspect safely"))
-            if head.rsplit("/", 1)[-1].lower().endswith(
-                    (".sh", ".bash", ".zsh", ".ksh", ".dash", ".command")):
-                hits.append(self._safety_hit(
-                    "DEF-EVASION",
-                    "the command runs a script file that the guard cannot inspect safely"))
+            hits.extend(self._runner_script_hits(exp, cwd, env, depth, before_op))
             inners = list(self._iter_commands(exp))
             if not inners:
                 inners = [exp]
@@ -1299,6 +1490,8 @@ class PosixEngine:
                 stages.append(inner)
                 if hidden_abs:
                     stages.append(list(inner) + hidden_abs)
+                if inner and inner != exp:
+                    hits.extend(self._runner_script_hits(inner, cwd, env, depth, before_op))
                 if inner and self._exe_name(inner[0]) == "rm":
                     hits.extend(self._rm_hits(inner, cwd, env))
         for sub in subs:
@@ -1327,28 +1520,32 @@ class PosixEngine:
             else:
                 cands.append(t)
             for c in cands:
-                if c.startswith("$(") or c.startswith("<(") or c.startswith("`"):
-                    continue
-                looks = (c.startswith("/") or c.startswith("~") or c.startswith("./") or c.startswith("../")
-                         or "/" in c)
-                if not looks:
-                    continue
-                if "*" in c or "?" in c or "[" in c:
-                    pos = min([i for i in (c.find("*"), c.find("?"), c.find("[")) if i >= 0])
-                    pre = c[:pos]
-                    if "/" in pre:
-                        pre = pre.rsplit("/", 1)[0] or "/"
-                    else:
-                        pre = ""
-                    if pre in ("", "/", "~"):
+                brace_list = self._expand_braces(c) if "{" in c else [c]
+                if brace_list is None:
+                    brace_list = [c]
+                for bc in brace_list:
+                    if bc.startswith("$(") or bc.startswith("<(") or bc.startswith("`"):
                         continue
-                    c = pre
-                out.append(c)
+                    looks = (bc.startswith("/") or bc.startswith("~") or bc.startswith("./")
+                             or bc.startswith("../") or "/" in bc)
+                    if not looks:
+                        continue
+                    if "*" in bc or "?" in bc or "[" in bc:
+                        pos = min([i for i in (bc.find("*"), bc.find("?"), bc.find("[")) if i >= 0])
+                        pre = bc[:pos]
+                        if "/" in pre:
+                            pre = pre.rsplit("/", 1)[0] or "/"
+                        else:
+                            pre = ""
+                        if pre in ("", "/", "~"):
+                            continue
+                        bc = pre
+                    out.append(bc)
         return out
 
-    def _command_hits(self, requested):
-        forms, stages = self._parse_forms(requested)
-        sforms, sstages, state_hits = self._stateful_analysis(requested)
+    def _command_hits(self, requested, depth=0):
+        forms, stages = self._parse_forms(requested, depth)
+        sforms, sstages, state_hits = self._stateful_analysis(requested, depth)
         forms.extend(sforms)
         stages.extend(sstages)
         hits = list(state_hits)

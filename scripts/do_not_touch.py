@@ -25,6 +25,7 @@ message, requested, normalised, resolved, action, feature.
 """
 import ctypes
 import ctypes.wintypes as wt
+import fnmatch
 import getpass
 import json
 import os
@@ -1514,6 +1515,30 @@ class DoNotTouchGuard:
             return s + ".exe"
         return ""
 
+    @staticmethod
+    def _process_target_kind(name):
+        """Return (is_core, has_wildcard) for a kill image/name."""
+        s = str(name or "").strip().strip('"').replace("/", "\\")
+        if "\\" in s:
+            s = s.rsplit("\\", 1)[-1]
+        s = s.casefold()
+        if not s:
+            return False, False
+        wildcard = any(ch in s for ch in "*?[")
+        if wildcard:
+            pats = [s]
+            if "." not in s:
+                pats.append(s + ".exe")
+            for proc in CORE_PROCESSES:
+                for pat in pats:
+                    try:
+                        if fnmatch.fnmatchcase(proc, pat):
+                            return True, True
+                    except Exception:
+                        continue
+            return False, True
+        return bool(DoNotTouchGuard._core_process_name(s)), False
+
     def _win_rule_reason(self, rid, fallback=""):
         for r in self.win_rules:
             if r.get("id") == rid:
@@ -1756,6 +1781,11 @@ class DoNotTouchGuard:
                 continue
             first_raw = str(tokens[0]).strip().strip('"')
             script_ext = r"\.(?:bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta)$"
+            script_hosts = ("wscript", "cscript", "mshta", "rundll32", "regsvr32")
+            if verb in script_hosts:
+                hits.append(("SHP-SHELL-HIDE", cmd_reason("SHP-SHELL-HIDE")
+                             + " (runs a script host the guard cannot inspect).", None))
+                continue
             if re.search(script_ext, first_raw, re.I) or (
                     verb == "call" and any(re.search(script_ext, str(a).strip().strip('"'), re.I)
                                            for a in args)):
@@ -1895,6 +1925,10 @@ class DoNotTouchGuard:
                 hits.append(("SHP-LOG-CLR", cmd_reason("SHP-LOG-CLR"), None))
                 continue
             # SHP-KILL-SYS.
+            if verb == "wmic" and "process" in args_low and (
+                    "terminate" in low or "terminate" in args_low or "delete" in args_low):
+                hits.append(("SHP-KILL-SYS", cmd_reason("SHP-KILL-SYS"), None))
+                continue
             if verb == "taskkill":
                 imgs = []
                 pids = []
@@ -1913,12 +1947,26 @@ class DoNotTouchGuard:
                     if a in ("/f", "-f"):
                         force = True
                     i += 1
-                if any(self._core_process_name(x) for x in imgs) or (force and pids):
+                img_block = False
+                for x in imgs:
+                    is_core, is_wild = self._process_target_kind(x)
+                    if is_core or is_wild:
+                        img_block = True
+                pid_block = False
+                for p in pids:
+                    try:
+                        pi = int(str(p).strip())
+                    except Exception:
+                        pi = None
+                    if pi is None or pi not in self.app_pids:
+                        pid_block = True
+                if img_block or pid_block:
                     hits.append(("SHP-KILL-SYS", cmd_reason("SHP-KILL-SYS"), None))
                     continue
             if verb == "stop-process":
                 names = []
                 pids = []
+                positional = []
                 i = 0
                 while i < len(args_low):
                     a = args_low[i]
@@ -1930,8 +1978,33 @@ class DoNotTouchGuard:
                         pids.append(args_low[i + 1]); i += 2; continue
                     if a.startswith("-id:") or a.startswith("/id:"):
                         pids.append(a.split(":", 1)[1]); i += 1; continue
-                    i += 1
-                if any(self._core_process_name(x) for x in names) or pids:
+                    if a.startswith("-") or a.startswith("/"):
+                        i += 1; continue
+                    positional.append(a); i += 1
+                target_block = False
+                for x in names:
+                    is_core, is_wild = self._process_target_kind(x)
+                    if is_core or is_wild:
+                        target_block = True
+                for x in positional:
+                    is_core, is_wild = self._process_target_kind(x)
+                    if is_core or is_wild:
+                        target_block = True
+                        continue
+                    try:
+                        pi = int(str(x).strip())
+                    except Exception:
+                        pi = None
+                    if pi is None or pi not in self.app_pids:
+                        target_block = True
+                for p in pids:
+                    try:
+                        pi = int(str(p).strip())
+                    except Exception:
+                        pi = None
+                    if pi is None or pi not in self.app_pids:
+                        target_block = True
+                if target_block:
                     hits.append(("SHP-KILL-SYS", cmd_reason("SHP-KILL-SYS"), None))
                     continue
             # Path arguments inside the command. Unquoted paths with spaces are
@@ -2028,15 +2101,17 @@ class DoNotTouchGuard:
         chosen = path_hits[0] if path_hits else hits[0]
         rid, reason, pdec = chosen
         ids = [h[0] for h in hits]
+        source = "default"
         if pdec is not None:
             ids = [pdec.rule_id] + [x for x in ids if x != pdec.rule_id]
             msg = pdec.message
             normalised = pdec.normalised or " ".join(parts)
+            source = getattr(pdec, "source", "") or "default"
         else:
             msg = (f"Blocked by Do-Not-Touch rule {rid}: {reason} Command: {requested}. "
                    f"The command was not started.")
             normalised = " ".join(parts)
-        dec = Decision(True, rid, ids, "default", reason, msg, requested, normalised, normalised,
+        dec = Decision(True, rid, ids, source, reason, msg, requested, normalised, normalised,
                        action, feature, command_text=requested)
         if log:
             self.log_refusal(dec)
@@ -2092,11 +2167,15 @@ class DoNotTouchGuard:
         out = re.sub(r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key|passphrase)\s*[=:]\s*\S+",
                      r"\1=<redacted>", out)
         out = re.sub(r"(?i)(convertto-securestring\s+)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(authorization:\s*)(?:basic|digest|bearer|negotiate|ntlm|token)\s+\S+",
+                     r"\1<redacted>", out)
         out = re.sub(r"(?i)(authorization:\s*(?:bearer\s+)?)\S+", r"\1<redacted>", out)
         out = re.sub(r"(?i)(\bbearer\s+)\S+", r"\1<redacted>", out)
         out = re.sub(r"(?i)(--(?:password|passwd|pwd|passphrase|token|secret|api[-_]?key)(?:\s+|[=:]\s*))\S+",
                      r"\1<redacted>", out)
-        out = re.sub(r"(?i)(\s-p)\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)(\s-p)(?:\s+|=)?\S+", r"\1<redacted>", out)
+        out = re.sub(r"(?i)\b((?:[A-Za-z0-9]+_)*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|PASSPHRASE))\s+\S+",
+                     r"\1 <redacted>", out)
         out = re.sub(r"(?i)(curl\b[^\n]*?\s-u\s+)\S+", r"\1<redacted>", out)
         return out
 
