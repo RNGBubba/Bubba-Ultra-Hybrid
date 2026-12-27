@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <meta name="description" content="BubbaAI local model room: Bubba 4B Ultra Hybrid models, memory, J-Space and graph on 127.0.0.1.">
   <title>BubbaAI · Local Model Room</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme-boot.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -16,10 +17,10 @@
     <a class="brand" href="#overview" aria-label="BubbaAI — Overview">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 40 40" width="38" height="38">
-          <rect x="1" y="1" width="38" height="38" fill="#1c1b15"/>
-          <rect x="5" y="5" width="30" height="30" fill="none" stroke="#f2ecdb" stroke-width="1"/>
-          <text x="20" y="28.5" text-anchor="middle" font-family="Palatino Linotype, Book Antiqua, Georgia, serif" font-size="25" font-weight="700" fill="#f2ecdb">B</text>
-          <rect x="29" y="1" width="10" height="10" fill="#c3411c"/>
+          <rect class="bm-bg" x="1" y="1" width="38" height="38"/>
+          <rect class="bm-frame" x="5" y="5" width="30" height="30" fill="none" stroke-width="1"/>
+          <text class="bm-letter" x="20" y="28.5" text-anchor="middle" font-family="Palatino Linotype, Book Antiqua, Georgia, serif" font-size="25" font-weight="700">B</text>
+          <rect class="bm-corner" x="29" y="1" width="10" height="10"/>
         </svg>
       </span>
       <span class="brand-text">
@@ -37,6 +38,11 @@
       <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>07</i><span>Folders</span></a>
       <a class="tab" id="tab-finetune" role="tab" href="#finetune" aria-controls="finetune" aria-selected="false" tabindex="-1"><i>08</i><span>Fine-tuner</span></a>
       <a class="tab" id="tab-benchmarks" role="tab" href="#benchmarks" aria-controls="benchmarks" aria-selected="false" tabindex="-1"><i>09</i><span>Benchmarks</span></a>
+    </div>
+    <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
+      <button type="button" class="theme-btn" data-theme-choice="system" aria-pressed="true" title="Follow the operating system theme">System</button>
+      <button type="button" class="theme-btn" data-theme-choice="light" aria-pressed="false" title="Use the light theme">Light</button>
+      <button type="button" class="theme-btn" data-theme-choice="dark" aria-pressed="false" title="Use the dark theme">Dark</button>
     </div>
     <div class="topbar-status">
       <span class="pill pill-local" title="All traffic stays on this PC">LOCAL ONLY</span>

@@ -33,6 +33,61 @@ const SERVICE_META = {
 
 const TABS = ['overview', 'chat', 'coding', 'models', 'services', 'graph', 'folders', 'finetune', 'benchmarks'];
 const DEFAULT_TAB = 'overview';
+const THEME_KEY = 'bubba-theme';
+const THEME_CHOICES = ['system', 'light', 'dark'];
+
+function themeChoice() {
+  try {
+    const v = window.localStorage.getItem(THEME_KEY);
+    return THEME_CHOICES.includes(v) ? v : 'system';
+  } catch (e) {
+    return 'system';
+  }
+}
+
+function themeResolved(choice) {
+  if (choice === 'light' || choice === 'dark') return choice;
+  try {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch (e) {
+    return 'light';
+  }
+}
+
+function applyTheme(choice) {
+  const picked = THEME_CHOICES.includes(choice) ? choice : 'system';
+  const resolved = themeResolved(picked);
+  document.documentElement.setAttribute('data-theme', resolved);
+  document.documentElement.setAttribute('data-theme-choice', picked);
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.setAttribute('content', resolved === 'dark' ? 'dark' : 'light');
+  $$('.theme-btn').forEach((btn) => {
+    btn.setAttribute('aria-pressed', btn.dataset.themeChoice === picked ? 'true' : 'false');
+  });
+}
+
+function initTheme() {
+  applyTheme(themeChoice());
+  const pick = $('#theme-pick');
+  if (pick) {
+    pick.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('.theme-btn');
+      if (!btn) return;
+      const picked = THEME_CHOICES.includes(btn.dataset.themeChoice) ? btn.dataset.themeChoice : 'system';
+      try { window.localStorage.setItem(THEME_KEY, picked); } catch (e) { /* storage is optional */ }
+      applyTheme(picked);
+    });
+  }
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => { if (themeChoice() === 'system') applyTheme('system'); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  } catch (e) { /* matchMedia is optional */ }
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === THEME_KEY) applyTheme(themeChoice());
+  });
+}
 
 const state = {
   status: null,
@@ -2762,7 +2817,7 @@ function pbConfig() {
 
 function pbBenchColor(id) {
   const colors = (state.pb && state.pb.compare_all && state.pb.compare_all.colors) || {};
-  return colors[id] || '#5a564a';
+  return colors[id] || 'var(--chart-default)';
 }
 
 function pbModeInfo(id) {
@@ -7212,6 +7267,7 @@ function initCoding() {
 }
 
 async function init() {
+  initTheme();
   initTabs();
   bindEvents();
   initFinetune();
