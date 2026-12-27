@@ -82,6 +82,63 @@ Below the list, the owner can add entries: a full path, a folder name on any fix
 
 By hand, the owner can also edit `config/computer-scope.json`; allowed keys are `drives`, `folders`, `paths`, `pathPatterns`, `windows`, `processes` and `windowsBoth`. Keys such as `allow` or `exceptions` are rejected with a clear error; there are no allow entries.
 
+## Sources
+
+The full source list with primary/secondary marks is in the repo copy: [research/do-not-touch-sources.md](../../research/do-not-touch-sources.md). Every source tag cited in `config/computer-scope-defaults-linux-macos.json` resolves to this list (S1 to S45; 0 missing). Shared `SHR-*` rules cite 29 sources, Linux `L-*` rules cite 23 and macOS `M-*` rules cite 29; each rule names its own tags.
+
+- **S1** — least privilege - Glossary — https://csrc.nist.gov/Glossary/term/least_privilege
+- **S2** — StopRansomware Guide — https://www.cisa.gov/stopransomware/ransomware-guide
+- **S3** — Impact T1490: Inhibit System Recovery — https://attack.mitre.org/techniques/T1490/
+- **S4** — Filesystem Hierarchy Standard 3.0 — https://refspecs.linuxfoundation.org/FHS_3.0/fhs.html
+- **S5** — systemd.unit — https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html
+- **S6** — initrd - Linux kernel documentation — https://docs.kernel.org/admin-guide/initrd.html
+- **S7** — GNU GRUB Manual - Configuration — https://www.gnu.org/software/grub/manual/grub/html_node/Configuration.html
+- **S8** — Boot Loader Specification — https://uapi-group.org/specifications/specs/boot_loader_specification
+- **S9** — passwd(5) - Linux manual page — https://man7.org/linux/man-pages/man5/passwd.5.html
+- **S10** — GnuPG Configuration — https://www.gnupg.org/documentation/manuals/gnupg/GPG-Configuration.html
+- **S11** — XDG Base Directory Specification — https://specifications.freedesktop.org/basedir/latest
+- **S12** — wipefs(8) — https://manpages.debian.org/testing/util-linux/wipefs.8.en.html
+- **S13** — mdadm(8) - Linux manual page — https://man7.org/linux/man-pages/man8/mdadm.8.html
+- **S14** — dpkg(1) — https://manpages.debian.org/trixie/dpkg/dpkg.1.en.html
+- **S15** — Docker daemon configuration — https://docs.docker.com/engine/daemon
+- **S16** — auditd(8) — https://manpages.debian.org/testing/auditd/auditd.8.en.html
+- **S17** — System logging — https://www.ubuntu.com/os/docs/latest/how-to/system-management/system-services/system-logging
+- **S18** — Treating / specially — https://www.gnu.org/software/coreutils/manual/html_node/Treating-_002f-specially.html
+- **S19** — chattr(1) — https://man7.org/linux/man-pages/man1/chattr.1.html
+- **S20** — crontab(5) — https://man7.org/linux/man-pages/man5/crontab.5.html
+- **S21** — hosts(5) — https://man7.org/linux/man-pages/man5/hosts.5.html
+- **S22** — Storage udev device naming rules — https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/storage-udev_device_naming_rules
+- **S23** — System Integrity Protection — https://support.apple.com/guide/platform-support/system-integrity-protection-sup898b4a0db/web
+- **S24** — Role of Apple File System — https://support.apple.com/guide/security/role-of-apple-file-system-seca6147599e/web
+- **S25** — Recovery mode on Mac — https://support.apple.com/en-us/102518
+- **S26** — Script management with launchd — https://support.apple.com/guide/terminal/script-management-with-launchd-apdc6c1077b-5d5d-4d35-9c19-60f2397b2369/mac
+- **S27** — Add, delete, or erase APFS volumes — https://support.apple.com/guide/disk-utility/add-delete-or-erase-apfs-volumes-dskua9e6a110/mac
+- **S28** — Time Machine backups — https://support.apple.com/en-us/102154
+- **S29** — Manage FileVault — https://support.apple.com/guide/platform-support/manage-filevault-supe5b6bc3d2/web
+- **S30** — Firewall security in macOS — https://support.apple.com/guide/security/firewall-security-in-macos-seca0e83763f/web
+- **S31** — Gatekeeper and runtime protection — https://support.apple.com/guide/security/gatekeeper-and-runtime-protection-sec5599b66df/web
+- **S32** — Protecting against malware — https://support.apple.com/guide/security/protecting-against-malware-sec469d47bd8/web
+- **S33** — New macOS vulnerability Powerdir could lead to unauthorized user data access — https://www.microsoft.com/en-us/security/blog/2022/01/10/new-macos-vulnerability-powerdir-could-lead-to-unauthorized-user-data-access
+- **S34** — Upcoming notarization requirements — https://developer.apple.com/support/upcoming-requirements/requirement-20250218a
+- **S35** — Copy keychains — https://support.apple.com/guide/keychain-access/copy-keychains-kyca1121/mac
+- **S36** — What you can do with iCloud and Messages — https://support.apple.com/guide/icloud/what-you-can-do-with-icloud-and-messages-mma17ed475f7/icloud
+- **S37** — Share files with others who use your Mac — https://support.apple.com/guide/mac-help/share-files-with-others-who-use-your-mac-mchlp1122/mac
+- **S38** — macOS Library directories — https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/MacOSXDirectories/MacOSXDirectories.html
+- **S39** — Security Overview - Architecture — https://developer.apple.com/library/archive/documentation/Security/Conceptual/Security_Overview/Architecture/Architecture.html
+- **S40** — Schedule your Mac to turn on or off — https://support.apple.com/guide/mac-help/schedule-your-mac-to-turn-on-or-off-mchl40376151/mac
+- **S41** — Homebrew FAQ — https://docs.brew.sh/FAQ
+- **S42** — File System Overview — https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html
+- **S43** — networksetup(8) — https://keith.github.io/xcode-man-pages/networksetup.8.html
+- **S44** — xcode-select(1) — https://keith.github.io/xcode-man-pages/xcode-select.1.html
+- **S45** — ld.so(8) — https://man7.org/linux/man-pages/man8/ld.so.8.html
+
+### What the sources do not settle
+
+- Distro coverage is Debian/Ubuntu, Fedora/RHEL, Arch and openSUSE only. NixOS and read-only image systems are not covered by these paths and need their own rules before the app claims support there.
+- OpenRC, runit, SysV init and s6 service behaviour is not established by the systemd pages; those systems need their own service rules.
+- The mdadm, APFS, Disk Utility and Homebrew pages (S13, S24, S27, S41) support the named operations but do not settle version-specific repair, balance, shrink or snapshot behaviour, so those rules stay blocked rather than judging safety.
+- S33, S43 and S44 are secondary pages, so the rules that cite them stay conservative.
+
 ## Tests and logs
 
 - `scripts/do_not_touch_test.py` (32/32 checks, light: temp folders only, no model, no GPU, no real screen or input). Logs: `logs/pass110b-do-not-touch-test.txt` and `.json`.

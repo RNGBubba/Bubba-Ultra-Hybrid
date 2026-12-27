@@ -56,6 +56,78 @@ BubbaAI now ships the Linux and macOS do-not-touch rules beside the Windows rule
 
 Related light suites run after the change: `freedive_test.py` 14/14, `computer_use_extras_test.py` 18/18, `no_hardcoded_pc_test.py` 4/4, `website_settings_test.py` 27/27, `website_settings_v2_test.py` 35/35, `py_compile` PASS, `node --check website/app.js` PASS.
 
+## Sources
+
+The source list is copied into the repo as `research/do-not-touch-sources.md` (from the attached `do-not-touch-sources.md`, links unchanged). Every `sources` tag cited in `config/computer-scope-defaults-linux-macos.json` resolves to an entry in this list: 45 cited tags, 45 entries, 0 missing.
+
+Where each rule family points:
+
+- Shared rules (`SHR-*`, `os: "both"`): 29 sources — `S1`, `S2`, `S3`, `S4`, `S5`, `S6`, `S7`, `S9`, `S10`, `S12`, `S13`, `S14`, `S16`, `S17`, `S18`, `S19`, `S20`, `S22`, `S23`, `S24`, `S26`, `S27`, `S30`, `S34`, `S35`, `S39`, `S40`, `S41`, `S42`.
+- Linux rules (`L-*`): 23 sources — `S1`, `S2`, `S3`, `S4`, `S5`, `S6`, `S7`, `S8`, `S9`, `S10`, `S11`, `S12`, `S13`, `S14`, `S15`, `S16`, `S17`, `S18`, `S19`, `S20`, `S21`, `S22`, `S45`.
+- macOS rules (`M-*`): 29 sources — `S1`, `S2`, `S3`, `S9`, `S10`, `S12`, `S18`, `S23`, `S24`, `S25`, `S26`, `S27`, `S28`, `S29`, `S30`, `S31`, `S32`, `S33`, `S34`, `S35`, `S36`, `S37`, `S38`, `S39`, `S40`, `S41`, `S42`, `S43`, `S44`.
+
+Each individual rule in the JSON names the exact tags it uses in its `sources` field. The table lists all 45 entries by number, title, URL and type (primary or secondary):
+
+| Tag | Title | URL | Type |
+| --- | --- | --- | --- |
+| S1 | least privilege - Glossary | https://csrc.nist.gov/Glossary/term/least_privilege | primary |
+| S2 | StopRansomware Guide | https://www.cisa.gov/stopransomware/ransomware-guide | primary |
+| S3 | Impact T1490: Inhibit System Recovery | https://attack.mitre.org/techniques/T1490/ | primary |
+| S4 | Filesystem Hierarchy Standard 3.0 | https://refspecs.linuxfoundation.org/FHS_3.0/fhs.html | primary |
+| S5 | systemd.unit | https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html | primary |
+| S6 | initrd - Linux kernel documentation | https://docs.kernel.org/admin-guide/initrd.html | primary |
+| S7 | GNU GRUB Manual - Configuration | https://www.gnu.org/software/grub/manual/grub/html_node/Configuration.html | primary |
+| S8 | Boot Loader Specification | https://uapi-group.org/specifications/specs/boot_loader_specification | primary |
+| S9 | passwd(5) - Linux manual page | https://man7.org/linux/man-pages/man5/passwd.5.html | primary |
+| S10 | GnuPG Configuration | https://www.gnupg.org/documentation/manuals/gnupg/GPG-Configuration.html | primary |
+| S11 | XDG Base Directory Specification | https://specifications.freedesktop.org/basedir/latest | primary |
+| S12 | wipefs(8) | https://manpages.debian.org/testing/util-linux/wipefs.8.en.html | primary |
+| S13 | mdadm(8) - Linux manual page | https://man7.org/linux/man-pages/man8/mdadm.8.html | primary |
+| S14 | dpkg(1) | https://manpages.debian.org/trixie/dpkg/dpkg.1.en.html | primary |
+| S15 | Docker daemon configuration | https://docs.docker.com/engine/daemon | primary |
+| S16 | auditd(8) | https://manpages.debian.org/testing/auditd/auditd.8.en.html | primary |
+| S17 | System logging | https://www.ubuntu.com/os/docs/latest/how-to/system-management/system-services/system-logging | primary |
+| S18 | Treating / specially | https://www.gnu.org/software/coreutils/manual/html_node/Treating-_002f-specially.html | primary |
+| S19 | chattr(1) | https://man7.org/linux/man-pages/man1/chattr.1.html | primary |
+| S20 | crontab(5) | https://man7.org/linux/man-pages/man5/crontab.5.html | primary |
+| S21 | hosts(5) | https://man7.org/linux/man-pages/man5/hosts.5.html | primary |
+| S22 | Storage udev device naming rules | https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/storage-udev_device_naming_rules | primary |
+| S23 | System Integrity Protection | https://support.apple.com/guide/platform-support/system-integrity-protection-sup898b4a0db/web | primary |
+| S24 | Role of Apple File System | https://support.apple.com/guide/security/role-of-apple-file-system-seca6147599e/web | primary |
+| S25 | Recovery mode on Mac | https://support.apple.com/en-us/102518 | primary |
+| S26 | Script management with launchd | https://support.apple.com/guide/terminal/script-management-with-launchd-apdc6c1077b-5d5d-4d35-9c19-60f2397b2369/mac | primary |
+| S27 | Add, delete, or erase APFS volumes | https://support.apple.com/guide/disk-utility/add-delete-or-erase-apfs-volumes-dskua9e6a110/mac | primary |
+| S28 | Time Machine backups | https://support.apple.com/en-us/102154 | primary |
+| S29 | Manage FileVault | https://support.apple.com/guide/platform-support/manage-filevault-supe5b6bc3d2/web | primary |
+| S30 | Firewall security in macOS | https://support.apple.com/guide/security/firewall-security-in-macos-seca0e83763f/web | primary |
+| S31 | Gatekeeper and runtime protection | https://support.apple.com/guide/security/gatekeeper-and-runtime-protection-sec5599b66df/web | primary |
+| S32 | Protecting against malware | https://support.apple.com/guide/security/protecting-against-malware-sec469d47bd8/web | primary |
+| S33 | New macOS vulnerability Powerdir could lead to unauthorized user data access | https://www.microsoft.com/en-us/security/blog/2022/01/10/new-macos-vulnerability-powerdir-could-lead-to-unauthorized-user-data-access | secondary |
+| S34 | Upcoming notarization requirements | https://developer.apple.com/support/upcoming-requirements/requirement-20250218a | primary |
+| S35 | Copy keychains | https://support.apple.com/guide/keychain-access/copy-keychains-kyca1121/mac | primary |
+| S36 | What you can do with iCloud and Messages | https://support.apple.com/guide/icloud/what-you-can-do-with-icloud-and-messages-mma17ed475f7/icloud | primary |
+| S37 | Share files with others who use your Mac | https://support.apple.com/guide/mac-help/share-files-with-others-who-use-your-mac-mchlp1122/mac | primary |
+| S38 | macOS Library directories | https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/MacOSXDirectories/MacOSXDirectories.html | primary |
+| S39 | Security Overview - Architecture | https://developer.apple.com/library/archive/documentation/Security/Conceptual/Security_Overview/Architecture/Architecture.html | primary |
+| S40 | Schedule your Mac to turn on or off | https://support.apple.com/guide/mac-help/schedule-your-mac-to-turn-on-or-off-mchl40376151/mac | primary |
+| S41 | Homebrew FAQ | https://docs.brew.sh/FAQ | primary |
+| S42 | File System Overview | https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html | primary |
+| S43 | networksetup(8) | https://keith.github.io/xcode-man-pages/networksetup.8.html | secondary |
+| S44 | xcode-select(1) | https://keith.github.io/xcode-man-pages/xcode-select.1.html | secondary |
+| S45 | ld.so(8) | https://man7.org/linux/man-pages/man8/ld.so.8.html | primary |
+
+## What the sources do not settle
+
+- Distro coverage is Debian/Ubuntu, Fedora/RHEL, Arch and openSUSE only. NixOS and read-only image systems are not covered by these paths and need their own rules before the app claims support there.
+- OpenRC, runit, SysV init and s6 service behaviour is not established by the systemd pages; those systems need their own service rules.
+- The mdadm, APFS, Disk Utility and Homebrew pages (S13, S24, S27, S41) support the named operations but do not settle version-specific repair, balance, shrink or snapshot behaviour, so those rules stay blocked rather than judging safety.
+- S33, S43 and S44 are secondary pages, so the rules that cite them stay conservative.
+
+## Known gaps
+
+- The macOS rule tension is kept as researched: `M-19` protects `/Users/**` with `BLOCK-ALL`, which also covers the current user's home, so `M-20` and `M-21` (`WARN`) are dominated under `/Users` because the strictest rule wins.
+- No real Linux or macOS machine was used, so symlink, inode and merged-`/usr` behaviour is untested on those systems.
+
 ## Backups
 
 A dated backup was taken before edits with `scripts/backup.py` into `backups/slot1/2026-12-27`.
