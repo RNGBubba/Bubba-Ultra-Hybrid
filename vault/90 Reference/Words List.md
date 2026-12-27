@@ -250,3 +250,17 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Free-space check | Before a write, the server checks free space on the target drive and refuses with a plain sentence when the write would not fit. |
 | Streaming write | Writing through a temp file in the same folder and swapping it in, while the server streams a coding write request body to disk in chunks so it is not held in memory. |
 | Coding limits file | `config\coding.json`: the one place for every byte-size, entry-count and timeout number of the Coding tab; `0` means no limit. |
+| Long mission | One goal the model works through over many steps, owned by the server so it survives a page refresh and can be paused, stopped and resumed. |
+| Mission plan | The list of steps a mission works through. Each step has a title, a kind (work or check) and a state; the last step is always the check step. |
+| Mission step | One unit of work in a mission: either a work step (the model works through the coding chat loop and file tools) or the final check step. |
+| Mission checkpoint | A file `<mission id>.checkpoint.json` written after a passing check with the plan, progress, counters and last good state. Resume continues from it. |
+| Mission worker | The server-side thread in `scripts\coding_mission.py` that runs one mission step by step. |
+| Mission status | One of `queued`, `planning`, `running`, `paused`, `waiting_user`, `verifying`, `done`, `failed`, `cancelled`. |
+| waiting_user | Mission status while pending changes wait in the Change log for Keep or Undo. The mission carries on after every change is kept or rejected. |
+| Resume prompt | A short plain-text summary saved with the mission (goal, done steps, next step, last good state) that the worker sends with the next step. |
+| Soft cap | Mission step limit where a note appears and 15 more steps are allowed (30 steps by default, `missionSoftCapSteps` and `missionExtraSteps` in `config\coding.json`). |
+| Hard cap | Mission step limit that stops the mission (60 steps by default, `missionHardCapSteps` in `config\coding.json`). |
+| Claimed done | A log line (`claimed done: ...`) recorded when a model reply says the work is complete. It never marks the mission done. |
+| Verified done | A log line (`verified done: ...`) recorded only when the final check step passes. Only this marks the mission `done`. |
+| Mission queue | A mission for another project waits as `queued` until the shared GPU/service lock is free; one mission runs on the machine at a time. |
+| Mission lock | The existing GPU/service lock (`BenchmarkService.acquire_service_lock` and `release_service_lock`) held by a running mission; benchmarks and exports see the GPU as busy. |

@@ -1722,6 +1722,36 @@ class BenchmarkService:
         reasons = self._finetune_gpu_reasons()
         return reasons[0] if reasons else None
 
+    def acquire_service_lock(self, owner, wait_s=0.0):
+        """Pass 100b: take the shared GPU/service lock for a coding mission or other GPU work."""
+        deadline = time.time() + max(0.0, float(wait_s))
+        why = "another GPU job is running"
+        while True:
+            with self._active_cond:
+                if owner in self._active_gpu:
+                    return True, ""
+                if self.closing:
+                    return False, "the website is closing"
+                if self._active_gpu:
+                    why = "another run is already using the GPU (" + ", ".join(sorted(self._active_gpu)) + ")"
+                else:
+                    ft_busy = self._finetune_busy()
+                    if not ft_busy:
+                        self._active.add(owner)
+                        self._active_gpu.add(owner)
+                        return True, ""
+                    why = ft_busy
+            if time.time() >= deadline:
+                return False, why
+            time.sleep(0.05)
+
+    def release_service_lock(self, owner):
+        """Pass 100b: release the shared GPU/service lock taken by acquire_service_lock."""
+        with self._active_cond:
+            self._active.discard(owner)
+            self._active_gpu.discard(owner)
+            self._active_cond.notify_all()
+
     def _swap_running_ids(self):
         base = str(self.upstreams.get("llama_swap") or "").strip().rstrip("/")
         if not base:

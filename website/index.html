@@ -440,6 +440,24 @@
               </label>
             </div>
           </div>
+          <div id="cw-mission" class="cw-mission" aria-label="Long mission">
+            <div class="cw-mission-head">
+              <strong>Mission</strong>
+              <span id="cw-mission-status" class="cw-mission-status">No mission</span>
+            </div>
+            <label class="cw-label" for="cw-mission-goal">Long mission goal <small>one goal over many steps</small></label>
+            <textarea id="cw-mission-goal" class="cw-input cw-mission-goal" rows="2" maxlength="8000" placeholder="One goal the model works through over many steps..."></textarea>
+            <div class="cw-mission-actions">
+              <button id="cw-mission-start" class="btn btn-primary btn-xs" type="button" title="Start the mission on the server">Start</button>
+              <button id="cw-mission-pause" class="btn btn-ghost btn-xs" type="button" title="Pause at the end of the current step" disabled>Pause</button>
+              <button id="cw-mission-stop" class="btn btn-ghost btn-xs" type="button" title="Stop and keep completed work" disabled>Stop</button>
+              <button id="cw-mission-resume" class="btn btn-ghost btn-xs" type="button" title="Resume from the last checkpoint" disabled>Resume</button>
+              <button id="cw-mission-clear" class="btn btn-ghost btn-xs" type="button" title="Clear finished mission records" disabled>Clear finished</button>
+            </div>
+            <p id="cw-mission-meta" class="cw-mission-meta"></p>
+            <ol id="cw-mission-steps" class="cw-mission-steps" aria-label="Mission steps"></ol>
+            <p id="cw-mission-note" class="cw-note" role="status"></p>
+          </div>
           <div id="cw-chat-messages" class="cw-chat-messages" aria-live="polite">
             <div id="cw-chat-empty" class="cw-chat-empty">
               <div class="cw-chat-empty-mark" aria-hidden="true">B</div>

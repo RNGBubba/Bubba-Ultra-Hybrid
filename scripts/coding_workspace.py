@@ -63,6 +63,12 @@ CODING_DEFAULTS = {
     "maxBodyBytes": 2_147_483_648,
     "writeRouteTimeoutS": 3600,
     "minFreeBytesReserve": 16_777_216,
+    "missionSoftCapSteps": 30,
+    "missionExtraSteps": 15,
+    "missionHardCapSteps": 60,
+    "missionCallTimeoutS": 600,
+    "missionMaxSeconds": 14400,
+    "missionPollS": 0.25,
 }
 # Pass 100a: approval modes and thinking tiers. These live in config/coding.json too.
 ACCEPTANCE_MODES = ("ask", "ask_once", "auto")
@@ -148,6 +154,13 @@ MIN_FREE_BYTES_RESERVE = CODING_CONFIG["minFreeBytesReserve"]
 DEFAULT_ACCEPTANCE_MODE = CODING_CONFIG["defaultAcceptanceMode"]
 DEFAULT_THINKING_MODE = CODING_CONFIG["defaultThinkingMode"]
 THINKING_TIERS = CODING_CONFIG["thinkingTiers"]
+# Pass 100b: long mission budgets (config/coding.json).
+MISSION_SOFT_CAP_STEPS = CODING_CONFIG["missionSoftCapSteps"]
+MISSION_EXTRA_STEPS = CODING_CONFIG["missionExtraSteps"]
+MISSION_HARD_CAP_STEPS = CODING_CONFIG["missionHardCapSteps"]
+MISSION_CALL_TIMEOUT_S = CODING_CONFIG["missionCallTimeoutS"]
+MISSION_MAX_SECONDS = CODING_CONFIG["missionMaxSeconds"]
+MISSION_POLL_S = CODING_CONFIG["missionPollS"]
 
 
 def thinking_tier(mode):
@@ -168,6 +181,8 @@ CONTEXT_SELECTION_MAX_CHARS = 4_000      # selected lines put into the coding pr
 CONTEXT_MEMORY_MAX_CHARS = 4_000         # BUBBA.md text put into the coding prompt
 FILE_TOOL_NAMES = ("list_files", "read_file", "file_info", "search_in_file", "search_files",
                    "write_file", "edit_file", "create_folder", "rename_file", "delete_file")
+# Pass 100b: check steps and missions run these tools read-only; no file can change.
+READ_ONLY_FILE_TOOLS = ("list_files", "read_file", "file_info", "search_in_file", "search_files")
 LIMIT_KEYS = {
     "readBytes": "maxReadBytes", "writeBytes": "maxWriteBytes",
     "contentFileBytes": "maxContentFileBytes", "treeEntries": "maxTreeEntries",

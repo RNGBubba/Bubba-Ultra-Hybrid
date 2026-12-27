@@ -52,8 +52,8 @@ import website_service as web  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
-OUT_TXT = LOGS / "pass99b-coding-workspace-test.txt"
-OUT_JSON = LOGS / "pass99b-coding-workspace-test.json"
+OUT_TXT = LOGS / "pass100b-coding-workspace-test.txt"
+OUT_JSON = LOGS / "pass100b-coding-workspace-test.json"
 RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_coding_ws_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
@@ -906,6 +906,14 @@ def main():
         st, fg = c.post("/api/coding/projects/forget", {"id": pid})
         ck(checks, "forget_alpha_keeps_files", st == 200 and (proj_dir / "src" / "app.py").is_file()
            and (proj_dir / "BUBBA.md").is_file())
+        # Pass 100b: mission config budgets and read-only file tool list live with the workspace config.
+        ck(checks, "mission_config_and_readonly_tools",
+           cw.MISSION_SOFT_CAP_STEPS == 30 and cw.MISSION_EXTRA_STEPS == 15
+           and cw.MISSION_HARD_CAP_STEPS == 60 and cw.MISSION_CALL_TIMEOUT_S == 600
+           and cw.MISSION_MAX_SECONDS == 14400
+           and cw.READ_ONLY_FILE_TOOLS == ("list_files", "read_file", "file_info", "search_in_file", "search_files")
+           and all(n in cw.FILE_TOOL_NAMES for n in cw.READ_ONLY_FILE_TOOLS)
+           and len(cw.FILE_TOOL_NAMES) == 10)
 
         res["pass"] = bool(checks) and all(v is True for v in checks.values())
         log("checks: " + json.dumps(checks))

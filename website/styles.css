@@ -2374,6 +2374,32 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
 .cw-diff-ctx { border-left: 3px solid transparent; color: var(--ink-soft); }
 .cw-diff-ctx .cw-diff-sign { color: var(--muted); }
 .cw-diff-empty { padding: 14px; color: var(--muted); font-family: var(--sans); font-size: 13px; }
+/* Pass 100b: long mission panel in the coding chat column */
+.cw-mission { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 6px; border-bottom: 1px solid var(--line-strong); background: var(--paper); }
+.cw-mission-head { display: flex; align-items: center; gap: 8px; }
+.cw-mission-head strong { font-size: 12.5px; }
+.cw-mission-status { margin-left: auto; padding: 0 6px; border: 1px solid var(--line-strong); font-family: var(--mono); font-size: 10px; line-height: 16px; white-space: nowrap; }
+.cw-mission-status.st-running, .cw-mission-status.st-planning, .cw-mission-status.st-verifying { border-color: var(--pine); color: var(--pine); }
+.cw-mission-status.st-waiting_user { border-color: var(--vermilion); color: var(--vermilion-deep, var(--vermilion)); font-weight: 700; }
+.cw-mission-status.st-paused { border-color: var(--line-strong); color: var(--muted); }
+.cw-mission-status.st-done { border-color: var(--pine); background: #d8f3df; color: #0f3d22; font-weight: 700; }
+.cw-mission-status.st-failed, .cw-mission-status.st-cancelled { border-color: var(--danger); color: var(--danger); }
+.cw-mission-goal { width: 100%; resize: vertical; min-height: 38px; max-height: 90px; font-family: var(--sans); font-size: 12px; }
+.cw-mission-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.cw-mission-actions .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.cw-mission-meta { margin: 0; color: var(--muted); font-family: var(--mono); font-size: 10px; line-height: 1.35; }
+.cw-mission-steps { list-style: none; margin: 0; padding: 0; max-height: 132px; overflow: auto; border: 1px solid var(--line); background: var(--sheet); }
+.cw-mission-steps:empty { display: none; }
+.cw-mission-step { display: grid; grid-template-columns: 18px 1fr; column-gap: 4px; padding: 2px 5px; border-bottom: 1px solid var(--line); font-size: 11px; line-height: 1.3; }
+.cw-mission-step:last-child { border-bottom: 0; }
+.cw-mission-step-no { color: var(--muted); font-family: var(--mono); font-size: 10px; text-align: right; }
+.cw-mission-step-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-mission-step-sub { grid-column: 2; color: var(--muted); font-family: var(--mono); font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-mission-step.st-running .cw-mission-step-title, .cw-mission-step.st-verifying .cw-mission-step-title { font-weight: 700; color: var(--vermilion-deep, var(--vermilion)); }
+.cw-mission-step.st-waiting .cw-mission-step-title { color: var(--vermilion-deep, var(--vermilion)); font-weight: 700; }
+.cw-mission-step.st-done .cw-mission-step-title { color: var(--pine); }
+.cw-mission-step.st-failed .cw-mission-step-title { color: var(--danger); }
+.cw-mission .cw-note { margin: 0; max-height: 32px; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 860px) {
   .cw { height: auto; min-height: 0; max-height: none; flex-wrap: wrap; }
   .cw-strip { flex: 0 0 100%; width: 100%; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line-strong); padding: 4px 6px; }

@@ -5149,7 +5149,12 @@ const CW = {
   chatDetailsOpen: false,
   changes: [],
   diffOpen: '',
-  diffData: null
+  diffData: null,
+  mission: null,
+  missionEvents: [],
+  missionFinished: 0,
+  missionSig: '',
+  missionGoalDraft: ''
 };
 
 function cwEl(id) { return document.getElementById(id); }
@@ -5377,7 +5382,7 @@ async function cwActivateProject(p) {
     cwSetNote(skipped.length ? ('Skipped missing files: ' + skipped.join(', ')) : '');
     if (!CW.openTabs.length) cwSetEmptyText('Pick a file in the tree, or search by name or content.');
     cwRenderContextChip();
-    await Promise.all([cwLoadCodingChat(), cwLoadChanges()]);
+    await Promise.all([cwLoadCodingChat(), cwLoadChanges(), cwLoadMission()]);
   } catch (e) {
     showToast(e.message || 'Could not open the project', true);
     cwMsg('cw-tree-note', 'Could not open the project: ' + (e.message || 'error'), 'is-error');
@@ -6669,6 +6674,167 @@ async function cwSendCodingChat() {
     if (input) { try { input.focus(); } catch (e) { /* focus is optional */ } }
   }
 }
+/* ----- long missions (pass 100b) ----- */
+
+const CW_MISSION_WORD = {
+  queued: 'Queued', planning: 'Planning', running: 'Running', paused: 'Paused',
+  waiting_user: 'Waiting for you', verifying: 'Verifying', done: 'Done', failed: 'Failed',
+  cancelled: 'Cancelled'
+};
+function cwMissionActive(status) {
+  return ['queued', 'planning', 'running', 'paused', 'waiting_user', 'verifying'].includes(status);
+}
+async function cwLoadMission() {
+  if (!CW.current) {
+    CW.mission = null; CW.missionEvents = []; CW.missionFinished = 0;
+    cwRenderMission();
+    return;
+  }
+  const pid = CW.current.id;
+  try {
+    const res = await fetchJson('/api/coding/mission/state?id=' + encodeURIComponent(pid));
+    if (!CW.current || CW.current.id !== pid) return;
+    CW.mission = res.mission || null;
+    CW.missionEvents = res.events || [];
+    CW.missionFinished = res.finished_count || 0;
+    cwRenderMission();
+    const m = CW.mission;
+    const sig = (m ? m.id + ':' + m.status + ':' + (m.pending_changes || []).join(',') + ':' + m.updated : '') + ':' + CW.missionFinished;
+    if (sig !== CW.missionSig) {
+      const hadPending = CW.missionSig.indexOf(':waiting_user:') >= 0 || CW.missionSig.indexOf(':running:') >= 0;
+      CW.missionSig = sig;
+      if (m && (m.pending_changes || []).length) await cwLoadChanges();
+      else if (hadPending && m && ['waiting_user', 'done', 'failed', 'cancelled', 'paused'].includes(m.status)) {
+        await cwLoadChanges();
+        try { await cwReloadTree(true); } catch (e) { /* tree refresh is optional */ }
+      }
+    }
+  } catch (e) {
+    if (!CW.current || CW.current.id !== pid) return;
+    cwMsg('cw-mission-note', 'Could not read the mission: ' + (e.message || 'server error'), 'is-error');
+  }
+}
+function cwMissionStatusWord(m) {
+  if (!m) return CW.missionFinished ? (CW.missionFinished + ' finished') : 'No mission';
+  const base = CW_MISSION_WORD[m.status] || m.status || 'queued';
+  return base + (m.pause_requested && m.status !== 'paused' ? ' · pause asked' : '')
+    + (m.stop_requested && !['cancelled', 'done', 'failed'].includes(m.status) ? ' · stop asked' : '');
+}
+function cwRenderMission() {
+  const m = CW.mission;
+  const statusEl = cwEl('cw-mission-status');
+  const metaEl = cwEl('cw-mission-meta');
+  const stepsEl = cwEl('cw-mission-steps');
+  const noteEl = cwEl('cw-mission-note');
+  const goalEl = cwEl('cw-mission-goal');
+  const startBtn = cwEl('cw-mission-start');
+  const pauseBtn = cwEl('cw-mission-pause');
+  const stopBtn = cwEl('cw-mission-stop');
+  const resumeBtn = cwEl('cw-mission-resume');
+  const clearBtn = cwEl('cw-mission-clear');
+  if (!statusEl || !stepsEl) return;
+  if (goalEl && document.activeElement !== goalEl && goalEl.value !== CW.missionGoalDraft) {
+    goalEl.value = CW.missionGoalDraft;
+  }
+  const st = m ? m.status : '';
+  statusEl.textContent = cwMissionStatusWord(m);
+  statusEl.className = 'cw-mission-status' + (st ? ' st-' + st : '');
+  const active = m ? cwMissionActive(st) : false;
+  const finished = m ? ['done', 'failed', 'cancelled'].includes(st) : false;
+  if (startBtn) startBtn.disabled = !CW.current || active || !!CW.current.exists === false;
+  if (pauseBtn) pauseBtn.disabled = !m || !active || st === 'paused';
+  if (stopBtn) stopBtn.disabled = !m || finished;
+  if (resumeBtn) resumeBtn.disabled = !m || !(st === 'paused' || st === 'failed');
+  if (clearBtn) clearBtn.disabled = !(CW.missionFinished > 0) || !CW.current;
+  if (metaEl) {
+    if (!m) {
+      metaEl.textContent = CW.current
+        ? 'No mission yet. Type a goal and press Start. The server runs it step by step and keeps its state on a page reload.'
+        : 'Open a project first.';
+    } else {
+      const plan = m.plan || [];
+      const doneSteps = plan.filter(s => s.state === 'done').length;
+      metaEl.textContent = 'Step ' + Math.min(doneSteps + (active ? 1 : 0), plan.length || 0) + ' of ' + plan.length
+        + ' · rounds ' + (m.rounds_used || 0)
+        + ' · wall ' + (m.wall_time_s || 0) + ' s'
+        + ' · actions ' + (m.actions_applied || 0)
+        + ' · approval ' + (m.acceptance || 'ask') + ' · thinking ' + (m.thinking || 'medium');
+    }
+  }
+  stepsEl.textContent = '';
+  const plan = m ? (m.plan || []) : [];
+  for (const s of plan) {
+    const stateWord = (s.kind === 'check' ? 'check · ' : '') + (s.state === 'pending' ? 'pending' : (s.state || 'pending'))
+      + (s.state === 'running' ? ' · current' : '');
+    const li = el('li', {
+      class: 'cw-mission-step st-' + (s.state || 'pending'), dataset: { step: String(s.index) },
+      title: s.error || s.note || s.title
+    },
+      el('span', { class: 'cw-mission-step-no' }, String((s.index || 0) + 1)),
+      el('span', { class: 'cw-mission-step-title' }, s.title || ('Step ' + ((s.index || 0) + 1))),
+      el('span', { class: 'cw-mission-step-sub' }, stateWord + ' · r' + (s.rounds || 0) + ' · ' + Number(s.elapsed_s || 0).toFixed(2) + ' s'));
+    stepsEl.append(li);
+  }
+  if (noteEl) {
+    const okWords = !CW.missionNoteIsError;
+    noteEl.className = 'cw-note' + (okWords ? '' : ' is-error');
+    const evs = CW.missionEvents || [];
+    const last = evs.length ? evs[evs.length - 1] : null;
+    if (last && last.text) {
+      noteEl.textContent = last.text;
+    } else if (m && m.pending_changes && m.pending_changes.length) {
+      noteEl.textContent = m.pending_changes.length + ' pending change(s) wait for Keep or Undo in the Change log.';
+    } else if (m) {
+      noteEl.textContent = 'Goal: ' + m.goal;
+    } else {
+      noteEl.textContent = '';
+    }
+  }
+}
+async function cwMissionAction(verb) {
+  if (!CW.current) return;
+  const note = cwEl('cw-mission-note');
+  const body = { project_id: CW.current.id };
+  if (CW.mission && CW.mission.id) body.mission_id = CW.mission.id;
+  if (verb === 'start') {
+    const goalEl = cwEl('cw-mission-goal');
+    const goal = String(goalEl ? goalEl.value : '').trim();
+    if (!goal) {
+      CW.missionNoteIsError = true;
+      if (note) { note.textContent = 'Type the mission goal first.'; note.className = 'cw-note is-error'; }
+      return;
+    }
+    body.goal = goal;
+    body.model = (cwEl('cw-chat-model') || {}).value || 'auto';
+    body.acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
+    body.thinking = (cwEl('cw-chat-thinking') || {}).value || 'medium';
+  }
+  if (verb === 'clear') delete body.mission_id;
+  const paths = { start: 'mission/start', pause: 'mission/pause', stop: 'mission/stop',
+                  resume: 'mission/resume', clear: 'mission/clear' };
+  try {
+    await cwPost(paths[verb] || ('mission/' + verb), body);
+    CW.missionNoteIsError = false;
+    if (verb === 'start' && goalElValue()) { CW.missionGoalDraft = ''; goalElValue(''); }
+    showToast({ start: 'Mission started on the server.', pause: 'Pause asked; it lands at the end of the current step.',
+      stop: 'Stop asked; completed work is kept.', resume: 'Resume asked; it continues from the last checkpoint.',
+      clear: 'Finished mission records cleared.' }[verb] || ('Mission ' + verb + ' done.'));
+  } catch (e) {
+    CW.missionNoteIsError = true;
+    if (note) { note.textContent = e.message || ('Mission ' + verb + ' failed'); note.className = 'cw-note is-error'; }
+    showToast(e.message || ('Mission ' + verb + ' failed'), true);
+  }
+  await cwLoadMission();
+  if (verb === 'start' || verb === 'resume' || verb === 'stop' || verb === 'pause') {
+    try { await cwLoadChanges(); } catch (e) { /* optional refresh */ }
+  }
+}
+function goalElValue(v) {
+  const goalEl = cwEl('cw-mission-goal');
+  if (!goalEl) return '';
+  if (arguments.length) { goalEl.value = v; return v; }
+  return goalEl.value;
+}
 async function cwLoadChanges() {
   if (!CW.current) { CW.changes = []; cwRenderChanges(); return; }
   try {
@@ -6959,6 +7125,13 @@ function initCoding() {
   cwEl('cw-chat-acceptance').addEventListener('change', cwUpdateModeBadge);
   cwEl('cw-chat-thinking').addEventListener('change', cwUpdateModeBadge);
   cwUpdateModeBadge();
+  cwEl('cw-mission-goal').addEventListener('input', (ev) => { CW.missionGoalDraft = ev.target.value; });
+  cwEl('cw-mission-start').addEventListener('click', () => cwMissionAction('start'));
+  cwEl('cw-mission-pause').addEventListener('click', () => cwMissionAction('pause'));
+  cwEl('cw-mission-stop').addEventListener('click', () => cwMissionAction('stop'));
+  cwEl('cw-mission-resume').addEventListener('click', () => cwMissionAction('resume'));
+  cwEl('cw-mission-clear').addEventListener('click', () => cwMissionAction('clear'));
+  cwRenderMission();
   cwEl('cw-chat-details-btn').addEventListener('click', () => {
     const btn = cwEl('cw-chat-details-btn');
     const box = cwEl('cw-chat-context-details');
@@ -7065,6 +7238,10 @@ async function init() {
     if (document.hidden || state.siteClosing || state.siteClosed || state.activeTab !== 'benchmarks') return;
     loadBmProgress();
   }, 1500);
+  setInterval(() => {
+    if (document.hidden || state.siteClosing || state.siteClosed || state.activeTab !== 'coding' || !CW.current) return;
+    cwLoadMission();
+  }, 2000);
 }
 
 document.addEventListener('DOMContentLoaded', init);

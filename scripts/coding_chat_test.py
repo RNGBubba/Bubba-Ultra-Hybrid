@@ -48,8 +48,8 @@ import website_service as web  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
-OUT_TXT = LOGS / "pass100a-coding-chat-test.txt"
-OUT_JSON = LOGS / "pass100a-coding-chat-test.json"
+OUT_TXT = LOGS / "pass100b-coding-chat-test.txt"
+OUT_JSON = LOGS / "pass100b-coding-chat-test.json"
 RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_coding_chat_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
@@ -260,7 +260,7 @@ def main():
     model_server = None
     log = lambda s: (lines.append(str(s)), print(s, flush=True))
 
-    log(f"=== Pass 100a coding chat test started {res['started']} ===")
+    log(f"=== Pass 100b coding chat test started {res['started']} ===")
     try:
         for stale in (TEST_DIR, PARENT):
             if stale.exists():
@@ -806,6 +806,19 @@ def main():
            and st_css2 == 200 and ".cw-chat-mode-badge" in css2)
         ck(checks, "config_defaults_for_chat", cw.DEFAULT_ACCEPTANCE_MODE == "ask"
            and cw.DEFAULT_THINKING_MODE == "medium" and cw.ACCEPTANCE_MODES == ("ask", "ask_once", "auto"))
+        # Pass 100b markers on the coding chat page, script and docs.
+        ck(checks, "page_markers_mission_panel", st_html == 200 and all(x in coding_html for x in (
+            'id="cw-mission"', 'id="cw-mission-goal"', 'id="cw-mission-start"', 'id="cw-mission-pause"',
+            'id="cw-mission-stop"', 'id="cw-mission-resume"', 'id="cw-mission-clear"',
+            'id="cw-mission-status"', 'id="cw-mission-steps"', 'id="cw-mission-meta"')))
+        ck(checks, "app_js_mission_markers", st_app2 == 200 and all(x in app_js2 for x in (
+            "cwLoadMission", "cwRenderMission", "cwMissionAction", "/api/coding/mission/state",
+            "mission/start", "mission/pause", "mission/stop", "mission/resume", "mission/clear")))
+        st_docs2, docs2, _hd = c.req("GET", "/docs")
+        mission_routes = ("/api/coding/mission/state", "/api/coding/mission/start", "/api/coding/mission/pause",
+                          "/api/coding/mission/stop", "/api/coding/mission/resume", "/api/coding/mission/clear")
+        ck(checks, "docs_lists_mission_routes",
+           st_docs2 == 200 and all(x in (docs2.get("endpoints") or []) for x in mission_routes))
         expected_tiers = {"low": (2, 512, 4), "medium": (4, 1024, 8), "high": (6, 1536, 12),
                           "ultra": (10, 2048, 16), "bubba": (16, 4096, 20)}
         ck(checks, "tier_start_values_in_config",

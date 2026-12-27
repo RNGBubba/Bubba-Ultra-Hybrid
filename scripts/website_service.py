@@ -53,6 +53,8 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/coding/chat      coding chat through llama-swap 8080 with file tools inside the project only
   GET  /api/coding/changes|changes/get  change log list and one change with before/after text (diff view)
   POST /api/coding/changes/keep|undo  Keep one change or one message (drop snapshot); Undo restores the before text
+  GET  /api/coding/mission/state  long mission state for one project (?id=<project id>): record, steps and event log
+  POST /api/coding/mission/start|pause|stop|resume|clear  long mission controls (pass 100b)
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
 
@@ -95,6 +97,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import benchmark_service as bm  # noqa: E402
 import coding_workspace as cw  # noqa: E402
+import coding_mission as cm  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
@@ -1673,6 +1676,12 @@ class WebsiteService:
             config_path=self.root / "config" / "benchmark-tests.json",
             ram_limit_gb=float(svc.get("ram_limit_gb", 19.2)),
             auth_dir=self._serving_dir())
+        # Pass 100b: long missions share the coding chat loop, file tools and the GPU/service lock.
+        self.missions = cm.CodingMissionService(
+            self.data_dir, self.coding, self.coding_chat,
+            gpu_acquire=self.benchmarks.acquire_service_lock,
+            gpu_release=self.benchmarks.release_service_lock,
+            log=self.log, allowed_models=self.chat_models)
         closer_kw = {}
         if kill_service_timeout is not None:
             closer_kw["service_timeout_s"] = float(kill_service_timeout)
@@ -2898,10 +2907,16 @@ class WebsiteService:
             parts.append(head + "\n" + mem["text"])
         return "\n\n".join(parts)
 
-    def coding_chat(self, body):
-        """Coding chat: the model talks about the open project and changes files through file tools."""
+    def coding_chat(self, body, timeout_override=None):
+        """Coding chat: the model talks about the open project and changes files through file tools.
+
+        Pass 100b: timeout_override sets the per-model-call timeout (missions use 10 minutes) and
+        body.read_only keeps only the read-only file tools for check steps.
+        """
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
+        call_timeout = float(timeout_override) if timeout_override else self.chat_timeout_s
+        read_only = bool(body.get("read_only"))
         pid = body.get("project_id")
         if not isinstance(pid, str) or not pid.strip():
             raise ValueError("project_id is required")
@@ -2987,7 +3002,7 @@ class WebsiteService:
             model = model_requested
         route_model = model
 
-        key = None if tools_off else sel["selected"]
+        key = None if (tools_off or read_only) else sel["selected"]
         service_keys = [key] if key else []
         tool_note = sel["note"]
         if (tier.get("memoryAndGraph") and not tools_off and isinstance(raw_tool, str)
@@ -3000,7 +3015,8 @@ class WebsiteService:
         service_paths = {}
         file_tool_names = set()
         if not tools_off:
-            tools = [json.loads(json.dumps(t)) for t in cw.FILE_TOOLS]
+            tools = [json.loads(json.dumps(t)) for t in cw.FILE_TOOLS
+                     if (not read_only or (t.get("function") or {}).get("name") in cw.READ_ONLY_FILE_TOOLS)]
             file_tool_names = set(cw.FILE_TOOL_NAMES)
         for skey in service_keys:
             service_schemas = self.tool_schemas(skey)
@@ -3052,7 +3068,7 @@ class WebsiteService:
             if tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
-            res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s, headers=hd)
+            res = http_json("POST", model_url, payload, timeout=call_timeout, headers=hd)
             if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
                     and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
                 old_role, old_model = route_role, route_model
@@ -3068,7 +3084,7 @@ class WebsiteService:
                                                        "role": route_role, "model": model, "reason": route_reason})
                 payload["model"] = model
                 self.log(f"coding chat auto fallback old={old_model} new={model} chat={chat_id}")
-                res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s, headers=hd)
+                res = http_json("POST", model_url, payload, timeout=call_timeout, headers=hd)
             if res["status"] is None:
                 raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({res['error']})")
             if res["status"] == 401:
@@ -3199,7 +3215,7 @@ class WebsiteService:
                 "chat_template_kwargs": {"enable_thinking": False},
             }
             t_check = time.perf_counter()
-            cres = http_json("POST", model_url, check_payload, timeout=self.chat_timeout_s, headers=hd)
+            cres = http_json("POST", model_url, check_payload, timeout=call_timeout, headers=hd)
             if cres["status"] is None:
                 raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({cres['error']})")
             if cres["status"] == 401:
@@ -3584,6 +3600,11 @@ class WebsiteService:
         except Exception as e:
             result["finetune_error"] = f"{type(e).__name__}: {e}"
             self.log(f"finetune shutdown error: {type(e).__name__}: {e}")
+        try:
+            self.missions.shutdown()
+        except Exception as e:
+            result["mission_error"] = f"{type(e).__name__}: {e}"
+            self.log(f"mission shutdown error: {type(e).__name__}: {e}")
         if server is not None:
             try:
                 server.shutdown()
@@ -3759,6 +3780,11 @@ def make_handler(service):
                     wanted_change = (q.get("change_id") or [None])[0]
                     self._send_json(200, service.coding.get_change({"id": wanted, "change_id": wanted_change}),
                                     action="coding_change_get")
+                elif path == "/api/coding/mission/state":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [None])[0]
+                    self._send_json(200, service.missions.state({"project_id": wanted}),
+                                    action="coding_mission_state")
                 elif path == "/api/config":
                     self._send_json(200, {"ok": True, "website": service.website_info(),
                                           "graph_database": str(service.graph_db)}, action="config")
@@ -3837,6 +3863,9 @@ def make_handler(service):
                                       "/api/coding/chat", "/api/coding/chat/history",
                                       "/api/coding/changes", "/api/coding/changes/get",
                                       "/api/coding/changes/keep", "/api/coding/changes/undo",
+                                      "/api/coding/mission/state", "/api/coding/mission/start",
+                                      "/api/coding/mission/pause", "/api/coding/mission/stop",
+                                      "/api/coding/mission/resume", "/api/coding/mission/clear",
                                       "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
                                       "/api/llama-swap/stop", "/api/llama-swap/key",
@@ -3968,6 +3997,17 @@ def make_handler(service):
                 elif path == "/api/coding/changes/undo":
                     action = "coding_change_undo"
                     self._send_json(200, service.coding.undo_change(body), action=action)
+                elif path in ("/api/coding/mission/start", "/api/coding/mission/pause",
+                              "/api/coding/mission/stop", "/api/coding/mission/resume",
+                              "/api/coding/mission/clear"):
+                    verb = path.rsplit("/", 1)[-1]
+                    action = "coding_mission_" + verb
+                    res = getattr(service.missions, verb)(body)
+                    extra = {"project_id": res.get("project_id")}
+                    if isinstance(res.get("mission"), dict):
+                        extra["mission_id"] = res["mission"].get("id")
+                        extra["status"] = res["mission"].get("status")
+                    self._send_json(200, res, action=action, extra=extra)
                 elif path == "/api/models/unload":
                     action = "unload_models"
                     unload = service.unload_models()
