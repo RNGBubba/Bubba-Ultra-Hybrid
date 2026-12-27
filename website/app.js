@@ -37,6 +37,10 @@ const DEFAULT_TAB = 'overview';
 const state = {
   status: null,
   history: [],
+  chatId: null,
+  chatPin: null,
+  chatVotes: {},
+  chatChats: [],
   busy: false,
   unloadArmed: false,
   unloadTimer: null,
@@ -712,6 +716,11 @@ function hideChatEmpty() {
   if (empty) empty.remove();
 }
 
+function chatVoteSummaryText(sum) {
+  const s = sum || { good: 0, bad: 0, total: 0 };
+  return `Votes: ${s.good || 0} Good · ${s.bad || 0} Bad · ${s.total || 0} total`;
+}
+
 function appendUserMessage(text) {
   hideChatEmpty();
   const box = el('div', { class: 'msg user' },
@@ -720,11 +729,285 @@ function appendUserMessage(text) {
   );
   $('#chat-messages').append(box);
   scrollChat();
+  return box;
 }
 
-function appendAssistantMessage(res) {
+function replyDetailsOf(res) {
+  const rd = res && res.reply_details && typeof res.reply_details === 'object' ? res.reply_details : {};
+  const mem = rd.memory && typeof rd.memory === 'object' ? rd.memory : {};
+  const js = rd.jspace && typeof rd.jspace === 'object' ? rd.jspace : {};
+  const gr = rd.graph && typeof rd.graph === 'object' ? rd.graph : {};
+  return {
+    memory: {
+      items: Array.isArray(mem.items) ? mem.items : [],
+      actions: mem.actions && typeof mem.actions === 'object' ? mem.actions : { correct: false, remove: false }
+    },
+    jspace: {
+      workspaces: Array.isArray(js.workspaces) ? js.workspaces : [],
+      steps: Array.isArray(js.steps) ? js.steps : [],
+      count: Number(js.count) || 0
+    },
+    graph: {
+      notes: Array.isArray(gr.notes) ? gr.notes : [],
+      links: Array.isArray(gr.links) ? gr.links : [],
+      count: Number(gr.count) || 0
+    }
+  };
+}
+
+function panelCounts(rd) {
+  return {
+    memory: rd.memory.items.length,
+    jspace: rd.jspace.count || rd.jspace.steps.length || rd.jspace.workspaces.length,
+    graph: rd.graph.count || (rd.graph.notes.length + rd.graph.links.length)
+  };
+}
+
+async function memoryItemEdit(action, factId, text, row) {
+  try {
+    const res = await fetchJson('/api/chat/memory/edit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, fact_id: factId, text })
+    }, 190000);
+    if (action === 'delete') {
+      row.classList.add('is-removed');
+      const txt = row.querySelector('.panel-text');
+      if (txt) txt.textContent = '(removed from memory)';
+      row.querySelectorAll('button, input').forEach(b => { b.disabled = true; });
+      showToast('Memory item removed.');
+    } else {
+      const r = res && res.result ? res.result : {};
+      const newText = r.text || text;
+      const txt = row.querySelector('.panel-text');
+      if (txt) txt.textContent = newText;
+      const inp = row.querySelector('.panel-edit-input');
+      if (inp) inp.value = newText;
+      const box = row.querySelector('.panel-edit');
+      if (box) box.hidden = true;
+      showToast('Memory item corrected.');
+    }
+  } catch (e) {
+    showToast(e.message || 'Memory change failed', true);
+  }
+}
+
+function renderMemoryPanel(body, rd) {
+  body.textContent = '';
+  const actions = rd.memory.actions || {};
+  for (const item of rd.memory.items) {
+    const row = el('div', { class: 'panel-item' },
+      el('div', { class: 'panel-item-head' },
+        el('strong', {}, `Memory ${item.id != null ? '#' + item.id : ''}`),
+        item.score != null ? el('span', { class: 'panel-tag' }, `score ${Number(item.score).toFixed(2)}`) : null
+      ),
+      el('p', { class: 'panel-text' }, item.text || '(no text)'),
+      el('p', { class: 'panel-why' }, item.why || '')
+    );
+    if (actions.correct || actions.remove) {
+      const tools = el('div', { class: 'panel-actions' });
+      if (actions.correct) {
+        const editBox = el('div', { class: 'panel-edit', hidden: true },
+          el('input', { type: 'text', class: 'panel-edit-input', maxlength: 2000, value: item.text || '', 'aria-label': 'Corrected memory text' }),
+          el('button', { type: 'button', class: 'btn btn-primary btn-xs panel-edit-save' }, 'Save correction'),
+          el('button', { type: 'button', class: 'btn btn-ghost btn-xs panel-edit-cancel' }, 'Cancel')
+        );
+        const correctBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-xs mem-correct' }, 'Correct');
+        const inp = editBox.querySelector('.panel-edit-input');
+        correctBtn.addEventListener('click', () => {
+          editBox.hidden = !editBox.hidden;
+          if (!editBox.hidden) inp.focus();
+        });
+        editBox.querySelector('.panel-edit-cancel').addEventListener('click', () => { editBox.hidden = true; });
+        editBox.querySelector('.panel-edit-save').addEventListener('click', () => memoryItemEdit('update', item.id, inp.value, row));
+        tools.append(correctBtn, editBox);
+      }
+      if (actions.remove) {
+        const rm = el('button', { type: 'button', class: 'btn btn-ghost btn-xs mem-remove' }, 'Remove');
+        rm.addEventListener('click', () => memoryItemEdit('delete', item.id, '', row));
+        tools.append(rm);
+      }
+      row.append(tools);
+    }
+    body.append(row);
+  }
+}
+
+function renderJspacePanel(body, rd) {
+  body.textContent = '';
+  const workspaces = rd.jspace.workspaces || [];
+  const stepRows = rd.jspace.steps || [];
+  for (const w of workspaces) {
+    if (w.task) body.append(el('p', { class: 'panel-line' }, `Workspace ${w.id || ''} · ${w.task}`));
+  }
+  if (!stepRows.length) {
+    for (const w of workspaces) {
+      body.append(el('p', { class: 'panel-why' }, `workspace ${w.id || ''}${w.step_count != null ? ` · ${w.step_count} step(s)` : ''}`));
+    }
+    return;
+  }
+  for (const s of stepRows) {
+    body.append(el('div', { class: 'panel-item' },
+      el('div', { class: 'panel-item-head' },
+        el('strong', {}, `Step ${s.n != null ? s.n : '?'}`),
+        el('span', { class: 'panel-tag' }, `${String(s.source || 'step')} · ${s.workspace || ''}`)
+      ),
+      el('p', { class: 'panel-text' }, s.text || '')
+    ));
+  }
+}
+
+function renderGraphPanel(body, rd) {
+  body.textContent = '';
+  for (const n of rd.graph.notes || []) {
+    body.append(el('div', { class: 'panel-item' },
+      el('div', { class: 'panel-item-head' },
+        el('strong', {}, n.title || n.id || 'Note'),
+        el('span', { class: 'panel-tag' }, n.relation || 'note')
+      ),
+      el('p', { class: 'panel-why' }, `id ${n.id != null ? n.id : ''}`)
+    ));
+  }
+  for (const l of rd.graph.links || []) {
+    body.append(el('div', { class: 'panel-link' },
+      el('span', {}, l.source || l.source_id || '?'),
+      el('span', { class: 'panel-rel' }, ` -[${l.relation || 'link'}]-> `),
+      el('span', {}, l.target || l.target_id || '?'),
+      el('span', { class: 'panel-tag' }, 'link')
+    ));
+  }
+}
+
+function applyVoteButtons(foot, value, info) {
+  const good = foot.querySelector('.vote-btn[data-vote="good"]');
+  const bad = foot.querySelector('.vote-btn[data-vote="bad"]');
+  const clear = foot.querySelector('.vote-clear');
+  const stateEl = foot.querySelector('.vote-state');
+  if (good) good.setAttribute('aria-pressed', value === 'good' ? 'true' : 'false');
+  if (bad) bad.setAttribute('aria-pressed', value === 'bad' ? 'true' : 'false');
+  if (clear) clear.hidden = !(value === 'good' || value === 'bad');
+  if (stateEl) {
+    if (value === 'bad') {
+      const extra = [];
+      if (info && info.reason) extra.push(info.reason);
+      if (info && info.comment) extra.push(info.comment);
+      stateEl.textContent = 'Bad saved' + (extra.length ? ' · ' + extra.join(' · ') : '');
+    } else if (value === 'good') {
+      stateEl.textContent = 'Good saved';
+    } else {
+      stateEl.textContent = '';
+    }
+  }
+  foot.dataset.vote = value || '';
+}
+
+function wireReplyFoot(msg, res, presetVote) {
+  const tpl = $('#chat-reply-template');
+  const mid = res && res.message_id ? String(res.message_id) : '';
+  if (!tpl || !mid) return null;
+  const foot = tpl.content.firstElementChild.cloneNode(true);
+  const safe = mid.replace(/[^A-Za-z0-9_-]/g, '');
+  const good = foot.querySelector('.vote-btn[data-vote="good"]');
+  const bad = foot.querySelector('.vote-btn[data-vote="bad"]');
+  const clear = foot.querySelector('.vote-clear');
+  const box = foot.querySelector('[data-vote-box]');
+  const comment = foot.querySelector('.vote-comment');
+  const chips = Array.from(foot.querySelectorAll('.vote-chip'));
+
+  function current() { return foot.dataset.vote || ''; }
+  function closeBox() { box.hidden = true; }
+  function syncChips(reason, note) {
+    chips.forEach(c => c.setAttribute('aria-pressed', reason && c.dataset.reason === reason ? 'true' : 'false'));
+    if (typeof note === 'string') comment.value = note;
+  }
+  async function postVote(value, reason, note, keepBox) {
+    const chatId = state.chatId;
+    if (!chatId) return;
+    try {
+      const out = await fetchJson('/api/chat/vote', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, message_id: mid, value, reason: reason || '', comment: note || '' })
+      });
+      const v = out && out.vote ? out.vote : { value };
+      const shown = v.value === 'clear' ? '' : v.value;
+      applyVoteButtons(foot, shown, v);
+      if (shown) state.chatVotes[mid] = { value: shown, reason: v.reason || '', comment: v.comment || '' };
+      else delete state.chatVotes[mid];
+      if (out && out.summary) {
+        const sumEl = $('#chat-vote-summary');
+        if (sumEl) sumEl.textContent = chatVoteSummaryText(out.summary);
+      }
+      if (shown !== 'bad' && !keepBox) closeBox();
+    } catch (e) {
+      showToast(e.message || 'Vote failed', true);
+    }
+  }
+
+  good.addEventListener('click', () => {
+    if (current() === 'good') { syncChips('', ''); closeBox(); postVote('clear', '', ''); }
+    else { syncChips('', ''); closeBox(); postVote('good', '', ''); }
+  });
+  bad.addEventListener('click', () => {
+    if (current() === 'bad') { syncChips('', ''); closeBox(); postVote('clear', '', ''); }
+    else { syncChips('', ''); box.hidden = false; postVote('bad', '', '', true); }
+  });
+  clear.addEventListener('click', () => { syncChips('', ''); closeBox(); postVote('clear', '', ''); });
+  chips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      const isOn = chip.getAttribute('aria-pressed') === 'true';
+      syncChips(isOn ? '' : chip.dataset.reason, undefined);
+    });
+  });
+  foot.querySelector('.vote-save').addEventListener('click', async () => {
+    const picked = chips.find(c => c.getAttribute('aria-pressed') === 'true');
+    const reason = picked ? picked.dataset.reason : '';
+    await postVote('bad', reason, comment.value.trim(), false);
+    if (current() === 'bad') closeBox();
+  });
+  foot.querySelector('.vote-skip').addEventListener('click', closeBox);
+
+  // Panels: real disclosure buttons with aria-expanded and aria-controls, closed by default.
+  const rd = replyDetailsOf(res);
+  const counts = panelCounts(rd);
+  const renderers = { memory: renderMemoryPanel, jspace: renderJspacePanel, graph: renderGraphPanel };
+  const labels = { memory: 'Memory', jspace: 'J-Space', graph: 'Graph' };
+  for (const key of ['memory', 'jspace', 'graph']) {
+    const btn = foot.querySelector(`.panel-toggle[data-panel="${key}"]`);
+    const panelBody = foot.querySelector(`[data-panel-body="${key}"]`);
+    if (!btn || !panelBody) continue;
+    const panelId = `reply-panel-${key}-${safe}`;
+    panelBody.id = panelId;
+    btn.setAttribute('aria-controls', panelId);
+    const count = counts[key] || 0;
+    if (!count) { btn.hidden = true; panelBody.hidden = true; continue; }
+    btn.hidden = false;
+    btn.textContent = '';
+    btn.append(el('span', { class: 'panel-arrow', 'aria-hidden': 'true' }, '\u25B8'), ` ${labels[key]} ${count}`);
+    btn.setAttribute('aria-label', `${labels[key]}, ${count} item${count === 1 ? '' : 's'}`);
+    renderers[key](panelBody, rd);
+    btn.addEventListener('click', () => {
+      const open = btn.getAttribute('aria-expanded') === 'true';
+      btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+      panelBody.hidden = open;
+    });
+  }
+
+  msg.append(foot);
+  if (presetVote && presetVote.value) {
+    applyVoteButtons(foot, presetVote.value, presetVote);
+    syncChips(presetVote.reason || '', presetVote.comment || '');
+    box.hidden = true;
+  }
+  return foot;
+}
+
+function appendAssistantMessage(res, opts = {}) {
   hideChatEmpty();
   const msg = el('div', { class: 'msg assistant' });
+  const mid = res && res.message_id ? String(res.message_id) : '';
+  if (mid) {
+    msg.id = 'msg-' + mid;
+    msg.dataset.messageId = mid;
+  }
   msg.append(el('div', { class: 'msg-role' }, 'Bubba'));
   if (res.error) {
     msg.classList.add('error');
@@ -732,6 +1015,7 @@ function appendAssistantMessage(res) {
   } else {
     msg.append(el('div', { class: 'msg-bubble' }, res.reply || '(empty reply)'));
   }
+  if (!res.error) wireReplyFoot(msg, res, opts.vote || res.vote || null);
   if (Array.isArray(res.tool_calls) && res.tool_calls.length) {
     const wrap = el('div', { class: 'msg-tools' });
     for (const tc of res.tool_calls) {
@@ -757,10 +1041,15 @@ function appendAssistantMessage(res) {
     if (res.rounds) bits.push(`${res.rounds.length} round${res.rounds.length === 1 ? '' : 's'}`);
     if (res.usage_total && res.usage_total.total_tokens) bits.push(`${res.usage_total.total_tokens} tokens`);
     if (res.thinking) bits.push('thinking on');
-    msg.append(el('div', { class: 'msg-meta' }, bits.join(' · ')));
+    const meta = el('div', { class: 'msg-meta' }, bits.join(' · '));
+    if (res.route_reason) {
+      meta.append(' ', el('span', { class: 'route-badge' + (res.route_role ? ' role-' + res.route_role : ''), title: res.route_reason }, res.route_reason));
+    }
+    msg.append(meta);
   }
   $('#chat-messages').append(msg);
   scrollChat();
+  return msg;
 }
 
 function appendTyping() {
@@ -779,11 +1068,151 @@ function scrollChat() {
   box.scrollTop = box.scrollHeight;
 }
 
+function updateChatModelNote() {
+  const note = $('#chat-model-note');
+  const pick = $('#chat-pick-again');
+  const sel = $('#chat-model');
+  if (!note || !sel) return;
+  const pin = state.chatPin;
+  if (sel.value === 'auto') {
+    note.textContent = pin && pin.model
+      ? `Auto is pinned to ${pin.model} for this chat. Pick again clears the pin.`
+      : 'Auto picks one model for this chat, then keeps it.';
+  } else {
+    note.textContent = `Pinned to ${sel.value} for this chat.`;
+  }
+  if (pick) pick.hidden = !(pin && pin.model);
+}
+
+function resetChatBox() {
+  const box = $('#chat-messages');
+  box.textContent = '';
+  box.append(el('div', { class: 'chat-empty', id: 'chat-empty' },
+    el('div', { class: 'chat-empty-mark' }, 'B'),
+    el('h3', {}, 'Start a local conversation'),
+    el('p', {}, 'Pick a tool service, or tap a quick prompt. The model answers through llama-swap on this PC.')
+  ));
+}
+
+function startNewChat() {
+  if (state.busy) return;
+  state.chatId = null;
+  state.chatPin = null;
+  state.chatVotes = {};
+  state.history = [];
+  resetChatBox();
+  const sel = $('#chat-model');
+  if (sel) sel.value = 'auto';
+  const recent = $('#chat-recent');
+  if (recent) recent.value = '';
+  setChatStatus('Ready. New chat. Auto picks the model.', '');
+  updateChatModelNote();
+}
+
+async function loadChatList() {
+  const recent = $('#chat-recent');
+  if (!recent) return;
+  try {
+    const data = await fetchJson('/api/chat/list');
+    const chats = Array.isArray(data.chats) ? data.chats : [];
+    state.chatChats = chats;
+    recent.textContent = '';
+    recent.append(el('option', { value: '' }, chats.length ? `Recent chats (${chats.length})` : 'No saved chats yet'));
+    for (const c of chats) {
+      const when = String(c.updated || '').replace('T', ' ').slice(0, 16);
+      recent.append(el('option', { value: c.chat_id }, `${c.title || 'New chat'} · ${when}`));
+    }
+    recent.value = state.chatId && chats.some(c => c.chat_id === state.chatId) ? state.chatId : '';
+  } catch (e) { /* the chat still works without the recent list */ }
+}
+
+async function loadChatHistory(chatId) {
+  if (!chatId) return;
+  try {
+    const data = await fetchJson('/api/chat/history?chat_id=' + encodeURIComponent(chatId));
+    const msgs = Array.isArray(data.messages) ? data.messages : [];
+    state.chatId = data.chat_id || chatId;
+    state.chatPin = data.auto_pin || null;
+    state.chatVotes = data.votes && typeof data.votes === 'object' ? data.votes : {};
+    state.history = [];
+    resetChatBox();
+    if (msgs.length) {
+      hideChatEmpty();
+    } else {
+      const empty = $('#chat-empty');
+      if (empty) {
+        empty.querySelector('h3').textContent = 'This chat has no saved messages yet';
+        empty.querySelector('p').textContent = 'Send a message to continue this chat.';
+      }
+    }
+    let lastModelReq = null;
+    for (const m of msgs) {
+      if (m.role === 'user') {
+        appendUserMessage(m.content || '');
+        state.history.push({ role: 'user', content: m.content || '' });
+        if (m.model_requested) lastModelReq = m.model_requested;
+      } else if (m.role === 'assistant') {
+        appendAssistantMessage(m, { vote: m.vote || state.chatVotes[m.message_id] || null });
+        state.history.push({ role: 'assistant', content: m.reply || m.content || '' });
+      }
+    }
+    const sel = $('#chat-model');
+    if (sel) {
+      const opts = Array.from(sel.options).map(o => o.value);
+      sel.value = lastModelReq && opts.includes(lastModelReq) ? lastModelReq : 'auto';
+    }
+    const recent = $('#chat-recent');
+    if (recent) recent.value = state.chatId;
+    setChatStatus(msgs.length ? `Restored chat · ${msgs.length} message${msgs.length === 1 ? '' : 's'}` : 'New chat.', '');
+    updateChatModelNote();
+    scrollChat();
+  } catch (e) {
+    showToast(e.message || 'Could not load chat history', true);
+  }
+}
+
+async function loadVoteSummary() {
+  const sumEl = $('#chat-vote-summary');
+  if (!sumEl) return;
+  try {
+    const sum = await fetchJson('/api/chat/votes/summary?tab=chat');
+    sumEl.textContent = chatVoteSummaryText(sum);
+  } catch (e) { /* the summary is optional */ }
+}
+
+async function initChat() {
+  await loadChatList();
+  const chats = state.chatChats || [];
+  if (chats.length) await loadChatHistory(chats[0].chat_id);
+  await loadVoteSummary();
+  updateChatModelNote();
+}
+
+async function pickAgain() {
+  if (state.busy) return;
+  if (state.chatId) {
+    try {
+      await fetchJson('/api/chat/pick-again', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: state.chatId })
+      });
+    } catch (e) {
+      showToast(e.message || 'Pick again failed', true);
+      return;
+    }
+  }
+  state.chatPin = null;
+  const sel = $('#chat-model');
+  if (sel) sel.value = 'auto';
+  updateChatModelNote();
+  showToast('Pinned model cleared. The next Auto message picks again.');
+}
+
 async function sendChat(message, toolOverride) {
   if (state.busy) return;
   const text = String(message || '').trim();
   if (!text) return;
-  const model = $('#chat-model').value;
+  const model = $('#chat-model').value || 'auto';
   const toolSel = toolOverride || $('#chat-tool').value;
   const thinking = $('#chat-thinking').checked;
   const prior = state.history.slice(-8);
@@ -795,19 +1224,28 @@ async function sendChat(message, toolOverride) {
   state.history.push({ role: 'user', content: text });
   const typing = appendTyping();
   const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : `${toolSel} tools`;
-  setChatStatus(`Bubba is working · ${model} · ${toolLabel}${thinking ? ' · thinking on' : ''}`, 'loading');
+  const modelLabel = model === 'auto' ? 'Auto' : model;
+  setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${thinking ? ' · thinking on' : ''}`, 'loading');
 
   try {
+    const payload = { message: text, model, tool: toolSel, thinking, history: prior };
+    if (state.chatId) payload.chat_id = state.chatId;
     const res = await fetchJson('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, model, tool: toolSel, thinking, history: prior })
+      body: JSON.stringify(payload)
     }, 305000);
     typing.remove();
+    if (res.chat_id) state.chatId = res.chat_id;
+    if (res.auto_pin !== undefined) state.chatPin = res.auto_pin;
     appendAssistantMessage(res);
     state.history.push({ role: 'assistant', content: res.reply || '' });
     const used = res.tool_calls && res.tool_calls.length ? `${res.tool_calls.length} tool call${res.tool_calls.length === 1 ? '' : 's'}` : 'no tool calls';
-    setChatStatus(`Done in ${res.elapsed_s} s · ${used}`, 'online');
+    const route = res.route_reason ? ` · ${res.route_reason}` : '';
+    setChatStatus(`Done in ${res.elapsed_s} s · ${used} · ${res.model || ''}${route}`, 'online');
+    updateChatModelNote();
+    loadChatList();
+    loadVoteSummary();
     loadStatus(true);
   } catch (e) {
     typing.remove();
@@ -823,16 +1261,7 @@ async function sendChat(message, toolOverride) {
 }
 
 function clearChat() {
-  if (state.busy) return;
-  state.history = [];
-  const box = $('#chat-messages');
-  box.textContent = '';
-  box.append(el('div', { class: 'chat-empty', id: 'chat-empty' },
-    el('div', { class: 'chat-empty-mark' }, 'B'),
-    el('h3', {}, 'Start a local conversation'),
-    el('p', {}, 'Pick a tool service, or tap a quick prompt. The model answers through llama-swap on this PC.')
-  ));
-  setChatStatus('Ready. No conversation yet.', '');
+  startNewChat();
 }
 
 /* ---------------- Fine-tuner ---------------- */
@@ -4474,6 +4903,17 @@ function bindEvents() {
     confirmKillWebsite();
   });
   $('#chat-clear').addEventListener('click', clearChat);
+  const chatNewBtn = $('#chat-new');
+  if (chatNewBtn) chatNewBtn.addEventListener('click', startNewChat);
+  const chatRecentSel = $('#chat-recent');
+  if (chatRecentSel) chatRecentSel.addEventListener('change', () => {
+    if (state.busy) { chatRecentSel.value = state.chatId || ''; return; }
+    if (chatRecentSel.value) loadChatHistory(chatRecentSel.value);
+  });
+  const chatPickBtn = $('#chat-pick-again');
+  if (chatPickBtn) chatPickBtn.addEventListener('click', pickAgain);
+  const chatModelSel = $('#chat-model');
+  if (chatModelSel) chatModelSel.addEventListener('change', updateChatModelNote);
 
   $('#chat-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -4616,6 +5056,7 @@ async function init() {
   bindEvents();
   initFinetune();
   initBenchmarks();
+  initChat();
   await refreshAll(false);
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;

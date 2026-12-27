@@ -199,3 +199,17 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Merge (adapter merge) | Adding a trained LoRA adapter into the 16-bit base weights to make one ordinary model folder before GGUF conversion. |
 | Quantize | To make a GGUF model file smaller by storing weights at lower precision, for example with llama-quantize.exe to Q4_K_M. |
 | Own Trainer Design | The vault note (60 Website) that designs the website's own local fine-tuner: QLoRA on 12 GB, safetensors base, export to GGUF, checkpoints and the exact trainer command. |
+| Auto (model choice) | The first option in the chat model picker (`auto`). The server picks one role for the chat (general, coding or long) from the message text and keeps that model for the rest of the chat. See [[Chat Model Choice Votes Panels]]. |
+| Route reason | The plain sentence that says why Auto picked a model, for example "Auto chose the coding model: the message has a stack trace." It is saved with the reply and shown in a badge near the reply meta line. |
+| Model pin (Auto pin) | The model Auto chose for a chat, saved in the chat file as a pin record so later Auto messages use the same model. Pick again clears it. |
+| Chat history | The saved record of a chat under `website\data\chat\`: one file per chat, one JSON object per line, holding user messages, assistant replies with their `message_id`, and pin records. `website\data` is never served. |
+| message_id | The short ID made for one reply (starts with `m-`) or one user message (starts with `u-`). The reply block uses it as the page id `msg-<message_id>` so votes and panels point at that reply. |
+| Vote (Good/Bad) | One rating on one assistant reply, saved at once to `website\data\votes\votes.jsonl`. A Bad vote can add an optional reason chip and one optional text line. Votes are data for later training only; nothing trains by itself. |
+| Active vote | The one Good or Bad vote that counts for a reply now. A newer vote or a clear marks the older row `replaced: true` and keeps it as an audit row. |
+| Replaced row (audit row) | An old vote row kept in the vote file for history. It has `replaced: true`, `replaced_by` (the newer vote ID) and the newer row's `replaces` points back at it. |
+| Reason chip | A small toggle button in the Bad vote box: `wrong`, `ignored an instruction`, `too long`, `wrong tool`, `unsafe or refused` or `other`. A chip is optional. |
+| Memory panel | The folded box under a reply that lists the memory items the memory tools returned in that request: fact id, short text, score and why it was used, with Correct and Remove when the memory tools can do them. |
+| J-Space panel | The folded box under a reply that shows the J-Space workspace ID and the steps written or read in that request. |
+| Graph panel | The folded box under a reply that lists the graph notes (id, title, relation) and links (both titles and the relation word) the graph tools returned in that request. |
+| Disclosure button | A real page button that opens and closes a panel. It carries `aria-expanded` (true or false for screen readers) and `aria-controls` (the panel id); Enter and Space press it. The three reply panel buttons start with `aria-expanded="false"`. |
+| reply_details | The block in the `POST /api/chat` answer that holds the panel data: `memory` items and actions, `jspace` workspaces and steps, `graph` notes and links. It is empty when no tool ran. See [[Chat Model Choice Votes Panels]]. |

@@ -36,7 +36,13 @@ It serves the local static website from the website folder set in config/paths.j
   GET  /api/benchmarks/runs/<id> one saved benchmark run
   GET  /api/benchmarks/compare?base=<id>&fine=<id>  base vs fine-tuned scores
   POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark; /api/benchmarks/public/control pause or stop the public benchmark run going now; /api/benchmarks/diagnostic/run start or resume a diagnostic suite; /api/benchmarks/diagnostic/judge run the optional judge pass on a stored finished diagnostic run
-  POST /api/chat             chat through llama-swap 8080 with client-side tools
+  GET  /api/chat/list        recent saved chats (id, title, updated)
+  GET  /api/chat/history     saved messages for one chat (?chat_id=), its Auto pin and active votes
+  GET  /api/chat/votes/summary  active Good/Bad vote counts for the chat tab
+  POST /api/chat             chat through llama-swap 8080 with client-side tools (saves chat history; model auto or an id)
+  POST /api/chat/vote        one active Good/Bad vote per reply (older rows kept as audit)
+  POST /api/chat/pick-again  clear the pinned Auto model for one chat
+  POST /api/chat/memory/edit Correct or Remove one memory item through the memory tools
   POST /api/models/unload    proxied llama-swap unload-all control
   POST /admin/shutdown       stop the website service
 
@@ -55,8 +61,11 @@ import argparse
 import atexit
 import concurrent.futures
 import ctypes
+import hashlib
 import json
 import mimetypes
+import re
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -116,6 +125,222 @@ def load_prompts(path=None):
             and all(isinstance(x, str) and x.strip() for x in keywords[k]) for k in TOOL_KEYS):
         raise SystemExit("website prompts file must hold auto_keywords lists for memory, jspace and graph")
     return prompts, plain, keywords
+
+
+# ---------- Pass 97: Auto model rules, reply details, chat storage constants ----------
+
+VOTE_REASONS = ("wrong", "ignored an instruction", "too long", "wrong tool", "unsafe or refused", "other")
+CHAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+AUTO_CODE_WORD_RE = re.compile(
+    r"\b(debug|debugging|debugged|refactor|refactoring|refactored|compile|compiles|compiled|compiler|"
+    r"unit test|unit tests|error|errors|traceback|stack trace)\b", re.I)
+AUTO_FILE_PATH_RE = re.compile(
+    r"(?:\b[A-Za-z]:\\|(?<![\w/])\.{0,2}/)?[\w.-]+(?:[\\/][\w.-]+)+\.[A-Za-z0-9]{1,6}\b"
+    r"|\b[\w-]+\.(?:py|js|ts|tsx|jsx|json|jsonl|md|html|css|sh|cmd|bat|ps1|yaml|yml|toml|ini|cfg|"
+    r"txt|cs|cpp|cc|c|h|hpp|java|rs|go|sql|log|lua|rb|php|xml|svg)\b", re.I)
+AUTO_STACK_TRACE_RES = (
+    re.compile(r"traceback \(most recent call last\)", re.I),
+    re.compile(r'File "[^"\n]+", line \d+', re.I),
+    re.compile(r"(?m)^\s*at\s+[\w.$<>\[\]-]+\s*\("),
+)
+
+
+def auto_role_rule(message, history_chars=0, history_count=0, soft_limit=6000, history_cap=8):
+    """Deterministic Auto rule. Returns (role, why): role is coding, long or general."""
+    text = str(message or "")
+    if "```" in text:
+        return "coding", "the message has a code block"
+    if any(rx.search(text) for rx in AUTO_STACK_TRACE_RES):
+        return "coding", "the message has a stack trace"
+    if AUTO_FILE_PATH_RE.search(text):
+        return "coding", "the message has a file path"
+    hit = AUTO_CODE_WORD_RE.search(text)
+    if hit:
+        return "coding", f"the message has a coding word: {hit.group(1).lower()}"
+    prompt_chars = len(text) + max(0, int(history_chars or 0))
+    limit = int(soft_limit or 0)
+    if limit > 0 and prompt_chars > limit:
+        return "long", f"the message and history are {prompt_chars} characters, over the soft limit of {limit}"
+    cap = int(history_cap or 0)
+    if cap > 0 and int(history_count or 0) >= cap:
+        return "long", f"the chat history is at the cap of {cap} messages"
+    return "general", "the message has no coding signs and stays under the long-context limit"
+
+
+def empty_reply_details():
+    """Empty reply_details block. Panels stay hidden until a tool in this request returned items."""
+    return {
+        "memory": {"items": [], "actions": {"correct": False, "remove": False}},
+        "jspace": {"workspaces": [], "steps": [], "count": 0},
+        "graph": {"notes": [], "links": [], "count": 0},
+    }
+
+
+def _short_text(value, n=160):
+    s = str(value or "").replace("\r", " ").replace("\n", " ").strip()
+    return s if len(s) <= n else s[: n - 3] + "..."
+
+
+def _first_number(row, keys):
+    for k in keys:
+        v = row.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return round(float(v), 4)
+    return None
+
+
+def _jspace_workspace(details, ws):
+    for w in details["jspace"]["workspaces"]:
+        if w.get("id") == ws:
+            return w
+    w = {"id": ws, "task": ""}
+    details["jspace"]["workspaces"].append(w)
+    return w
+
+
+def _jspace_step(details, ws, n, text, source):
+    for s in details["jspace"]["steps"]:
+        if s.get("workspace") == ws and s.get("n") == n and s.get("text") == text:
+            if source not in s["source"]:
+                s["source"] = s["source"] + "+" + source
+            return
+    details["jspace"]["steps"].append({"workspace": ws, "n": n, "text": _short_text(text, 300), "source": source})
+
+
+def collect_reply_details(details, name, args, result):
+    """Add only what one tool call actually returned to the reply_details block (honest panels)."""
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        return
+    args = args if isinstance(args, dict) else {}
+    if name == "memory_search":
+        query = _short_text(args.get("query"), 80)
+        for row in result.get("results") or []:
+            if not isinstance(row, dict):
+                continue
+            fid = row.get("fact_id", row.get("id"))
+            if fid is None:
+                continue
+            rank = row.get("rank")
+            why = f'Found by memory_search for "{query}"' + (f" (rank {rank})" if rank is not None else "")
+            details["memory"]["items"].append({
+                "id": fid, "text": _short_text(row.get("text")),
+                "score": _first_number(row, ("rerank_score", "score", "relevance_score", "vector_score")),
+                "why": why,
+            })
+    elif name == "memory_get":
+        fact = result.get("fact")
+        if isinstance(fact, dict) and (fact.get("id") is not None or fact.get("fact_id") is not None):
+            details["memory"]["items"].append({
+                "id": fact.get("id", fact.get("fact_id")), "text": _short_text(fact.get("text")),
+                "score": None, "why": "Read by memory_get",
+            })
+    elif name == "memory_save":
+        rows = result.get("facts") if isinstance(result.get("facts"), list) else []
+        ids = result.get("fact_ids") if isinstance(result.get("fact_ids"), list) else []
+        for row in rows:
+            if isinstance(row, dict) and (row.get("id") is not None or row.get("fact_id") is not None):
+                details["memory"]["items"].append({
+                    "id": row.get("id", row.get("fact_id")), "text": _short_text(row.get("text")),
+                    "score": None, "why": "Saved by memory_save",
+                })
+        if not rows:
+            texts = args.get("facts") if isinstance(args.get("facts"), list) else []
+            for i, fid in enumerate(ids):
+                txt = texts[i] if i < len(texts) and isinstance(texts[i], str) else args.get("text")
+                details["memory"]["items"].append({
+                    "id": fid, "text": _short_text(txt), "score": None, "why": "Saved by memory_save",
+                })
+    elif name == "memory_update":
+        if result.get("fact_id") is not None:
+            details["memory"]["items"].append({
+                "id": result.get("fact_id"), "text": _short_text(result.get("text")),
+                "score": None, "why": "Updated by memory_update",
+            })
+    elif name == "jspace_open" and result.get("workspace"):
+        ws = str(result["workspace"])
+        _jspace_workspace(details, ws)["task"] = _short_text(result.get("task"), 200)
+    elif name == "jspace_write_step" and result.get("workspace") and isinstance(result.get("step"), dict):
+        ws = str(result["workspace"])
+        step = result["step"]
+        _jspace_step(details, ws, step.get("n"), step.get("text"), "written")
+    elif name == "jspace_read" and result.get("workspace"):
+        ws = str(result["workspace"])
+        w = _jspace_workspace(details, ws)
+        if result.get("task"):
+            w["task"] = _short_text(result.get("task"), 200)
+        for step in result.get("steps") or []:
+            if isinstance(step, dict):
+                _jspace_step(details, ws, step.get("n"), step.get("text"), "read")
+    elif name == "jspace_list":
+        for row in result.get("workspaces") or []:
+            if isinstance(row, dict) and row.get("workspace"):
+                w = _jspace_workspace(details, str(row["workspace"]))
+                w["task"] = _short_text(row.get("task"), 200)
+                if row.get("step_count") is not None:
+                    w["step_count"] = row.get("step_count")
+    elif name in ("graph_search", "graph_get"):
+        notes = details["graph"]["notes"]
+        links = details["graph"]["links"]
+        titles = {}
+        for n in result.get("notes") or []:
+            if not isinstance(n, dict) or n.get("id") is None:
+                continue
+            nid = str(n["id"])
+            title = str(n.get("title") or nid)
+            titles[nid] = title
+            dist = n.get("distance")
+            if n.get("via_graph") or (dist not in (None, 0)):
+                relation = f"linked note, {dist} hop(s) away" if dist is not None else "linked note"
+            else:
+                relation = "matched note"
+            if not any(x.get("id") == nid for x in notes):
+                notes.append({"id": nid, "title": title, "relation": relation})
+        for p in result.get("paths") or []:
+            if not isinstance(p, dict):
+                continue
+            nodes = p.get("nodes") or []
+            for i, e in enumerate(p.get("edges") or []):
+                if not isinstance(e, dict):
+                    continue
+                frm = str(e.get("from") or (nodes[i] if i < len(nodes) else ""))
+                to = str(e.get("to") or (nodes[i + 1] if i + 1 < len(nodes) else ""))
+                rel = str(e.get("relation") or "")
+                src_t = titles.get(frm, frm)
+                dst_t = titles.get(to, to)
+                if not any(x.get("source_id") == frm and x.get("target_id") == to and x.get("relation") == rel for x in links):
+                    links.append({"source_id": frm, "source": src_t, "target_id": to, "target": dst_t,
+                                  "relation": rel})
+        for s in result.get("seeds") or []:
+            if isinstance(s, dict) and s.get("id") is not None:
+                titles.setdefault(str(s["id"]), str(s.get("title") or s["id"]))
+    elif name == "graph_add_note" and result.get("id") is not None:
+        notes = details["graph"]["notes"]
+        nid = str(result["id"])
+        if not any(x.get("id") == nid for x in notes):
+            notes.append({"id": nid, "title": str(result.get("title") or nid), "relation": "note added"})
+    elif name == "graph_add_link" and isinstance(result.get("edge"), dict):
+        e = result["edge"]
+        links = details["graph"]["links"]
+        nid = (str(e.get("source") or e.get("source_title") or ""), str(e.get("target") or e.get("target_title") or ""),
+               str(e.get("relation") or ""))
+        if not any((x.get("source_id"), x.get("target_id"), x.get("relation")) == nid for x in links):
+            links.append({"source_id": nid[0], "source": str(e.get("source_title") or e.get("source") or nid[0]),
+                          "target_id": nid[1], "target": str(e.get("target_title") or e.get("target") or nid[1]),
+                          "relation": nid[2]})
+    elif name == "graph_update_note" and result.get("id") is not None:
+        notes = details["graph"]["notes"]
+        nid = str(result["id"])
+        title = str(result.get("title") or nid)
+        hit = next((x for x in notes if x.get("id") == nid), None)
+        if hit:
+            hit["title"] = title
+            hit["relation"] = "note updated"
+        else:
+            notes.append({"id": nid, "title": title, "relation": "note updated"})
+    if name.startswith("jspace"):
+        details["jspace"]["count"] = len(details["jspace"]["steps"]) or len(details["jspace"]["workspaces"])
+    if name.startswith("graph"):
+        details["graph"]["count"] = len(details["graph"]["notes"]) + len(details["graph"]["links"])
 
 
 class UpstreamDown(Exception):
@@ -1391,6 +1616,27 @@ class WebsiteService:
         if set(order) != set(TOOL_KEYS):
             raise SystemExit("website.json tool_precedence must list memory, jspace and graph once each")
         self.tool_precedence = order
+        # Pass 97: Auto model roles, context soft limit, saved chat folder and vote file (inside data_dir, never served).
+        self.auto_roles = {"general": self.chat_models[0], "coding": "bubba-4b-coding", "long": "bubba-4b-256k"}
+        auto_cfg = raw.get("auto")
+        if auto_cfg is not None:
+            if not isinstance(auto_cfg, dict):
+                raise SystemExit("website.json 'auto' must be an object with roles and context_soft_limit")
+            roles_in = auto_cfg.get("roles")
+            if not isinstance(roles_in, dict):
+                raise SystemExit("website.json auto.roles must hold general, coding and long model IDs")
+            for role in ("general", "coding", "long"):
+                val = roles_in.get(role)
+                if not isinstance(val, str) or not val.strip():
+                    raise SystemExit(f"website.json auto.roles.{role} must be a model ID")
+                self.auto_roles[role] = val.strip()
+        soft_in = auto_cfg.get("context_soft_limit", 6000) if isinstance(auto_cfg, dict) else 6000
+        if isinstance(soft_in, bool) or not isinstance(soft_in, int) or soft_in <= 0:
+            raise SystemExit(f"website.json auto.context_soft_limit must be a positive whole number, got {soft_in!r}")
+        self.auto_context_soft_limit = int(soft_in)
+        self.chat_dir = self.data_dir / "chat"
+        self.votes_file = self.data_dir / "votes" / "votes.jsonl"
+        self._chat_lock = threading.Lock()
         self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
         self._key_lock = threading.Lock()
         self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
@@ -1889,6 +2135,300 @@ class WebsiteService:
             raise UpstreamError(f"{SERVICE_LABEL[key]} /tools returned no tool schemas")
         return schemas
 
+    # ---------- Auto model choice (pass 97) ----------
+
+    def auto_route(self, chat_id, message, history, history_count):
+        """Pick one model for an Auto chat, or keep the model pinned on an earlier message.
+
+        Returns role, model, reason, pinned (True when kept) and fallback (True when the rule's model was missing).
+        """
+        pin = self.chat_pin(chat_id)
+        if pin and pin.get("model") in self.chat_models and pin.get("role") in self.auto_roles:
+            role = pin["role"]
+            return {"role": role, "model": pin["model"], "pinned": True, "fallback": False,
+                    "reason": f"Auto kept the {role} model for this chat: it was chosen on an earlier message."}
+        role, why = auto_role_rule(message, sum(len(h.get("content") or "") for h in history),
+                                   history_count, self.auto_context_soft_limit, self.max_history)
+        wanted = self.auto_roles.get(role) or ""
+        fallback = False
+        if wanted not in self.chat_models:
+            general = self.auto_roles.get("general") or ""
+            if general in self.chat_models:
+                reason = (f"Auto chose the general model instead: the {role} model {wanted} "
+                          f"is not in the chat_models list.")
+                model = general
+            else:
+                model = self.chat_models[0]
+                reason = (f"Auto chose the general model instead: the {role} model {wanted} and the general model "
+                          f"{general} are not in the chat_models list, so it used {model}.")
+            role, fallback = "general", True
+        else:
+            model = wanted
+            reason = f"Auto chose the {role} model: {why}."
+        return {"role": role, "model": model, "reason": reason, "pinned": False, "fallback": fallback}
+
+    def auto_general_model(self):
+        general = self.auto_roles.get("general") or ""
+        return general if general in self.chat_models else self.chat_models[0]
+
+    # ---------- saved chat history (pass 97) ----------
+
+    def _new_chat_id(self):
+        return f"chat-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+
+    def _check_chat_id(self, value, required=True):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            if required:
+                raise ValueError("chat_id is required")
+            return None
+        if not isinstance(value, str) or not CHAT_ID_RE.fullmatch(value.strip()):
+            raise ValueError("chat_id must be letters, numbers, dash or underscore (max 64 chars)")
+        return value.strip()
+
+    def _chat_path(self, chat_id):
+        return self.chat_dir / f"{chat_id}.jsonl"
+
+    def _read_chat_records(self, chat_id):
+        path = self._chat_path(chat_id)
+        if not path.is_file():
+            return []
+        out = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
+        return out
+
+    def _append_chat_record(self, chat_id, rec):
+        with self._chat_lock:
+            self.chat_dir.mkdir(parents=True, exist_ok=True)
+            rec["chat_id"] = chat_id
+            with open(self._chat_path(chat_id), "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    def _chat_pin_from(self, recs):
+        pin = None
+        for rec in recs:
+            if rec.get("type") == "pin":
+                pin = {"role": rec.get("role"), "model": rec.get("model"),
+                       "reason": rec.get("reason"), "created": rec.get("created")}
+            elif rec.get("type") == "unpin":
+                pin = None
+        return pin
+
+    def chat_pin(self, chat_id):
+        """Current Auto pin for one chat: the last pin record after the last unpin, or None."""
+        return self._chat_pin_from(self._read_chat_records(chat_id))
+
+    def _chat_messages(self, chat_id):
+        return [r for r in self._read_chat_records(chat_id) if r.get("type") == "message"]
+
+    def list_chats(self, limit=30):
+        """Recent saved chats: id, title (first user message), updated time and message count."""
+        chats = []
+        if self.chat_dir.is_dir():
+            for path in self.chat_dir.glob("*.jsonl"):
+                cid = path.stem
+                if not CHAT_ID_RE.fullmatch(cid):
+                    continue
+                try:
+                    recs = self._read_chat_records(cid)
+                except Exception:
+                    continue
+                msgs = [r for r in recs if r.get("type") == "message"]
+                if not msgs:
+                    continue
+                first_user = next((m for m in msgs if m.get("role") == "user"), msgs[0])
+                title = clip(str(first_user.get("content") or "New chat").replace("\n", " ").strip(), 60)
+                updated = max(str(m.get("created") or "") for m in msgs)
+                chats.append({"chat_id": cid, "title": title or "New chat", "updated": updated,
+                              "created": str(msgs[0].get("created") or ""), "message_count": len(msgs)})
+        chats.sort(key=lambda c: (c["updated"], c["chat_id"]), reverse=True)
+        return {"ok": True, "chats": chats[:max(1, int(limit))]}
+
+    def get_chat(self, chat_id):
+        """Saved messages for one chat, plus its Auto pin and active votes per reply."""
+        cid = self._check_chat_id(chat_id)
+        recs = self._read_chat_records(cid)
+        active = {}
+        for row in self._read_vote_rows():
+            if row.get("chat_id") == cid and row.get("message_id") and not row.get("replaced") \
+                    and row.get("value") in ("good", "bad"):
+                active[str(row["message_id"])] = {"value": row.get("value"), "reason": row.get("reason") or "",
+                                                   "comment": row.get("comment") or "", "vote_id": row.get("vote_id")}
+        messages = []
+        for rec in recs:
+            if rec.get("type") != "message":
+                continue
+            if rec.get("role") == "user":
+                messages.append({"role": "user", "content": rec.get("content") or "",
+                                 "message_id": rec.get("message_id"), "created": rec.get("created"),
+                                 "model_requested": rec.get("model_requested"),
+                                 "tool_requested": rec.get("tool_requested")})
+            elif rec.get("role") == "assistant":
+                item = dict(rec)
+                item["role"] = "assistant"
+                item["content"] = rec.get("reply") or ""
+                item["vote"] = active.get(str(rec.get("message_id")))
+                messages.append(item)
+        first_user = next((m for m in messages if m.get("role") == "user"), None)
+        title = clip(str((first_user or {}).get("content") or "New chat").replace("\n", " ").strip(), 60)
+        return {"ok": True, "chat_id": cid, "title": title or "New chat", "messages": messages,
+                "auto_pin": self._chat_pin_from(recs), "votes": active}
+
+    def chat_pick_again(self, body):
+        """Clear the pinned Auto model for one chat: the next Auto message picks again."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        cid = self._check_chat_id(body.get("chat_id"))
+        self._append_chat_record(cid, {"type": "unpin", "created": iso_now()})
+        self.log(f"chat pick_again chat={cid}")
+        return {"ok": True, "chat_id": cid, "auto_pin": None}
+
+    # ---------- votes (pass 97) ----------
+
+    def _read_vote_rows(self):
+        path = self.votes_file
+        if not path.is_file():
+            return []
+        rows = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+        return rows
+
+    def _write_vote_rows(self, rows):
+        self.votes_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.votes_file.with_suffix(".jsonl.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            for row in rows:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        os.replace(tmp, self.votes_file)
+
+    def votes_summary(self, tab="chat"):
+        """Active Good/Bad vote counts for the tab (one active vote per reply)."""
+        good = bad = 0
+        for row in self._read_vote_rows():
+            if tab and row.get("tab") != tab:
+                continue
+            if row.get("replaced") or row.get("value") not in ("good", "bad"):
+                continue
+            if row.get("value") == "good":
+                good += 1
+            else:
+                bad += 1
+        return {"ok": True, "tab": tab, "good": good, "bad": bad, "total": good + bad}
+
+    def vote(self, body):
+        """Save one Good/Bad vote (or clear) for a reply. Older rows for the reply stay as audit."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        cid = self._check_chat_id(body.get("chat_id"))
+        mid = body.get("message_id")
+        if not isinstance(mid, str) or not mid.strip() or len(mid.strip()) > 80:
+            raise ValueError("message_id is required")
+        mid = mid.strip()
+        value = body.get("value")
+        if value not in ("good", "bad", "clear"):
+            raise ValueError("value must be good, bad or clear")
+        reason = body.get("reason")
+        reason = reason.strip() if isinstance(reason, str) else ""
+        if reason and reason not in VOTE_REASONS:
+            raise ValueError("reason must be one of: " + ", ".join(VOTE_REASONS))
+        comment = body.get("comment")
+        comment = comment.strip() if isinstance(comment, str) else ""
+        if len(comment) > 1000:
+            raise ValueError("comment is too long (max 1000 chars)")
+        if value != "bad":
+            reason, comment = "", ""
+        with self._chat_lock:
+            rows = self._read_vote_rows()
+            now = iso_now()
+            vid = f"vote-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+            old = [r for r in rows if r.get("chat_id") == cid and r.get("message_id") == mid
+                   and not r.get("replaced") and r.get("value") in ("good", "bad")]
+            for r in old:
+                r["replaced"] = True
+                r["replaced_by"] = vid
+                r["updated"] = now
+            msgs = self._chat_messages(cid)
+            idx = next((i for i, m in enumerate(msgs)
+                        if m.get("message_id") == mid and m.get("role") == "assistant"), None)
+            asst = msgs[idx] if idx is not None else {}
+            prompt = ""
+            if idx is not None:
+                for j in range(idx - 1, -1, -1):
+                    if msgs[j].get("role") == "user":
+                        prompt = str(msgs[j].get("content") or "")
+                        break
+            response = str(asst.get("reply") or "")
+            usage = asst.get("usage_total") if isinstance(asst.get("usage_total"), dict) else {}
+            row = {
+                "vote_id": vid, "created": now, "updated": now, "user": "owner",
+                "value": value, "reason": reason, "comment": comment, "tab": "chat",
+                "chat_id": cid, "message_id": mid,
+                "prompt_snapshot": prompt, "response_snapshot": response,
+                "prompt_hash": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                "response_hash": hashlib.sha256(response.encode("utf-8")).hexdigest(),
+                "model_id": asst.get("model"), "route_reason": asst.get("route_reason"),
+                "sampling": {"temperature": 0, "seed": 42},
+                "tokens": usage.get("total_tokens"), "elapsed": asst.get("elapsed_s"),
+                "export_state": "none",
+                "replaces": old[0].get("vote_id") if old else None,
+                "replaced": False, "replaced_by": None,
+                "active": value in ("good", "bad"),
+            }
+            rows.append(row)
+            self._write_vote_rows(rows)
+        self.log(f"chat vote chat={cid} message={mid} value={value} reason={reason!r}")
+        return {"ok": True, "vote": row, "summary": self.votes_summary("chat")}
+
+    # ---------- memory item actions (pass 97) ----------
+
+    def memory_edit(self, body):
+        """Correct or Remove one memory item through the existing memory tools."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        action = body.get("action")
+        if action not in ("update", "delete"):
+            raise ValueError("action must be update or delete")
+        fid = body.get("fact_id")
+        if isinstance(fid, bool):
+            raise ValueError("fact_id must be a whole number")
+        try:
+            fid_i = int(fid)
+        except Exception:
+            raise ValueError("fact_id must be a whole number")
+        payload = {"fact_id": fid_i}
+        name = "memory_update" if action == "update" else "memory_delete"
+        if action == "update":
+            text = body.get("text")
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("text is required to correct a memory item")
+            payload["text"] = text.strip()
+        base = self.upstreams["memory"]
+        res = http_json("POST", base + "/tools/" + name, payload, timeout=180)
+        if res["status"] is None:
+            raise UpstreamDown(f"memory service is not running at {base} ({res['error']})")
+        out = res["body"] if isinstance(res["body"], dict) else {"ok": False, "error": clip(res["body"], 200)}
+        self.log(f"chat memory {action} fact_id={fid_i} http={res['status']} ok={out.get('ok')}")
+        if res["status"] != 200 or out.get("ok") is not True:
+            raise UpstreamError(f"memory {name} failed: {out.get('error') or ('HTTP ' + str(res['status']))}")
+        return {"ok": True, "action": action, "fact_id": fid_i, "result": out}
+
     # ---------- chat with client-side tool loop ----------
 
     def chat(self, body):
@@ -1900,9 +2440,12 @@ class WebsiteService:
         message = message.strip()
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
-        model = str(body.get("model") or self.chat_models[0]).strip()
-        if model not in self.chat_models:
-            raise ValueError(f"model {model!r} is not in the website chat_models list: {', '.join(self.chat_models)}")
+        chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
+        model_in = body.get("model")
+        model_requested = str(model_in).strip() if model_in not in (None, "") else self.chat_models[0]
+        if model_requested != "auto" and model_requested not in self.chat_models:
+            raise ValueError(f"model {model_requested!r} is not in the website chat_models list: "
+                             f"use auto or one of: {', '.join(self.chat_models)}")
         thinking = norm_bool(body.get("thinking"), False)
         max_tokens_in = body.get("max_tokens")
         if max_tokens_in is None:
@@ -1913,6 +2456,7 @@ class WebsiteService:
             max_tokens = int(max_tokens_in)
         history_in = body.get("history")
         history = []
+        history_count = 0
         if isinstance(history_in, list):
             for item in history_in:
                 if not isinstance(item, dict):
@@ -1921,6 +2465,7 @@ class WebsiteService:
                 content = item.get("content")
                 if role in ("user", "assistant") and isinstance(content, str) and content.strip():
                     history.append({"role": role, "content": clip(content.strip(), 4000)})
+                    history_count += 1
         history = history[-self.max_history:] if self.max_history > 0 else []
 
         sel = self.select_tools(body, message)
@@ -1940,6 +2485,25 @@ class WebsiteService:
             raise UpstreamDown(f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
                                f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
 
+        route_role = None
+        route_reason = None
+        route_pinned = False
+        auto_fallback = False
+        sampling = {"temperature": 0, "seed": 42}
+        if model_requested == "auto":
+            route = self.auto_route(chat_id, message, history, history_count)
+            model = route["model"]
+            route_role = route["role"]
+            route_reason = route["reason"]
+            route_pinned = bool(route["pinned"])
+            auto_fallback = bool(route["fallback"])
+            if not route_pinned:
+                self._append_chat_record(chat_id, {"type": "pin", "created": iso_now(), "role": route_role,
+                                                   "model": model, "reason": route_reason})
+        else:
+            model = model_requested
+        route_model = model
+
         key = sel["selected"]
         tools = []
         tool_paths = {}
@@ -1958,10 +2522,16 @@ class WebsiteService:
             system_prompt = self.plain_system
 
         messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
+        user_message_id = f"u-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+        self._append_chat_record(chat_id, {"type": "message", "role": "user", "message_id": user_message_id,
+                                           "created": iso_now(), "content": message,
+                                           "model_requested": model_requested, "tool_requested": sel["requested"],
+                                           "thinking": bool(thinking)})
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []
         tool_events = []
+        reply_details = empty_reply_details()
         usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         final_content = None
         max_rounds_reached = False
@@ -1982,6 +2552,22 @@ class WebsiteService:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
             res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s, headers=hd)
+            if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
+                    and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
+                old_role, old_model = route_role, route_model
+                fallback = self.auto_general_model()
+                detail = clip(res["body"], 160)
+                model = fallback
+                route_model = fallback
+                route_role = "general"
+                auto_fallback = True
+                route_reason = (f"Auto fell back to the general model: the {old_role} model {old_model} "
+                                f"failed to load ({detail}).")
+                self._append_chat_record(chat_id, {"type": "pin", "created": iso_now(), "role": route_role,
+                                                   "model": model, "reason": route_reason})
+                payload["model"] = model
+                self.log(f"chat auto fallback old={old_model} new={model} chat={chat_id}")
+                res = http_json("POST", model_url, payload, timeout=self.chat_timeout_s, headers=hd)
             if res["status"] is None:
                 raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({res['error']})")
             if res["status"] == 401:
@@ -2041,6 +2627,11 @@ class WebsiteService:
                           "ok": tool_result.get("ok") if isinstance(tool_result, dict) else None,
                           "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
                 tool_events.append(ev)
+                if isinstance(tool_result, dict) and tool_result.get("ok") is True:
+                    try:
+                        collect_reply_details(reply_details, name, args, tool_result)
+                    except Exception as e:
+                        self.log(f"chat reply_details error tool={name}: {type(e).__name__}: {e}")
                 messages.append({"role": "tool", "tool_call_id": call_id,
                                  "content": clip(json.dumps(tool_result, ensure_ascii=False), 8000)})
             rounds.append(rd)
@@ -2051,11 +2642,19 @@ class WebsiteService:
                 final_content = "I stopped after the maximum number of tool rounds without a final answer."
 
         elapsed = round(time.perf_counter() - t0, 3)
+        attached = [t["function"]["name"] for t in tools]
+        if "memory_update" in attached and "memory_delete" in attached:
+            reply_details["memory"]["actions"] = {"correct": True, "remove": True}
+        assistant_message_id = f"m-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
         out = {
-            "ok": True, "reply": final_content or "", "model": model,
+            "ok": True, "reply": final_content or "", "model": route_model,
+            "chat_id": chat_id, "user_message_id": user_message_id, "message_id": assistant_message_id,
+            "model_requested": model_requested, "route_model": route_model,
+            "route_reason": route_reason, "route_role": route_role, "route_pinned": route_pinned,
+            "auto_fallback": auto_fallback, "auto_pin": self.chat_pin(chat_id),
             "tool_requested": sel["requested"], "tool_service": key,
             "tool_note": sel["note"], "auto_reason": sel["auto_reason"],
-            "tools_attached": [t["function"]["name"] for t in tools],
+            "tools_attached": attached,
             "tool_calls": tool_events, "rounds": rounds,
             "round_count": len(rounds), "tool_call_count": len(tool_events),
             "max_rounds_reached": max_rounds_reached,
@@ -2063,9 +2662,24 @@ class WebsiteService:
             "max_tokens": max_tokens, "max_tool_rounds": self.max_tool_rounds,
             "usage_total": usage_total, "session": session,
             "started": started_at, "finished": now_str(),
+            "sampling": sampling, "reply_details": reply_details,
         }
-        self.log(f"chat model={model} tool={key or 'none'} requested={sel['requested']!r} "
-                 f"tools_called={[e['name'] for e in tool_events]} rounds={len(rounds)} elapsed_s={elapsed}")
+        self._append_chat_record(chat_id, {
+            "type": "message", "role": "assistant", "message_id": assistant_message_id,
+            "created": now_str(), "reply": out["reply"], "model": route_model,
+            "model_requested": model_requested, "route_reason": route_reason, "route_role": route_role,
+            "route_pinned": route_pinned, "auto_fallback": auto_fallback,
+            "tool_requested": sel["requested"], "tool_service": key, "tool_note": sel["note"],
+            "auto_reason": sel["auto_reason"], "tools_attached": attached,
+            "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
+            "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
+            "elapsed_s": elapsed, "thinking": bool(thinking), "max_tokens": max_tokens,
+            "usage_total": usage_total, "session": session, "started": started_at,
+            "finished": out["finished"], "sampling": sampling, "reply_details": reply_details,
+        })
+        self.log(f"chat chat={chat_id} model={route_model} requested={model_requested} tool={key or 'none'} "
+                 f"tools_called={[e['name'] for e in tool_events]} rounds={len(rounds)} elapsed_s={elapsed}"
+                 + (f" route={route_reason}" if route_reason else ""))
         return out
 
     # ---------- model unload control ----------
@@ -2515,6 +3129,16 @@ def make_handler(service):
                 elif path == "/api/graph":
                     g = service.read_graph()
                     self._send_json(200 if g.get("ok") else 500, g, action="graph_read")
+                elif path == "/api/chat/list":
+                    self._send_json(200, service.list_chats(), action="chat_list")
+                elif path == "/api/chat/history":
+                    q = parse_qs(query)
+                    wanted = (q.get("chat_id") or [None])[0]
+                    self._send_json(200, service.get_chat(wanted), action="chat_history")
+                elif path == "/api/chat/votes/summary":
+                    q = parse_qs(query)
+                    tab = (q.get("tab") or ["chat"])[0] or "chat"
+                    self._send_json(200, service.votes_summary(tab), action="chat_votes_summary")
                 elif path == "/api/config":
                     self._send_json(200, {"ok": True, "website": service.website_info(),
                                           "graph_database": str(service.graph_db)}, action="config")
@@ -2581,7 +3205,9 @@ def make_handler(service):
                                       "/api/benchmarks/diagnostic", "/api/benchmarks/diagnostic/run",
                                       "/api/benchmarks/diagnostic/judge",
                                       "/api/benchmarks/run",
-                                      "/api/chat", "/api/models/unload",
+                                      "/api/chat", "/api/chat/list", "/api/chat/history",
+                                      "/api/chat/votes/summary", "/api/chat/vote", "/api/chat/pick-again",
+                                      "/api/chat/memory/edit", "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
                                       "/api/llama-swap/stop", "/api/llama-swap/key",
                                       "/api/llama-swap/key/new", "/api/site/kill", "/admin/shutdown"],
@@ -2639,8 +3265,18 @@ def make_handler(service):
                     res = service.chat(body)
                     extra = {"tool_service": res.get("tool_service"),
                              "tool_calls": res.get("tool_call_count"),
-                             "elapsed_s": res.get("elapsed_s")}
+                             "elapsed_s": res.get("elapsed_s"),
+                             "chat_id": res.get("chat_id"), "route_model": res.get("route_model")}
                     self._send_json(200, res, action=action, extra=extra)
+                elif path == "/api/chat/vote":
+                    action = "chat_vote"
+                    self._send_json(200, service.vote(body), action=action)
+                elif path == "/api/chat/pick-again":
+                    action = "chat_pick_again"
+                    self._send_json(200, service.chat_pick_again(body), action=action)
+                elif path == "/api/chat/memory/edit":
+                    action = "chat_memory_edit"
+                    self._send_json(200, service.memory_edit(body), action=action)
                 elif path == "/api/models/unload":
                     action = "unload_models"
                     unload = service.unload_models()

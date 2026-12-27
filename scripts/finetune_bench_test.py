@@ -14002,6 +14002,492 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 except Exception:
                     pass
 
+        # 13. Pass 97: Auto model choice, saved chat history, votes, reply panels
+        _p97 = TEST_DIR / "pass97"
+        if _p97.exists():
+            shutil.rmtree(_p97, ignore_errors=True)
+        _p97.mkdir(parents=True, exist_ok=True)
+        (_p97 / "auth").mkdir(parents=True, exist_ok=True)
+        _s97 = []
+        _svc97 = None
+        try:
+            _p97_swap_state = {"fail_coding": False, "calls": [], "mem_update": None, "mem_delete": None}
+            _p97_models = ("bubba-4b", "bubba-4b-256k", "bubba-4b-coding", "bubba-9b", "bubba-9b-long")
+
+            class _Swap97Handler(http.server.BaseHTTPRequestHandler):
+                state = _p97_swap_state
+                models = _p97_models
+
+                def log_message(self, *a):
+                    return
+
+                def _send(self, code, obj):
+                    raw = json.dumps(obj).encode("utf-8")
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+
+                def do_GET(self):
+                    if self.path == "/health":
+                        self._send(200, {"status": "ok"})
+                    elif self.path == "/running":
+                        self._send(200, {"running": []})
+                    elif self.path == "/v1/models":
+                        self._send(200, {"object": "list", "data": [{"id": m} for m in self.models]})
+                    else:
+                        self._send(404, {"error": "not found"})
+
+                def do_POST(self):
+                    n = int(self.headers.get("Content-Length") or 0)
+                    body = {}
+                    if n:
+                        try:
+                            body = json.loads(self.rfile.read(n).decode("utf-8"))
+                        except Exception:
+                            body = {}
+                    if self.path != "/v1/chat/completions":
+                        self._send(404, {"error": "not found"})
+                        return
+                    model = body.get("model")
+                    msgs = body.get("messages") or []
+                    tools = body.get("tools") or []
+                    names = [((t.get("function") or {}).get("name")) for t in tools if isinstance(t, dict)]
+                    self.state["calls"].append(model)
+                    if len(self.state["calls"]) > 40:
+                        del self.state["calls"][:-40]
+                    if self.state["fail_coding"] and model == "bubba-4b-coding":
+                        self._send(500, {"error": "failed to load model bubba-4b-coding"})
+                        return
+                    tool_count = sum(1 for m in msgs if isinstance(m, dict) and m.get("role") == "tool")
+                    timings = {"predicted_n": 6, "prompt_n": 12}
+                    usage = {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18}
+
+                    def call(name, args):
+                        return {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": [
+                            {"id": "call_97", "type": "function",
+                             "function": {"name": name, "arguments": json.dumps(args)}}]}}],
+                            "timings": timings, "usage": usage}
+
+                    def answer(text):
+                        return {"choices": [{"message": {"role": "assistant", "content": text}}],
+                                "timings": timings, "usage": usage}
+
+                    if "memory_search" in names:
+                        if tool_count == 0:
+                            self._send(200, call("memory_search", {"query": "What is the launch code?"}))
+                        else:
+                            self._send(200, answer("The launch code is cedar-42."))
+                        return
+                    if "jspace_open" in names:
+                        if tool_count == 0:
+                            self._send(200, call("jspace_open", {"task": "Plan a small workshop"}))
+                        elif tool_count == 1:
+                            self._send(200, call("jspace_write_step", {"workspace": "ws-97", "text": "Oak Room holds 30 people"}))
+                        else:
+                            self._send(200, answer("Saved: Oak Room holds 30 people."))
+                        return
+                    if "graph_search" in names:
+                        if tool_count == 0:
+                            self._send(200, call("graph_search", {"query": "orchid room", "hops": 2}))
+                        else:
+                            self._send(200, answer("Orchid Room links to Cabinet 9."))
+                        return
+                    self._send(200, answer("Plain answer."))
+
+            class _Mem97Handler(FakeToolHandler):
+                service = "bubba-memory-97"
+                state = _p97_swap_state
+
+                def tool_names(self):
+                    return ["memory_save", "memory_search", "memory_get", "memory_update", "memory_delete"]
+
+                def handle_tool(self, name, body):
+                    if name == "memory_search":
+                        return {"ok": True, "results": [
+                            {"rank": 1, "fact_id": 7, "text": "The launch code is cedar-42.", "rerank_score": 0.91},
+                            {"rank": 2, "fact_id": 8, "text": "The spare key is under the blue pot."}],
+                            "policy": {"device": "cpu"}}
+                    if name == "memory_update":
+                        self.state["mem_update"] = dict(body)
+                        return {"ok": True, "updated": True, "fact_id": body.get("fact_id"), "text": body.get("text")}
+                    if name == "memory_delete":
+                        self.state["mem_delete"] = dict(body)
+                        return {"ok": True, "deleted": True, "fact_id": body.get("fact_id")}
+                    return {"ok": False, "error": f"unknown tool {name}"}
+
+            class _Js97Handler(FakeToolHandler):
+                service = "bubba-jspace-97"
+
+                def tool_names(self):
+                    return ["jspace_open", "jspace_write_step", "jspace_read", "jspace_list"]
+
+                def handle_tool(self, name, body):
+                    if name == "jspace_open":
+                        return {"ok": True, "workspace": "ws-97", "task": body.get("task"), "steps": [], "step_count": 0}
+                    if name == "jspace_write_step":
+                        return {"ok": True, "workspace": "ws-97", "step": {"n": 1, "text": body.get("text"), "ts": "t"}, "step_count": 1}
+                    if name == "jspace_read":
+                        return {"ok": True, "workspace": "ws-97", "task": "Plan a small workshop",
+                                "steps": [{"n": 1, "text": "Oak Room holds 30 people"}], "step_count": 1}
+                    return {"ok": True, "count": 1, "workspaces": [{"workspace": "ws-97", "task": "Plan a small workshop", "step_count": 1}]}
+
+            class _Gr97Handler(FakeToolHandler):
+                service = "bubba-graph-97"
+
+                def tool_names(self):
+                    return ["graph_search", "graph_get", "graph_add_note", "graph_add_link"]
+
+                def handle_tool(self, name, body):
+                    if name == "graph_search":
+                        return {"ok": True, "query": body.get("query"), "hops": 2,
+                                "seeds": [{"id": "orchid-room", "title": "Orchid Room", "score": 7}],
+                                "notes": [
+                                    {"id": "orchid-room", "title": "Orchid Room", "text": "The orchid room.", "distance": 0, "via_graph": False},
+                                    {"id": "hidden-store", "title": "Hidden store", "text": "The hidden store.", "distance": 1, "via_graph": True},
+                                    {"id": "cabinet-9", "title": "Cabinet 9", "text": "The cabinet.", "distance": 2, "via_graph": True}],
+                                "paths": [{"seed_id": "orchid-room", "display": "Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9",
+                                           "nodes": ["orchid-room", "hidden-store", "cabinet-9"],
+                                           "edges": [{"from": "orchid-room", "to": "hidden-store", "relation": "keeps", "direction": "forward"},
+                                                     {"from": "hidden-store", "to": "cabinet-9", "relation": "located_in", "direction": "forward"}]}],
+                                "best_path": {"display": "Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9"},
+                                "context": "x"}
+                    return {"ok": True}
+
+            _swap97_srv, _swap97_url = start_fake_server(_Swap97Handler)
+            _mem97_srv, _mem97_url = start_fake_server(_Mem97Handler)
+            _js97_srv, _js97_url = start_fake_server(_Js97Handler)
+            _gr97_srv, _gr97_url = start_fake_server(_Gr97Handler)
+            _s97 += [_swap97_srv, _mem97_srv, _js97_srv, _gr97_srv]
+            _site97_port = pick_port()
+            _cfg97 = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+            _cfg97["service"]["port"] = _site97_port
+            _cfg97["service"]["data_dir"] = str(_p97 / "data")
+            _cfg97["service"]["log_file"] = str(_p97 / "site.log")
+            _cfg97["service"]["request_log"] = str(_p97 / "site-requests.jsonl")
+            _cfg97_path = _p97 / "site.json"
+            _cfg97_path.write_text(json.dumps(_cfg97, indent=2), encoding="utf-8")
+            _svc97 = web.WebsiteService(_cfg97_path, data_dir=str(_p97 / "data"),
+                                        log_file=str(_p97 / "site.log"),
+                                        request_log=str(_p97 / "site-requests.jsonl"))
+            _svc97.auth_dir = _p97 / "auth"
+            _svc97.upstreams["llama_swap"] = _swap97_url
+            _svc97.upstreams["memory"] = _mem97_url
+            _svc97.upstreams["jspace"] = _js97_url
+            _svc97.upstreams["graph"] = _gr97_url
+            _srv97 = sg.LocalHTTPServer(("127.0.0.1", _site97_port), web.make_handler(_svc97))
+            _srv97.daemon_threads = True
+            threading.Thread(target=_srv97.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+            _s97.append(_srv97)
+            _c97 = Client(_site97_port)
+
+            # 97a. Auto rule choice per rule (pure rules): general, coding (block, path, stack trace, word), long (size, history cap).
+            _rule = web.auto_role_rule
+            _r_gen = _rule("Write a short greeting for a new neighbour")
+            _r_code = _rule("Here is my function:\n```python\nprint(1)\n```")
+            _r_path = _rule("Please open scripts/website_service.py and tell me what it does")
+            _r_trace = _rule('Traceback (most recent call last):\n  File "app.py", line 4, in <module>\n    main()')
+            _r_word = _rule("Please debug my loop counting the votes")
+            _r_long = _rule("word " * 200, soft_limit=500)
+            _r_hist = _rule("hello", history_chars=10, history_count=8, history_cap=8)
+            ck("p97_auto_rule_choice", _r_gen[0] == "general" and _r_code == ("coding", "the message has a code block")
+               and _r_path[0] == "coding" and "file path" in _r_path[1]
+               and _r_trace[0] == "coding" and "stack trace" in _r_trace[1]
+               and _r_word[0] == "coding" and "debug" in _r_word[1]
+               and _r_long[0] == "long" and "soft limit" in _r_long[1]
+               and _r_hist[0] == "long" and "cap" in _r_hist[1],
+               {"gen": _r_gen, "code": _r_code, "path": _r_path, "trace": _r_trace, "word": _r_word,
+                "long": _r_long, "hist": _r_hist})
+            ck("p97_auto_config_block", _svc97.auto_roles == {"general": "bubba-4b", "coding": "bubba-4b-coding", "long": "bubba-4b-256k"}
+               and _svc97.auto_context_soft_limit == 6000
+               and _cfg97.get("auto", {}).get("context_soft_limit") == 6000,
+               {"roles": _svc97.auto_roles, "limit": _svc97.auto_context_soft_limit})
+
+            # 97b. First Auto message picks coding and says why; second message keeps the same model.
+            _st, _h1 = _c97.req("POST", "/api/chat", {"message": "Please debug this error in my loop", "model": "auto", "tool": "none", "thinking": False})
+            _chat_id = (_h1 or {}).get("chat_id")
+            _st2, _h2 = _c97.req("POST", "/api/chat", {"message": "Write a short greeting for a new neighbour", "model": "auto", "tool": "none",
+                                                       "thinking": False, "chat_id": _chat_id,
+                                                       "history": [{"role": "user", "content": "Please debug this error in my loop"},
+                                                                   {"role": "assistant", "content": (_h1 or {}).get("reply", "")}]})
+            ck("p97_auto_first_pick_and_keep", _st == 200 and _h1.get("model") == "bubba-4b-coding" and _h1.get("route_model") == "bubba-4b-coding"
+               and _h1.get("route_role") == "coding"
+               and _h1.get("route_reason", "").startswith("Auto chose the coding model: the message has a coding word")
+               and _h1.get("model_requested") == "auto" and bool(_h1.get("message_id")) and bool(_chat_id)
+               and (_h1.get("auto_pin") or {}).get("model") == "bubba-4b-coding"
+               and _h1.get("sampling") == {"temperature": 0, "seed": 42}
+               and _st2 == 200 and _h2.get("model") == "bubba-4b-coding" and _h2.get("route_model") == "bubba-4b-coding"
+               and _h2.get("route_pinned") is True and "Auto kept the coding model" in _h2.get("route_reason", "")
+               and _h2.get("chat_id") == _chat_id,
+               {"h1": {k: _h1.get(k) for k in ("model", "route_reason", "route_role", "chat_id")},
+                "h2": {k: _h2.get(k) for k in ("model", "route_reason", "route_pinned")}})
+
+            # 97c. Pick again clears the pinned choice; the next short message picks general.
+            _st, _pk = _c97.req("POST", "/api/chat/pick-again", {"chat_id": _chat_id})
+            _st2, _h3 = _c97.req("POST", "/api/chat", {"message": "Write a short greeting for a new neighbour", "model": "auto",
+                                                       "tool": "none", "thinking": False, "chat_id": _chat_id})
+            ck("p97_pick_again_clears_pin_and_picks_general", _st == 200 and _pk.get("ok") is True and _pk.get("auto_pin") is None
+               and _st2 == 200 and _h3.get("model") == "bubba-4b" and _h3.get("route_role") == "general"
+               and _h3.get("route_pinned") is False and _h3.get("route_reason", "").startswith("Auto chose the general model")
+               and (_svc97.chat_pin(_chat_id) or {}).get("model") == "bubba-4b",
+               {"pk": _pk, "h3": {k: _h3.get(k) for k in ("model", "route_reason", "route_pinned")}})
+
+            # 97d. Long rule over HTTP: prompt over the soft limit, and history at the cap (fresh chats).
+            _st, _h4 = _c97.req("POST", "/api/chat", {"message": "Tell me a story. " + ("detail " * 900), "model": "auto", "tool": "none"})
+            _st2, _h5 = _c97.req("POST", "/api/chat", {"message": "hello", "model": "auto", "tool": "none",
+                                                       "history": [{"role": "user", "content": "m"} if i % 2 == 0 else {"role": "assistant", "content": "r"} for i in range(8)]})
+            ck("p97_auto_long_by_size_and_history_cap", _st == 200 and _h4.get("model") == "bubba-4b-256k" and _h4.get("route_role") == "long"
+               and "soft limit" in _h4.get("route_reason", "") and _st2 == 200 and _h5.get("model") == "bubba-4b-256k"
+               and "at the cap" in _h5.get("route_reason", ""),
+               {"h4": _h4.get("route_reason"), "h5": _h5.get("route_reason")})
+
+            # 97e. Missing role model falls back to general and says so.
+            _cfg97b = json.loads(json.dumps(_cfg97))
+            _cfg97b["auto"]["roles"]["coding"] = "bubba-missing-coding"
+            _cfg97b_path = _p97 / "site-missing.json"
+            _cfg97b_path.write_text(json.dumps(_cfg97b, indent=2), encoding="utf-8")
+            _svc97b = web.WebsiteService(_cfg97b_path, data_dir=str(_p97 / "data2"),
+                                         log_file=str(_p97 / "site2.log"), request_log=str(_p97 / "site2-req.jsonl"))
+            _svc97b.auth_dir = _p97 / "auth"
+            _svc97b.upstreams["llama_swap"] = _swap97_url
+            _fb = _svc97b.chat({"message": "Please debug this loop", "model": "auto", "tool": "none"})
+            ck("p97_auto_fallback_missing_role_model_to_general", _fb.get("model") == "bubba-4b" and _fb.get("route_model") == "bubba-4b"
+               and _fb.get("route_role") == "general" and _fb.get("auto_fallback") is True
+               and "not in the chat_models list" in _fb.get("route_reason", "")
+               and "general model instead" in _fb.get("route_reason", ""),
+               {"reason": _fb.get("route_reason"), "model": _fb.get("model")})
+
+            # 97f. Load error falls back to general and says so; the pin moves to general.
+            _Swap97Handler.state["fail_coding"] = True
+            _st, _h6 = _c97.req("POST", "/api/chat", {"message": "Please refactor this function", "model": "auto", "tool": "none"})
+            _Swap97Handler.state["fail_coding"] = False
+            ck("p97_auto_load_error_falls_back_to_general", _st == 200 and _h6.get("model") == "bubba-4b"
+               and _h6.get("route_model") == "bubba-4b" and _h6.get("route_role") == "general"
+               and _h6.get("auto_fallback") is True and _h6.get("reply") == "Plain answer."
+               and "fell back to the general model" in _h6.get("route_reason", "")
+               and "failed to load" in _h6.get("route_reason", "")
+               and "bubba-4b-coding" in _h6.get("route_reason", "")
+               and (_h6.get("auto_pin") or {}).get("model") == "bubba-4b",
+               {"reason": _h6.get("route_reason"), "reply": _h6.get("reply"), "status": _st})
+
+            # 97g. reply_details built from real tool results only; plain chat is empty.
+            _st, _hm = _c97.req("POST", "/api/chat", {"message": "What is the launch code?", "model": "bubba-4b", "tool": "memory"})
+            _rdm = (_hm or {}).get("reply_details") or {}
+            _mitems = ((_rdm.get("memory") or {}).get("items") or [])
+            _st, _hp = _c97.req("POST", "/api/chat", {"message": "Say hello", "model": "bubba-4b", "tool": "none"})
+            _rdp = (_hp or {}).get("reply_details") or {}
+            _st, _hj = _c97.req("POST", "/api/chat", {"message": "Plan a small workshop", "model": "bubba-4b", "tool": "jspace"})
+            _rdj = (_hj or {}).get("reply_details") or {}
+            _st, _hg = _c97.req("POST", "/api/chat", {"message": "Where is the orchid room?", "model": "bubba-4b", "tool": "graph"})
+            _rdg = (_hg or {}).get("reply_details") or {}
+            ck("p97_pinned_model_and_no_tools_still_work", _hp.get("model") == "bubba-4b" and _hp.get("model_requested") == "bubba-4b"
+               and _hp.get("tool_service") is None and _hp.get("tool_call_count") == 0 and _hp.get("reply") == "Plain answer."
+               and _hp.get("route_reason") is None and _hp.get("route_model") == "bubba-4b",
+               {"model": _hp.get("model"), "tool": _hp.get("tool_service")})
+            ck("p97_reply_details_memory_items_and_actions", len(_mitems) == 2
+               and _mitems[0].get("id") == 7 and _mitems[0].get("text") == "The launch code is cedar-42."
+               and abs(float(_mitems[0].get("score")) - 0.91) < 0.001 and _mitems[1].get("score") is None
+               and "memory_search" in _mitems[0].get("why", "") and "rank 1" in _mitems[0].get("why", "")
+               and (_rdm.get("memory") or {}).get("actions") == {"correct": True, "remove": True}
+               and _hm.get("tool_service") == "memory" and _hm.get("tool_call_count") == 1,
+               {"items": _mitems, "actions": (_rdm.get("memory") or {}).get("actions")})
+            ck("p97_reply_details_empty_without_tools", (_rdp.get("memory") or {}).get("items") == []
+               and ((_rdp.get("jspace") or {}).get("count") or 0) == 0 and ((_rdp.get("graph") or {}).get("count") or 0) == 0
+               and ((_rdp.get("jspace") or {}).get("steps") or []) == [] and ((_rdp.get("graph") or {}).get("notes") or []) == []
+               and (_rdp.get("memory") or {}).get("actions") == {"correct": False, "remove": False}
+               and (_hp.get("tool_calls") or []) == [], {"rd": _rdp})
+            _jsteps = (_rdj.get("jspace") or {}).get("steps") or []
+            _jws = (_rdj.get("jspace") or {}).get("workspaces") or []
+            ck("p97_reply_details_jspace_workspace_and_steps", (_rdj.get("jspace") or {}).get("count") == 1
+               and len(_jws) == 1 and _jws[0].get("id") == "ws-97" and _jws[0].get("task") == "Plan a small workshop"
+               and len(_jsteps) == 1 and _jsteps[0].get("n") == 1 and _jsteps[0].get("text") == "Oak Room holds 30 people"
+               and _jsteps[0].get("source") == "written" and _jsteps[0].get("workspace") == "ws-97",
+               {"jspace": _rdj.get("jspace")})
+            _gnotes = (_rdg.get("graph") or {}).get("notes") or []
+            _gl = (_rdg.get("graph") or {}).get("links") or []
+            ck("p97_reply_details_graph_notes_and_links", (_rdg.get("graph") or {}).get("count") == 5
+               and len(_gnotes) == 3 and _gnotes[0].get("id") == "orchid-room" and _gnotes[0].get("title") == "Orchid Room"
+               and _gnotes[0].get("relation") == "matched note" and _gnotes[1].get("id") == "hidden-store"
+               and "1 hop" in _gnotes[1].get("relation", "") and _gnotes[2].get("id") == "cabinet-9"
+               and "2 hop" in _gnotes[2].get("relation", "")
+               and len(_gl) == 2 and _gl[0].get("source") == "Orchid Room" and _gl[0].get("relation") == "keeps"
+               and _gl[0].get("target") == "Hidden store" and _gl[1].get("relation") == "located_in"
+               and _gl[1].get("target") == "Cabinet 9", {"notes": _gnotes, "links": _gl})
+            _st, _mu = _c97.req("POST", "/api/chat/memory/edit", {"action": "update", "fact_id": 7, "text": "The launch code is cedar-43."})
+            _st2, _md = _c97.req("POST", "/api/chat/memory/edit", {"action": "delete", "fact_id": 8})
+            _st3, _ = _c97.req("POST", "/api/chat/memory/edit", {"action": "update", "fact_id": 7, "text": " "})
+            ck("p97_memory_correct_remove_through_memory_tools", _st == 200 and _mu.get("ok") is True
+               and (_mu.get("result") or {}).get("text") == "The launch code is cedar-43."
+               and _Swap97Handler.state.get("mem_update") == {"fact_id": 7, "text": "The launch code is cedar-43."}
+               and _st2 == 200 and (_md.get("result") or {}).get("deleted") is True
+               and _Swap97Handler.state.get("mem_delete") == {"fact_id": 8} and _st3 == 400,
+               {"upd": _Swap97Handler.state.get("mem_update"), "del": _Swap97Handler.state.get("mem_delete"), "bad": _st3})
+
+            # 97h. Chat history written as one JSON object per line and reloaded through list + history.
+            _chat_file = _p97 / "data" / "chat" / f"{_chat_id}.jsonl"
+            _lines97 = [json.loads(x) for x in _chat_file.read_text(encoding="utf-8").splitlines() if x.strip()] if _chat_file.is_file() else []
+            _msgs_rec = [x for x in _lines97 if x.get("type") == "message"]
+            ck("p97_chat_history_saved_jsonl_per_chat", _chat_file.is_file() and len(_lines97) >= 6
+               and all(isinstance(x, dict) for x in _lines97)
+               and len(_msgs_rec) == 6 and [x.get("role") for x in _msgs_rec] == ["user", "assistant"] * 3
+               and _msgs_rec[0].get("content") == "Please debug this error in my loop"
+               and _msgs_rec[1].get("message_id") == _h1.get("message_id")
+               and _msgs_rec[1].get("model") == "bubba-4b-coding" and _msgs_rec[1].get("route_reason") == _h1.get("route_reason")
+               and _msgs_rec[1].get("tool_calls") == [] and _msgs_rec[1].get("elapsed_s") is not None
+               and _msgs_rec[1].get("sampling") == {"temperature": 0, "seed": 42}
+               and any(x.get("type") == "pin" for x in _lines97) and any(x.get("type") == "unpin" for x in _lines97),
+               {"file": str(_chat_file), "lines": len(_lines97), "roles": [x.get("role") for x in _msgs_rec]})
+            _st, _clist = _c97.req("GET", "/api/chat/list")
+            _st2, _hist = _c97.req("GET", "/api/chat/history?chat_id=" + _chat_id)
+            _hmsgs = _hist.get("messages") or []
+            _listed = next((c for c in _clist.get("chats") or [] if c.get("chat_id") == _chat_id), {})
+            ck("p97_chat_list_and_history_reload", _st == 200 and _clist.get("ok") is True and bool(_listed)
+               and _listed.get("title") == "Please debug this error in my loop" and bool(_listed.get("updated"))
+               and _listed.get("message_count") == 6
+               and _st2 == 200 and _hist.get("ok") is True and _hist.get("chat_id") == _chat_id
+               and len(_hmsgs) == 6 and _hmsgs[0].get("role") == "user" and _hmsgs[1].get("role") == "assistant"
+               and _hmsgs[1].get("message_id") == _h1.get("message_id") and _hmsgs[1].get("content") == _h1.get("reply")
+               and _hmsgs[1].get("model") == "bubba-4b-coding" and _hmsgs[1].get("route_reason") == _h1.get("route_reason")
+               and isinstance(_hmsgs[1].get("reply_details"), dict) and _hmsgs[2].get("model_requested") == "auto"
+               and (_hist.get("auto_pin") or {}).get("model") == "bubba-4b",
+               {"count": len(_hmsgs), "pin": _hist.get("auto_pin"), "listed": _listed})
+            _st_m, _hist_m = _c97.req("GET", "/api/chat/history?chat_id=" + (_hm.get("chat_id") or ""))
+            _mem_asst = next((m for m in _hist_m.get("messages") or [] if m.get("role") == "assistant"), {})
+            ck("p97_history_keeps_reply_details_and_tools", _st_m == 200
+               and len(((_mem_asst.get("reply_details") or {}).get("memory") or {}).get("items") or []) == 2
+               and _mem_asst.get("tool_calls") and _mem_asst.get("tool_calls")[0].get("name") == "memory_search"
+               and _mem_asst.get("route_details") is None and _mem_asst.get("model") == "bubba-4b",
+               {"asst": _mem_asst.get("message_id"), "tool": (_mem_asst.get("tool_calls") or [{}])[0].get("name")})
+
+            # 97i. Votes: one active vote per reply, old row kept and marked replaced, summary counts, clear, validation.
+            _mid = _h1.get("message_id")
+            _st, _v1 = _c97.req("POST", "/api/chat/vote", {"chat_id": _chat_id, "message_id": _mid, "value": "bad",
+                                                          "reason": "wrong tool", "comment": "It used no tool."})
+            _st2, _v2 = _c97.req("POST", "/api/chat/vote", {"chat_id": _chat_id, "message_id": _mid, "value": "good"})
+            _st3, _sum = _c97.req("GET", "/api/chat/votes/summary?tab=chat")
+            _vf = _p97 / "data" / "votes" / "votes.jsonl"
+            _vrows = [json.loads(x) for x in _vf.read_text(encoding="utf-8").splitlines() if x.strip()] if _vf.is_file() else []
+            _v0row = _vrows[0] if _vrows else {}
+            _v2row = _vrows[-1] if _vrows else {}
+            ck("p97_vote_store_one_active_and_replaced_row_kept", _st == 200 and _v1.get("ok") is True and _st2 == 200 and _v2.get("ok") is True
+               and len(_vrows) == 2 and _v0row.get("value") == "bad" and _v0row.get("reason") == "wrong tool"
+               and _v0row.get("comment") == "It used no tool." and _v0row.get("replaced") is True
+               and _v0row.get("replaced_by") == _v2row.get("vote_id") and _v2row.get("replaced") is False
+               and _v2row.get("value") == "good" and _v2row.get("replaces") == _v0row.get("vote_id")
+               and _v2row.get("active") is True
+               and sum(1 for r in _vrows if not r.get("replaced") and r.get("value") in ("good", "bad")) == 1
+               and _st3 == 200 and _sum.get("good") == 1 and _sum.get("bad") == 0 and _sum.get("total") == 1
+               and _sum.get("tab") == "chat",
+               {"rows": len(_vrows), "sum": _sum, "first": {k: _v0row.get(k) for k in ("value", "replaced", "replaced_by")}})
+            _hash_ok = (hashlib.sha256("Please debug this error in my loop".encode("utf-8")).hexdigest() == _v2row.get("prompt_hash")
+                        and hashlib.sha256(str(_h1.get("reply")).encode("utf-8")).hexdigest() == _v2row.get("response_hash"))
+            _vfields = ("vote_id", "created", "updated", "user", "value", "reason", "comment", "tab", "chat_id", "message_id",
+                        "prompt_snapshot", "response_snapshot", "prompt_hash", "response_hash", "model_id", "route_reason",
+                        "sampling", "tokens", "elapsed", "export_state")
+            ck("p97_vote_row_fields_and_hashes", _hash_ok and all(k in _v2row for k in _vfields)
+               and _v2row.get("user") == "owner" and _v2row.get("tab") == "chat" and _v2row.get("chat_id") == _chat_id
+               and _v2row.get("message_id") == _mid and _v2row.get("prompt_snapshot") == "Please debug this error in my loop"
+               and _v2row.get("response_snapshot") == _h1.get("reply") and _v2row.get("model_id") == "bubba-4b-coding"
+               and _v2row.get("route_reason") == _h1.get("route_reason")
+               and _v2row.get("sampling") == {"temperature": 0, "seed": 42} and _v2row.get("export_state") == "none"
+               and isinstance(_v2row.get("tokens"), int) and _v2row.get("elapsed") == _h1.get("elapsed_s"),
+               {"missing": [k for k in _vfields if k not in _v2row], "hash_ok": _hash_ok,
+                "model": _v2row.get("model_id"), "reason": _v2row.get("route_reason")})
+            _st, _v3 = _c97.req("POST", "/api/chat/vote", {"chat_id": _chat_id, "message_id": _mid, "value": "clear"})
+            _st2, _sum2 = _c97.req("GET", "/api/chat/votes/summary?tab=chat")
+            _stbad, _ = _c97.req("POST", "/api/chat/vote", {"chat_id": _chat_id, "message_id": _mid, "value": "meh"})
+            _stbad2, _ = _c97.req("POST", "/api/chat/vote", {"chat_id": _chat_id, "message_id": _mid, "value": "bad", "reason": "not a chip"})
+            _vrows2 = [json.loads(x) for x in _vf.read_text(encoding="utf-8").splitlines() if x.strip()]
+            _st_h, _hist_v = _c97.req("GET", "/api/chat/history?chat_id=" + _chat_id)
+            ck("p97_vote_clear_and_validation", _st == 200 and _v3.get("vote", {}).get("value") == "clear" and _st2 == 200
+               and _sum2.get("good") == 0 and _sum2.get("bad") == 0 and _sum2.get("total") == 0
+               and len(_vrows2) == 3 and all(r.get("replaced") for r in _vrows2[:2]) and _vrows2[2].get("value") == "clear"
+               and _stbad == 400 and _stbad2 == 400 and _st_h == 200 and _hist_v.get("votes") == {},
+               {"sum": _sum2, "rows": len(_vrows2), "bad": _stbad, "bad2": _stbad2})
+            _st, _v4 = _c97.req("POST", "/api/chat/vote", {"chat_id": _chat_id, "message_id": _h2.get("message_id"),
+                                                          "value": "bad", "reason": "too long", "comment": ""})
+            _st2, _hist_v2 = _c97.req("GET", "/api/chat/history?chat_id=" + _chat_id)
+            _st3, _sum3 = _c97.req("GET", "/api/chat/votes/summary?tab=chat")
+            ck("p97_vote_restored_on_history_and_summary", _st == 200 and _st2 == 200
+               and ((_hist_v2.get("votes") or {}).get(_h2.get("message_id")) or {}).get("value") == "bad"
+               and ((_hist_v2.get("votes") or {}).get(_h2.get("message_id")) or {}).get("reason") == "too long"
+               and _st3 == 200 and _sum3.get("bad") == 1 and _sum3.get("good") == 0 and _sum3.get("total") == 1
+               and _v4.get("summary", {}).get("bad") == 1,
+               {"votes": _hist_v2.get("votes"), "sum": _sum3})
+
+            # 97j. Page markup: Auto option, old ids kept, new ids, collapsed panels with aria-expanded="false", no inline handlers.
+            _st_idx, _html97 = _c97.req("GET", "/")
+            _st_css, _css97 = _c97.req("GET", "/styles.css")
+            _st_js, _js97 = _c97.req("GET", "/app.js")
+            _tpl97 = _html97[_html97.find('<template id="chat-reply-template">'):_html97.find('</template>')]
+            ck("p97_page_auto_option_and_old_ids", _st_idx == 200
+               and '<option value="auto" selected>Auto (picks for me)</option>' in _html97
+               and _html97.find('<option value="auto" selected>') < _html97.find('<option value="bubba-4b">')
+               and all(_html97.count('id="%s"' % i) == 1 for i in (
+                   "chat", "chat-model", "chat-tool", "chat-thinking", "chat-status", "chat-clear", "chat-messages",
+                   "chat-empty", "chat-form", "chat-input", "chat-send", "chat-new", "chat-recent", "chat-pick-again",
+                   "chat-model-note", "chat-vote-summary", "chat-reply-template"))
+               and all(_html97.count('id="tab-%s"' % t) == 1 for t in (
+                   "overview", "chat", "models", "services", "graph", "folders", "finetune", "benchmarks"))
+               and all(x in _html97 for x in ('id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again',
+                                              "New chat", "Recent chats", '<option value="bubba-4b">', '<option value="bubba-4b-256k">',
+                                              '<option value="bubba-4b-coding">', '<option value="bubba-9b">', '<option value="bubba-9b-long">')),
+               {"ids": len(__import__("re").findall(r'id="([^"]+)"', _html97))})
+            ck("p97_panels_in_markup_collapsed", bool(_tpl97) and all(x in _tpl97 for x in (
+                   'class="panel-toggle" data-panel="memory" aria-expanded="false" aria-controls="reply-panel-memory"',
+                   'class="panel-toggle" data-panel="jspace" aria-expanded="false" aria-controls="reply-panel-jspace"',
+                   'class="panel-toggle" data-panel="graph" aria-expanded="false" aria-controls="reply-panel-graph"',
+                   'data-panel-body="memory" hidden', 'data-panel-body="jspace" hidden', 'data-panel-body="graph" hidden',
+                   'data-vote="good" aria-pressed="false"', 'data-vote="bad" aria-pressed="false"',
+                   'data-reason="wrong"', 'data-reason="ignored an instruction"', 'data-reason="too long"',
+                   'data-reason="wrong tool"', 'data-reason="unsafe or refused"', 'data-reason="other"',
+                   'class="vote-comment"', 'vote-save', 'vote-skip', 'Clear vote'))
+               and 'onclick=' not in _html97 and 'onclick=' not in _tpl97,
+               {"tpl_chars": len(_tpl97)})
+            ck("p97_js_and_css_wire_votes_panels_and_history", _st_js == 200 and _st_css == 200
+               and all(x in _js97 for x in (
+                   "/api/chat/list", "/api/chat/history?chat_id=", "/api/chat/vote", "/api/chat/pick-again",
+                   "/api/chat/votes/summary", "/api/chat/memory/edit", "function initChat", "function startNewChat",
+                   "function pickAgain", "function loadChatHistory", "function wireReplyFoot", "function applyVoteButtons",
+                   "aria-expanded", "aria-controls", "aria-pressed", "msg.dataset.messageId = mid",
+                   "function memoryItemEdit", "function renderMemoryPanel", "function renderJspacePanel",
+                   "function renderGraphPanel", "payload.chat_id = state.chatId", "initChat();",
+                   "btn.hidden = true", "aria-label", ".vote-clear", "Good saved", "Bad saved"))
+               and site_external_urls(_html97 + _css97 + _js97) == []
+               and all(x in _css97 for x in (".vote-btn[aria-pressed=\"true\"]", ".panel-toggle[aria-expanded=\"true\"]",
+                                             ".vote-box", ".reply-panel", ".route-badge", ".chat-recent")),
+               {"js": len(_js97), "css": len(_css97)})
+            _st_docs, _docs97 = _c97.req("GET", "/docs")
+            _eps97 = ((_docs97 or {}).get("endpoints") or [])
+            ck("p97_new_endpoints_in_docs_and_data_never_served", _st_docs == 200
+               and all(e in _eps97 for e in ("/api/chat", "/api/chat/list", "/api/chat/history", "/api/chat/votes/summary",
+                                             "/api/chat/vote", "/api/chat/pick-again", "/api/chat/memory/edit"))
+               and _c97.req("GET", "/data/chat/" + _chat_id + ".jsonl")[0] == 404
+               and _c97.req("GET", "/data/votes/votes.jsonl")[0] == 404
+               and _c97.req("GET", "/chat/" + _chat_id + ".jsonl")[0] == 404,
+               {"endpoints": len(_eps97)})
+            _st_inv, _ = _c97.req("GET", "/api/chat/history?chat_id=../x")
+            _st_inv2, _ = _c97.req("POST", "/api/chat", {"message": "hi", "model": "auto", "tool": "none", "chat_id": "../x"})
+            _st_inv3, _ = _c97.req("POST", "/api/chat", {"message": "hi", "model": "no-such-model", "tool": "none"})
+            ck("p97_bad_chat_id_and_bad_model_refused", _st_inv == 400 and _st_inv2 == 400 and _st_inv3 == 400,
+               {"a": _st_inv, "b": _st_inv2, "c": _st_inv3})
+        except Exception as e97:
+            ck("p97_no_exception", False, {"error": f"{type(e97).__name__}: {e97}"})
+            res["p97_traceback"] = traceback.format_exc()
+        finally:
+            try:
+                if _svc97 is not None:
+                    _svc97.shutdown()
+            except Exception:
+                pass
+            for _x97 in _s97:
+                try:
+                    _x97.shutdown()
+                    _x97.server_close()
+                except Exception:
+                    pass
+
         # 12. Evidence copies (saved files, readable)
         if EVIDENCE.exists():
             shutil.rmtree(EVIDENCE, ignore_errors=True)

@@ -134,14 +134,19 @@
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>02 / Tool-loop chat</p>
           <h2>Talk to Bubba.</h2>
-          <p class="section-lede">Client-side tools over <code>/v1/chat/completions</code>. Thinking is off by default because it is the fastest, cleanest mode for tool calls.</p>
+          <p class="section-lede">Client-side tools over <code>/v1/chat/completions</code>. Thinking is off by default because it is the fastest, cleanest mode for tool calls. New chats start on Auto and keep one picked model; history is saved on this PC.</p>
         </div>
       </div>
       <div class="chat-layout">
         <div class="chat-panel">
           <div class="chat-toolbar">
             <div class="chat-status" id="chat-status"><i class="dot"></i><span>Ready. No conversation yet.</span></div>
-            <button id="chat-clear" class="btn btn-ghost btn-xs" type="button">Clear chat</button>
+            <div class="chat-toolbar-actions">
+              <span id="chat-vote-summary" class="chat-vote-summary" role="status">Votes: 0 Good · 0 Bad · 0 total</span>
+              <button id="chat-new" class="btn btn-ghost btn-xs" type="button">New chat</button>
+              <select id="chat-recent" class="chat-recent" aria-label="Recent chats"><option value="">Recent chats</option></select>
+              <button id="chat-clear" class="btn btn-ghost btn-xs" type="button">Clear chat</button>
+            </div>
           </div>
           <div id="chat-messages" class="chat-messages" aria-live="polite">
             <div id="chat-empty" class="chat-empty">
@@ -162,12 +167,17 @@
           <div class="side-block">
             <label for="chat-model">Model</label>
             <select id="chat-model">
+              <option value="auto" selected>Auto (picks for me)</option>
               <option value="bubba-4b">Bubba 4B · Mode A (32k, MTP)</option>
               <option value="bubba-4b-256k">Bubba 4B · 256k (Mode D/E)</option>
               <option value="bubba-4b-coding">Bubba 4B plain · Mode B</option>
               <option value="bubba-9b">Bubba 9B (Ornith) · Mode B</option>
               <option value="bubba-9b-long">Bubba 9B long · Mode C (256k)</option>
             </select>
+            <div class="chat-model-row">
+              <p id="chat-model-note" class="side-note">Auto picks one model for this chat, then keeps it.</p>
+              <button id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again</button>
+            </div>
           </div>
           <div class="side-block">
             <label for="chat-tool">Tool service</label>
@@ -190,7 +200,7 @@
               <span class="switch" aria-hidden="true"></span>
             </label>
           </div>
-          <p class="side-foot">Each reply shows its tool calls, rounds and time. Tool schemas come from each service's <code>/tools</code> endpoint.</p>
+          <p class="side-foot">Each reply shows its tool calls, rounds and time, Good and Bad vote buttons, and Memory, J-Space and Graph panels when a tool returned items. Chats are saved on this PC under <code>website/data/chat</code>. Votes are saved under <code>website/data/votes</code> as data for later training; nothing trains by itself. Tool schemas come from each service's <code>/tools</code> endpoint.</p>
         </aside>
         <aside class="chat-prompts" aria-labelledby="quick-prompts-title">
           <span class="side-title" id="quick-prompts-title">Quick prompts</span>
@@ -214,6 +224,40 @@
           </div>
         </aside>
       </div>
+      <template id="chat-reply-template">
+        <div class="reply-foot">
+          <div class="reply-votes" role="group" aria-label="Rate this reply">
+            <button type="button" class="vote-btn" data-vote="good" aria-pressed="false" aria-label="Good reply"><span class="vote-mark" aria-hidden="true">&#9650;</span> Good</button>
+            <button type="button" class="vote-btn" data-vote="bad" aria-pressed="false" aria-label="Bad reply"><span class="vote-mark" aria-hidden="true">&#9660;</span> Bad</button>
+            <button type="button" class="vote-clear" data-vote="clear" hidden>Clear vote</button>
+            <span class="vote-state" role="status"></span>
+          </div>
+          <div class="vote-box" data-vote-box hidden>
+            <p class="vote-box-title">What was wrong? Your Bad vote is already saved. Pick a reason or add a line if you want; Skip keeps the vote as it is.</p>
+            <div class="vote-chips" role="group" aria-label="Bad vote reasons">
+              <button type="button" class="vote-chip" data-reason="wrong" aria-pressed="false">wrong</button>
+              <button type="button" class="vote-chip" data-reason="ignored an instruction" aria-pressed="false">ignored an instruction</button>
+              <button type="button" class="vote-chip" data-reason="too long" aria-pressed="false">too long</button>
+              <button type="button" class="vote-chip" data-reason="wrong tool" aria-pressed="false">wrong tool</button>
+              <button type="button" class="vote-chip" data-reason="unsafe or refused" aria-pressed="false">unsafe or refused</button>
+              <button type="button" class="vote-chip" data-reason="other" aria-pressed="false">other</button>
+            </div>
+            <input type="text" class="vote-comment" maxlength="1000" placeholder="One optional line (not required)" aria-label="Optional note about this Bad vote">
+            <div class="vote-box-actions">
+              <button type="button" class="btn btn-primary btn-xs vote-save">Save</button>
+              <button type="button" class="btn btn-ghost btn-xs vote-skip">Skip</button>
+            </div>
+          </div>
+          <div class="reply-panels" role="group" aria-label="Reply details">
+            <button type="button" class="panel-toggle" data-panel="memory" aria-expanded="false" aria-controls="reply-panel-memory" hidden><span class="panel-arrow" aria-hidden="true">&#9656;</span> Memory</button>
+            <button type="button" class="panel-toggle" data-panel="jspace" aria-expanded="false" aria-controls="reply-panel-jspace" hidden><span class="panel-arrow" aria-hidden="true">&#9656;</span> J-Space</button>
+            <button type="button" class="panel-toggle" data-panel="graph" aria-expanded="false" aria-controls="reply-panel-graph" hidden><span class="panel-arrow" aria-hidden="true">&#9656;</span> Graph</button>
+          </div>
+          <div class="reply-panel" id="reply-panel-memory" data-panel-body="memory" hidden></div>
+          <div class="reply-panel" id="reply-panel-jspace" data-panel-body="jspace" hidden></div>
+          <div class="reply-panel" id="reply-panel-graph" data-panel-body="graph" hidden></div>
+        </div>
+      </template>
     </section>
 
     <section id="models" class="section tab-panel" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden>
