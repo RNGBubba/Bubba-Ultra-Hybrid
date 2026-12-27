@@ -1,0 +1,18 @@
+{
+  "_comment": "Coding workspace limits (pass 99b). Change every byte-size, entry-count and timeout number for the Coding tab here: scripts/coding_workspace.py loads this file at start. A value of 0 means NO LIMIT (the shipped default for file, tree, search and snapshot sizes). maxBodyBytes is the JSON request body limit for the coding write routes (/api/coding/write and /api/coding/memory), and writeRouteTimeoutS is their handler timeout; other website routes keep the website.json request_timeout_s. modelReadWindowLines is the default number of lines one paged model read_file call returns. minFreeBytesReserve is the free disk space kept free on the target drive before a write is refused.",
+  "maxReadBytes": 0,
+  "maxWriteBytes": 0,
+  "maxContentFileBytes": 0,
+  "maxTreeEntries": 0,
+  "maxSearchHits": 0,
+  "maxFileSearchResults": 0,
+  "maxSnapshotBytes": 0,
+  "maxSnippetChars": 2000,
+  "modelReadWindowLines": 400,
+  "modelSearchContextLines": 2,
+  "modelSearchMaxHits": 0,
+  "modelListMaxEntries": 0,
+  "maxBodyBytes": 2147483648,
+  "writeRouteTimeoutS": 3600,
+  "minFreeBytesReserve": 16777216
+}

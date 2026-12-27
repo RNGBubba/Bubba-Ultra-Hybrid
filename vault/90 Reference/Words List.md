@@ -232,9 +232,16 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Fallback editor | The plain text box with line numbers and Tab handling that the page uses when the CodeMirror bundle is missing or fails to load. |
 | Coding chat | The chat column on the right of the 03 Coding tab (pass 99) where the model answers about the open project and can change its files through file tools. Saved per project in `website\data\coding\chat\<project id>.jsonl`. |
 | Context chip | The small label above the coding chat input that names the open file and the selected line range; its **x** drops that context for the next message. **Details** shows the exact capped context that was sent. |
-| File tool | One of the six actions the coding model may call inside the project: `list_files`, `read_file`, `search_files`, `write_file`, `edit_file`, `create_folder`. No delete, no rename and no command run. |
+| File tool | One of the eight actions the coding model may call inside the project: `list_files`, `read_file`, `file_info`, `search_in_file`, `search_files`, `write_file`, `edit_file`, `create_folder`. No delete, no rename and no command run. |
 | Change log | The list of file changes the model made in one project, newest first, grouped by chat message: path, `+added -removed`, time, tool, state and Keep / Undo. Shown in the **Changes** view with a count badge for pending changes. |
-| Snapshot | The saved before and after text of one model change, kept under `website\data\coding\changes\<project id>\` so Undo can restore it. Capped at 512,000 bytes each and dropped when the change is kept. |
+| Snapshot | The saved whole before and after text of one model change, kept under `website\data\coding\changes\<project id>\` so Undo can restore it. No size cap (pass 99b); dropped when the change is kept. |
 | Keep | Accept a model change: its state becomes `kept` and its snapshots are deleted. A kept change cannot be undone. **Keep all** keeps every pending change of one chat message. |
 | Undo | Put the before text back (or delete a created file or an empty created folder): the change becomes `undone` and the undo adds its own entry so it is visible. Refuses when the file changed on disk since the model wrote it or when the change was kept. **Undo all** undoes every pending change of one chat message, newest first. |
 | Diff | A line-by-line comparison of before and after text, opened in the editor area when a change row is clicked. Added lines are green with a `+` sign; removed lines are red with a `-` sign; unchanged lines have no sign. |
+| Paged read | Reading one file in line ranges with the model tool `read_file` (`offset`/`limit`, or `start_line`/`end_line`); each reply states the file line count and the returned range, such as `lines 1-400 of 1000`. |
+| Read window | The default number of lines one paged read returns (400; `modelReadWindowLines` in `config\coding.json`). |
+| file_info | Model tool that reports a file's byte size, line count, language guess and binary flag without reading the whole text. |
+| search_in_file | Model tool that finds lines in one file and returns line numbers, the matching line and a few lines of context. |
+| Free-space check | Before a write, the server checks free space on the target drive and refuses with a plain sentence when the write would not fit. |
+| Streaming write | Writing through a temp file in the same folder and swapping it in, while the server streams a coding write request body to disk in chunks so it is not held in memory. |
+| Coding limits file | `config\coding.json`: the one place for every byte-size, entry-count and timeout number of the Coding tab; `0` means no limit. |

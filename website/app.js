@@ -6311,6 +6311,9 @@ async function cwRunContentSearch() {
     }, { signal: ctrl.signal });
     if (seq !== CW.contentSeq) return;
     CW.contentBusy = false;
+    CW.contentHits = res.hits || [];
+    CW.contentShown = 0;
+    CW.contentRes = res;
     cwRenderContentResults(res);
   } catch (e) {
     if (e && e.name === 'AbortError') return;
@@ -6325,31 +6328,52 @@ function cwCancelContentSearch() {
   CW.contentBusy = false;
   cwMsg('cw-content-note', 'Search cancelled.');
 }
+const CW_CONTENT_PAGE = 2000;
 function cwRenderContentResults(res) {
   const box = cwEl('cw-content-results');
   const note = cwEl('cw-content-note');
   box.textContent = '';
   const hits = res.hits || [];
   if (!hits.length) { cwMsg(note, 'No matches for "' + res.query + '".'); return; }
+  const total = typeof res.total === 'number' ? res.total : hits.length;
   const engineText = res.engine === 'ripgrep' ? 'ripgrep' : 'plain Python scan';
-  let text = hits.length + ' match' + (hits.length === 1 ? '' : 'es') + ' in ' + (res.files || 0) + ' file' + ((res.files || 0) === 1 ? '' : 's') + ' (' + engineText + ').';
-  if (res.truncated) text = res.message || ('Showing the first ' + res.cap + ' matches.');
-  cwMsg(note, text, res.truncated ? 'is-error' : '');
-  const groups = new Map();
-  for (const h of hits) {
-    if (!groups.has(h.path)) groups.set(h.path, []);
-    groups.get(h.path).push(h);
-  }
-  for (const [path, list] of groups) {
-    box.append(el('div', { class: 'cw-group-head' }, el('span', {}, path), el('span', {}, String(list.length))));
-    for (const h of list) {
-      const btn = el('button', { class: 'cw-hit', type: 'button', title: path + ' line ' + h.line },
-        el('span', { class: 'cw-hit-ln' }, String(h.line)),
-        el('span', { class: 'cw-hit-text' }, h.text || ''));
-      btn.addEventListener('click', () => cwOpenFileAt(path, h.line, h.col || 1));
-      box.append(btn);
+  const text = total + ' match' + (total === 1 ? '' : 'es') + ' in ' + (res.files || 0) + ' file' + ((res.files || 0) === 1 ? '' : 's') + ' (' + engineText + ').';
+  cwMsg(note, text, '');
+  CW.contentCounts = new Map();
+  for (const h of hits) CW.contentCounts.set(h.path, (CW.contentCounts.get(h.path) || 0) + 1);
+  CW.contentShown = 0;
+  cwAppendContentPage();
+}
+function cwAppendContentPage() {
+  const box = cwEl('cw-content-results');
+  const hits = CW.contentHits || [];
+  const start = CW.contentShown || 0;
+  const end = Math.min(hits.length, start + CW_CONTENT_PAGE);
+  if (end <= start) return;
+  const frag = document.createDocumentFragment();
+  const counts = CW.contentCounts || new Map();
+  let curPath = null;
+  let head = null;
+  for (let i = start; i < end; i++) {
+    const h = hits[i];
+    if (h.path !== curPath) {
+      curPath = h.path;
+      head = el('div', { class: 'cw-group-head' }, el('span', {}, h.path), el('span', {}, String(counts.get(curPath) || 1)));
+      frag.append(head);
     }
+    const btn = el('button', { class: 'cw-hit', type: 'button', title: h.path + ' line ' + h.line },
+      el('span', { class: 'cw-hit-ln' }, String(h.line)),
+      el('span', { class: 'cw-hit-text' }, h.text || ''));
+    btn.addEventListener('click', () => cwOpenFileAt(h.path, h.line, h.col || 1));
+    frag.append(btn);
   }
+  box.append(frag);
+  CW.contentShown = end;
+}
+function cwContentResultsScrolled() {
+  const box = cwEl('cw-content-results');
+  if (!box || !CW.contentHits || (CW.contentShown || 0) >= CW.contentHits.length) return;
+  if (box.scrollTop + box.clientHeight >= box.scrollHeight - 200) cwAppendContentPage();
 }
 
 /* ----- coding chat, change log and diff (pass 99) ----- */
@@ -6959,6 +6983,7 @@ function initCoding() {
   cwEl('cw-content-run').addEventListener('click', cwRunContentSearch);
   cwEl('cw-content-stop').addEventListener('click', cwCancelContentSearch);
   cwEl('cw-content-input').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); cwRunContentSearch(); } });
+  cwEl('cw-content-results').addEventListener('scroll', cwContentResultsScrolled);
 
   window.addEventListener('beforeunload', (ev) => {
     if (!cwDirtyTabs().length) return undefined;

@@ -526,7 +526,7 @@
         </div>
       </dialog>
 
-      <p class="footnote">Files stay inside the project folder: every path is resolved inside it and a link that points out is refused. Read limit 1 MB, write limit 2 MB, 20,000 tree entries, 2,000 content matches. Project records and tab state live under <code>website/data/coding</code> and are never served as static files. Content search uses <code>ripgrep</code> when it is on PATH and a plain Python scan otherwise. Saving the memory file writes one memory row under <code>project:&lt;id&gt;</code> through the memory service.</p>
+      <p class="footnote">Files stay inside the project folder: every path is resolved inside it and a link that points out is refused. Files are UTF-8 text only; read and write handle a file of any size, the tree lists every entry, content search returns every match and the results list loads 2,000 at a time as you scroll. A write is refused only when the target drive has too little free space. The model reads huge files in pages (by line) and can ask for file info or a search inside one file. Every size, count and timeout number lives in <code>config/coding.json</code>. Project records and tab state live under <code>website/data/coding</code> and are never served as static files. Content search uses <code>ripgrep</code> when it is on PATH and a plain Python scan otherwise. Saving the memory file writes one memory row under <code>project:&lt;id&gt;</code> through the memory service.</p>
     </section>
 
     <section id="models" class="section tab-panel" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden>

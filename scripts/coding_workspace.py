@@ -11,9 +11,13 @@ File safety on every file endpoint:
     no leading slash, no '..' segment, no ':' or characters that are illegal on Windows;
   - the joined path is resolved with os.path.realpath and must stay inside the
     project root; a symlink that points outside the project is refused;
-  - limits: read 1 MB (1,048,576 bytes), write 2 MB (2,000,000 bytes), content
-    search reads files up to 1 MB, tree 20,000 entries, content search 2,000 hits,
-    file-name search 200 results;
+  - no artificial size caps (pass 99b): read and write handle a file of any size,
+    the tree lists every entry, content search returns every match and snapshots
+    store the whole before and after text. Every size, count and timeout number
+    lives in config/coding.json (0 = no limit). A write is refused only when the
+    target drive does not have enough free space, and files must be UTF-8 text;
+  - the model reads a huge file in pages (offset and limit in lines) with the
+    file_info and search_in_file tools, so one giant read is never needed;
   - there is no command execution here. Content search runs ripgrep only when it
     is on PATH, as a subprocess with an argument list (never a shell string), and
     falls back to a pure Python scan.
@@ -40,25 +44,135 @@ from datetime import datetime
 from pathlib import Path
 
 VERSION = 1
-READ_MAX_BYTES = 1_048_576          # 1 MB
-WRITE_MAX_BYTES = 2_000_000         # 2 MB
-CONTENT_FILE_MAX_BYTES = 1_048_576  # 1 MB per file in content search
-TREE_MAX_ENTRIES = 20_000
-SEARCH_MAX_HITS = 2_000
-FILE_SEARCH_MAX = 200
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "coding.json"
+# Every byte-size, count and timeout number for the coding workspace lives in
+# config/coding.json. Change them there. 0 means no limit.
+CODING_DEFAULTS = {
+    "maxReadBytes": 0,
+    "maxWriteBytes": 0,
+    "maxContentFileBytes": 0,
+    "maxTreeEntries": 0,
+    "maxSearchHits": 0,
+    "maxFileSearchResults": 0,
+    "maxSnapshotBytes": 0,
+    "maxSnippetChars": 2000,
+    "modelReadWindowLines": 400,
+    "modelSearchContextLines": 2,
+    "modelSearchMaxHits": 0,
+    "modelListMaxEntries": 0,
+    "maxBodyBytes": 2_147_483_648,
+    "writeRouteTimeoutS": 3600,
+    "minFreeBytesReserve": 16_777_216,
+}
+
+
+def load_coding_config(path=None):
+    """Read config/coding.json. Missing or bad values fall back to the defaults."""
+    cfg = dict(CODING_DEFAULTS)
+    cfg_path = Path(path) if path else CONFIG_PATH
+    try:
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            for key, default in CODING_DEFAULTS.items():
+                val = raw.get(key)
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0:
+                    continue
+                cfg[key] = int(val) if isinstance(default, int) else float(val)
+    except Exception:
+        pass
+    return cfg
+
+
+CODING_CONFIG = load_coding_config()
+READ_MAX_BYTES = CODING_CONFIG["maxReadBytes"]
+WRITE_MAX_BYTES = CODING_CONFIG["maxWriteBytes"]
+CONTENT_FILE_MAX_BYTES = CODING_CONFIG["maxContentFileBytes"]
+TREE_MAX_ENTRIES = CODING_CONFIG["maxTreeEntries"]
+SEARCH_MAX_HITS = CODING_CONFIG["maxSearchHits"]
+FILE_SEARCH_MAX = CODING_CONFIG["maxFileSearchResults"]
+CHANGE_SNAPSHOT_MAX_BYTES = CODING_CONFIG["maxSnapshotBytes"]
+MAX_SNIPPET_CHARS = CODING_CONFIG["maxSnippetChars"]
+MODEL_READ_WINDOW_LINES = CODING_CONFIG["modelReadWindowLines"]
+MODEL_SEARCH_CONTEXT_LINES = CODING_CONFIG["modelSearchContextLines"]
+TOOL_SEARCH_MAX_HITS = CODING_CONFIG["modelSearchMaxHits"]
+TOOL_LIST_MAX = CODING_CONFIG["modelListMaxEntries"]
+MAX_BODY_BYTES = CODING_CONFIG["maxBodyBytes"]
+WRITE_ROUTE_TIMEOUT_S = CODING_CONFIG["writeRouteTimeoutS"]
+MIN_FREE_BYTES_RESERVE = CODING_CONFIG["minFreeBytesReserve"]
 MEMORY_FILENAME = "BUBBA.md"
 MEMORY_TEXT_MAX = 8_000             # memory service raw text cap
 MEMORY_FACT_MAX = 2_000             # memory service fact cap
 MEMORY_SOURCE = "coding-memory"
-# Pass 99: coding chat, file tool and change log limits.
-CHANGE_SNAPSHOT_MAX_BYTES = 512_000      # one before or after snapshot, 500 KB cap
+# Coding prompt context caps (sized for the model context; not workspace file caps).
 CONTEXT_OPEN_FILE_MAX_CHARS = 12_000     # open file text put into the coding prompt
 CONTEXT_SELECTION_MAX_CHARS = 4_000      # selected lines put into the coding prompt
 CONTEXT_MEMORY_MAX_CHARS = 4_000         # BUBBA.md text put into the coding prompt
-TOOL_LIST_MAX = 200                      # list_files tool result cap
-TOOL_SEARCH_MAX_HITS = 60                # search_files tool result cap
-TOOL_READ_MAX_CHARS = 12_000             # read_file tool text cap
-FILE_TOOL_NAMES = ("list_files", "read_file", "search_files", "write_file", "edit_file", "create_folder")
+FILE_TOOL_NAMES = ("list_files", "read_file", "file_info", "search_in_file", "search_files",
+                   "write_file", "edit_file", "create_folder")
+LIMIT_KEYS = {
+    "readBytes": "maxReadBytes", "writeBytes": "maxWriteBytes",
+    "contentFileBytes": "maxContentFileBytes", "treeEntries": "maxTreeEntries",
+    "searchHits": "maxSearchHits", "fileSearchResults": "maxFileSearchResults",
+    "snapshotBytes": "maxSnapshotBytes", "bodyBytes": "maxBodyBytes",
+    "writeRouteTimeoutS": "writeRouteTimeoutS",
+}
+
+
+def over_limit(size, limit):
+    """True when a limit is set (not 0) and size is over it. 0 means no limit."""
+    return bool(limit) and size > limit
+
+
+def disk_free_bytes(path):
+    """Free bytes on the drive that holds path (test seam: replace this function)."""
+    probe = Path(str(path))
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        return shutil.disk_usage(str(probe)).free
+    except OSError:
+        return None
+
+
+def utf8_size(text):
+    """UTF-8 byte size of a text string without one giant encoded copy."""
+    total = 0
+    step = 1 << 20
+    for i in range(0, len(text), step):
+        total += len(text[i:i + step].encode("utf-8"))
+    return total
+
+
+def write_text_stream(path, text):
+    """Write text to path in chunks and return its UTF-8 byte size."""
+    step = 1 << 20
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        for i in range(0, len(text), step):
+            fh.write(text[i:i + step])
+    return os.path.getsize(str(path))
+
+
+def write_bytes_stream(path, text):
+    """Write the UTF-8 bytes of text to path in chunks and return (size, sha256 hex)."""
+    step = 1 << 20
+    digest = hashlib.sha256()
+    total = 0
+    with open(path, "wb") as fh:
+        for i in range(0, len(text), step):
+            chunk = text[i:i + step].encode("utf-8")
+            fh.write(chunk)
+            digest.update(chunk)
+            total += len(chunk)
+    return total, digest.hexdigest()
+
+
+def sha256_text(text):
+    """SHA-256 hex of the UTF-8 bytes of text, chunked."""
+    digest = hashlib.sha256()
+    step = 1 << 20
+    for i in range(0, len(text), step):
+        digest.update(text[i:i + step].encode("utf-8"))
+    return digest.hexdigest()
 IGNORED_DIRS = ("node_modules", ".git", "__pycache__", ".venv")
 STATE_DEFAULT = {"openTabs": [], "active": "", "sidebarWidth": 260, "sidebarCollapsed": False,
                  "showHidden": False, "memoryFactId": None, "chatWidth": 380}
@@ -245,7 +359,9 @@ def fuzzy_score(query, path):
 def rg_args(rg_path, query, regex, case_sensitive, include, exclude):
     """Argument list for ripgrep (never a shell string)."""
     args = [str(rg_path), "--no-config", "--no-heading", "--line-number", "--column", "--color", "never",
-            "--max-filesize", str(CONTENT_FILE_MAX_BYTES), "--no-messages"]
+            "--no-messages"]
+    if CONTENT_FILE_MAX_BYTES:
+        args += ["--max-filesize", str(CONTENT_FILE_MAX_BYTES)]
     if not case_sensitive:
         args.append("-i")
     if not regex:
@@ -269,10 +385,30 @@ FILE_TOOLS = [
             "required": []}}},
     {"type": "function", "function": {
         "name": "read_file",
-        "description": "Read one text file inside the project folder. Give a path relative to the project root.",
+        "description": "Read lines of one text file inside the project folder. Returns a page of lines and says which lines of the file these are. Use offset and limit (in lines) to read the next page of a huge file. Without offset it starts at line 1 and returns a window of lines.",
         "parameters": {"type": "object", "properties": {
-            "path": {"type": "string", "description": "File path relative to the project root, for example src/app.py."}},
+            "path": {"type": "string", "description": "File path relative to the project root, for example src/app.py."},
+            "offset": {"type": "integer", "description": "Optional first line to return, starting at 1. Default 1."},
+            "limit": {"type": "integer", "description": "Optional number of lines to return. Default is one model read window."},
+            "start_line": {"type": "integer", "description": "Optional alias for offset (first line, 1-based)."},
+            "end_line": {"type": "integer", "description": "Optional last line to return (with start_line)."}},
             "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "file_info",
+        "description": "Report the size in bytes, the line count and the language guess of one file inside the project folder, without reading its whole text.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "File path relative to the project root."}},
+            "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "search_in_file",
+        "description": "Find lines in one file inside the project folder. Returns line numbers, the matching line and a few lines of context around each match. Good for a huge file.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "File path relative to the project root."},
+            "pattern": {"type": "string", "description": "Text (or a regular expression when regex is true) to find."},
+            "regex": {"type": "boolean", "description": "Optional: treat pattern as a regular expression."},
+            "case_sensitive": {"type": "boolean", "description": "Optional: match case."},
+            "context": {"type": "integer", "description": "Optional number of context lines before and after each match. Default 2."}},
+            "required": ["path", "pattern"]}}},
     {"type": "function", "function": {
         "name": "search_files",
         "description": "Search text inside the project files. Returns matching lines with path and line number.",
@@ -306,9 +442,20 @@ FILE_TOOLS = [
 
 
 def diff_line_counts(before, after):
-    """Return (added, removed) line counts between two texts."""
-    a = str(before or "").splitlines()
-    b = str(after or "").splitlines()
+    """Return (added, removed) line counts between two texts (fast path for huge files)."""
+    before_s = str(before or "")
+    after_s = str(after or "")
+    a = before_s.splitlines()
+    b = after_s.splitlines()
+    if len(a) + len(b) > 40_000 or len(before_s) + len(after_s) > 8_000_000:
+        # Huge file: trim the common prefix and suffix lines instead of a full matcher.
+        pre = 0
+        while pre < len(a) and pre < len(b) and a[pre] == b[pre]:
+            pre += 1
+        suf = 0
+        while suf < len(a) - pre and suf < len(b) - pre and a[len(a) - 1 - suf] == b[len(b) - 1 - suf]:
+            suf += 1
+        return len(b) - pre - suf, len(a) - pre - suf
     added = removed = 0
     sm = difflib.SequenceMatcher(None, a, b)
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -330,6 +477,7 @@ class CodingWorkspace:
         self.state_dir = self.coding_dir / "state"
         self.chat_dir = self.coding_dir / "chat"
         self.changes_dir = self.coding_dir / "changes"
+        self.tmp_dir = self.coding_dir / "tmp"
         self._memory_url = memory_url if callable(memory_url) else (lambda: str(memory_url))
         self._log = log or (lambda msg: None)
         self._lock = threading.RLock()
@@ -480,7 +628,10 @@ class CodingWorkspace:
             return {"ok": True, "projects": out, "count": len(out),
                     "limits": {"readBytes": READ_MAX_BYTES, "writeBytes": WRITE_MAX_BYTES,
                                "treeEntries": TREE_MAX_ENTRIES, "searchHits": SEARCH_MAX_HITS,
-                               "fileSearchResults": FILE_SEARCH_MAX, "contentFileBytes": CONTENT_FILE_MAX_BYTES},
+                               "fileSearchResults": FILE_SEARCH_MAX, "contentFileBytes": CONTENT_FILE_MAX_BYTES,
+                               "snapshotBytes": CHANGE_SNAPSHOT_MAX_BYTES, "bodyBytes": MAX_BODY_BYTES,
+                               "writeRouteTimeoutS": WRITE_ROUTE_TIMEOUT_S,
+                               "noLimitValue": 0, "config": "config/coding.json"},
                     "ignoredDirs": list(IGNORED_DIRS)}
 
     def _write_memory_template(self, root, strict=True):
@@ -618,7 +769,7 @@ class CodingWorkspace:
             hidden = name.startswith(".")
             if hidden and not show_hidden:
                 continue
-            if budget["count"] >= TREE_MAX_ENTRIES:
+            if over_limit(budget["count"] + 1, TREE_MAX_ENTRIES):
                 budget["truncated"] = True
                 break
             budget["count"] += 1
@@ -678,6 +829,42 @@ class CodingWorkspace:
 
     # ---------- files ----------
 
+    @staticmethod
+    def _decode_text(raw, rel):
+        """UTF-8 text only. A binary file gets a plain refusal sentence."""
+        if b"\x00" in raw[:8192]:
+            raise ValueError(f"{rel} is a binary file (it holds a zero byte), not UTF-8 text, so it was not opened")
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(f"{rel} is not valid UTF-8 text, so it was not opened")
+
+    @staticmethod
+    def _line_range(args, total_lines):
+        """Return (start_line, end_line) for an optional line range request (1-based)."""
+        start_in = args.get("offset", args.get("start_line"))
+        end_in = args.get("end_line")
+        limit_in = args.get("limit")
+        if isinstance(start_in, bool) or not isinstance(start_in, (int, float)):
+            start = 1
+        else:
+            start = max(1, int(start_in))
+        if isinstance(end_in, bool) or not isinstance(end_in, (int, float)):
+            end_in = None
+        if isinstance(limit_in, bool) or not isinstance(limit_in, (int, float)):
+            limit_in = None
+        if start > max(1, total_lines):
+            return start, start - 1
+        if limit_in is None and end_in is None:
+            limit = MODEL_READ_WINDOW_LINES if MODEL_READ_WINDOW_LINES else max(0, total_lines)
+            end = min(total_lines, start + limit - 1) if limit else total_lines
+        elif limit_in is None:
+            end = min(total_lines, max(start, int(end_in)))
+        else:
+            limit = max(0, int(limit_in))
+            end = min(total_lines, start + limit - 1) if limit else start - 1
+        return start, end
+
     def read_file(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
@@ -689,20 +876,26 @@ class CodingWorkspace:
             if not real.exists():
                 raise FileNotFoundError(f"file does not exist: {rel}")
             size = real.stat().st_size
-            if size > READ_MAX_BYTES:
+            if over_limit(size, READ_MAX_BYTES):
                 raise ValueError(f"file is too large to open (read limit {READ_MAX_BYTES} bytes): {rel}")
             raw = real.read_bytes()
-            if b"\x00" in raw[:8192]:
-                raise ValueError(f"file looks binary and cannot open in the text editor: {rel}")
-            try:
-                content = raw.decode("utf-8")
-            except UnicodeDecodeError:
-                raise ValueError(f"file is not UTF-8 text: {rel}")
-            return {"ok": True, "path": rel, "name": real.name, "size": size, "content": content,
-                    "lines": content.count("\n") + (1 if content and not content.endswith("\n") else 0) or len(content.splitlines()) or 1,
-                    "type": file_type_label(rel), "readLimit": READ_MAX_BYTES}
+            content = self._decode_text(raw, rel)
+            lines = content.splitlines()
+            total = len(lines)
+            out = {"ok": True, "path": rel, "name": real.name, "size": size, "content": content,
+                   "lines": total, "totalLines": total, "type": file_type_label(rel),
+                   "readLimit": READ_MAX_BYTES}
+            # Optional line range: no offset sends the whole file (the old editor behaviour).
+            if any(k in body for k in ("offset", "limit", "start_line", "end_line")):
+                start, end = self._line_range(body, total)
+                page = "\n".join(lines[start - 1:end]) if end >= start else ""
+                out.update({"content": page, "startLine": start, "endLine": max(end, start - 1),
+                            "returnedLines": max(0, end - start + 1),
+                            "message": (f"lines {start}-{end} of {total}" if total else "0 lines")})
+            return out
 
     def _atomic_write(self, path, data):
+        """Write bytes through a temp file in the same folder, then swap it in."""
         tmp = path.with_name(path.name + f".bubba-tmp-{os.getpid()}-{secrets.token_hex(4)}")
         try:
             tmp.write_bytes(data)
@@ -714,6 +907,32 @@ class CodingWorkspace:
             except Exception:
                 pass
 
+    def _atomic_write_text(self, path, text):
+        """Stream text through a temp file in the same folder, then swap it in. Returns byte size."""
+        tmp = path.with_name(path.name + f".bubba-tmp-{os.getpid()}-{secrets.token_hex(4)}")
+        try:
+            size = write_text_stream(tmp, text)
+            os.replace(tmp, path)
+            return size
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _check_free_space(path, text, rel):
+        """Refuse a write with a clear sentence when the target drive cannot fit it."""
+        needed = utf8_size(text)
+        free = disk_free_bytes(Path(str(path)).parent)
+        if free is None:
+            return needed
+        if needed + MIN_FREE_BYTES_RESERVE > free:
+            raise ValueError(f"not enough free space on the target drive to write {rel}: the write needs {needed} bytes "
+                             f"and only {free} bytes are free")
+        return needed
+
     def write_file(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
@@ -722,9 +941,6 @@ class CodingWorkspace:
             raise ValueError("content must be a text string")
         if "\x00" in content:
             raise ValueError("file content must not hold null bytes")
-        data = content.encode("utf-8")
-        if len(data) > WRITE_MAX_BYTES:
-            raise ValueError(f"file is too large to save (write limit {WRITE_MAX_BYTES} bytes)")
         with self._lock:
             project = self._project(body.get("id"))
             _lexical, real, rel = self._resolve(project, body.get("path"))
@@ -732,9 +948,12 @@ class CodingWorkspace:
                 raise ValueError(f"path is a folder, not a file: {rel}")
             if not real.exists():
                 raise ValueError(f"file does not exist: {rel}. Use New file to create it.")
-            self._atomic_write(real, data)
-            self._log(f"coding write id={project['id']} path={rel} bytes={len(data)}")
-            return {"ok": True, "path": rel, "size": len(data), "type": file_type_label(rel)}
+            needed = self._check_free_space(real, content, rel)
+            if over_limit(needed, WRITE_MAX_BYTES):
+                raise ValueError(f"file is too large to save (write limit {WRITE_MAX_BYTES} bytes)")
+            size = self._atomic_write_text(real, content)
+            self._log(f"coding write id={project['id']} path={rel} bytes={size}")
+            return {"ok": True, "path": rel, "size": size, "type": file_type_label(rel)}
 
     def create_entry(self, body):
         if not isinstance(body, dict):
@@ -812,8 +1031,9 @@ class CodingWorkspace:
 
     # ---------- search ----------
 
-    def _iter_files(self, root, include_hidden=False, limit=TREE_MAX_ENTRIES):
-        """Yield (rel, lexical path, real path, size) for files, skipping ignored folders."""
+    def _iter_files(self, root, include_hidden=False, limit=None):
+        """Yield (rel, lexical path, real path, size) for files, skipping ignored folders. limit 0/None = no limit."""
+        limit = limit if limit is not None else TREE_MAX_ENTRIES
         count = 0
         stack = [("", root)]
         while stack:
@@ -848,7 +1068,7 @@ class CodingWorkspace:
                     count += 1
                 except OSError:
                     continue
-                if count >= limit:
+                if over_limit(count, limit):
                     return
 
     def search_files(self, body):
@@ -871,10 +1091,11 @@ class CodingWorkspace:
                     scored.append({"path": rel, "score": score, "positions": pos})
             scored.sort(key=lambda h: (-h["score"], h["path"].lower()))
             total = len(scored)
-            hits = scored[:FILE_SEARCH_MAX]
+            hits = scored[:FILE_SEARCH_MAX] if FILE_SEARCH_MAX else scored
+            truncated = bool(FILE_SEARCH_MAX) and total > FILE_SEARCH_MAX
             return {"ok": True, "query": query, "hits": hits, "shown": len(hits), "scanned": scanned,
-                    "total": total, "truncated": total > FILE_SEARCH_MAX, "cap": FILE_SEARCH_MAX,
-                    "message": (f"Showing the first {FILE_SEARCH_MAX} file names." if total > FILE_SEARCH_MAX else "")}
+                    "total": total, "truncated": truncated, "cap": FILE_SEARCH_MAX,
+                    "message": (f"Showing the first {FILE_SEARCH_MAX} file names." if truncated else "")}
 
     def _compile_globs(self, include, exclude):
         inc = []
@@ -937,7 +1158,7 @@ class CodingWorkspace:
                 root, pattern, inc, exc)
         hits.sort(key=lambda h: (h["path"].lower(), h["line"], h.get("col", 1)))
         shown = len(hits)
-        return {"ok": True, "query": query, "engine": engine, "hits": hits, "shown": shown,
+        return {"ok": True, "query": query, "engine": engine, "hits": hits, "shown": shown, "total": shown,
                 "truncated": truncated, "cap": SEARCH_MAX_HITS, "files": files_scanned,
                 "skippedBinary": skipped_binary,
                 "message": (f"Showing the first {SEARCH_MAX_HITS} matches." if truncated else ""),
@@ -978,13 +1199,16 @@ class CodingWorkspace:
                         continue
                     if not self._glob_allowed(rel, inc, exc):
                         continue
-                    if entry.stat(follow_symlinks=False).st_size > CONTENT_FILE_MAX_BYTES:
+                    if over_limit(entry.stat(follow_symlinks=False).st_size, CONTENT_FILE_MAX_BYTES):
                         continue
                     with open(entry.path, "rb") as fh:
-                        raw = fh.read(CONTENT_FILE_MAX_BYTES + 1)
+                        if CONTENT_FILE_MAX_BYTES:
+                            raw = fh.read(CONTENT_FILE_MAX_BYTES + 1)
+                        else:
+                            raw = fh.read()
                 except OSError:
                     continue
-                if len(raw) > CONTENT_FILE_MAX_BYTES:
+                if over_limit(len(raw), CONTENT_FILE_MAX_BYTES):
                     continue
                 if b"\x00" in raw[:8192]:
                     skipped_binary += 1
@@ -994,8 +1218,9 @@ class CodingWorkspace:
                 for lineno, line in enumerate(text.splitlines(), 1):
                     m = pattern.search(line)
                     if m:
-                        hits.append({"path": rel, "line": lineno, "col": m.start() + 1, "text": line[:400]})
-                        if len(hits) >= SEARCH_MAX_HITS:
+                        hits.append({"path": rel, "line": lineno, "col": m.start() + 1,
+                                     "text": line[:MAX_SNIPPET_CHARS]})
+                        if over_limit(len(hits), SEARCH_MAX_HITS):
                             truncated = True
                             break
                 if truncated:
@@ -1031,8 +1256,8 @@ class CodingWorkspace:
                 except ValueError:
                     continue
                 text = line[third + 1:]
-                hits.append({"path": rel, "line": lineno, "col": col, "text": text[:400]})
-                if len(hits) >= SEARCH_MAX_HITS:
+                hits.append({"path": rel, "line": lineno, "col": col, "text": text[:MAX_SNIPPET_CHARS]})
+                if over_limit(len(hits), SEARCH_MAX_HITS):
                     truncated = True
                     proc.kill()
                     break
@@ -1148,7 +1373,7 @@ class CodingWorkspace:
             exists = target.is_file() and self._inside(str(target), str(root))
             content = ""
             if exists:
-                if target.stat().st_size > READ_MAX_BYTES:
+                if over_limit(target.stat().st_size, READ_MAX_BYTES):
                     raise ValueError(f"{MEMORY_FILENAME} is too large to open (read limit {READ_MAX_BYTES} bytes)")
                 content = target.read_text(encoding="utf-8", errors="replace")
             state = self._read_state(project["id"])
@@ -1164,9 +1389,6 @@ class CodingWorkspace:
             raise ValueError("content must be a text string")
         if "\x00" in content:
             raise ValueError("memory text must not hold null bytes")
-        data = content.encode("utf-8")
-        if len(data) > WRITE_MAX_BYTES:
-            raise ValueError(f"memory file is too large to save (write limit {WRITE_MAX_BYTES} bytes)")
         with self._lock:
             project = self._project(body.get("id"))
             pid = project["id"]
@@ -1176,7 +1398,11 @@ class CodingWorkspace:
                 raise ValueError("BUBBA.md must stay inside the project folder")
             if target.is_dir():
                 raise ValueError("BUBBA.md is a folder; remove it before saving project memory")
-            self._atomic_write(target, data)
+            needed = self._check_free_space(target, content, MEMORY_FILENAME)
+            if over_limit(needed, WRITE_MAX_BYTES):
+                raise ValueError(f"memory file is too large to save (write limit {WRITE_MAX_BYTES} bytes)")
+            data_len = self._atomic_write_text(target, content)
+            data = content
             session = f"project:{pid}"
             raw_text = clip_text(
                 f"Project memory file {MEMORY_FILENAME} for project {project.get('name')} ({root}):\n{content}",
@@ -1236,8 +1462,8 @@ class CodingWorkspace:
                     down(res)
                 else:
                     fail(res, "memory_save")
-            self._log(f"coding memory save id={pid} bytes={len(data)} memory={memory.get('mode')} saved={memory.get('saved')}")
-            return {"ok": True, "path": MEMORY_FILENAME, "size": len(data), "saved": True,
+            self._log(f"coding memory save id={pid} bytes={data_len} memory={memory.get('mode')} saved={memory.get('saved')}")
+            return {"ok": True, "path": MEMORY_FILENAME, "size": data_len, "saved": True,
                     "memory": memory, "note": memory.get("note") or "BUBBA.md saved."}
 
     # ---------- coding chat context (pass 99) ----------
@@ -1272,8 +1498,8 @@ class CodingWorkspace:
                     out["open_file"] = rel
                     if not real.is_file():
                         out["open_file_error"] = f"the open file does not exist: {rel}"
-                    elif real.stat().st_size > READ_MAX_BYTES:
-                        out["open_file_error"] = f"the open file is over the 1 MB read limit: {rel}"
+                    elif over_limit(real.stat().st_size, READ_MAX_BYTES):
+                        out["open_file_error"] = f"the open file is over the read limit: {rel}"
                     else:
                         raw = real.read_bytes()
                         if b"\x00" in raw[:8192]:
@@ -1319,7 +1545,7 @@ class CodingWorkspace:
             mem = out["memory"]
             if target.is_file() and self._inside(str(target), str(root)):
                 mem["exists"] = True
-                if target.stat().st_size <= READ_MAX_BYTES:
+                if not over_limit(target.stat().st_size, READ_MAX_BYTES):
                     raw = target.read_bytes()
                     if b"\x00" not in raw[:8192]:
                         text = raw.decode("utf-8", errors="replace")
@@ -1377,22 +1603,25 @@ class CodingWorkspace:
         cid = f"chg-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
         before_s = "" if before is None else str(before)
         after_s = "" if after is None else str(after)
-        before_b = before_s.encode("utf-8")
-        after_b = after_s.encode("utf-8")
         added, removed = diff_line_counts(before_s, after_s)
         is_folder = bool((extra or {}).get("folder"))
         snapshots = not is_folder
         if snapshots:
             folder = self.changes_dir / pid
             folder.mkdir(parents=True, exist_ok=True)
-            self._snapshot_path(pid, cid, "before").write_bytes(before_b)
-            self._snapshot_path(pid, cid, "after").write_bytes(after_b)
+            before_size, before_hash = write_bytes_stream(self._snapshot_path(pid, cid, "before"), before_s)
+            after_size, after_hash = write_bytes_stream(self._snapshot_path(pid, cid, "after"), after_s)
+        else:
+            before_size = utf8_size(before_s)
+            after_size = utf8_size(after_s)
+            before_hash = sha256_text(before_s)
+            after_hash = sha256_text(after_s)
         rec = {
             "id": cid, "project_id": pid, "chat_id": chat_id or "", "message_id": message_id or "",
             "path": rel, "kind": kind, "added": added, "removed": removed, "tool": tool,
-            "createdAt": now_iso(), "state": (extra or {}).get("state", "pending"), "beforeSize": len(before_b),
-            "afterSize": len(after_b), "beforeHash": hashlib.sha256(before_b).hexdigest(),
-            "afterHash": hashlib.sha256(after_b).hexdigest(), "snapshots": snapshots,
+            "createdAt": now_iso(), "state": (extra or {}).get("state", "pending"), "beforeSize": before_size,
+            "afterSize": after_size, "beforeHash": before_hash,
+            "afterHash": after_hash, "snapshots": snapshots,
             "isFolder": is_folder, "isUndo": bool((extra or {}).get("isUndo")),
             "undoes": (extra or {}).get("undoes"),
             "beforeExists": (extra or {}).get("beforeExists", kind == "modified"),
@@ -1500,13 +1729,11 @@ class CodingWorkspace:
             return entry
         if not real.is_file():
             raise ValueError(f"the file is missing on disk, so Undo was refused: {rel}")
-        if real.stat().st_size > READ_MAX_BYTES:
-            raise ValueError(f"the file is now over the 1 MB read limit, so Undo was refused: {rel}")
         raw = real.read_bytes()
         if b"\x00" in raw[:8192]:
             raise ValueError(f"the file is now binary, so Undo was refused: {rel}")
         current = raw.decode("utf-8", errors="replace")
-        if hashlib.sha256(current.encode("utf-8")).hexdigest() != rec.get("afterHash"):
+        if sha256_text(current) != rec.get("afterHash"):
             raise ValueError(f"the file changed on disk since the model wrote it, so Undo was refused: {rel}")
         before = ""
         if rec.get("snapshots"):
@@ -1520,7 +1747,7 @@ class CodingWorkspace:
                 raise ValueError(f"the created file could not be removed for Undo: {rel} ({exc})")
             restored = ""
         else:
-            self._atomic_write(real, before.encode("utf-8"))
+            self._atomic_write_text(real, before)
             restored = before
         rec["state"] = "undone"
         rec["undoneAt"] = now_iso()
@@ -1598,6 +1825,10 @@ class CodingWorkspace:
                     return self._tool_list_files(project, args)
                 if name == "read_file":
                     return self._tool_read_file(project, args)
+                if name == "file_info":
+                    return self._tool_file_info(project, args)
+                if name == "search_in_file":
+                    return self._tool_search_in_file(project, args)
                 if name == "search_files":
                     return self._tool_search_files(project, args)
                 if name == "write_file":
@@ -1630,7 +1861,7 @@ class CodingWorkspace:
             except OSError:
                 continue
             for entry in items:
-                if len(entries) >= TOOL_LIST_MAX:
+                if over_limit(len(entries) + 1, TOOL_LIST_MAX):
                     truncated = True
                     break
                 if entry.name.startswith("."):
@@ -1663,16 +1894,112 @@ class CodingWorkspace:
         return out
 
     def _tool_read_file(self, project, args):
-        res = self.read_file({"id": project["id"], "path": args.get("path")})
-        text = res.get("content") or ""
-        truncated = len(text) > TOOL_READ_MAX_CHARS
-        if truncated:
-            text = text[:TOOL_READ_MAX_CHARS]
-        out = {"ok": True, "path": res.get("path"), "size": res.get("size"), "lines": res.get("lines"),
-               "content": text, "truncated": truncated}
-        if truncated:
-            out["note"] = f"Text is clipped to the first {TOOL_READ_MAX_CHARS} characters."
-        return out
+        """Paged read: a window of lines by default, and a plain line-range sentence in every reply."""
+        _lexical, real, rel = self._resolve(project, args.get("path"))
+        if real.is_dir():
+            return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
+        if not real.is_file():
+            return {"ok": False, "error": f"file does not exist: {rel}"}
+        raw = real.read_bytes()
+        try:
+            text = self._decode_text(raw, rel)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        lines = text.splitlines()
+        total = len(lines)
+        start, end = self._line_range(args, total)
+        page = "\n".join(lines[start - 1:end]) if end >= start else ""
+        returned = max(0, end - start + 1)
+        has_more = end < total
+        if total == 0:
+            message = f"{rel} has 0 lines. Returned no lines."
+        elif returned == 0:
+            message = f"{rel} has {total} lines. Lines {start}-{start - 1} of {total}: offset is past the end of the file."
+        else:
+            message = f"{rel} has {total} lines. Returned lines {start}-{end} of {total}."
+            if has_more:
+                message += f" Use offset={end + 1} to read the next page."
+        return {"ok": True, "path": rel, "size": len(raw), "lines": total, "totalLines": total,
+                "start_line": start, "end_line": end, "returned_lines": returned,
+                "content": page, "truncated": has_more, "has_more": has_more,
+                "next_offset": end + 1 if has_more else None, "message": message}
+
+    def _tool_file_info(self, project, args):
+        _lexical, real, rel = self._resolve(project, args.get("path"))
+        if real.is_dir():
+            return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
+        if not real.is_file():
+            return {"ok": False, "error": f"file does not exist: {rel}"}
+        size = real.stat().st_size
+        binary = False
+        lines = 0
+        try:
+            with open(real, "rb") as fh:
+                head = fh.read(8192)
+                binary = b"\x00" in head
+                if not binary:
+                    fh.seek(0)
+                    count = 0
+                    last = b""
+                    while True:
+                        chunk = fh.read(1 << 20)
+                        if not chunk:
+                            break
+                        count += chunk.count(b"\n")
+                        last = chunk[-1:]
+                    lines = count + (1 if size and last != b"\n" else 0)
+        except OSError as exc:
+            return {"ok": False, "error": f"file could not be read: {exc}"}
+        return {"ok": True, "path": rel, "size": size, "lines": lines or (0 if size == 0 else 1),
+                "type": file_type_label(rel), "binary": binary,
+                "message": (f"{rel}: {size} bytes, {lines} lines, type {file_type_label(rel)}"
+                            + (", binary file" if binary else ", UTF-8 text"))}
+
+    def _tool_search_in_file(self, project, args):
+        _lexical, real, rel = self._resolve(project, args.get("path"))
+        if real.is_dir():
+            return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
+        if not real.is_file():
+            return {"ok": False, "error": f"file does not exist: {rel}"}
+        pattern_text = args.get("pattern")
+        if not isinstance(pattern_text, str) or not pattern_text:
+            return {"ok": False, "error": "pattern is required"}
+        regex = bool(args.get("regex"))
+        case_sensitive = bool(args.get("case_sensitive"))
+        flags = 0 if case_sensitive else re.IGNORECASE
+        try:
+            pattern = re.compile(pattern_text if regex else re.escape(pattern_text), flags)
+        except re.error as exc:
+            return {"ok": False, "error": f"regular expression is not valid: {exc}"}
+        ctx_in = args.get("context")
+        if isinstance(ctx_in, bool) or not isinstance(ctx_in, (int, float)):
+            context = MODEL_SEARCH_CONTEXT_LINES
+        else:
+            context = max(0, int(ctx_in))
+        raw = real.read_bytes()
+        try:
+            text = self._decode_text(raw, rel)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        lines = text.splitlines()
+        hits = []
+        for lineno, line in enumerate(lines, 1):
+            m = pattern.search(line)
+            if not m:
+                continue
+            before = [{"line": n, "text": lines[n - 1]}
+                      for n in range(max(1, lineno - context), lineno)]
+            after = [{"line": n, "text": lines[n - 1]}
+                     for n in range(lineno + 1, min(len(lines), lineno + context) + 1)]
+            hits.append({"line": lineno, "col": m.start() + 1, "text": line[:MAX_SNIPPET_CHARS],
+                         "before": before, "after": after})
+            if over_limit(len(hits), TOOL_SEARCH_MAX_HITS):
+                break
+        truncated = over_limit(len(hits), TOOL_SEARCH_MAX_HITS) and len(hits) >= (TOOL_SEARCH_MAX_HITS or 0)
+        return {"ok": True, "path": rel, "pattern": pattern_text, "hits": hits, "count": len(hits),
+                "lines": len(lines), "truncated": bool(truncated),
+                "message": (f"{len(hits)} match{'es' if len(hits) != 1 else ''} in {rel} ({len(lines)} lines)" +
+                            (f". Showing the first {TOOL_SEARCH_MAX_HITS}." if truncated else "."))}
 
     def _tool_search_files(self, project, args):
         query = args.get("query")
@@ -1681,18 +2008,19 @@ class CodingWorkspace:
         res = self.search_content({"id": project["id"], "query": query.strip()[:200],
                                    "include": args.get("include") or "", "exclude": args.get("exclude") or ""})
         hits = res.get("hits") or []
-        shown = hits[:TOOL_SEARCH_MAX_HITS]
+        shown = hits[:TOOL_SEARCH_MAX_HITS] if TOOL_SEARCH_MAX_HITS else hits
+        truncated = bool(TOOL_SEARCH_MAX_HITS) and len(hits) > TOOL_SEARCH_MAX_HITS
         out = {"ok": True, "query": query.strip(), "hits": [{"path": h["path"], "line": h["line"],
                                                              "text": h["text"]} for h in shown],
-               "count": len(shown), "total": len(hits), "truncated": len(hits) > TOOL_SEARCH_MAX_HITS}
+               "count": len(shown), "total": len(hits), "truncated": truncated}
         if out["truncated"]:
             out["note"] = f"Showing the first {TOOL_SEARCH_MAX_HITS} matches."
         return out
 
     def _check_snapshot_cap(self, rel, *texts):
         for text in texts:
-            size = len(str(text or "").encode("utf-8"))
-            if size > CHANGE_SNAPSHOT_MAX_BYTES:
+            size = utf8_size(str(text or ""))
+            if over_limit(size, CHANGE_SNAPSHOT_MAX_BYTES):
                 return {"ok": False, "error": (f"{rel} is larger than the change log snapshot cap of "
                                                 f"{CHANGE_SNAPSHOT_MAX_BYTES} bytes, so the change was not "
                                                 f"recorded and the file was not changed")}
@@ -1705,21 +2033,19 @@ class CodingWorkspace:
             return {"ok": False, "error": "content must be a text string"}
         if "\x00" in content:
             return {"ok": False, "error": "file content must not hold null bytes"}
-        data = content.encode("utf-8")
-        if len(data) > WRITE_MAX_BYTES:
-            return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
         _lexical, real, rel = self._resolve(project, path)
         if real.is_dir():
             return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
         existed = real.is_file()
         before = ""
         if existed:
-            if real.stat().st_size > READ_MAX_BYTES:
-                return {"ok": False, "error": f"the existing file is over the 1 MB read limit: {rel}"}
+            if over_limit(real.stat().st_size, READ_MAX_BYTES):
+                return {"ok": False, "error": f"the existing file is over the read limit: {rel}"}
             raw = real.read_bytes()
-            if b"\x00" in raw[:8192]:
-                return {"ok": False, "error": f"the existing file looks binary: {rel}"}
-            before = raw.decode("utf-8", errors="replace")
+            try:
+                before = self._decode_text(raw, rel)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
         cap = self._check_snapshot_cap(rel, before, content)
         if cap:
             return cap
@@ -1727,12 +2053,19 @@ class CodingWorkspace:
         real.parent.mkdir(parents=True, exist_ok=True)
         if not self._inside(str(real.parent), str(self._project_root(project))):
             return {"ok": False, "error": f"path is outside the project folder: {rel}"}
-        self._atomic_write(real, data)
+        try:
+            needed = self._check_free_space(real, content, rel)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if over_limit(needed, WRITE_MAX_BYTES):
+            return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
+        written = self._atomic_write_text(real, content)
+        bytes_before = utf8_size(before)
         rec = self._record_change(project, chat_id, message_id, rel, kind, before, content, "write_file",
                                   {"beforeExists": existed})
-        self._log(f"coding tool write id={project['id']} path={rel} kind={kind} bytes={len(data)} change={rec['id']}")
-        return {"ok": True, "path": rel, "kind": kind, "bytes_before": len(before.encode("utf-8")),
-                "bytes_after": len(data), "added": rec["added"], "removed": rec["removed"],
+        self._log(f"coding tool write id={project['id']} path={rel} kind={kind} bytes={written} change={rec['id']}")
+        return {"ok": True, "path": rel, "kind": kind, "bytes_before": bytes_before,
+                "bytes_after": written, "added": rec["added"], "removed": rec["removed"],
                 "change_id": rec["id"]}
 
     def _tool_edit_file(self, project, args, chat_id, message_id):
@@ -1750,12 +2083,13 @@ class CodingWorkspace:
             return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
         if not real.is_file():
             return {"ok": False, "error": f"file does not exist: {rel}. Use write_file to make a new file."}
-        if real.stat().st_size > READ_MAX_BYTES:
-            return {"ok": False, "error": f"file is over the 1 MB read limit: {rel}"}
+        if over_limit(real.stat().st_size, READ_MAX_BYTES):
+            return {"ok": False, "error": f"file is over the read limit: {rel}"}
         raw = real.read_bytes()
-        if b"\x00" in raw[:8192]:
-            return {"ok": False, "error": f"file looks binary: {rel}"}
-        before = raw.decode("utf-8", errors="replace")
+        try:
+            before = self._decode_text(raw, rel)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         hits = before.count(old_text)
         if hits == 0:
             return {"ok": False, "error": (f"the old text was not found in {rel}. Read the file again and "
@@ -1764,18 +2098,22 @@ class CodingWorkspace:
             return {"ok": False, "error": (f"the old text appears {hits} times in {rel}. Add more surrounding "
                                             f"text so it matches exactly once.")}
         after = before.replace(old_text, new_text, 1)
-        data = after.encode("utf-8")
-        if len(data) > WRITE_MAX_BYTES:
-            return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
         cap = self._check_snapshot_cap(rel, before, after)
         if cap:
             return cap
-        self._atomic_write(real, data)
+        try:
+            needed = self._check_free_space(real, after, rel)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if over_limit(needed, WRITE_MAX_BYTES):
+            return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
+        written = self._atomic_write_text(real, after)
+        bytes_before = utf8_size(before)
         rec = self._record_change(project, chat_id, message_id, rel, "modified", before, after, "edit_file",
                                   {"beforeExists": True})
-        self._log(f"coding tool edit id={project['id']} path={rel} bytes={len(data)} change={rec['id']}")
-        return {"ok": True, "path": rel, "kind": "modified", "bytes_before": len(before.encode("utf-8")),
-                "bytes_after": len(data), "added": rec["added"], "removed": rec["removed"],
+        self._log(f"coding tool edit id={project['id']} path={rel} bytes={written} change={rec['id']}")
+        return {"ok": True, "path": rel, "kind": "modified", "bytes_before": bytes_before,
+                "bytes_after": written, "added": rec["added"], "removed": rec["removed"],
                 "change_id": rec["id"]}
 
     def _tool_create_folder(self, project, args, chat_id, message_id):

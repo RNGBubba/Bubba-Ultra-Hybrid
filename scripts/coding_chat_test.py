@@ -11,7 +11,8 @@ Checks:
   - file tool loop: create_folder, write_file, edit_file, read_file, list_files;
     change records with before/after snapshots, added/removed counts, tool and turn log;
   - path escape refused by the file tools (outside file unchanged);
-  - snapshot size cap refused with a plain notice in the reply;
+  - pass 99b: no snapshot cap (a large write stores whole before/after text),
+    paged read_file with offset and limit, file_info and search_in_file tools;
   - edit_file 0-match and 2-match refusals with plain sentences;
   - change list and get endpoints (newest first, diff text, pending count);
   - Undo restores the before text, Undo on a created file deletes it, Undo of a folder removes it;
@@ -47,8 +48,8 @@ import website_service as web  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
-OUT_TXT = LOGS / "pass99-coding-chat-test.txt"
-OUT_JSON = LOGS / "pass99-coding-chat-test.json"
+OUT_TXT = LOGS / "pass99b-coding-chat-test.txt"
+OUT_JSON = LOGS / "pass99b-coding-chat-test.json"
 RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_coding_chat_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
@@ -218,7 +219,7 @@ def main():
     model_server = None
     log = lambda s: (lines.append(str(s)), print(s, flush=True))
 
-    log(f"=== Pass 99 coding chat test started {res['started']} ===")
+    log(f"=== Pass 99b coding chat test started {res['started']} ===")
     try:
         for stale in (TEST_DIR, PARENT):
             if stale.exists():
@@ -338,7 +339,8 @@ def main():
         read_ev = next((e for e in (rep.get("tool_calls") or []) if e["name"] == "read_file"), {})
         list_ev = next((e for e in (rep.get("tool_calls") or []) if e["name"] == "list_files"), {})
         ck(checks, "read_and_list_tool_results",
-           '"content": "hello\\nthere\\n"' in (read_ev.get("response_preview") or "")
+           '"content": "hello\\nthere"' in (read_ev.get("response_preview") or "")
+           and "Returned lines 1-2 of 2" in (read_ev.get("response_preview") or "")
            and "src/app.py" in (list_ev.get("response_preview") or "")
            and "assets/hello.txt" in (list_ev.get("response_preview") or ""),
            {"read": read_ev.get("response_preview"), "list": list_ev.get("response_preview")})
@@ -352,7 +354,8 @@ def main():
            and rep.get("tool_service") is None
            and FakeModel.calls[0]["body"].get("tools") is not None
            and len([t for t in FakeModel.calls[0]["body"]["tools"]
-                    if t["function"]["name"] in cw.FILE_TOOL_NAMES]) == 6)
+                    if t["function"]["name"] in cw.FILE_TOOL_NAMES]) == len(cw.FILE_TOOL_NAMES)
+           and all(n in (rep.get("file_tools_attached") or []) for n in ("file_info", "search_in_file")))
         ev_write = next((e for e in rep.get("tool_calls") or [] if e["name"] == "write_file"), {})
         ev_edit = next((e for e in rep.get("tool_calls") or [] if e["name"] == "edit_file"), {})
         ck(checks, "turn_log_has_tool_path_sizes_result",
@@ -543,23 +546,44 @@ def main():
         ck(checks, "refused_tool_calls_noted_in_reply",
            any("must not contain .." in n for n in (rep_esc.get("notices") or [])))
 
-        # ---------- size cap refused ----------
-        big_text = "x" * (cw.CHANGE_SNAPSHOT_MAX_BYTES + 10)
+        # ---------- pass 99b: no snapshot cap; large write stores whole snapshots ----------
+        big_text = "x" * 600_000
         FakeModel.script = [
             {"tool_calls": [{"name": "write_file", "args": {"path": "big.txt", "content": big_text}}]},
-            {"content": "That file was too big for the change log."},
+            {"content": "Wrote a large file."},
         ]
         st, rep_cap = c.post("/api/coding/chat", {"project_id": pid, "message": "Make a big file",
                                                   "model": "bubba-4b-coding", "tool": "auto", "chat_id": chat_id_1})
         cap_ev = (rep_cap.get("tool_calls") or [{}])[0]
-        ck(checks, "snapshot_size_cap_refused",
-           st == 200 and cap_ev.get("ok") is False
-           and "snapshot cap" in (cap_ev.get("error") or "")
-           and str(cw.CHANGE_SNAPSHOT_MAX_BYTES) in (cap_ev.get("error") or "")
-           and not (proj_dir / "big.txt").exists()
-           and any("snapshot cap" in n for n in (rep_cap.get("notices") or [])),
-           {"event": cap_ev, "notices": rep_cap.get("notices")})
-        ck(checks, "snapshot_cap_constant", cw.CHANGE_SNAPSHOT_MAX_BYTES == 512_000)
+        big_written = proj_dir / "big.txt"
+        st_bg, got_big, _h = c.req("GET", f"/api/coding/changes/get?id={pid}&change_id={cap_ev.get('change_id')}")
+        ck(checks, "large_write_snapshot_stored_whole",
+           st == 200 and cap_ev.get("ok") is True and cap_ev.get("bytes_after") == 600_000
+           and big_written.is_file() and big_written.stat().st_size == 600_000
+           and st_bg == 200 and len(got_big.get("after") or "") == 600_000
+           and got_big.get("before") == "" and got_big.get("afterSize") == 600_000,
+           {"event": cap_ev, "after_len": len(got_big.get("after") or "")})
+        ck(checks, "snapshot_cap_removed", cw.CHANGE_SNAPSHOT_MAX_BYTES == 0)
+        big_written.unlink(missing_ok=True)
+
+        # ---------- paged read_file, file_info and search_in_file in the tool loop ----------
+        FakeModel.script = [
+            {"tool_calls": [
+                {"name": "file_info", "args": {"path": "notes.txt"}},
+                {"name": "search_in_file", "args": {"path": "notes.txt", "pattern": "a"}},
+                {"name": "read_file", "args": {"path": "notes.txt", "offset": 2, "limit": 1}},
+            ]},
+            {"content": "Read one page."},
+        ]
+        st, rep_page = c.post("/api/coding/chat", {"project_id": pid, "message": "Read a page",
+                                                   "model": "bubba-4b-coding", "tool": "auto", "chat_id": chat_id_1})
+        p_ev = rep_page.get("tool_calls") or []
+        p_prev = [e.get("response_preview") or "" for e in p_ev]
+        ck(checks, "paged_read_and_new_tools_in_loop",
+           st == 200 and len(p_ev) == 3 and all(e.get("ok") is True for e in p_ev)
+           and '"lines": 2' in p_prev[0] and '"count": 2' in p_prev[1]
+           and "Returned lines 2-2 of 2" in p_prev[2] and '"content": "a"' in p_prev[2],
+           {"previews": [x[:200] for x in p_prev]})
 
         # ---------- edit_file 0-match and 2-match refusals ----------
         FakeModel.script = [

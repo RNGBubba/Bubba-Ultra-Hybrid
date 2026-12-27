@@ -12,8 +12,12 @@ Checks:
   - read / write / create / rename / delete, folder rename and delete;
   - path escape refusals: .., absolute path, drive path, null byte, symlink or
     junction that points out of the project;
-  - size caps: read 1 MB, write 2 MB, content search 1 MB file cap, 2,000 hits,
-    200 file-name results; tree entry cap via a lowered constant;
+  - pass 99b no caps: 40 MB file read whole, 40 MB write verified on disk and
+    streamed through a temp file, 25,000-entry tree, content search over 2,000
+    matches with the true count, whole before/after snapshots for a large edit;
+  - paged model reads (offset/limit, start_line/end_line, lines a-b of n),
+    file_info, search_in_file, edit_file on a large file, binary refusal and
+    free-space refusal;
   - file-name fuzzy search and content search (literal, regex, case, include,
     exclude globs, binary skip, ignored folder skip);
   - BUBBA.md memory file, memory row saved and updated through the fake memory
@@ -48,8 +52,8 @@ import website_service as web  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
-OUT_TXT = LOGS / "coding-workspace-test.txt"
-OUT_JSON = LOGS / "coding-workspace-test.json"
+OUT_TXT = LOGS / "pass99b-coding-workspace-test.txt"
+OUT_JSON = LOGS / "pass99b-coding-workspace-test.json"
 RUN_ID = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
 TEST_DIR = bp.TEMP / f"_coding_ws_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
@@ -176,7 +180,7 @@ def main():
     fake_server = None
     log = lambda s: (lines.append(str(s)), print(s, flush=True))
 
-    log(f"=== Pass 98 coding workspace test started {res['started']} ===")
+    log(f"=== Pass 99b coding workspace test started {res['started']} ===")
     try:
         for stale in (TEST_DIR, PARENT):
             if stale.exists():
@@ -289,10 +293,12 @@ def main():
         st, lst, _h = c.req("GET", "/api/coding/projects")
         ck(checks, "project_list_empty_start", st == 200 and lst.get("ok") is True and lst.get("projects") == []
            and lst.get("ignoredDirs") == list(cw.IGNORED_DIRS)
-           and (lst.get("limits") or {}).get("readBytes") == cw.READ_MAX_BYTES
-           and (lst.get("limits") or {}).get("writeBytes") == cw.WRITE_MAX_BYTES
-           and (lst.get("limits") or {}).get("treeEntries") == 20000
-           and (lst.get("limits") or {}).get("searchHits") == 2000)
+           and (lst.get("limits") or {}).get("readBytes") == cw.READ_MAX_BYTES == 0
+           and (lst.get("limits") or {}).get("writeBytes") == cw.WRITE_MAX_BYTES == 0
+           and (lst.get("limits") or {}).get("treeEntries") == cw.TREE_MAX_ENTRIES == 0
+           and (lst.get("limits") or {}).get("searchHits") == cw.SEARCH_MAX_HITS == 0
+           and (lst.get("limits") or {}).get("bodyBytes") == cw.MAX_BODY_BYTES
+           and (lst.get("limits") or {}).get("config") == "config/coding.json")
 
         st, created = c.post("/api/coding/projects/create", {"parent": str(PARENT), "name": "alpha"})
         proj = (created or {}).get("project") or {}
@@ -379,8 +385,8 @@ def main():
         ck(checks, "forget_unknown_project_400", st == 400)
 
         # ---------- tree, create, read, write, rename, delete ----------
-        def post(path, body):
-            return c.post("/api/coding/" + path, body)
+        def post(path, body, timeout=30):
+            return c.post("/api/coding/" + path, body, timeout=timeout)
 
         st, r = post("create", {"id": pid, "path": "", "name": "src", "kind": "folder"})
         ck(checks, "create_folder_root", st == 200 and r.get("path") == "src" and r.get("kind") == "folder")
@@ -530,42 +536,187 @@ def main():
         st2, r2 = post("read", {"id": "../x", "path": "README.md"})
         ck(checks, "bad_project_id_refused", st == 400 and st2 == 400)
 
-        # ---------- size caps ----------
-        (proj_dir / "big.txt").write_bytes(b"a" * (cw.READ_MAX_BYTES + 1))
-        st, r = post("read", {"id": pid, "path": "big.txt"})
-        ck(checks, "read_cap_1mb", st == 400 and "read limit" in (r.get("error") or "")
-           and "too large" in (r.get("error") or "").lower(), {"status": st, "error": r.get("error")})
-        (proj_dir / "big-search.txt").write_text(("x" * 100 + " needlebig\n") * (cw.CONTENT_FILE_MAX_BYTES // 100 + 10),
-                                                  encoding="utf-8")
-        st, r = post("search/content", {"id": pid, "query": "needlebig"})
-        ck(checks, "content_search_skips_big_file", st == 200 and all(h["path"] != "big-search.txt" for h in r.get("hits") or []))
-        (proj_dir / "big.txt").unlink()
-        (proj_dir / "big-search.txt").unlink()
+        # ---------- pass 99b: no size caps, paged reads, new tools, safety ----------
+        ws = cw.CodingWorkspace(ROOT, TEST_DATA, lambda: f"http://127.0.0.1:{fake_port}")
+        ck(checks, "limits_documented_in_config",
+           cw.READ_MAX_BYTES == 0 and cw.WRITE_MAX_BYTES == 0 and cw.TREE_MAX_ENTRIES == 0
+           and cw.SEARCH_MAX_HITS == 0 and cw.CONTENT_FILE_MAX_BYTES == 0
+           and cw.CHANGE_SNAPSHOT_MAX_BYTES == 0 and cw.FILE_SEARCH_MAX == 0
+           and cw.MAX_BODY_BYTES >= 1024 * 1024 * 1024 and cw.WRITE_ROUTE_TIMEOUT_S >= 300
+           and (bp.CONFIG / "coding.json").is_file()
+           and json.loads((bp.CONFIG / "coding.json").read_text(encoding="utf-8")).get("maxReadBytes") == 0)
 
-        ws_small = cw.CodingWorkspace(ROOT, TEST_DATA, lambda: f"http://127.0.0.1:{fake_port}")
-        try:
-            post("create", {"id": pid, "path": "", "name": "caps.txt", "kind": "file"})
-            ws_small.write_file({"id": pid, "path": "caps.txt", "content": "x" * (cw.WRITE_MAX_BYTES + 1)})
-            write_cap_direct = False
-        except ValueError as exc:
-            write_cap_direct = "write limit" in str(exc)
-        ck(checks, "write_cap_2mb_direct", write_cap_direct)
-        st, r = post("write", {"id": pid, "path": "caps.txt", "content": "x" * (cw.WRITE_MAX_BYTES + 1)})
-        ck(checks, "write_cap_over_http_refused", st in (400, 413), {"status": st, "error": (r or {}).get("error") if isinstance(r, dict) else None})
-        post("delete", {"id": pid, "path": "caps.txt"})
-        ck(checks, "limits_documented",
-           cw.READ_MAX_BYTES == 1_048_576 and cw.WRITE_MAX_BYTES == 2_000_000 and cw.TREE_MAX_ENTRIES == 20_000
-           and cw.SEARCH_MAX_HITS == 2_000 and cw.FILE_SEARCH_MAX == 200 and cw.CONTENT_FILE_MAX_BYTES == 1_048_576)
+        # 40 MB text file read whole over the old route (editor behaviour).
+        line40 = "0123456789abcde " * 4 + "\n"      # 65 bytes per line
+        huge_text = line40 * 650_000                 # 42,250,000 bytes
+        huge_path = proj_dir / "huge40.txt"
+        huge_path.write_bytes(huge_text.encode("utf-8"))
+        st, huge_rd = post("read", {"id": pid, "path": "huge40.txt"})
+        ck(checks, "read_40mb_file_whole",
+           st == 200 and huge_rd.get("ok") is True and huge_rd.get("size") == len(huge_text.encode("utf-8")) >= 40 * 1024 * 1024
+           and len(huge_rd.get("content") or "") == len(huge_text) and huge_rd.get("lines") == 650_000
+           and huge_rd.get("content") == huge_text,
+           {"status": st, "size": (huge_rd or {}).get("size"), "lines": (huge_rd or {}).get("lines")})
+        st, huge_rd2 = post("read", {"id": pid, "path": "huge40.txt", "offset": 10, "limit": 5})
+        ck(checks, "read_route_optional_page",
+           st == 200 and huge_rd2.get("startLine") == 10 and huge_rd2.get("endLine") == 14
+           and huge_rd2.get("returnedLines") == 5 and huge_rd2.get("totalLines") == 650_000
+           and huge_rd2.get("message") == "lines 10-14 of 650000"
+           and huge_rd2.get("content") == "\n".join([line40.rstrip("\n")] * 5))
+        huge_path.unlink()
 
-        # Tree entry cap with a lowered limit for the test (restored right after).
-        real_tree_cap = cw.TREE_MAX_ENTRIES
+        # 40 MB write over HTTP: accepted, streamed body to disk, written through a temp file.
+        post("create", {"id": pid, "path": "", "name": "huge40w.txt", "kind": "file"})
+        stream_calls = {"n": 0}
+        orig_stream = sg.read_json_object_to_file
+
+        def stream_spy(*a, **k):
+            stream_calls["n"] += 1
+            return orig_stream(*a, **k)
+
+        replaced = []
+        orig_replace = os.replace
+
+        def replace_spy(src, dst):
+            replaced.append((str(src), str(dst)))
+            return orig_replace(src, dst)
+
+        sg.read_json_object_to_file = stream_spy
+        os.replace = replace_spy
         try:
-            cw.TREE_MAX_ENTRIES = 4
-            st, tree_cap = post("tree", {"id": pid})
+            st, huge_wr = c.post("/api/coding/write", {"id": pid, "path": "huge40w.txt", "content": huge_text}, timeout=180)
         finally:
-            cw.TREE_MAX_ENTRIES = real_tree_cap
-        ck(checks, "tree_entry_cap_truncates", st == 200 and tree_cap.get("truncated") is True
-           and tree_cap.get("entries") == 4 and "first 4 entries" in (tree_cap.get("message") or ""))
+            sg.read_json_object_to_file = orig_stream
+            os.replace = orig_replace
+        huge_expected = len(huge_text.encode("utf-8"))
+        on_disk = proj_dir / "huge40w.txt"
+        ck(checks, "write_40mb_file_accepted_and_on_disk",
+           st == 200 and huge_wr.get("ok") is True and huge_wr.get("size") == huge_expected >= 40 * 1024 * 1024
+           and on_disk.stat().st_size == huge_expected
+           and on_disk.read_text(encoding="utf-8")[:65] == line40,
+           {"status": st, "size": (huge_wr or {}).get("size"), "disk": on_disk.stat().st_size if on_disk.exists() else -1})
+        ck(checks, "write_body_streamed_to_temp_file",
+           stream_calls["n"] == 1 and any(".bubba-tmp-" in a and b.endswith("huge40w.txt") for a, b in replaced)
+           and not any(svc.coding.tmp_dir.iterdir()) if svc.coding.tmp_dir.is_dir() else stream_calls["n"] == 1,
+           {"stream_calls": stream_calls["n"], "replaced": replaced[-3:],
+            "tmp_left": [p.name for p in svc.coding.tmp_dir.iterdir()] if svc.coding.tmp_dir.is_dir() else []})
+        post("delete", {"id": pid, "path": "huge40w.txt"})
+
+        # Large tree: 25,000 real files in one temp project folder, listed in full.
+        bigtree = proj_dir / "bigtree"
+        bigtree.mkdir()
+        t_tree = time.perf_counter()
+        for i in range(25_000):
+            with open(bigtree / f"f{i:05d}.txt", "xb"):
+                pass
+        tree_make_s = round(time.perf_counter() - t_tree, 2)
+        st, tree_big = post("tree", {"id": pid}, timeout=120)
+        node_big = next((n for n in tree_big.get("tree") or [] if n["name"] == "bigtree"), None)
+        ck(checks, "tree_lists_25000_entries",
+           st == 200 and tree_big.get("ok") is True and node_big is not None
+           and len(node_big.get("children") or []) == 25_000
+           and tree_big.get("truncated") is False and tree_big.get("entries", 0) >= 25_000
+           and tree_big.get("message") == "",
+           {"status": st, "entries": (tree_big or {}).get("entries"),
+            "children": len((node_big or {}).get("children") or []), "make_s": tree_make_s})
+        res["bigtree_make_s"] = tree_make_s
+        res["bigtree_kind"] = "real 25000 files on disk"
+        shutil.rmtree(bigtree, ignore_errors=True)
+
+        # Paged model reads, file_info, search_in_file, edit on a large file.
+        paged_text = "".join(f"line {n}\n" for n in range(1, 1001))
+        (proj_dir / "paged.txt").write_bytes(paged_text.encode("utf-8"))
+        pr1 = ws.run_file_tool(pid, "read_file", {"path": "paged.txt"})
+        ck(checks, "tool_read_paged_default_window",
+           pr1.get("ok") is True and pr1.get("lines") == 1000 and pr1.get("totalLines") == 1000
+           and pr1.get("start_line") == 1 and pr1.get("end_line") == 400 and pr1.get("returned_lines") == 400
+           and "lines 1-400 of 1000" in (pr1.get("message") or "")
+           and "offset=401" in (pr1.get("message") or "")
+           and pr1.get("has_more") is True and pr1.get("next_offset") == 401
+           and (pr1.get("content") or "").startswith("line 1\n") and (pr1.get("content") or "").endswith("line 400"),
+           {k: pr1.get(k) for k in ("lines", "start_line", "end_line", "message", "next_offset")})
+        pr2 = ws.run_file_tool(pid, "read_file", {"path": "paged.txt", "offset": 801, "limit": 100})
+        ck(checks, "tool_read_paged_offset_limit",
+           pr2.get("ok") is True and pr2.get("start_line") == 801 and pr2.get("end_line") == 900
+           and pr2.get("returned_lines") == 100 and "lines 801-900 of 1000" in (pr2.get("message") or "")
+           and (pr2.get("content") or "").startswith("line 801\n"),
+           {k: pr2.get(k) for k in ("start_line", "end_line", "message")})
+        pr3 = ws.run_file_tool(pid, "read_file", {"path": "paged.txt", "start_line": 990, "end_line": 1000})
+        ck(checks, "tool_read_paged_start_end_lines",
+           pr3.get("ok") is True and pr3.get("start_line") == 990 and pr3.get("end_line") == 1000
+           and pr3.get("returned_lines") == 11 and "lines 990-1000 of 1000" in (pr3.get("message") or "")
+           and pr3.get("has_more") is False)
+        fi = ws.run_file_tool(pid, "file_info", {"path": "paged.txt"})
+        ck(checks, "tool_file_info",
+           fi.get("ok") is True and fi.get("path") == "paged.txt"
+           and fi.get("size") == len(paged_text.encode("utf-8")) and fi.get("lines") == 1000
+           and fi.get("type") == "Text" and fi.get("binary") is False,
+           fi)
+        sif = ws.run_file_tool(pid, "search_in_file", {"path": "paged.txt", "pattern": "line 500", "context": 2})
+        sh0 = (sif.get("hits") or [{}])[0]
+        ck(checks, "tool_search_in_file",
+           sif.get("ok") is True and sif.get("count") == 1 and sh0.get("line") == 500
+           and sh0.get("text") == "line 500"
+           and [c2["line"] for c2 in sh0.get("before") or []] == [498, 499]
+           and [c2["line"] for c2 in sh0.get("after") or []] == [501, 502]
+           and "1 match in paged.txt" in (sif.get("message") or ""),
+           {"count": sif.get("count"), "hit": sh0})
+        sif_re = ws.run_file_tool(pid, "search_in_file", {"path": "paged.txt", "pattern": r"line 9\d\d$", "regex": True})
+        ck(checks, "tool_search_in_file_regex", sif_re.get("ok") is True and sif_re.get("count") == 100,
+           {"count": sif_re.get("count"), "error": sif_re.get("error")})
+        big_edit_text = "HEAD\n" + ("row\n" * 300_000) + "NEEDLE_MARK\n" + ("tail\n" * 10)
+        (proj_dir / "bigedit.txt").write_bytes(big_edit_text.encode("utf-8"))
+        ed = ws.run_file_tool(pid, "edit_file", {"path": "bigedit.txt", "old_text": "NEEDLE_MARK",
+                                                   "new_text": "CHANGED_MARK"}, "chat-x", "msg-x")
+        after_edit = (proj_dir / "bigedit.txt").read_text(encoding="utf-8")
+        ed_change = ws.get_change({"id": pid, "change_id": ed.get("change_id")})
+        ck(checks, "edit_file_on_large_file",
+           ed.get("ok") is True and "CHANGED_MARK" in after_edit and "NEEDLE_MARK" not in after_edit
+           and ed.get("bytes_before") == len(big_edit_text.encode("utf-8")) >= 1_000_000
+           and ed.get("bytes_after") == len(after_edit.encode("utf-8")),
+           {"status": ed.get("error"), "before": ed.get("bytes_before"), "after": ed.get("bytes_after")})
+        ck(checks, "snapshot_stores_whole_large_file",
+           ed_change.get("before") == big_edit_text and ed_change.get("after") == after_edit
+           and len(ed_change.get("before") or "") > 512_000,
+           {"before_len": len(ed_change.get("before") or ""), "after_len": len(ed_change.get("after") or "")})
+        huge_edit = ws.run_file_tool(pid, "edit_file", {"path": "bigedit.txt", "old_text": "CHANGED_MARK",
+                                                         "new_text": "DONE_MARK"}, "chat-x", "msg-x2")
+        ck(checks, "snapshot_no_cap_600kb_write",
+           huge_edit.get("ok") is True and huge_edit.get("bytes_before", 0) > 512_000
+           and "DONE_MARK" in (proj_dir / "bigedit.txt").read_text(encoding="utf-8"))
+
+        # Binary and non-UTF-8 refusals with plain sentences.
+        (proj_dir / "binref.dat").write_bytes(b"\x00\x01\x02needle")
+        st, br = post("read", {"id": pid, "path": "binref.dat"})
+        brt = ws.run_file_tool(pid, "read_file", {"path": "binref.dat"})
+        ck(checks, "binary_refusal_plain_sentence",
+           st == 400 and "binary" in (br.get("error") or "").lower() and "utf-8" in (br.get("error") or "").lower()
+           and "not opened" in (br.get("error") or "") and brt.get("ok") is False
+           and "binary" in (brt.get("error") or "").lower(), {"api": br.get("error"), "tool": brt.get("error")})
+        (proj_dir / "nonutf8.txt").write_bytes(b"\xff\xfe not utf8\x80")
+        st, nu = post("read", {"id": pid, "path": "nonutf8.txt"})
+        ck(checks, "non_utf8_refusal_plain_sentence",
+           st == 400 and "utf-8" in (nu.get("error") or "").lower(), nu)
+
+        # Free-space refusal before any write.
+        app_before_free = (proj_dir / "src" / "app.py").read_text(encoding="utf-8")
+        orig_free = cw.disk_free_bytes
+        cw.disk_free_bytes = lambda path: 100
+        try:
+            st, fs_out = post("write", {"id": pid, "path": "src/app.py", "content": "blocked by free space\n"})
+            fs_tool = ws.run_file_tool(pid, "write_file", {"path": "src/app.py", "content": "blocked too\n"})
+        finally:
+            cw.disk_free_bytes = orig_free
+        ck(checks, "free_space_refusal_write",
+           st == 400 and "free space" in (fs_out.get("error") or "").lower()
+           and "only 100 bytes are free" in (fs_out.get("error") or "")
+           and fs_tool.get("ok") is False and "free space" in (fs_tool.get("error") or "").lower()
+           and (proj_dir / "src" / "app.py").read_text(encoding="utf-8") == app_before_free,
+           {"api": fs_out, "tool": fs_tool})
+        post("delete", {"id": pid, "path": "bigedit.txt"})
+        post("delete", {"id": pid, "path": "binref.dat"})
+        post("delete", {"id": pid, "path": "nonutf8.txt"})
+        post("delete", {"id": pid, "path": "paged.txt"})
 
         # ---------- file-name and content search ----------
         st, sf = post("search/files", {"id": pid, "query": "app"})
@@ -623,26 +774,32 @@ def main():
         st, sc_empty = post("search/content", {"id": pid, "query": ""})
         ck(checks, "content_search_empty_400", st == 400)
 
-        # Content search cap: 2,000 hits with the "showing the first 2000" line.
+        # Content search returns every match: 5,000 matches, true total, no cut.
         post("create", {"id": pid, "path": "", "name": "many.txt", "kind": "file"})
-        post("write", {"id": pid, "path": "many.txt", "content": "capword line\n" * 2100})
+        post("write", {"id": pid, "path": "many.txt", "content": "capword line\n" * 5000})
         st, sc_cap = post("search/content", {"id": pid, "query": "capword"})
-        ck(checks, "content_search_cap_2000",
-           st == 200 and len(sc_cap.get("hits") or []) == 2000 and sc_cap.get("truncated") is True
-           and sc_cap.get("message") == "Showing the first 2000 matches.",
-           {"status": st, "shown": len((sc_cap or {}).get("hits") or []), "msg": (sc_cap or {}).get("message")})
+        ck(checks, "content_search_all_5000_matches_true_total",
+           st == 200 and len(sc_cap.get("hits") or []) == 5000 and sc_cap.get("total") == 5000
+           and sc_cap.get("shown") == 5000 and sc_cap.get("truncated") is False
+           and sc_cap.get("message") == "",
+           {"status": st, "shown": len((sc_cap or {}).get("hits") or []),
+            "total": (sc_cap or {}).get("total"), "msg": (sc_cap or {}).get("message")})
         post("delete", {"id": pid, "path": "many.txt"})
 
-        # File-name cap: 215 files on disk, one search, 200 results.
+        # File-name search and model list_files list all 215 files (no 200 cap).
         many_dir = proj_dir / "many"
         many_dir.mkdir()
         for i in range(215):
             (many_dir / f"item-{i:03d}.txt").write_text("x", encoding="utf-8")
         st, sf_cap = post("search/files", {"id": pid, "query": "item-"})
-        ck(checks, "file_search_cap_200",
-           st == 200 and len(sf_cap.get("hits") or []) == 200 and sf_cap.get("truncated") is True
-           and sf_cap.get("total") == 215 and sf_cap.get("message") == "Showing the first 200 file names.",
+        ck(checks, "file_search_returns_all_215",
+           st == 200 and len(sf_cap.get("hits") or []) == 215 and sf_cap.get("truncated") is False
+           and sf_cap.get("total") == 215 and sf_cap.get("message") == "",
            {"shown": len((sf_cap or {}).get("hits") or []), "total": (sf_cap or {}).get("total")})
+        tl = ws.run_file_tool(pid, "list_files", {"path": "many"})
+        ck(checks, "tool_list_files_lists_all_215",
+           tl.get("ok") is True and tl.get("count") == 215 and tl.get("truncated") is False,
+           {"count": tl.get("count"), "truncated": tl.get("truncated")})
         st, _r = post("delete", {"id": pid, "path": "many"})
 
         # ripgrep argument list (never a shell string) even when rg is not on PATH.

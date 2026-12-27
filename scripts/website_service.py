@@ -1660,6 +1660,9 @@ class WebsiteService:
         self._chat_lock = threading.Lock()
         # Pass 98: coding workspace records live under data_dir/coding (never served).
         self.coding = cw.CodingWorkspace(self.root, self.data_dir, lambda: self.upstreams["memory"], log=self.log)
+        # Pass 99b: coding write routes use the limits from config/coding.json (body cap and timeout).
+        self.coding_max_body_bytes = int(cw.MAX_BODY_BYTES)
+        self.coding_write_timeout_s = float(cw.WRITE_ROUTE_TIMEOUT_S)
         self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
         self._key_lock = threading.Lock()
         self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
@@ -3466,6 +3469,8 @@ SAFE_CONTENT_TYPES = {
 }
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
        "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+# Pass 99b: coding write routes get the big streamed JSON body limit and a longer timeout.
+CODING_BIG_BODY_ROUTES = ("/api/coding/write", "/api/coding/memory")
 
 
 def make_handler(service):
@@ -3745,7 +3750,14 @@ def make_handler(service):
                     sg.drain_body(self)
                     self._send_json(415, {"ok": False, "error": "POST requests must use Content-Type: application/json"}, action="blocked")
                     return
-                body = self._body()
+                if path in CODING_BIG_BODY_ROUTES:
+                    # Raised timeout for the coding write routes only; the body streams to disk.
+                    self.timeout = service.coding_write_timeout_s
+                    self._request_deadline = time.monotonic() + float(service.coding_write_timeout_s)
+                    body = sg.read_json_object_to_file(self, service.coding.tmp_dir,
+                                                       max_bytes=service.coding_max_body_bytes)
+                else:
+                    body = self._body()
                 service.request_count += 1
                 if path == "/api/chat":
                     action = "chat"

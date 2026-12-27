@@ -1260,6 +1260,146 @@ def read_json_object(handler):
         raise ValueError("request body must be a JSON object")
     return body
 
+def read_json_object_to_file(handler, tmp_dir, max_bytes=None):
+    """Read a JSON object body by streaming the raw bytes to a temp file, then parse it.
+
+    Used by the coding write routes (pass 99b) so a huge file body does not sit
+    in memory as raw bytes plus decoded text plus object at once. Accepts
+    Content-Length and Transfer-Encoding: chunked bodies, capped at max_bytes
+    (None = MAX_BODY_BYTES), keeps the same error shapes as read_json_object,
+    and removes the temp file afterwards.
+    """
+    cap = MAX_BODY_BYTES if max_bytes is None else int(max_bytes)
+    te = str(handler.headers.get("Transfer-Encoding") or "").lower()
+    chunked = "chunked" in te
+    read_timeout = (TimeoutError, socket.timeout)
+    if not chunked:
+        raw_len = handler.headers.get("Content-Length")
+        try:
+            n = int(raw_len or 0)
+        except Exception:
+            handler._body_incomplete = True
+            raise ValueError("Content-Length must be an integer")
+        if n < 0:
+            handler._body_incomplete = True
+            raise ValueError("Content-Length must be zero or more")
+        if n == 0:
+            handler._body_fully_drained = True
+            return {}
+        if n > cap:
+            handler._body_too_large = True
+            handler._body_bytes_left = n
+            raise BodyTooLarge(f"request body is too large (max {cap} bytes)")
+    tmp_dir = Path(tmp_dir)
+    tmp_path = None
+    deadline = request_deadline(handler)
+    total = 0
+    try:
+        try:
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        tmp_path = tmp_dir / f"body-{os.getpid()}-{secrets.token_hex(6)}.json"
+        with open(tmp_path, "wb") as fh:
+            if not chunked:
+                remaining = n
+                while remaining > 0:
+                    try:
+                        chunk = _read_some(handler, min(remaining, 65536), deadline)
+                    except read_timeout:
+                        handler._body_incomplete = True
+                        raise ValueError("request body ended early (timed out)")
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    remaining -= len(chunk)
+                if remaining > 0:
+                    handler._body_incomplete = True
+                    raise ValueError("request body ended early")
+                handler._body_fully_drained = True
+            else:
+                while True:
+                    try:
+                        line = _readline_deadline(handler, 1024, deadline)
+                    except read_timeout:
+                        handler._body_incomplete = True
+                        raise ValueError("chunked body ended early (timed out before the final zero chunk)")
+                    if not line:
+                        handler._body_incomplete = True
+                        raise ValueError("chunked body ended early")
+                    if not line.endswith(b"\n"):
+                        handler._body_incomplete = True
+                        raise ValueError("chunked body has an invalid chunk size")
+                    token = line.split(b";", 1)[0].strip()
+                    if not re.fullmatch(rb"[0-9A-Fa-f]+", token or b""):
+                        handler._body_incomplete = True
+                        raise ValueError("chunked body has an invalid chunk size")
+                    size = int(token, 16)
+                    if size == 0:
+                        trailer_closed = False
+                        for _ in range(64):
+                            try:
+                                trailer = _readline_deadline(handler, 1024, deadline)
+                            except read_timeout:
+                                handler._body_incomplete = True
+                                raise ValueError("chunked body ended early (timed out before the trailer ended)")
+                            if trailer in (b"\r\n", b"\n"):
+                                trailer_closed = True
+                                break
+                            if not trailer:
+                                handler._body_incomplete = True
+                                raise ValueError("chunked body ended early (before the trailer ended)")
+                            if not trailer.endswith(b"\n"):
+                                handler._body_incomplete = True
+                                raise ValueError("chunked body ended early (in the trailer)")
+                        if not trailer_closed:
+                            handler._body_incomplete = True
+                            raise ValueError("chunked body ended early (trailer too long)")
+                        handler._body_incomplete = False
+                        handler._body_fully_drained = True
+                        break
+                    if total + size > cap:
+                        handler._body_chunked_too_large = True
+                        handler._body_too_large = True
+                        raise BodyTooLarge(f"request body is too large (max {cap} bytes)")
+                    remaining = size
+                    while remaining > 0:
+                        try:
+                            chunk = _read_some(handler, min(remaining, 65536), deadline)
+                        except read_timeout:
+                            handler._body_incomplete = True
+                            raise ValueError("chunked body ended early (timed out inside a chunk)")
+                        if not chunk:
+                            handler._body_incomplete = True
+                            raise ValueError("chunked body ended early")
+                        fh.write(chunk)
+                        remaining -= len(chunk)
+                        total += len(chunk)
+                    try:
+                        term = _read_exact_deadline(handler, 2, deadline)
+                    except read_timeout:
+                        handler._body_incomplete = True
+                        raise ValueError("chunked body ended early (timed out after a chunk)")
+                    if term != b"\r\n":
+                        handler._body_incomplete = True
+                        raise ValueError("chunked body has an invalid chunk terminator")
+            fh.flush()
+        with open(tmp_path, "r", encoding="utf-8") as fh:
+            try:
+                body = json.load(fh)
+            except Exception:
+                raise ValueError("request body must be valid JSON")
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        return body
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
 def _unlink_claim_if_mine_retry(claim, expected_text, attempts=30, delay=0.02):
     """Fix pass 18: retry a Windows sharing violation on one owned claim.
 
