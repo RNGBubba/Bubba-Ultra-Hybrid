@@ -16,7 +16,7 @@ FreeDive's own runtime is vendored under `tools/freedive/vendor/`: embeddable Py
 - **Consent box:** shown every time before ON. Title `Turn on FreeDive?`. It says FreeDive can see the screen, move the mouse and type, that a vision provider or a signed-in assistant CLI may send screen pictures off this PC, that it is not local-only while it is on, and carries the stop key sentence and a `What you agree to` list of 10 lines. The button `I agree — turn on FreeDive` stays disabled until the agree checkbox is ticked. The whole-screen line (`Whole-screen use (drive mode)`) is a second, separate checkbox; acting tools need it.
 - **Control banner:** while FreeDive is on, the chat shows `Computer is being controlled by FreeDive. Press Esc twice to stop.` with a `Stop now` button. No close button; `role="alert"` and `aria-live="assertive"`.
 - **Stop key:** press Esc twice within one second. In Whole screen mode, moving the mouse or typing also stops FreeDive at once. If a window running as administrator has focus, Esc twice may not reach FreeDive: click Stop now, or click a normal window first.
-- **Scope rule:** `Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. The list is shown when the page connects to the local server.` The page loads the private list at run time from `GET /api/computer/scope` and shows it with `textContent`. Below it: `This site refuses any request that names these places. FreeDive itself has no folder lock, so this is a rule, not a guarantee.`
+- **Scope rule:** `Scope rule: FreeDive must not touch the places in your deny list for this PC. The list is shown when the page connects to the local server.` The deny list ships empty in `config/computer-scope.json` and is editable in Settings. The page loads it at run time from `GET /api/computer/scope` and shows it with `textContent`. Below it: `This site refuses any request that names these places. FreeDive itself has no folder lock, so this is a rule, not a guarantee.`
 - **Stop now:** the site sends stop to the helper, which releases held keys and mouse buttons first, confirms the release, and only then ends the helper process. `Stop now` stops the request this site started; FreeDive's own window is separate.
 
 ## What FreeDive does
@@ -50,7 +50,7 @@ With the FreeDive toggle on and consent given, FreeDive can act as an orchestrat
 
 ## What is stored and left behind
 
-FreeDive's own `data\` folder holds its settings and history (20 requests), `.freedive\models` holds downloaded speech models, and Windows Credential Manager keeps a saved API key under `FreeDive/...` entries. In this build all home, cache, temp, model and screenshot files point under `data\freedive` (never the user profile on the system drive). Uninstall removes the app; the speech model stays in the user folder unless it is deleted. Details: [[Computer Use Scope and Stop]].
+FreeDive's own `data\` folder holds its settings and history (20 requests), `.freedive\models` holds downloaded speech models, and Windows Credential Manager keeps a saved API key under `FreeDive/...` entries. In this build all home, cache, temp, model and screenshot files point under `data\freedive` (not the user profile folder). Uninstall removes the app; the speech model stays in the user folder unless it is deleted. Details: [[Computer Use Scope and Stop]].
 
 ## Licence
 
@@ -59,7 +59,7 @@ FreeDive's own `data\` folder holds its settings and history (20 requests), `.fr
 ## Files that implement it
 
 - Licence: `LICENSES/FreeDive-LICENSE.txt` (46 lines, SHA-256 `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb`), `NOTICE` section FreeDive, `LICENSES/README.md`, `MODEL-LICENCES.md`, `README.md`.
-- Config and private list: `config/freedive.json`; `private/computer-scope.json` (private, not in git).
+- Config and deny list: `config/freedive.json`; `config/computer-scope.json` (empty by default, editable in Settings or by hand).
 - Service and helper: `scripts/freedive_service.py`, `scripts/freedive_helper.py`, `scripts/freedive_bridge.py`; vendored source at `tools/freedive` with `tools/freedive/vendor/README.md`.
 - Site: `website/index.html`, `website/app.js`, `website/styles.css`; routes in `scripts/website_service.py` for state, shot, toggle, stop, keep, undo and scope; approval hook in `scripts/coding_workspace.py`.
 - Runtime and offline install: `tools/freedive/vendor/python/` (embeddable Python 3.12.10), `tools/freedive/vendor/wheels/` (35 wheels), `tools/freedive/vendor/venv/` (working environment), `tools/freedive/vendor/install-offline.cmd` and `.sh`, `tools/freedive/vendor/README.md`.

@@ -1421,12 +1421,12 @@
           <li>Before sending or deleting, FreeDive shows what it will do and waits 2 seconds; touch the mouse or keyboard to cancel. Payments, cards, passwords and sign-in codes wait for an explicit Yes in the FreeDive window.</li>
           <li>Stop key: press Esc twice within one second. In Whole screen mode, moving the mouse or typing also stops FreeDive at once. If a window running as administrator has focus, Esc twice may not reach FreeDive: click Stop now, or click a normal window first. Never run FreeDive as administrator.</li>
           <li>FreeDive stays installed when you turn it off here. Its own window can still run requests and scheduled routines while it is open. Close FreeDive on the PC to make sure nothing runs. The Stop now button stops the request this site started and asks FreeDive to stop.</li>
-          <li>Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. This site refuses requests that name them. FreeDive itself has no folder lock, so this is a rule, not a guarantee.</li>
+          <li>Scope rule: FreeDive must not touch the places in your deny list for this PC (empty by default; edit it in Settings). This site refuses requests that name them. FreeDive itself has no folder lock, so this is a rule, not a guarantee.</li>
           <li>The installer is not code-signed. Download it only from the FreeDive GitHub release page and check the SHA-256 shown there. Do not disable Microsoft Defender.</li>
           <li>FreeDive can be removed from Windows' installed apps list. Its speech model stays in your user folder unless you delete it.</li>
         </ol>
       </details>
-      <p class="fd-consent-text" id="freedive-scope-line">Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. The list is shown when the page connects to the local server.</p>
+      <p class="fd-consent-text" id="freedive-scope-line">Scope rule: FreeDive must not touch the places in your deny list for this PC. The list is shown when the page connects to the local server.</p>
       <p class="fd-consent-text fd-scope" id="freedive-scope-list" hidden></p>
       <p class="fd-consent-text" id="freedive-scope-note">This site refuses any request that names these places. FreeDive itself has no folder lock, so this is a rule, not a guarantee.</p>
       <label class="fd-consent-line"><input id="freedive-consent-agree" type="checkbox"> I understand what FreeDive can do and I agree.</label>

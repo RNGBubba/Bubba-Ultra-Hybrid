@@ -7,7 +7,7 @@ Steps (each can be skipped with a flag):
   3. quantize bf16 GGUF -> Q4_K_M GGUF (tools/llama.cpp/b13435/llama-quantize.exe)
   4. copy     copy the quantized GGUF into models/ under a new name (never overwrite)
 
-Run this script with the training Python (E:/venvs/bubba/Scripts/python.exe),
+Run this script with the training Python (config/finetune.json trainingPython),
 which has torch, transformers and peft. The merge step loads the 9.3 GB bf16
 base on the CPU; close other apps first (about 20 GB RAM at peak).
 

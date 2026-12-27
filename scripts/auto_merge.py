@@ -733,11 +733,8 @@ def rollback(root, target, snapshot_id=None, regenerate=True):
 def regenerate_llama_swap(root):
     root = Path(root)
     script = root / "scripts" / "phase3_slot_config.py"
-    py = Path(sys.executable)
-    if (root / "config" / "finetune.json").is_file():
-        cmd0 = (read_json(root / "config" / "finetune.json", {}) or {}).get("local_trainer_command")
-        if isinstance(cmd0, list) and cmd0:
-            py = Path(str(cmd0[0]))
+    import command_paths as cp
+    py = Path(cp.resolve_training_python(root))
     if not script.is_file():
         return {"ok": True, "skipped": True, "reason": "phase3_slot_config.py not in this root"}
     try:
@@ -756,12 +753,8 @@ def default_exporter(root, run_dir):
     run = read_json(run_dir / "run.json", {}) or {}
     target = str(run.get("target") or "main_4b")
     cfg = read_json(root / "config" / "finetune.json", {}) or {}
-    py = Path(sys.executable)
-    cmd0 = cfg.get("local_trainer_command")
-    if isinstance(cmd0, list) and cmd0:
-        py = Path(str(cmd0[0]))
-    elif isinstance(cmd0, str) and cmd0.strip():
-        py = Path(cmd0.strip().split()[0].strip('"'))
+    import command_paths as cp
+    py = Path(cp.resolve_training_python(root, cfg))
     etype = str(((cfg.get("targets") or {}).get(target) or {}).get("export", {}).get("type") or "")
     if etype == "chat_gguf":
         script = root / "scripts" / "export_finetune_model.py"
@@ -1197,10 +1190,8 @@ def memory_service_start(root, port=None):
     cfgp = (root / "config" / "memory.json").resolve()
     if not script.is_file() or not cfgp.is_file():
         return {"ok": False, "error": f"memory service files are missing: {script} / {cfgp}"}
-    py = Path(sys.executable)
-    cmd0 = (read_json(root / "config" / "finetune.json", {}) or {}).get("local_trainer_command")
-    if isinstance(cmd0, list) and cmd0 and Path(str(cmd0[0])).is_file():
-        py = Path(str(cmd0[0]))
+    import command_paths as cp
+    py = Path(cp.resolve_training_python(root))
     log_path = root / "logs" / "bubba-memory.stdout.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     logf = open(log_path, "a", encoding="utf-8", errors="replace")
@@ -1306,7 +1297,8 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
         state["rotation_note"] = f"rotation failed: {e}"
 
     def run_service_cmd(label, cmd, timeout=180):
-        parts = format_command(cmd, {"snapshot": snap_dir, "model": new_path, "db": live_db,
+        import command_paths as cp
+        parts = format_command(cp.resolve_command(root, cmd, cfg), {"snapshot": snap_dir, "model": new_path, "db": live_db,
                                      "backup": db["backup_path"]})
         try:
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=timeout)
@@ -1404,7 +1396,8 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
             if not cmd:
                 raise RuntimeError("memory re-embed command is not configured (add embedder_reembed_command "
                                    "to config/finetune.json)")
-            parts = format_command(cmd, {"db": live_db,
+            import command_paths as cp
+            parts = format_command(cp.resolve_command(root, cmd, cfg), {"db": live_db,
                                          "backup": db["backup_path"], "model": new_path, "snapshot": snap_dir})
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=6 * 3600)
             if proc.returncode != 0:
@@ -1451,7 +1444,8 @@ def switch_embedder(root, cfg=None, reembed_fn=None, recall_fn=None, regenerate=
             if not cmd:
                 raise RuntimeError("recall check command is not configured (add embedder_recall_command "
                                    "to config/finetune.json)")
-            parts = format_command(cmd, {"db": live_db,
+            import command_paths as cp
+            parts = format_command(cp.resolve_command(root, cmd, cfg), {"db": live_db,
                                          "backup": db["backup_path"], "model": new_path, "snapshot": snap_dir})
             proc = subprocess.run(parts, capture_output=True, text=True, cwd=str(root), timeout=3600)
             if proc.returncode != 0:

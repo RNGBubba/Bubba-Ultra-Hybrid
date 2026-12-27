@@ -64,7 +64,7 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 - **Smallest fix:** Exclude `BaseResearch/` from the public repo (F6), replace the literal in `phase2_vault_check.py` with a config/env check or drop the line, and reword the four audit sentences to "the owner's personal name does not appear".
 
 ### W2. Internal machine rules and paths in the public vault
-- **Where:** `vault/90 Reference/Vault Rules - HARD.md:47-51` lists the private F: folders to avoid ("F:\Example Game 1", "F:\Example Game 2", "F:\Example Game 3", "F:\Example Game 4", "F:\Example Game 5", "F:\Example Game 6"), `E:\bubba.rar`, backup slot rules and "Do not edit E:\Bubba\BaseResearch\ or E:\Bubba\GamePlan\". Many notes hard-code `E:\Bubba\...` paths, log file names and "mrbubba machine facts" (`vault/90 Reference/Words List.md`).
+- **Where:** `vault/90 Reference/Vault Rules - HARD.md:47-51` lists the private folders to avoid (redacted here, see the private list), `E:\bubba.rar`, backup slot rules and "Do not edit E:\Bubba\BaseResearch\ or E:\Bubba\GamePlan\". Many notes hard-code `E:\Bubba\...` paths, log file names and "mrbubba machine facts" (`vault/90 Reference/Words List.md`).
 - **Why it matters:** The vault is described as public teaching documentation. Private machine rules and game-folder names are noise or personal detail for a public reader, and fixed `E:\Bubba` paths will not match a reader's install folder.
 - **Smallest fix:** Before publish, split `Vault Rules - HARD.md` into the quoted `VaultTeaching.md` rule (public) and an "owner machine rules" section (kept local), and add one sentence at the top of Start Here: "Paths like `E:\Bubba\` are the author's machine; replace with your install folder."
 

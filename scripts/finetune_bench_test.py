@@ -668,7 +668,8 @@ def main():
            and "image" in str(vis_exp.get("install", "")).lower(),
            {"mtp": mtp_t.get("trainer"), "vision": vis_t.get("trainer")})
         ft_cfg = json.loads((ROOT / "config" / "finetune.json").read_text(encoding="utf-8"))
-        venv_py = Path(str((ft_cfg.get("local_trainer_command") or [""])[0])) if isinstance(ft_cfg.get("local_trainer_command"), list) else Path("")
+        import command_paths as _cp_t
+        venv_py = Path(_cp_t.resolve_training_python(ROOT, ft_cfg))
         sp_dir = venv_py.parent.parent / "Lib" / "site-packages"
         pil_present = (sp_dir / "PIL").exists()
         ck("ft_target_mtp_ready_vision_blocked", mtp_t.get("base_present") is True and mtp_t.get("can_start") is True
@@ -1096,7 +1097,7 @@ def main():
         caps_file.write_text("# one line per image: file name, then caption\n"
                              "one.png, A red test shape.\n"
                              "two.png A blue test shape.\n", encoding="utf-8")
-        train_py = str((ft_cfg.get("local_trainer_command") or [sys.executable])[0])
+        train_py = _cp_t.resolve_training_python(ROOT, ft_cfg)
         vis_out_dir = TEST_DIR / "vision-kind-out"
         vk_proc = subprocess.run([train_py, "-B", str(ROOT / "scripts" / "trainer_data.py"),
                                   "--kind", "vision", "--images-dir", str(vis_dir),
@@ -1209,7 +1210,7 @@ def main():
                               "--name", "PlanOnly56", "--quant", "Q4_K_M",
                               "--converter-dir", str(ROOT / "training" / "llama.cpp"),
                               "--quantize-exe", str(ROOT / "tools" / "llama.cpp" / "b13435" / "llama-quantize.exe"),
-                              "--python", str((ft_cfg.get("local_trainer_command") or [sys.executable])[0])],
+                              "--python", train_py],
                              capture_output=True, text=True, timeout=30, env=plan_env)
         try:
             e56_json = json.loads(e56.stdout) if e56.returncode == 0 else {}
@@ -1244,7 +1245,7 @@ def main():
         try:
             import importlib
             ett = importlib.import_module("export_trainer_target")
-            a60_py = str((ft_cfg.get("local_trainer_command") or [sys.executable])[0])
+            a60_py = _cp_t.resolve_training_python(ROOT, ft_cfg)
             a60_chat_rd = TEST_DIR / "audit60-chat-run"
             a60_adapter = a60_chat_rd / "checkpoints" / "adapter_final"
             a60_adapter.mkdir(parents=True, exist_ok=True)
@@ -1710,12 +1711,16 @@ def main():
             lines = [x for x in (proc.stdout or "").splitlines() if x.strip()]
             return json.loads(lines[-1]) if lines else {}
 
-        _re_ok = (isinstance(_cmd_re, list) and len(_cmd_re) > 2 and "venvs" in str(_cmd_re[0]).lower()
+        _re_res = _cp_t.resolve_command(_proot, _cmd_re, _ft58)
+        _rc_res = _cp_t.resolve_command(_proot, _cmd_rc, _ft58)
+        _re_ok = (isinstance(_cmd_re, list) and len(_cmd_re) > 2 and _cmd_re[0] == "{python}"
                   and str(_cmd_re[2]).replace("\\", "/").lower().endswith("/scripts/reembed_memory.py")
-                  and Path(_cmd_re[2]).is_file() and "{db}" in _cmd_re and "{backup}" in _cmd_re and "{model}" in _cmd_re)
-        _rc_ok = (isinstance(_cmd_rc, list) and len(_cmd_rc) > 2 and "venvs" in str(_cmd_rc[0]).lower()
+                  and Path(_cmd_re[2]).is_file() and "{db}" in _cmd_re and "{backup}" in _cmd_re and "{model}" in _cmd_re
+                  and len(_re_res) > 2 and Path(_re_res[0]).is_file() and Path(_re_res[2]).is_file())
+        _rc_ok = (isinstance(_cmd_rc, list) and len(_cmd_rc) > 2 and _cmd_rc[0] == "{python}"
                   and str(_cmd_rc[2]).replace("\\", "/").lower().endswith("/scripts/recall_check.py")
-                  and Path(_cmd_rc[2]).is_file() and "--url" in _cmd_rc)
+                  and Path(_cmd_rc[2]).is_file() and "--url" in _cmd_rc
+                  and len(_rc_res) > 2 and Path(_rc_res[0]).is_file() and Path(_rc_res[2]).is_file())
         _chk_re = subprocess.run([sys.executable, "-B", str(_sdir / "reembed_memory.py"), "--check"],
                                  capture_output=True, text=True, timeout=60)
         _chk_rc = subprocess.run([sys.executable, "-B", str(_sdir / "recall_check.py"), "--check"],

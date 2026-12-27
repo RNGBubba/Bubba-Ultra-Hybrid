@@ -87,7 +87,7 @@ Key sources: Qwen3 Embedding paper and Qwen training docs for InfoNCE and yes/no
 | 7 | MTP head 4B | 0 GB extra | speed only; needs new MTP-loss training code |
 | 8 | Vision projector | 0 GB extra | needs an image dataset and `--mmproj` wiring |
 
-**Total bases if all are trained once: 37.31 GB** (9.32 + 1.19 + 1.19 + 1.75 + 19.31 + 4.55), plus about 45 MB packages from report 48. All caches and bases go on E: or F:, never the system drive (`E:\Bubba\training\cache\`; `training\base\`). Temporary export disk is extra (about 22 GB for 4B, much more for a merged 9B). No download was made in this design pass.
+**Total bases if all are trained once: 37.31 GB** (9.32 + 1.19 + 1.19 + 1.75 + 19.31 + 4.55), plus about 45 MB packages from report 48. All caches and bases go in the project folder or another chosen folder (`training\cache\`; `training\base\`). Temporary export disk is extra (about 22 GB for 4B, much more for a merged 9B). No download was made in this design pass.
 
 ## How the 07 Fine-tuner changes (design)
 

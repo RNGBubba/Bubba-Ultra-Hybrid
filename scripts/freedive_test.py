@@ -145,9 +145,9 @@ def main():
             "maxActionsPerTurn": 20,
             "requireWholeScreenConsent": True,
             "browserCandidates": [
-                str(Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Microsoft/Edge/Application/msedge.exe"),
-                str(Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"),
-                str(Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "BraveSoftware/Brave-Browser/Application/brave.exe"),
+                str(Path(os.environ.get("PROGRAMFILES") or ".") / "Microsoft/Edge/Application/msedge.exe"),
+                str(Path(os.environ.get("PROGRAMFILES") or ".") / "Google/Chrome/Application/chrome.exe"),
+                str(Path(os.environ.get("PROGRAMFILES") or ".") / "BraveSoftware/Brave-Browser/Application/brave.exe"),
             ],
         }
         CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -390,6 +390,7 @@ def main():
             and not (set(int(p) for p in real_cfg.get("portCandidates") or []) & set(fs.FORBIDDEN_PORTS))
             and "browserPath" in real_cfg
             and len(real_cfg.get("browserCandidates") or []) >= 3
+            and str(real_cfg.get("denyListFile") or "").replace("\\", "/") == "config/computer-scope.json"
         )
         res.check("9 licence copy SHA-256 and 46 lines; config data paths and ports safe", real_cfg_ok,
                   f"sha={lic_sha} lines={lic_lines}")
@@ -426,8 +427,14 @@ def main():
         missing_ui = [b for b in ui_bits if b not in html]
         js_bits = ['/api/freedive/toggle', '/api/freedive/stop', '/api/freedive/keep', '/api/freedive/undo', "/api/computer/scope"]
         missing_js = [b for b in js_bits if b not in js]
-        # The literal C: drive or private folder names must not be in public site files.
-        private_scope = json.loads((ROOT / "private" / "computer-scope.json").read_text(encoding="utf-8"))
+        # Public site files must carry no drive path and no owner-private deny-list names.
+        private_file = ROOT / "private" / "computer-scope.json"
+        private_scope = {}
+        if private_file.is_file():
+            try:
+                private_scope = json.loads(private_file.read_text(encoding="utf-8"))
+            except Exception:
+                private_scope = {}
         leaked = []
         for p in sorted(list((ROOT / "website").glob("*.html")) + list((ROOT / "website").glob("*.js"))):
             txt = p.read_text(encoding="utf-8", errors="ignore")
@@ -435,7 +442,7 @@ def main():
                 if name and name.lower() in txt.lower():
                     leaked.append((p.name, name))
             if re.search(r"(?<![A-Za-z])C:[\\/]", txt):
-                leaked.append((p.name, "system-drive path"))
+                leaked.append((p.name, "drive path"))
         res.check("11 site has toggle, consent, banner, stop key and honest wording; no private list", not missing_ui and not missing_js and not leaked,
                   f"missing_ui={missing_ui} missing_js={missing_js} leaked={leaked[:4]}")
 

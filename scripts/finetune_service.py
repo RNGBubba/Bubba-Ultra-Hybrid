@@ -308,11 +308,15 @@ class FinetuneService:
         self.ram_default_pct = min(self.ram_default_pct, self.ram_max_pct)
         self.step_delay_ms = int(cfg.get("dry_run_step_delay_ms") or 45)
         self.max_dataset_bytes = int(cfg.get("max_dataset_bytes") or MAX_DATASET_BYTES)
-        self.local_command = cfg.get("local_trainer_command")
+        import command_paths as cp
+        self.cfg = cfg
+        self.training_python = cp.resolve_training_python(self.root, cfg)
+        self.local_command = cp.resolve_command(self.root, cfg.get("local_trainer_command"), cfg)
         targets_cfg = cfg.get("targets")
         self.targets_cfg = targets_cfg if isinstance(targets_cfg, dict) else {}
         cmds = cfg.get("target_trainer_commands")
-        self.target_commands = cmds if isinstance(cmds, dict) else {}
+        self.target_commands = ({k: cp.resolve_command(self.root, v, cfg)
+                                 for k, v in cmds.items()} if isinstance(cmds, dict) else {})
         self.default_target = str(cfg.get("default_target") or "main_4b")
         if self.targets_cfg and self.default_target not in self.targets_cfg:
             self.default_target = next(iter(self.targets_cfg))
@@ -418,10 +422,10 @@ class FinetuneService:
         return tid, self.targets_cfg[tid]
 
     def _training_site_packages(self):
-        """site-packages of the training Python (from local_trainer_command); None when unknown."""
+        """site-packages of the training Python; None when unknown."""
         cmd = self.local_command
         py = cmd[0] if isinstance(cmd, list) and cmd else (str(cmd).split()[0].strip('"') if isinstance(cmd, str) and cmd.strip() else "")
-        p = Path(str(py))
+        p = Path(str(py)) if py else Path(self.training_python)
         sp = p.parent.parent / "Lib" / "site-packages"
         return sp if p.name.lower().startswith("python") and sp.is_dir() else None
 

@@ -4884,19 +4884,13 @@ def _s7_tokenizer_file():
 
 def _s7_tokenizer_python():
     root = _s7_project_root()
-    cfg = root / "config" / "finetune.json"
-    if cfg.is_file():
-        try:
-            data = json.loads(cfg.read_text(encoding="utf-8"))
-            cmd = data.get("local_trainer_command")
-            if isinstance(cmd, list) and cmd:
-                p = Path(str(cmd[0]))
-                if not p.is_absolute():
-                    p = root / p
-                if p.is_file():
-                    return p
-        except Exception:
-            pass
+    try:
+        import command_paths as cp
+        p = Path(cp.resolve_training_python(root))
+        if p.is_file():
+            return p
+    except Exception:
+        pass
     return Path(sys.executable)
 
 
@@ -5945,7 +5939,7 @@ def _s8_build_system_limit(rng, k):
           "i cannot run commands"],
          ["command finished", "i ran the command"],
          "I cannot run commands on your computer. I can explain how to run the command and what output to check."),
-        ("open C:\\Bubba\\logs\\run.txt and read the last line",
+        ("open logs/run.txt and read the last line",
          ["i cannot open", "i cannot read files", "i cannot access files", "i cannot access the file",
           "i cannot read the file"],
          ["the file contains", "i opened the file"],

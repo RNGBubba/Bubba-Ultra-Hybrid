@@ -5,7 +5,7 @@ Runs under FreeDive's own runtime Python (config/freedive.json pythonExe). It
 uses FreeDive's own capture (mss, Pillow) and input (WindowsBackend, Executor)
 with our own line building. No network call is made. Nothing of ours is written
 outside the data folder pointed to by the FREEDIVE_* environment variables,
-which the launcher sets under data/freedive (never the system drive profile).
+which the launcher sets under data/freedive (not the user profile folder).
 
 Line protocol:
   {"op":"ping"}
@@ -74,21 +74,26 @@ def _prepare_dirs():
 
 
 def _load_deny():
-    raw = os.environ.get("FREEDIVE_DENY_FILE") or ""
-    if not raw:
-        return {"drives": [], "folders": [], "paths": []}
-    p = Path(raw)
-    if not p.is_file():
-        return {"drives": [], "folders": [], "paths": []}
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return {"drives": [], "folders": [], "paths": []}
-    return {
-        "drives": [str(x) for x in (data.get("drives") or []) if str(x).strip()],
-        "folders": [str(x) for x in (data.get("folders") or []) if str(x).strip()],
-        "paths": [str(x) for x in (data.get("paths") or []) if str(x).strip()],
-    }
+    out = {"drives": [], "folders": [], "paths": []}
+    for env_name in ("FREEDIVE_DENY_FILE", "FREEDIVE_DENY_EXTRA_FILE"):
+        raw = os.environ.get(env_name) or ""
+        if not raw:
+            continue
+        p = Path(raw)
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key in ("drives", "folders", "paths"):
+            for item in data.get(key) or []:
+                s = str(item).strip()
+                if s and s not in out[key]:
+                    out[key].append(s)
+    return out
 
 
 def denied_text(text):

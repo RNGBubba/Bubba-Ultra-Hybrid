@@ -8577,7 +8577,7 @@ async function fdLoadScope() {
     const res = await fetchJson('/api/computer/scope');
     const places = Array.isArray(res.places) ? res.places : [];
     if (places.length) {
-      list.textContent = 'Private places on this PC: ' + places.join(', ');
+      list.textContent = 'Places on your deny list: ' + places.join(', ');
       list.hidden = false;
     }
   } catch (e) {

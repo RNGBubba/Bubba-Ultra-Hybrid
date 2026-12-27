@@ -113,7 +113,7 @@ Rules for the page: the toggle starts OFF on every page load; there is no saved 
 
 Title: **Turn on FreeDive?**
 
-> FreeDive is a computer-use helper. While it is on, it can see your screen, hear your microphone, move the mouse and type on this PC. It sends what it sees and your requests to the AI service you chose in FreeDive. It is not local-only while it is on. It can click, type, send or delete things. Before sending or deleting it pauses for 2 seconds; touch the mouse or keyboard to cancel. The privacy shield hides some numbers and balances, but it can miss data. It never reads password fields. Content on the screen can try to trick the AI. Press Esc twice within one second to stop, or click Stop. Stop key may not work while a window running as administrator has focus. FreeDive must never touch your system drive or the private folders listed for this PC; this site blocks requests that ask for them, but it is a rule, not a lock.
+> FreeDive is a computer-use helper. While it is on, it can see your screen, hear your microphone, move the mouse and type on this PC. It sends what it sees and your requests to the AI service you chose in FreeDive. It is not local-only while it is on. It can click, type, send or delete things. Before sending or deleting it pauses for 2 seconds; touch the mouse or keyboard to cancel. The privacy shield hides some numbers and balances, but it can miss data. It never reads password fields. Content on the screen can try to trick the AI. Press Esc twice within one second to stop, or click Stop. Stop key may not work while a window running as administrator has focus. FreeDive must not touch the places in the user deny list for this PC (empty by default); this site blocks requests that ask for them, but it is a rule, not a lock.
 >
 > Do you agree?
 
@@ -128,7 +128,7 @@ An expandable block under it, **What you agree to**, with these exact lines:
 5. Before sending or deleting, FreeDive shows what it will do and waits 2 seconds; touch the mouse or keyboard to cancel. Payments, cards, passwords and sign-in codes wait for an explicit Yes in the FreeDive window.
 6. Stop key: press Esc twice within one second. In Whole screen mode, moving the mouse or typing also stops FreeDive at once. If a window running as administrator has focus, Esc twice may not reach FreeDive: click Stop now, or click a normal window first. Never run FreeDive as administrator.
 7. FreeDive stays installed when you turn it off here. Its own window can still run requests and scheduled routines while it is open. Close FreeDive on the PC to make sure nothing runs. The Stop now button stops the request this site started and asks FreeDive to stop.
-8. Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. This site refuses requests that name them. FreeDive itself has no folder lock, so this is a rule, not a guarantee.
+8. Scope rule: FreeDive must not touch the places in the user deny list for this PC. This site refuses requests that name them. FreeDive itself has no folder lock, so this is a rule, not a guarantee.
 9. The installer is not code-signed. Download it only from the FreeDive GitHub release page and check the SHA-256 shown there. Do not disable Microsoft Defender.
 10. FreeDive can be removed from Windows' installed apps list. Its speech model stays in your user folder unless you delete it.
 
@@ -156,11 +156,11 @@ Do this instead:
 2. Add a local server route (for example `GET /api/computer/scope`) that reads that private file and returns the list as JSON. If the file is missing (public clone), it returns only the generic line.
 3. The page shows the static line first:
 
-   > Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. The list is shown when the page connects to the local server.
+   > Scope rule: FreeDive must not touch the places in the user deny list for this PC. The list is shown when the page connects to the local server.
 
    When the route answers, replace the second sentence with the list from the private file, written with `textContent` (never `innerHTML`):
 
-   > Scope rule: FreeDive must never touch these places on this PC: the system drive; and these folders on the second drive: {names from the private list}.
+   > Scope rule: FreeDive must not touch the places in the user deny list for this PC: {names from the user list}.
 
 4. Below it, always show:
 
@@ -298,7 +298,7 @@ Append to the main table (the file has CRLF line endings; match the existing `| 
 | Administrator window | A window that runs with administrator rights. FreeDive, which runs as a normal user, cannot drive it, and Esc twice may not reach FreeDive while it has focus. |
 | Unsigned installer | An installer with no code-signing certificate. SmartScreen shows "Unknown publisher" for it. Download it only from the official release page and never turn off Defender to run it. |
 | Scheduled routine | A saved FreeDive request that runs by itself at a set time while the FreeDive window is open, in the mode it was saved with. |
-| Scope rule (FreeDive) | The site rule that FreeDive must never touch the system drive or the private folders listed for this PC. The bridge refuses requests that name them; FreeDive itself has no folder lock. |
+| Scope rule (FreeDive) | The site rule for the FreeDive deny list: requests must not touch the places the user listed for this PC (empty by default). The bridge refuses requests that name them; FreeDive itself has no folder lock. |
 
 Drop any row the final UI does not use; every word the vault note uses must have a row.
 
@@ -345,7 +345,7 @@ Matches confirmed (no mismatch): version 0.6.2 in `pyproject.toml` equals the la
 
 **B1. FreeDive as documented writes to the system drive on the owner's PC.**
 - **Where:** `freedive/packaging/windows/FreeDive.iss` lines 38 and 82-83; `freedive/install.ps1` (default destination); `src/freedive/audio/local_speech.py` lines 170-177; `src/freedive/server/__init__.py` lines 27-31; `freedive/app/winapi.py` lines 49-90; `freedive/app/app_paths.py` lines 15-29.
-- **What is wrong:** The documented Windows install puts FreeDive in `%USERPROFILE%\FreeDive`, the speech models in `%USERPROFILE%\.freedive\models`, the control file in `%USERPROFILE%\.freedive\control-<port>.json` (no documented override), the browser profile under the install folder's `data\edge`, and saved keys in Windows Credential Manager (Windows stores it in the user profile). On the owner's PC that is the system drive, which the private machine rule says never to write on. The site cannot honestly show "FreeDive never touches the system drive" while running it this way.
+- **What is wrong:** The documented Windows install puts FreeDive in `%USERPROFILE%\FreeDive`, the speech models in `%USERPROFILE%\.freedive\models`, the control file in `%USERPROFILE%\.freedive\control-<port>.json` (no documented override), the browser profile under the install folder's `data\edge`, and saved keys in Windows Credential Manager (Windows stores it in the user profile). The owner's PC keeps that drive off limits by private choice. The site cannot honestly claim FreeDive leaves the user profile untouched while running it this way.
 - **Fix:** on the owner's PC only: (a) install to a folder on the second drive (`install.ps1 -Dest` or the installer folder page, which is not disabled), (b) set `FREEDIVE_MODELS_DIR` to a folder on the second drive before first run, (c) save no API keys and use no command-line assistant sign-in on this PC (a local model or Demo only), (d) get the owner's decision for the one file FreeDive always writes to the user profile (the control JSON) or run it with a redirected user profile. Do not switch FreeDive on in the site on the owner's PC until the owner accepts one of these. Record the decision in the vault note and the pass report.
 
 **B2. The protected-folder rule has no lock in FreeDive, and its literal wording must not be in public files.**

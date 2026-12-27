@@ -41,7 +41,7 @@ The worker reads the last 500 lines of the trainer log after the process ends an
 
 No, not with our own trainer. GGUF is an inference format: the weights are packed at a quant type for llama.cpp to run. Standard training programs (PyTorch, Transformers, PEFT) train safetensors weights. Transformers can load a GGUF, but it expands it to 32-bit floats first (about 18.6 GB for this model), which does not fit 12 GB and is not "in place". Unsloth added a packed-GGUF LoRA path in 2026 (the GGUF stays frozen and a LoRA adapter trains on top through Triton kernels), and Unsloth Desktop is installed on E:, but that is Unsloth's stack, not a trainer we write.
 
-What this PC has: only GGUF files in `models\` (`Qwen3.5-4B-Q4_K_M.gguf` 3,032,091,584 B, plus mmproj and MTP files and other models). No Qwen3.5-4B safetensors exist on E: or F:, and `E:\BubbaAIv2` does not exist on this PC. The base weights to download are `Qwen/Qwen3.5-4B` (two shards, 9,319,828,096 B = 9.32 GB, Apache-2.0). Load the text-only head `Qwen3_5ForCausalLM` so the vision tower is not loaded into VRAM.
+What this PC has: only GGUF files in `models\` (`Qwen3.5-4B-Q4_K_M.gguf` 3,032,091,584 B, plus mmproj and MTP files and other models). No Qwen3.5-4B safetensors exist in the project folder, and `E:\BubbaAIv2` does not exist on this PC. The base weights to download are `Qwen/Qwen3.5-4B` (two shards, 9,319,828,096 B = 9.32 GB, Apache-2.0). Load the text-only head `Qwen3_5ForCausalLM` so the vision tower is not loaded into VRAM.
 
 ### 2. LoRA or QLoRA on 12 GB?
 
@@ -57,7 +57,7 @@ System Python is 3.15.2. On paper the stack works: PyTorch 2.16.0 (2026-12-17) h
 
 **Fallback that already exists:** `E:\venvs\bubba` (Python 3.12.10) already has torch 2.11.0+cu128, transformers 5.27.1, safetensors 0.8.0, tokenizers, pyarrow and numpy. It needs only `peft` (0.22.0) and `bitsandbytes` (0.51.0). The website stays on Python 3.15; the trainer runs in the 3.12 venv, and `local_trainer_command` names that interpreter. Do not install `datasets`, `accelerate` or `trl`: the trainer reads the dataset with the site's own loader and runs a plain PyTorch loop.
 
-Cache folders (Hugging Face, pip, torch, triton) stay on E: or F:, for example `E:\Bubba\training\cache\`. Set `HF_HOME`, `HF_HUB_CACHE`, `PIP_CACHE_DIR`, `TORCH_HOME` and `TRITON_CACHE_DIR` there, and the trainer sets the same variables inside its own process. Flash Attention is not needed (PyTorch SDPA is the fallback).
+Cache folders (Hugging Face, pip, torch, triton) stay inside the project folder, for example `training\cache\`. Set `HF_HOME`, `HF_HUB_CACHE`, `PIP_CACHE_DIR`, `TORCH_HOME` and `TRITON_CACHE_DIR` there, and the trainer sets the same variables inside its own process. Flash Attention is not needed (PyTorch SDPA is the fallback).
 
 ### 4. From the checkpoint to a model the site can chat with
 

@@ -84,14 +84,10 @@ def name_prefix(target_id):
     }.get(target_id, target_id + "-FT")
 
 
-def default_python(cfg):
+def default_python(cfg, root=None):
     """Training Python from config (holds torch, gguf, transformers, peft)."""
-    cmd0 = (cfg or {}).get("local_trainer_command")
-    if isinstance(cmd0, list) and cmd0:
-        return str(cmd0[0])
-    if isinstance(cmd0, str) and cmd0.strip():
-        return cmd0.strip().split()[0].strip('"')
-    return "python"
+    import command_paths as cp
+    return cp.resolve_training_python(root or Path(__file__).resolve().parent.parent, cfg if isinstance(cfg, dict) else None)
 
 
 def tool_version(exe, timeout=6):
@@ -862,13 +858,7 @@ def main(argv=None):
 
     python = args.python
     if not python:
-        cmd0 = cfg.get("local_trainer_command")
-        if isinstance(cmd0, list) and cmd0:
-            python = str(cmd0[0])
-        elif isinstance(cmd0, str) and cmd0.strip():
-            python = cmd0.strip().split()[0].strip('"')
-        else:
-            python = sys.executable
+        python = default_python(cfg, root)
 
     if plan["export_type"] in ("mtp_gguf", "mmproj_gguf"):
         record, code = run_patch_convert_export(run_dir, plan, python)

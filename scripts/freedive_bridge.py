@@ -4,7 +4,7 @@
 A small stdlib client that the website service embeds. It owns:
 - the off-by-default toggle state (never saved on across a restart);
 - the every-time consent record and the separate whole-screen consent line;
-- the private deny list loaded at run time from config/freedive.json;
+- the user deny list loaded at run time from config/freedive.json (empty by default);
 - approval through the existing ask / ask_once / auto modes (pending actions
   wait in the change log; Keep sends the action, Undo drops it);
 - calls to the loopback FreeDive service with its per-run token.
@@ -13,6 +13,7 @@ It also keeps a clean hook for the later pass that will let FreeDive act as an
 orchestrator (take a goal, split it and delegate to agents).
 """
 import json
+import os
 import re
 import secrets
 import sys
@@ -92,7 +93,7 @@ class FreediveBridge:
         self.install_home = _rel(self.config.get("installHome") or "tools/freedive", self.root)
         self.python_exe = _rel(self.config.get("pythonExe") or "tools/freedive/vendor/venv/python.exe", self.root)
         self.helper_script = _rel(self.config.get("helperScript") or "scripts/freedive_helper.py", self.root)
-        self.deny_file = _rel(self.config.get("denyListFile") or "private/computer-scope.json", self.root)
+        self.deny_file = _rel(self.config.get("denyListFile") or "config/computer-scope.json", self.root)
         self.fd_dir = self.data_dir / "freedive"
         self.fd_dir.mkdir(parents=True, exist_ok=True)
         self.service_dir = _rel(self.config.get("dataDir") or "data/freedive", self.root)
@@ -126,10 +127,10 @@ class FreediveBridge:
     def _resolve_browser(self):
         configured = str(self.config.get("browserPath") or "").strip()
         if configured:
-            p = _rel(configured, self.root)
+            p = _rel(os.path.expandvars(configured), self.root)
             return str(p) if p.is_file() else None
         for cand in self.config.get("browserCandidates") or []:
-            p = _rel(str(cand), self.root)
+            p = _rel(os.path.expandvars(str(cand)), self.root)
             if p.is_file():
                 return str(p)
         return None
@@ -159,16 +160,32 @@ class FreediveBridge:
         except Exception:
             pass
 
-    def load_deny(self):
+    def _deny_files(self):
+        # The user list plus an optional owner-private list if it exists on this PC.
+        files = [self.deny_file]
+        extra = _rel("private/computer-scope.json", self.root)
         try:
-            data = json.loads(self.deny_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return {"drives": [str(x) for x in (data.get("drives") or []) if str(x).strip()],
-                        "folders": [str(x) for x in (data.get("folders") or []) if str(x).strip()],
-                        "paths": [str(x) for x in (data.get("paths") or []) if str(x).strip()]}
+            if extra.is_file() and extra.resolve() != self.deny_file.resolve():
+                files.append(extra)
         except Exception:
             pass
-        return {"drives": [], "folders": [], "paths": []}
+        return files
+
+    def load_deny(self):
+        out = {"drives": [], "folders": [], "paths": []}
+        for path in self._deny_files():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            for key in ("drives", "folders", "paths"):
+                for item in data.get(key) or []:
+                    s = str(item).strip()
+                    if s and s not in out[key]:
+                        out[key].append(s)
+        return out
 
     def scope_state(self):
         deny = self.load_deny()
@@ -179,7 +196,7 @@ class FreediveBridge:
         return {
             "ok": True,
             "loaded": bool(deny.get("drives") or deny.get("folders") or deny.get("paths")),
-            "static": ("Scope rule: FreeDive must never touch the system drive or the private folders listed for this PC. "
+            "static": ("Scope rule: FreeDive must not touch the places in your deny list for this PC. "
                        "The list is shown when the page connects to the local server."),
             "places": names,
             "drives": len(deny.get("drives") or []),
@@ -267,7 +284,7 @@ class FreediveBridge:
             "installed": bool(self.runtime_ready), "service_online": self.service_online(),
             "service_port": port, "turned_on_at": self.state.get("turned_on_at"),
             "banner": SWITCH_TEXT, "whole_screen_line": WHOLE_SCREEN_LINE,
-            "deny_loaded": bool(self.load_deny().get("drives") or self.load_deny().get("folders")),
+            "deny_loaded": any(self.load_deny().get(k) for k in ("drives", "folders", "paths")),
             "orchestrator_hook": "reserved for a later pass",
             "tools": list(TOOL_NAMES),
         }

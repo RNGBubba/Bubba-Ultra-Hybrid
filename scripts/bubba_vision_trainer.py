@@ -144,7 +144,7 @@ def main(argv=None):
         from PIL import Image
     except Exception as e:
         return fail("Pillow is not installed in the training Python; the vision trainer needs it to open "
-                    "images. Install Pillow into the training Python (E:\\venvs\\bubba) first, then start "
+                    "images. Install Pillow into the training Python (config/finetune.json trainingPython) first, then start "
                     f"again. ({type(e).__name__}: {e})")
     try:
         import torch

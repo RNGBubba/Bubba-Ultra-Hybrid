@@ -1,0 +1,6 @@
+{
+  "_comment": "Optional per-user computer-use deny list for FreeDive on this PC. Empty by default. Edit here or in Settings. drives are path prefixes (write a drive letter and a colon), folders match by folder name, paths match by full path, case-insensitive. Nothing is hardcoded: only the entries you add are blocked.",
+  "drives": [],
+  "folders": [],
+  "paths": []
+}

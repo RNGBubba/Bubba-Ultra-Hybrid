@@ -24,7 +24,7 @@ The raw app hard-killed its client without releasing input first. This wrapper o
 
 ## Deny list
 
-The list is in `private/computer-scope.json` (private, not tracked, never copied into a public file). The bridge, the service and the helper each read it at run time. A request whose text names a protected drive or folder is refused with `blocked by the deny list: the request names a protected place.` and no helper call is made. This is a text filter, not a lock. The page gets folder names only from `GET /api/computer/scope` at run time.
+The list is your own file, `config/computer-scope.json` (empty by default, editable in Settings or by hand; `denyListFile` in `config/freedive.json` points to it). Nothing is hardcoded: an empty list blocks nothing. An owner PC can also keep a private list that is read when it exists. The bridge, the service and the helper each read the list at run time. A request whose text names a listed drive or folder is refused with `blocked by the deny list: the request names a protected place.` and no helper call is made. This is a text filter, not a lock. The page gets the listed names only from `GET /api/computer/scope` at run time.
 
 ## What is not local-only
 
@@ -33,6 +33,8 @@ BubbaAI's own models and services stay on `127.0.0.1`. While FreeDive is on, scr
 ## What is proven with the fake helper and what needs real hands
 
 `scripts/freedive_test.py` (14/14 checks) proves with `scripts/freedive_fake_helper.py`, no screen and no real input: toggle off blocks every call and starts nothing; consent is required; offline returns a clear `FreeDive is off` error; a screenshot returns an id, URL and JPEG bytes; click and type reach the helper with exact coordinates and text; ask/ask_once/auto approval; deny list in bridge, service and helper; stop releases held keys and confirms; the real helper without the runtime fails plainly; nothing writes under the real user profile or outside the configured data folder; licence hash and config safety; guarded port and one session; site wording.
+
+Pass 106a adds `scripts/no_hardcoded_pc_test.py`: on a fresh install with no private list the deny list is empty, nothing is blocked and nothing is redirected; with an owner private list its drive and folder rules still block; and the public tree carries no drive-block rule or private folder name.
 
 Not proven here: the real FreeDive runtime and its pinned wheels are not installed in this repo or on the build PC, and no real mouse, click, screen capture or FreeDive window was used. That needs the owner's hands on the real PC. Checklist: `GamePlan/104-manual-checklist.md`.
 

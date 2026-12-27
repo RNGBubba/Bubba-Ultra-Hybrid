@@ -321,7 +321,7 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Administrator window | A window that runs with administrator rights. FreeDive, which runs as a normal user, cannot drive it, and Esc twice may not reach FreeDive while it has focus. |
 | Unsigned installer | An installer with no code-signing certificate. Download it only from the official release page. |
 | Scheduled routine | A saved FreeDive request that runs by itself at a set time while the FreeDive window is open. |
-| Scope rule (FreeDive) | The site rule that FreeDive must never touch the system drive or the private folders listed for this PC. The bridge refuses requests that name them; FreeDive itself has no folder lock. |
+| Scope rule (FreeDive) | The site rule for the FreeDive deny list: requests must not touch the places the user listed for this PC (empty by default). The bridge refuses requests that name them; FreeDive itself has no folder lock. |
 | Approval mode (FreeDive) | Ask (every action waits for Keep), ask once per kind per chat, or auto. The site defaults to ask. |
 | Bridge service (FreeDive) | The local service on a guarded loopback port that runs the helper and owns the off-by-default toggle, consent, deny list and approvals. |
 | Fake helper | A test stand-in for FreeDive that has no screen and no real input. It proves the wrapper without touching the desktop. |

@@ -95,6 +95,7 @@ LABELS = {
     "defaultAcceptanceMode": "Default coding approval mode",
     "defaultThinkingMode": "Default coding thinking tier",
     "enabledDefault": "FreeDive starts ON", "browserPath": "FreeDive browser path",
+    "drives": "Blocked drives", "folders": "Blocked folder names", "paths": "Blocked full paths",
     "missionSoftCapSteps": "Mission soft step cap",
     "missionExtraSteps": "Extra mission steps after the soft cap",
     "missionHardCapSteps": "Mission hard step cap",
@@ -151,6 +152,7 @@ FILE_CONTEXT = {
     "paths.json": "the project folders",
     "drafter.json": "the drafter models",
     "freedive.json": "FreeDive computer use",
+    "computer-scope.json": "the FreeDive deny list",
     "ornith.json": "the Ornith model server",
     "router-fixed-prompts.json": "the router prompts",
     "agents.json": "the Agent Hub",
@@ -303,7 +305,10 @@ PLAIN_HELP = {
     "screenshotMaxEdge": "Longest side of a saved screenshot, in pixels.",
     "shotsDir": "Folder where FreeDive saves screenshots.",
     "tempDir": "Folder for temporary FreeDive files.",
-    "denyListFile": "File that lists sites FreeDive must not open.",
+    "denyListFile": "File that lists places FreeDive must not touch.",
+    "drives": "Drives your deny list blocks, each written as a letter and a colon.",
+    "folders": "Folder names your deny list blocks.",
+    "paths": "Full paths your deny list blocks.",
     "flags": "Extra command line flags for this model.",
     "lora": "LoRA adapter applied to this model.",
     "ctx": "Context length for this model entry, in tokens.",
@@ -421,7 +426,7 @@ def _default_section(file, key):
         return "Backups" if last == "backups" else "Advanced"
     if file in ("graph.json", "jspace.json"):
         return "Tools"
-    if file == "freedive.json":
+    if file in ("freedive.json", "computer-scope.json"):
         return "Advanced"
     return "Advanced"
 
@@ -505,6 +510,10 @@ def validate_value(file, key, value, original=None):
         if (not isinstance(value, list) or not value
                 or not all(_is_int(x) and 1 <= x <= 65535 for x in value)):
             return "port candidates must be a list of port numbers"
+    if file == "computer-scope.json" and last in ("drives", "folders", "paths"):
+        if (not isinstance(value, list)
+                or not all(isinstance(x, str) and x.strip() for x in value)):
+            return f"{last} must be a list of non-empty text items"
     if isinstance(original, bool):
         if not isinstance(value, bool):
             return f"{_human_key(key)} must be true or false"

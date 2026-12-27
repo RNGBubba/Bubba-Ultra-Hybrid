@@ -310,7 +310,7 @@ def install_ifeval_scorer(force):
         vendor.setdefault("nltk_data", {})[pkg] = {"source_url": zurl, **file_entry(zdata)}
         write_json(vpath, vendor)
         print("OK nltk_data", pkg, file_entry(zdata))
-    # Record installed vendor package versions already placed on E: by pip --target.
+    # Record installed vendor package versions already placed in the project vendor folder by pip --target.
     vendor = json.loads(vpath.read_text(encoding="utf-8")) if vpath.is_file() else {}
     pkgs = {}
     for entry in sorted(VENDOR_DIR.glob("*.dist-info")):
@@ -324,7 +324,7 @@ def install_ifeval_scorer(force):
                     ver = line[9:].strip()
             if name:
                 pkgs[name] = ver
-    vendor["packages_dir"] = "benchmarks/vendor (installed with pip --target on E:)"
+    vendor["packages_dir"] = "benchmarks/vendor (installed with pip --target in the project folder)"
     vendor["packages"] = pkgs
     write_json(vpath, vendor)
 

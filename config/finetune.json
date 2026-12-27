@@ -1,14 +1,16 @@
 {
-  "_comment": "Settings for the website Fine-tuner tab (scripts/finetune_service.py, scripts/finetune_worker.py). All folder values are relative to the install root from config/paths.json or to the website data folder; no drive letter is hardcoded. A run records its job on disk under the website data folder (runs_subdir). Any local folder on any drive can be chosen for checkpoints. The built-in engine is a dry run: it loads no model and does no GPU work. The local engine runs local_trainer_command (scripts/bubba_trainer.py in E:/venvs/bubba) and needs the GPU. The trainer polls control.json between micro-batches, saves its checkpoint and exits on pause or stop; the worker waits up to 30 s before it ends the process. Resume passes the last saved checkpoint as {resume_checkpoint}. --max-seq 2048 caps the training sequence so a QLoRA step fits a 12 GB card; raise it only after a VRAM check. Placeholders: {model} {dataset} {context} {rank} {lr} {batch} {grad_accum} {steps} {step} {checkpoint_every} {checkpoint_dir} {resume_checkpoint} {run_dir} {ram_pct} {target} {base} {method} {eval_dataset}. Targets: one entry per trainable part under targets; target_trainer_commands holds the trainer command per target; main_4b keeps using local_trainer_command. No trainer starts a run by itself: the owner starts every run from the website.",
+  "_comment": "Settings for the website Fine-tuner tab (scripts/finetune_service.py, scripts/finetune_worker.py). All folder values are relative to the install root from config/paths.json or to the website data folder; no drive letter is hardcoded. A run records its job on disk under the website data folder (runs_subdir). Any local folder on any drive can be chosen for checkpoints. The built-in engine is a dry run: it loads no model and does no GPU work. The local engine runs local_trainer_command (scripts/bubba_trainer.py) with {python} replaced by trainingPython (or a venv inside the install folder, or the site Python) and needs the GPU. The trainer polls control.json between micro-batches, saves its checkpoint and exits on pause or stop; the worker waits up to 30 s before it ends the process. Resume passes the last saved checkpoint as {resume_checkpoint}. --max-seq 2048 caps the training sequence so a QLoRA step fits a 12 GB card; raise it only after a VRAM check. Placeholders: {model} {dataset} {context} {rank} {lr} {batch} {grad_accum} {steps} {step} {checkpoint_every} {checkpoint_dir} {resume_checkpoint} {run_dir} {ram_pct} {target} {base} {method} {eval_dataset}. Targets: one entry per trainable part under targets; target_trainer_commands holds the trainer command per target; main_4b keeps using local_trainer_command. No trainer starts a run by itself: the owner starts every run from the website.",
+  "trainingPython": "",
+  "_training_python_comment": "Optional path to the Python with torch/peft for real local training. Empty means a venv inside the install folder if one exists, else the Python running the site. Commands use {python} and relative script paths, so any drive works.",
   "runs_subdir": "finetune/runs",
   "datasets_subdir": "finetune/datasets",
   "models_dir": "models",
   "auto_merge": true,
   "_auto_merge_comment": "Pass 57: when true, a completed real run auto-exports and swaps the new file into the one active model file for its part, snapshotting the old file and config lines into backups/auto-merge. Failed or stopped runs and dry runs never auto-export. The Fine-tuner tab checkbox writes this value.",
   "embedder_reembed_command": [
-    "E:/venvs/bubba/Scripts/python.exe",
+    "{python}",
     "-B",
-    "E:/Bubba/scripts/reembed_memory.py",
+    "scripts/reembed_memory.py",
     "--db",
     "{db}",
     "--backup",
@@ -19,9 +21,9 @@
     "8"
   ],
   "embedder_recall_command": [
-    "E:/venvs/bubba/Scripts/python.exe",
+    "{python}",
     "-B",
-    "E:/Bubba/scripts/recall_check.py",
+    "scripts/recall_check.py",
     "--url",
     "http://127.0.0.1:8084",
     "--set",
@@ -33,15 +35,15 @@
   ],
   "_memory_service_comment": "Pass 62: the embedder switch stops only the memory service, re-embeds, starts the memory service again and waits until its port answers /health before the recall check. Both commands call scripts/auto_merge.py helpers that act only on the verified memory service, never on the site or llama-swap.",
   "memory_service_stop_command": [
-    "E:/venvs/bubba/Scripts/python.exe",
+    "{python}",
     "-B",
-    "E:/Bubba/scripts/auto_merge.py",
+    "scripts/auto_merge.py",
     "--memory-service-stop"
   ],
   "memory_service_start_command": [
-    "E:/venvs/bubba/Scripts/python.exe",
+    "{python}",
     "-B",
-    "E:/Bubba/scripts/auto_merge.py",
+    "scripts/auto_merge.py",
     "--memory-service-start"
   ],
   "memory_service_port": 8084,
@@ -64,9 +66,9 @@
   "dry_run_step_delay_ms": 45,
   "max_dataset_bytes": 52428800,
   "local_trainer_command": [
-    "E:/venvs/bubba/Scripts/python.exe",
+    "{python}",
     "-B",
-    "E:/Bubba/scripts/bubba_trainer.py",
+    "scripts/bubba_trainer.py",
     "--base",
     "{base}",
     "--site-model",
@@ -422,9 +424,9 @@
   },
   "target_trainer_commands": {
     "embedder_06b": [
-      "E:/venvs/bubba/Scripts/python.exe",
+      "{python}",
       "-B",
-      "E:/Bubba/scripts/bubba_embed_trainer.py",
+      "scripts/bubba_embed_trainer.py",
       "--base",
       "{base}",
       "--dataset",
@@ -457,9 +459,9 @@
       "{eval_dataset}"
     ],
     "reranker_06b": [
-      "E:/venvs/bubba/Scripts/python.exe",
+      "{python}",
       "-B",
-      "E:/Bubba/scripts/bubba_rerank_trainer.py",
+      "scripts/bubba_rerank_trainer.py",
       "--base",
       "{base}",
       "--dataset",
@@ -492,9 +494,9 @@
       "{eval_dataset}"
     ],
     "drafter_08b": [
-      "E:/venvs/bubba/Scripts/python.exe",
+      "{python}",
       "-B",
-      "E:/Bubba/scripts/bubba_trainer.py",
+      "scripts/bubba_trainer.py",
       "--base",
       "{base}",
       "--site-model",
@@ -533,9 +535,9 @@
       "{eval_dataset}"
     ],
     "drafter_2b": [
-      "E:/venvs/bubba/Scripts/python.exe",
+      "{python}",
       "-B",
-      "E:/Bubba/scripts/bubba_trainer.py",
+      "scripts/bubba_trainer.py",
       "--base",
       "{base}",
       "--site-model",
@@ -574,9 +576,9 @@
       "{eval_dataset}"
     ],
     "sidecar_9b": [
-      "E:/venvs/bubba/Scripts/python.exe",
+      "{python}",
       "-B",
-      "E:/Bubba/scripts/bubba_trainer.py",
+      "scripts/bubba_trainer.py",
       "--base",
       "{base}",
       "--site-model",
@@ -615,9 +617,9 @@
       "{eval_dataset}"
     ],
     "mtp_4b": [
-      "E:/venvs/bubba/Scripts/python.exe",
+      "{python}",
       "-B",
-      "E:/Bubba/scripts/bubba_mtp_trainer.py",
+      "scripts/bubba_mtp_trainer.py",
       "--base",
       "{base}",
       "--dataset",
@@ -650,9 +652,9 @@
       "{eval_dataset}"
     ],
     "vision_4b": [
-      "E:/venvs/bubba/Scripts/python.exe",
+      "{python}",
       "-B",
-      "E:/Bubba/scripts/bubba_vision_trainer.py",
+      "scripts/bubba_vision_trainer.py",
       "--base",
       "{base}",
       "--dataset",

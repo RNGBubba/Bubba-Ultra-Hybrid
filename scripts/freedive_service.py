@@ -94,46 +94,52 @@ def load_config(path):
     return data, p
 
 
-def deny_text(deny_path, text):
-    """Return True when the text names a protected drive or folder from the list."""
-    try:
-        p = Path(deny_path)
-        if not p.is_file():
-            return False
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        return False
+def deny_text(deny_path, text, extra_path=None):
+    """Return True when the text names a protected drive or folder from a deny list."""
     s = str(text or "")
     low = s.lower()
     import re
-    for d in data.get("drives") or []:
-        d = str(d).strip()
-        if d and re.search(r"(?i)(?<![a-z0-9])" + re.escape(d) + r"(?=[\\/\s]|$)", s):
-            return True
-    for name in data.get("folders") or []:
-        if str(name).strip() and str(name).lower() in low:
-            return True
-    for item in data.get("paths") or []:
-        if str(item).strip() and str(item).lower() in low:
-            return True
+    for path in (deny_path, extra_path):
+        if not path:
+            continue
+        try:
+            p = Path(path)
+            if not p.is_file():
+                continue
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        for d in data.get("drives") or []:
+            d = str(d).strip()
+            if d and re.search(r"(?i)(?<![a-z0-9])" + re.escape(d) + r"(?=[\\/\s]|$)", s):
+                return True
+        for name in data.get("folders") or []:
+            if str(name).strip() and str(name).lower() in low:
+                return True
+        for item in data.get("paths") or []:
+            if str(item).strip() and str(item).lower() in low:
+                return True
     return False
 
 
 class FreediveService:
-    def __init__(self, config_path, port=None, helper_script=None, python_exe=None):
+    def __init__(self, config_path, port=None, helper_script=None, python_exe=None, root=None):
         self.config, self.config_path = load_config(config_path)
-        self.root = ROOT
-        self.install_home = _rel(self.config.get("installHome") or "tools/freedive")
-        self.data_dir = _rel(self.config.get("dataDir") or "data/freedive")
-        self.home_dir = _rel(self.config.get("homeDir") or "data/freedive/home")
-        self.cache_dir = _rel(self.config.get("cacheDir") or "data/freedive/cache")
-        self.temp_dir = _rel(self.config.get("tempDir") or "data/freedive/tmp")
-        self.models_dir = _rel(self.config.get("modelsDir") or "data/freedive/models")
-        self.shots_dir = _rel(self.config.get("shotsDir") or "data/freedive/shots")
+        self.root = Path(root) if root is not None else ROOT
+        self.install_home = self._rel(self.config.get("installHome") or "tools/freedive")
+        self.data_dir = self._rel(self.config.get("dataDir") or "data/freedive")
+        self.home_dir = self._rel(self.config.get("homeDir") or "data/freedive/home")
+        self.cache_dir = self._rel(self.config.get("cacheDir") or "data/freedive/cache")
+        self.temp_dir = self._rel(self.config.get("tempDir") or "data/freedive/tmp")
+        self.models_dir = self._rel(self.config.get("modelsDir") or "data/freedive/models")
+        self.shots_dir = self._rel(self.config.get("shotsDir") or "data/freedive/shots")
         self._runtime_cache = None
-        self.deny_file = _rel(self.config.get("denyListFile") or "private/computer-scope.json")
-        self.python_exe = Path(python_exe) if python_exe else _rel(self.config.get("pythonExe") or "tools/freedive/vendor/python/python.exe")
-        self.helper_script = Path(helper_script) if helper_script else _rel(self.config.get("helperScript") or "scripts/freedive_helper.py")
+        self.deny_file = self._rel(self.config.get("denyListFile") or "config/computer-scope.json")
+        self.extra_deny_file = self._rel("private/computer-scope.json")
+        self.python_exe = Path(python_exe) if python_exe else self._rel(self.config.get("pythonExe") or "tools/freedive/vendor/python/python.exe")
+        self.helper_script = Path(helper_script) if helper_script else self._rel(self.config.get("helperScript") or "scripts/freedive_helper.py")
         self.idle_stop_s = float(self.config.get("idleStopS", 120))
         self.helper_timeout_s = float(self.config.get("helperTimeoutS", 15))
         self.call_timeout_s = float(self.config.get("callTimeoutS", 12))
@@ -157,14 +163,20 @@ class FreediveService:
         self.started = time.strftime("%Y-%m-%d %H:%M:%S")
 
     # ---------- helper process ----------
+    def _rel(self, value):
+        p = Path(os.path.expandvars(str(value)))
+        if p.is_absolute():
+            return p
+        return self.root / p
+
     def browser_path(self):
         """Return the resolved browser path: browserPath first, then browserCandidates."""
         configured = str(self.config.get("browserPath") or "").strip()
         if configured:
-            p = _rel(configured)
+            p = self._rel(configured)
             return str(p) if p.is_file() else None
         for cand in self.config.get("browserCandidates") or []:
-            p = _rel(str(cand))
+            p = self._rel(str(cand))
             if p.is_file():
                 return str(p)
         return None
@@ -209,9 +221,10 @@ class FreediveService:
             "FREEDIVE_MODELS_DIR": str(self.models_dir),
             "FREEDIVE_SHOTS_DIR": str(self.shots_dir),
             "FREEDIVE_DENY_FILE": str(self.deny_file),
+            "FREEDIVE_DENY_EXTRA_FILE": str(self.extra_deny_file),
             "FREEDIVE_SRC_DIR": str(self.install_home / "src"),
             "FREEDIVE_BROWSER_PATH": str(self.config.get("browserPath") or ""),
-            "FREEDIVE_BROWSER_CANDIDATES": json.dumps([str(_rel(str(c))) for c in (self.config.get("browserCandidates") or [])]),
+            "FREEDIVE_BROWSER_CANDIDATES": json.dumps([str(self._rel(str(c))) for c in (self.config.get("browserCandidates") or [])]),
             "FREEDIVE_SHIELD": "1",
             "HOME": str(self.home_dir),
             "USERPROFILE": str(self.home_dir),
@@ -387,7 +400,7 @@ class FreediveService:
             return self.stop_helper()
         req = self._validate(name, args)
         blob = " ".join(str(v) for v in req.values() if isinstance(v, (str, int)))
-        if deny_text(self.deny_file, blob):
+        if deny_text(self.deny_file, blob, self.extra_deny_file):
             return {"ok": False, "error": "blocked by the deny list: the request names a protected place."}
         reply = self._call_helper(req)
         if not reply.get("ok"):

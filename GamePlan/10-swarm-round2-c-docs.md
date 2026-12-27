@@ -105,7 +105,7 @@ NOT CLEAN. FAIL 8, WARN 7, NOTE 6. The fix pass 1 launcher, paths file and new n
 - **Exact edit:** Change "60 Website" to "70 Tests and benchmarks" and add "Tests and benchmarks: `70 Tests and benchmarks\` ([[Benchmarks]])".
 
 ### W5. `Vault Rules - HARD.md` still carries private machine rules in the public vault (round 1 W2, open)
-- **Where:** `vault\90 Reference\Vault Rules - HARD.md:44-52` lists forbidden F: folders ("F:\Example Game 1", "F:\Example Game 2", "F:\Example Game 3", "F:\Example Game 4", "F:\Example Game 5", "F:\Example Game 6"), `E:\bubba.rar`, backup slot rules and "Do not edit `E:\Bubba\BaseResearch\` or `E:\Bubba\GamePlan\`".
+- **Where:** `vault\90 Reference\Vault Rules - HARD.md:44-52` lists private folders to avoid (redacted here, see the private list), `E:\bubba.rar`, backup slot rules and "Do not edit `E:\Bubba\BaseResearch\` or `E:\Bubba\GamePlan\`".
 - **Why it matters:** These are owner-machine facts in a public teaching note. They also repeat the private drive rule (F8).
 - **Exact edit:** Covered by F8 item (4): keep only the quoted rule and the plain-words table in the public note; keep the owner list in one private note.
 

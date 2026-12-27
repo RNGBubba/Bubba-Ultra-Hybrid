@@ -44,8 +44,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CACHE = ROOT / "training" / "cache"
-# Cache folders stay on the project drive (or the drive chosen for training),
-# never the system drive.
+# Cache folders stay inside the project folder (or the folder chosen for
+# training).
 for _var, _sub in (("HF_HOME", "hf"), ("HF_HUB_CACHE", "hf/hub"), ("PIP_CACHE_DIR", "pip"),
                    ("TORCH_HOME", "torch"), ("TRITON_CACHE_DIR", "triton"), ("XDG_CACHE_HOME", "xdg")):
     os.environ.setdefault(_var, str(DEFAULT_CACHE / _sub))

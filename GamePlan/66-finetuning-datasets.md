@@ -2,7 +2,7 @@
 
 Date: 2026-12-25. Owner request: find and download fine-tuning datasets that add only to the six wanted specialties: coding, agentic workflow, sub-agents, memory, reasoning and tool usage. No general chat, no instruction-following, no creative writing, no roleplay, no identity or persona rows, no alpaca-style general sets. Every row must train one of the six.
 
-Hard rules kept: no training run, no GPU test, no model load, no torch-heavy import, no compile, no server. Downloads and small file reads only; nothing on the system drive. Pre-edit backup: `logs\pass66-pre-edit-backup.txt` PASS (slot4 rotated, `backups\slot4\2026-12-31`; `backups\main` untouched). Download log: `logs\pass66-datasets-download.log`; inspect log: `logs\pass66-inspect.log`.
+Hard rules kept: no training run, no GPU test, no model load, no torch-heavy import, no compile, no server. Downloads and small file reads only; nothing outside the chosen project and temp folders. Pre-edit backup: `logs\pass66-pre-edit-backup.txt` PASS (slot4 rotated, `backups\slot4\2026-12-31`; `backups\main` untouched). Download log: `logs\pass66-datasets-download.log`; inspect log: `logs\pass66-inspect.log`.
 
 ## 1. Space and budget
 

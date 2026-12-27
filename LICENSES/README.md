@@ -17,7 +17,7 @@ The text of each licence is in its file; the full licence bodies are not repeate
 
 | File here | Source | Tool and version | What it is | SHA-256 |
 | --- | --- | --- | --- | --- |
-| `FreeDive-LICENSE.txt` | copied from `E:\freedive-main\LICENSE` (FreeDive v0.6.2, tag f9f348f, https://github.com/lucaslessapacheco/freedive/blob/v0.6.2/LICENSE) | FreeDive v0.6.2 (optional computer-use helper) | MIT License, Copyright (c) 2026 FreeDive contributors; second part: Freefall, MIT, Copyright (c) 2026 Freefall contributors (46 lines) | `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb` |
+| `FreeDive-LICENSE.txt` | copied from the FreeDive v0.6.2 source at tag f9f348f (https://github.com/lucaslessapacheco/freedive/blob/v0.6.2/LICENSE) | FreeDive v0.6.2 (optional computer-use helper) | MIT License, Copyright (c) 2026 FreeDive contributors; second part: Freefall, MIT, Copyright (c) 2026 Freefall contributors (46 lines) | `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb` |
 | `Python-3.12.10-LICENSE.txt` | copied from `tools/freedive/vendor/python/LICENSE.txt` (inside `python-3.12.10-embed-amd64.zip`, https://www.python.org/ftp/python/3.12.10/) | CPython 3.12.10 embeddable runtime for FreeDive | PSF License Version 2 (702 lines) | `e502c6b880ff58d614901495a9009c136539cd0b1e2a2abb8fc00b934c203419` |
 
 ## Model licence texts
