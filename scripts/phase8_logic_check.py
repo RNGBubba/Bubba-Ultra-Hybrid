@@ -71,14 +71,24 @@ def _run_checks(res, checks):
     sel = svc.select_tools({"tools": ["graph"]}, "test")
     checks["single_graph"] = sel["selected"] == "graph" and sel["note"] == ""
 
+    # Pass 103a: Auto attaches memory and graph always; J-Space joins when the message asks
+    # about earlier steps or "last time"; All attaches every service.
     sel = svc.select_tools({"tool": "auto"}, "Search the graph and show the linked notes.")
-    checks["auto_graph"] = sel["selected"] == "graph" and "keyword" in (sel["auto_reason"] or "")
+    checks["auto_memory_and_graph"] = sel["selected"] == "memory+graph" and sel["keys"] == ["memory", "graph"]
     sel = svc.select_tools({"tool": "auto"}, "Plan a small task with J-Space. Save each step, then read the workspace back.")
-    checks["auto_jspace"] = sel["selected"] == "jspace"
-    sel = svc.select_tools({"tool": "auto"}, "Search your memory and answer the question.")
-    checks["auto_memory"] = sel["selected"] == "memory"
+    checks["auto_plain_memory_graph"] = sel["selected"] == "memory+graph" and "jspace" not in sel["keys"]
+    sel = svc.select_tools({"tool": "auto"}, "What steps did you take earlier? Show me the earlier steps from last time.")
+    checks["auto_jspace_on_earlier_steps"] = (sel["selected"] == "memory+jspace+graph"
+                                             and sel["keys"] == ["memory", "jspace", "graph"]
+                                             and "J-Space added" in (sel["auto_reason"] or ""))
+    sel = svc.select_tools({"tool": "auto"}, "Do what we did last time.")
+    checks["auto_jspace_on_last_time"] = sel["keys"] == ["memory", "jspace", "graph"]
     sel = svc.select_tools({"tool": "auto"}, "In two short sentences, tell me what Bubba 4B Ultra Hybrid is.")
-    checks["auto_plain_none"] = sel["selected"] is None
+    checks["auto_plain_memory_graph_always"] = sel["selected"] == "memory+graph"
+    sel = svc.select_tools({"tool": "all"}, "anything")
+    checks["all_attaches_every_service"] = (sel["selected"] == "memory+jspace+graph"
+                                            and sel["keys"] == ["memory", "jspace", "graph"]
+                                            and "all tool services attached" in (sel["note"] or ""))
     sel = svc.select_tools({"tool": "none"}, "anything")
     checks["explicit_none"] = sel["selected"] is None
     bad_tool_ok = False

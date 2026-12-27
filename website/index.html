@@ -159,78 +159,67 @@
             <div id="chat-empty" class="chat-empty">
               <div class="chat-empty-mark" aria-hidden="true">B</div>
               <h3>Start a local conversation</h3>
-              <p>Pick a tool service, or tap a quick prompt. The model answers through llama-swap on this PC.</p>
+              <p>Type / for commands, or just ask. The model answers on this PC when you pick a local model, or through an endpoint you add on the Models tab.</p>
             </div>
           </div>
-          <form id="chat-form" class="chat-form" autocomplete="off">
-            <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line)" aria-label="Message"></textarea>
-            <button id="chat-send" class="btn btn-primary send-btn" type="submit">
-              <span>Send</span>
-              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-            </button>
+          <form id="chat-form" class="chat-form composer-form" autocomplete="off">
+            <div id="chat-cmd-edit" class="cmd-edit" hidden>
+              <div class="cmd-edit-head"><strong>Edit commands</strong><span id="chat-cmd-badge" class="cmd-badge" hidden>Custom</span><span id="chat-cmd-note" class="cmd-note" role="status"></span></div>
+              <div class="cmd-edit-grid">
+                <label for="chat-cmd-name">Name<input id="chat-cmd-name" type="text" maxlength="32" spellcheck="false" autocomplete="off" placeholder="my-command"></label>
+                <label for="chat-cmd-hint">One-line hint<input id="chat-cmd-hint" type="text" maxlength="160" spellcheck="false" autocomplete="off" placeholder="What it does"></label>
+              </div>
+              <label for="chat-cmd-instructions">Instructions<textarea id="chat-cmd-instructions" rows="3" maxlength="8000" spellcheck="false" placeholder="Text a command adds to the message"></textarea></label>
+              <div class="cmd-edit-actions">
+                <button id="chat-cmd-save" class="btn btn-primary btn-xs" type="button">Save</button>
+                <button id="chat-cmd-delete" class="btn btn-ghost btn-xs" type="button">Delete</button>
+              </div>
+            </div>
+            <div id="chat-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
+            <div class="composer-row">
+              <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
+              <div class="composer-controls" role="group" aria-label="Composer options">
+                <label class="composer-pick" for="chat-model"><span>Model</span>
+                  <select id="chat-model" aria-label="Model"><option value="auto" selected>Auto</option></select>
+                </label>
+                <label class="composer-pick" for="chat-reasoning"><span>Reasoning</span>
+                  <select id="chat-reasoning" aria-label="Reasoning">
+                    <option value="auto" selected>Auto · no extra thinking (Default)</option>
+                    <option value="low">Low · quick answer, short search</option>
+                    <option value="medium">Medium · balanced depth</option>
+                    <option value="high">High · deeper work</option>
+                    <option value="ultra">Ultra · long work with a self check</option>
+                    <option value="bubba">Bubba · our stack only, review pass</option>
+                  </select>
+                </label>
+                <label class="composer-pick" for="chat-project"><span>Project</span>
+                  <select id="chat-project" aria-label="Project"><option value="">None</option></select>
+                </label>
+                <label class="composer-pick" for="chat-tool"><span>Tools</span>
+                  <select id="chat-tool" aria-label="Tools">
+                    <option value="auto" selected>Auto · what it needs</option>
+                    <option value="all">All · memory + J-Space + graph</option>
+                    <option value="memory">Memory · recall + save facts</option>
+                    <option value="jspace">J-Space · saved steps</option>
+                    <option value="graph">Graph · linked notes</option>
+                    <option value="none">No tools · plain chat</option>
+                  </select>
+                </label>
+                <button id="chat-send" class="btn btn-primary send-btn" type="submit">
+                  <span>Send</span>
+                  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="composer-meta-row">
+              <p id="chat-model-note" class="composer-note">Auto picks one model for this chat, then keeps it.</p>
+              <button id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again</button>
+              <button id="chat-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="chat-cmd-edit">Edit commands</button>
+            </div>
           </form>
         </div>
-        <aside class="chat-side">
-          <div class="side-block">
-            <label for="chat-model">Model</label>
-            <select id="chat-model">
-              <option value="auto" selected>Auto (picks for me)</option>
-              <option value="bubba-4b">Bubba 4B · Mode A (32k, MTP)</option>
-              <option value="bubba-4b-256k">Bubba 4B · 256k (Mode D/E)</option>
-              <option value="bubba-4b-coding">Bubba 4B plain · Mode B</option>
-              <option value="bubba-9b">Bubba 9B (Ornith) · Mode B</option>
-              <option value="bubba-9b-long">Bubba 9B long · Mode C (256k)</option>
-            </select>
-            <div class="chat-model-row">
-              <p id="chat-model-note" class="side-note">Auto picks one model for this chat, then keeps it.</p>
-              <button id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again</button>
-            </div>
-          </div>
-          <div class="side-block">
-            <label for="chat-tool">Tool service</label>
-            <select id="chat-tool">
-              <option value="auto">Auto · pick from the message</option>
-              <option value="memory">Memory · recall + save facts</option>
-              <option value="jspace">J-Space · saved steps</option>
-              <option value="graph">Graph · linked notes (2 hops)</option>
-              <option value="none">No tools · plain chat</option>
-            </select>
-            <p class="side-note">If several tools are requested, priority is <strong>Memory → J-Space → Graph</strong>.</p>
-          </div>
-          <div class="side-block">
-            <label class="switch-row" for="chat-thinking">
-              <span>
-                <strong>Thinking mode</strong>
-                <small>Off is fastest for tool calls</small>
-              </span>
-              <input type="checkbox" id="chat-thinking">
-              <span class="switch" aria-hidden="true"></span>
-            </label>
-          </div>
-          <p class="side-foot">Each reply shows its tool calls, rounds and time, Good and Bad vote buttons, and Memory, J-Space and Graph panels when a tool returned items. Chats are saved on this PC under <code>website/data/chat</code>. Votes are saved under <code>website/data/votes</code> as data for later training; nothing trains by itself. Tool schemas come from each service's <code>/tools</code> endpoint.</p>
-        </aside>
-        <aside class="chat-prompts" aria-labelledby="quick-prompts-title">
-          <span class="side-title" id="quick-prompts-title">Quick prompts</span>
-          <div class="quick-prompts">
-            <button type="button" class="prompt-chip" data-tool="graph" data-prompt="Where is the collection that the Orchid Room keeps? Search the graph and show the linked path.">
-              <strong>Graph · two hops</strong>
-              <span>Orchid Room → Cabinet 9</span>
-            </button>
-            <button type="button" class="prompt-chip" data-tool="memory" data-prompt="What is the launch code? Search your memory and answer.">
-              <strong>Memory · recall</strong>
-              <span>“What is the launch code?”</span>
-            </button>
-            <button type="button" class="prompt-chip" data-tool="jspace" data-prompt="Plan a small library workshop with J-Space. Step 1: Pick the smallest room that seats at least 24 people. Rooms: Oak Room (30 seats), Pine Room (18 seats). Step 2: There are 3 sessions, each with 12 seats. Calculate total seats: 3 x 12. Step 3: State the final room and total seats. Save each step with jspace_write_step, then read the workspace back.">
-              <strong>J-Space · plan</strong>
-              <span>Save steps, then read back</span>
-            </button>
-            <button type="button" class="prompt-chip" data-tool="none" data-prompt="In two short sentences, tell me what Bubba 4B Ultra Hybrid is.">
-              <strong>Plain chat</strong>
-              <span>No tools attached</span>
-            </button>
-          </div>
-        </aside>
       </div>
+      <p class="footnote">Each reply shows its tool calls, rounds, time, the tools attached, Good and Bad vote buttons, and Memory, J-Space and Graph panels when a tool returned items. Slash commands are saved as markdown files under <code>website/data/commands</code>. Chats are saved on this PC under <code>website/data/chat</code>. Votes are saved under <code>website/data/votes</code> as data for later training; nothing trains by itself. Tool schemas come from each service's <code>/tools</code> endpoint. There is no web tool.</p>
       <template id="chat-reply-template">
         <div class="reply-foot">
           <div class="reply-votes" role="group" aria-label="Rate this reply">
@@ -409,39 +398,11 @@
             </div>
             <div id="cw-chat-mode-badge" class="cw-chat-mode-badge" role="status">Approval: every time · Thinking: Medium</div>
             <div class="cw-chat-pickers">
-              <label class="cw-chat-pick" for="cw-chat-model"><span>Model</span>
-                <select id="cw-chat-model" aria-label="Coding chat model">
-                  <option value="auto">Auto (picks for me)</option>
-                  <option value="bubba-4b">Bubba 4B · Mode A (32k, MTP)</option>
-                  <option value="bubba-4b-256k">Bubba 4B · 256k (Mode D/E)</option>
-                  <option value="bubba-4b-coding" selected>Bubba 4B plain · Mode B</option>
-                  <option value="bubba-9b">Bubba 9B (Ornith) · Mode B</option>
-                  <option value="bubba-9b-long">Bubba 9B long · Mode C (256k)</option>
-                </select>
-              </label>
-              <label class="cw-chat-pick" for="cw-chat-tool"><span>Tools</span>
-                <select id="cw-chat-tool" aria-label="Coding chat tools">
-                  <option value="auto" selected>Auto · file tools</option>
-                  <option value="memory">Memory + file tools</option>
-                  <option value="jspace">J-Space + file tools</option>
-                  <option value="graph">Graph + file tools</option>
-                  <option value="none">No tools · plain chat</option>
-                </select>
-              </label>
               <label class="cw-chat-pick cw-chat-pick-wide" for="cw-chat-acceptance"><span>Approval</span>
                 <select id="cw-chat-acceptance" aria-label="Coding chat approval mode">
                   <option value="ask" selected>User approval needed every time</option>
                   <option value="ask_once">User approval needed once per action type</option>
                   <option value="auto">Autonomous mode (auto approval)</option>
-                </select>
-              </label>
-              <label class="cw-chat-pick" for="cw-chat-thinking"><span>Thinking</span>
-                <select id="cw-chat-thinking" aria-label="Coding chat thinking mode">
-                  <option value="low">Low</option>
-                  <option value="medium" selected>Medium</option>
-                  <option value="high">High</option>
-                  <option value="ultra">Ultra</option>
-                  <option value="bubba">Bubba</option>
                 </select>
               </label>
             </div>
@@ -479,9 +440,51 @@
             </div>
             <div id="cw-chat-context-details" class="cw-chat-context-details" hidden></div>
           </div>
-          <form id="cw-chat-form" class="cw-chat-form" autocomplete="off">
-            <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
+          <form id="cw-chat-form" class="cw-chat-form composer-form" autocomplete="off">
+            <div id="cw-cmd-edit" class="cmd-edit" hidden>
+              <div class="cmd-edit-head"><strong>Edit commands</strong><span id="cw-cmd-badge" class="cmd-badge" hidden>Custom</span><span id="cw-cmd-note" class="cmd-note" role="status"></span></div>
+              <div class="cmd-edit-grid">
+                <label for="cw-cmd-name">Name<input id="cw-cmd-name" type="text" maxlength="32" spellcheck="false" autocomplete="off" placeholder="my-command"></label>
+                <label for="cw-cmd-hint">One-line hint<input id="cw-cmd-hint" type="text" maxlength="160" spellcheck="false" autocomplete="off" placeholder="What it does"></label>
+              </div>
+              <label for="cw-cmd-instructions">Instructions<textarea id="cw-cmd-instructions" rows="3" maxlength="8000" spellcheck="false" placeholder="Text a command adds to the message"></textarea></label>
+              <div class="cmd-edit-actions">
+                <button id="cw-cmd-save" class="btn btn-primary btn-xs" type="button">Save</button>
+                <button id="cw-cmd-delete" class="btn btn-ghost btn-xs" type="button">Delete</button>
+              </div>
+            </div>
+            <div id="cw-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
+            <div class="composer-row">
+              <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (/ opens commands, Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
+              <div class="composer-controls" role="group" aria-label="Coding composer options">
+                <label class="composer-pick" for="cw-chat-model"><span>Model</span>
+                  <select id="cw-chat-model" aria-label="Coding chat model"><option value="auto">Auto</option></select>
+                </label>
+                <label class="composer-pick" for="cw-chat-thinking"><span>Reasoning</span>
+                  <select id="cw-chat-thinking" aria-label="Coding chat reasoning">
+                    <option value="auto">Auto · uses the default tier</option>
+                    <option value="low">Low · quick, 2 rounds</option>
+                    <option value="medium" selected>Medium · balanced, 4 rounds (Default)</option>
+                    <option value="high">High · deeper, 6 rounds</option>
+                    <option value="ultra">Ultra · long, 10 rounds and self check</option>
+                    <option value="bubba">Bubba · our stack only, review pass</option>
+                  </select>
+                </label>
+                <label class="composer-pick" for="cw-chat-tool"><span>Tools</span>
+                  <select id="cw-chat-tool" aria-label="Coding chat tools">
+                    <option value="auto" selected>Auto · what it needs</option>
+                    <option value="all">All · memory + J-Space + graph + files</option>
+                    <option value="memory">Memory + file tools</option>
+                    <option value="jspace">J-Space + file tools</option>
+                    <option value="graph">Graph + file tools</option>
+                    <option value="none">No tools · plain chat</option>
+                  </select>
+                </label>
+              </div>
+            </div>
             <div class="cw-chat-actions">
+              <span id="cw-chat-reasoning-hint" class="composer-hint"></span>
+              <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
               <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
               <button id="cw-chat-send" class="btn btn-primary btn-xs" type="submit">Send</button>
             </div>
@@ -632,6 +635,30 @@
       </div>
       <div id="models-summary" class="summary-strip">Reading llama-swap...</div>
       <div id="models-grid" class="models-grid"></div>
+      <div id="endpoints-box" class="endpoints-box" role="region" aria-labelledby="endpoints-title">
+        <div class="endpoints-head">
+          <div>
+            <p class="front-door-kicker">OpenAI-compatible endpoints</p>
+            <h3 id="endpoints-title">Endpoint models</h3>
+          </div>
+        </div>
+        <p class="front-door-plain">Add any OpenAI-compatible endpoint as a model source. The base URL is the <code>/v1</code> address; the model is called at <code>/chat/completions</code>. The optional API key stays on this PC, is never shown back in full and is never logged. Endpoint models show in both Model pickers, marked by source.</p>
+        <div id="endpoints-list" class="endpoints-list"></div>
+        <form id="endpoint-form" class="endpoint-form" autocomplete="off">
+          <input id="ep-id" type="hidden" value="">
+          <label for="ep-name">Name<input id="ep-name" type="text" maxlength="80" spellcheck="false" placeholder="My endpoint"></label>
+          <label for="ep-url">Base URL<input id="ep-url" type="text" maxlength="500" spellcheck="false" placeholder="http://127.0.0.1:1234/v1"></label>
+          <label for="ep-key">API key (optional)<input id="ep-key" type="password" maxlength="500" autocomplete="new-password" placeholder="Optional API key"></label>
+          <label for="ep-model">Model id<input id="ep-model" type="text" maxlength="200" spellcheck="false" placeholder="one model id"></label>
+          <div class="endpoint-actions">
+            <button id="ep-fetch" class="btn btn-ghost btn-sm" type="button">Fetch model list</button>
+            <button id="ep-save" class="btn btn-primary btn-sm" type="submit">Save endpoint</button>
+            <button id="ep-new" class="btn btn-ghost btn-sm" type="button">New endpoint</button>
+          </div>
+          <div id="ep-models" class="ep-models" hidden></div>
+          <p id="ep-note" class="serving-note" role="status"></p>
+        </form>
+      </div>
       <p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code> (all with the API key while the key switch is on). Chat requests load or swap the model set they need. “Unload llama-swap” calls <code>POST /api/models/unload</code>. The Serving box calls <code>GET /api/llama-swap/status</code>, <code>POST /api/llama-swap/start</code>, <code>POST /api/llama-swap/stop</code>, <code>POST /api/llama-swap/key</code> and <code>POST /api/llama-swap/key/new</code>: Start serving runs the same command as Start-Bubba.cmd with <code>config/llama-swap.yaml</code>, or its runtime copy while the key is on. Stop serving only stops a llama-swap this launcher started. The key and its switch live in the gitignored file <code>config/serving-auth.json</code>, and the runtime copy is the gitignored file <code>config/llama-swap.runtime.yaml</code>. Switching the key restarts serving so the change is real; while serving is stopped the change applies at the next start.</p>
     </section>
 

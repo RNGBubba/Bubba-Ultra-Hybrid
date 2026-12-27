@@ -133,3 +133,11 @@ The pass 97 checks sit at the end of `scripts\finetune_bench_test.py` (section 1
 - [[Benchmarks]]
 - [[Words List]]
 - [[Index]]
+
+## Pass 103a: composer row, tools, reasoning and endpoints
+
+- **One composer row on 02 Chat:** Model, Reasoning, Project and Tools sit beside the message box with Send. Model shows `Auto` plus every local model and every endpoint model grouped by source; Reasoning offers Auto, Low, Medium, High, Ultra and Bubba with one-line hints and marks Default; Project defaults to `None` and links the chat to a coding project (saved on the chat, reopened linked); Tools offers `Auto`, `All`, Memory, J-Space, Graph and No tools.
+- **Auto and All changed:** `Auto` now attaches every service the message could need (memory and graph always; J-Space when the message asks about earlier steps or says "last time") and lets the model choose which to call; `All` attaches memory, J-Space and graph together. The old keyword pick of one service is gone. The reply meta line shows `tools attached: ...`. There is no web tool.
+- **Reasoning tiers on 02 Chat:** the reasoning select sends `reasoning` (auto, low, medium, high, ultra, bubba) to `/api/chat`; Low to Ultra apply the same round and output budgets as coding, and the reply meta line shows the tier. Auto keeps the old plain chat behaviour. On an endpoint model, Bubba falls back to Ultra with a plain note unless the endpoint is our own loopback front door on port 8080.
+- **Endpoint models:** OpenAI-compatible endpoints added on 04 Models appear in the Model picker marked by source and are called through the same OpenAI-compatible client; the API key stays local and masked (last four characters) and is never logged. Project-linked chats get the project folder, file tools, memory namespace `project:<id>`, `BUBBA.md`, Change log and approval mode.
+- **Quick Prompts gone:** the Quick Prompts panel and `.prompt-chip` code are removed; the slash command menu (`/` at the start of the input) and the shared `Edit commands` form replace them. Checks: `scripts\website_commands_test.py` 46/46 PASS, `scripts\coding_chat_test.py` 108/108 PASS, `scripts\website_theme_test.py` 35/35 PASS; 20 QA screenshots viewed. See `GamePlan\103a-composer-and-commands.md` and [[Trainer Website]].

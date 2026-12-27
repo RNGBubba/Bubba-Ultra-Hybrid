@@ -321,8 +321,9 @@ def main():
             'id="cw-chat-context-details"', 'id="cw-chat-resizer"', 'id="cw-tool-changes"',
             'id="cw-changes-pane"', 'id="cw-changes-list"', 'id="cw-changes-badge"',
             'id="cw-diff"', 'id="cw-diff-body"', 'id="cw-diff-close"',
-            '<option value="auto">Auto (picks for me)</option>',
-            '<option value="bubba-4b-coding" selected>')))
+            '<option value="auto">Auto</option>',
+            'id="cw-chat-form"', 'id="cw-cmd-menu"', 'id="cw-cmd-edit"', 'id="cw-cmd-edit-toggle"',
+            '<option value="all">All · memory + J-Space + graph + files</option>')))
         ck(checks, "no_inline_handlers_in_html",
            not re.search(r"\son[a-z]+\s*=", html) and "javascript:" not in html.lower())
         inline_scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html)
@@ -397,11 +398,13 @@ def main():
                    for m in FakeModel.calls[0]["body"]["messages"] if isinstance(m.get("content"), str)))
         ck(checks, "file_tools_attached_once",
            rep.get("file_tools_attached") == list(cw.FILE_TOOL_NAMES)
-           and rep.get("tool_service") is None
+           and rep.get("tool_service") == "memory+graph"
            and FakeModel.calls[0]["body"].get("tools") is not None
            and len([t for t in FakeModel.calls[0]["body"]["tools"]
                     if t["function"]["name"] in cw.FILE_TOOL_NAMES]) == len(cw.FILE_TOOL_NAMES)
-           and all(n in (rep.get("file_tools_attached") or []) for n in ("file_info", "search_in_file")))
+           and "memory_search" in (rep.get("tools_attached") or [])
+           and all(n in (rep.get("file_tools_attached") or []) for n in ("file_info", "search_in_file")),
+           {"tool_service": rep.get("tool_service"), "attached": rep.get("tools_attached")})
         ev_write = next((e for e in rep.get("tool_calls") or [] if e["name"] == "write_file"), {})
         ev_edit = next((e for e in rep.get("tool_calls") or [] if e["name"] == "edit_file"), {})
         ck(checks, "turn_log_has_tool_path_sizes_result",
@@ -826,9 +829,12 @@ def main():
             '<option value="ask" selected>User approval needed every time</option>',
             '<option value="ask_once">User approval needed once per action type</option>',
             '<option value="auto">Autonomous mode (auto approval)</option>',
-            '<option value="low">Low</option>', '<option value="medium" selected>Medium</option>',
-            '<option value="high">High</option>', '<option value="ultra">Ultra</option>',
-            '<option value="bubba">Bubba</option>')))
+            '<option value="auto">Auto · uses the default tier</option>',
+            '<option value="low">Low · quick, 2 rounds</option>',
+            '<option value="medium" selected>Medium · balanced, 4 rounds (Default)</option>',
+            '<option value="high">High · deeper, 6 rounds</option>',
+            '<option value="ultra">Ultra · long, 10 rounds and self check</option>',
+            '<option value="bubba">Bubba · our stack only, review pass</option>')))
         ck(checks, "app_js_mode_markers", st_app2 == 200 and all(x in app_js2 for x in (
             "cwUpdateModeBadge", "cw-chat-acceptance", "cw-chat-thinking", "thinking_mode", "pending approval"))
            and st_css2 == 200 and ".cw-chat-mode-badge" in css2)

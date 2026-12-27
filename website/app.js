@@ -102,6 +102,10 @@ const state = {
   toastTimer: null,
   activeTab: null,
   folders: null,
+  commands: [],
+  endpoints: [],
+  endpointModels: [],
+  localModels: [],
   browserKey: null,
   ftOptions: null,
   ftRuns: [],
@@ -173,6 +177,522 @@ function showToast(msg, isError = false) {
   t.className = 'toast show' + (isError ? ' error' : '');
   clearTimeout(state.toastTimer);
   state.toastTimer = setTimeout(() => { t.className = 'toast'; }, 3400);
+}
+
+/* COMMANDS-CORE-START */
+function cmdMenuQuery(value) {
+  const v = String(value || '');
+  if (!v.startsWith('/')) return null;
+  const rest = v.slice(1);
+  if (/\s/.test(rest)) return null;
+  return rest.toLowerCase();
+}
+function cmdFilter(list, query) {
+  const q = String(query || '').toLowerCase();
+  const rows = (list || []).filter(c => c && typeof c.name === 'string' && c.name.toLowerCase().includes(q));
+  rows.sort((a, b) => {
+    const ap = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+    const bp = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+    return ap - bp || a.name.localeCompare(b.name);
+  });
+  return rows;
+}
+function cmdFillText(cmd, args) {
+  const inst = String((cmd && cmd.instructions) || '').trim();
+  const a = String(args || '').trim();
+  if (!a) return inst;
+  return inst ? (inst + '\n\n' + a) : a;
+}
+function cmdLeading(text) {
+  const t = String(text || '').trim();
+  if (!t.startsWith('/')) return null;
+  const m = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(t);
+  if (!m) return null;
+  return { name: m[1], args: (m[2] || '').trim() };
+}
+function cmdKeyResult(key, ctx) {
+  const value = String((ctx && ctx.value) || '');
+  const list = (ctx && ctx.commands) || [];
+  const q = cmdMenuQuery(value);
+  const matches = q === null ? [] : cmdFilter(list, q);
+  const active = matches.length ? Math.max(0, Math.min(matches.length - 1, Number(ctx.active) || 0)) : -1;
+  if (key === 'Escape') return { handled: true, close: true };
+  if (key === 'ArrowDown') return { handled: true, active: matches.length ? (active + 1) % matches.length : -1 };
+  if (key === 'ArrowUp') return { handled: true, active: matches.length ? (active - 1 + matches.length) % matches.length : -1 };
+  if (key === 'Tab') {
+    if (!matches.length || active < 0) return { handled: true };
+    const c = matches[active];
+    const lead = cmdLeading(value);
+    const args = lead && lead.name === c.name ? lead.args : '';
+    return { handled: true, close: true, complete: '/' + c.name + (args ? ' ' + args : ' ') };
+  }
+  if (key === 'Enter') {
+    if (!matches.length || active < 0) return { handled: true };
+    const c = matches[active];
+    const lead = cmdLeading(value);
+    const args = lead && lead.name === c.name ? lead.args : '';
+    if (c.kind === 'action') {
+      if ((c.name === 'model' || c.name === 'rename') && !args) {
+        return { handled: true, close: true, complete: '/' + c.name + ' ' };
+      }
+      return { handled: true, close: true, run: { name: c.name, args } };
+    }
+    return { handled: true, close: true, fill: cmdFillText(c, args), command: c.name };
+  }
+  return { handled: false };
+}
+/* COMMANDS-CORE-END */
+
+const CMD_TARGETS = {
+  chat: { input: 'chat-input', menu: 'chat-cmd-menu', edit: 'chat-cmd-edit', toggle: 'chat-cmd-edit-toggle',
+          name: 'chat-cmd-name', hint: 'chat-cmd-hint', instructions: 'chat-cmd-instructions',
+          save: 'chat-cmd-save', del: 'chat-cmd-delete', badge: 'chat-cmd-badge', note: 'chat-cmd-note' },
+  coding: { input: 'cw-chat-input', menu: 'cw-cmd-menu', edit: 'cw-cmd-edit', toggle: 'cw-cmd-edit-toggle',
+            name: 'cw-cmd-name', hint: 'cw-cmd-hint', instructions: 'cw-cmd-instructions',
+            save: 'cw-cmd-save', del: 'cw-cmd-delete', badge: 'cw-cmd-badge', note: 'cw-cmd-note' }
+};
+const CMD_UI = {
+  chat: { open: false, active: 0, matches: [] },
+  coding: { open: false, active: 0, matches: [] }
+};
+
+function cmdEl(tab, key) {
+  const id = CMD_TARGETS[tab] && CMD_TARGETS[tab][key];
+  return id ? document.getElementById(id) : null;
+}
+function cmdClose(tab) {
+  const st = CMD_UI[tab];
+  if (!st) return;
+  st.open = false;
+  st.matches = [];
+  st.active = 0;
+  const menu = cmdEl(tab, 'menu');
+  if (menu) { menu.hidden = true; menu.textContent = ''; }
+}
+function cmdRenderMenu(tab) {
+  const st = CMD_UI[tab];
+  const menu = cmdEl(tab, 'menu');
+  if (!st || !menu) return;
+  menu.textContent = '';
+  if (!st.open) { menu.hidden = true; return; }
+  menu.hidden = false;
+  if (!st.matches.length) {
+    menu.append(el('p', { class: 'cmd-none' }, 'no commands match'));
+    return;
+  }
+  st.matches.forEach((c, i) => {
+    const btn = el('button', {
+      type: 'button', class: 'cmd-item' + (i === st.active ? ' is-active' : ''),
+      role: 'option', 'aria-selected': i === st.active ? 'true' : 'false'
+    },
+      el('span', { class: 'cmd-name' }, '/' + c.name),
+      el('span', { class: 'cmd-hint' }, c.hint || ''),
+      c.custom ? el('span', { class: 'cmd-badge' }, 'Custom') : null
+    );
+    btn.addEventListener('mousedown', (ev) => ev.preventDefault());
+    btn.addEventListener('click', () => cmdRunAction(tab, c.name, cmdArgsFromValue(tab, c.name), c));
+    menu.append(btn);
+  });
+}
+function cmdArgsFromValue(tab, name) {
+  const input = cmdEl(tab, 'input');
+  const lead = input ? cmdLeading(input.value) : null;
+  return lead && lead.name === name ? lead.args : '';
+}
+function cmdInputChanged(tab) {
+  const st = CMD_UI[tab];
+  const input = cmdEl(tab, 'input');
+  if (!st || !input) return;
+  const q = cmdMenuQuery(input.value);
+  if (q === null) { cmdClose(tab); return; }
+  st.open = true;
+  st.matches = cmdFilter(state.commands || [], q);
+  if (st.active >= st.matches.length || st.active < 0) st.active = st.matches.length ? 0 : -1;
+  cmdRenderMenu(tab);
+}
+function cmdKeyDown(tab, ev) {
+  const st = CMD_UI[tab];
+  const input = cmdEl(tab, 'input');
+  if (!st || !st.open || !input) return false;
+  const res = cmdKeyResult(ev.key, { value: input.value, commands: state.commands || [], active: st.active });
+  if (!res.handled) return false;
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (res.close) cmdClose(tab);
+  if (res.active !== undefined && st.open) { st.active = res.active; cmdRenderMenu(tab); }
+  if (res.complete !== undefined) { input.value = res.complete; cmdClose(tab); input.focus(); }
+  if (res.fill !== undefined) { input.value = res.fill; cmdClose(tab); input.focus(); }
+  if (res.run) cmdRunAction(tab, res.run.name, res.run.args);
+  return true;
+}
+function cmdShowNote(tab, text, isError = false) {
+  const note = cmdEl(tab, 'note');
+  if (note) { note.textContent = text; note.className = 'cmd-note' + (isError ? ' is-error' : ''); }
+}
+function cmdHelp(tab) {
+  const box = tab === 'chat' ? $('#chat-messages') : document.getElementById('cw-chat-messages');
+  if (!box) return;
+  hideEmptyIn(box);
+  const lines = (state.commands || []).map(c => '/' + c.name + ' — ' + (c.hint || '') + (c.custom ? ' (Custom)' : ''));
+  box.append(el('div', { class: 'msg assistant cmd-help' },
+    el('div', { class: 'msg-role' }, 'Commands'),
+    el('div', { class: 'msg-bubble' }, lines.join('\n'))));
+  scrollBox(box);
+}
+async function cmdRename(tab, title) {
+  const chatId = tab === 'chat' ? state.chatId : CW.chatId;
+  if (!chatId) { showToast('Send a message first, then rename the chat.', true); return; }
+  try {
+    const body = { chat_id: chatId, title, tab };
+    if (tab === 'coding' && CW.current) body.project_id = CW.current.id;
+    const res = await fetchJson('/api/chat/rename', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    showToast('Renamed to: ' + (res.title || title));
+    if (tab === 'chat') await loadChatList();
+  } catch (e) {
+    showToast(e.message || 'Rename failed', true);
+  }
+}
+function cmdSetModel(tab, value) {
+  const sel = cmdEl(tab, tab === 'chat' ? 'input' : 'input') ? null : null;
+  const modelSel = document.getElementById(tab === 'chat' ? 'chat-model' : 'cw-chat-model');
+  if (!modelSel) return false;
+  const want = String(value || '').trim().toLowerCase();
+  if (!want) return false;
+  const opts = Array.from(modelSel.options);
+  let hit = opts.find(o => o.value.toLowerCase() === want);
+  if (!hit) hit = opts.find(o => o.value !== 'auto' && o.value.toLowerCase().endsWith(':' + want));
+  if (!hit) hit = opts.find(o => o.value !== 'auto' && o.textContent.toLowerCase().includes(want));
+  if (!hit) { showToast('Model not found: ' + value, true); return false; }
+  modelSel.value = hit.value;
+  if (tab === 'chat') updateChatModelNote();
+  else if (typeof cwUpdateModeBadge === 'function') cwUpdateModeBadge();
+  showToast('Model set to ' + hit.textContent);
+  return true;
+}
+function cmdRunAction(tab, name, args, cmdObj) {
+  const cmd = cmdObj || (state.commands || []).find(c => c.name === name);
+  if (!cmd) return false;
+  const input = cmdEl(tab, 'input');
+  cmdClose(tab);
+  if (cmd.kind === 'action') {
+    if (name === 'new' || name === 'clear') {
+      if (input) input.value = '';
+      if (tab === 'chat') startNewChat(); else cwNewCodingChat();
+      return true;
+    }
+    if (name === 'model') {
+      const ok = cmdSetModel(tab, args);
+      if (ok && input) input.value = '';
+      return ok;
+    }
+    if (name === 'rename') {
+      if (!args) { if (input) { input.value = '/rename '; input.focus(); } return true; }
+      if (input) input.value = '';
+      cmdRename(tab, args);
+      return true;
+    }
+    if (name === 'help') {
+      if (input) input.value = '';
+      cmdHelp(tab);
+      return true;
+    }
+    return true;
+  }
+  if (input) {
+    input.value = cmdFillText(cmd, args);
+    input.focus();
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* ok */ }
+  }
+  return true;
+}
+function handleLeadingCommand(tab, text) {
+  const lead = cmdLeading(text);
+  if (!lead) return false;
+  const cmd = (state.commands || []).find(c => c.name === lead.name);
+  if (!cmd) return false;
+  if (cmd.kind === 'action' && (lead.name === 'model' || lead.name === 'rename') && !lead.args) {
+    const input = cmdEl(tab, 'input');
+    if (input) { input.value = '/' + lead.name + ' '; input.focus(); }
+    cmdClose(tab);
+    return true;
+  }
+  cmdRunAction(tab, cmd.name, lead.args, cmd);
+  return true;
+}
+async function loadCommands() {
+  try {
+    const res = await fetchJson('/api/commands');
+    state.commands = Array.isArray(res.commands) ? res.commands : [];
+    for (const tab of ['chat', 'coding']) {
+      if (CMD_UI[tab].open) cmdInputChanged(tab);
+    }
+    cmdSyncEditFromName('chat');
+    cmdSyncEditFromName('coding');
+  } catch (e) {
+    state.commands = [];
+  }
+}
+function cmdSyncEditFromName(tab) {
+  const nameEl = cmdEl(tab, 'name');
+  if (!nameEl) return;
+  const name = nameEl.value.trim().toLowerCase();
+  const cmd = (state.commands || []).find(c => c.name === name);
+  const badge = cmdEl(tab, 'badge');
+  const del = cmdEl(tab, 'del');
+  if (cmd) {
+    const hintEl = cmdEl(tab, 'hint');
+    const instEl = cmdEl(tab, 'instructions');
+    if (hintEl && document.activeElement !== hintEl) hintEl.value = cmd.hint || '';
+    if (instEl && document.activeElement !== instEl) instEl.value = cmd.instructions || '';
+  }
+  if (badge) badge.hidden = !(cmd && cmd.custom);
+  if (del) del.disabled = !(cmd && cmd.custom);
+}
+function cmdBindEdit(tab) {
+  const toggle = cmdEl(tab, 'toggle');
+  const panel = cmdEl(tab, 'edit');
+  if (!toggle || !panel) return;
+  toggle.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+    if (!panel.hidden) {
+      const nameEl = cmdEl(tab, 'name');
+      if (nameEl) { cmdSyncEditFromName(tab); nameEl.focus(); }
+    }
+  });
+  const nameEl = cmdEl(tab, 'name');
+  if (nameEl) nameEl.addEventListener('input', () => {
+    const hintEl = cmdEl(tab, 'hint');
+    const instEl = cmdEl(tab, 'instructions');
+    const cmd = (state.commands || []).find(c => c.name === nameEl.value.trim().toLowerCase());
+    if (hintEl) hintEl.value = cmd ? (cmd.hint || '') : '';
+    if (instEl) instEl.value = cmd ? (cmd.instructions || '') : '';
+    cmdSyncEditFromName(tab);
+  });
+  const save = cmdEl(tab, 'save');
+  if (save) save.addEventListener('click', async () => {
+    const body = {
+      name: nameEl ? nameEl.value.trim().toLowerCase() : '',
+      hint: (cmdEl(tab, 'hint') || {}).value || '',
+      instructions: (cmdEl(tab, 'instructions') || {}).value || ''
+    };
+    try {
+      await fetchJson('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      await loadCommands();
+      cmdSyncEditFromName(tab);
+      cmdShowNote(tab, 'Command saved.');
+      showToast('Command saved: /' + body.name);
+    } catch (e) {
+      cmdShowNote(tab, e.message || 'Could not save the command', true);
+      showToast(e.message || 'Could not save the command', true);
+    }
+  });
+  const del = cmdEl(tab, 'del');
+  if (del) del.addEventListener('click', async () => {
+    const name = nameEl ? nameEl.value.trim().toLowerCase() : '';
+    try {
+      await fetchJson('/api/commands/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      await loadCommands();
+      if (cmdEl(tab, 'hint')) cmdEl(tab, 'hint').value = '';
+      if (cmdEl(tab, 'instructions')) cmdEl(tab, 'instructions').value = '';
+      cmdSyncEditFromName(tab);
+      cmdShowNote(tab, 'Command deleted.');
+      showToast('Command deleted: /' + name);
+    } catch (e) {
+      cmdShowNote(tab, e.message || 'Could not delete the command', true);
+      showToast(e.message || 'Could not delete the command', true);
+    }
+  });
+  cmdSyncEditFromName(tab);
+}
+function initCommandsFor(tab) {
+  const input = cmdEl(tab, 'input');
+  if (input) {
+    input.addEventListener('input', () => cmdInputChanged(tab));
+    input.addEventListener('keyup', (ev) => {
+      if (ev.key === 'Escape') { cmdClose(tab); return; }
+      if (['ArrowDown', 'ArrowUp', 'Enter', 'Tab'].includes(ev.key)) return;
+      cmdInputChanged(tab);
+    });
+    input.addEventListener('blur', () => { setTimeout(() => cmdClose(tab), 140); });
+  }
+  cmdBindEdit(tab);
+}
+
+/* ---------------- Endpoints and model pickers ---------------- */
+
+function modelPlainName(id) {
+  const info = MODEL_INFO[id];
+  if (info && info.label) {
+    return info.label.replace(' · coding plain', ' coding').replace(' (Ornith)', '');
+  }
+  return id;
+}
+function populateModelSelects() {
+  const localIds = (state.localModels && state.localModels.length)
+    ? state.localModels.slice()
+    : ['bubba-4b', 'bubba-4b-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'];
+  const endpoints = state.endpoints || [];
+  for (const [selId, defaultModel] of [['chat-model', 'auto'], ['cw-chat-model', 'bubba-4b-coding']]) {
+    const sel = document.getElementById(selId);
+    if (!sel) continue;
+    const cur = sel.value || defaultModel || 'auto';
+    sel.textContent = '';
+    sel.append(el('option', { value: 'auto' }, 'Auto'));
+    const loc = el('optgroup', { label: 'Local models' });
+    for (const id of localIds) loc.append(el('option', { value: id }, modelPlainName(id)));
+    sel.append(loc);
+    for (const ep of endpoints) {
+      if (!ep.models || !ep.models.length) continue;
+      const grp = el('optgroup', { label: 'Endpoint · ' + ep.name });
+      for (const m of ep.models) {
+        grp.append(el('option', { value: 'endpoint:' + ep.id + ':' + m }, m));
+      }
+      sel.append(grp);
+    }
+    const vals = Array.from(sel.options).map(o => o.value);
+    sel.value = vals.includes(cur) ? cur : (vals.includes(defaultModel) ? defaultModel : 'auto');
+  }
+}
+async function loadEndpoints() {
+  try {
+    const [ep, models] = await Promise.all([
+      fetchJson('/api/endpoints'),
+      fetchJson('/api/models').catch(() => null)
+    ]);
+    state.endpoints = Array.isArray(ep.endpoints) ? ep.endpoints : [];
+    state.endpointModels = Array.isArray(ep.models) ? ep.models : [];
+    const swap = models && models.llama_swap ? models.llama_swap : null;
+    const rows = swap && Array.isArray(swap.models) ? swap.models : [];
+    state.localModels = rows.map(m => m.id).filter(Boolean);
+    populateModelSelects();
+    renderEndpoints();
+  } catch (e) {
+    state.endpoints = [];
+    renderEndpoints();
+  }
+}
+function renderEndpoints() {
+  const box = $('#endpoints-list');
+  if (!box) return;
+  box.textContent = '';
+  const rows = state.endpoints || [];
+  if (!rows.length) {
+    box.append(el('p', { class: 'cmd-none' }, 'No endpoints yet. Add a name, base URL and model id below.'));
+    return;
+  }
+  for (const ep of rows) {
+    const keyText = ep.has_key ? ('key set (' + (ep.key_hint || 'saved') + ')') : 'no key';
+    const editBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Edit');
+    editBtn.addEventListener('click', () => {
+      $('#ep-id').value = ep.id;
+      $('#ep-name').value = ep.name || '';
+      $('#ep-url').value = ep.base_url || '';
+      $('#ep-key').value = '';
+      $('#ep-key').placeholder = ep.has_key ? 'Leave empty to keep the saved key' : 'Optional API key';
+      $('#ep-model').value = (ep.models || [])[0] || '';
+      $('#ep-models').textContent = '';
+      $('#ep-models').hidden = true;
+      $('#ep-note').textContent = 'Editing ' + ep.name + '. Key is never shown back.';
+      $('#ep-note').className = 'serving-note';
+    });
+    const delBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Remove');
+    delBtn.addEventListener('click', async () => {
+      try {
+        await fetchJson('/api/endpoints/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ep.id }) });
+        showToast('Endpoint removed: ' + ep.name);
+        await loadEndpoints();
+      } catch (e) { showToast(e.message || 'Could not remove endpoint', true); }
+    });
+    box.append(el('div', { class: 'endpoint-row' },
+      el('strong', {}, ep.name || ep.id),
+      el('span', { class: 'endpoint-url' }, ep.base_url || ''),
+      el('span', { class: 'endpoint-models-text' }, (ep.models || []).join(', ') + ' · ' + keyText),
+      el('span', { class: 'endpoint-acts' }, editBtn, delBtn)));
+  }
+}
+function initEndpoints() {
+  const form = $('#endpoint-form');
+  if (!form) return;
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const note = $('#ep-note');
+    const body = {
+      name: $('#ep-name').value.trim(),
+      base_url: $('#ep-url').value.trim(),
+      key: $('#ep-key').value.trim(),
+      models: []
+    };
+    const id = $('#ep-id').value.trim();
+    if (id) body.id = id;
+    const boxes = $$('#ep-models input[type="checkbox"]');
+    if (boxes.length) {
+      for (const b of boxes) if (b.checked) body.models.push(b.value);
+    } else {
+      const single = $('#ep-model').value.trim();
+      if (single) body.models = single.split(',').map(x => x.trim()).filter(Boolean);
+    }
+    try {
+      const res = await fetchJson('/api/endpoints', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      $('#ep-id').value = '';
+      $('#ep-name').value = '';
+      $('#ep-url').value = '';
+      $('#ep-key').value = '';
+      $('#ep-model').value = '';
+      $('#ep-models').textContent = '';
+      $('#ep-models').hidden = true;
+      note.textContent = 'Saved endpoint ' + ((res.endpoint || {}).name || body.name) + '. Its models are in both Model pickers now.';
+      note.className = 'serving-note';
+      await loadEndpoints();
+    } catch (e) {
+      note.textContent = e.message || 'Could not save the endpoint';
+      note.className = 'serving-note is-error';
+      showToast(e.message || 'Could not save the endpoint', true);
+    }
+  });
+  $('#ep-new').addEventListener('click', () => {
+    $('#ep-id').value = '';
+    $('#ep-name').value = '';
+    $('#ep-url').value = '';
+    $('#ep-key').value = '';
+    $('#ep-key').placeholder = 'Optional API key';
+    $('#ep-model').value = '';
+    $('#ep-models').textContent = '';
+    $('#ep-models').hidden = true;
+    $('#ep-note').textContent = '';
+    $('#ep-note').className = 'serving-note';
+  });
+  $('#ep-fetch').addEventListener('click', async () => {
+    const note = $('#ep-note');
+    const body = { base_url: $('#ep-url').value.trim(), key: $('#ep-key').value.trim() };
+    if ($('#ep-id').value.trim()) body.id = $('#ep-id').value.trim();
+    try {
+      const res = await fetchJson('/api/endpoints/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const models = Array.isArray(res.models) ? res.models : [];
+      const box = $('#ep-models');
+      box.textContent = '';
+      if (!models.length) {
+        box.hidden = true;
+        note.textContent = 'The endpoint returned no models.';
+        note.className = 'serving-note is-error';
+        return;
+      }
+      for (const m of models) {
+        const cb = el('input', { type: 'checkbox', value: m, checked: true });
+        box.append(el('label', {}, cb, m));
+      }
+      box.hidden = false;
+      if (models.length) $('#ep-model').value = models[0];
+      note.textContent = models.length + ' model(s) fetched. Check the ones to keep, then Save endpoint.';
+      note.className = 'serving-note';
+    } catch (e) {
+      note.textContent = e.message || 'Could not fetch the model list';
+      note.className = 'serving-note is-error';
+      showToast(e.message || 'Could not fetch the model list', true);
+    }
+  });
 }
 
 async function fetchJson(url, options = {}, timeoutMs = 0) {
@@ -1109,16 +1629,22 @@ function appendAssistantMessage(res, opts = {}) {
   }
   if (!res.error) {
     const bits = [];
-    if (res.model) bits.push(res.model);
+    if (res.model) bits.push(res.model_source === 'endpoint' ? `${res.endpoint_name || 'endpoint'} / ${res.model}` : res.model);
+    if (res.project_id) bits.push('project linked');
+    const reasoningWord = res.reasoning && res.reasoning !== 'auto' ? res.reasoning : (res.thinking_mode || '');
     if (res.tab === 'coding') {
-      if (res.thinking_mode) bits.push(`thinking: ${res.thinking_mode}`);
-      if (res.thinking_note) bits.push(res.thinking_note);
+      if (reasoningWord) bits.push(`reasoning: ${reasoningWord}`);
+      if (res.thinking_note || res.reasoning_note) bits.push(res.thinking_note || res.reasoning_note);
       if (res.self_check && res.self_check.ran) bits.push(res.self_check.kind === 'review_pass' ? 'review pass' : 'self check');
       if (res.acceptance) bits.push(`approval: ${res.acceptance === 'ask' ? 'every time' : (res.acceptance === 'ask_once' ? 'once per action type' : 'auto')}`);
-      if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
-      else if (res.file_tools_attached && res.file_tools_attached.length) bits.push('file tools');
-    } else if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
-    else if (res.tools_attached && res.tools_attached.length) bits.push('tool: none called');
+    } else if (reasoningWord) {
+      bits.push(`reasoning: ${reasoningWord}`);
+      if (res.reasoning_note) bits.push(res.reasoning_note);
+    }
+    const attachedNames = Array.isArray(res.tools_attached) ? res.tools_attached : [];
+    if (attachedNames.length) bits.push('tools attached: ' + attachedNames.join(', '));
+    else if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
+    else if (res.tab !== 'coding') bits.push('tools attached: none');
     if (res.elapsed_s != null) bits.push(`${res.elapsed_s} s`);
     if (res.rounds) bits.push(`${res.rounds.length} round${res.rounds.length === 1 ? '' : 's'}`);
     if (res.usage_total && res.usage_total.total_tokens) bits.push(`${res.usage_total.total_tokens} tokens`);
@@ -1173,7 +1699,7 @@ function resetChatBox() {
   box.append(el('div', { class: 'chat-empty', id: 'chat-empty' },
     el('div', { class: 'chat-empty-mark' }, 'B'),
     el('h3', {}, 'Start a local conversation'),
-    el('p', {}, 'Pick a tool service, or tap a quick prompt. The model answers through llama-swap on this PC.')
+    el('p', {}, 'Type / for commands, or just ask. The model answers on this PC when you pick a local model, or through an endpoint you add on the Models tab.')
   ));
 }
 
@@ -1186,6 +1712,8 @@ function startNewChat() {
   resetChatBox();
   const sel = $('#chat-model');
   if (sel) sel.value = 'auto';
+  const projSel = $('#chat-project');
+  if (projSel) projSel.value = '';
   const recent = $('#chat-recent');
   if (recent) recent.value = '';
   setChatStatus('Ready. New chat. Auto picks the model.', '');
@@ -1246,6 +1774,11 @@ async function loadChatHistory(chatId) {
     }
     const recent = $('#chat-recent');
     if (recent) recent.value = state.chatId;
+    const projSel = $('#chat-project');
+    if (projSel && data.project_id && !Array.from(projSel.options).some(o => o.value === data.project_id)) {
+      await loadChatProjects();
+    }
+    if (projSel) projSel.value = data.project_id || '';
     setChatStatus(msgs.length ? `Restored chat · ${msgs.length} message${msgs.length === 1 ? '' : 's'}` : 'New chat.', '');
     updateChatModelNote();
     scrollChat();
@@ -1263,8 +1796,25 @@ async function loadVoteSummary() {
   } catch (e) { /* the summary is optional */ }
 }
 
+async function loadChatProjects() {
+  const sel = $('#chat-project');
+  if (!sel) return;
+  const cur = sel.value || '';
+  try {
+    const res = await fetchJson('/api/coding/projects');
+    const projects = Array.isArray(res.projects) ? res.projects : [];
+    sel.textContent = '';
+    sel.append(el('option', { value: '' }, 'None'));
+    for (const p of projects) {
+      sel.append(el('option', { value: p.id }, p.name || p.id));
+    }
+    if (Array.from(sel.options).some(o => o.value === cur)) sel.value = cur;
+  } catch (e) { /* the chat still works without the project list */ }
+}
+
 async function initChat() {
   await loadChatList();
+  await loadChatProjects();
   const chats = state.chatChats || [];
   if (chats.length) await loadChatHistory(chats[0].chat_id);
   await loadVoteSummary();
@@ -1295,10 +1845,14 @@ async function sendChat(message, toolOverride) {
   if (state.busy) return;
   const text = String(message || '').trim();
   if (!text) return;
+  if (handleLeadingCommand('chat', text)) return;
   const model = $('#chat-model').value || 'auto';
   const toolSel = toolOverride || $('#chat-tool').value;
-  const thinking = $('#chat-thinking').checked;
+  const reasoning = ($('#chat-reasoning') || {}).value || 'auto';
+  const projectId = ($('#chat-project') || {}).value || '';
   const prior = state.history.slice(-8);
+  const rounds = { auto: 8, low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 }[reasoning] || 8;
+  const waitMs = (rounds + 2) * 300000 + 15000;
 
   state.busy = true;
   $('#chat-send').disabled = true;
@@ -1306,18 +1860,18 @@ async function sendChat(message, toolOverride) {
   appendUserMessage(text);
   state.history.push({ role: 'user', content: text });
   const typing = appendTyping();
-  const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : `${toolSel} tools`;
+  const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : (toolSel === 'all' ? 'all tools' : `${toolSel} tools`);
   const modelLabel = model === 'auto' ? 'Auto' : model;
-  setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${thinking ? ' · thinking on' : ''}`, 'loading');
+  setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${reasoning !== 'auto' ? ' · reasoning ' + reasoning : ''}`, 'loading');
 
   try {
-    const payload = { message: text, model, tool: toolSel, thinking, history: prior };
+    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior };
     if (state.chatId) payload.chat_id = state.chatId;
     const res = await fetchJson('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
-    }, 305000);
+    }, waitMs);
     typing.remove();
     if (res.chat_id) state.chatId = res.chat_id;
     if (res.auto_pin !== undefined) state.chatPin = res.auto_pin;
@@ -1325,6 +1879,8 @@ async function sendChat(message, toolOverride) {
     state.history.push({ role: 'assistant', content: res.reply || '' });
     const used = res.tool_calls && res.tool_calls.length ? `${res.tool_calls.length} tool call${res.tool_calls.length === 1 ? '' : 's'}` : 'no tool calls';
     const route = res.route_reason ? ` · ${res.route_reason}` : '';
+    const projSel2 = $('#chat-project');
+    if (projSel2) projSel2.value = res.project_id || '';
     setChatStatus(`Done in ${res.elapsed_s} s · ${used} · ${res.model || ''}${route}`, 'online');
     updateChatModelNote();
     loadChatList();
@@ -4997,30 +5553,28 @@ function bindEvents() {
   if (chatPickBtn) chatPickBtn.addEventListener('click', pickAgain);
   const chatModelSel = $('#chat-model');
   if (chatModelSel) chatModelSel.addEventListener('change', updateChatModelNote);
+  const chatProjSel = $('#chat-project');
+  if (chatProjSel) chatProjSel.addEventListener('change', async () => {
+    if (!state.chatId) { showToast('Project link saves with the first message.'); return; }
+    try {
+      await fetchJson('/api/chat/project', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: state.chatId, project_id: chatProjSel.value || '' })
+      });
+      showToast(chatProjSel.value ? 'Chat linked to the project.' : 'Chat unlinked from the project.');
+    } catch (e) { showToast(e.message || 'Could not save the project link', true); }
+  });
 
   $('#chat-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     sendChat($('#chat-input').value);
   });
   $('#chat-input').addEventListener('keydown', (ev) => {
+    if (cmdKeyDown('chat', ev)) return;
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       sendChat($('#chat-input').value);
     }
-  });
-  $$('.prompt-chip').forEach(chip => {
-    chip.addEventListener('click', () => {
-      if (state.busy) return;
-      const tool = chip.dataset.tool || 'auto';
-      const prompt = chip.dataset.prompt || '';
-      $('#chat-tool').value = tool;
-      $('#chat-input').value = prompt;
-      sendChat(prompt, tool);
-      const chatPanel = $('.chat-panel');
-      if (chatPanel && window.matchMedia('(max-width: 680px)').matches) {
-        chatPanel.scrollIntoView({ block: 'start' });
-      }
-    });
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && !state.siteClosing && !state.siteClosed) refreshAll(false);
@@ -6614,14 +7168,23 @@ function cwSetSelectValue(id, value) {
   const opts = Array.from(sel.options).map(o => o.value);
   if (opts.includes(value)) sel.value = value;
 }
+function cwUpdateReasoningHint() {
+  const sel = cwEl('cw-chat-thinking');
+  const hint = cwEl('cw-chat-reasoning-hint');
+  if (!sel) return;
+  const opt = sel.options[sel.selectedIndex];
+  const text = opt ? opt.textContent : '';
+  const bit = text.includes('·') ? text.split('·').slice(1).join('·').trim() : text;
+  if (hint) hint.textContent = bit;
+}
 function cwUpdateModeBadge() {
   const badge = cwEl('cw-chat-mode-badge');
   if (!badge) return;
   const acc = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
   const th = (cwEl('cw-chat-thinking') || {}).value || 'medium';
   const accWord = acc === 'ask' ? 'every time' : (acc === 'ask_once' ? 'once per action type' : 'auto approval');
-  const thWord = th ? (th.charAt(0).toUpperCase() + th.slice(1)) : 'Medium';
-  badge.textContent = 'Approval: ' + accWord + ' · Thinking: ' + thWord;
+  const thWord = th === 'auto' ? 'Auto (default)' : (th ? (th.charAt(0).toUpperCase() + th.slice(1)) : 'Medium');
+  badge.textContent = 'Approval: ' + accWord + ' · Reasoning: ' + thWord;
   badge.title = acc === 'ask'
     ? 'Every model file action waits as pending in the Change log with its diff until you Keep it.'
     : (acc === 'ask_once'
@@ -6654,6 +7217,7 @@ async function cwSendCodingChat() {
   const input = cwEl('cw-chat-input');
   const text = String(input ? input.value : '').trim();
   if (!text) return;
+  if (handleLeadingCommand('coding', text)) return;
   const model = (cwEl('cw-chat-model') || {}).value || 'bubba-4b-coding';
   const tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
   const acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
@@ -6680,7 +7244,7 @@ async function cwSendCodingChat() {
   const ctrl = new AbortController();
   CW.chatAbort = ctrl;
   // Pass 102: the page wait matches the selected thinking tier (rounds plus self check or review pass).
-  const roundsByTier = { low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 };
+  const roundsByTier = { auto: 4, low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 };
   const waitRounds = (roundsByTier[thinking] || 4) + 2;
   const abortMs = waitRounds * 300000 + 15000;
   const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, abortMs);
@@ -7178,12 +7742,16 @@ function initCoding() {
   cwEl('cw-chat-stop').addEventListener('click', () => { if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } } });
   cwEl('cw-chat-form').addEventListener('submit', (ev) => { ev.preventDefault(); cwSendCodingChat(); });
   cwEl('cw-chat-input').addEventListener('keydown', (ev) => {
+    if (cmdKeyDown('coding', ev)) return;
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); cwSendCodingChat(); }
   });
+  initCommandsFor('coding');
+  initCommandsFor('chat');
   cwEl('cw-chat-chip-drop').addEventListener('click', () => { CW.chatContextDismissed = true; cwRenderContextChip(); });
   cwEl('cw-chat-acceptance').addEventListener('change', cwUpdateModeBadge);
-  cwEl('cw-chat-thinking').addEventListener('change', cwUpdateModeBadge);
+  cwEl('cw-chat-thinking').addEventListener('change', () => { cwUpdateModeBadge(); cwUpdateReasoningHint(); });
   cwUpdateModeBadge();
+  cwUpdateReasoningHint();
   cwEl('cw-mission-goal').addEventListener('input', (ev) => { CW.missionGoalDraft = ev.target.value; });
   cwEl('cw-mission-start').addEventListener('click', () => cwMissionAction('start'));
   cwEl('cw-mission-pause').addEventListener('click', () => cwMissionAction('pause'));
@@ -7274,9 +7842,12 @@ async function init() {
   initTheme();
   initTabs();
   bindEvents();
+  initEndpoints();
+  await loadCommands();
+  await loadEndpoints();
   initFinetune();
   initBenchmarks();
-  initChat();
+  await initChat();
   initCoding();
   await refreshAll(false);
   setInterval(() => {
