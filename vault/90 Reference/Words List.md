@@ -325,3 +325,28 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Approval mode (FreeDive) | Ask (every action waits for Keep), ask once per kind per chat, or auto. The site defaults to ask. |
 | Bridge service (FreeDive) | The local service on a guarded loopback port that runs the helper and owns the off-by-default toggle, consent, deny list and approvals. |
 | Fake helper | A test stand-in for FreeDive that has no screen and no real input. It proves the wrapper without touching the desktop. |
+
+| Agent Hub | Tab 10 Agents of the local website (pass 105). Holds eight preset agents, their files, model picks and reasoning tiers, an editor and a chat box for one agent at a time. See [[Agent Hub]]. |
+| Agent | A saved helper in the Agent Hub: a prompt file plus a model pick and a reasoning tier. It is not a new model. |
+| `agents.md` | The system text file of one agent, stored at `website\data\agents\<id>\agents.md`. It tells the agent its role, its job and how to answer. |
+| Template text | The shipped starter text of an agent. An agent whose file still matches its template counts as "still on template text". |
+| Template badge | The small "!" badge on the Agents tab and on each agent row while that agent is still on template text. It clears for an agent once its text is edited, and hides on the tab when every agent has been edited. |
+| Reset to template | The button that puts one agent's `agents.md` text back to its template and its model pick and tier back to the defaults. |
+| Sub-agent | An agent picked in the composer row of 02 Chat or 03 Coding (Agent pick list, None by default) and sent as `subagent` with the chat, coding chat or mission start. The agent's own model and reasoning tier apply. |
+| Sub-agent fallback | When the Agent Hub has no agents or the picked agent id is not found, the server uses the current model plus the built-in template and says so in the reply meta line. |
+| Token counter | The one service every caller reports token use to (pass 105, `scripts/token_counter.py`). If it uses tokens at all, it gets tracked. See [[Token Usage Counter]]. |
+| Usage row | One line in `website\data\usage\usage.jsonl` with source, model, agent, prompt tokens, answer tokens, total tokens, time, whether the number was reported or estimated, and the estimate note. |
+| Reported number | A token count taken from the model server's own `usage` block (`reported: true`). |
+| Estimated row | A usage row with no model usage block (`reported: false`). It is marked `est.` in the tables and carries a short note; prompt characters divided by four is one estimate. |
+| WORK group | The usage group for everyday work: Chat, Agents, Sub-agents, Coding, Tools, Missions. It never mixes with SEPARATE. |
+| SEPARATE group | The usage group for tests and training: Benchmarks, Judge, Fine-Tuning. It never mixes with WORK. |
+| Usage card | The card in Settings > Usage that shows RAM, disk free and backups beside the time window dropdown and the two group tables. |
+| Time window | The Usage dropdown with 1 Day (default, on top), 7 Days, 14 Days, 30 Days and Total (bottom). It filters rows by time stamp. |
+| Settings tab | Tab 11 Settings of the local website (pass 105). It edits every config value, shows the Usage card and holds the local server presets. |
+| Config row | One setting in Settings: plain-word explanation, config key, file it lives in, current value, Save, Reset this setting and an inline reason if the value is refused. |
+| Collapsible section | One of the 13 Settings groups (General, Models, Endpoints, Chat, Coding, Agents, Tools, Memory, Missions, Benchmarks, Fine-Tune, Backups, Advanced), closed by default and opened by a click. |
+| Reset this setting | The button on a config row that writes the shipped default value back for that one setting. |
+| Export settings | The Settings button that writes every setting into one JSON file; API keys are not included. |
+| Dry-run import | The Settings import preview: it lists what would change, what is the same and what would be refused with a reason, and writes nothing until Apply is pressed. |
+| Local server preset | One-click server entries in Settings: Ollama 11434, LM Studio 1234, llama.cpp 8080 (or 8093 when 8080 is busy), vLLM 8000 and a custom entry. They reuse the endpoint store from 04 Models. |
+| Loopback scan | The Settings Scan button: it checks the standard local ports on 127.0.0.1 and lists the model ids each answering server returns. No key is needed for a local server. |

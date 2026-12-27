@@ -61,6 +61,8 @@ Read in this order:
   - [[Chat Model Choice Votes Panels]]
   - [[Coding Workspace]]
   - [[FreeDive Computer Use]]
+  - [[Agent Hub]]
+  - [[Token Usage Counter]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

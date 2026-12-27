@@ -1,0 +1,66 @@
+# Agent Hub
+
+Status: **built in pass 105** (2026-12-27). The Agent Hub is tab **10 Agents** in the local website (`website/index.html`, `website/app.js`, `scripts/website_service.py`, `scripts/agent_hub.py`, `config/agents.json`). It gives chat, coding and missions a small table of specialist agents. Each agent has its own system text file (`agents/<id>/agents.md`), its own model pick and its own default reasoning tier.
+
+Part: Website. Folder: `60 Website\`.
+
+## What an agent is
+
+Think of an agent as a saved helper with a job description. An agent is not a new model. It is a prompt file plus a model pick and a reasoning tier. When you chat with an agent, the server sends that agent's file as the system text, uses the agent's model pick and uses the agent's reasoning tier for rounds and output budget. The chat is recorded under source `Agents` in the [[Token Usage Counter]].
+
+The eight preset agents come from templates and are never empty on first run:
+
+| Id | Name | Role | File |
+| --- | --- | --- | --- |
+| `brain` | Brain | Planner | `website\data\agents\brain\agents.md` |
+| `code` | Code | Coder | `website\data\agents\code\agents.md` |
+| `reviewer` | Reviewer | Code reviewer | `website\data\agents\reviewer\agents.md` |
+| `qa` | QA | Quality checks | `website\data\agents\qa\agents.md` |
+| `critic` | Critic | Critic | `website\data\agents\critic\agents.md` |
+| `user_tester` | User Tester | User tester | `website\data\agents\user_tester\agents.md` |
+| `security` | Security | Security reviewer | `website\data\agents\security\agents.md` |
+| `vulnerability_checker` | Vulnerability Checker | Vulnerability checker | `website\data\agents\vulnerability_checker\agents.md` |
+
+Each agent starts with model pick `Auto` and reasoning tier `medium`. The defaults live in `config/agents.json` (`default_reasoning`, `fallback_model`). A model pick can be Auto, a local model or an endpoint model (`endpoint:<endpoint id>:<model id>`), the same choices as the composer rows in 02 Chat and 03 Coding.
+
+## Template text and the "!" badge
+
+The server compares each agent's file with its template text. While the text still matches the template, the agent counts as "still on template text". The Agents tab shows a small **"!"** badge while any agent is on template text, and each agent row has its own small "!" mark. Saving edited text for one agent clears the mark for that agent only. When every agent has been edited, the tab badge hides. **Reset to template** writes the template text back and returns that agent's model pick and tier to the defaults; its "!" mark returns.
+
+## The Agents tab
+
+- **Left list:** the eight agents with name, role and model pick plus tier. The "!" mark shows template text.
+- **Editor:** name, role, job description, **Model pick**, **Reasoning tier**, the `agents.md` text box with its relative path, **Save** and **Reset to template**. Validation refuses an unknown model or tier with a plain reason inline.
+- **Chat:** one agent at a time, using its own model and reasoning tier. Clear empties the local message list.
+- **Sub-agent pickers:** 02 Chat and 03 Coding each have an Agent pick list in the composer row (None by default). The picked agent is sent as `subagent` with the chat, coding chat and mission start. Missions pass it to every planning, work and check call.
+
+## Fallback rule
+
+Sub-agents for chat, coding and missions come from the Agent Hub. If the hub has no agents at all (its folder is missing or empty), or if the picked agent id is not found, the server falls back to the current model plus the built-in template and says which happened in the reply meta line:
+
+- Hub empty: `The Agent Hub has no agents, so the current model and the built-in template were used.`
+- Pick not found: `Agent Hub pick '<id>' was not found, so the current model and the built-in template were used.`
+- Hub agent used: `used Agent Hub agent <name> with its own model and reasoning`
+
+## API and store
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/agents` | List of agents, model options, template count, badge state and template ids. |
+| `POST /api/agents/save` | Save one agent's model pick, tier and `agents.md` text. |
+| `POST /api/agents/reset` | Reset one agent to its template text and default model and tier. |
+| `POST /api/agents/chat` | Chat with one agent using its own model and reasoning tier. |
+
+The store is `website\data\agents\<id>\agents.md` plus `website\data\agents\agents.json`. `website\data\` is never served; a direct request for an agent file returns 404. No API key is needed for an agent. Endpoint keys never go into the agent store.
+
+## Checks
+
+`scripts/website_agents_test.py` passed **22/22** checks (logs `logs\pass105-website-agents-test.txt` and `.json`): eight agents with files, model and tier; badge clears per edit and fully when all are edited; Reset restores template and defaults; agent chat uses its own model and tier (`bubba-4b-coding`, high: thinking on, 1536 tokens); missing hub and missing pick fallback with the right meta line; sub-agent from the hub works in 02 Chat; page markers, CSP, no inline script and `data/agents` not served. QA screenshots in `logs\qa\`: `pass105-agents-1920x1080-light.png`, `pass105-agents-file-1920x1080-light.png`, `pass105-agents-cleared-1920x1080-light.png`, and the same names for 1366x768 and dark, all viewed.
+
+## Links
+
+- [[Trainer Website]]
+- [[Token Usage Counter]]
+- [[Coding Workspace]]
+- [[Words List]]
+- [[Index]]

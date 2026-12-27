@@ -222,18 +222,19 @@ def main():
         # ---------- site markup: tabs, CSP, vendor asset ----------
         st_html, html, h_html = c.req("GET", "/")
         tab_ids = re.findall(r'<a class="tab" id="tab-([a-z]+)"', html)
-        want_tabs = ["overview", "chat", "coding", "models", "services", "graph", "folders", "finetune", "benchmarks"]
+        want_tabs = ["overview", "chat", "coding", "models", "services", "graph", "folders", "finetune",
+                     "benchmarks", "agents", "settings"]
         ck(checks, "page_200", st_html == 200 and "BubbaAI" in html)
-        ck(checks, "tab_order_and_count_9", tab_ids == want_tabs, {"tabs": tab_ids})
+        ck(checks, "tab_order_and_count_11", tab_ids == want_tabs, {"tabs": tab_ids})
         ck(checks, "tab_panels_present_once",
            all(html.count(f'id="{t}"') == 1 for t in want_tabs)
            and all(html.count(f'id="tab-{t}"') == 1 for t in want_tabs)
            and all(f'<section id="{t}"' in html and f'aria-labelledby="tab-{t}"' in html for t in want_tabs))
         tab_numbers = re.findall(r'<a class="tab" id="tab-[a-z]+"[^>]*><i>(\d+)</i>', html)
-        ck(checks, "tab_numbers_01_to_09", tab_numbers == [f"{i:02d}" for i in range(1, 10)], {"numbers": tab_numbers})
+        ck(checks, "tab_numbers_01_to_11", tab_numbers == [f"{i:02d}" for i in range(1, 12)], {"numbers": tab_numbers})
         eyebrows = re.findall(r'<span class="eyebrow-line"></span>(?:Field note )?(\d+)', html)
         ck(checks, "eyebrow_numbers_match_tabs",
-           eyebrows == ["01", "02", "03", "04", "05", "06", "07", "08", "09"], {"eyebrows": eyebrows})
+           eyebrows == [f"{i:02d}" for i in range(1, 12)], {"eyebrows": eyebrows})
         coding_at = html.find('<section id="coding"')
         coding_end = html.find("</section>", coding_at)
         coding_html = html[coding_at:coding_end] if coding_at >= 0 else ""

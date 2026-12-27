@@ -380,6 +380,7 @@ class CodingMissionService:
                 "id": mid, "project_id": pid, "goal": goal, "plan": [], "current": -1,
                 "status": "queued", "created": _now_iso_us(), "updated": _now_iso(),
                 "model": model, "thinking": thinking, "acceptance": acceptance,
+                "subagent": str(body.get("subagent") or ""),
                 "counters": {"rounds_used": 0, "wall_time_s": 0.0, "actions_applied": 0},
                 "steps_used": 0, "resume_prompt": "", "pending_changes": [],
                 "pause_requested": False, "stop_requested": False, "soft_noted": False,
@@ -901,6 +902,7 @@ class CodingMissionService:
                     res = self._chat({"project_id": pid, "message": self._plan_prompt(rec),
                                       "model": rec["model"], "tool": "auto", "read_only": True,
                                       "thinking": "low", "acceptance": "auto", "chat_id": rec["chat_id"],
+                                      "subagent": rec.get("subagent") or "",
                                       "history": []}, timeout, time.time() + max(0.0, self._time_left(rec)))
                 except Exception as e:
                     if "Time budget reached" in str(e):
@@ -1032,6 +1034,7 @@ class CodingMissionService:
             res = self._chat({"project_id": pid, "message": self._work_prompt(rec, idx, step),
                               "model": rec["model"], "tool": "auto",
                               "thinking": rec["thinking"], "acceptance": rec["acceptance"],
+                              "subagent": rec.get("subagent") or "",
                               "chat_id": rec["chat_id"], "history": []}, timeout,
                              time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:
@@ -1089,6 +1092,7 @@ class CodingMissionService:
             vres = self._chat({"project_id": pid, "message": self._check_prompt(rec, step, summary, final=False),
                                "model": rec["model"], "tool": "auto", "read_only": True,
                                "thinking": rec["thinking"], "acceptance": "auto",
+                               "subagent": rec.get("subagent") or "",
                                "chat_id": rec["chat_id"], "history": []}, timeout,
                               time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:
@@ -1131,6 +1135,7 @@ class CodingMissionService:
             res = self._chat({"project_id": pid, "message": self._check_prompt(rec, step, summary, final=True),
                               "model": rec["model"], "tool": "auto", "read_only": True,
                               "thinking": rec["thinking"], "acceptance": "auto",
+                              "subagent": rec.get("subagent") or "",
                               "chat_id": rec["chat_id"], "history": []}, timeout,
                              time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:

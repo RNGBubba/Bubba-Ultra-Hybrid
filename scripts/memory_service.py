@@ -53,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import phase5_common as p  # noqa: E402
 import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
+import token_counter as tc_usage  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
@@ -331,6 +332,8 @@ class MemoryManager:
         bp.validate_inside(self.children_file, self.root, "memory children state file")
         self.children_file.parent.mkdir(parents=True, exist_ok=True)
         self._stop_event = threading.Event()
+        # Pass 105: memory, embedding and reranker calls report to the one token counter.
+        self.usage_counter = tc_usage.TokenCounter(bp.ROOT / "website" / "data" / "usage")
         self._init_db()
         self._cleanup_stale_children()
         self.monitor = threading.Thread(target=self._monitor_loop, name="memory-monitor", daemon=True)
@@ -715,6 +718,17 @@ class MemoryManager:
         }
 
     # ---------- model HTTP calls ----------
+    def _report_memory_usage(self, model, prompt_text, usage, elapsed_s):
+        try:
+            self.usage_counter.report_model("Tools", model=model, agent="memory service",
+                                            usage=usage, prompt_text=prompt_text, answer_text="",
+                                            elapsed_s=elapsed_s)
+        except Exception as e:
+            try:
+                self.log(f"usage report error: {type(e).__name__}: {e}")
+            except Exception:
+                pass
+
     def embed(self, text):
         m = self.models["embed"]
         body = {"model": m["alias"], "input": text}
@@ -725,7 +739,9 @@ class MemoryManager:
         data = resp.get("data") or []
         if not data or not isinstance(data[0].get("embedding"), list):
             raise RuntimeError(f"embedding response has no vector: {str(resp)[:300]}")
-        return data[0]["embedding"], round(el * 1000, 2), resp.get("usage") or {}
+        usage = resp.get("usage") or {}
+        self._report_memory_usage(str(m.get("name") or m.get("alias") or "embedder"), text, usage, el)
+        return data[0]["embedding"], round(el * 1000, 2), usage
 
     def rerank(self, query, docs):
         m = self.models["rerank"]
@@ -744,7 +760,10 @@ class MemoryManager:
             if idx is not None and score is not None:
                 out.append({"index": int(idx), "score": float(score)})
         out.sort(key=lambda x: x["score"], reverse=True)
-        return out, round(el * 1000, 2), resp.get("usage") or {}
+        usage = resp.get("usage") or {}
+        prompt_text = str(query or "") + "\n" + "\n".join(str(d) for d in (docs or []))
+        self._report_memory_usage(str(m.get("name") or m.get("alias") or "reranker"), prompt_text, usage, el)
+        return out, round(el * 1000, 2), usage
 
     # ---------- graph helpers ----------
     def _node(self, conn, key, tier, ref_id, label, kind):

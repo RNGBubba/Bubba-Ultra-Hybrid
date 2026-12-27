@@ -60,7 +60,10 @@ def main():
 
 
 def _run_checks(res, checks):
-    svc = w.WebsiteService(p.WEBSITE_JSON)
+    # Pass 105: keep the new Agent Hub, usage and Settings stores out of the live website data folder.
+    tmp_data = p.bp.TEMP / f"_phase8_logic_{os.getpid()}"
+    tmp_data.mkdir(parents=True, exist_ok=True)
+    svc = w.WebsiteService(p.WEBSITE_JSON, data_dir=tmp_data)
 
     sel = svc.select_tools({"tools": ["graph", "jspace", "memory"]}, "test")
     checks["precedence_all_three_memory"] = sel["selected"] == "memory" and "multiple" in (sel["note"] or "")

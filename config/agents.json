@@ -1,0 +1,5 @@
+{
+  "_comment": "Pass 105 Agent Hub defaults. default_reasoning is the tier a new or reset agent uses; fallback_model is the model pick a reset agent uses. Agent files live under website/data/agents/<id>/agents.md.",
+  "default_reasoning": "medium",
+  "fallback_model": "auto"
+}

@@ -38,6 +38,8 @@
       <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>07</i><span>Folders</span></a>
       <a class="tab" id="tab-finetune" role="tab" href="#finetune" aria-controls="finetune" aria-selected="false" tabindex="-1"><i>08</i><span>Fine-tuner</span></a>
       <a class="tab" id="tab-benchmarks" role="tab" href="#benchmarks" aria-controls="benchmarks" aria-selected="false" tabindex="-1"><i>09</i><span>Benchmarks</span></a>
+      <a class="tab" id="tab-agents" role="tab" href="#agents" aria-controls="agents" aria-selected="false" tabindex="-1"><i>10</i><span>Agents</span><span id="agents-badge" class="tab-badge" title="Some agents still use their template text" aria-label="Some agents still use their template text" hidden>!</span></a>
+      <a class="tab" id="tab-settings" role="tab" href="#settings" aria-controls="settings" aria-selected="false" tabindex="-1"><i>11</i><span>Settings</span></a>
     </div>
     <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
       <button type="button" class="theme-btn" data-theme-choice="system" aria-pressed="true" title="Follow the operating system theme">System</button>
@@ -212,6 +214,9 @@
                 </label>
                 <label class="composer-pick" for="chat-project"><span>Project</span>
                   <select id="chat-project" aria-label="Project"><option value="">None</option></select>
+                </label>
+                <label class="composer-pick" for="chat-agent"><span>Agent</span>
+                  <select id="chat-agent" aria-label="Agent"><option value="">None</option></select>
                 </label>
                 <label class="composer-pick" for="chat-tool"><span>Tools</span>
                   <select id="chat-tool" aria-label="Tools">
@@ -520,6 +525,9 @@
                     <option value="ultra">Ultra · long, 10 rounds and self check</option>
                     <option value="bubba">Bubba · our stack only, review pass</option>
                   </select>
+                </label>
+                <label class="composer-pick" for="cw-chat-agent"><span>Agent</span>
+                  <select id="cw-chat-agent" aria-label="Coding chat agent"><option value="">None</option></select>
                 </label>
                 <label class="composer-pick" for="cw-chat-tool"><span>Tools</span>
                   <select id="cw-chat-tool" aria-label="Coding chat tools">
@@ -1269,6 +1277,113 @@
       </div>
       <p class="footnote">Cards A to D are system checks: the project's own per-part tests and the Full system run, as before. Card E compares Bubba 4B with published models on public benchmarks and card F runs those public benchmarks through the full BubbaAI stack (the site chat path with a serving mode, system prompt, tools and memory recall) or model only (the bare model through llama-swap); their saved runs are listed in card F, apart from the system-check runs, and every run and bar says which one it was. Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
     </section>
+    <section id="agents" class="section tab-panel" role="tabpanel" aria-labelledby="tab-agents" tabindex="0" hidden>
+        <div class="section-head">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-line"></span>10 / Agent Hub</p>
+            <h2>A small table of specialists.</h2>
+            <p class="section-lede">Eight agents, each with its own <code>agents.md</code>, model pick and reasoning tier. Chat with one at a time, or pick an agent in 02 Chat or 03 Coding to use it as a sub-agent.</p>
+          </div>
+        </div>
+        <div id="agents-summary" class="summary-strip">Reading the Agent Hub...</div>
+        <div class="agents-layout">
+          <aside class="ledger-card agents-list-card" aria-label="Agent list">
+            <div class="card-head"><span class="card-no">A</span><h3>Agents</h3><span id="agents-template-count" class="card-note"></span></div>
+            <div id="agents-list" class="agents-list" role="list"></div>
+          </aside>
+          <div class="agents-work">
+            <div class="ledger-card agents-editor">
+              <div class="agents-editor-head">
+                <div><h3 id="agents-name">Pick an agent</h3><p id="agents-role" class="agents-role"></p></div>
+                <span id="agents-template-tag" class="agents-tag" hidden>Template text</span>
+              </div>
+              <p id="agents-job" class="agents-job"></p>
+              <div class="agents-fields">
+                <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
+                <label for="agents-reasoning">Reasoning tier<select id="agents-reasoning" aria-label="Agent reasoning tier"></select></label>
+              </div>
+              <label class="agents-text-label" for="agents-text">agents.md<small id="agents-file-path"></small></label>
+              <textarea id="agents-text" class="agents-text" rows="10" spellcheck="false"></textarea>
+              <div class="agents-actions">
+                <button id="agents-save" class="btn btn-primary btn-sm" type="button">Save</button>
+                <button id="agents-reset" class="btn btn-ghost btn-sm" type="button">Reset to template</button>
+                <span id="agents-note" class="agents-note" role="status"></span>
+              </div>
+            </div>
+            <div class="ledger-card agents-chat">
+              <div class="agents-chat-head">
+                <h3>Chat with <span id="agents-chat-name">an agent</span></h3>
+                <button id="agents-chat-clear" class="btn btn-ghost btn-xs" type="button">Clear</button>
+              </div>
+              <div id="agents-chat-messages" class="agents-chat-messages" aria-live="polite"></div>
+              <form id="agents-chat-form" class="agents-chat-form" autocomplete="off">
+                <textarea id="agents-chat-input" rows="2" maxlength="8000" aria-label="Message to this agent" placeholder="Ask this agent..."></textarea>
+                <button id="agents-chat-send" class="btn btn-primary btn-sm" type="submit">Send</button>
+              </form>
+              <p id="agents-chat-meta" class="agents-meta" role="status"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="settings" class="section tab-panel" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
+        <div class="section-head">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-line"></span>11 / Settings</p>
+            <h2>Every setting in one quiet ledger.</h2>
+            <p class="section-lede">Search a setting, open a section, change a value. Each row shows what it does, its config key and file. Export and import use one JSON file with a dry-run preview first.</p>
+          </div>
+        </div>
+        <div id="settings-usage" class="ledger-card settings-usage" aria-label="Usage">
+          <div class="card-head"><span class="card-no">U</span><h3>Usage</h3><span class="card-note">Token counter and storage</span></div>
+          <div id="usage-storage" class="usage-storage"></div>
+          <div class="usage-controls">
+            <label for="usage-window">Time window</label>
+            <select id="usage-window" aria-label="Usage time window">
+              <option value="1d" selected>1 Day</option>
+              <option value="7d">7 Days</option>
+              <option value="14d">14 Days</option>
+              <option value="30d">30 Days</option>
+              <option value="total">Total</option>
+            </select>
+            <span id="usage-note" class="usage-note" role="status"></span>
+          </div>
+          <div id="usage-tables" class="usage-tables"></div>
+          <p id="usage-estimate-note" class="footnote">Estimated rows are marked "est." in the tables. Prompt characters divided by four is one estimate.</p>
+        </div>
+        <div id="settings-summary" class="summary-strip">Reading settings...</div>
+        <div class="settings-toolbar">
+          <label for="settings-search">Search settings</label>
+          <input id="settings-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search by name, key, file or section">
+          <button id="settings-export" class="btn btn-ghost btn-sm" type="button">Export settings</button>
+          <label class="btn btn-ghost btn-sm" for="settings-import-file">Import settings</label>
+          <input id="settings-import-file" type="file" accept="application/json,.json" hidden>
+          <span id="settings-note" class="settings-note" role="status"></span>
+        </div>
+        <div id="settings-import-preview" class="settings-import-preview" hidden></div>
+        <div id="settings-sections" class="settings-sections"></div>
+        <div id="settings-presets" class="ledger-card settings-presets" aria-label="Add a local server">
+          <div class="card-head"><span class="card-no">L</span><h3>Add a local server</h3><span class="card-note">No API key needed</span></div>
+          <p class="front-door-plain">One click adds a local server as a model source in the same endpoint store as 04 Models. Any local server then gets chat, coding, memory, graph, J-Space, tools and themes.</p>
+          <div class="preset-row" role="group" aria-label="Local server presets">
+            <button id="preset-ollama" class="btn btn-ghost btn-sm preset-btn" type="button" data-preset="ollama">Ollama · 11434</button>
+            <button id="preset-lm-studio" class="btn btn-ghost btn-sm preset-btn" type="button" data-preset="lm-studio">LM Studio · 1234</button>
+            <button id="preset-llamacpp" class="btn btn-ghost btn-sm preset-btn" type="button" data-preset="llamacpp">llama.cpp · 8080</button>
+            <button id="preset-vllm" class="btn btn-ghost btn-sm preset-btn" type="button" data-preset="vllm">vLLM · 8000</button>
+            <button id="preset-custom" class="btn btn-ghost btn-sm preset-btn" type="button" data-preset="custom">Custom entry</button>
+            <button id="settings-scan" class="btn btn-primary btn-sm" type="button">Scan loopback ports</button>
+          </div>
+          <div id="preset-results" class="preset-results" role="list"></div>
+          <form id="preset-custom-form" class="preset-custom-form" autocomplete="off">
+            <label for="preset-custom-name">Name<input id="preset-custom-name" type="text" maxlength="80" spellcheck="false" placeholder="My local server"></label>
+            <label for="preset-custom-url">Base URL<input id="preset-custom-url" type="text" maxlength="500" spellcheck="false" placeholder="http://127.0.0.1:1234/v1"></label>
+            <label for="preset-custom-model">Model id<input id="preset-custom-model" type="text" maxlength="200" spellcheck="false" placeholder="one model id"></label>
+            <button id="preset-custom-add" class="btn btn-primary btn-sm" type="submit">Add custom server</button>
+          </form>
+          <p id="preset-note" class="serving-note" role="status"></p>
+        </div>
+      </section>
+
   </main>
 
   <footer class="footer">

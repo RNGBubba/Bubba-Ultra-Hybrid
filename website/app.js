@@ -31,7 +31,7 @@ const SERVICE_META = {
   }
 };
 
-const TABS = ['overview', 'chat', 'coding', 'models', 'services', 'graph', 'folders', 'finetune', 'benchmarks'];
+const TABS = ['overview', 'chat', 'coding', 'models', 'services', 'graph', 'folders', 'finetune', 'benchmarks', 'agents', 'settings'];
 const DEFAULT_TAB = 'overview';
 const THEME_KEY = 'bubba-theme';
 const THEME_CHOICES = ['system', 'light', 'dark'];
@@ -133,7 +133,16 @@ const state = {
   dgJudgeBusy: false,
   fd: { data: null, busy: false, kind: '', message: '', messageError: false, keyBusy: false, note: '', noteError: false },
   siteClosing: false,
-  siteClosed: false
+  siteClosed: false,
+  agents: [],
+  agentModels: { local: [], endpoints: [] },
+  agentReasoningChoices: ['auto', 'low', 'medium', 'high', 'ultra', 'bubba'],
+  agentSelected: null,
+  agentChats: {},
+  agentsLoaded: false,
+  settings: null,
+  usage: null,
+  usageWindow: '1d'
 };
 
 function el(tag, props = {}, ...kids) {
@@ -764,6 +773,11 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
     if (panel) panel.hidden = !on;
   }
   if (name === 'coding' && typeof cwOnShow === 'function') cwOnShow();
+  if (name === 'agents' && typeof loadAgents === 'function') loadAgents();
+  if (name === 'settings') {
+    if (typeof loadSettings === 'function') loadSettings(($('#settings-search') || {}).value || '');
+    if (typeof loadUsage === 'function') loadUsage();
+  }
   const skip = $('.skip-link');
   if (skip) skip.setAttribute('href', '#' + name);
   const want = '#' + name;
@@ -1645,6 +1659,7 @@ function appendAssistantMessage(res, opts = {}) {
       bits.push(`reasoning: ${reasoningWord}`);
       if (res.reasoning_note) bits.push(res.reasoning_note);
     }
+    if (res.agent_note) bits.push(res.agent_note);
     const attachedNames = Array.isArray(res.tools_attached) ? res.tools_attached : [];
     if (attachedNames.length) bits.push('tools attached: ' + attachedNames.join(', '));
     else if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
@@ -2384,7 +2399,7 @@ async function sendChat(message, toolOverride) {
   setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${reasoning !== 'auto' ? ' · reasoning ' + reasoning : ''}`, 'loading');
 
   try {
-    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior, acceptance: 'ask' };
+    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior, acceptance: 'ask', subagent: ($('#chat-agent') || {}).value || '' };
     if (state.chatId) payload.chat_id = state.chatId;
     const res = await fetchJson('/api/chat', {
       method: 'POST',
@@ -7897,7 +7912,7 @@ async function cwSendCodingChat() {
   const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, abortMs);
   try {
     const payload = { project_id: CW.current.id, message: text, model, tool, acceptance, thinking,
-                      history: prior, open_file: openFile, selection };
+                      history: prior, open_file: openFile, selection, subagent: (cwEl('cw-chat-agent') || {}).value || '' };
     if (CW.chatId) payload.chat_id = CW.chatId;
     const res = await fetchJson('/api/coding/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -8079,6 +8094,7 @@ async function cwMissionAction(verb) {
     body.model = (cwEl('cw-chat-model') || {}).value || 'auto';
     body.acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
     body.thinking = (cwEl('cw-chat-thinking') || {}).value || 'medium';
+    body.subagent = (cwEl('cw-chat-agent') || {}).value || '';
   }
   if (verb === 'clear') delete body.mission_id;
   const paths = { start: 'mission/start', pause: 'mission/pause', stop: 'mission/stop',
@@ -8695,6 +8711,661 @@ function appendFreediveExtras(msg, res) {
   }
 }
 
+/* ---------------- Pass 105: Agent Hub ---------------- */
+
+function agentById(id) {
+  return (state.agents || []).find(a => a.id === id) || null;
+}
+
+function fillAgentModelSelect(sel, current) {
+  if (!sel) return;
+  sel.textContent = '';
+  sel.append(el('option', { value: 'auto' }, 'Auto'));
+  const local = (state.agentModels && state.agentModels.local) || [];
+  if (local.length) {
+    const grp = el('optgroup', { label: 'Local models' });
+    for (const m of local) grp.append(el('option', { value: m }, m));
+    sel.append(grp);
+  }
+  for (const ep of ((state.agentModels && state.agentModels.endpoints) || [])) {
+    if (!ep.models || !ep.models.length) continue;
+    const grp = el('optgroup', { label: 'Endpoint · ' + (ep.name || ep.id) });
+    for (const m of ep.models) grp.append(el('option', { value: 'endpoint:' + ep.id + ':' + m }, m));
+    sel.append(grp);
+  }
+  const vals = Array.from(sel.options).map(o => o.value);
+  if (current && !vals.includes(current)) sel.append(el('option', { value: current }, current));
+  sel.value = current || 'auto';
+}
+
+function fillAgentPickers() {
+  for (const selId of ['chat-agent', 'cw-chat-agent']) {
+    const sel = document.getElementById(selId);
+    if (!sel) continue;
+    const keep = sel.value;
+    sel.textContent = '';
+    sel.append(el('option', { value: '' }, 'None'));
+    for (const a of (state.agents || [])) {
+      sel.append(el('option', { value: a.id }, a.name + ' · ' + a.role));
+    }
+    const vals = Array.from(sel.options).map(o => o.value);
+    sel.value = vals.includes(keep) ? keep : '';
+  }
+}
+
+function renderAgentsList() {
+  const list = document.getElementById('agents-list');
+  if (!list) return;
+  list.textContent = '';
+  for (const a of (state.agents || [])) {
+    const btn = el('button', {
+      type: 'button', class: 'agents-row' + (a.id === state.agentSelected ? ' is-active' : ''),
+      role: 'listitem', 'aria-pressed': a.id === state.agentSelected ? 'true' : 'false'
+    });
+    btn.append(
+      el('span', { class: 'agents-row-top' },
+        el('strong', {}, a.name),
+        a.is_template ? el('span', { class: 'agents-bang', title: 'Still on template text' }, '!') : null),
+      el('span', { class: 'agents-row-role' }, a.role),
+      el('span', { class: 'agents-row-meta' }, (a.model || 'auto') + ' · ' + (a.reasoning || 'medium'))
+    );
+    btn.addEventListener('click', () => {
+      state.agentSelected = a.id;
+      renderAgentsList();
+      renderAgentEditor();
+    });
+    list.append(btn);
+  }
+}
+
+function renderAgentEditor() {
+  const a = agentById(state.agentSelected);
+  const nameEl = document.getElementById('agents-name');
+  const roleEl = document.getElementById('agents-role');
+  const jobEl = document.getElementById('agents-job');
+  const tag = document.getElementById('agents-template-tag');
+  const textEl = document.getElementById('agents-text');
+  const pathEl = document.getElementById('agents-file-path');
+  const modelSel = document.getElementById('agents-model');
+  const reasonSel = document.getElementById('agents-reasoning');
+  const chatName = document.getElementById('agents-chat-name');
+  if (!a) {
+    if (nameEl) nameEl.textContent = 'No agent';
+    if (roleEl) roleEl.textContent = '';
+    if (jobEl) jobEl.textContent = 'The Agent Hub has no agents. Chat and coding use the current model and built-in template.';
+    if (tag) tag.hidden = true;
+    if (textEl) textEl.value = '';
+    if (chatName) chatName.textContent = 'no agent';
+    return;
+  }
+  if (nameEl) nameEl.textContent = a.name;
+  if (roleEl) roleEl.textContent = a.role;
+  if (jobEl) jobEl.textContent = a.job || '';
+  if (tag) tag.hidden = !a.is_template;
+  if (textEl) textEl.value = a.text || '';
+  if (pathEl) pathEl.textContent = 'agents/' + a.id + '/agents.md';
+  fillAgentModelSelect(modelSel, a.model);
+  if (reasonSel) {
+    reasonSel.textContent = '';
+    for (const r of (state.agentReasoningChoices || [])) {
+      reasonSel.append(el('option', { value: r }, r.charAt(0).toUpperCase() + r.slice(1)));
+    }
+    reasonSel.value = a.reasoning || 'medium';
+  }
+  if (chatName) chatName.textContent = a.name;
+  renderAgentChat();
+}
+
+function renderAgentChat() {
+  const box = document.getElementById('agents-chat-messages');
+  if (!box || !state.agentSelected) return;
+  const rows = state.agentChats[state.agentSelected] || [];
+  box.textContent = '';
+  if (!rows.length) {
+    box.append(el('p', { class: 'agents-empty' }, 'No messages yet. Pick a model and reasoning tier, then ask this agent.'));
+    return;
+  }
+  for (const m of rows) {
+    const row = el('div', { class: 'agents-msg ' + (m.role === 'user' ? 'is-user' : 'is-agent') });
+    row.append(el('span', { class: 'agents-msg-role' }, m.role === 'user' ? 'You' : (m.name || 'Agent')));
+    row.append(el('div', { class: 'agents-msg-text' }, m.content || ''));
+    if (m.meta) row.append(el('div', { class: 'agents-msg-meta' }, m.meta));
+    box.append(row);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+function agentNote(text, isError = false) {
+  const n = document.getElementById('agents-note');
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'agents-note' + (isError ? ' is-error' : '');
+}
+
+function initAgents() {
+  const save = document.getElementById('agents-save');
+  if (save) save.addEventListener('click', async () => {
+    const a = agentById(state.agentSelected);
+    if (!a) return;
+    const body = {
+      id: a.id,
+      model: (document.getElementById('agents-model') || {}).value || 'auto',
+      reasoning: (document.getElementById('agents-reasoning') || {}).value || 'medium',
+      text: (document.getElementById('agents-text') || {}).value || ''
+    };
+    try {
+      const res = await fetchJson('/api/agents/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      state.agents = res.agents || [];
+      applyAgentListMeta(res);
+      agentNote(res.note || 'Saved.');
+      showToast('Agent saved.');
+      renderAgentsList();
+      renderAgentEditor();
+    } catch (e) { agentNote(e.message || 'Save failed', true); }
+  });
+  const reset = document.getElementById('agents-reset');
+  if (reset) reset.addEventListener('click', async () => {
+    const a = agentById(state.agentSelected);
+    if (!a) return;
+    try {
+      const res = await fetchJson('/api/agents/reset', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id })
+      });
+      state.agents = res.agents || [];
+      applyAgentListMeta(res);
+      agentNote(res.note || 'Reset to template.');
+      showToast('Agent reset to template.');
+      renderAgentsList();
+      renderAgentEditor();
+    } catch (e) { agentNote(e.message || 'Reset failed', true); }
+  });
+  const clear = document.getElementById('agents-chat-clear');
+  if (clear) clear.addEventListener('click', () => {
+    if (!state.agentSelected) return;
+    state.agentChats[state.agentSelected] = [];
+    renderAgentChat();
+  });
+  const form = document.getElementById('agents-chat-form');
+  if (form) form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const a = agentById(state.agentSelected);
+    const input = document.getElementById('agents-chat-input');
+    const msg = String((input || {}).value || '').trim();
+    if (!a || !msg) return;
+    const rows = state.agentChats[a.id] || (state.agentChats[a.id] = []);
+    rows.push({ role: 'user', content: msg });
+    input.value = '';
+    renderAgentChat();
+    const metaEl = document.getElementById('agents-chat-meta');
+    if (metaEl) metaEl.textContent = a.name + ' is thinking...';
+    const history = rows.slice(-8).filter(r => r.role === 'user' || r.role === 'assistant').slice(0, -1)
+      .map(r => ({ role: r.role, content: r.content }));
+    try {
+      const res = await fetchJson('/api/agents/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_id: a.id, message: msg, history })
+      }, 600000);
+      const bits = [];
+      if (res.model) bits.push(res.model_source === 'endpoint' ? ((res.endpoint_name || 'endpoint') + ' / ' + res.model) : res.model);
+      if (res.reasoning) bits.push('reasoning: ' + res.reasoning);
+      if (res.agent_note) bits.push(res.agent_note);
+      const tot = res.usage_total && res.usage_total.total_tokens ? res.usage_total.total_tokens : 0;
+      if (tot) bits.push(tot + ' tokens');
+      if (res.elapsed_s != null) bits.push(res.elapsed_s + ' s');
+      const meta = bits.join(' · ');
+      let content = res.reply || '(empty reply)';
+      if (!content && res.error) content = res.error;
+      rows.push({ role: 'assistant', name: a.name, content, meta });
+      if (metaEl) metaEl.textContent = meta;
+      renderAgentChat();
+      if (res.fallback) showToast('Agent Hub fallback used.', true);
+      loadUsage();
+    } catch (e) {
+      rows.push({ role: 'assistant', name: a.name, content: e.message || 'Agent chat failed', meta: 'error' });
+      if (metaEl) metaEl.textContent = e.message || 'Agent chat failed';
+      renderAgentChat();
+    }
+  });
+}
+
+function applyAgentListMeta(res) {
+  const badge = document.getElementById('agents-badge');
+  if (badge) badge.hidden = !res.badge;
+  const cnt = document.getElementById('agents-template-count');
+  if (cnt) cnt.textContent = res.template_count ? res.template_count + ' on template text' : 'All edited';
+  const sum = document.getElementById('agents-summary');
+  if (sum) sum.textContent = (res.available ? (res.agents || []).length + ' agents ready · ' : 'No agents · ') +
+    ((res.template_count || 0) + ' still on template text');
+}
+
+async function loadAgents() {
+  try {
+    const res = await fetchJson('/api/agents');
+    state.agents = Array.isArray(res.agents) ? res.agents : [];
+    state.agentModels = res.models || { local: [], endpoints: [] };
+    state.agentReasoningChoices = res.reasoning_choices || state.agentReasoningChoices;
+    state.agentsLoaded = true;
+    if (!state.agentSelected || !state.agents.some(a => a.id === state.agentSelected)) {
+      state.agentSelected = state.agents.length ? state.agents[0].id : null;
+    }
+    applyAgentListMeta(res);
+    renderAgentsList();
+    fillAgentPickers();
+    renderAgentEditor();
+  } catch (e) {
+    const sum = document.getElementById('agents-summary');
+    if (sum) sum.textContent = 'Could not read the Agent Hub: ' + (e.message || 'error');
+  }
+}
+
+/* ---------------- Pass 105: Settings, Usage and local presets ---------------- */
+
+function settingInputFor(row) {
+  const id = 'set-' + row.id.replace(/[^a-zA-Z0-9_-]/g, '-');
+  let input;
+  if (row.type === 'bool') {
+    input = el('select', { class: 'setting-input', 'aria-label': row.label },
+      el('option', { value: 'true' }, 'true'), el('option', { value: 'false' }, 'false'));
+    input.value = row.value ? 'true' : 'false';
+  } else if (row.type === 'int' || row.type === 'float') {
+    input = el('input', { class: 'setting-input', type: 'number', step: row.type === 'float' ? 'any' : '1', 'aria-label': row.label });
+    input.value = row.value === null || row.value === undefined ? '' : String(row.value);
+  } else if (row.type === 'list' || row.type === 'object') {
+    input = el('textarea', { class: 'setting-input setting-json', rows: 2, spellcheck: 'false', 'aria-label': row.label });
+    input.value = JSON.stringify(row.value);
+  } else if (String(row.value || '').length > 120) {
+    input = el('textarea', { class: 'setting-input setting-json', rows: 2, spellcheck: 'false', 'aria-label': row.label });
+    input.value = String(row.value || '');
+  } else {
+    input = el('input', { class: 'setting-input', type: 'text', spellcheck: 'false', 'aria-label': row.label });
+    input.value = String(row.value || '');
+  }
+  input.id = id;
+  return input;
+}
+
+function readSettingInput(row, input) {
+  if (row.type === 'bool') return input.value === 'true';
+  if (row.type === 'int') {
+    if (!/^-?\d+$/.test(String(input.value).trim())) throw new Error('value must be a whole number');
+    return parseInt(input.value, 10);
+  }
+  if (row.type === 'float') {
+    const n = Number(String(input.value).trim());
+    if (!Number.isFinite(n)) throw new Error('value must be a number');
+    return n;
+  }
+  if (row.type === 'list' || row.type === 'object') {
+    try { return JSON.parse(input.value); } catch (e) { throw new Error('value is not valid JSON: ' + e.message); }
+  }
+  return input.value;
+}
+
+function renderSettings(data) {
+  const box = document.getElementById('settings-sections');
+  const sum = document.getElementById('settings-summary');
+  if (!box) return;
+  box.textContent = '';
+  const sections = (data && data.sections) || [];
+  if (sum) sum.textContent = sections.length ? (data.total + ' settings in ' + sections.length + ' section' + (sections.length === 1 ? '' : 's')) : 'No setting matched that search.';
+  const searching = !!(data && data.query);
+  for (const sec of sections) {
+    const det = el('details', { class: 'settings-section' });
+    if (searching) det.open = true;
+    const summary = el('summary', { class: 'settings-section-head' },
+      el('strong', {}, sec.name), el('span', { class: 'settings-count' }, String(sec.count)));
+    det.append(summary);
+    const body = el('div', { class: 'settings-section-body' });
+    for (const row of sec.settings) {
+      const wrap = el('div', { class: 'setting-row', dataset: { settingId: row.id } });
+      const head = el('div', { class: 'setting-head' },
+        el('strong', { class: 'setting-label' }, row.label),
+        el('code', { class: 'setting-key' }, row.key),
+        el('span', { class: 'setting-file' }, row.file));
+      const help = el('p', { class: 'setting-help' }, row.help);
+      const input = settingInputFor(row);
+      const err = el('p', { class: 'setting-error', role: 'alert', hidden: true });
+      const save = el('button', { type: 'button', class: 'btn btn-primary btn-xs' }, 'Save');
+      const reset = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Reset this setting');
+      const line = el('div', { class: 'setting-line' }, input, save, reset);
+      const setErr = (msg) => { err.textContent = msg || ''; err.hidden = !msg; };
+      save.addEventListener('click', async () => {
+        let value;
+        try { value = readSettingInput(row, input); } catch (e) { setErr(e.message); return; }
+        try {
+          const res = await fetchJson('/api/settings/save', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: row.id, value })
+          });
+          setErr('');
+          if (res.setting) { row.value = res.setting.value; row.default = res.setting.default; }
+          const note = document.getElementById('settings-note');
+          if (note) note.textContent = 'Saved ' + row.key + ' in ' + row.file + '.';
+          showToast('Setting saved.');
+          loadUsage();
+        } catch (e) { setErr(e.message || 'Value refused'); }
+      });
+      reset.addEventListener('click', async () => {
+        try {
+          const res = await fetchJson('/api/settings/reset', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id })
+          });
+          setErr('');
+          if (res.setting) {
+            row.value = res.setting.value;
+            row.default = res.setting.default;
+            const fresh = settingInputFor(row);
+            input.value = fresh.value;
+          }
+          const note = document.getElementById('settings-note');
+          if (note) note.textContent = 'Reset ' + row.key + ' to the shipped default.';
+          showToast('Setting reset.');
+        } catch (e) { setErr(e.message || 'Reset failed'); }
+      });
+      wrap.append(head, help, line, err);
+      body.append(wrap);
+    }
+    det.append(body);
+    box.append(det);
+  }
+  fillPresetButtons(data && data.presets);
+}
+
+let settingsSearchTimer = null;
+async function loadSettings(query) {
+  try {
+    const res = await fetchJson('/api/settings' + (query ? '?q=' + encodeURIComponent(query) : ''));
+    state.settings = res;
+    renderSettings(res);
+    renderSettingEndpoints(res.endpoints || []);
+  } catch (e) {
+    const sum = document.getElementById('settings-summary');
+    if (sum) sum.textContent = 'Could not read settings: ' + (e.message || 'error');
+  }
+}
+
+function renderSettingEndpoints(list) {
+  const box = document.getElementById('preset-results');
+  if (!box) return;
+  if (!list.length) return;
+  box.textContent = '';
+  box.append(el('p', { class: 'preset-line' }, 'Saved endpoints: ' + list.map(e => e.name + ' (' + e.base_url + ')').join(' · ')));
+}
+
+function renderImportPreview(res) {
+  const box = document.getElementById('settings-import-preview');
+  if (!box) return;
+  box.textContent = '';
+  box.hidden = false;
+  const head = el('div', { class: 'import-head' },
+    el('strong', {}, res.dry_run ? 'Import preview (dry run)' : 'Import applied'),
+    el('span', { class: 'import-counts' }, (res.counts.change || 0) + ' to change · ' + (res.counts.same || 0) + ' same · ' + (res.counts.error || 0) + ' refused'));
+  box.append(head);
+  const list = el('div', { class: 'import-list' });
+  for (const ch of (res.changes || [])) {
+    const row = el('div', { class: 'import-row is-' + ch.status });
+    const label = (ch.file || ch.id) + ' · ' + (ch.key || '');
+    const detail = ch.status === 'error' ? ('refused: ' + ch.reason) :
+      (ch.status === 'same' ? 'no change' : (JSON.stringify(ch.old) + ' → ' + JSON.stringify(ch.new)));
+    row.append(el('strong', {}, label), el('span', {}, detail));
+    list.append(row);
+  }
+  box.append(list);
+  if (res.dry_run && (res.counts.change || 0) > 0) {
+    const apply = el('button', { type: 'button', class: 'btn btn-primary btn-sm' }, 'Apply import');
+    apply.addEventListener('click', () => applyImport());
+    box.append(apply);
+  }
+  const note = document.getElementById('settings-note');
+  if (note) note.textContent = res.note || '';
+}
+
+let pendingImportText = '';
+async function applyImport() {
+  try {
+    const res = await fetchJson('/api/settings/import', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: pendingImportText, apply: true })
+    });
+    renderImportPreview(res);
+    showToast('Settings imported.');
+    await loadSettings(($('#settings-search') || {}).value || '');
+    loadUsage();
+    loadEndpoints();
+  } catch (e) {
+    const note = document.getElementById('settings-note');
+    if (note) note.textContent = e.message || 'Import failed';
+  }
+}
+
+function initSettings() {
+  const search = document.getElementById('settings-search');
+  if (search) search.addEventListener('input', () => {
+    clearTimeout(settingsSearchTimer);
+    settingsSearchTimer = setTimeout(() => loadSettings(search.value.trim()), 220);
+  });
+  const exp = document.getElementById('settings-export');
+  if (exp) exp.addEventListener('click', async () => {
+    try {
+      const res = await fetchJson('/api/settings/export');
+      const text = JSON.stringify(res, null, 2);
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'bubba-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const note = document.getElementById('settings-note');
+      if (note) note.textContent = 'Exported ' + res.count + ' settings to one JSON file.';
+    } catch (e) { const note = document.getElementById('settings-note'); if (note) note.textContent = e.message || 'Export failed'; }
+  });
+  const imp = document.getElementById('settings-import-file');
+  if (imp) imp.addEventListener('change', async () => {
+    const file = imp.files && imp.files[0];
+    if (!file) return;
+    pendingImportText = await file.text();
+    imp.value = '';
+    try {
+      const res = await fetchJson('/api/settings/import', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: pendingImportText, apply: false })
+      });
+      renderImportPreview(res);
+    } catch (e) {
+      const note = document.getElementById('settings-note');
+      if (note) note.textContent = e.message || 'Import preview failed';
+    }
+  });
+  const win = document.getElementById('usage-window');
+  if (win) win.addEventListener('change', () => loadUsage(win.value));
+  const scan = document.getElementById('settings-scan');
+  if (scan) scan.addEventListener('click', scanPresets);
+  for (const btn of Array.from(document.querySelectorAll('.preset-btn'))) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.preset;
+      if (id === 'custom') {
+        const input = document.getElementById('preset-custom-name');
+        if (input) input.focus();
+        const note = document.getElementById('preset-note');
+        if (note) note.textContent = 'Type a name, base URL and model id for a custom local server.';
+        return;
+      }
+      addPreset(id, {});
+    });
+  }
+  const form = document.getElementById('preset-custom-form');
+  if (form) form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    addPreset('custom', {
+      name: (document.getElementById('preset-custom-name') || {}).value || '',
+      base_url: (document.getElementById('preset-custom-url') || {}).value || '',
+      model: (document.getElementById('preset-custom-model') || {}).value || ''
+    });
+  });
+}
+
+function fillPresetButtons(presets) {
+  if (!Array.isArray(presets)) return;
+  for (const p of presets) {
+    const btn = document.getElementById('preset-' + p.id);
+    if (!btn) continue;
+    btn.dataset.port = p.port || '';
+  }
+}
+
+async function addPreset(id, extra) {
+  const note = document.getElementById('preset-note');
+  if (note) note.textContent = 'Adding local server...';
+  try {
+    const res = await fetchJson('/api/settings/presets/add', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ preset_id: id }, extra || {}))
+    });
+    if (note) note.textContent = res.note || 'Local server added.';
+    showToast('Local server added.');
+    await loadEndpoints();
+    if (state.activeTab === 'settings') await loadSettings(($('#settings-search') || {}).value || '');
+  } catch (e) {
+    const msg = e.message || 'Could not add the server';
+    if (note) {
+      note.textContent = msg;
+      note.className = 'serving-note is-error';
+      if (id === 'llamacpp' && /8093/.test(msg)) {
+        const alt = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Use 8093 instead');
+        alt.addEventListener('click', () => addPreset('llamacpp', { use_alt: true }));
+        note.append(' ', alt);
+      }
+    }
+    showToast(msg, true);
+  }
+}
+
+async function scanPresets() {
+  const box = document.getElementById('preset-results');
+  const note = document.getElementById('preset-note');
+  if (note) { note.className = 'serving-note'; note.textContent = 'Scanning loopback ports...'; }
+  try {
+    const res = await fetchJson('/api/settings/scan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+    });
+    if (!box) return;
+    box.textContent = '';
+    for (const p of (res.presets || [])) {
+      const row = el('div', { class: 'preset-line' + (p.answering ? ' is-answering' : '') });
+      const status = p.answering ? ('answering · ' + (p.models.length ? p.models.join(', ') : 'no model ids')) : (p.note || 'no answer');
+      row.append(el('strong', {}, p.name), el('span', {}, (p.port ? 'port ' + p.port + ' · ' : '') + status));
+      if (p.answering && p.models && p.models.length) {
+        const add = el('button', { type: 'button', class: 'btn btn-primary btn-xs' }, 'Add');
+        add.addEventListener('click', () => addPreset(p.id, { model: p.models[0], models: p.models }));
+        row.append(add);
+      }
+      if (p.busy && p.alt_port) {
+        const alt = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Use ' + p.alt_port + ' instead');
+        alt.addEventListener('click', () => addPreset(p.id, { use_alt: true }));
+        row.append(alt);
+      }
+      box.append(row);
+    }
+    if (note) note.textContent = res.note || 'Scan done.';
+  } catch (e) {
+    if (note) note.textContent = e.message || 'Scan failed';
+  }
+}
+
+function usageBar(value, max) {
+  const bar = el('div', { class: 'usage-bar', 'aria-hidden': 'true' });
+  const fill = el('span', { class: 'usage-bar-fill' });
+  const pct = max > 0 ? Math.max(2, Math.min(100, Math.round((value / max) * 100))) : 0;
+  fill.style.width = pct + '%';
+  bar.append(fill);
+  return bar;
+}
+
+function renderUsage(res) {
+  const storage = document.getElementById('usage-storage');
+  const tables = document.getElementById('usage-tables');
+  const note = document.getElementById('usage-note');
+  if (!res || !res.groups) return;
+  if (note) note.textContent = (res.window_label || res.window) + ' · ' + res.total_rows + ' row' + (res.total_rows === 1 ? '' : 's') + (res.estimated_rows ? ' · ' + res.estimated_rows + ' estimated' : '');
+  if (storage) {
+    storage.textContent = '';
+    const st = res.storage || {};
+    const disk = st.disk || {};
+    const ram = st.ram || {};
+    const backups = st.backups || {};
+    const ramUsed = ram.used_gb != null ? Number(ram.used_gb).toFixed(2) + ' GB' : (ram.used_bytes != null ? fmtBytes(ram.used_bytes) : '—');
+    const ramTotal = ram.total_gb != null ? Number(ram.total_gb).toFixed(2) + ' GB' : (ram.total_bytes != null ? fmtBytes(ram.total_bytes) : '—');
+    const ramLimit = ram.limit_gb != null ? ' (limit ' + Number(ram.limit_gb).toFixed(1) + ' GB)' : '';
+    const items = [
+      ['RAM', ramUsed + ' of ' + ramTotal + ramLimit],
+      ['Disk free', disk.free_bytes != null ? fmtBytes(disk.free_bytes) + (disk.total_bytes ? ' of ' + fmtBytes(disk.total_bytes) : '') : '—'],
+      ['Backups', backups.bytes != null ? fmtBytes(backups.bytes) + ' · ' + backups.files + ' files' : '—']
+    ];
+    for (const [k, v] of items) {
+      storage.append(el('div', { class: 'usage-store' }, el('span', { class: 'usage-store-key' }, k), el('strong', {}, v)));
+    }
+  }
+  if (!tables) return;
+  tables.textContent = '';
+  for (const gname of ['WORK', 'SEPARATE']) {
+    const g = res.groups[gname];
+    if (!g) continue;
+    const block = el('div', { class: 'usage-group' });
+    const title = gname === 'WORK' ? 'WORK · chat, agents, sub-agents, coding, tools, missions' : 'SEPARATE · benchmarks, judge, fine-tuning';
+    block.append(el('div', { class: 'usage-group-head' }, el('h4', {}, title),
+      el('span', {}, g.total_tokens.toLocaleString('en-US') + ' tokens · ' + g.rows + ' rows')));
+    const table = el('table', { class: 'usage-table' });
+    table.append(el('thead', {}, el('tr', {},
+      el('th', {}, 'Source'), el('th', {}, 'Tokens'), el('th', {}, 'Rows'), el('th', {}, 'Share'))));
+    const tbody = el('tbody', {});
+    for (const s of g.sources) {
+      const tr = el('tr', {});
+      const srcCell = el('td', { class: 'usage-src' },
+        el('strong', {}, s.source),
+        s.estimated_rows ? el('span', { class: 'usage-est', title: 'Some rows are estimated' }, 'est.') : null);
+      tr.append(srcCell,
+        el('td', {}, s.total_tokens.toLocaleString('en-US')),
+        el('td', {}, String(s.rows) + (s.estimated_rows ? ' (' + s.estimated_rows + ' est.)' : '')),
+        el('td', { class: 'usage-bar-cell' }, usageBar(s.total_tokens, g.total_tokens)));
+      tbody.append(tr);
+      if (s.rows > 0) {
+        const detail = el('tr', { class: 'usage-detail-row' });
+        const cell = el('td', { colspan: '4' });
+        const bits = [];
+        for (const m of (s.models || [])) bits.push('model ' + m.model + ': ' + m.total_tokens.toLocaleString('en-US') + (m.estimated_rows ? ' est.' : ''));
+        for (const a of (s.agents || [])) bits.push('agent ' + a.agent + ': ' + a.total_tokens.toLocaleString('en-US'));
+        cell.append(el('div', { class: 'usage-breakdown' }, bits.join(' · ') || 'no model recorded'));
+        detail.append(cell);
+        tbody.append(detail);
+      }
+    }
+    table.append(tbody);
+    block.append(table);
+    if (!g.rows) block.append(el('p', { class: 'usage-empty' }, 'No rows in this window.'));
+    tables.append(block);
+  }
+}
+
+async function loadUsage(window) {
+  const win = window || (document.getElementById('usage-window') || {}).value || state.usageWindow || '1d';
+  state.usageWindow = win;
+  const sel = document.getElementById('usage-window');
+  if (sel && sel.value !== win) sel.value = win;
+  try {
+    const res = await fetchJson('/api/usage?window=' + encodeURIComponent(win));
+    state.usage = res;
+    renderUsage(res);
+  } catch (e) {
+    const note = document.getElementById('usage-note');
+    if (note) note.textContent = 'Could not read usage: ' + (e.message || 'error');
+  }
+}
+
 async function init() {
   initTheme();
   initTabs();
@@ -8703,6 +9374,11 @@ async function init() {
   await loadCommands();
   await loadEndpoints();
   await loadPrefsDefaults();
+  initAgents();
+  initSettings();
+  await loadAgents();
+  await loadSettings('');
+  await loadUsage();
   initHistoryUi();
   initFinetune();
   initBenchmarks();

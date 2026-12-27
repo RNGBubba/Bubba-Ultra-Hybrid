@@ -98,6 +98,9 @@ import bubba_paths as bp  # noqa: E402
 import benchmark_service as bm  # noqa: E402
 import coding_workspace as cw  # noqa: E402
 import coding_mission as cm  # noqa: E402
+import agent_hub as ah  # noqa: E402
+import token_counter as tc_usage  # noqa: E402
+import website_settings as ws  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import freedive_bridge as fb  # noqa: E402
 import service_guard as sg  # noqa: E402
@@ -1772,6 +1775,11 @@ class WebsiteService:
         self._status_cache = None
         self._status_cache_t = 0.0
         self._log_lock = threading.Lock()
+        # Pass 105: token counter, Agent Hub and the settings catalog/store.
+        self.usage_counter = tc_usage.TokenCounter(self.data_dir / "usage")
+        self.agent_defaults = ah.load_agent_config(self.config_path.parent)
+        self.agents = ah.AgentHub(self.data_dir, defaults=self.agent_defaults, log=self.log)
+        self.settings = ws.SettingsStore(self.root, self.config_path.parent, self.data_dir, service=self)
 
     FOLDER_LABELS = {
         "root": "Main folder (root)",
@@ -3452,7 +3460,7 @@ class WebsiteService:
         with self._active_lock:
             return any(k.endswith(suffix) and n > 0 for k, n in self._active_turns.items())
 
-    def chat(self, body):
+    def chat(self, body, usage_source=None, usage_agent=""):
         cid = None
         if isinstance(body, dict):
             try:
@@ -3463,12 +3471,12 @@ class WebsiteService:
         if key:
             self._begin_turn(key)
         try:
-            return self._chat_impl(body)
+            return self._chat_impl(body, usage_source=usage_source, usage_agent=usage_agent)
         finally:
             if key:
                 self._end_turn(key)
 
-    def _chat_impl(self, body):
+    def _chat_impl(self, body, usage_source=None, usage_agent=""):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         message = body.get("message")
@@ -3477,12 +3485,20 @@ class WebsiteService:
         message = message.strip()
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
+        usage_source = usage_source or "Chat"
+        usage_agent = usage_agent or ""
+        subagent, agent_note = self._pick_subagent(body.get("subagent"))
+        if subagent:
+            if usage_source == "Chat":
+                usage_source = "Sub-agents"
+            usage_agent = subagent["name"]
         chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
-        model_in = body.get("model")
+        model_in = subagent["model"] if subagent else body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else self.chat_models[0]
         model_choice = self._resolve_model_choice(model_requested)
         thinking = norm_bool(body.get("thinking"), False)
-        reasoning_in = body.get("reasoning")
+        reasoning_in = (subagent["reasoning"] if (subagent and subagent["reasoning"] != "auto")
+                        else body.get("reasoning"))
         reasoning_mode = None
         reasoning_note = ""
         if reasoning_in not in (None, ""):
@@ -3699,6 +3715,12 @@ class WebsiteService:
             for k in usage_total:
                 if isinstance(usage.get(k), (int, float)):
                     usage_total[k] += int(usage[k])
+            try:
+                self.usage_counter.report_model(usage_source, route_model, usage_agent, usage,
+                                                self._usage_prompt_text(messages), content,
+                                                float(res.get("elapsed_ms") or 0) / 1000.0)
+            except Exception as e:
+                self.log(f"usage model report error: {type(e).__name__}: {e}")
             rd = {"round": r, "status": res["status"], "elapsed_s": round(res["elapsed_ms"] / 1000, 3),
                   "finish_reason": choice.get("finish_reason"), "content_chars": len(content),
                   "reasoning_chars": len(reasoning), "cache_n": timings.get("cache_n"),
@@ -3780,6 +3802,7 @@ class WebsiteService:
                           "ok": tool_result.get("ok") if isinstance(tool_result, dict) else None,
                           "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
                 tool_events.append(ev)
+                self._record_tool_usage(ev, usage_agent)
                 if isinstance(tool_result, dict) and tool_result.get("ok") is True:
                     try:
                         collect_reply_details(reply_details, name, args, tool_result)
@@ -3821,7 +3844,7 @@ class WebsiteService:
             "tool_requested": sel["requested"], "tool_service": tool_service_out,
             "tool_note": sel["note"], "auto_reason": sel["auto_reason"],
             "tools_attached": attached, "changes": changes, "freedive_changes": fd_changes,
-            "notices": notices,
+            "notices": notices, "agent_note": agent_note, "agent": (usage_agent or None),
             "reasoning": reasoning_mode or "auto", "reasoning_note": reasoning_note,
             "tool_calls": tool_events, "rounds": rounds,
             "round_count": len(rounds), "tool_call_count": len(tool_events),
@@ -4083,17 +4106,24 @@ class WebsiteService:
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
         chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
+        usage_source = "Missions" if str(chat_id).startswith("mission-") else "Coding"
+        usage_agent = ""
+        subagent, agent_note = self._pick_subagent(body.get("subagent"))
+        if subagent:
+            usage_agent = subagent["name"]
         # Pass 100a: approval mode and thinking tier (request value, else saved chat choice, else config default).
         stored = self._coding_settings_from(self._read_coding_chat_records(pid, chat_id), chat_id)
         acceptance = (self._normalize_acceptance(body.get("acceptance"))
                       if body.get("acceptance") not in (None, "") else stored["acceptance"])
         thinking_in = body.get("reasoning") if body.get("reasoning") not in (None, "") else body.get("thinking")
+        if subagent and subagent["reasoning"] != "auto":
+            thinking_in = subagent["reasoning"]
         thinking_requested = (self._normalize_thinking(thinking_in)
                               if thinking_in not in (None, "") else stored["thinking"])
         thinking_mode = thinking_requested
         thinking_fallback = False
         thinking_note = ""
-        model_in = body.get("model")
+        model_in = subagent["model"] if subagent else body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else "auto"
         model_choice = self._resolve_model_choice(model_requested)
         if cw.THINKING_TIERS[thinking_requested].get("ourStackOnly"):
@@ -4291,6 +4321,12 @@ class WebsiteService:
             for k in usage_total:
                 if isinstance(usage.get(k), (int, float)):
                     usage_total[k] += int(usage[k])
+            try:
+                self.usage_counter.report_model(usage_source, route_model, usage_agent, usage,
+                                                self._usage_prompt_text(messages), content,
+                                                float(res.get("elapsed_ms") or 0) / 1000.0)
+            except Exception as e:
+                self.log(f"usage model report error: {type(e).__name__}: {e}")
             rd = {"round": r, "status": res["status"], "elapsed_s": round(res["elapsed_ms"] / 1000, 3),
                   "finish_reason": choice.get("finish_reason"), "content_chars": len(content),
                   "reasoning_chars": len(reasoning), "cache_n": timings.get("cache_n"),
@@ -4398,6 +4434,7 @@ class WebsiteService:
                           "response_preview": json.dumps(tool_result), "error": err}
                     notices.append(f"{name}: {err}")
                 tool_events.append(ev)
+                self._record_tool_usage(ev, usage_agent)
                 messages.append({"role": "tool", "tool_call_id": call_id,
                                  "content": clip(json.dumps(tool_result, ensure_ascii=False), 8000)})
             rounds.append(rd)
@@ -4450,6 +4487,12 @@ class WebsiteService:
             for k in usage_total:
                 if isinstance(cusage.get(k), (int, float)):
                     usage_total[k] += int(cusage[k])
+            try:
+                self.usage_counter.report_model(usage_source, route_model, usage_agent, cusage,
+                                                self._usage_prompt_text(messages), ctext,
+                                                float(cres.get("elapsed_ms") or 0) / 1000.0)
+            except Exception as e:
+                self.log(f"usage check report error: {type(e).__name__}: {e}")
             check_info = {"ran": True, "kind": check_kind, "used": bool(ctext), "chars": len(ctext),
                           "elapsed_s": round(time.perf_counter() - t_check, 3),
                           "finish_reason": cchoice.get("finish_reason"), "usage": cusage}
@@ -4481,6 +4524,7 @@ class WebsiteService:
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
             "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
             "changes": changes, "freedive_changes": fd_changes, "notices": notices, "context": context,
+            "agent_note": agent_note, "agent": (usage_agent or None),
             "elapsed_s": elapsed, "thinking": False, "cache_prompt": self.cache_prompt,
             "acceptance": acceptance, "thinking_mode": thinking_mode,
             "thinking_requested": thinking_requested, "thinking_fallback": thinking_fallback,
@@ -4518,6 +4562,167 @@ class WebsiteService:
                  f"tools_called={[e['name'] for e in tool_events]} changes={len(changes)} rounds={len(rounds)} "
                  f"elapsed_s={elapsed}")
         return out
+
+    # ---------- Pass 105: Agent Hub, token reporting, settings helpers ----------
+
+    @staticmethod
+    def _usage_prompt_text(messages):
+        try:
+            return "\n".join(str(m.get("content") or "") for m in (messages or [])
+                              if isinstance(m, dict))
+        except Exception:
+            return ""
+
+    def _record_tool_usage(self, ev, agent=""):
+        try:
+            name = str(ev.get("name") or "tool")
+            prompt = json.dumps(ev.get("arguments") or {}, ensure_ascii=False)
+            answer = str(ev.get("response_preview") or "")
+            self.usage_counter.report_estimated(
+                "Tools", model=name, agent=agent, prompt_text=prompt, answer_text=answer,
+                elapsed_s=float(ev.get("elapsed_s") or 0.0),
+                note="estimated: tool arguments and result characters divided by four")
+        except Exception as e:
+            self.log(f"usage tool report error: {type(e).__name__}: {e}")
+
+    def _report_route_usage(self, source, body, res):
+        try:
+            if not isinstance(res, dict) or res.get("ok") is not True:
+                return
+            clean = {k: v for k, v in (body or {}).items()
+                     if k not in ("key", "api_key", "token")}
+            text = json.dumps(clean, ensure_ascii=False)
+            model = str((body or {}).get("model") or "(none)")[:120]
+            self.usage_counter.report_estimated(
+                source, model=model, agent="", prompt_text=text, answer_text="",
+                note=f"estimated: request characters divided by four for a {source} call")
+        except Exception as e:
+            self.log(f"usage route report error: {type(e).__name__}: {e}")
+
+    def _agent_model_options(self):
+        endpoints = []
+        for rec in self._load_endpoints():
+            endpoints.append({"id": rec["id"], "name": rec.get("name") or rec["id"],
+                              "models": list(rec.get("models") or [])})
+        return {"local": list(self.chat_models), "endpoints": endpoints}
+
+    def list_agents(self):
+        out = self.agents.list_agents()
+        out["models"] = self._agent_model_options()
+        out["reasoning_choices"] = list(ah.REASONING_CHOICES)
+        return out
+
+    def save_agent(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        aid = str(body.get("id") or body.get("agent_id") or "").strip()
+        if aid not in ah.AGENT_IDS:
+            raise ValueError("agent id must be one of: " + ", ".join(ah.AGENT_IDS))
+        model = body.get("model")
+        if model is not None:
+            if not isinstance(model, str) or not model.strip():
+                raise ValueError("model pick is required")
+            self._resolve_model_choice(model.strip())
+        reasoning = body.get("reasoning")
+        if reasoning is not None:
+            if not isinstance(reasoning, str) or reasoning.strip().lower() not in ah.REASONING_CHOICES:
+                raise ValueError("reasoning must be one of: " + ", ".join(ah.REASONING_CHOICES))
+        text = body.get("text")
+        if text is not None and not isinstance(text, str):
+            raise ValueError("agents.md text must be text")
+        saved = self.agents.save(aid, model=model, reasoning=reasoning, text=text)
+        self.log(f"agent saved id={aid} model={saved.get('model')} reasoning={saved.get('reasoning')} "
+                 f"template={saved.get('is_template')}")
+        out = self.list_agents()
+        out["agent"] = saved
+        out["note"] = "Saved " + aid + "."
+        return out
+
+    def reset_agent(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        aid = str(body.get("id") or body.get("agent_id") or "").strip()
+        if aid not in ah.AGENT_IDS:
+            raise ValueError("agent id must be one of: " + ", ".join(ah.AGENT_IDS))
+        restored = self.agents.reset(aid)
+        self.log(f"agent reset id={aid}")
+        out = self.list_agents()
+        out["agent"] = restored
+        out["note"] = "Reset " + aid + " to its template."
+        return out
+
+    def _pick_subagent(self, requested):
+        if requested in (None, ""):
+            return None, ""
+        if not self.agents.available():
+            return None, ("The Agent Hub has no agents, so the current model and the built-in template were used.")
+        agent = self.agents.get(str(requested).strip())
+        if agent is None:
+            return None, (f"Agent Hub pick {str(requested)!r} was not found, so the current model and the "
+                          "built-in template were used.")
+        return agent, f"used Agent Hub agent {agent['name']} with its own model and reasoning"
+
+    def agent_chat(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        aid = str(body.get("agent_id") or body.get("id") or "").strip()
+        if aid not in ah.AGENT_IDS:
+            raise ValueError("agent id must be one of: " + ", ".join(ah.AGENT_IDS))
+        agent = self.agents.get(aid) if self.agents.available() else None
+        req = {k: v for k, v in body.items() if k not in ("agent_id",)}
+        if agent is None:
+            req["model"] = body.get("model") or "auto"
+            req["reasoning"] = body.get("reasoning") or "auto"
+            res = self.chat(req, usage_source="Agents", usage_agent=aid)
+            res["agent"] = {"id": aid, "name": aid, "role": ""}
+            res["fallback"] = True
+            res["agent_note"] = ("The Agent Hub has no agent for this pick, so the current model and the "
+                                 "built-in template were used.")
+            return res
+        req["model"] = agent["model"]
+        req["reasoning"] = agent["reasoning"]
+        res = self.chat(req, usage_source="Agents", usage_agent=agent["name"])
+        res["agent"] = {"id": agent["id"], "name": agent["name"], "role": agent["role"],
+                        "model": agent["model"], "reasoning": agent["reasoning"]}
+        res["fallback"] = False
+        res["agent_note"] = f"agent {agent['name']} answered with its own model and reasoning"
+        return res
+
+    def usage_summary(self, window=tc_usage.DEFAULT_WINDOW):
+        out = self.usage_counter.summary(window)
+        out["storage"] = ws.usage_storage(self.root, self)
+        return out
+
+    def apply_config_change(self, file, key, value):
+        """Update live WebsiteService fields for website.json changes (best effort)."""
+        if file == "website.json":
+            parts = str(key).split(".")
+            if parts[0] == "service" and len(parts) == 2:
+                attr = parts[1]
+                if attr in ("max_tool_rounds", "max_tokens", "max_history", "max_message_chars",
+                            "request_timeout_s", "chat_timeout_s"):
+                    setattr(self, attr, int(value))
+                elif attr == "status_cache_s":
+                    self.status_cache_s = float(value)
+                elif attr == "ram_limit_gb":
+                    self.ram_limit_gb = float(value)
+                elif attr == "cache_prompt":
+                    self.cache_prompt = bool(value)
+                elif attr in ("name", "host", "port", "static_dir", "data_dir", "log_file", "request_log"):
+                    setattr(self, attr, value)
+            elif parts[0] == "auto" and len(parts) == 3 and parts[1] == "roles":
+                self.auto_roles[parts[2]] = str(value)
+            elif key == "auto.context_soft_limit":
+                self.auto_context_soft_limit = int(value)
+            elif key == "chat_models" and isinstance(value, list):
+                self.chat_models = list(value)
+            elif key == "tool_precedence" and isinstance(value, list):
+                self.tool_precedence = list(value)
+            elif parts[0] == "upstreams" and len(parts) == 2:
+                self.upstreams[parts[1]] = str(value).strip().rstrip("/")
+        elif file == "agents.json":
+            self.agent_defaults = ah.load_agent_config(self.config_path.parent)
+            self.agents.defaults = self.agent_defaults
 
     # ---------- model unload control ----------
 
@@ -5027,6 +5232,18 @@ def make_handler(service):
                     self._send_json(200, service.list_commands(), action="commands")
                 elif path == "/api/endpoints":
                     self._send_json(200, service.list_endpoints(), action="endpoints")
+                elif path == "/api/agents":
+                    self._send_json(200, service.list_agents(), action="agents")
+                elif path == "/api/usage":
+                    q = parse_qs(query)
+                    wanted = (q.get("window") or [tc_usage.DEFAULT_WINDOW])[0]
+                    self._send_json(200, service.usage_summary(wanted), action="usage")
+                elif path == "/api/settings":
+                    q = parse_qs(query)
+                    wanted = (q.get("q") or [""])[0]
+                    self._send_json(200, service.settings.list_settings(wanted), action="settings")
+                elif path == "/api/settings/export":
+                    self._send_json(200, service.settings.export_settings(), action="settings_export")
                 elif path == "/api/chat/votes/summary":
                     q = parse_qs(query)
                     tab = (q.get("tab") or ["chat"])[0] or "chat"
@@ -5161,6 +5378,10 @@ def make_handler(service):
                                       "/api/chat/delete-info", "/api/chat/delete", "/api/coding/chats",
                                       "/api/commands", "/api/commands/delete",
                                       "/api/endpoints", "/api/endpoints/delete", "/api/endpoints/models",
+                                      "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
+                                      "/api/usage", "/api/settings", "/api/settings/export",
+                                      "/api/settings/save", "/api/settings/reset", "/api/settings/import",
+                                      "/api/settings/scan", "/api/settings/presets/add",
                                       "/api/coding/projects", "/api/coding/projects/create",
                                       "/api/coding/projects/open", "/api/coding/projects/forget",
                                       "/api/coding/tree", "/api/coding/read", "/api/coding/write",
@@ -5276,6 +5497,32 @@ def make_handler(service):
                 elif path == "/api/endpoints/models":
                     action = "endpoints_models"
                     self._send_json(200, service.fetch_endpoint_models(body), action=action)
+                elif path == "/api/agents/save":
+                    action = "agents_save"
+                    self._send_json(200, service.save_agent(body), action=action)
+                elif path == "/api/agents/reset":
+                    action = "agents_reset"
+                    self._send_json(200, service.reset_agent(body), action=action)
+                elif path == "/api/agents/chat":
+                    action = "agents_chat"
+                    res = service.agent_chat(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"model": res.get("model"), "chat_id": res.get("chat_id")})
+                elif path == "/api/settings/save":
+                    action = "settings_save"
+                    self._send_json(200, service.settings.save_setting(body), action=action)
+                elif path == "/api/settings/reset":
+                    action = "settings_reset"
+                    self._send_json(200, service.settings.reset_setting(body), action=action)
+                elif path == "/api/settings/import":
+                    action = "settings_import"
+                    self._send_json(200, service.settings.import_settings(body), action=action)
+                elif path == "/api/settings/scan":
+                    action = "settings_scan"
+                    self._send_json(200, service.settings.scan(body), action=action)
+                elif path == "/api/settings/presets/add":
+                    action = "settings_preset_add"
+                    self._send_json(200, service.settings.add_preset(body), action=action)
                 elif path == "/api/chat/vote":
                     action = "chat_vote"
                     self._send_json(200, service.vote(body), action=action)
@@ -5459,6 +5706,7 @@ def make_handler(service):
                             res = service.finetune.start_run(body)
                         finally:
                             service.benchmarks.release_service_lock(lock_owner)
+                        service._report_route_usage("Fine-Tuning", body, res)
                         self._send_json(200, res, action=action,
                                         extra={"run_id": res.get("run", {}).get("run_id")})
                 elif path.startswith("/api/finetune/runs/"):
@@ -5496,6 +5744,7 @@ def make_handler(service):
                 elif path == "/api/benchmarks/run":
                     action = "benchmark_run"
                     res = service.benchmarks.start_full_run(body) if body.get("kind") == "full_system" else service.benchmarks.start_run(body)
+                    service._report_route_usage("Benchmarks", body, res)
                     if res.get("ok"):
                         status = 200
                     elif res.get("waiting_for_gpu") or res.get("busy") or res.get("stack_not_ready"):
@@ -5509,6 +5758,7 @@ def make_handler(service):
                 elif path == "/api/benchmarks/public/run":
                     action = "public_benchmark_run"
                     res = service.benchmarks.start_public_run(body)
+                    service._report_route_usage("Benchmarks", body, res)
                     if res.get("ok"):
                         status = 200
                     elif res.get("busy") or res.get("stack_not_ready"):
@@ -5527,6 +5777,7 @@ def make_handler(service):
                 elif path == "/api/benchmarks/diagnostic/run":
                     action = "diagnostic_benchmark_run"
                     res = service.benchmarks.start_diagnostic_run(body)
+                    service._report_route_usage("Benchmarks", body, res)
                     if res.get("ok"):
                         status = 200
                     elif res.get("busy") or res.get("stack_not_ready"):
@@ -5540,6 +5791,7 @@ def make_handler(service):
                 elif path == "/api/benchmarks/diagnostic/judge":
                     action = "diagnostic_benchmark_judge"
                     res = service.benchmarks.judge_diagnostic_run(body)
+                    service._report_route_usage("Judge", body, res)
                     if res.get("ok"):
                         status = 200
                     elif res.get("busy"):

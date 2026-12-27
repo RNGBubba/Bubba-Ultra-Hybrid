@@ -169,6 +169,20 @@ def main():
             shutil.rmtree(TEST_DIR, ignore_errors=True)
         (TEST_DIR / "data").mkdir(parents=True, exist_ok=True)
 
+        def _live_snapshot():
+            data_dir = ROOT / "website" / "data"
+            out = []
+            if data_dir.is_dir():
+                for p in sorted(data_dir.rglob("*")):
+                    if p.is_file():
+                        try:
+                            st = p.stat()
+                            out.append((str(p.relative_to(data_dir)), st.st_size, st.st_mtime_ns))
+                        except OSError:
+                            pass
+            return out
+        live_data_before = _live_snapshot()
+
         # 1. Launcher wiring
         start_cmd = (ROOT / "Start-Bubba.cmd").read_text(encoding="utf-8", errors="replace")
         stop_cmd = (ROOT / "Stop-Bubba.cmd").read_text(encoding="utf-8", errors="replace")
@@ -246,9 +260,10 @@ def main():
 
         # 4. The started site serves all 9 tabs and the new options.
         st_html, html = client.req("GET", "/")
-        tabs = ["overview", "chat", "coding", "models", "services", "graph", "folders", "finetune", "benchmarks"]
+        tabs = ["overview", "chat", "coding", "models", "services", "graph", "folders", "finetune",
+                "benchmarks", "agents", "settings"]
         ck("site_serves_all_9_tabs", st_html == 200 and all(f'id="tab-{t}"' in html and f'id="{t}"' in html for t in tabs)
-           and all(x in html for x in ("Coding", "Fine-tuner", "Benchmarks")), {"tabs": tabs})
+           and all(x in html for x in ("Coding", "Fine-tuner", "Benchmarks", "Agents", "Settings")), {"tabs": tabs})
         st_css, _ = client.req("GET", "/styles.css")
         st_js, js = client.req("GET", "/app.js")
         ck("site_assets_ok", st_css == 200 and st_js == 200 and "bm-compare" in js and "ft-more-steps" in js)
@@ -491,8 +506,9 @@ def main():
            {"a0": _a0_73["key"][:6], "ids": _ids73, "repaired_enabled": _a2_73["enabled"],
             "rt_on": str(_rt_on73[0])})
 
-        live_data_after = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
-        ck("live_website_data_untouched", not live_data_after, {"files": live_data_after})
+        live_data_after = _live_snapshot()
+        ck("live_website_data_untouched", live_data_after == live_data_before,
+           {"before": len(live_data_before), "after": len(live_data_after)})
     except Exception as e:
         res["error"] = f"{type(e).__name__}: {e}"
         res["traceback"] = traceback.format_exc()
