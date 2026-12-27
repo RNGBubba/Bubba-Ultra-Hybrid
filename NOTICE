@@ -39,7 +39,18 @@ FreeDive is not part of BubbaAI's own code. It is a separate program, downloaded
 
 The licence text in `LICENSES/FreeDive-LICENSE.txt` is a byte-for-byte copy of FreeDive's `LICENSE` (46 lines, SHA-256 `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb`). GitHub's licence API reports "Other" (NOASSERTION) for this file because it has two MIT blocks; both parts are MIT.
 
-Not covered by this notice and not copied into this project: FreeDive's icon set, its flag icons, its speech models (downloaded from Hugging Face by FreeDive on the user's PC), its Python and Rust dependencies, and its Windows key-map port credit. If any of them is added later, add its notice first. See `MODEL-LICENCES.md`.
+Not covered by this notice and not copied into this project: FreeDive's icon set, its flag icons, its speech models (downloaded from Hugging Face by FreeDive on the user's PC), its Rust client, and its Windows key-map port credit. If any of them is added later, add its notice first. See `MODEL-LICENCES.md`.
+
+## FreeDive vendored runtime (Python and pinned libraries)
+
+Pass 104b adds the offline runtime under `tools/freedive/vendor/`. It is not covered by our MIT licence. Nothing is downloaded at install time.
+
+| Item | Version and source | Licence | Notice | Licence text here |
+| --- | --- | --- | --- | --- |
+| Embeddable Python for Windows x86_64 | 3.12.10 (`python-3.12.10-embed-amd64.zip`, https://www.python.org/ftp/python/3.12.10/, SHA-256 `4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3`) | PSF License Version 2 | Python Software Foundation | `LICENSES/Python-3.12.10-LICENSE.txt` (702 lines, copied from the zip, SHA-256 `e502c6b880ff58d614901495a9009c136539cd0b1e2a2abb8fc00b934c203419`) |
+| Pinned Python wheels (35 files, cp312 win_amd64 or pure Python) | exact pins in `tools/freedive/vendor/requirements-freedive.txt` copied from FreeDive v0.6.2 `pyproject.toml`; files in `tools/freedive/vendor/wheels/` | each wheel keeps its own licence in its `.dist-info/METADATA`; main ones listed below | each wheel's own copyright lines | wheel metadata in `tools/freedive/vendor/venv/Lib/site-packages/*.dist-info/` |
+
+Vendored wheel licences (read from each wheel's `METADATA`): MIT: annotated-types, anyio, attrs, h11, httpx-sse, jsonschema, jsonschema-specifications, mcp, pydantic, pydantic-core, pydantic-settings, PyJWT, referencing, rpds-py, typing-inspection; MIT-0: cffi; MIT-CMU: Pillow; MIT (own text): mss; BSD-3-Clause: click, httpcore, httpx, idna, pycparser, python-dotenv, sse-starlette, starlette, uvicorn, websockets; Apache-2.0: msgpack, python-multipart, python-socks; Apache-2.0 OR BSD-3-Clause: cryptography; MPL-2.0: certifi; PSF: pywin32; PSF-2.0: typing-extensions. Exact licence text and copyright lines are in the wheel metadata shipped in `venv/Lib/site-packages/*.dist-info/`. Optional FreeDive extras (winrt OCR, onnxruntime voice, sounddevice) are not vendored here.
 
 ## Tools (included in this repo)
 

@@ -52,3 +52,5 @@ The upstream model licence texts are stored under `LICENSES/models/` for the own
 ## Not model licences: FreeDive speech models
 
 FreeDive is a separate optional computer-use helper (MIT; see `NOTICE` and `LICENSES/FreeDive-LICENSE.txt`). Its speech-to-text models are not shipped in FreeDive's repository and are not shipped here: FreeDive downloads them from Hugging Face on the user's PC. Their licences are not in FreeDive's repository and were not checked for this project. If this project ever ships those model files, check their licences and add them here first.
+
+Pass 104b ships FreeDive's Python runtime and pinned Python libraries (not models) under `tools/freedive/vendor/`; their licences are listed in `NOTICE` (Python PSF licence in `LICENSES/Python-3.12.10-LICENSE.txt`, wheel metadata in the wheels). No model files are added.

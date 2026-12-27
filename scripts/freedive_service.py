@@ -130,6 +130,7 @@ class FreediveService:
         self.temp_dir = _rel(self.config.get("tempDir") or "data/freedive/tmp")
         self.models_dir = _rel(self.config.get("modelsDir") or "data/freedive/models")
         self.shots_dir = _rel(self.config.get("shotsDir") or "data/freedive/shots")
+        self._runtime_cache = None
         self.deny_file = _rel(self.config.get("denyListFile") or "private/computer-scope.json")
         self.python_exe = Path(python_exe) if python_exe else _rel(self.config.get("pythonExe") or "tools/freedive/vendor/python/python.exe")
         self.helper_script = Path(helper_script) if helper_script else _rel(self.config.get("helperScript") or "scripts/freedive_helper.py")
@@ -156,8 +157,47 @@ class FreediveService:
         self.started = time.strftime("%Y-%m-%d %H:%M:%S")
 
     # ---------- helper process ----------
+    def browser_path(self):
+        """Return the resolved browser path: browserPath first, then browserCandidates."""
+        configured = str(self.config.get("browserPath") or "").strip()
+        if configured:
+            p = _rel(configured)
+            return str(p) if p.is_file() else None
+        for cand in self.config.get("browserCandidates") or []:
+            p = _rel(str(cand))
+            if p.is_file():
+                return str(p)
+        return None
+
     def runtime_ready(self):
-        return self.python_exe.is_file() and self.helper_script.is_file() and self.install_home.is_dir()
+        """True only when the environment imports FreeDive's modules and the browser path resolves."""
+        now = time.time()
+        if self._runtime_cache and now - self._runtime_cache[0] < 3.0:
+            return self._runtime_cache[1]
+        ok = False
+        try:
+            files_ok = (self.python_exe.is_file() and self.helper_script.is_file()
+                        and self.install_home.is_dir() and bool(self.browser_path()))
+            if files_ok:
+                probe = ("import os, sys; "
+                         "sys.path.insert(0, os.environ.get('FREEDIVE_SRC_DIR', '')); "
+                         "from freedive.clock import SessionClock; "
+                         "from freedive.commands import parse_line; "
+                         "from freedive.act.backend import live_backend; "
+                         "from freedive.act.executor import Executor; "
+                         "from freedive.capture.backends import make_backend; "
+                         "from freedive.capture.displays import pick_display; "
+                         "from freedive.capture.gate import encode_jpeg; "
+                         "print('FREEDIVE_IMPORTS_OK')")
+                proc = subprocess.run(
+                    [str(self.python_exe), "-B", "-c", probe],
+                    capture_output=True, text=True, timeout=15, cwd=str(self.root),
+                    env=self._env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                ok = proc.returncode == 0 and "FREEDIVE_IMPORTS_OK" in (proc.stdout or "")
+        except Exception:
+            ok = False
+        self._runtime_cache = (now, ok)
+        return ok
 
     def _env(self):
         env = dict(os.environ)
@@ -167,7 +207,11 @@ class FreediveService:
             "FREEDIVE_TMP_DIR": str(self.temp_dir),
             "FREEDIVE_DATA_DIR": str(self.data_dir),
             "FREEDIVE_MODELS_DIR": str(self.models_dir),
+            "FREEDIVE_SHOTS_DIR": str(self.shots_dir),
             "FREEDIVE_DENY_FILE": str(self.deny_file),
+            "FREEDIVE_SRC_DIR": str(self.install_home / "src"),
+            "FREEDIVE_BROWSER_PATH": str(self.config.get("browserPath") or ""),
+            "FREEDIVE_BROWSER_CANDIDATES": json.dumps([str(_rel(str(c))) for c in (self.config.get("browserCandidates") or [])]),
             "FREEDIVE_SHIELD": "1",
             "HOME": str(self.home_dir),
             "USERPROFILE": str(self.home_dir),
@@ -369,10 +413,11 @@ class FreediveService:
         return out
 
     def health(self):
-        return {"status": "ok", "service": "bubba-freedive", "version": "pass104",
+        ready = self.runtime_ready()
+        return {"status": "ok", "service": "bubba-freedive", "version": "pass104b",
                 "host": "127.0.0.1", "port": self.port, "data_dir": str(self.data_dir),
-                "runtime_ready": self.runtime_ready(), "started": self.started,
-                "request_count": self.request_count}
+                "runtime_ready": ready, "browser_path": self.browser_path(),
+                "started": self.started, "request_count": self.request_count}
 
     def shutdown(self):
         self._stop_evt.set()

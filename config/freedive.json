@@ -3,7 +3,7 @@
   "enabledDefault": false,
   "version": "0.6.2",
   "installHome": "tools/freedive",
-  "pythonExe": "tools/freedive/vendor/python/python.exe",
+  "pythonExe": "tools/freedive/vendor/venv/python.exe",
   "helperScript": "scripts/freedive_helper.py",
   "dataDir": "data/freedive",
   "homeDir": "data/freedive/home",

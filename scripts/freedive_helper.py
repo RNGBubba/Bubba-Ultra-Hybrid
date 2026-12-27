@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 VERSION = "0.6.2"
-OPS = ("ping", "shot", "click", "type", "key", "open", "stop", "lines")
+OPS = ("ping", "shot", "click", "type", "key", "open", "stop", "lines", "selfcheck")
 
 
 def _err(msg):
@@ -120,6 +120,9 @@ class Runtime:
         self._executor_error = None
 
     def _imports(self):
+        src = os.environ.get("FREEDIVE_SRC_DIR") or ""
+        if src and src not in sys.path:
+            sys.path.insert(0, src)
         try:
             from freedive.clock import SessionClock
             from freedive.commands import parse_line
@@ -167,6 +170,52 @@ class Runtime:
             out["error"] = res.error
         return out
 
+    def selfcheck(self):
+        """Harmless check: import modules, detect browser, verify data paths. No screen or input."""
+        self._imports()
+        import freedive
+        names = [
+            "freedive.clock", "freedive.commands", "freedive.act.backend",
+            "freedive.act.executor", "freedive.capture.backends",
+            "freedive.capture.displays", "freedive.capture.gate",
+        ]
+        browser = None
+        browser_source = "none"
+        configured = os.environ.get("FREEDIVE_BROWSER_PATH") or ""
+        if configured and Path(configured).is_file():
+            browser, browser_source = configured, "browserPath"
+        if browser is None:
+            raw = os.environ.get("FREEDIVE_BROWSER_CANDIDATES") or ""
+            try:
+                candidates = json.loads(raw) if raw else []
+            except Exception:
+                candidates = []
+            for cand in candidates:
+                if cand and Path(str(cand)).is_file():
+                    browser, browser_source = str(cand), "browserCandidates"
+                    break
+        data = _resolved_env("FREEDIVE_DATA_DIR")
+        paths = {}
+        inside = True
+        for key in ("FREEDIVE_DATA_DIR", "FREEDIVE_HOME", "FREEDIVE_CACHE_DIR", "FREEDIVE_TMP_DIR",
+                    "FREEDIVE_MODELS_DIR", "FREEDIVE_SHOTS_DIR"):
+            raw = os.environ.get(key) or ""
+            if not raw:
+                inside = False
+                continue
+            p = Path(raw).expanduser().resolve()
+            paths[key] = str(p)
+            try:
+                p.relative_to(data)
+            except Exception:
+                if key != "FREEDIVE_DATA_DIR":
+                    inside = False
+        ok = bool(browser) and inside
+        return {"ok": ok, "checked": "selfcheck", "imports": names, "version": getattr(freedive, "__version__", ""),
+                "browser": browser, "browser_source": browser_source,
+                "data_paths": paths, "data_paths_inside": inside,
+                "note": "self-check only: no screenshot, no mouse, no keyboard, no window"}
+
     def stop(self):
         """Release held keys and mouse buttons first, then confirm the release."""
         released = []
@@ -199,6 +248,11 @@ def handle(req, runtime):
         return {"ok": True, "helper": "freedive-helper", "version": VERSION, "pid": os.getpid()}
     if op == "stop":
         return runtime.stop()
+    if op == "selfcheck":
+        try:
+            return runtime.selfcheck()
+        except Exception as exc:
+            return _err(f"FreeDive is off: {exc}")
     text_blob = " ".join(str(req.get(k) or "") for k in ("text", "name", "target", "lines"))
     if denied_text(text_blob):
         return _err("blocked by the deny list: request names a protected place")

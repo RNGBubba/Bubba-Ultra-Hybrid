@@ -6,6 +6,10 @@ Part: Website. Folder: `60 Website\`.
 
 FreeDive is an optional computer-use helper on the same PC. It is a separate MIT program, not part of BubbaAI; a user installs it, and the site only drives it. In this build our service starts a helper under the vendored FreeDive source at `tools/freedive`; the helper uses FreeDive's own capture and input code. The feature starts OFF every time the page opens.
 
+## Runtime
+
+FreeDive's own runtime is vendored under `tools/freedive/vendor/`: embeddable Python 3.12.10, 35 pinned wheel files for Python 3.12 on Windows x86_64, and a ready `venv` built with no internet. `pythonExe` in `config/freedive.json` points at `vendor/venv/python.exe`. `/health` on the FreeDive service reports `runtime_ready: true` only when that runtime imports FreeDive's modules and the browser path setting resolves (`browserPath`, or the first existing `browserCandidates` browser). Rebuild offline with `tools/freedive/vendor/install-offline.cmd` (or `.sh`); it sets `--no-index --find-links wheels` and keeps its temp and cache inside the vendor folder. The helper has a harmless `selfcheck` op that imports the modules, lists the detected browser and checks the data paths; it takes no screenshot, moves no mouse and opens no window. Newer FreeDive pin note: `pyjwt` is pinned `2.15.1` like FreeDive's `pyproject.toml` (the first vendored copy had the non-existent `15.1.1`). Not vendored: optional shield OCR (`winrt-*`), local voice (`onnxruntime`, `onnx-asr`) and microphone (`sounddevice`) extras. The vendored set is 145,628,874 bytes; Python licence is `LICENSES/Python-3.12.10-LICENSE.txt`, wheel licences are listed in `NOTICE`.
+
 ## What the site shows
 
 - **FreeDive toggle:** in the composer row of 02 Chat and 03 Coding. Off: `FreeDive: OFF` in grey, `aria-pressed="false"`. On: `FreeDive: ON` in the accent colour, `aria-pressed="true"`. Click ON to stop at once with no question; click OFF to open the consent box.
@@ -49,7 +53,8 @@ FreeDive's own `data\` folder holds its settings and history (20 requests), `.fr
 - Config and private list: `config/freedive.json`; `private/computer-scope.json` (private, not in git).
 - Service and helper: `scripts/freedive_service.py`, `scripts/freedive_helper.py`, `scripts/freedive_bridge.py`; vendored source at `tools/freedive` with `tools/freedive/vendor/README.md`.
 - Site: `website/index.html`, `website/app.js`, `website/styles.css`; routes in `scripts/website_service.py` for state, shot, toggle, stop, keep, undo and scope; approval hook in `scripts/coding_workspace.py`.
-- Tests and logs: `scripts/freedive_test.py`, `scripts/freedive_fake_helper.py`, logs under `logs/pass104-*`.
+- Runtime and offline install: `tools/freedive/vendor/python/` (embeddable Python 3.12.10), `tools/freedive/vendor/wheels/` (35 wheels), `tools/freedive/vendor/venv/` (working environment), `tools/freedive/vendor/install-offline.cmd` and `.sh`, `tools/freedive/vendor/README.md`.
+- Tests and logs: `scripts/freedive_test.py`, `scripts/freedive_fake_helper.py`, `scripts/freedive_runtime_test.py`, logs under `logs/pass104-*` and `logs/pass104b-*`.
 
 ## Links
 

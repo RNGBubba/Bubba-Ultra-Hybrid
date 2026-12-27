@@ -1,8 +1,8 @@
 # Pass 104 manual checklist (real FreeDive, real mouse)
 
-Run this only on a PC with FreeDive installed and the vendored runtime in place, with your own hands off the mouse during automated steps. The fake-helper test proves the wrapper; this list proves the real thing. The build PC did not have the vendored runtime or wheels, so none of these steps were run here.
+Run this only on a PC with FreeDive installed and the vendored runtime in place, with your own hands off the mouse during automated steps. The fake-helper and runtime tests prove the wrapper and the offline runtime; this list proves the real screen and real mouse. Pass 104b installed the vendored runtime and ran the self-check only (no screenshot, no mouse, no window); steps 2 to 14 were not run here.
 
-1. Put the FreeDive runtime and pinned wheels under `tools/freedive/vendor` (see `tools/freedive/vendor/README.md`) and check `python -B -c "import sys; sys.path.insert(0, r'tools/freedive/src'); import freedive"` with that Python.
+1. Done in pass 104b: the runtime and pinned wheels are in `tools/freedive/vendor` and `freedive_runtime_test` proved the imports and `/health` `runtime_ready: true`. Rebuild offline if needed with `tools/freedive/vendor/install-offline.cmd` (see `tools/freedive/vendor/README.md`).
 2. Start the stack with `Start-Bubba.cmd`; confirm `http://127.0.0.1:8090/health` shows `runtime_ready: true` (or 8091/8092 if 8090 was busy) and the other ports are unchanged.
 3. Open `http://127.0.0.1:8089`. On 02 Chat and 03 Coding the toggle reads `FreeDive: OFF` in grey. Ask for a screenshot; the reply is a clear `FreeDive is off` error, and no helper starts.
 4. Click the toggle. The consent box opens every time. `I agree — turn on FreeDive` stays disabled until you tick the box; Cancel leaves it OFF.

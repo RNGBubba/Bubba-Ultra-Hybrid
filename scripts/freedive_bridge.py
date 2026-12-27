@@ -90,7 +90,7 @@ class FreediveBridge:
             cfg = {}
         self.config = cfg if isinstance(cfg, dict) else {}
         self.install_home = _rel(self.config.get("installHome") or "tools/freedive", self.root)
-        self.python_exe = _rel(self.config.get("pythonExe") or "tools/freedive/vendor/python/python.exe", self.root)
+        self.python_exe = _rel(self.config.get("pythonExe") or "tools/freedive/vendor/venv/python.exe", self.root)
         self.helper_script = _rel(self.config.get("helperScript") or "scripts/freedive_helper.py", self.root)
         self.deny_file = _rel(self.config.get("denyListFile") or "private/computer-scope.json", self.root)
         self.fd_dir = self.data_dir / "freedive"
@@ -101,7 +101,9 @@ class FreediveBridge:
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         self.state_file = self.fd_dir / "state.json"
         self.pending_file = self.fd_dir / "pending.json"
-        self.runtime_ready = self.python_exe.is_file() and self.helper_script.is_file() and self.install_home.is_dir()
+        self.browser_path = self._resolve_browser()
+        self.runtime_ready = (self.python_exe.is_file() and self.helper_script.is_file()
+                              and self.install_home.is_dir() and bool(self.browser_path))
         self.service_url = None
         self.actions_this_turn = {}
         self.max_actions_per_turn = int(self.config.get("maxActionsPerTurn", 12))
@@ -121,6 +123,17 @@ class FreediveBridge:
         self.mark_change_hook = None
 
     # ---------- state and paths ----------
+    def _resolve_browser(self):
+        configured = str(self.config.get("browserPath") or "").strip()
+        if configured:
+            p = _rel(configured, self.root)
+            return str(p) if p.is_file() else None
+        for cand in self.config.get("browserCandidates") or []:
+            p = _rel(str(cand), self.root)
+            if p.is_file():
+                return str(p)
+        return None
+
     @property
     def enabled(self):
         return bool(self.state.get("on"))
