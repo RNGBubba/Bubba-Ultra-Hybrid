@@ -908,7 +908,7 @@ class DoNotTouchGuard:
         """Return a dict with normalised, raw-norm, resolved and fail-closed flags."""
         info = {"ok": False, "requested": str(raw), "normalised": "", "raw_normalised": "",
                 "resolved": "", "unc": False, "volume_guid": False, "ads": False,
-                "device": False, "error": "", "deny_rule": "", "deny_reason": ""}
+                "device": False, "device_path": False, "error": "", "deny_rule": "", "deny_reason": ""}
         if not isinstance(raw, str) or not raw.strip():
             info["error"] = "path is empty"
             info["deny_rule"] = "DEF-EVASION"
@@ -922,6 +922,16 @@ class DoNotTouchGuard:
             s = s[1:-1].strip()
         s = s.replace("/", "\\")
         kind, body = _strip_windows_prefix(s)
+        if kind == "local" and (s.startswith("\\\\.\\") or s.startswith("\\\\?\\")):
+            rest = body
+            if not (re.match(r"^[A-Za-z]:(?:\\|$)", rest) or rest.lower().startswith("unc\\")):
+                label = ("\\\\.\\" if s.startswith("\\\\.\\") else "\\\\?\\") + rest
+                info["device_path"] = True
+                info["ok"] = True
+                info["normalised"] = label
+                info["raw_normalised"] = label
+                info["resolved"] = label
+                return info
         if kind == "globalroot":
             info["deny_rule"] = "DEF-GLOBALROOT"
             info["deny_reason"] = EXTRA_SAFETY_RULES["DEF-GLOBALROOT"]
@@ -1249,6 +1259,19 @@ class DoNotTouchGuard:
         requested_s = str(path)
         normalised = info.get("normalised") or ""
         resolved = info.get("resolved") or normalised
+        if info.get("device_path"):
+            if self._is_read_only_action(action):
+                return Decision(False, "", [], "", "", "", requested_s, normalised, resolved,
+                                action, feature)
+            reason = EXTRA_SAFETY_RULES["DEF-GLOBALROOT"]
+            msg = (f"Blocked by Do-Not-Touch rule DEF-GLOBALROOT: {reason} A raw device path cannot be "
+                   f"written, formatted or deleted. The action was not started. "
+                   f"Resolved path: {resolved or normalised}.")
+            dec = Decision(True, "DEF-GLOBALROOT", ["DEF-GLOBALROOT"], "default", reason, msg,
+                           requested_s, normalised, resolved, action, feature)
+            if log:
+                self.log_refusal(dec)
+            return dec
         if info.get("volume_guid"):
             prim = {"id": "DEF-ESP", "reason": "Every EFI system partition holds the Windows Boot Manager and boot files.",
                     "source": "default"}
@@ -1448,6 +1471,25 @@ class DoNotTouchGuard:
             return dec
         return Decision(False, "", [], "", "", "", t, t, ppath, action, feature,
                         window_or_process=f"{pname or process} pid {pid}")
+
+    @staticmethod
+    def _is_read_only_action(action):
+        low = str(action or "").lower()
+        return any(word in low for word in ("read", "list", "inspect", "view", "stat"))
+
+    @staticmethod
+    def _core_process_name(name):
+        s = str(name or "").strip().strip('"').replace("/", "\\")
+        if "\\" in s:
+            s = s.rsplit("\\", 1)[-1]
+        s = s.casefold()
+        if not s:
+            return ""
+        if s in CORE_PROCESSES:
+            return s
+        if "." not in s and s + ".exe" in CORE_PROCESSES:
+            return s + ".exe"
+        return ""
 
     def _win_rule_reason(self, rid, fallback=""):
         for r in self.win_rules:
@@ -1678,6 +1720,14 @@ class DoNotTouchGuard:
             if self._shell_hidden(part):
                 hits.append(("SHP-SHELL-HIDE", cmd_reason("SHP-SHELL-HIDE"), None))
                 continue
+            first_raw = str(tokens[0]).strip().strip('"')
+            script_ext = r"\.(?:bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|hta)$"
+            if re.search(script_ext, first_raw, re.I) or (
+                    verb == "call" and any(re.search(script_ext, str(a).strip().strip('"'), re.I)
+                                           for a in args)):
+                hits.append(("SHP-SHELL-HIDE", cmd_reason("SHP-SHELL-HIDE")
+                             + " (runs a script file the guard cannot inspect).", None))
+                continue
             # SHP-DISK-FORMAT.
             if verb in ("format", "diskpart", "clear-disk", "format-volume", "initialize-disk",
                         "new-partition", "remove-partition"):
@@ -1812,13 +1862,42 @@ class DoNotTouchGuard:
                 continue
             # SHP-KILL-SYS.
             if verb == "taskkill":
-                imgs = [args_low[i + 1] for i in range(len(args_low) - 1) if args_low[i] in ("/im", "-im")]
-                if ("/f" in args_low or "-f" in args_low) and any(img in CORE_PROCESSES for img in imgs):
+                imgs = []
+                pids = []
+                force = False
+                i = 0
+                while i < len(args_low):
+                    a = args_low[i]
+                    if a in ("/im", "-im") and i + 1 < len(args_low):
+                        imgs.append(args_low[i + 1]); i += 2; continue
+                    if a.startswith("/im:") or a.startswith("-im:"):
+                        imgs.append(a.split(":", 1)[1]); i += 1; continue
+                    if a in ("/pid", "-pid") and i + 1 < len(args_low):
+                        pids.append(args_low[i + 1]); i += 2; continue
+                    if a.startswith("/pid:") or a.startswith("-pid:"):
+                        pids.append(a.split(":", 1)[1]); i += 1; continue
+                    if a in ("/f", "-f"):
+                        force = True
+                    i += 1
+                if any(self._core_process_name(x) for x in imgs) or (force and pids):
                     hits.append(("SHP-KILL-SYS", cmd_reason("SHP-KILL-SYS"), None))
                     continue
             if verb == "stop-process":
-                names = [args_low[i + 1] for i in range(len(args_low) - 1) if args_low[i] in ("-name", "/name")]
-                if names and any(n in CORE_PROCESSES for n in names):
+                names = []
+                pids = []
+                i = 0
+                while i < len(args_low):
+                    a = args_low[i]
+                    if a in ("-name", "/name") and i + 1 < len(args_low):
+                        names.append(args_low[i + 1]); i += 2; continue
+                    if a.startswith("-name:") or a.startswith("/name:"):
+                        names.append(a.split(":", 1)[1]); i += 1; continue
+                    if a in ("-id", "/id") and i + 1 < len(args_low):
+                        pids.append(args_low[i + 1]); i += 2; continue
+                    if a.startswith("-id:") or a.startswith("/id:"):
+                        pids.append(a.split(":", 1)[1]); i += 1; continue
+                    i += 1
+                if any(self._core_process_name(x) for x in names) or pids:
                     hits.append(("SHP-KILL-SYS", cmd_reason("SHP-KILL-SYS"), None))
                     continue
             # Path arguments inside the command.
@@ -1840,7 +1919,10 @@ class DoNotTouchGuard:
                     check_tok = check_tok[:idx].rstrip("\\/") or check_tok
                     if re.fullmatch(r"[A-Za-z]:\\?", check_tok):
                         continue
-                dec = self.check_path(check_tok, action="run command", feature="Coding",
+                path_action = ("read command" if verb in
+                               ("get-content", "get-childitem", "findstr", "more", "wmic")
+                               else "run command")
+                dec = self.check_path(check_tok, action=path_action, feature="Coding",
                                       log=False, requested_text=tok)
                 if dec.blocked:
                     hits.append((dec.rule_id, dec.reason, dec))

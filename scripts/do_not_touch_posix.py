@@ -1016,6 +1016,278 @@ class PosixEngine:
                 return True
         return False
 
+    # ---------- stateful shell analysis (pass 110e) ----------
+    def _expand_vars_known(self, s, env):
+        def repl(m):
+            name = m.group(1) or m.group(2)
+            if name in env:
+                return env[name]
+            val = self._var(name)
+            if val is not None:
+                return val
+            return m.group(0)
+        return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)", repl, str(s))
+
+    def _expand_tilde_token(self, s):
+        if s == "~" and self.home:
+            return self.home
+        if s.startswith("~/") and self.home:
+            return self.home + s[1:]
+        return s
+
+    def _safety_hit(self, rid, why):
+        return {"rid": rid, "source": "default", "mode": "BLOCK-ALL", "risk": "critical",
+                "why": why, "pattern": rid, "spec": 0}
+
+    def _rule_hit(self, rid):
+        ent = self.reasons.get(rid) or {}
+        return {"rid": rid, "source": "default", "mode": ent.get("mode") or "BLOCK-ALL",
+                "risk": ent.get("risk") or "critical",
+                "why": ent.get("why") or "the rule blocks this command.",
+                "pattern": rid, "spec": 0}
+
+    def _glob_protected_hit(self, pattern):
+        parts = []
+        i = 0
+        while i < len(pattern):
+            ch = pattern[i]
+            if ch == "*":
+                if i + 1 < len(pattern) and pattern[i + 1] == "*":
+                    parts.append(".*"); i += 2; continue
+                parts.append("[^/]*"); i += 1; continue
+            if ch == "?":
+                parts.append("[^/]"); i += 1; continue
+            if ch == "[":
+                j = pattern.find("]", i + 1)
+                if j > i + 1:
+                    inner = pattern[i + 1:j]
+                    if inner.startswith("!"):
+                        inner = "^" + inner[1:]
+                    parts.append("[" + inner + "]"); i = j + 1; continue
+                parts.append(r"\["); i += 1; continue
+            parts.append(re.escape(ch)); i += 1
+        flags = re.I if self.is_macos else 0
+        try:
+            rx = re.compile("^" + "".join(parts) + "$", flags)
+        except re.error:
+            return None
+        for pr in self.path_rules:
+            pat = pr.get("pattern") or ""
+            lit = re.split(r"[*?]", pat)[0].rstrip("/")
+            if not lit or lit == "/":
+                continue
+            if rx.match(lit) or rx.match(lit + "/__probe__"):
+                hit = dict(pr)
+                hit["target"] = pattern
+                hit["resolved"] = pattern
+                return hit
+        return None
+
+    def _rm_hits(self, toks, cwd, env):
+        hits = []
+        flags = []
+        operands = []
+        end_opts = False
+        for t in toks[1:]:
+            if not end_opts and t == "--":
+                end_opts = True
+                continue
+            if not end_opts and t.startswith("-") and t != "-":
+                flags.append(t)
+            else:
+                operands.append(t)
+        recursive = False
+        force = False
+        for f in flags:
+            low = f.lower()
+            if low == "--recursive":
+                recursive = True
+            elif low == "--force":
+                force = True
+            elif not low.startswith("--"):
+                letters = low[1:]
+                if "r" in letters:
+                    recursive = True
+                if "f" in letters:
+                    force = True
+        destructive = recursive or force
+        if not operands:
+            return hits
+        for op in operands:
+            s = self._expand_tilde_token(self._expand_vars_known(op, env))
+            if "$" in s:
+                hits.append(self._safety_hit(
+                    "DEF-EVASION",
+                    "the delete target uses a variable the guard could not resolve, so it fails closed"))
+                continue
+            if s.startswith("//"):
+                s = "/" + s.lstrip("/")
+            abs_s = s if s.startswith("/") else posixpath.join(cwd, s)
+            try:
+                norm = posixpath.normpath(abs_s)
+            except Exception:
+                norm = abs_s
+            if norm.startswith("//"):
+                norm = "/" + norm.lstrip("/")
+            has_glob = any(ch in norm for ch in "*?[")
+            if not has_glob:
+                info = self.normalize_path(norm)
+                if info.get("deny_rule"):
+                    hits.append(self._safety_hit(
+                        info["deny_rule"],
+                        info.get("deny_reason") or "the delete target could not be checked safely"))
+                    continue
+                plain = info["normalised"]
+                if plain == "/":
+                    hits.append(self._rule_hit("SHR-02"))
+                    continue
+                if destructive and plain.count("/") == 1 and plain != "/":
+                    hits.append(self._rule_hit("SHR-02"))
+                    continue
+                for pr in self._match_path_candidates(info["candidates"]):
+                    hit = dict(pr)
+                    hit["target"] = plain
+                    hit["resolved"] = info.get("resolved") or plain
+                    hits.append(hit)
+            else:
+                segs = [p for p in norm.split("/") if p]
+                if destructive and segs and any(ch in segs[0] for ch in "*?["):
+                    hits.append(self._rule_hit("SHR-02"))
+                    continue
+                m = self._glob_protected_hit(norm)
+                if m:
+                    hits.append(m)
+        return hits
+
+    def _stateful_analysis(self, text, depth=0):
+        forms, stages, hits = [], [], []
+        if depth > 6:
+            return forms, stages, hits
+        tokens, subs = self._tokenize(text)
+        seq = []
+        cur = []
+        prev_op = ""
+        for typ, val in tokens:
+            if typ == "w":
+                cur.append(val)
+            else:
+                if cur:
+                    seq.append((cur, prev_op))
+                    cur = []
+                prev_op = "|" if val == "|" else ("" if val in ("(", ")") else val)
+        if cur:
+            seq.append((cur, prev_op))
+        cwd = self.cwd
+        env = {}
+        for cmd, before_op in seq:
+            i = 0
+            while i < len(cmd) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", cmd[i]):
+                name, val = cmd[i].split("=", 1)
+                env[name] = self._expand_vars_known(self._expand_tilde_token(val), env)
+                i += 1
+            if i >= len(cmd):
+                continue
+            exp = [self._expand_tilde_token(self._expand_vars_known(t, env)) for t in cmd[i:]]
+            head = self._exe_name(exp[0])
+            if head in ("export", "local", "declare", "typeset"):
+                for t in exp[1:]:
+                    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+                        name, val = t.split("=", 1)
+                        env[name] = val
+                    elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", t) and t not in env:
+                        env[t] = ""
+                continue
+            if head == "cd":
+                if len(exp) > 1 and exp[1] != "-" and not exp[1].startswith("-"):
+                    target = exp[1]
+                else:
+                    target = self.home or "/"
+                if not target.startswith("/"):
+                    target = posixpath.join(cwd, target)
+                try:
+                    cwd = posixpath.normpath(target)
+                except Exception:
+                    cwd = target
+                if cwd.startswith("//"):
+                    cwd = "/" + cwd.lstrip("/")
+                continue
+            if head in SHELLS and "-c" in exp:
+                idx = exp.index("-c")
+                if idx + 1 < len(exp):
+                    sf, ss, sh = self._stateful_analysis(exp[idx + 1], depth + 1)
+                    forms.extend(sf); stages.extend(ss); hits.extend(sh)
+                    continue
+            if head in SHELLS:
+                rest = exp[1:]
+                script_args = []
+                skip_next = False
+                for t in rest:
+                    if skip_next:
+                        skip_next = False; continue
+                    if t in ("-o", "-O", "+o", "+O", "--rcfile", "--init-file"):
+                        skip_next = True; continue
+                    if t.startswith("-"):
+                        continue
+                    script_args.append(t)
+                if script_args:
+                    hits.append(self._safety_hit(
+                        "DEF-EVASION",
+                        "the command runs a script file that the guard cannot inspect safely"))
+                elif before_op == "|":
+                    hits.append(self._safety_hit(
+                        "DEF-EVASION",
+                        "the command pipes text into a shell that the guard cannot inspect safely"))
+            if head.rsplit("/", 1)[-1].lower().endswith(
+                    (".sh", ".bash", ".zsh", ".ksh", ".dash", ".command")):
+                hits.append(self._safety_hit(
+                    "DEF-EVASION",
+                    "the command runs a script file that the guard cannot inspect safely"))
+            inners = list(self._iter_commands(exp))
+            if not inners:
+                inners = [exp]
+            base = cwd
+            for j in range(1, len(exp) - 1):
+                if exp[j] in ("-C", "--directory"):
+                    d = self._expand_tilde_token(self._expand_vars_known(exp[j + 1], env))
+                    if not d.startswith("/"):
+                        d = posixpath.join(cwd, d)
+                    try:
+                        base = posixpath.normpath(d)
+                    except Exception:
+                        base = d
+                    break
+                if exp[j].startswith("--directory="):
+                    d = self._expand_tilde_token(self._expand_vars_known(exp[j].split("=", 1)[1], env))
+                    if not d.startswith("/"):
+                        d = posixpath.join(cwd, d)
+                    try:
+                        base = posixpath.normpath(d)
+                    except Exception:
+                        base = d
+                    break
+            hidden_abs = []
+            for t in (inners[0][1:] if inners else []):
+                if t.startswith("-"):
+                    continue
+                if len(t) > 1 and t.startswith(".") and "/" not in t and t not in (".", ".."):
+                    p = t if base == "/" else base.rstrip("/") + "/" + t
+                    try:
+                        p = posixpath.normpath(p)
+                    except Exception:
+                        pass
+                    hidden_abs.append(p)
+            for inner in inners:
+                forms.append(inner)
+                stages.append(inner)
+                if hidden_abs:
+                    stages.append(list(inner) + hidden_abs)
+                if inner and self._exe_name(inner[0]) == "rm":
+                    hits.extend(self._rm_hits(inner, cwd, env))
+        for sub in subs:
+            sf, ss, sh = self._stateful_analysis(sub, depth + 1)
+            forms.extend(sf); stages.extend(ss); hits.extend(sh)
+        return forms, stages, hits
+
     # ---------- path arguments inside commands ----------
     def _path_args(self, stage):
         out = []
@@ -1058,7 +1330,10 @@ class PosixEngine:
 
     def _command_hits(self, requested):
         forms, stages = self._parse_forms(requested)
-        hits = []
+        sforms, sstages, state_hits = self._stateful_analysis(requested)
+        forms.extend(sforms)
+        stages.extend(sstages)
+        hits = list(state_hits)
         seen = set()
         for ent in self.rules:
             if ent["kind"] not in ("command", "process", "hotkey"):

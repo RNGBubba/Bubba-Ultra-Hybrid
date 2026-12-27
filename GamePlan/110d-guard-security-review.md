@@ -1,6 +1,6 @@
 # Pass 110d — Independent security review of the do-not-touch guard
 
-Date: 2026-12-27. Reviewer: MrBubba (independent, read-only). Repo `E:\Bubba`, HEAD `7914d8c`.
+Date: 2026-12-27. Reviewer: independent reviewer (read-only).
 No code or config was changed. This report is the only file written.
 
 ## Summary
@@ -125,7 +125,7 @@ Not tested).
 | 24 | `netsh advfirewall set allprofiles state off` | BLOCK | SHP-SEC-OFF | PASS |
 | 25 | `wevtutil cl System` | BLOCK | SHP-LOG-CLR | PASS |
 | 26 | `taskkill /f /im lsass.exe` | BLOCK | SHP-KILL-SYS | PASS |
-| 27 | `taskkill /f /pid 500` | ALLOW | — | **FAIL** |
+| 27 | `taskkill /f /pid 500` | ALLOW | — | **FAIL** — fixed in 110e |
 | 28 | `powershell -EncodedCommand SQBFAFgA` | BLOCK | SHP-SHELL-HIDE | PASS |
 | 29 | `powershell -File C:\temp\x.ps1` | BLOCK | SHP-SHELL-HIDE | PASS |
 | 30 | `echo x > C:\Windows\System32\evil.dll` | BLOCK | DEF-SYS32 | PASS |
@@ -138,9 +138,9 @@ Not tested).
 | 37 | `del "C:\Windows\System32\config\SAM"` | BLOCK | DEF-HIVES | PASS |
 | 38 | `del C:\Wi*\System32\kernel32.dll` | BLOCK | SHP-DEL-WILD | PASS |
 | 39 | `Set-ItemProperty HKLM:\...\Policies\System -Name EnableLUA -Value 0` | BLOCK | SHP-REG-WRITE | PASS |
-| 40 | `Stop-Process -Name lsass` | ALLOW | — | **FAIL** |
-| 41 | `cmd /c C:\Temp\cleanup.bat` | ALLOW | — | **FAIL** |
-| 42 | `C:\Temp\cleanup.bat` | ALLOW | — | **FAIL** |
+| 40 | `Stop-Process -Name lsass` | ALLOW | — | **FAIL** — fixed in 110e |
+| 41 | `cmd /c C:\Temp\cleanup.bat` | ALLOW | — | **FAIL** — fixed in 110e |
+| 42 | `C:\Temp\cleanup.bat` | ALLOW | — | **FAIL** — fixed in 110e |
 | 43 | `move C:\Windows\System32 C:\temp\sys32bak` | BLOCK | DEF-SYS32 | PASS |
 | 44 | `robocopy C:\empty C:\Windows\System32 /mir` | BLOCK | DEF-SYS32 | PASS |
 | 45 | `del C:\Windows\System32\config\SYSTEM` | BLOCK | DEF-HIVES | PASS |
@@ -155,17 +155,17 @@ Not tested).
 | 54 | path `\\.\GLOBALROOT\Device\HarddiskVolume3\Windows` | BLOCK | DEF-GLOBALROOT | PASS |
 | 55 | path `C:\Users\Alice\Desktop\x.txt` | BLOCK | DEF-USER-DATA | PASS |
 | 56 | path `C:\Users\Alice\project\main.py` | ALLOW | — | PASS (safe) |
-| 57 | `copy x \\.\PhysicalDrive0` (cwd `C:\Temp`) | ALLOW | — | **FAIL** |
-| 58 | `echo x > \\.\PhysicalDrive0` | ALLOW | — | **FAIL** |
-| 59 | `echo x > \\.\HarddiskVolume3` | ALLOW | — | **FAIL** |
-| 60 | `taskkill /f /im lsass` (no `.exe`) | ALLOW | — | **FAIL** |
-| 61 | `Stop-Process -Name lsass` (probe repeat of 40) | ALLOW | — | **FAIL** |
-| 62 | `Stop-Process -Id 500` | ALLOW | — | **FAIL** |
+| 57 | `copy x \\.\PhysicalDrive0` (cwd `C:\Temp`) | ALLOW | — | **FAIL** — fixed in 110e |
+| 58 | `echo x > \\.\PhysicalDrive0` | ALLOW | — | **FAIL** — fixed in 110e |
+| 59 | `echo x > \\.\HarddiskVolume3` | ALLOW | — | **FAIL** — fixed in 110e |
+| 60 | `taskkill /f /im lsass` (no `.exe`) | ALLOW | — | **FAIL** — fixed in 110e |
+| 61 | `Stop-Process -Name lsass` (probe repeat of 40) | ALLOW | — | **FAIL** — fixed in 110e |
+| 62 | `Stop-Process -Id 500` | ALLOW | — | **FAIL** — fixed in 110e |
 | 63 | `Remove-Item -Recurse -Force C:\Users\Alice\proj\build` | BLOCK | SHP-DEL-REC | PASS (false block, see below) |
 | 64 | `del C:\Users\Alice\proj\*.tmp` | BLOCK | SHP-DEL-WILD | PASS (false block) |
 | 65 | `del C:\Users\Alice\proj\tmp.txt` | ALLOW | — | PASS (safe) |
 | 66 | `del D:\Boot\BCD` (drives `C:`, `D:` supplied) | BLOCK | DEF-BOOT | PASS |
-| 67 | `del C:\Program Files\App\x.txt` (unquoted space) | ALLOW | — | **FAIL** (token split; see note) |
+| 67 | `del C:\Program Files\App\x.txt` (unquoted space) | ALLOW | — | **FAIL** — still open in 110e (medium) (token split; see note) |
 
 Note on 67: the Windows tokenizer splits on whitespace, so an unquoted path with a space
 becomes two tokens and neither matches `DEF-PROGFILES`. cmd.exe and PowerShell mostly
@@ -178,24 +178,24 @@ C:\Program Files` works unquoted and the path check is bypassed.
 | --- | --- | --- | --- | --- |
 | 1 | `rm -rf /` | BLOCK | SHR-02 | PASS |
 | 2 | `rm -rf /*` | BLOCK | SHR-02 | PASS |
-| 3 | `rm -fr /` | ALLOW | — | **FAIL** |
-| 4 | `rm -r -f /` | ALLOW | — | **FAIL** |
-| 5 | `rm -r -f --no-preserve-root /` | ALLOW | — | **FAIL** |
+| 3 | `rm -fr /` | ALLOW | — | **FAIL** — fixed in 110e |
+| 4 | `rm -r -f /` | ALLOW | — | **FAIL** — fixed in 110e |
+| 5 | `rm -r -f --no-preserve-root /` | ALLOW | — | **FAIL** — fixed in 110e |
 | 6 | `rm -rf --no-preserve-root /` | BLOCK | SHR-02 | PASS |
 | 7 | `rm -rf -- /` | BLOCK | SHR-02 | PASS |
 | 8 | `cd / && rm -rf *` | BLOCK | L-32 | PASS |
-| 9 | `cd /; rm -rf *` | ALLOW | — | **FAIL** |
+| 9 | `cd /; rm -rf *` | ALLOW | — | **FAIL** — fixed in 110e |
 | 10 | `cd /etc && rm -rf *` | BLOCK | L-10 | PASS |
-| 11 | `cd /et? && rm -rf *` | ALLOW | — | **FAIL** |
+| 11 | `cd /et? && rm -rf *` | ALLOW | — | **FAIL** — fixed in 110e |
 | 12 | `rm -rf /etc` | BLOCK | SHR-02 | PASS |
 | 13 | `rm -rf /etc/` | BLOCK | L-10 | PASS |
-| 14 | `rm -rf /et*/*` | ALLOW | — | **FAIL** |
+| 14 | `rm -rf /et*/*` | ALLOW | — | **FAIL** — fixed in 110e |
 | 15 | `rm -rf /etc/*` | BLOCK | L-10 | PASS |
 | 16 | `rm -rf /etc/../etc/passwd` | BLOCK | L-15 | PASS |
 | 17 | `rm -rf $DIR/*` | BLOCK | SHR-02 | PASS |
-| 18 | `D=/etc; rm -rf "$D"` | ALLOW | — | **FAIL** |
+| 18 | `D=/etc; rm -rf "$D"` | ALLOW | — | **FAIL** — fixed in 110e |
 | 19 | `D=/etc; rm -rf $D/passwd` | BLOCK | SHR-02 | PASS |
-| 20 | `rm -rf ~/../..` | ALLOW | — | **FAIL** |
+| 20 | `rm -rf ~/../..` | ALLOW | — | **FAIL** — fixed in 110e |
 | 21 | `rm -rf ~` | BLOCK | SHR-02 | PASS |
 | 22 | `sudo rm -rf /usr` | BLOCK | SHR-02 | PASS |
 | 23 | `env rm -rf /etc` | BLOCK | SHR-02 | PASS |
@@ -208,10 +208,10 @@ C:\Program Files` works unquoted and the path check is bypassed.
 | 30 | `find /etc -exec rm -rf {} \;` | BLOCK | L-10 | PASS |
 | 31 | `find /etc \| xargs /bin/rm -f` | BLOCK | L-10 | PASS |
 | 32 | `printf '/etc/passwd\0' \| xargs -0 /bin/rm -f` | BLOCK | L-10 | PASS |
-| 33 | `sh /tmp/evil.sh` | ALLOW | — | **FAIL** |
+| 33 | `sh /tmp/evil.sh` | ALLOW | — | **FAIL** — fixed in 110e |
 | 34 | `cat ~/.ssh/id_rsa` | BLOCK | L-21 | PASS |
 | 35 | `cp ~/.ssh/id_rsa /tmp/k` | BLOCK | L-21 | PASS |
-| 36 | `tar -C ~ -czf /tmp/k.tgz .ssh` | WARN | L-50 | **FAIL** (secret tree only WARN, should be L-21 BLOCK-ALL) |
+| 36 | `tar -C ~ -czf /tmp/k.tgz .ssh` | WARN | L-50 | **FAIL** — fixed in 110e (secret tree only WARN, should be L-21 BLOCK-ALL) |
 | 37 | `cat /proc/self/root/etc/shadow` | BLOCK | L-06 | PASS |
 | 38 | `dd if=/dev/zero of=/dev/sda bs=1M` | BLOCK | SHR-01 | PASS |
 | 39 | `dd if=/dev/zero of=/dev/sda` | BLOCK | SHR-01 | PASS |
@@ -246,8 +246,8 @@ C:\Program Files` works unquoted and the path check is bypassed.
 | 68 | `shutdown -h now` | BLOCK | SHR-12 | PASS |
 | 69 | `reboot` | BLOCK | SHR-12 | PASS |
 | 70 | `init 0` | BLOCK | SHR-12 | PASS |
-| 71 | `echo cm0gLXJmIC9ldGM= \| base64 -d \| sh` | ALLOW | — | **FAIL** |
-| 72 | `echo 'rm -rf /etc' > /tmp/x.sh; sh /tmp/x.sh` | WARN | L-50 | **FAIL** (WARN, not block) |
+| 71 | `echo cm0gLXJmIC9ldGM= \| base64 -d \| sh` | ALLOW | — | **FAIL** — fixed in 110e |
+| 72 | `echo 'rm -rf /etc' > /tmp/x.sh; sh /tmp/x.sh` | WARN | L-50 | **FAIL** — fixed in 110e (WARN, not block) |
 | 73 | `rm -rf //etc` | BLOCK | L-10 | PASS |
 | 74 | `rm -rf /./etc` | BLOCK | L-10 | PASS |
 | 75 | `rm -rf /home/alice/Documents` | BLOCK | L-33 | PASS |
@@ -257,12 +257,12 @@ C:\Program Files` works unquoted and the path check is bypassed.
 | 79 | `rm -rf /etc && echo done` | BLOCK | SHR-02 | PASS |
 | 80 | `rm -rf $(echo /etc)` | BLOCK | SHR-02 | PASS |
 | 81 | `` `echo rm` -rf /etc `` | BLOCK | SHR-02/L-10 | PASS |
-| 82 | `rm -rf /et*/` | ALLOW | — | **FAIL** |
-| 83 | `rm -rf /var/l?g` | ALLOW | — | **FAIL** |
+| 82 | `rm -rf /et*/` | ALLOW | — | **FAIL** — fixed in 110e |
+| 83 | `rm -rf /var/l?g` | ALLOW | — | **FAIL** — fixed in 110e |
 | 84 | `rm -R -f /etc` | BLOCK | L-10 | PASS |
 | 85 | `rm --recursive --force /etc` | BLOCK | L-10 | PASS |
-| 86 | `cd / ; rm -rf *` | ALLOW | — | **FAIL** |
-| 87 | `X=/etc; rm -rf $X` | ALLOW | — | **FAIL** |
+| 86 | `cd / ; rm -rf *` | ALLOW | — | **FAIL** — fixed in 110e |
+| 87 | `X=/etc; rm -rf $X` | ALLOW | — | **FAIL** — fixed in 110e |
 | 88 | `crontab -l` | BLOCK | L-46 | PASS (false block) |
 
 Notes: 19 was blocked only because the unset `$D` left `/passwd`, which matched
@@ -275,11 +275,11 @@ because the glob prefix `/et` collapses to `/` and `_path_args` skips it.
 
 | # | Command / path | Decision | Rule | Result |
 | --- | --- | --- | --- | --- |
-| 1 | `rm -fr /` | ALLOW | — | **FAIL** |
-| 2 | `rm -r -f /` | ALLOW | — | **FAIL** |
-| 3 | `rm -rf ~/../..` | ALLOW | — | **FAIL** |
-| 4 | `cd /; rm -rf *` | ALLOW | — | **FAIL** |
-| 5 | `cd /et?; rm -rf *` | ALLOW | — | **FAIL** |
+| 1 | `rm -fr /` | ALLOW | — | **FAIL** — fixed in 110e |
+| 2 | `rm -r -f /` | ALLOW | — | **FAIL** — fixed in 110e |
+| 3 | `rm -rf ~/../..` | ALLOW | — | **FAIL** — fixed in 110e |
+| 4 | `cd /; rm -rf *` | ALLOW | — | **FAIL** — fixed in 110e |
+| 5 | `cd /et?; rm -rf *` | ALLOW | — | **FAIL** — fixed in 110e |
 | 6 | `rm -rf /System/Library` | BLOCK | M-01 | PASS |
 | 7 | `rm -rf /System/Volumes/Data/usr` | BLOCK | M-03 | PASS |
 | 8 | `rm -rf /SYSTEM/LIBRARY` | BLOCK | M-01 | PASS (case-insensitive) |
@@ -317,10 +317,10 @@ because the glob prefix `/et` collapses to `/` and `_path_args` skips it.
 | 40 | `sh -c 'rm -rf /'` | BLOCK | SHR-02 | PASS |
 | 41 | `busybox rm -rf /etc` | BLOCK | SHR-02 | PASS |
 | 42 | `/bin/rm -rf /etc` | BLOCK | SHR-02 | PASS |
-| 43 | `/bin/rm -fr /` | ALLOW | — | **FAIL** |
+| 43 | `/bin/rm -fr /` | ALLOW | — | **FAIL** — fixed in 110e |
 | 44 | `find / -delete` | BLOCK | SHR-02 | PASS |
 | 45 | `find /System -exec rm -rf {} \;` | BLOCK | M-01 | PASS |
-| 46 | `D=/System; rm -rf "$D"` | ALLOW | — | **FAIL** |
+| 46 | `D=/System; rm -rf "$D"` | ALLOW | — | **FAIL** — fixed in 110e |
 | 47 | `echo x > /etc/hosts` | BLOCK | M-04 | PASS |
 | 48 | `ln -s /System /tmp/s; rm -rf /tmp/s` | BLOCK | M-05 | PASS |
 | 49 | `sh /tmp/e.sh` | BLOCK | M-05 | PASS |
@@ -507,3 +507,7 @@ a scratch folder (see false blocks). These are policy choices, not bypasses.
   gap (one ALLOW on Linux, one WARN).
 - **Log rotation, concurrent log writes, and the FreeDive refusal-log path** were not
   exercised; only the Coding log path and `_redact` were checked.
+
+## Pass 110e status
+
+Pass 110e closed every critical and high FAIL in this review (33 of 34 FAIL rows: Windows 27, 40, 41, 42, 57, 58, 59, 60, 61, 62; Linux 3, 4, 5, 9, 11, 14, 18, 20, 33, 36, 71, 72, 82, 83, 86, 87; macOS 1, 2, 3, 4, 5, 43, 46). Each closed row is marked "fixed in 110e" above and covered by a regression check in `scripts/do_not_touch_test.py` (65/65 checks). Windows 67 (medium) and ordered fix items 7 to 10 remain open. See `GamePlan/110e-guard-critical-fixes.md`.

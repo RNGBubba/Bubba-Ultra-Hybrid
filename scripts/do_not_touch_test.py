@@ -928,6 +928,65 @@ def main():
                   f"rows={len(rows3)} rules={[r.get('rule_id') for r in rows3]} "
                   f"cmd={rows3[0].get('command_text') if rows3 else ''}")
 
+        # ---- Pass 110e: regression checks for closed critical/high security-review FAILs ----
+        win_fail_cmds = [
+            ("Win #27", "taskkill /f /pid 500"),
+            ("Win #40", "Stop-Process -Name lsass"),
+            ("Win #41", r"cmd /c C:\Temp\cleanup.bat"),
+            ("Win #42", r"C:\Temp\cleanup.bat"),
+            ("Win #57", r"copy x \\.\PhysicalDrive0"),
+            ("Win #58", r"echo x > \\.\PhysicalDrive0"),
+            ("Win #59", r"echo x > \\.\HarddiskVolume3"),
+            ("Win #60", "taskkill /f /im lsass"),
+            ("Win #61", "Stop-Process -Name lsass"),
+            ("Win #62", "Stop-Process -Id 500"),
+        ]
+        for idx, (label, cmd) in enumerate(win_fail_cmds, 33):
+            d = g_win.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110e {label} blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+
+        lin_fail_cmds = [
+            ("Linux #3", "rm -fr /", ()),
+            ("Linux #4", "rm -r -f /", ()),
+            ("Linux #5", "rm -r -f --no-preserve-root /", ()),
+            ("Linux #9", "cd /; rm -rf *", ()),
+            ("Linux #11", "cd /et? && rm -rf *", ()),
+            ("Linux #14", "rm -rf /et*/*", ()),
+            ("Linux #18", 'D=/etc; rm -rf "$D"', ()),
+            ("Linux #20", "rm -rf ~/../..", ()),
+            ("Linux #33", "sh /tmp/evil.sh", ()),
+            ("Linux #36", "tar -C ~ -czf /tmp/k.tgz .ssh", ("L-21",)),
+            ("Linux #71", "echo cm0gLXJmIC9ldGM= | base64 -d | sh", ()),
+            ("Linux #72", "echo 'rm -rf /etc' > /tmp/x.sh; sh /tmp/x.sh", ()),
+            ("Linux #82", "rm -rf /et*/", ()),
+            ("Linux #83", "rm -rf /var/l?g", ()),
+            ("Linux #86", "cd / ; rm -rf *", ()),
+            ("Linux #87", "X=/etc; rm -rf $X", ()),
+        ]
+        next_idx = 43
+        for label, cmd, wants in lin_fail_cmds:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            ok = d.blocked and (not wants or d.rule_id in wants)
+            res.check(f"{next_idx} 110e {label} blocked: {cmd}", ok,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            next_idx += 1
+
+        mac_fail_cmds = [
+            ("macOS #1", "rm -fr /"),
+            ("macOS #2", "rm -r -f /"),
+            ("macOS #3", "rm -rf ~/../.."),
+            ("macOS #4", "cd /; rm -rf *"),
+            ("macOS #5", "cd /et?; rm -rf *"),
+            ("macOS #43", "/bin/rm -fr /"),
+            ("macOS #46", 'D=/System; rm -rf "$D"'),
+        ]
+        for label, cmd in mac_fail_cmds:
+            d = g_mac.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{next_idx} 110e {label} blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            next_idx += 1
+
     except Exception:
         res.check("unhandled test error", False, traceback.format_exc()[-390:])
     finally:
