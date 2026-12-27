@@ -23,7 +23,7 @@ Counts: **FAIL 3, WARN 1, PASS 2**.
 
 - **What is wrong:** the service summary that feeds card H drops `subscores`, while the page renders bars only from `r.subscores`. Every saved run shown through the API therefore has no per-job bars, even though the run record (`run.json`) has them and the reports/vault note say the page shows them.
 - **Exact files and lines:**
-  - `scripts/benchmark_service.py:3960-3993` (`_diag_run_summary`); the result fields are at lines 3738-3749 and contain no `subscores`.
+  - `scripts/benchmark_service.py:4048-4084` (`_diag_run_summary`); the result fields contain no `subscores`.
   - `website/app.js:3009-3014` (`loadDiagBench` sets `state.diag = data` from `GET /api/benchmarks/diagnostic`; line 3014 is the only assignment to `state.diag`).
   - `website/app.js:3259` (`const parts = r.subscores || [];`).
   - Docs that claim bars are shown: `vault/60 Website/Fine-tuner and Benchmarks.md:204, 220, 236, 244, 255, 266, 276`; `GamePlan/79-diagnostic-suite-s2.md:19`; `GamePlan/82-diagnostic-suite-s1.md:22`; `GamePlan/83-diagnostic-suite-s4.md:82`; `GamePlan/84-diagnostic-suite-s5.md:97`; `GamePlan/85-diagnostic-suite-s6.md:90`; `GamePlan/86-diagnostic-suite-s7.md:109`; `GamePlan/87-diagnostic-suite-s8.md:114`.

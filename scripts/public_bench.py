@@ -21,6 +21,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import public_suites as ps  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SCORER_VERSION = "pb72-1"
 REFERENCE_FETCHED = "2026-12-25"
@@ -379,7 +382,10 @@ CHART_NOTES = [
 
 
 def benchmark_by_id(bench_id):
-    b = BENCH_BY_ID.get(str(bench_id or "").strip())
+    key = str(bench_id or "").strip()
+    b = BENCH_BY_ID.get(key)
+    if not b and ps.is_suite(key):
+        b = ps.suite_by_id(key)
     if not b:
         raise ValueError(f"unknown public benchmark {bench_id!r}")
     return b
@@ -441,6 +447,8 @@ def dataset_status(data_dir):
             "source_url": (man or {}).get("source_url") or "",
             "files": sorted(files.keys()),
         }
+    # Pass 116: the three public-style suites have their own catalog and status shape.
+    out.update(ps.dataset_status(data_dir))
     return out
 
 
@@ -463,6 +471,10 @@ def reference_payload(root, data_dir):
         })
     return {"fetched": REFERENCE_FETCHED, "scorer_version": SCORER_VERSION,
             "models": MODELS, "sources": SOURCES, "benchmarks": benches,
+            "suites": ps.suite_payload(root, data_dir),
+            "suite_note": ("Three public-style suites are our own builds of public formats (LiveCodeBench-style coding, "
+                           "BFCL-style tool calling, long-context 8k to 256k). They use the code scorer, are not official "
+                           "leaderboard runs, and state their sample size, cut-off dates, spec version and limits."),
             "notes": list(CHART_NOTES), "mode_notes": {"qwen": MODE_NOTE_QWEN35, "ornith": MODE_NOTE_ORNITH}}
 
 
@@ -485,6 +497,8 @@ def load_items(bench_id, data_dir):
     bench = benchmark_by_id(bench_id)
     if not bench.get("runnable"):
         raise ValueError(f"{bench['title']} cannot run on this PC: {bench.get('reason')}")
+    if ps.is_suite(bench_id):
+        return ps.load_items(bench_id, data_dir)
     d = Path(data_dir) / bench_id
     if bench_id == "gpqa_diamond":
         path = d / "gpqa_diamond.csv"
@@ -553,6 +567,8 @@ def load_items(bench_id, data_dir):
 
 def sample_items(bench_id, items, size, seed=QUICK_SEED):
     """Full keeps every item. Quick takes a fixed-seed sample of quick_n items and marks it as a sample."""
+    if ps.is_suite(bench_id):
+        return ps.sample_items(bench_id, items, size, seed=seed)
     bench = benchmark_by_id(bench_id)
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
@@ -576,11 +592,15 @@ def sample_items(bench_id, items, size, seed=QUICK_SEED):
 # ---------------------------------------------------------------------------
 
 def max_tokens_for(bench_id):
+    if ps.is_suite(bench_id):
+        return ps.max_tokens_for(bench_id)
     return 4096 if bench_id == "ifeval" else 8192
 
 
 def build_messages(bench_id, item):
     """Prompt for one item. Multiple choice and math use the answer-format line from the Qwen model card."""
+    if ps.is_suite(bench_id):
+        return ps.build_messages(bench_id, item)
     bench = benchmark_by_id(bench_id)
     if bench_id == "ifeval":
         return [{"role": "user", "content": item["prompt"]}]
@@ -725,6 +745,8 @@ def score_ifeval_item(item, response, root):
 
 def score_item(bench_id, item, response, root):
     """Score one reply. Returns (correct, detail) where detail is optional extra data."""
+    if ps.is_suite(bench_id):
+        return ps.score_item(bench_id, item, response, root)
     if bench_id == "ifeval":
         ok, per = score_ifeval_item(item, response, root)
         return ok, {"instruction_checks": per}
@@ -1023,6 +1045,8 @@ def render_public_markdown(rec):
                      "each mode ran in order with an unload and a GPU-clear check between modes.")
     if extra:
         lines[tail:tail] = extra
+    if ps.is_suite(rec.get("benchmark")):
+        lines = lines[:tail] + ps.render_suite_markdown(rec) + lines[tail:]
     results = rec.get("results") or sweep_results(rec)
     if results:
         lines += ["## Results per mode", "",

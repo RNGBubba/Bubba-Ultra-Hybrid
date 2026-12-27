@@ -1,0 +1,9 @@
+{
+  "generator": "longctx-gen-1",
+  "seed": 20261227,
+  "windows": [8192, 32768, 131072, 262144],
+  "per_window": 4,
+  "quick_per_window": 2,
+  "families": ["recall", "accuracy"],
+  "token_estimate": "about 0.75 English words per token; real prompt tokens come from llama-server timings"
+}

@@ -4097,7 +4097,13 @@ function pbFmt(value, digits = 1) {
 
 function pbBench(id) {
   const list = (state.pb && state.pb.reference && state.pb.reference.benchmarks) || [];
-  return list.find(b => b.id === id) || null;
+  const found = list.find(b => b.id === id);
+  if (found) return found;
+  return pbSuites().find(b => b.id === id) || null;
+}
+
+function pbSuites() {
+  return (state.pb && state.pb.reference && state.pb.reference.suites) || [];
 }
 
 function pbRunById(runId) {
@@ -4213,6 +4219,12 @@ function renderPublicPick() {
     const avail = benches.filter(b => b.runnable && b.data_present);
     runSel.append(el('option', { value: 'all' }, 'All benchmarks (one after another)'));
     for (const b of avail) runSel.append(el('option', { value: b.id }, `${b.title} (${b.items} items)`));
+    const suites = pbSuites().filter(x => x.runnable && x.data_present);
+    if (suites.length) {
+      const og = el('optgroup', { label: 'Public-style suites (our own, not official leaderboards)' });
+      for (const b of suites) og.append(el('option', { value: b.id }, `${b.title} (${b.items} items)`));
+      runSel.append(og);
+    }
     if (!avail.length) runSel.append(el('option', { value: '' }, 'No runnable dataset on disk yet'));
     if (prev === 'all') runSel.value = 'all';
     else if (prev && avail.some(b => b.id === prev)) runSel.value = prev;
@@ -4610,6 +4622,27 @@ function renderPublicRuns() {
     item.append(el('div', { class: 'pb-run-meta' }, `items done ${run.items_done || 0} of ${run.items_total || 0}`
       + (run.label ? ` | label: ${run.label}` : '') + (sample.is_sample ? ' | Quick sample: not leaderboard comparable' : ' | full set')));
     item.append(el('div', { class: 'pb-run-meta' }, `scorer ${(run.scorer || {}).name || ''} (${(run.scorer || {}).version || ''}), commit ${run.project_commit || ''}, dataset revision ${(run.dataset || {}).revision || ''}, thinking on, temperature 0, seed 42`));
+    const sm = run.suite_summary || null;
+    if (run.public_suite && sm) {
+      if (sm.type === 'livecodebench_style') {
+        item.append(el('div', { class: 'pb-run-meta pb-run-suite' },
+          `pass@1: ${sm.pass_at_1} (${sm.pass_at_1_pct}%) over ${sm.problems} problems; per-problem pass@1 is in run.md`));
+      } else if (sm.type === 'bfcl_style') {
+        const cats = Object.entries(sm.category_accuracy || {}).map(([k, v]) => `${k} ${v}%`).join(', ');
+        item.append(el('div', { class: 'pb-run-meta pb-run-suite' },
+          `BFCL-style categories: ${cats} | covered overall ${sm.covered_overall}% (V4 weights renormalised over covered segments; not an official BFCL V4 score)`));
+      } else if (sm.type === 'longctx_style') {
+        const wins = Object.entries(sm.windows || {}).map(([k, w]) =>
+          `${k} accuracy ${w.accuracy_pct}% (recall ${w.recall_pct}%, choice ${w.accuracy_choice_pct}%), output ${w.output_tokens_per_second === null || w.output_tokens_per_second === undefined ? 'n/a' : w.output_tokens_per_second} tok/s`).join(' | ');
+        item.append(el('div', { class: 'pb-run-meta pb-run-suite' },
+          `Accuracy and speed per window (reported separately): ${wins}`));
+      }
+    }
+    if (run.public_suite) {
+      item.append(el('div', { class: 'pb-run-meta pb-run-suite-limits' },
+        `public-style suite, not an official leaderboard run | mirrors: ${run.spec_version || ''} | limits: ${run.suite_limits || ''}`
+        + ((run.suite_sources || []).length ? ' | sources: ' + run.suite_sources.join(' ; ') : '')));
+    }
     if (st === 'stopped' || st === 'failed' || st === 'paused') {
       const btn = el('button', { class: 'btn btn-ghost btn-sm pb-resume', type: 'button' }, 'Resume this run');
       btn.addEventListener('click', () => startPublicRun(run.run_id));
@@ -4809,6 +4842,15 @@ function updatePublicRunNote() {
       }
     } else if (!b) {
       note.textContent = '';
+    } else if (b.public_suite) {
+      const n = size === 'full' ? b.items : Math.min(Number(b.quick_n || 100), Number(b.items || 0));
+      const est = size === 'full' ? b.estimate_full : b.estimate_quick;
+      note.textContent = `${b.title}: public-style suite (our own build of a public format, not an official leaderboard run). `
+        + (size === 'full' ? `Full set: all ${n} of ${b.items} items. ` : `Quick sample: ${n} of ${b.items} items, fixed seed 20261225. `)
+        + `Time estimate before start: ${est}. Mirrors: ${b.spec_version}. `
+        + `Limits: ${b.limits} `
+        + `Help: ${b.help} | Data: ${b.data_note} | Source: ${b.source_label}`
+        + ((b.source_urls || []).length ? ' | ' + b.source_urls.join(' ; ') : '');
     } else if (!b.runnable) {
       note.textContent = b.title + ' cannot run on this PC: ' + (b.reason || '');
     } else if (!b.data_present) {

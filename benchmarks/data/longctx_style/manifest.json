@@ -1,0 +1,23 @@
+{
+  "benchmark": "longctx_style",
+  "title": "Long-context recall and accuracy (8k to 256k)",
+  "source_url": "https://github.com/NVIDIA/RULER",
+  "source_urls": [
+    "https://github.com/NVIDIA/RULER",
+    "https://arxiv.org/abs/2404.06654",
+    "https://github.com/THUDM/LongBench"
+  ],
+  "retrieval": "Synthetic items generated from spec.json at load time with a fixed seed; same task family at 8k, 32k, 128k and 256k",
+  "revision": "longctx-gen-1",
+  "licence": "CC0-1.0 (this project's own synthetic generator)",
+  "item_count": 16,
+  "quick_item_count": 8,
+  "offline_sample": true,
+  "downloaded": "2026-12-27",
+  "files": {
+    "spec.json": {
+      "sha256": "968162049e7c3ed90d85e3fd1e459c1e27a778efc49d4e34b46f4232e814eb3c",
+      "bytes": 290
+    }
+  }
+}

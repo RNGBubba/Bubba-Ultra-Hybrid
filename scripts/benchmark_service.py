@@ -36,6 +36,8 @@ import bubba_paths as bp  # noqa: E402
 import diagnostic_bench as dg  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import public_bench as pb  # noqa: E402
+import public_suites as ps  # noqa: E402
+import public_suites as ps  # noqa: E402
 import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
 
@@ -3172,6 +3174,16 @@ class BenchmarkService:
             b["measured"] = m.get("model_only")
             b["measured_configs"] = {"full_stack": m.get("full_stack"), "model_only": m.get("model_only")}
             b["measured_modes"] = pb.pick_measured_by_mode(runs, b["id"])
+        for b in ref.get("suites") or []:
+            b["measured"] = pb.pick_measured(runs, b["id"], "model_only")
+            b["measured_configs"] = {"full_stack": pb.pick_measured(runs, b["id"], "full_stack"),
+                                     "model_only": b["measured"]}
+            b["measured_modes"] = pb.pick_measured_by_mode(runs, b["id"])
+        for b in ref.get("suites") or []:
+            b["measured"] = pb.pick_measured(runs, b["id"], "model_only")
+            b["measured_configs"] = {"full_stack": pb.pick_measured(runs, b["id"], "full_stack"),
+                                     "model_only": b["measured"]}
+            b["measured_modes"] = pb.pick_measured_by_mode(runs, b["id"])
         wait = self.gpu_wait_state()
         defs = self.mode_defs()
         modes = []
@@ -3452,7 +3464,9 @@ class BenchmarkService:
                          "chat_template_kwargs": {"enable_thinking": True}},
             "settings": settings, "prompt_style": prompt_style,
             "context": {"sent": None, "note": ctx_note},
-            "scorer": {"name": scorer_name, "version": pb.SCORER_VERSION, "official": True,
+            "scorer": {"name": scorer_name,
+                       "version": ps.VERSION if ps.is_suite(bench_id) else pb.SCORER_VERSION,
+                       "official": not ps.is_suite(bench_id),
                        "note": bench.get("scoring") or ""},
             "project_commit": self._git_commit(),
             "dataset": {"revision": dstat.get("revision") or "", "manifest_sha256": man_sha,
@@ -5738,6 +5752,10 @@ class BenchmarkService:
                 mode = m_txt.upper()
             else:
                 raise ValueError(f"mode must be A, B, C or D for a full stack run, got {raw_mode!r}")
+            if mode == "all" and ps.is_suite(bench_id):
+                raise ValueError("public-style suites run one mode at a time; pick Model only or one serving mode")
+            if mode == "all" and ps.is_suite(bench_id):
+                raise ValueError("public-style suites run one mode at a time; pick Model only or one serving mode")
             if mode == "all":
                 mode_def = None
                 model = "all four modes"
@@ -5870,7 +5888,9 @@ class BenchmarkService:
         except Exception:
             man_sha = ""
         fresh_items = [it for it in picked if it["id"] not in done_ids]
-        if bench_id == "ifeval":
+        if ps.is_suite(bench_id):
+            scorer_name = ps.suite_by_id(bench_id).get("scorer_name") or "public-style suite scorer"
+        elif bench_id == "ifeval":
             scorer_name = "IFEval official strict prompt-level accuracy (google-research instruction_following_eval)"
         elif bench_id.startswith("hmmt_"):
             scorer_name = "HMMT boxed final answer match"
@@ -5933,7 +5953,9 @@ class BenchmarkService:
             "settings": settings,
             "prompt_style": prompt_style,
             "context": {"sent": None, "note": ctx_note},
-            "scorer": {"name": scorer_name, "version": pb.SCORER_VERSION, "official": True,
+            "scorer": {"name": scorer_name,
+                       "version": ps.VERSION if ps.is_suite(bench_id) else pb.SCORER_VERSION,
+                       "official": not ps.is_suite(bench_id),
                        "note": bench.get("scoring") or ""},
             "project_commit": self._git_commit(),
             "dataset": {"revision": dstat.get("revision") or "", "manifest_sha256": man_sha,
@@ -5949,6 +5971,14 @@ class BenchmarkService:
             "responses_file": str(run_dir / "responses.jsonl"), "progress_file": str(run_dir / "progress.json"),
             "elapsed_s": None, "timings": [],
         }
+        if ps.is_suite(bench_id):
+            sdef = ps.suite_by_id(bench_id)
+            record["public_suite"] = True
+            record["spec_version"] = sdef.get("spec_version") or ""
+            record["suite_limits"] = sdef.get("limits") or ""
+            record["suite_help"] = sdef.get("help") or ""
+            record["suite_sources"] = list(sdef.get("source_urls") or [])
+            record["sample"]["note"] = sdef.get("data_note") or ""
         test_title = f"{bench['title']} ({pb.size_label(size)}, {len(picked)} items)"
         prog = RunProgress(run_dir, run_id, "public_bench", len(picked), 1, modes=[], mode=(mode if full_stack else ""),
                            dry_run=False, model=model, label=label,
@@ -5986,14 +6016,49 @@ class BenchmarkService:
                 for it in fresh_items:
                     self._check_cancel()
                     self._public_control_point(run_id)
-                    messages = pb.build_messages(bench_id, it)
                     row_stack = None
-                    if full_stack:
-                        content, elapsed_ms, row_stack = self._public_stack_chat(
-                            model, messages, bench_max, record["timings"], mode, f"public-bench-{run_id}")
+                    tm_fields = {}
+                    if ps.is_suite(bench_id) and str(it.get("category") or "") == "multi_turn_chain":
+                        # BFCL-style multi-turn chain: one chat call per turn, calls replayed on the item backend.
+                        per_turn = []
+                        history = []
+                        elapsed_ms = 0
+                        answer_parts = []
+                        for ti, turn in enumerate(it.get("turns") or []):
+                            tmsgs = ps.bfcl_turn_messages(it, ti, history)
+                            if full_stack:
+                                tcontent, tms, row_stack = self._public_stack_chat(
+                                    model, tmsgs, bench_max, record["timings"], mode,
+                                    f"public-bench-{run_id}-turn{ti + 1}")
+                            else:
+                                tcontent, tms, _tm = self._public_chat(
+                                    model, tmsgs, bench_max, record["timings"])
+                            elapsed_ms += int(tms or 0)
+                            calls, how = ps.bfcl_parse_calls(tcontent)
+                            replay = ps.bfcl_replay_calls(it, calls)
+                            per_turn.append({"calls": calls, "parse": how})
+                            history.append({"turn": ti + 1, "user": turn.get("user"),
+                                            "reply": str(tcontent)[:1200], "executed": replay})
+                            answer_parts.append({"turn": ti + 1, "reply": str(tcontent)[:1200]})
+                        ok, detail = ps.score_item(bench_id, it, per_turn, self.root)
+                        content = json.dumps(answer_parts, ensure_ascii=False)
                     else:
-                        content, elapsed_ms, _tm = self._public_chat(model, messages, bench_max, record["timings"])
-                    ok, detail = pb.score_item(bench_id, it, content, self.root)
+                        messages = pb.build_messages(bench_id, it)
+                        if full_stack:
+                            content, elapsed_ms, row_stack = self._public_stack_chat(
+                                model, messages, bench_max, record["timings"], mode, f"public-bench-{run_id}")
+                        else:
+                            content, elapsed_ms, _tm = self._public_chat(
+                                model, messages, bench_max, record["timings"])
+                            if isinstance(_tm, dict):
+                                tm_fields = {
+                                    "prompt_tokens": _tm.get("prompt_n"),
+                                    "predicted_tokens": _tm.get("predicted_n"),
+                                    "prompt_per_second": _tm.get("prompt_per_second"),
+                                    "predicted_per_second": _tm.get("predicted_per_second"),
+                                }
+                                tm_fields = {k: v for k, v in tm_fields.items() if v is not None}
+                        ok, detail = pb.score_item(bench_id, it, content, self.root)
                     done += 1
                     correct += 1 if ok else 0
                     row = {"item_no": done, "item_id": it["id"], "correct": bool(ok),
@@ -6001,6 +6066,8 @@ class BenchmarkService:
                            "configuration": configuration, "mode": mode if full_stack else ""}
                     if row_stack is not None:
                         row["stack"] = row_stack
+                    if tm_fields:
+                        row.update(tm_fields)
                     row.update(detail or {})
                     resp_f.write(json.dumps(row, ensure_ascii=False) + "\n")
                     resp_f.flush()
@@ -6027,6 +6094,22 @@ class BenchmarkService:
             record["state"] = "complete"
             record["score"] = round(100.0 * correct / max(1, len(picked)), 2)
             record["error"] = None
+            if ps.is_suite(bench_id):
+                rows_sum = []
+                try:
+                    with open(responses_path, "r", encoding="utf-8") as f:
+                        for line in f:
+                            if line.strip():
+                                rows_sum.append(json.loads(line))
+                except Exception:
+                    rows_sum = []
+                record["suite_summary"] = ps.summarize_run(bench_id, picked, rows_sum, record)
+                record["speed"] = {
+                    "available": bool(any(isinstance(r.get("predicted_per_second"), (int, float))
+                                          for r in rows_sum)),
+                    "note": ("Tokens per second comes from llama-server timings and is reported separately "
+                             "from accuracy. A full stack run has no llama-server timings."),
+                }
             record["updated"] = now_iso()
             record["elapsed_s"] = round(time.perf_counter() - t0, 3)
             self._save_public_run(run_dir, record)

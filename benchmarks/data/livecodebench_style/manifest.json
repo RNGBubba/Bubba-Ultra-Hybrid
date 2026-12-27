@@ -1,0 +1,27 @@
+{
+  "benchmark": "livecodebench_style",
+  "title": "LiveCodeBench-style coding",
+  "source_url": "https://github.com/LiveCodeBench/LiveCodeBench",
+  "source_urls": [
+    "https://github.com/LiveCodeBench/LiveCodeBench",
+    "https://github.com/LiveCodeBench/LiveCodeBench/blob/main/lcb_runner/evaluation/compute_scores.py",
+    "https://huggingface.co/datasets/livecodebench/code_generation_lite"
+  ],
+  "retrieval": "Offline sample of 8 hand-made contest-style problems with hidden tests; official release_v6 data is download-only via scripts/fetch_public_benchmarks.py --only livecodebench_style",
+  "revision": "0fe84c3912ea0c4d4a78037083943e8f0c4dd505",
+  "licence": "MIT (LiveCodeBench harness); problem data download-only",
+  "item_count": 8,
+  "offline_sample": true,
+  "official_downloaded": false,
+  "window": [
+    "2023-05-01",
+    "2025-04-30"
+  ],
+  "downloaded": "2026-12-27",
+  "files": {
+    "sample.json": {
+      "sha256": "eee9a7946359f305e6e1316ac531faf5833677691fe97451494fd26a5e10f70b",
+      "bytes": 6234
+    }
+  }
+}

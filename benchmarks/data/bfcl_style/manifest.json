@@ -1,0 +1,23 @@
+{
+  "benchmark": "bfcl_style",
+  "title": "BFCL-style tool calling",
+  "source_url": "https://github.com/ShishirPatil/gorilla/tree/main/berkeley-function-call-leaderboard",
+  "source_urls": [
+    "https://github.com/ShishirPatil/gorilla/tree/main/berkeley-function-call-leaderboard",
+    "https://github.com/ShishirPatil/gorilla/blob/main/berkeley-function-call-leaderboard/CHANGELOG.md",
+    "https://raw.githubusercontent.com/mlresearch/v267/main/assets/patil25a/patil25a.pdf"
+  ],
+  "retrieval": "Offline sample of 12 hand-made items (4 multiple-choice tool choice, 4 single-turn, 4 multi-turn chains); official BFCL V4 data is not shipped",
+  "revision": "bfcl-v4-sample-1",
+  "spec_version": "BFCL V4 (2025-07-17 release, 22 scoring categories)",
+  "licence": "Own sample (CC0-1.0); BFCL repo Apache-2.0",
+  "item_count": 12,
+  "offline_sample": true,
+  "downloaded": "2026-12-27",
+  "files": {
+    "sample.json": {
+      "sha256": "6e4dfd04d0d3bdfb51f51a14cd86fac7479918830fbff7eba74601c09c542001",
+      "bytes": 9797
+    }
+  }
+}

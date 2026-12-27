@@ -21,6 +21,9 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import public_suites as ps  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "benchmarks" / "data"
 VENDOR_DIR = ROOT / "benchmarks" / "vendor"
@@ -44,6 +47,9 @@ PIN = {
                      "licence": "CC BY 4.0", "file": "dataset.zip"},
     "ifeval_scorer": {"repo": "google-research/google-research",
                       "sha": "e6890f85757dd84e27ca6df2dd30651dafad28e0"},
+    "livecodebench_style": {"repo": "livecodebench/code_generation_lite",
+                             "sha": "0fe84c3912ea0c4d4a78037083943e8f0c4dd505",
+                             "licence": "MIT (LiveCodeBench harness); problem data download-only"},
 }
 
 
@@ -392,7 +398,60 @@ def build_gpqa(force):
     print("OK gpqa_diamond", len(rows), file_entry(zdata))
 
 
+def build_livecodebench_style(force):
+    """Download official LiveCodeBench code_generation_lite release_v6 files at a pinned revision.
+
+    The problem data is download-only (fair-use contest statements), so nothing official ships here.
+    The shipped hand-made sample stays in sample.json; official.jsonl is the downloaded set and the
+    loader prefers it. Run: python -B scripts/fetch_public_benchmarks.py --only livecodebench_style
+    """
+    out = DATA_DIR / "livecodebench_style"
+    pin = PIN["livecodebench_style"]
+    out.mkdir(parents=True, exist_ok=True)
+    man_path = out / "manifest.json"
+    old = json.loads(man_path.read_text(encoding="utf-8")) if man_path.is_file() else {}
+    official = out / "official.jsonl"
+    if official.is_file() and not force and old.get("official_downloaded") is True:
+        print("SKIP livecodebench_style official (already downloaded)")
+        return
+    hf_sha(pin["repo"], pin["sha"])
+    names = ["test.jsonl", "test2.jsonl", "test3.jsonl", "test4.jsonl", "test5.jsonl", "test6.jsonl"]
+    rows = []
+    files = {}
+    for n in names:
+        raw, url = hf_file(pin["repo"], pin["sha"], n)
+        files[n] = file_entry(raw)
+        for line in raw.decode("utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(row, dict):
+                rows.append(ps.official_livecodebench_to_item(row, len(rows) + 1))
+    data = ("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n").encode("utf-8")
+    official.write_bytes(data)
+    files["official.jsonl"] = file_entry(data)
+    sample_path = out / "sample.json"
+    if sample_path.is_file():
+        files["sample.json"] = file_entry(sample_path.read_bytes())
+    man = {
+        "benchmark": "livecodebench_style", "title": "LiveCodeBench-style coding",
+        "source_url": "https://github.com/LiveCodeBench/LiveCodeBench",
+        "source_urls": ps.source_urls("livecodebench_style"),
+        "retrieval": "official code_generation_lite release_v6 files from the pinned Hugging Face revision, decoded into official.jsonl; sample.json stays as the offline fallback",
+        "revision": pin["sha"], "licence": pin["licence"],
+        "item_count": len(rows), "official_downloaded": True, "offline_sample": True,
+        "downloaded": TODAY, "files": files,
+    }
+    write_json(man_path, man)
+    print("OK livecodebench_style official", len(rows), file_entry(data))
+
+
 BUILDERS = {
+    "livecodebench_style": build_livecodebench_style,
     "mmlu_pro": build_mmlu_pro,
     "mmlu_redux": build_mmlu_redux,
     "supergpqa": build_supergpqa,

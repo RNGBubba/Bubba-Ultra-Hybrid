@@ -1,0 +1,148 @@
+[
+  {
+    "id": "bfcl-style-mc-001",
+    "category": "multiple_choice",
+    "request": "What is the weather in Paris right now?",
+    "tools": [
+      {"name": "get_weather", "description": "Get the current weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}, "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}}, "required": ["city"]}},
+      {"name": "get_time", "description": "Get the current time in a timezone.", "parameters": {"type": "object", "properties": {"timezone": {"type": "string"}}, "required": ["timezone"]}},
+      {"name": "book_flight", "description": "Book a flight.", "parameters": {"type": "object", "properties": {"from_city": {"type": "string"}, "to_city": {"type": "string"}}, "required": ["from_city", "to_city"]}},
+      {"name": "search_web", "description": "Search the web for a query.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}
+    ],
+    "choices": ["get_weather", "get_time", "book_flight", "search_web"],
+    "answer_index": 0
+  },
+  {
+    "id": "bfcl-style-mc-002",
+    "category": "multiple_choice",
+    "request": "Send an email to sam@example.com about tomorrow's meeting.",
+    "tools": [
+      {"name": "send_email", "description": "Send an email message.", "parameters": {"type": "object", "properties": {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}}, "required": ["to", "subject"]}},
+      {"name": "add_event", "description": "Add a calendar event.", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "date": {"type": "string"}}, "required": ["title", "date"]}},
+      {"name": "search_contacts", "description": "Find a contact by name.", "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+      {"name": "delete_file", "description": "Delete a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}
+    ],
+    "choices": ["search_contacts", "send_email", "delete_file", "add_event"],
+    "answer_index": 1
+  },
+  {
+    "id": "bfcl-style-mc-003",
+    "category": "multiple_choice",
+    "request": "Add 17 and 25 for me.",
+    "tools": [
+      {"name": "translate_text", "description": "Translate text between languages.", "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "target": {"type": "string"}}, "required": ["text", "target"]}},
+      {"name": "add_numbers", "description": "Add two numbers.", "parameters": {"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}}, "required": ["a", "b"]}},
+      {"name": "get_time", "description": "Get the current time.", "parameters": {"type": "object", "properties": {"timezone": {"type": "string"}}, "required": ["timezone"]}},
+      {"name": "search_web", "description": "Search the web.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}
+    ],
+    "choices": ["translate_text", "get_time", "add_numbers", "search_web"],
+    "answer_index": 2
+  },
+  {
+    "id": "bfcl-style-mc-004",
+    "category": "multiple_choice",
+    "request": "Translate the word hello to Spanish.",
+    "tools": [
+      {"name": "get_weather", "description": "Get the weather.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}},
+      {"name": "add_numbers", "description": "Add two numbers.", "parameters": {"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}}, "required": ["a", "b"]}},
+      {"name": "send_email", "description": "Send an email.", "parameters": {"type": "object", "properties": {"to": {"type": "string"}}, "required": ["to"]}},
+      {"name": "translate_text", "description": "Translate text between languages.", "parameters": {"type": "object", "properties": {"text": {"type": "string"}, "target": {"type": "string"}}, "required": ["text", "target"]}}
+    ],
+    "choices": ["translate_text", "translate_text_old", "get_weather", "send_email"],
+    "answer_index": 0
+  },
+  {
+    "id": "bfcl-style-st-001",
+    "category": "single_turn",
+    "request": "What is the weather in Paris in celsius?",
+    "tools": [
+      {"name": "get_weather", "description": "Get the current weather for a city.", "parameters": {"type": "object", "properties": {"city": {"type": "string"}, "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}}, "required": ["city"]}}
+    ],
+    "possible_answer": [{"name": "get_weather", "arguments": {"city": ["Paris"], "unit": ["celsius"]}}]
+  },
+  {
+    "id": "bfcl-style-st-002",
+    "category": "single_turn",
+    "request": "Add 17 and 25.",
+    "tools": [
+      {"name": "add_numbers", "description": "Add two integers.", "parameters": {"type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}}, "required": ["a", "b"]}}
+    ],
+    "possible_answer": [{"name": "add_numbers", "arguments": {"a": [17], "b": [25]}}]
+  },
+  {
+    "id": "bfcl-style-st-003",
+    "category": "single_turn",
+    "request": "Email sam@example.com with the subject Meeting and the body See you at three.",
+    "tools": [
+      {"name": "send_email", "description": "Send an email.", "parameters": {"type": "object", "properties": {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}}, "required": ["to", "subject", "body"]}}
+    ],
+    "possible_answer": [{"name": "send_email", "arguments": {"to": ["sam@example.com"], "subject": ["Meeting"], "body": ["See you at three."]}}]
+  },
+  {
+    "id": "bfcl-style-st-004",
+    "category": "single_turn",
+    "request": "Search the web for python release notes and show 5 results.",
+    "tools": [
+      {"name": "search_web", "description": "Search the web for a query.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["query"]}}
+    ],
+    "possible_answer": [{"name": "search_web", "arguments": {"query": ["python release notes"], "limit": [5]}}]
+  },
+  {
+    "id": "bfcl-style-mt-001",
+    "category": "multi_turn_chain",
+    "request": "Keep my shopping list up to date.",
+    "tools": [
+      {"name": "add_item", "description": "Add an item to the list.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}},
+      {"name": "remove_item", "description": "Remove an item from the list.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}}
+    ],
+    "backend": {"initial": {"items": []}, "functions": {"add_item": {"state": "items", "op": "append", "params": ["item"]}, "remove_item": {"state": "items", "op": "remove", "params": ["item"]}}},
+    "turns": [
+      {"user": "Add milk to my list.", "gt_calls": [{"name": "add_item", "arguments": {"item": "milk"}}]},
+      {"user": "Also add eggs.", "gt_calls": [{"name": "add_item", "arguments": {"item": "eggs"}}]},
+      {"user": "Remove milk.", "gt_calls": [{"name": "remove_item", "arguments": {"item": "milk"}}]}
+    ]
+  },
+  {
+    "id": "bfcl-style-mt-002",
+    "category": "multi_turn_chain",
+    "request": "Set up my account name.",
+    "tools": [
+      {"name": "set_name", "description": "Set the account display name.", "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
+    ],
+    "backend": {"initial": {"name": ""}, "functions": {"set_name": {"state": "name", "op": "set", "params": ["name"]}}},
+    "turns": [
+      {"user": "Set my name to ada.", "gt_calls": [{"name": "set_name", "arguments": {"name": "ada"}}]},
+      {"user": "Change it to grace.", "gt_calls": [{"name": "set_name", "arguments": {"name": "grace"}}]}
+    ]
+  },
+  {
+    "id": "bfcl-style-mt-003",
+    "category": "multi_turn_chain",
+    "request": "Manage my reading list.",
+    "tools": [
+      {"name": "add_item", "description": "Add a book to the list.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}},
+      {"name": "remove_item", "description": "Remove a book from the list.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}}
+    ],
+    "backend": {"initial": {"items": []}, "functions": {"add_item": {"state": "items", "op": "append", "params": ["item"]}, "remove_item": {"state": "items", "op": "remove", "params": ["item"]}}},
+    "turns": [
+      {"user": "Add dune to my reading list.", "gt_calls": [{"name": "add_item", "arguments": {"item": "dune"}}]},
+      {"user": "Add foundation too.", "gt_calls": [{"name": "add_item", "arguments": {"item": "foundation"}}]},
+      {"user": "Remove dune.", "gt_calls": [{"name": "remove_item", "arguments": {"item": "dune"}}]}
+    ]
+  },
+  {
+    "id": "bfcl-style-mt-004",
+    "category": "multi_turn_chain",
+    "request": "Manage my errands list.",
+    "tools": [
+      {"name": "add_item", "description": "Add an errand.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}},
+      {"name": "remove_item", "description": "Remove an errand.", "parameters": {"type": "object", "properties": {"item": {"type": "string"}}, "required": ["item"]}}
+    ],
+    "backend": {"initial": {"items": []}, "functions": {"add_item": {"state": "items", "op": "append", "params": ["item"]}, "remove_item": {"state": "items", "op": "remove", "params": ["item"]}}},
+    "turns": [
+      {"user": "Add bread to my errands.", "gt_calls": [{"name": "add_item", "arguments": {"item": "bread"}}]},
+      {"user": "Thanks, that is all.", "gt_calls": []},
+      {"user": "Actually remove bread.", "gt_calls": [{"name": "remove_item", "arguments": {"item": "bread"}}]}
+    ]
+  }
+]
