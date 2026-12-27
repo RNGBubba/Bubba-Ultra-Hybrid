@@ -89,7 +89,7 @@ The scratch copy held all live files except `.git`, `backups` (only `backups\REA
 | --- | --- | --- | --- |
 | clean | none | exit 0, 12/12, 266 public files | none |
 | dotted-stale | `GamePlan\31-fix-pass13.md` added line: `scripts\phase2_vault_check.py:757` beside `sg.run_guarded` | exit 1, 1 miss (757 lacks `sg.run_guarded`) | `report_line_refs` only |
-| unpaired-out-of-range | `GamePlan\33-fix-pass14.md` added `GamePlan\25-fix-pass10.md:9999` with no symbol | exit 1, 1 miss (line out of range, file has 63 lines) | `report_line_refs` only |
+| unpaired-out-of-range | `GamePlan\33-fix-pass14.md` added `GamePlan\25-fix-pass10.md` line 9999 (past the end) with no symbol | exit 1, 1 miss (line out of range, file has 63 lines) | `report_line_refs` only |
 | history-moved | `GamePlan\27-fix-pass11.md` added a line with the word "moved" and a stale dotted ref to 757 | exit 1, 1 miss | `report_line_refs` only |
 | old-report | `GamePlan\13-fix-pass4-a-code-tests.md` added stale ref `scripts\service_guard.py:757` beside `sg.run_guarded` | exit 1, 1 miss (permanent scope includes pass-4A report) | `report_line_refs` only |
 | wrong-path | `GamePlan\31-fix-pass13.md` added `scripts\bogus\phase2_vault_check.py:777` and `GamePlan\bogus\25-fix-pass10.md:18` | exit 1, 2 misses (file not found) | `report_line_refs` only |

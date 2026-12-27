@@ -214,10 +214,10 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Graph panel | The folded box under a reply that lists the graph notes (id, title, relation) and links (both titles and the relation word) the graph tools returned in that request. |
 | Disclosure button | A real page button that opens and closes a panel. It carries `aria-expanded` (true or false for screen readers) and `aria-controls` (the panel id); Enter and Space press it. The three reply panel buttons start with `aria-expanded="false"`. |
 | reply_details | The block in the `POST /api/chat` answer that holds the panel data: `memory` items and actions, `jspace` workspaces and steps, `graph` notes and links. It is empty when no tool ran. See [[Chat Model Choice Votes Panels]]. |
-| Workspace (coding workspace) | The 03 Coding tab as a whole (pass 98): project picker, file tree, tabbed editor, search panels and the project memory button. It is a local-only helper inside the website on port 8089 and runs no model or code by itself. |
+| Workspace (coding workspace) | The 02 Coding tab as a whole (pass 98): project picker, file tree, tabbed editor, search panels and the project memory button. It is a local-only helper inside the website on port 8089 and runs no model or code by itself. |
 | Project (coding project) | One folder on disk chosen for coding, with one record in `website\data\coding\projects.json` and one state file in `website\data\coding\state\<id>.json`. Forgetting a project removes the record only; the folder and files stay. |
 | File tree | The list of folders and files inside the project folder in the left sidebar, folders first. Ignored folders carry a badge; hidden files show only with the toggle. |
-| Tab (editor tab) | One open file in the editor area with a close **x** and an unsaved dot. Different from the nine page tabs in the top bar. |
+| Tab (editor tab) | One open file in the editor area with a close **x** and an unsaved dot. Different from the five page tabs in the top bar. |
 | Editor | The area where the open file text is shown and changed. Built from the CodeMirror 6 bundle at `website\vendor\codemirror.bundle.js`; a plain text box with line numbers is the fallback if the bundle fails. |
 | Unsaved marker | The small dot on an editor tab that appears after a change and clears after a save. Closing a tab with unsaved changes asks first. |
 | Status bar (coding workspace) | The 22 px dark line at the bottom of the workspace: file path, line and column, size and file type word. |
@@ -231,7 +231,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Project state (coding state) | Per-project settings under `website\data\coding\state\<id>.json`: open tabs (up to 40), active tab, sidebar width (200 to 560), sidebar collapsed, show hidden files, memory fact ID and memory save time. |
 | CodeMirror | The open-source text editor library used for the editor area (CodeMirror 6, 29 packages). Its bundle and licence texts are stored inside the project at `website\vendor\`. |
 | Fallback editor | The plain text box with line numbers and Tab handling that the page uses when the CodeMirror bundle is missing or fails to load. |
-| Coding chat | The chat column on the right of the 03 Coding tab (pass 99) where the model answers about the open project and can change its files through file tools. Saved per project in `website\data\coding\chat\<project id>.jsonl`. |
+| Coding chat | The chat column on the right of the 02 Coding tab (pass 99) where the model answers about the open project and can change its files through file tools. Saved per project in `website\data\coding\chat\<project id>.jsonl`. |
 | Context chip | The small label above the coding chat input that names the open file and the selected line range; its **x** drops that context for the next message. **Details** shows the exact capped context that was sent. |
 | File tool | One of the ten actions the coding model may call inside the project: `list_files`, `read_file`, `file_info`, `search_in_file`, `search_files`, `write_file`, `edit_file`, `create_folder`, `rename_file`, `delete_file`. No command run. |
 | Change log | The list of file changes the model made in one project, newest first, grouped by chat message: path, `+added -removed`, time, tool, state and Keep / Undo. Shown in the **Changes** view with a count badge for pending changes. A change not yet on disk shows `pending approval`; one on disk that can still be undone shows `applied · undoable`. |
@@ -277,7 +277,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | `aria-pressed` | A screen-reader attribute that tells whether a button is on or off; the theme buttons set it to `true` for the active choice. |
 | `prefers-color-scheme` | The browser's report of the system light or dark setting; the theme boot script follows it when the choice is System. |
 | CSP (Content Security Policy) | The browser rule list the site sends that says which sources the page may load; the site allows scripts only from its own origin (`script-src 'self'`) and has no inline script or handler. |
-| Composer row | The small row next to the message box on 02 Chat and 03 Coding (pass 103a): Model, Reasoning, Project (02 Chat only) and Tools. |
+| Composer row | The small row next to the message box on 02 Chat and 02 Coding (pass 103a): Model, Reasoning, Project (02 Chat only) and Tools. |
 | Slash command | A command typed with a leading `/` at the start of the message, saved as one markdown file under `website\data\commands\`. The eight built-ins are `/new`, `/model`, `/plan`, `/review`, `/clear`, `/compact`, `/rename` and `/help`. |
 | Command menu | The small list directly above the message box that opens when `/` is typed at the start, filters as the user types, moves with Up and Down, runs or fills on Enter, completes on Tab, closes on Esc, and says `no commands match` when nothing matches. |
 | Edit commands | The small form beside the composer (name, one-line hint, instructions, Save, Delete) that edits custom commands; a user-made command shows a `Custom` badge and built-in commands cannot be deleted. |
@@ -287,9 +287,9 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Endpoint model | A model served by an OpenAI-compatible endpoint added on 04 Models; it appears in both Model pickers grouped by endpoint name and is called at `<base URL>/chat/completions`. The stored value looks like `endpoint:<endpoint id>:<model id>`. |
 | API key hint | The masked form of an endpoint API key shown back on the page (last four characters only, for example `...1234`). The full key stays in the local endpoints file and is never shown back or logged. |
 | Project link (02 Chat) | The saved link between a 02 Chat conversation and a coding project: the chat gets the project folder, file tools, memory namespace `project:<id>`, `BUBBA.md`, change log and approval mode, and reopens linked. Project is `None` by default. |
-| Reasoning tier | The Reasoning choice on 02 Chat and 03 Coding: Auto, Low, Medium, High, Ultra or Bubba, each with a one-line hint. Low to Ultra set rounds and output budgets; Bubba runs on our own stack and falls back to Ultra with a plain note on any other endpoint. |
-| Default reasoning | The marked default choice in the Reasoning picker: Auto on 02 Chat (no extra thinking) and Medium on 03 Coding (balanced, 4 rounds). |
-| History list | The left column in 02 Chat and the panel in 03 Coding that lists every saved chat newest first, grouped into Pinned, Today, Yesterday, Previous 7 days and Older. Each row shows the title, a small time and a "..." actions menu; the active chat is marked. |
+| Reasoning tier | The Reasoning choice on 02 Chat and 02 Coding: Auto, Low, Medium, High, Ultra or Bubba, each with a one-line hint. Low to Ultra set rounds and output budgets; Bubba runs on our own stack and falls back to Ultra with a plain note on any other endpoint. |
+| Default reasoning | The marked default choice in the Reasoning picker: Auto on 02 Chat (no extra thinking) and Medium on 02 Coding (balanced, 4 rounds). |
+| History list | The left column in 02 Chat and the panel in 02 Coding that lists every saved chat newest first, grouped into Pinned, Today, Yesterday, Previous 7 days and Older. Each row shows the title, a small time and a "..." actions menu; the active chat is marked. |
 | Chat grouping | The five time buckets used by the history list: Pinned, Today, Yesterday, Previous 7 days, Older. A pinned chat appears only in Pinned, never duplicated in its time bucket. |
 | Pin / Unpin | A row action that puts a chat in the Pinned group at the top of the history list so it stays first; Unpin returns it to its time bucket. |
 | Archive / Restore | A row action that hides a chat from the normal history list while keeping its messages, votes and memory rows. The Archived toggle shows hidden chats and Restore brings one back. |
@@ -305,7 +305,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Word | Plain meaning |
 | --- | --- |
 | Computer-use helper | A program that can look at the screen and use the mouse and keyboard for you. |
-| FreeDive | The optional computer-use helper that the 02 Chat and 03 Coding tabs can turn on and off. It is a separate program with an MIT licence. |
+| FreeDive | The optional computer-use helper that the 02 Chat and 02 Coding tabs can turn on and off. It is a separate program with an MIT licence. |
 | FreeDive toggle | The button that turns FreeDive on or off. It reads `FreeDive: OFF` in grey, `FreeDive: ON` highlighted, and it starts OFF every time the page opens. |
 | Consent dialog | The question box that lists what FreeDive can do. The toggle turns on only after the user clicks "I agree — turn on FreeDive". |
 | Control banner | The bar in the chat while FreeDive is on: "Computer is being controlled by FreeDive." It has no close button and carries the Stop now button. |
@@ -332,19 +332,19 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Fake helper | A test stand-in for FreeDive that has no screen and no real input. It proves the wrapper without touching the desktop. |
 | Emergency stop | Esc pressed twice within one second, or the big Emergency stop button in the Computer Use panel. It stops every running computer action at once and tells the model the stop came from the user. |
 | Do-not-touch list | The user's own list of window titles, folder names, full paths and drives where computer use must never click, type or read. It lives in `config/computer-scope.json`, ships empty, and is checked before every action. |
-| Computer Use panel | The side panel in 02 Chat and 03 Coding opened by the Computer Use button: Emergency stop, on/off status, current window name, read-only switch, computer action count, Carry on and the per-chat action log. |
+| Computer Use panel | The side panel in 02 Chat and 02 Coding opened by the Computer Use button: Emergency stop, on/off status, current window name, read-only switch, computer action count, Carry on and the per-chat action log. |
 | Computer action log | The per-chat list of computer actions with time, action, what was clicked or typed, window, whether it was allowed and how it was approved; newest first, with Save log to a text file. |
 | Read-only mode | A computer-use setting where BubbaAI may look and read the screen but never click or type. |
 | Step limit (computer use) | The most computer actions in a row (`maxActionsInARow`) before BubbaAI must ask the user to carry on. The user allows more with Carry on. |
 | Screenshot limit | The most screenshots kept per chat (`maxShotsPerChat`) and the least time between two shots (`minShotIntervalS`). Old shots are deleted and all shots go when the chat is deleted or the service stops. |
 
-| Agent Hub | Tab 10 Agents of the local website (pass 105). Holds eight preset agents, their files, model picks and reasoning tiers, an editor and a chat box for one agent at a time. See [[Agent Hub]]. |
+| Agent Hub | Tab 04 Agents of the local website (pass 105; tab 10 before pass 111). Holds eight preset agents, their files, model picks and reasoning tiers, an editor and a chat box for one agent at a time. See [[Agent Hub]]. |
 | Agent | A saved helper in the Agent Hub: a prompt file plus a model pick and a reasoning tier. It is not a new model. |
 | `agents.md` | The system text file of one agent, stored at `website\data\agents\<id>\agents.md`. It tells the agent its role, its job and how to answer. |
 | Template text | The shipped starter text of an agent. An agent whose file still matches its template counts as "still on template text". |
 | Template badge | The small "!" badge on the Agents tab and on each agent row while that agent is still on template text. It clears for an agent once its text is edited, and hides on the tab when every agent has been edited. |
 | Reset to template | The button that puts one agent's `agents.md` text back to its template and its model pick and tier back to the defaults. |
-| Sub-agent | An agent picked in the composer row of 02 Chat or 03 Coding (Agent pick list, None by default) and sent as `subagent` with the chat, coding chat or mission start. The agent's own model and reasoning tier apply. |
+| Sub-agent | An agent picked in the composer row of 02 Chat or 02 Coding (Agent pick list, None by default) and sent as `subagent` with the chat, coding chat or mission start. The agent's own model and reasoning tier apply. |
 | Sub-agent fallback | When the Agent Hub has no agents or the picked agent id is not found, the server uses the current model plus the built-in template and says so in the reply meta line. |
 | Token counter | The one service every caller reports token use to (pass 105, `scripts/token_counter.py`). If it uses tokens at all, it gets tracked. See [[Token Usage Counter]]. |
 | Usage row | One line in `website\data\usage\usage.jsonl` with source, model, agent, prompt tokens, answer tokens, total tokens, time, whether the number was reported or estimated, and the estimate note. |
@@ -372,7 +372,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Saved resume state | The record written by Save current state: goal, done, in progress, next step and to-do list, stored in `website\data\usage\resume_state.json`. A later `continue` resumes and names it. |
 | Max concurrent agents | The most agents that may run at the same time for a source (local 2, endpoint 32, Bubba 1 by default) or for one agent (per-agent override). Extra agents wait in a queue. See [[Agent Concurrency and Resource Guard]]. |
 | Resource guard | The check of GPU VRAM in use, GPU utilisation and system RAM before a new local or Bubba agent starts. At a threshold the agent is queued instead of started. |
-| Agent run panel | The compact panel in 02 Chat and 03 Coding that lists running and queued agents with model, state, Stop and Stop all; hidden when nothing is running. |
+| Agent run panel | The compact panel in 02 Chat and 02 Coding that lists running and queued agents with model, state, Stop and Stop all; hidden when nothing is running. |
 | FreeDive orchestrator | FreeDive acting as a planner when its toggle is on and consent is given: it splits a goal into steps and delegates them to Agent Hub agents or FreeDive tools, with compact rows in chat. Unavailable when FreeDive is off. |
 | Delegated row | One small chat row for an orchestrated step: which agent, which model, what it did and its status. |
 | Skill | A saved instruction pack under `website/data/skills/` that loads into the prompt when a task matches its name, description or keywords. See [[Skills]]. |
@@ -383,7 +383,7 @@ Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\Vault
 | Debug port | A local control port on 127.0.0.1 that an installed Chromium-based browser opens so the browser service can send it page actions. |
 | Headless | A browser running with no visible window; used for the built-in browser so pages open inside the site. |
 | Browser session | The one browser view that belongs to one chat; it is closed with the chat, with Stop or when the site stops. |
-| Browser panel | The side panel in 02 Chat and 03 Coding opened by the Browser button: page picture, address, last action and Stop. |
+| Browser panel | The side panel in 02 Chat and 02 Coding opened by the Browser button: page picture, address, last action and Stop. |
 | Browser kind | The usage row marker `kind: browser` on browser tool calls under the Browser source. |
 | Uploadable theme | A small JSON theme file saved from Settings > Appearance that sets colour and style slots by name; it appears in the top bar theme list beside the built-in themes. See [[Themes]]. |
 | Theme slot | A named value in a theme file: a colour slot (hex colour only) or a style slot (`radius`, `borderWidth`, `headingFont`). |

@@ -91,7 +91,7 @@ The launcher tells you if a required file is missing.
 
 **The root is the project folder that holds `scripts\` and `config\`.** If you move the whole project folder to another local drive or folder, set `root` in `config/paths.json` to that folder's path. The root must be the local folder that contains `scripts\bubba_paths.py` and `config\paths.json`, or the launcher cannot start. A network (UNC) path is refused. Every other key is a folder name (or a local full path) inside the root: `models`, `tools`, `data`, `memory`, `jspace`, `graph`, `logs`, `backups`, `vault`, `website`, `temp`.
 
-You can edit `config/paths.json` by hand, or open the website after the first run and use the **Folders** tab: type or browse a path, check that it exists and is writable, then save. The tab never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder.
+You can edit `config/paths.json` by hand, or open the website after the first run and open **Settings > Folders**: type or browse a path, check that it exists and is writable, then save. The section never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder.
 
 ### One-time step before the first run (fresh clone or moved folder)
 
@@ -129,17 +129,17 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
    - The search reply must contain `cedar-42`.
 6. Double-click **`Stop-Bubba.cmd`**; it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8087, 8088 and 8089 are closed.
 
-### Try the 03 Coding tab
+### Try the Coding tab (02 Coding)
 
-1. In the site, click **03 Coding**. Press **New project**, pick a parent folder and type a name (or press **Open folder** and pick an existing folder). The folder becomes a project and its file tree shows on the left; the first time, a short memory file `BUBBA.md` is added to the folder.
+1. In the site, click **02 Coding**. Press **New project**, pick a parent folder and type a name (or press **Open folder** and pick an existing folder). The folder becomes a project and its file tree shows on the left; the first time, a short memory file `BUBBA.md` is added to the folder.
 2. Click a file in the tree to open it in an editor tab. Edit it, then press **Save** (or Ctrl+S): the tab's unsaved dot disappears and the status bar shows the path, line and column, size and file type. Use **+ File**, **+ Folder**, the row buttons, F2 or Delete to add, rename or remove files. Folders marked **ignored** (node_modules, .git, __pycache__, .venv) are listed but not walked.
 3. Press **Search** on the left strip: search file names, or switch to content search for text inside files. Press **Project memory** to edit `BUBBA.md`; **Save memory** writes the file and one memory row for `project:<project id>` (needs the memory service on 8084).
-4. Tab numbers moved up by one in pass 98: Models is now **04 Models**, and the last tab is **09 Benchmarks**.
+4. Pass 111 set the top bar to five tabs: **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview stays the landing panel, and Folders, Fine-tuner and Benchmarks live inside Settings.
 
-### Try the 08 Fine-tuner and 09 Benchmarks tabs
+### Try Fine-tuner and Benchmarks inside Settings
 
-1. In the site, click **08 Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `website\data\finetune\runs\`.
-2. Click **09 Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.
+1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `website\data\finetune\runs\`.
+2. Open **Settings > Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.
 3. Double-click **`Stop-Bubba.cmd`** when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. Real training needs a local trainer set in `config\finetune.json`; the dry run needs no model or GPU.
 
 ## 8. Change a setting and rebuild the llama-swap config

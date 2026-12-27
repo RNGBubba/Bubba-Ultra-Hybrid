@@ -9,7 +9,7 @@ This note covers the wrapper that lets the site call the optional FreeDive helpe
 - `scripts/freedive_service.py` is a loopback-only HTTP service on a guarded port from `config/freedive.json` (`portCandidates` 8090, 8091, 8092; fixed stack ports 8080 and 8084 to 8089 are refused). Every route except `GET /health` needs the per-run token from `data/freedive/service-token.txt` in the `X-Bubba-Token` header. The token is never logged or shown in the page.
 - `scripts/freedive_helper.py` runs under FreeDive's own runtime Python and speaks one JSON request per line on stdin. It uses FreeDive's `mss` capture, `Executor` and `live_backend`. No app window, no MCP, no Rust client.
 - `scripts/freedive_bridge.py` is embedded in the website service. It owns the off-by-default toggle, the every-time consent and whole-screen consent, the private deny list, approval modes and the pending list. `orchestrator_hook` is reserved for a later pass; this pass does not call FreeDive's planner.
-- Five acting/seeing tools are offered to the model while the toggle is on: `freedive_screenshot`, `freedive_click(x, y)`, `freedive_type(text)`, `freedive_key(name)` and `freedive_open(app or url)`, plus `freedive_stop`. The 02 Chat tab and 03 Coding tab both attach them when FreeDive is on. A pending action appears in the reply and, when a project is linked, in the project Change log as a `freedive` row with Keep and Undo.
+- Five acting/seeing tools are offered to the model while the toggle is on: `freedive_screenshot`, `freedive_click(x, y)`, `freedive_type(text)`, `freedive_key(name)` and `freedive_open(app or url)`, plus `freedive_stop`. The 02 Chat tab and 02 Coding tab both attach them when FreeDive is on. A pending action appears in the reply and, when a project is linked, in the project Change log as a `freedive` row with Keep and Undo.
 - The model picker in each composer row picks which model runs the chat and the FreeDive tools: Auto, a local model or an endpoint. Tokens for model calls are counted in the same usage totals. The reply meta line lists `computer use: freedive_...` when a tool ran.
 
 ## Stop contract
@@ -34,7 +34,7 @@ A shipped default list now protects the PC even when the owner list is empty. De
 - **Guard:** `scripts/do_not_touch.py` (`DoNotTouchGuard`) holds 33 path rule IDs, 14 shell command rule IDs and 11 window/hotkey/clipboard rule IDs built from real Windows locations, not from fixed drive letters. Every fixed volume gets its own root and system folder rules. Path matching covers case, 8.3 names, trailing dots and spaces, namespace prefixes, junctions, volumes, alternate data streams, reserved device names, whole-name boundaries, redirected known folders and any user profile. A malformed owner entry is ignored with a clear error and defaults still apply; a missing defaults file fails closed with `DEF-APP`.
 - **Refusal:** the bridge checks the current window (title, process, PID, exe path, elevated) and targets before every dispatch and before Keep, and fails closed if the check raises. Coding checks project roots, file paths and create/rename targets. Nothing is sent to Windows or the helper; the message names the rule and resolved path or window; there is no Continue anyway control. One append-only JSON line is written per refusal to `data/freedive/safety/do-not-touch-log.jsonl` (or `data/safety/do-not-touch-log.jsonl` for Coding) with `time`, `feature`, `action`, `requested_target`, `normalised_target`, `resolved_target`, `rule_id`, `rule_source`, `decision`, `reason_shown`, `window_or_process`, `user_account` and `command_text` (secrets redacted).
 - **Settings:** card `#settings-scope` shows every default rule read-only and lets the owner add or remove owner entries only.
-- **Tests:** `scripts/do_not_touch_test.py` 21/21 and all earlier light suites green; see `GamePlan/110b-do-not-touch-defaults.md`.
+- **Tests:** `scripts/do_not_touch_test.py` 21/21 at pass 110b (now 327/327) and all earlier light suites green; see `GamePlan/110b-do-not-touch-defaults.md`.
 
 ## Pass 110c Linux and macOS lists
 
@@ -43,7 +43,7 @@ A shipped default list now protects the PC even when the owner list is empty. De
 - **Refusal:** names rule ID, exact target or command, risk, mode and what would break; no bypass is offered. `WARN` rules set `warn` and `needs_confirmation` and ask for a fresh yes to that exact action. Log rows use the same fields and redaction as pass 110b.
 - **Owner file:** `config/computer-scope.json` stays empty in the repo; on Linux and macOS `paths` take POSIX or `~/` paths and only add protection.
 - **Settings:** the Do-not-touch card shows the rules for the running OS read-only, with mode and risk, plus an active-list line (`#scope-active`).
-- **Tests:** `scripts/do_not_touch_test.py` 32/32 (the Linux and macOS cases run as data with the OS name passed in, on Windows too; nothing skipped). Report: `GamePlan/110c-do-not-touch-linux-macos.md`. Missing or unreadable Linux or macOS defaults fail closed with `DEF-APP`.
+- **Tests:** `scripts/do_not_touch_test.py` 32/32 at pass 110c (now 327/327; the Linux and macOS cases run as data with the OS name passed in, on Windows too; nothing skipped). Report: `GamePlan/110c-do-not-touch-linux-macos.md`. Missing or unreadable Linux or macOS defaults fail closed with `DEF-APP`.
 
 ## Pass 110 extras
 

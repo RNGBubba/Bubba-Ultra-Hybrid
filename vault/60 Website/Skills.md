@@ -13,10 +13,10 @@ Six built-ins ship and seed on first run: Memory Use, Coding, Agentic Workflow, 
 
 ## How a skill attaches
 
-- **By hand:** type `/` in 02 Chat or 03 Coding. The command menu lists enabled skills with a Skills badge. Pick one to attach it to the next message; picked skills show as removable chips near the composer. Calling `/api/chat`, `/api/coding/chat`, `/api/agents/chat` or `POST /api/coding/mission/start` with `skills: ["id"]` attaches it directly.
+- **By hand:** type `/` in 02 Chat or 02 Coding. The command menu lists enabled skills with a Skills badge. Pick one to attach it to the next message; picked skills show as removable chips near the composer. Calling `/api/chat`, `/api/coding/chat`, `/api/agents/chat` or `POST /api/coding/mission/start` with `skills: ["id"]` attaches it directly.
 - **By message:** the server matches the user message against skill names, descriptions and keywords before a chat or coding reply.
 - Disabled skills never attach. The total attached to one message is capped by `skills.max_attach` in `config/website.json` (default 3); manual picks go first.
-- The same path is used for 02 Chat, 03 Coding, missions, Agent Hub agent chats, local models and OpenAI-compatible endpoints.
+- The same path is used for 02 Chat, 02 Coding, missions, Agent Hub agent chats, local models and OpenAI-compatible endpoints.
 
 ## Meta line and usage
 

@@ -32,7 +32,7 @@ Every one of these values is a Settings row with plain help, a Save button, Rese
 ## What the user sees
 
 - `GET /api/concurrency` returns `running`, `queued`, `waiting`, `waiting_text` (`Agents are waiting for resources.` when the queue is non-empty), the settings and the resource snapshot. Each row has task id, agent, source, model, state and reason.
-- The compact **Agent run** panel sits in 02 Chat and 03 Coding (`#chat-agent-run`, `#cw-agent-run`). It polls every 1.5 s, lists running and queued agents with their model and state, offers Stop per row and Stop all, shows the waiting sentence, and stays hidden while nothing is running.
+- The compact **Agent run** panel sits in 02 Chat and 02 Coding (`#chat-agent-run`, `#cw-agent-run`). It polls every 1.5 s, lists running and queued agents with their model and state, offers Stop per row and Stop all, shows the waiting sentence, and stays hidden while nothing is running.
 - `POST /api/concurrency/stop` with `{task_id}` stops one task; with `{all: true}` stops all.
 
 ## Checks

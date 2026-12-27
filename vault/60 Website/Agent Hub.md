@@ -21,7 +21,7 @@ The eight preset agents come from templates and are never empty on first run:
 | `security` | Security | Security reviewer | `website\data\agents\security\agents.md` |
 | `vulnerability_checker` | Vulnerability Checker | Vulnerability checker | `website\data\agents\vulnerability_checker\agents.md` |
 
-Each agent starts with model pick `Auto` and reasoning tier `medium`. The defaults live in `config/agents.json` (`default_reasoning`, `fallback_model`). A model pick can be Auto, a local model or an endpoint model (`endpoint:<endpoint id>:<model id>`), the same choices as the composer rows in 02 Chat and 03 Coding.
+Each agent starts with model pick `Auto` and reasoning tier `medium`. The defaults live in `config/agents.json` (`default_reasoning`, `fallback_model`). A model pick can be Auto, a local model or an endpoint model (`endpoint:<endpoint id>:<model id>`), the same choices as the composer rows in 02 Chat and 02 Coding.
 
 ## Template text and the "!" badge
 
@@ -32,7 +32,7 @@ The server compares each agent's file with its template text. While the text sti
 - **Left list:** the eight agents with name, role and model pick plus tier. The "!" mark shows template text.
 - **Editor:** name, role, job description, **Model pick**, **Reasoning tier**, the `agents.md` text box with its relative path, **Save** and **Reset to template**. Validation refuses an unknown model or tier with a plain reason inline.
 - **Chat:** one agent at a time, using its own model and reasoning tier. Clear empties the local message list.
-- **Sub-agent pickers:** 02 Chat and 03 Coding each have an Agent pick list in the composer row (None by default). The picked agent is sent as `subagent` with the chat, coding chat and mission start. Missions pass it to every planning, work and check call.
+- **Sub-agent pickers:** 02 Chat and 02 Coding each have an Agent pick list in the composer row (None by default). The picked agent is sent as `subagent` with the chat, coding chat and mission start. Missions pass it to every planning, work and check call.
 
 ## Fallback rule
 

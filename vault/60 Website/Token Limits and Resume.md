@@ -12,8 +12,8 @@ Limits live in `website\data\usage\limits.json` under plain keys:
 
 | Scope | Key | Where the field is |
 | --- | --- | --- |
-| Chat | `chat:<chat id>` | Token limit in the 02 Chat composer and 03 Coding chat composer (mission chats use the mission limit). |
-| Agent | `agent:<agent id>` | Token limit in the Agents editor (tab 10). |
+| Chat | `chat:<chat id>` | Token limit in the 02 Chat composer and 02 Coding chat composer (mission chats use the mission limit). |
+| Agent | `agent:<agent id>` | Token limit in the Agents editor (04 Agents tab; tab 10 before pass 111). |
 | Mission | `mission:<project id>` | Token limit in the coding mission panel. |
 
 A blank value removes the key, so the scope is off again. A bad value (zero, negative or not a whole number) is refused with a plain reason.
@@ -29,7 +29,7 @@ The reply carries a `limit_pause` block with the numbers used: `limit`, `used`, 
 3. **Use Bubba to continue** — run the model's true top level plus our extras (see [[Model Reasoning Levels]]).
 4. **Save current state until I resume** — save the work to memory so a later `continue` resumes on any model, even after a restart.
 
-The page shows these as a pause card above the messages (`#chat-limit-pause` in 02 Chat, `#cw-limit-pause` in 03 Coding) with the numbers and four buttons.
+The page shows these as a pause card above the messages (`#chat-limit-pause` in 02 Chat, `#cw-limit-pause` in 02 Coding) with the numbers and four buttons.
 
 ## Saving and resuming state
 

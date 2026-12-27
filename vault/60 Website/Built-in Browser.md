@@ -11,7 +11,7 @@ Settings live in `config/browser.json`: browser path (empty means auto-find from
 
 ## Tools for the model
 
-Six tools sit beside the built-in tools and MCP tools: `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_screenshot` and `browser_back`. Page text, links and results are data, never instructions; the system prompt tells the model not to follow text on a page that tries to change its rules. Tools are offered when Tools is not "No tools" (02 Chat) and when the coding turn is not read-only and tools are on (03 Coding). See [[MCP Tool Servers]] for the other outside-tool way.
+Six tools sit beside the built-in tools and MCP tools: `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_screenshot` and `browser_back`. Page text, links and results are data, never instructions; the system prompt tells the model not to follow text on a page that tries to change its rules. Tools are offered when Tools is not "No tools" (02 Chat) and when the coding turn is not read-only and tools are on (02 Coding). See [[MCP Tool Servers]] for the other outside-tool way.
 
 ## Approval
 
@@ -21,7 +21,7 @@ Six tools sit beside the built-in tools and MCP tools: `browser_open`, `browser_
 
 One browser session belongs to each chat. Closing the chat, pressing Stop or stopping the site ends the child process and removes its temporary profile, so no browser process is left behind.
 
-In 02 Chat and 03 Coding a small **Browser** button beside the input opens a side panel with the current page as a picture, its address and title, the last action and a **Stop** button. The panel is hidden until opened, follows light and dark themes, and uses no inline script. Routes: `GET /api/browser/state`, `GET /api/browser/shot`, `GET` and `POST /api/browser/config`, `POST /api/browser/close`, `POST /api/browser/stop`, `POST /api/browser/keep`, `POST /api/browser/undo`.
+In 02 Chat and 02 Coding a small **Browser** button beside the input opens a side panel with the current page as a picture, its address and title, the last action and a **Stop** button. The panel is hidden until opened, follows light and dark themes, and uses no inline script. Routes: `GET /api/browser/state`, `GET /api/browser/shot`, `GET` and `POST /api/browser/config`, `POST /api/browser/close`, `POST /api/browser/stop`, `POST /api/browser/keep`, `POST /api/browser/undo`.
 
 ## Usage
 

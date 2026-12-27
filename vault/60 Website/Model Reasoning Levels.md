@@ -1,6 +1,6 @@
 # Model Reasoning Levels
 
-Status: **built in pass 105b** (2026-12-27). Reasoning levels now come from each model instead of a fixed five. The resolver is `scripts/model_reasoning.py`; the website serves it at `GET /api/reasoning?model=<model pick>` and uses it in 02 Chat, 03 Coding and the Agents picker.
+Status: **built in pass 105b** (2026-12-27). Reasoning levels now come from each model instead of a fixed five. The resolver is `scripts/model_reasoning.py`; the website serves it at `GET /api/reasoning?model=<model pick>` and uses it in 02 Chat, 02 Coding and the Agents picker.
 
 Part: Website. Folder: `60 Website\`.
 
@@ -18,7 +18,7 @@ The plain list for a silent endpoint lives in `config/coding.json` under `plainE
 ## What the user sees
 
 - The Reasoning select starts with **Auto** and then only the model's real levels. Each choice has a plain hint from `reasoningHints` or the built-in defaults (for example `low` = quick answer, short search; `ultra` = long work with a self check).
-- Changing the model in the composer row (02 Chat or 03 Coding) or in the Agents editor refreshes its Reasoning list from `/api/reasoning`.
+- Changing the model in the composer row (02 Chat or 02 Coding) or in the Agents editor refreshes its Reasoning list from `/api/reasoning`.
 - **Bubba** is added as the top option only when the model's true highest level can be pushed further (`supports_extra`). If the source cannot take extras, Bubba is not shown. The fixed option list was removed from the page; a model with only Low and Medium shows Auto, Low and Medium and nothing else.
 
 ## What Bubba means now

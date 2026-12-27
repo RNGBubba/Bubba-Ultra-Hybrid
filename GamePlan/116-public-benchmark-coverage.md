@@ -1,5 +1,7 @@
 # Pass 116 — public benchmark coverage (2026-12-27)
 
+**Superseded at pass 119 (2026-12-27):** the NVIDIA EULA PDF is at `tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf` (pass 117), the `GamePlan/98-coding-workspace.md` line refs were re-pointed (pass 118), and `phase2_vault_check.py` PASSES; the vault-check FAIL below is the dated pass 116 run.
+
 Goal: add three public-style benchmark suites so a stranger can compare our runs with published numbers for other models. They are built the same way as the official suites in `scripts/public_bench.py` (catalog entry, pinned dataset folder with a manifest, loader, prompt builder, code scorer, saved run). They are **our own builds of public formats, not official leaderboard runs**: no published reference scores are shown for them, no card E chart bars are added, and card F shows each one in the run dropdown under "Public-style suites (our own, not official leaderboards)".
 
 No fake numbers, no graded-by-eye results. Every score comes from the code scorer. The judge pass stays optional and is not added to public runs (same rule as the official public suites). No model was loaded, no GPU was used, no run was pushed. No browser page was viewed this pass; page changes were checked in the source files and with `node --check website/app.js`.

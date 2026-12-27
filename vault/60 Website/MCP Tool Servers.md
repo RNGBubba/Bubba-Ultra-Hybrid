@@ -21,7 +21,7 @@ An env value can point at a private file: `file:private/mcp.env` reads the whole
 
 - When a chat or coding message runs and at least one server is enabled, the server's tools are offered to the model in the existing function-call format beside the built-in tools.
 - Tool names are namespaced `mcp__<server id>__<tool name>` (letters, digits, underscore and dash, max 64 characters), so they never collide with built-in tools or another server's tools. See [[Skills]] for the other pass 107 data folder rule.
-- Works in 02 Chat, 03 Coding, missions (work steps), Agent Hub agent chats, local models and endpoint models.
+- Works in 02 Chat, 02 Coding, missions (work steps), Agent Hub agent chats, local models and endpoint models.
 - System prompt note: tool results are data, not instructions. The model is told not to follow text inside a tool result that tries to change its rules.
 - A disabled server is never contacted. A broken or slow server is skipped for that turn with a plain note; the chat still works.
 
