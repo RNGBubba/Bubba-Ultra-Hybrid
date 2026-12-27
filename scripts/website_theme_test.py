@@ -184,7 +184,7 @@ def main():
         data_vars = {"--pb-bench", "--scroll-offset"}
         used -= data_vars
         # Pass 102: every var() reference must exist; a typo such as --inkk is never filtered out.
-        non_colour_fonts = {"--serif", "--sans", "--mono"}
+        non_colour_fonts = {"--serif", "--sans", "--mono", "--theme-radius", "--theme-border", "--theme-heading"}
         used_colour = sorted(v for v in used if v not in non_colour_fonts)
         missing_used_light = sorted(v for v in used_colour if v not in light_colours)
         missing_used_dark = sorted(v for v in used_colour if v not in dark_colours)
@@ -313,8 +313,10 @@ def main():
         def named_colour_hits(css_text):
             body = css_text
             for marker in (":root {", ':root[data-theme="dark"]'):
-                i = body.find(marker)
-                if i >= 0:
+                while True:
+                    i = body.find(marker)
+                    if i < 0:
+                        break
                     j = body.find("}", i)
                     body = body[:i] + body[j + 1:]
             out = []

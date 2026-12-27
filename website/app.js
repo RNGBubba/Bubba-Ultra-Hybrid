@@ -31,15 +31,33 @@ const SERVICE_META = {
   }
 };
 
-const TABS = ['overview', 'chat', 'coding', 'models', 'services', 'graph', 'folders', 'finetune', 'benchmarks', 'agents', 'settings'];
+const TABS = ['overview', 'chat', 'coding', 'models', 'agents', 'settings'];
+const LEGACY_PAGES = { folders: 'page-folders', finetune: 'page-finetune', benchmarks: 'page-benchmarks', services: 'page-services', graph: 'page-graph' };
 const DEFAULT_TAB = 'overview';
 const THEME_KEY = 'bubba-theme';
+const THEME_CUSTOM_KEY = 'bubba-theme-custom';
 const THEME_CHOICES = ['system', 'light', 'dark'];
+const THEME_COLOR_VARS = {
+  paper: '--paper', sheet: '--sheet', field: '--field', ink: '--ink', inkSurface: '--ink-surface',
+  onInk: '--on-ink', muted: '--muted', dim: '--dim', accent: '--vermilion',
+  accentStrong: '--vermilion-deep', onAccent: '--on-accent', pine: '--pine', danger: '--danger',
+  line: '--line', lineStrong: '--line-strong', topbar: '--topbar-bg', assistant: '--assistant-bg',
+  codeBg: '--cm-bg', codeFg: '--cm-fg'
+};
+const THEME_STYLE_VARS = {
+  radius: { var: '--theme-radius', unit: 'px' },
+  borderWidth: { var: '--theme-border', unit: 'px' },
+  headingFont: { var: '--theme-heading', map: { serif: 'var(--serif)', sans: 'var(--sans)', mono: 'var(--mono)' } }
+};
+
+function themeCustomChoice(choice) {
+  return typeof choice === 'string' && choice.indexOf('theme:') === 0;
+}
 
 function themeChoice() {
   try {
     const v = window.localStorage.getItem(THEME_KEY);
-    return THEME_CHOICES.includes(v) ? v : 'system';
+    return (THEME_CHOICES.includes(v) || themeCustomChoice(v)) ? v : 'system';
   } catch (e) {
     return 'system';
   }
@@ -54,9 +72,59 @@ function themeResolved(choice) {
   }
 }
 
+function clearCustomThemeVars() {
+  const root = document.documentElement;
+  if (!root || !root.style) return;
+  Object.values(THEME_COLOR_VARS).forEach((v) => root.style.removeProperty(v));
+  Object.values(THEME_STYLE_VARS).forEach((s) => root.style.removeProperty(s.var));
+}
+
+function applyCustomThemeVars(theme) {
+  const root = document.documentElement;
+  if (!root || !root.style || !theme) return;
+  clearCustomThemeVars();
+  const colors = theme.colors || {};
+  for (const slot of Object.keys(colors)) {
+    const cssVar = THEME_COLOR_VARS[slot];
+    const val = String(colors[slot] || '');
+    if (cssVar && /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(val)) root.style.setProperty(cssVar, val);
+  }
+  const styles = theme.styles || {};
+  for (const slot of Object.keys(styles)) {
+    const rule = THEME_STYLE_VARS[slot];
+    if (!rule) continue;
+    if (rule.map) { if (rule.map[styles[slot]]) root.style.setProperty(rule.var, rule.map[styles[slot]]); }
+    else if (Number.isInteger(styles[slot])) root.style.setProperty(rule.var, String(styles[slot]) + (rule.unit || ''));
+  }
+}
+
+function readCustomThemeCache() {
+  try {
+    const raw = window.localStorage.getItem(THEME_CUSTOM_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    return data && typeof data === 'object' ? data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function applyTheme(choice) {
-  const picked = THEME_CHOICES.includes(choice) ? choice : 'system';
-  const resolved = themeResolved(picked);
+  const picked = (THEME_CHOICES.includes(choice) || themeCustomChoice(choice)) ? choice : 'system';
+  let resolved;
+  if (themeCustomChoice(picked)) {
+    const tid = picked.slice('theme:'.length);
+    const cached = readCustomThemeCache();
+    if (cached && cached.id === tid) {
+      applyCustomThemeVars(cached);
+      resolved = cached.base === 'dark' ? 'dark' : 'light';
+    } else {
+      clearCustomThemeVars();
+      resolved = themeResolved('system');
+    }
+  } else {
+    clearCustomThemeVars();
+    resolved = themeResolved(picked);
+  }
   document.documentElement.setAttribute('data-theme', resolved);
   document.documentElement.setAttribute('data-theme-choice', picked);
   const meta = document.querySelector('meta[name="color-scheme"]');
@@ -66,6 +134,16 @@ function applyTheme(choice) {
   });
 }
 
+function activateUploadedTheme(theme) {
+  if (!theme || !theme.id) return;
+  const choice = 'theme:' + theme.id;
+  try {
+    window.localStorage.setItem(THEME_KEY, choice);
+    window.localStorage.setItem(THEME_CUSTOM_KEY, JSON.stringify(theme));
+  } catch (e) { /* storage is optional */ }
+  applyTheme(choice);
+}
+
 function initTheme() {
   applyTheme(themeChoice());
   const pick = $('#theme-pick');
@@ -73,7 +151,8 @@ function initTheme() {
     pick.addEventListener('click', (ev) => {
       const btn = ev.target.closest('.theme-btn');
       if (!btn) return;
-      const picked = THEME_CHOICES.includes(btn.dataset.themeChoice) ? btn.dataset.themeChoice : 'system';
+      const raw = btn.dataset.themeChoice;
+      const picked = (THEME_CHOICES.includes(raw) || themeCustomChoice(raw)) ? raw : 'system';
       try { window.localStorage.setItem(THEME_KEY, picked); } catch (e) { /* storage is optional */ }
       applyTheme(picked);
     });
@@ -85,8 +164,16 @@ function initTheme() {
     else if (mq.addListener) mq.addListener(onChange);
   } catch (e) { /* matchMedia is optional */ }
   window.addEventListener('storage', (ev) => {
-    if (ev.key === THEME_KEY) applyTheme(themeChoice());
+    if (ev.key === THEME_KEY || ev.key === THEME_CUSTOM_KEY) applyTheme(themeChoice());
   });
+}
+
+function openSettingsPage(hashName) {
+  const id = LEGACY_PAGES[hashName] || hashName;
+  const det = document.getElementById(id);
+  if (!det) return;
+  det.open = true;
+  try { det.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (e) { /* scroll is optional */ }
 }
 
 const state = {
@@ -141,6 +228,9 @@ const state = {
   agents: [],
   agentModels: { local: [], endpoints: [] },
   agentReasoningChoices: ['auto', 'low', 'medium', 'high', 'ultra', 'bubba'],
+  rolePresets: [],
+  customThemes: [],
+  themePending: null,
   agentSelected: null,
   agentChats: {},
   agentsLoaded: false,
@@ -852,10 +942,12 @@ function setPill(node, text, cls) {
 
 function tabFromHash() {
   const raw = location.hash.replace(/^#/, '').toLowerCase();
-  return TABS.includes(raw) ? raw : null;
+  return (TABS.includes(raw) || LEGACY_PAGES[raw]) ? raw : null;
 }
 
 function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false } = {}) {
+  const legacy = LEGACY_PAGES[name] ? name : null;
+  if (legacy) name = 'settings';
   if (!TABS.includes(name)) name = DEFAULT_TAB;
   state.activeTab = name;
   for (const id of TABS) {
@@ -868,6 +960,7 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
     }
     if (panel) panel.hidden = !on;
   }
+  if (legacy) openSettingsPage(legacy);
   if (name === 'coding' && typeof cwOnShow === 'function') cwOnShow();
   if ((name === 'chat' || name === 'coding') && typeof browserRefresh === 'function') browserRefresh(name);
   if (name === 'agents' && typeof loadAgents === 'function') loadAgents();
@@ -892,9 +985,10 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
 
 function syncTabFromHash() {
   const raw = tabFromHash();
-  const name = raw || DEFAULT_TAB;
+  const legacy = raw && LEGACY_PAGES[raw] ? raw : null;
+  const name = legacy ? 'settings' : (raw || DEFAULT_TAB);
   const before = document.activeElement;
-  if (state.activeTab === name && location.hash === '#' + name) {
+  if (!legacy && state.activeTab === name && location.hash === '#' + name) {
     const panel = document.getElementById(name);
     if (panel && document.activeElement === panel) {
       const tab = document.getElementById('tab-' + name);
@@ -902,7 +996,8 @@ function syncTabFromHash() {
     }
     return;
   }
-  selectTab(name, { scrollTop: true });
+  selectTab(legacy || name, { scrollTop: !legacy });
+  if (legacy) openSettingsPage(legacy);
   if (!raw) history.replaceState({ tab: name }, '', '#' + name);
   const lost = before && before !== document.body && (
     before.closest('[hidden]') ||
@@ -944,9 +1039,15 @@ function initTabs() {
     if (!link) return;
     if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     const name = (link.getAttribute('href') || '').slice(1).toLowerCase();
-    if (!TABS.includes(name)) return;
+    if (!TABS.includes(name) && !LEGACY_PAGES[name]) return;
     ev.preventDefault();
     const isSkip = link.classList.contains('skip-link');
+    if (LEGACY_PAGES[name]) {
+      selectTab('settings', { historyMode: 'none', focus: 'tab' });
+      openSettingsPage(name);
+      history.pushState({ tab: 'settings' }, '', '#' + name);
+      return;
+    }
     selectTab(name, {
       historyMode: state.activeTab === name ? 'none' : 'push',
       focus: isSkip ? 'panel' : 'tab',
@@ -8924,10 +9025,12 @@ function renderAgentEditor() {
   const pathEl = document.getElementById('agents-file-path');
   const modelSel = document.getElementById('agents-model');
   const reasonSel = document.getElementById('agents-reasoning');
+  const roleInput = document.getElementById('agents-role-input');
   const chatName = document.getElementById('agents-chat-name');
   if (!a) {
     if (nameEl) nameEl.textContent = 'No agent';
     if (roleEl) roleEl.textContent = '';
+    if (roleInput) roleInput.value = '';
     if (jobEl) jobEl.textContent = 'The Agent Hub has no agents. Chat and coding use the current model and built-in template.';
     if (tag) tag.hidden = true;
     if (textEl) textEl.value = '';
@@ -8935,7 +9038,8 @@ function renderAgentEditor() {
     return;
   }
   if (nameEl) nameEl.textContent = a.name;
-  if (roleEl) roleEl.textContent = a.role;
+  if (roleEl) roleEl.textContent = 'Role: ' + (a.role || '');
+  if (roleInput) roleInput.value = a.role || '';
   if (jobEl) jobEl.textContent = a.job || '';
   if (tag) tag.hidden = !a.is_template;
   if (textEl) textEl.value = a.text || '';
@@ -8987,15 +9091,38 @@ function agentNote(text, isError = false) {
   n.className = 'agents-note' + (isError ? ' is-error' : '');
 }
 
+function fillAgentRoleList() {
+  const list = document.getElementById('agents-role-list');
+  if (!list) return;
+  list.textContent = '';
+  for (const p of (state.rolePresets || [])) {
+    list.append(el('option', { value: p.name }));
+  }
+}
+
+function applyPresetRoleTemplate(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return false;
+  const preset = (state.rolePresets || []).find(p => p.name.toLowerCase() === key);
+  if (!preset) return false;
+  const textEl = document.getElementById('agents-text');
+  if (textEl) textEl.value = preset.text || '';
+  agentNote('Filled the ' + preset.name + ' role template. Press Save to keep it.');
+  return true;
+}
+
 function initAgents() {
   const agentModelSel = document.getElementById('agents-model');
   if (agentModelSel) agentModelSel.addEventListener('change', () => loadAgentReasoning('auto'));
+  const roleInput = document.getElementById('agents-role-input');
+  if (roleInput) roleInput.addEventListener('change', () => applyPresetRoleTemplate(roleInput.value));
   const save = document.getElementById('agents-save');
   if (save) save.addEventListener('click', async () => {
     const a = agentById(state.agentSelected);
     if (!a) return;
     const body = {
       id: a.id,
+      role: String(((document.getElementById('agents-role-input') || {}).value || a.role || '')).trim(),
       model: (document.getElementById('agents-model') || {}).value || 'auto',
       reasoning: (document.getElementById('agents-reasoning') || {}).value || 'medium',
       text: (document.getElementById('agents-text') || {}).value || ''
@@ -9106,7 +9233,9 @@ async function loadAgents() {
     state.agents = Array.isArray(res.agents) ? res.agents : [];
     state.agentModels = res.models || { local: [], endpoints: [] };
     state.agentReasoningChoices = res.reasoning_choices || state.agentReasoningChoices;
+    state.rolePresets = Array.isArray(res.role_presets) ? res.role_presets : state.rolePresets;
     state.agentConcurrency = res.concurrency || state.agentConcurrency;
+    fillAgentRoleList();
     try { const lim = await fetchJson('/api/limits'); state.agentLimits = lim.limits || {}; } catch (e) { /* optional */ }
     state.agentsLoaded = true;
     if (!state.agentSelected || !state.agents.some(a => a.id === state.agentSelected)) {
@@ -9122,19 +9251,251 @@ async function loadAgents() {
   }
 }
 
+/* ---------------- Pass 111: uploaded themes in Settings and top bar ---------------- */
+
+function themeNote(text, isError = false) {
+  const n = document.getElementById('theme-note');
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'settings-note' + (isError ? ' is-error' : '');
+}
+
+function renderTopbarThemes() {
+  const pick = document.getElementById('theme-pick');
+  if (!pick) return;
+  for (const b of Array.from(pick.querySelectorAll('.theme-btn-uploaded'))) b.remove();
+  for (const t of (state.customThemes || [])) {
+    const btn = el('button', {
+      type: 'button', class: 'theme-btn theme-btn-uploaded',
+      'data-theme-choice': 'theme:' + t.id,
+      'aria-pressed': themeChoice() === 'theme:' + t.id ? 'true' : 'false',
+      title: 'Use the uploaded theme ' + t.name
+    }, t.name);
+    pick.append(btn);
+  }
+}
+
+function applyPreviewThemeVars(node, theme) {
+  if (!node || !theme) return;
+  const colors = theme.colors || {};
+  for (const slot of Object.keys(colors)) {
+    const cssVar = THEME_COLOR_VARS[slot];
+    if (cssVar && /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(String(colors[slot]))) node.style.setProperty(cssVar, colors[slot]);
+  }
+  const styles = theme.styles || {};
+  if (Number.isInteger(styles.radius)) node.style.setProperty('--theme-radius', styles.radius + 'px');
+  if (Number.isInteger(styles.borderWidth)) node.style.setProperty('--theme-border', styles.borderWidth + 'px');
+  const fonts = { serif: 'var(--serif)', sans: 'var(--sans)', mono: 'var(--mono)' };
+  if (styles.headingFont && fonts[styles.headingFont]) node.style.setProperty('--theme-heading', fonts[styles.headingFont]);
+}
+
+function renderThemePreview(theme) {
+  const box = document.getElementById('theme-preview');
+  if (!box) return;
+  box.textContent = '';
+  if (!theme) { box.hidden = true; return; }
+  box.hidden = false;
+  box.append(el('p', { class: 'theme-preview-title' }, 'Preview: ' + theme.name + ' (base: ' + (theme.base || 'light') + '). Nothing is saved yet.'));
+  const card = el('div', { class: 'theme-preview-card' });
+  applyPreviewThemeVars(card, theme);
+  card.append(el('strong', { class: 'theme-preview-heading' }, 'Sample heading'),
+    el('p', { class: 'theme-preview-text' }, 'Sample body text on this theme.'),
+    el('span', { class: 'theme-preview-chip' }, 'Sample chip'));
+  box.append(card);
+  const slots = el('p', { class: 'theme-preview-slots' }, 'Colour slots: ' + Object.keys(theme.colors || {}).join(', ') +
+    (Object.keys(theme.styles || {}).length ? ' · Style slots: ' + Object.entries(theme.styles || {}).map(([k, v]) => k + '=' + v).join(', ') : ''));
+  box.append(slots);
+}
+
+function renderThemeList() {
+  const box = document.getElementById('theme-list');
+  if (!box) return;
+  box.textContent = '';
+  const cur = themeChoice();
+  const builtinRow = el('div', { class: 'theme-row theme-row-builtin' },
+    el('strong', {}, 'Built-in themes'),
+    el('span', { class: 'theme-row-meta' }, 'System, Light and Dark stay safe and cannot be overwritten.'));
+  box.append(builtinRow);
+  if (!(state.customThemes || []).length) {
+    box.append(el('p', { class: 'theme-empty' }, 'No uploaded themes yet. Choose a JSON theme file above.'));
+    return;
+  }
+  for (const t of state.customThemes) {
+    const row = el('div', { class: 'theme-row', role: 'listitem' });
+    const nameInput = el('input', { type: 'text', class: 'theme-name-input', maxlength: '40', spellcheck: 'false', 'aria-label': 'Theme name' });
+    nameInput.value = t.name || '';
+    const activate = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, cur === 'theme:' + t.id ? 'Active' : 'Activate');
+    const rename = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Rename');
+    const del = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Delete');
+    activate.addEventListener('click', () => {
+      activateUploadedTheme(t);
+      renderTopbarThemes();
+      renderThemeList();
+      themeNote('Activated theme ' + t.name + '.');
+      showToast('Theme applied.');
+    });
+    rename.addEventListener('click', async () => {
+      try {
+        const res = await fetchJson('/api/themes/rename', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: t.id, name: nameInput.value.trim() })
+        });
+        state.customThemes = Array.isArray(res.themes) ? res.themes : state.customThemes;
+        const fresh = state.customThemes.find(x => x.id === t.id);
+        if (fresh && themeChoice() === 'theme:' + t.id) {
+          try { window.localStorage.setItem(THEME_CUSTOM_KEY, JSON.stringify(fresh)); } catch (e) { /* optional */ }
+          applyTheme('theme:' + t.id);
+        }
+        renderTopbarThemes();
+        renderThemeList();
+        themeNote(res.note || 'Theme renamed.');
+      } catch (e) { themeNote(e.message || 'Rename failed', true); }
+    });
+    del.addEventListener('click', async () => {
+      try {
+        const active = themeChoice() === 'theme:' + t.id;
+        const res = await fetchJson('/api/themes/delete', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: t.id })
+        });
+        state.customThemes = Array.isArray(res.themes) ? res.themes : state.customThemes;
+        if (active) {
+          try { window.localStorage.setItem(THEME_KEY, 'system'); window.localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* optional */ }
+          applyTheme('system');
+        }
+        renderTopbarThemes();
+        renderThemeList();
+        themeNote(res.note || 'Theme deleted.');
+        showToast('Theme deleted.');
+      } catch (e) { themeNote(e.message || 'Delete failed', true); }
+    });
+    row.append(nameInput, activate, rename, del,
+      el('span', { class: 'theme-row-meta' }, (t.base || 'light') + ' base · ' + Object.keys(t.colors || {}).length + ' colour slot(s)'));
+    box.append(row);
+  }
+}
+
+async function loadThemes() {
+  try {
+    const res = await fetchJson('/api/themes');
+    state.customThemes = Array.isArray(res.themes) ? res.themes : [];
+    renderTopbarThemes();
+    renderThemeList();
+    const cur = themeChoice();
+    if (themeCustomChoice(cur)) {
+      const tid = cur.slice('theme:'.length);
+      const found = state.customThemes.find(t => t.id === tid);
+      if (found) {
+        try { window.localStorage.setItem(THEME_CUSTOM_KEY, JSON.stringify(found)); } catch (e) { /* optional */ }
+        applyTheme(cur);
+      } else {
+        try { window.localStorage.setItem(THEME_KEY, 'system'); window.localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* optional */ }
+        applyTheme('system');
+      }
+    }
+  } catch (e) {
+    const box = document.getElementById('theme-list');
+    if (box) box.textContent = 'Could not read themes: ' + (e.message || 'error');
+  }
+}
+
+function initThemes() {
+  const file = document.getElementById('theme-upload-file');
+  if (file) file.addEventListener('change', async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    const text = await f.text();
+    file.value = '';
+    try {
+      const res = await fetchJson('/api/themes/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: text })
+      });
+      state.themePending = res.theme;
+      renderThemePreview(res.theme);
+      const save = document.getElementById('theme-save');
+      if (save) save.disabled = false;
+      themeNote('Theme file is valid. Check the preview, then press Save theme.');
+    } catch (e) {
+      state.themePending = null;
+      renderThemePreview(null);
+      const save = document.getElementById('theme-save');
+      if (save) save.disabled = true;
+      themeNote(e.message || 'Theme file refused', true);
+    }
+  });
+  const save = document.getElementById('theme-save');
+  if (save) save.addEventListener('click', async () => {
+    if (!state.themePending) return;
+    try {
+      const res = await fetchJson('/api/themes/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: state.themePending })
+      });
+      state.customThemes = Array.isArray(res.themes) ? res.themes : state.customThemes;
+      state.themePending = null;
+      save.disabled = true;
+      renderThemePreview(null);
+      renderTopbarThemes();
+      renderThemeList();
+      if (res.theme) activateUploadedTheme(res.theme);
+      themeNote(res.note || 'Theme saved and applied.');
+      showToast('Theme saved and applied.');
+    } catch (e) { themeNote(e.message || 'Save failed', true); }
+  });
+}
+
 /* ---------------- Pass 105: Settings, Usage and local presets ---------------- */
+
+function buildSettingList(input, row, values) {
+  input.textContent = '';
+  input.dataset.itemType = row.item_type || 'string';
+  const rows = Array.isArray(values) ? values : [];
+  const addRow = (val) => {
+    const field = el('input', { type: 'text', class: 'setting-list-item', spellcheck: 'false', 'aria-label': row.label + ' item' });
+    field.value = val === null || val === undefined ? '' : String(val);
+    const del = el('button', { type: 'button', class: 'btn btn-ghost btn-xs setting-list-remove', title: 'Remove this item' }, 'Remove');
+    const line = el('div', { class: 'setting-list-row' }, field, del);
+    del.addEventListener('click', () => line.remove());
+    input.append(line);
+  };
+  rows.forEach(addRow);
+  const add = el('button', { type: 'button', class: 'btn btn-ghost btn-xs setting-list-add' }, 'Add item');
+  add.addEventListener('click', () => {
+    addRow('');
+    const fields = input.querySelectorAll('.setting-list-item');
+    if (fields.length) fields[fields.length - 1].focus();
+  });
+  input.append(add);
+}
+
+function fillSettingInput(row, input, value) {
+  if (row.type === 'bool') { input.checked = !!value; return; }
+  if (row.type === 'list') { buildSettingList(input, row, value); return; }
+  if (row.type === 'object') { input.value = JSON.stringify(value); return; }
+  input.value = (value === null || value === undefined) ? '' : String(value);
+}
 
 function settingInputFor(row) {
   const id = 'set-' + row.id.replace(/[^a-zA-Z0-9_-]/g, '-');
   let input;
   if (row.type === 'bool') {
-    input = el('select', { class: 'setting-input', 'aria-label': row.label },
-      el('option', { value: 'true' }, 'true'), el('option', { value: 'false' }, 'false'));
-    input.value = row.value ? 'true' : 'false';
+    input = el('input', { class: 'setting-input setting-switch', type: 'checkbox', role: 'switch', 'aria-label': row.label });
+    input.checked = !!row.value;
   } else if (row.type === 'int' || row.type === 'float') {
-    input = el('input', { class: 'setting-input', type: 'number', step: row.type === 'float' ? 'any' : '1', 'aria-label': row.label });
+    const attrs = { class: 'setting-input', type: 'number', step: row.step || (row.type === 'float' ? 'any' : '1'), 'aria-label': row.label };
+    if (row.min !== undefined && row.min !== null) attrs.min = String(row.min);
+    if (row.max !== undefined && row.max !== null) attrs.max = String(row.max);
+    input = el('input', attrs);
     input.value = row.value === null || row.value === undefined ? '' : String(row.value);
-  } else if (row.type === 'list' || row.type === 'object') {
+  } else if (Array.isArray(row.choices) && row.choices.length) {
+    input = el('select', { class: 'setting-input', 'aria-label': row.label });
+    for (const c of row.choices) input.append(el('option', { value: c }, c));
+    input.value = String(row.value);
+  } else if (row.type === 'list') {
+    input = el('div', { class: 'setting-input setting-list' });
+    buildSettingList(input, row, row.value);
+  } else if (row.type === 'object') {
     input = el('textarea', { class: 'setting-input setting-json', rows: 2, spellcheck: 'false', 'aria-label': row.label });
     input.value = JSON.stringify(row.value);
   } else if (String(row.value || '').length > 120) {
@@ -9149,7 +9510,7 @@ function settingInputFor(row) {
 }
 
 function readSettingInput(row, input) {
-  if (row.type === 'bool') return input.value === 'true';
+  if (row.type === 'bool') return !!input.checked;
   if (row.type === 'int') {
     if (!/^-?\d+$/.test(String(input.value).trim())) throw new Error('value must be a whole number');
     return parseInt(input.value, 10);
@@ -9159,7 +9520,25 @@ function readSettingInput(row, input) {
     if (!Number.isFinite(n)) throw new Error('value must be a number');
     return n;
   }
-  if (row.type === 'list' || row.type === 'object') {
+  if (row.type === 'list') {
+    const kind = input.dataset.itemType || 'string';
+    const out = [];
+    for (const field of Array.from(input.querySelectorAll('.setting-list-item'))) {
+      const raw = String(field.value || '');
+      if (kind === 'int') {
+        if (!/^-?\d+$/.test(raw.trim())) throw new Error('every list item must be a whole number');
+        out.push(parseInt(raw.trim(), 10));
+      } else if (kind === 'float') {
+        const n = Number(raw.trim());
+        if (raw.trim() === '' || !Number.isFinite(n)) throw new Error('every list item must be a number');
+        out.push(n);
+      } else {
+        out.push(raw);
+      }
+    }
+    return out;
+  }
+  if (row.type === 'object') {
     try { return JSON.parse(input.value); } catch (e) { throw new Error('value is not valid JSON: ' + e.message); }
   }
   return input.value;
@@ -9190,7 +9569,7 @@ function renderSettings(data) {
       const input = settingInputFor(row);
       const err = el('p', { class: 'setting-error', role: 'alert', hidden: true });
       const save = el('button', { type: 'button', class: 'btn btn-primary btn-xs' }, 'Save');
-      const reset = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Reset this setting');
+      const reset = el('button', { type: 'button', class: 'btn btn-ghost btn-xs', title: 'Reset this setting to the shipped default' }, 'Reset to default');
       const line = el('div', { class: 'setting-line' }, input, save, reset);
       const setErr = (msg) => { err.textContent = msg || ''; err.hidden = !msg; };
       save.addEventListener('click', async () => {
@@ -9202,7 +9581,11 @@ function renderSettings(data) {
             body: JSON.stringify({ id: row.id, value })
           });
           setErr('');
-          if (res.setting) { row.value = res.setting.value; row.default = res.setting.default; }
+          if (res.setting) {
+            row.value = res.setting.value;
+            row.default = res.setting.default;
+            fillSettingInput(row, input, row.value);
+          }
           const note = document.getElementById('settings-note');
           if (note) note.textContent = 'Saved ' + row.key + ' in ' + row.file + '.';
           showToast('Setting saved.');
@@ -9218,8 +9601,7 @@ function renderSettings(data) {
           if (res.setting) {
             row.value = res.setting.value;
             row.default = res.setting.default;
-            const fresh = settingInputFor(row);
-            input.value = fresh.value;
+            fillSettingInput(row, input, row.value);
           }
           const note = document.getElementById('settings-note');
           if (note) note.textContent = 'Reset ' + row.key + ' to the shipped default.';
@@ -9232,7 +9614,17 @@ function renderSettings(data) {
     det.append(body);
     box.append(det);
   }
+  filterSettingsPages(searching ? String((data && data.query) || '').trim().toLowerCase() : '');
   fillPresetButtons(data && data.presets);
+}
+
+function filterSettingsPages(query) {
+  for (const det of Array.from(document.querySelectorAll('details.settings-page'))) {
+    const hay = ((det.dataset.search || '') + ' ' + det.dataset.pageSection + ' ' + det.textContent.slice(0, 400)).toLowerCase();
+    const hit = !query || hay.includes(query);
+    det.hidden = !hit;
+    if (query && hit) det.open = true;
+  }
 }
 
 /* ---------------- Pass 108: MCP tool servers ---------------- */
@@ -10439,6 +10831,7 @@ function initComputerPanel() {
 
 async function init() {
   initTheme();
+  initThemes();
   initTabs();
   bindEvents();
   initEndpoints();
@@ -10452,6 +10845,7 @@ async function init() {
   initSkills();
   initMcp();
   await loadAgents();
+  await loadThemes();
   await loadSettings('');
   await loadUsage();
   initHistoryUi();
@@ -10475,12 +10869,14 @@ async function init() {
     if (!document.hidden && !state.siteClosing && !state.siteClosed) loadGraph();
   }, 30000);
   setInterval(() => {
-    if (document.hidden || state.siteClosing || state.siteClosed || state.activeTab !== 'finetune') return;
+    if (document.hidden || state.siteClosing || state.siteClosed) return;
+    if (state.activeTab !== 'finetune' && state.activeTab !== 'settings') return;
     loadFtRuns();
     if (state.ftSelected) loadFtRunDetail(state.ftSelected, true);
   }, 1400);
   setInterval(() => {
-    if (document.hidden || state.siteClosing || state.siteClosed || state.activeTab !== 'benchmarks') return;
+    if (document.hidden || state.siteClosing || state.siteClosed) return;
+    if (state.activeTab !== 'benchmarks' && state.activeTab !== 'settings') return;
     loadBmProgress();
   }, 1500);
   setInterval(() => {

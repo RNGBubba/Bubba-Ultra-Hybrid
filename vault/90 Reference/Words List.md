@@ -350,10 +350,10 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | SEPARATE group | The usage group for tests and training: Benchmarks, Judge, Fine-Tuning. It never mixes with WORK. |
 | Usage card | The card in Settings > Usage that shows RAM, disk free and backups beside the time window dropdown and the two group tables. |
 | Time window | The Usage dropdown with 1 Day (default, on top), 7 Days, 14 Days, 30 Days and Total (bottom). It filters rows by time stamp. |
-| Settings tab | Tab 11 Settings of the local website (pass 105). It edits every config value, shows the Usage card and holds the local server presets. |
-| Config row | One setting in Settings: plain-word explanation, config key, file it lives in, current value, Save, Reset this setting and an inline reason if the value is refused. |
-| Collapsible section | One of the 13 Settings groups (General, Models, Endpoints, Chat, Coding, Agents, Tools, Memory, Missions, Benchmarks, Fine-Tune, Backups, Advanced), closed by default and opened by a click. |
-| Reset this setting | The button on a config row that writes the shipped default value back for that one setting. |
+| Settings tab | Tab 05 Settings of the local website (pass 105 and 111; tab 11 before pass 111). It edits every config value, shows the Usage card, holds the local server presets, the Appearance and themes card, and the moved Folders, Fine-tuner and Benchmarks sections. |
+| Config row | One setting in Settings: plain-word explanation, config key, file it lives in, current value, Save, Reset to default and an inline reason if the value is refused. |
+| Collapsible section | One of the 13 Settings config groups (General, Models, Endpoints, Chat, Coding, Agents, Tools, Memory, Missions, Benchmarks, Fine-Tune, Backups, Advanced) or one of the moved page sections (Folders, Fine-tuner, Benchmarks, Services, Graph), closed by default and opened by a click. |
+| Reset to default | The button on a config row that writes the shipped default value back for that one setting. |
 | Export settings | The Settings button that writes every setting into one JSON file; API keys are not included. |
 | Dry-run import | The Settings import preview: it lists what would change, what is the same and what would be refused with a reason, and writes nothing until Apply is pressed. |
 | Local server preset | One-click server entries in Settings: Ollama 11434, LM Studio 1234, llama.cpp 8080 (or 8093 when 8080 is busy), vLLM 8000 and a custom entry. They reuse the endpoint store from 04 Models. |
@@ -381,3 +381,8 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Browser session | The one browser view that belongs to one chat; it is closed with the chat, with Stop or when the site stops. |
 | Browser panel | The side panel in 02 Chat and 03 Coding opened by the Browser button: page picture, address, last action and Stop. |
 | Browser kind | The usage row marker `kind: browser` on browser tool calls under the Browser source. |
+| Uploadable theme | A small JSON theme file saved from Settings > Appearance that sets colour and style slots by name; it appears in the top bar theme list beside the built-in themes. See [[Themes]]. |
+| Theme slot | A named value in a theme file: a colour slot (hex colour only) or a style slot (`radius`, `borderWidth`, `headingFont`). |
+| Role preset | One of 14 agent roles (Brain, Code, Reviewer, QA, Critic, User Tester, Security, Vulnerability Checker, Researcher, Planner, Docs Writer, Data Analyst, Designer, Debugger) that fills a role template in `agents.md`. |
+| Role template | The text for a role: Job, What to check, What not to do, How to report, When to hand back, plus general memory, J-Space, graph and extras guidance. |
+| Legacy page link | An old hash such as `#folders`, `#finetune` or `#benchmarks` that now opens the matching section inside Settings. |

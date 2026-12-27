@@ -1,6 +1,6 @@
 # Agent Hub
 
-Status: **built in pass 105** (2026-12-27). The Agent Hub is tab **10 Agents** in the local website (`website/index.html`, `website/app.js`, `scripts/website_service.py`, `scripts/agent_hub.py`, `config/agents.json`). It gives chat, coding and missions a small table of specialist agents. Each agent has its own system text file (`agents/<id>/agents.md`), its own model pick and its own default reasoning tier.
+Status: **built in pass 105** (2026-12-27). The Agent Hub is tab **04 Agents** in the local website (tab 10 before pass 111) (`website/index.html`, `website/app.js`, `scripts/website_service.py`, `scripts/agent_hub.py`, `config/agents.json`). It gives chat, coding and missions a small table of specialist agents. Each agent has its own system text file (`agents/<id>/agents.md`), its own model pick and its own default reasoning tier.
 
 Part: Website. Folder: `60 Website\`.
 
@@ -74,3 +74,11 @@ The store is `website\data\agents\<id>\agents.md` plus `website\data\agents\agen
 - [[Coding Workspace]]
 - [[Words List]]
 - [[Index]]
+
+## Pass 111 additions: roles and role templates
+
+- **Role field:** the editor has a Role input with a preset list and free typing. Presets, in order: Brain, Code, Reviewer, QA, Critic, User Tester, Security, Vulnerability Checker, Researcher, Planner, Docs Writer, Data Analyst, Designer, Debugger.
+- **Preset templates:** picking a preset fills `agents.md` with a template that describes only the role: Job, What to check, What not to do, How to report, When to hand back. No template names a product, this project, a person or a path, so any user can pick a role for an unrelated project.
+- **Typed roles:** typing your own role keeps it; Save stores the role, and editing model, tier or text keeps the role-template text unless the text changes. The role shows in the list row, the panel heading (`Role: ...`) and the sub-agent pickers. Reset to template restores the default role and template.
+- **General guidance:** every template, built-in or new, ends with **Working with memory, J-Space, the graph and extras**: when to look in memory, when a live check wins over a memory row, when to use J-Space and the graph, when to use skills, tools, browser and tool servers, when to call a sub-agent, and never copying secrets into a reply. Older agent files get this section once on the next start.
+- **API:** `GET /api/agents` returns `role_presets` and `role_names`; `POST /api/agents/save` accepts `role`. Tests: `scripts/website_agents_test.py` 22/22 and `scripts/website_settings_v2_test.py` 35/35 PASS.

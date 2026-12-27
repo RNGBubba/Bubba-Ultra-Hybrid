@@ -260,10 +260,13 @@ def main():
 
         # 4. The started site serves all 9 tabs and the new options.
         st_html, html = client.req("GET", "/")
-        tabs = ["overview", "chat", "coding", "models", "services", "graph", "folders", "finetune",
-                "benchmarks", "agents", "settings"]
-        ck("site_serves_all_9_tabs", st_html == 200 and all(f'id="tab-{t}"' in html and f'id="{t}"' in html for t in tabs)
-           and all(x in html for x in ("Coding", "Fine-tuner", "Benchmarks", "Agents", "Settings")), {"tabs": tabs})
+        tabs = ["chat", "coding", "models", "agents", "settings"]
+        panels = ["overview"] + tabs + ["services", "graph", "folders", "finetune", "benchmarks"]
+        ck("site_serves_all_9_tabs", st_html == 200
+           and all(f'id="tab-{t}"' in html and f'id="{t}"' in html for t in tabs)
+           and all(f'id="{t}"' in html for t in panels)
+           and all(x in html for x in ("Coding", "Fine-tuner", "Benchmarks", "Agents", "Settings"))
+           and all(f'id="page-{t}"' in html for t in ("folders", "finetune", "benchmarks")), {"tabs": tabs})
         st_css, _ = client.req("GET", "/styles.css")
         st_js, js = client.req("GET", "/app.js")
         ck("site_assets_ok", st_css == 200 and st_js == 200 and "bm-compare" in js and "ft-more-steps" in js)

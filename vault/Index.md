@@ -62,6 +62,8 @@ Read in this order:
   - [[Coding Workspace]]
   - [[FreeDive Computer Use]]
   - [[Agent Hub]]
+  - [[Settings]]
+  - [[Themes]]
   - [[Token Usage Counter]]
   - [[Model Reasoning Levels]]
   - [[Token Limits and Resume]]

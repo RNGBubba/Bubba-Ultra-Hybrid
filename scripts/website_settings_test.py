@@ -191,7 +191,7 @@ def main():
                                    'id="settings-presets"', 'id="settings-scan"',
                                    'id="preset-ollama"', 'id="preset-lm-studio"', 'id="preset-llamacpp"',
                                    'id="preset-vllm"', 'id="preset-custom"', 'id="preset-custom-form"',
-                                   '<i>11</i>', 'Settings', 'Export settings', 'Import settings')))
+                                   '<i>05</i>', 'Settings', 'Export settings', 'Import settings')))
         ck(checks, "app_js_settings_markers",
            all(x in app_js for x in ("/api/settings", "/api/settings/export", "/api/settings/save",
                                      "/api/settings/reset", "/api/settings/import", "/api/settings/scan",

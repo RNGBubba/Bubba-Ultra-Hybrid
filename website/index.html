@@ -29,17 +29,11 @@
       </span>
     </a>
     <div class="tabs" role="tablist" aria-label="Website sections" aria-orientation="horizontal">
-      <a class="tab" id="tab-overview" role="tab" href="#overview" aria-controls="overview" aria-selected="true" tabindex="0"><i>01</i><span>Overview</span></a>
-      <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="false" tabindex="-1"><i>02</i><span>Chat</span></a>
-      <a class="tab" id="tab-coding" role="tab" href="#coding" aria-controls="coding" aria-selected="false" tabindex="-1"><i>03</i><span>Coding</span></a>
-      <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>04</i><span>Models</span></a>
-      <a class="tab" id="tab-services" role="tab" href="#services" aria-controls="services" aria-selected="false" tabindex="-1"><i>05</i><span>Services</span></a>
-      <a class="tab" id="tab-graph" role="tab" href="#graph" aria-controls="graph" aria-selected="false" tabindex="-1"><i>06</i><span>Graph</span></a>
-      <a class="tab" id="tab-folders" role="tab" href="#folders" aria-controls="folders" aria-selected="false" tabindex="-1"><i>07</i><span>Folders</span></a>
-      <a class="tab" id="tab-finetune" role="tab" href="#finetune" aria-controls="finetune" aria-selected="false" tabindex="-1"><i>08</i><span>Fine-tuner</span></a>
-      <a class="tab" id="tab-benchmarks" role="tab" href="#benchmarks" aria-controls="benchmarks" aria-selected="false" tabindex="-1"><i>09</i><span>Benchmarks</span></a>
-      <a class="tab" id="tab-agents" role="tab" href="#agents" aria-controls="agents" aria-selected="false" tabindex="-1"><i>10</i><span>Agents</span><span id="agents-badge" class="tab-badge" title="Some agents still use their template text" aria-label="Some agents still use their template text" hidden>!</span></a>
-      <a class="tab" id="tab-settings" role="tab" href="#settings" aria-controls="settings" aria-selected="false" tabindex="-1"><i>11</i><span>Settings</span></a>
+      <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="true" tabindex="0"><i>01</i><span>Chat</span></a>
+      <a class="tab" id="tab-coding" role="tab" href="#coding" aria-controls="coding" aria-selected="false" tabindex="-1"><i>02</i><span>Coding</span></a>
+      <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>03</i><span>Models</span></a>
+      <a class="tab" id="tab-agents" role="tab" href="#agents" aria-controls="agents" aria-selected="false" tabindex="-1"><i>04</i><span>Agents</span><span id="agents-badge" class="tab-badge" title="Some agents still use their template text" aria-label="Some agents still use their template text" hidden>!</span></a>
+      <a class="tab" id="tab-settings" role="tab" href="#settings" aria-controls="settings" aria-selected="false" tabindex="-1"><i>05</i><span>Settings</span></a>
     </div>
     <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
       <button type="button" class="theme-btn" data-theme-choice="system" aria-pressed="true" title="Follow the operating system theme">System</button>
@@ -63,7 +57,7 @@
     <section id="overview" class="tab-panel tab-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
       <div class="hero">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="eyebrow-line"></span>Field note 01 · 127.0.0.1:8089</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>Field note 00 · 127.0.0.1:8089</p>
           <h1>A local mind,<br>kept on<br><em>your own desk.</em></h1>
           <p class="hero-lede">
             Bubba 4B Ultra Hybrid is a private model room: chat, long-term memory, J-Space
@@ -143,7 +137,7 @@
     <section id="chat" class="section section-chat tab-panel" role="tabpanel" aria-labelledby="tab-chat" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>02 / Tool-loop chat</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>01 / Tool-loop chat</p>
           <h2>Talk to Bubba.</h2>
           <p class="section-lede">Client-side tools over <code>/v1/chat/completions</code>. Thinking is off by default because it is the fastest, cleanest mode for tool calls. New chats start on Auto and keep one picked model; history is saved on this PC.</p>
         </div>
@@ -332,7 +326,7 @@
     <section id="coding" class="section tab-panel coding-panel" role="tabpanel" aria-labelledby="tab-coding" tabindex="0" hidden>
       <div class="section-head cw-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>03 / Coding workspace</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>02 / Coding workspace</p>
           <h2>Write code on your own desk.</h2>
           <p class="section-lede">Pick a project folder, browse its files, edit in tabs and save. Search file names or file contents. Each project keeps a short memory file, <code>BUBBA.md</code>.</p>
         </div>
@@ -706,7 +700,7 @@
     <section id="models" class="section tab-panel" role="tabpanel" aria-labelledby="tab-models" tabindex="0" hidden>
       <div class="section-head">
         <div>
-          <p class="eyebrow"><span class="eyebrow-line"></span>04 / Model state</p>
+          <p class="eyebrow"><span class="eyebrow-line"></span>03 / Model state</p>
           <h2>Seven models, one front door.</h2>
           <p class="section-lede">Seven local model IDs across four groups. llama-swap starts, swaps and unloads them on demand through one front door on port 8080.</p>
         </div>
@@ -792,7 +786,111 @@
       <p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code> (all with the API key while the key switch is on). Chat requests load or swap the model set they need. “Unload llama-swap” calls <code>POST /api/models/unload</code>. The Serving box calls <code>GET /api/llama-swap/status</code>, <code>POST /api/llama-swap/start</code>, <code>POST /api/llama-swap/stop</code>, <code>POST /api/llama-swap/key</code> and <code>POST /api/llama-swap/key/new</code>: Start serving runs the same command as Start-Bubba.cmd with <code>config/llama-swap.yaml</code>, or its runtime copy while the key is on. Stop serving only stops a llama-swap this launcher started. The key and its switch live in the gitignored file <code>config/serving-auth.json</code>, and the runtime copy is the gitignored file <code>config/llama-swap.runtime.yaml</code>. Switching the key restarts serving so the change is real; while serving is stopped the change applies at the next start.</p>
     </section>
 
-    <section id="services" class="section tab-panel" role="tabpanel" aria-labelledby="tab-services" tabindex="0" hidden>
+    <section id="agents" class="section tab-panel" role="tabpanel" aria-labelledby="tab-agents" tabindex="0" hidden>
+        <div class="section-head">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-line"></span>04 / Agent Hub</p>
+            <h2>A small table of specialists.</h2>
+            <p class="section-lede">Eight agents, each with its own <code>agents.md</code>, model pick and reasoning tier. Chat with one at a time, or pick an agent in 02 Chat or 03 Coding to use it as a sub-agent.</p>
+          </div>
+        </div>
+        <div id="agents-summary" class="summary-strip">Reading the Agent Hub...</div>
+        <div class="agents-layout">
+          <aside class="ledger-card agents-list-card" aria-label="Agent list">
+            <div class="card-head"><span class="card-no">A</span><h3>Agents</h3><span id="agents-template-count" class="card-note"></span></div>
+            <div id="agents-list" class="agents-list" role="list"></div>
+          </aside>
+          <div class="agents-work">
+            <div class="ledger-card agents-editor">
+              <div class="agents-editor-head">
+                <div><h3 id="agents-name">Pick an agent</h3><p id="agents-role" class="agents-role"></p></div>
+                <span id="agents-template-tag" class="agents-tag" hidden>Template text</span>
+              </div>
+              <p id="agents-job" class="agents-job"></p>
+              <div class="agents-fields">
+                <label for="agents-role-input">Role<input id="agents-role-input" type="text" list="agents-role-list" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Pick a role or type your own" aria-label="Agent role"></label>
+                <datalist id="agents-role-list"></datalist>
+                <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
+                <label for="agents-reasoning">Reasoning tier<select id="agents-reasoning" aria-label="Agent reasoning tier"></select></label>
+                <label for="agents-token-limit">Token limit<input id="agents-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this agent"></label>
+                <label for="agents-max-concurrent">Max concurrent agents<input id="agents-max-concurrent" class="limit-input" type="number" min="1" step="1" placeholder="Default" aria-label="Max concurrent agents for this agent"></label>
+              </div>
+              <label class="agents-text-label" for="agents-text">agents.md<small id="agents-file-path"></small></label>
+              <textarea id="agents-text" class="agents-text" rows="10" spellcheck="false"></textarea>
+              <div class="agents-actions">
+                <button id="agents-save" class="btn btn-primary btn-sm" type="button">Save</button>
+                <button id="agents-reset" class="btn btn-ghost btn-sm" type="button">Reset to template</button>
+                <span id="agents-note" class="agents-note" role="status"></span>
+              </div>
+            </div>
+            <div class="ledger-card agents-chat">
+              <div class="agents-chat-head">
+                <h3>Chat with <span id="agents-chat-name">an agent</span></h3>
+                <button id="agents-chat-clear" class="btn btn-ghost btn-xs" type="button">Clear</button>
+              </div>
+              <div id="agents-chat-messages" class="agents-chat-messages" aria-live="polite"></div>
+              <form id="agents-chat-form" class="agents-chat-form" autocomplete="off">
+                <textarea id="agents-chat-input" rows="2" maxlength="8000" aria-label="Message to this agent" placeholder="Ask this agent..."></textarea>
+                <button id="agents-chat-send" class="btn btn-primary btn-sm" type="submit">Send</button>
+              </form>
+              <p id="agents-chat-meta" class="agents-meta" role="status"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="settings" class="section tab-panel" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
+        <div class="section-head">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-line"></span>05 / Settings</p>
+            <h2>Every setting in one quiet ledger.</h2>
+            <p class="section-lede">Search a setting or a page, open a section, change a value. Each row shows what it does, its config key and file, with a switch for true or false, a number box with a safe range and list rows you can add or remove. Folders, Fine-tuner and Benchmarks live here as their own sections. Export and import use one JSON file with a dry-run preview first.</p>
+          </div>
+        </div>
+        <div id="settings-usage" class="ledger-card settings-usage" aria-label="Usage">
+          <div class="card-head"><span class="card-no">U</span><h3>Usage</h3><span class="card-note">Token counter and storage</span></div>
+          <div id="usage-storage" class="usage-storage"></div>
+          <div class="usage-controls">
+            <label for="usage-window">Time window</label>
+            <select id="usage-window" aria-label="Usage time window">
+              <option value="1d" selected>1 Day</option>
+              <option value="7d">7 Days</option>
+              <option value="14d">14 Days</option>
+              <option value="30d">30 Days</option>
+              <option value="total">Total</option>
+            </select>
+            <span id="usage-note" class="usage-note" role="status"></span>
+          </div>
+          <div id="usage-tables" class="usage-tables"></div>
+          <p id="usage-estimate-note" class="footnote">Estimated rows are marked "est." in the tables. Prompt characters divided by four is one estimate.</p>
+        </div>
+        <div id="settings-appearance" class="ledger-card settings-appearance" aria-label="Appearance and themes">
+          <div class="card-head"><span class="card-no">T</span><h3>Appearance and themes</h3><span class="card-note">Built-in and uploaded themes</span></div>
+          <p class="front-door-plain">Built-in themes are System, Light and Dark. Upload a small JSON theme file that sets colour and style values by named slots. You see the preview before saving. Uploaded themes sit in the top bar theme list beside the built-ins and apply to every page. A theme file can never carry scripts, links, remote fonts or images.</p>
+          <div class="theme-upload-row">
+            <label class="btn btn-ghost btn-sm" for="theme-upload-file">Choose theme file</label>
+            <input id="theme-upload-file" type="file" accept="application/json,.json" hidden>
+            <button id="theme-save" class="btn btn-primary btn-sm" type="button" disabled>Save theme</button>
+            <span id="theme-note" class="settings-note" role="status"></span>
+          </div>
+          <div id="theme-preview" class="theme-preview" hidden></div>
+          <div id="theme-list" class="theme-list" role="list"></div>
+        </div>
+        <div id="settings-summary" class="summary-strip">Reading settings...</div>
+        <div class="settings-toolbar">
+          <label for="settings-search">Search settings</label>
+          <input id="settings-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search by name, key, file or section">
+          <button id="settings-export" class="btn btn-ghost btn-sm" type="button">Export settings</button>
+          <label class="btn btn-ghost btn-sm" for="settings-import-file">Import settings</label>
+          <input id="settings-import-file" type="file" accept="application/json,.json" hidden>
+          <span id="settings-note" class="settings-note" role="status"></span>
+        </div>
+        <div id="settings-import-preview" class="settings-import-preview" hidden></div>
+        <div id="settings-sections" class="settings-sections"></div>
+        <details class="settings-section settings-page" id="page-services" data-page-section="Services" data-search="services settings page">
+          <summary class="settings-section-head"><strong>Services</strong><span class="settings-count">Page</span></summary>
+          <div class="settings-section-body">
+      <section id="services" class="settings-page-body" aria-label="Services">
       <div class="section-head">
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>05 / Tool services</p>
@@ -802,8 +900,12 @@
       </div>
       <div id="services-grid" class="services-grid"></div>
     </section>
-
-    <section id="graph" class="section tab-panel" role="tabpanel" aria-labelledby="tab-graph" tabindex="0" hidden>
+          </div>
+        </details>
+        <details class="settings-section settings-page" id="page-graph" data-page-section="Graph" data-search="graph settings page">
+          <summary class="settings-section-head"><strong>Graph</strong><span class="settings-count">Page</span></summary>
+          <div class="settings-section-body">
+      <section id="graph" class="settings-page-body" aria-label="Graph">
       <div class="section-head">
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>06 / Knowledge trail</p>
@@ -818,8 +920,12 @@
       <div id="graph-path" class="graph-path"></div>
       <div id="graph-notes" class="graph-notes"></div>
     </section>
-
-    <section id="folders" class="section tab-panel" role="tabpanel" aria-labelledby="tab-folders" tabindex="0" hidden>
+          </div>
+        </details>
+        <details class="settings-section settings-page" id="page-folders" data-page-section="Folders" data-search="folders settings page">
+          <summary class="settings-section-head"><strong>Folders</strong><span class="settings-count">Page</span></summary>
+          <div class="settings-section-body">
+      <section id="folders" class="settings-page-body" aria-label="Folders">
       <div class="section-head">
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>07 / Folders and setup</p>
@@ -835,8 +941,12 @@
       <div id="folder-browser" class="folder-browser" hidden></div>
       <p class="footnote">Saved in <code>config/paths.json</code>. The main folder is the base for the other folders when they hold a folder name. Restart the services after a change.</p>
     </section>
-
-    <section id="finetune" class="section tab-panel" role="tabpanel" aria-labelledby="tab-finetune" tabindex="0" hidden>
+          </div>
+        </details>
+        <details class="settings-section settings-page" id="page-finetune" data-page-section="Fine-tuner" data-search="fine-tuner settings page">
+          <summary class="settings-section-head"><strong>Fine-tuner</strong><span class="settings-count">Page</span></summary>
+          <div class="settings-section-body">
+      <section id="finetune" class="settings-page-body" aria-label="Fine-tuner">
       <div class="section-head">
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>08 / Fine-tuner</p>
@@ -947,8 +1057,12 @@
       </div>
       <p class="footnote">Pick the part to train first: the card shows the base weights, whether they are on disk, the download size, the method for this 12 GB card and the export plan. A part whose base weights are missing shows "weights not downloaded yet" and cannot start. Only you start a run, from this button. Dry-run runs write text checkpoints only and load no model. A local trainer needs a GPU and a trainer command in <code>config/finetune.json</code>. Pause, stop and resume work on saved runs; a resumed run starts at its saved step and adds a new session. Auto-merge is on by default: when a real run completes, the exporter merges the adapter into the base, builds the new file and swaps it in as the active model for that part. It saves a snapshot (a copy of the old file and its config lines) to backups/auto-merge before the merge so Rollback can put them back byte for byte when an old active file existed, and the next run for that part trains from the merged HF folder. A failed pre-merge snapshot stops the export, and a merge with no valid merged HF folder is refused before the active file changes. A finished real run with a held-out split shows held-out loss (base before training and the trained weights after, with the same rows, scorer and settings), never only the training loss; on a resumed target run the before loss is measured on the resumed checkpoint and labelled so, not as the base. A dry run, a too-small set or a run without a held-out split says so plainly. A held-out record is shown as measured only after its disjoint check, rows and settings pass. Datasets saved or picked here pass the public benchmark guard; a dataset that matches a public benchmark prompt or answer is refused, and the run is refused with a plain reason if the guard cannot run. Time is shown only from a measured step time on this GPU; otherwise the page says no step time was measured yet. A failed or stopped run and a dry run never auto-export. Card D shows each part's current merged file and its snapshots with a Rollback button; the embedder has a separate Switch memory embedder button. It works in this order: back up memory.db, swap the embed path, stop the memory service, re-embed every chunk, start the memory service, run the recall check; any failure rolls the embedder, the path and the database back and puts the memory service back as it was. Before you press it: stop llama-swap and any other GPU job. Keep the site running and do not save new memories while the switch runs; the switch stops and starts the memory service itself. The backup lands in backups\auto-merge\embedder_06b\db-&lt;stamp&gt;\memory.db. You can still press Export model files by hand.</p>
     </section>
-
-    <section id="benchmarks" class="section tab-panel" role="tabpanel" aria-labelledby="tab-benchmarks" tabindex="0" hidden>
+          </div>
+        </details>
+        <details class="settings-section settings-page" id="page-benchmarks" data-page-section="Benchmarks" data-search="benchmarks settings page">
+          <summary class="settings-section-head"><strong>Benchmarks</strong><span class="settings-count">Page</span></summary>
+          <div class="settings-section-body">
+      <section id="benchmarks" class="settings-page-body" aria-label="Benchmarks">
       <div class="section-head">
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>09 / Benchmarks</p>
@@ -1347,93 +1461,8 @@
       </div>
       <p class="footnote">Cards A to D are system checks: the project's own per-part tests and the Full system run, as before. Card E compares Bubba 4B with published models on public benchmarks and card F runs those public benchmarks through the full BubbaAI stack (the site chat path with a serving mode, system prompt, tools and memory recall) or model only (the bare model through llama-swap); their saved runs are listed in card F, apart from the system-check runs, and every run and bar says which one it was. Per-part tests and their prompts live in <code>config/benchmark-tests.json</code>. Full-system runs reuse those prompts plus the project's memory recall, J-Space, graph two-hop and router prompts, one mode at a time; mode definitions come from <code>config/llama-swap.yaml</code>. Scores are 0 to 100. A dry run writes sample scores (and sample resource numbers for the full system) and says so in every saved file; it does not measure a model. Real runs wait for the GPU, llama-swap and the tool services. While a run is active the progress block shows checks done out of the checks planned for that run, the current test, elapsed time and an estimate once two checks have measured times. It reads the run's own status file (progress.json), written as each check finishes, with one small poll every 1.5 s.</p>
     </section>
-    <section id="agents" class="section tab-panel" role="tabpanel" aria-labelledby="tab-agents" tabindex="0" hidden>
-        <div class="section-head">
-          <div>
-            <p class="eyebrow"><span class="eyebrow-line"></span>10 / Agent Hub</p>
-            <h2>A small table of specialists.</h2>
-            <p class="section-lede">Eight agents, each with its own <code>agents.md</code>, model pick and reasoning tier. Chat with one at a time, or pick an agent in 02 Chat or 03 Coding to use it as a sub-agent.</p>
           </div>
-        </div>
-        <div id="agents-summary" class="summary-strip">Reading the Agent Hub...</div>
-        <div class="agents-layout">
-          <aside class="ledger-card agents-list-card" aria-label="Agent list">
-            <div class="card-head"><span class="card-no">A</span><h3>Agents</h3><span id="agents-template-count" class="card-note"></span></div>
-            <div id="agents-list" class="agents-list" role="list"></div>
-          </aside>
-          <div class="agents-work">
-            <div class="ledger-card agents-editor">
-              <div class="agents-editor-head">
-                <div><h3 id="agents-name">Pick an agent</h3><p id="agents-role" class="agents-role"></p></div>
-                <span id="agents-template-tag" class="agents-tag" hidden>Template text</span>
-              </div>
-              <p id="agents-job" class="agents-job"></p>
-              <div class="agents-fields">
-                <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
-                <label for="agents-reasoning">Reasoning tier<select id="agents-reasoning" aria-label="Agent reasoning tier"></select></label>
-                <label for="agents-token-limit">Token limit<input id="agents-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this agent"></label>
-                <label for="agents-max-concurrent">Max concurrent agents<input id="agents-max-concurrent" class="limit-input" type="number" min="1" step="1" placeholder="Default" aria-label="Max concurrent agents for this agent"></label>
-              </div>
-              <label class="agents-text-label" for="agents-text">agents.md<small id="agents-file-path"></small></label>
-              <textarea id="agents-text" class="agents-text" rows="10" spellcheck="false"></textarea>
-              <div class="agents-actions">
-                <button id="agents-save" class="btn btn-primary btn-sm" type="button">Save</button>
-                <button id="agents-reset" class="btn btn-ghost btn-sm" type="button">Reset to template</button>
-                <span id="agents-note" class="agents-note" role="status"></span>
-              </div>
-            </div>
-            <div class="ledger-card agents-chat">
-              <div class="agents-chat-head">
-                <h3>Chat with <span id="agents-chat-name">an agent</span></h3>
-                <button id="agents-chat-clear" class="btn btn-ghost btn-xs" type="button">Clear</button>
-              </div>
-              <div id="agents-chat-messages" class="agents-chat-messages" aria-live="polite"></div>
-              <form id="agents-chat-form" class="agents-chat-form" autocomplete="off">
-                <textarea id="agents-chat-input" rows="2" maxlength="8000" aria-label="Message to this agent" placeholder="Ask this agent..."></textarea>
-                <button id="agents-chat-send" class="btn btn-primary btn-sm" type="submit">Send</button>
-              </form>
-              <p id="agents-chat-meta" class="agents-meta" role="status"></p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="settings" class="section tab-panel" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
-        <div class="section-head">
-          <div>
-            <p class="eyebrow"><span class="eyebrow-line"></span>11 / Settings</p>
-            <h2>Every setting in one quiet ledger.</h2>
-            <p class="section-lede">Search a setting, open a section, change a value. Each row shows what it does, its config key and file. Export and import use one JSON file with a dry-run preview first.</p>
-          </div>
-        </div>
-        <div id="settings-usage" class="ledger-card settings-usage" aria-label="Usage">
-          <div class="card-head"><span class="card-no">U</span><h3>Usage</h3><span class="card-note">Token counter and storage</span></div>
-          <div id="usage-storage" class="usage-storage"></div>
-          <div class="usage-controls">
-            <label for="usage-window">Time window</label>
-            <select id="usage-window" aria-label="Usage time window">
-              <option value="1d" selected>1 Day</option>
-              <option value="7d">7 Days</option>
-              <option value="14d">14 Days</option>
-              <option value="30d">30 Days</option>
-              <option value="total">Total</option>
-            </select>
-            <span id="usage-note" class="usage-note" role="status"></span>
-          </div>
-          <div id="usage-tables" class="usage-tables"></div>
-          <p id="usage-estimate-note" class="footnote">Estimated rows are marked "est." in the tables. Prompt characters divided by four is one estimate.</p>
-        </div>
-        <div id="settings-summary" class="summary-strip">Reading settings...</div>
-        <div class="settings-toolbar">
-          <label for="settings-search">Search settings</label>
-          <input id="settings-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search by name, key, file or section">
-          <button id="settings-export" class="btn btn-ghost btn-sm" type="button">Export settings</button>
-          <label class="btn btn-ghost btn-sm" for="settings-import-file">Import settings</label>
-          <input id="settings-import-file" type="file" accept="application/json,.json" hidden>
-          <span id="settings-note" class="settings-note" role="status"></span>
-        </div>
-        <div id="settings-import-preview" class="settings-import-preview" hidden></div>
-        <div id="settings-sections" class="settings-sections"></div>
+        </details>
         <div id="settings-skills" class="ledger-card skills-card" aria-label="Skills">
           <div class="card-head"><span class="card-no">S</span><h3>Skills</h3><span class="card-note">Saved instruction packs</span></div>
           <p class="front-door-plain">A skill is a short instruction pack the model loads when a task matches its name, description or keywords. Type <code>/</code> in 02 Chat or 03 Coding to pick an enabled skill by hand. Disabled skills never attach.</p>

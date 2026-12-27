@@ -1,0 +1,39 @@
+# Settings
+
+Part: Website. Folder: `60 Website\`.
+
+Settings is tab **05 Settings** (pass 111, 2026-12-27) and the one place to change every local setting. The top bar has five tabs only (Chat, Coding, Models, Agents, Settings); Overview stays as the landing page.
+
+## What lives here
+
+- **Usage card:** RAM, disk free and backups beside the time window dropdown and the two usage tables.
+- **Appearance and themes:** upload, preview, save, rename, activate and delete themes. See [[Themes]].
+- **Config sections:** 13 collapsible sections (General, Models, Endpoints, Chat, Coding, Agents, Tools, Memory, Missions, Benchmarks, Fine-Tune, Backups, Advanced). Every non-underscore value in `config/*.json` is one row with a plain help line, config key, file, control, Save and **Reset to default**.
+- **Skills card** and **MCP tool servers card.**
+- **Local server presets** and loopback scan.
+- **Moved pages:** Folders, Fine-tuner and Benchmarks are their own collapsible sections after the config sections, with Services and Graph after them. Old links (`#folders`, `#finetune`, `#benchmarks`, `#services`, `#graph`) open the matching section inside Settings.
+
+## Controls and validation
+
+| Setting kind | Control |
+| --- | --- |
+| True or false | Switch |
+| Whole number or number | Number box with the safe `min` and `max` range |
+| Fixed list of choices | Select box |
+| List | Rows with Add item and Remove |
+| Object | JSON text box |
+| Text | Text box or multi-line box |
+
+Saving writes the same file the code already reads (`config/<file>.json`); a bad value is refused with an exact inline sentence, for example `host must be 127.0.0.1, because the site stays on this PC only` or `Max tokens must be between 1 and 131072`. **Reset to default** writes the snapshot default from `website/data/settings/defaults.json` back for that one row. Export and import still use one JSON file with a dry-run preview first and never include API keys.
+
+## Routes
+
+`GET /api/settings`, `GET /api/settings/export`, `POST /api/settings/save`, `POST /api/settings/reset`, `POST /api/settings/import`, `POST /api/settings/scan`, `POST /api/settings/presets/add`.
+
+## Related notes
+
+- [[Trainer Website]]
+- [[Themes]]
+- [[Agent Hub]]
+- [[Token Usage Counter]]
+- [[Words List]]

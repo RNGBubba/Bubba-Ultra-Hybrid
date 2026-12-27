@@ -60,6 +60,38 @@ REQUIRED_STR_KEYS = {
     "name", "host", "static_dir", "data_dir", "log_file", "request_log", "database",
     "runs_subdir", "datasets_subdir", "models_dir", "default_target", "format",
 }
+# Pass 111: safe number ranges for the page number boxes and for validation.
+RANGES = {
+    "max_tokens": (1, 131072), "max_tool_rounds": (1, 64), "max_history": (0, 400),
+    "max_message_chars": (1, 200000), "request_timeout_s": (1, 3600),
+    "chat_timeout_s": (1, 86400), "status_cache_s": (0, 3600),
+    "ram_limit_gb": (0.1, 4096), "max_concurrent": (1, 64),
+    "vramPct": (1, 100), "gpuUtilPct": (1, 100), "systemRamPct": (1, 100),
+    "pollS": (0.05, 60), "ram_budget_default_pct": (1, 100), "ram_budget_max_pct": (1, 100),
+    "context_min": (128, 1048576), "context_max": (128, 4194304),
+    "default_context": (128, 4194304), "gpu_min_free_mib": (0, 1048576),
+    "idle_unload_seconds": (0, 86400), "missionSoftCapSteps": (1, 10000),
+    "missionHardCapSteps": (1, 10000), "missionExtraSteps": (0, 10000),
+    "missionCallTimeoutS": (1, 86400), "missionMaxSeconds": (1, 604800),
+    "missionPollS": (0.05, 60), "maxReadBytes": (0, 1073741824),
+    "maxWriteBytes": (0, 1073741824), "maxContentFileBytes": (0, 1073741824),
+    "maxBodyBytes": (0, 8589934592), "maxSnapshotBytes": (0, 1073741824),
+    "minFreeBytesReserve": (0, 1099511627776), "maxTreeEntries": (0, 50000),
+    "maxSearchHits": (0, 10000), "maxFileSearchResults": (0, 10000),
+    "maxSnippetChars": (1, 10000), "writeRouteTimeoutS": (1, 3600),
+    "dataset_max_bytes": (1, 1073741824), "lora_rank": (1, 1024),
+    "batch_size": (1, 512), "grad_accum": (1, 512), "target_steps": (1, 1000000),
+    "checkpoint_every": (1, 100000), "maxTurns": (1, 500), "maxActionsPerTurn": (1, 500),
+    "maxActionsInARow": (1, 500), "maxShotsPerChat": (1, 500), "minShotIntervalS": (0, 600),
+    "maxShotBytes": (1, 104857600), "screenshotMaxEdge": (64, 8192),
+    "maxTypeChars": (1, 100000), "timeout_s": (0.1, 3600), "fetch_timeout_s": (0.1, 3600),
+    "max_fetch_bytes": (1024, 104857600), "max_text_chars": (100, 500000),
+    "max_links": (0, 10000), "max_sessions": (1, 100), "max_notes": (1, 10000),
+    "max_paths": (1, 10000), "default_hops": (1, 10), "max_hops": (1, 10),
+    "max_search_seeds": (1, 1000), "max_workspaces": (1, 1000),
+    "max_steps_per_workspace": (1, 1000), "top_k": (1, 1000), "candidate_k": (1, 5000),
+    "max_attach": (1, 20), "port": (1, 65535), "memory_service_port": (1, 65535),
+}
 LABELS = {
     "service.name": "Service name", "service.host": "Listen host",
     "service.port": "Listen port", "service.static_dir": "Website folder",
@@ -496,6 +528,7 @@ def validate_value(file, key, value, original=None):
     if last == "status_cache_s":
         if not _is_num(value) or value <= 0:
             return "status cache seconds must be a number above 0"
+
     if file == "concurrency.json":
         if top == "defaults":
             if not _is_int(value) or value < 1:
@@ -556,6 +589,12 @@ def validate_value(file, key, value, original=None):
             return f"{_human_key(key)} must be text"
         if last in REQUIRED_STR_KEYS and not value.strip():
             return f"{_human_key(key)} must not be empty"
+    if last in RANGES and _is_num(value):
+        lo, hi = RANGES[last]
+        if not (lo <= value <= hi):
+            return f"{_human_key(key)} must be between {lo} and {hi}"
+    if last == "max_attach" and _is_int(value) and not (1 <= value <= 20):
+        return "max_attach must be a whole number between 1 and 20"
     return None
 
 
@@ -573,9 +612,40 @@ def _cross_check(doc, file):
     return None
 
 
+def _resolve_key_parts(doc, key):
+    """Find the real dict keys for a dotted key, even when a key name holds a dot."""
+    parts = _split_key(key)
+    if isinstance(doc, dict):
+        cur = doc
+        ok = True
+        for p in parts:
+            if isinstance(cur, dict) and p in cur:
+                cur = cur[p]
+            else:
+                ok = False
+                break
+        if ok:
+            return parts
+        # Search the real key tree by joining each level with dots.
+        stack = [(doc, [])]
+        while stack:
+            node, path = stack.pop()
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if str(k).startswith("_"):
+                        continue
+                    npath = path + [str(k)]
+                    if ".".join(npath) == str(key):
+                        return npath
+                    if isinstance(v, dict) and not v:
+                        continue
+                    stack.append((v, npath))
+    raise KeyError(key)
+
+
 def _get_path(doc, key):
     cur = doc
-    for p in _split_key(key):
+    for p in _resolve_key_parts(doc, key):
         if not isinstance(cur, dict) or p not in cur:
             raise KeyError(key)
         cur = cur[p]
@@ -583,7 +653,7 @@ def _get_path(doc, key):
 
 
 def _set_path(doc, key, value):
-    parts = _split_key(key)
+    parts = _resolve_key_parts(doc, key)
     cur = doc
     for p in parts[:-1]:
         if not isinstance(cur.get(p), dict):
@@ -740,7 +810,12 @@ class SettingsStore:
                 help_text = HELPS.get(key) or HELPS.get(_split_key(key)[-1])
                 if not help_text:
                     help_text = _plain_help(file, key, label, value)
-                rows.append({
+                rtype = ("bool" if isinstance(value, bool) else
+                         "int" if _is_int(value) else
+                         "float" if isinstance(value, float) else
+                         "list" if isinstance(value, list) else
+                         "object" if isinstance(value, dict) else "string")
+                row = {
                     "id": self._row_id(file, key),
                     "section": section,
                     "file": f"config/{file}",
@@ -749,12 +824,26 @@ class SettingsStore:
                     "label": label,
                     "help": help_text,
                     "value": value,
-                    "type": ("bool" if isinstance(value, bool) else
-                             "int" if _is_int(value) else
-                             "float" if isinstance(value, float) else
-                             "list" if isinstance(value, list) else
-                             "object" if isinstance(value, dict) else "string"),
-                })
+                    "type": rtype,
+                }
+                if rtype in ("int", "float"):
+                    last = _split_key(key)[-1]
+                    if last in RANGES:
+                        row["min"], row["max"] = RANGES[last]
+                    elif rtype == "int":
+                        row["min"] = 0
+                        row["max"] = 2000000000
+                    else:
+                        row["min"] = 0
+                        row["max"] = 1000000000
+                    row["step"] = 1 if rtype == "int" else "any"
+                if _split_key(key)[-1] in ENUMS:
+                    row["choices"] = list(ENUMS[_split_key(key)[-1]])
+                if rtype == "list":
+                    row["item_type"] = ("int" if value and all(_is_int(x) for x in value)
+                                        else "float" if value and all(_is_num(x) for x in value)
+                                        else "string")
+                rows.append(row)
         self._seed_defaults(rows)
         defaults = self._defaults()
         for row in rows:

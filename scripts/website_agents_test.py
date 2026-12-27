@@ -225,7 +225,7 @@ def main():
                                    'id="agents-badge"', 'id="agents-list"', 'id="agents-model"',
                                    'id="agents-reasoning"', 'id="agents-text"', 'id="agents-save"',
                                    'id="agents-reset"', 'id="agents-chat-form"', 'id="agents-chat-input"',
-                                   'id="chat-agent"', 'id="cw-chat-agent"', '<i>10</i>', 'Agents')))
+                                   'id="chat-agent"', 'id="cw-chat-agent"', 'id="agents-role-input"', '<i>04</i>', 'Agents')))
         ck(checks, "app_js_agents_markers",
            all(x in app_js for x in ("/api/agents", "/api/agents/save", "/api/agents/reset",
                                      "/api/agents/chat", "loadAgents", "renderAgentEditor",

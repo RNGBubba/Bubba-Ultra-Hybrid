@@ -222,19 +222,23 @@ def main():
         # ---------- site markup: tabs, CSP, vendor asset ----------
         st_html, html, h_html = c.req("GET", "/")
         tab_ids = re.findall(r'<a class="tab" id="tab-([a-z]+)"', html)
-        want_tabs = ["overview", "chat", "coding", "models", "services", "graph", "folders", "finetune",
-                     "benchmarks", "agents", "settings"]
+        want_tabs = ["chat", "coding", "models", "agents", "settings"]
+        all_panels = ["overview", "chat", "coding", "models", "services", "graph", "folders",
+                      "finetune", "benchmarks", "agents", "settings"]
         ck(checks, "page_200", st_html == 200 and "BubbaAI" in html)
-        ck(checks, "tab_order_and_count_11", tab_ids == want_tabs, {"tabs": tab_ids})
+        ck(checks, "tab_order_and_count_5", tab_ids == want_tabs, {"tabs": tab_ids})
         ck(checks, "tab_panels_present_once",
-           all(html.count(f'id="{t}"') == 1 for t in want_tabs)
+           all(html.count(f'id="{t}"') == 1 for t in all_panels)
            and all(html.count(f'id="tab-{t}"') == 1 for t in want_tabs)
            and all(f'<section id="{t}"' in html and f'aria-labelledby="tab-{t}"' in html for t in want_tabs))
+        ck(checks, "moved_pages_inside_settings",
+           all(f'id="page-{t}"' in html for t in ("folders", "finetune", "benchmarks"))
+           and html.find('id="settings"') < html.find('id="page-folders"') < html.find('id="page-finetune"') < html.find('id="page-benchmarks"'))
         tab_numbers = re.findall(r'<a class="tab" id="tab-[a-z]+"[^>]*><i>(\d+)</i>', html)
-        ck(checks, "tab_numbers_01_to_11", tab_numbers == [f"{i:02d}" for i in range(1, 12)], {"numbers": tab_numbers})
+        ck(checks, "tab_numbers_01_to_05", tab_numbers == [f"{i:02d}" for i in range(1, 6)], {"numbers": tab_numbers})
         eyebrows = re.findall(r'<span class="eyebrow-line"></span>(?:Field note )?(\d+)', html)
         ck(checks, "eyebrow_numbers_match_tabs",
-           eyebrows == [f"{i:02d}" for i in range(1, 12)], {"eyebrows": eyebrows})
+           eyebrows == ["00", "01", "02", "03", "04", "05", "05", "06", "07", "08", "09"], {"eyebrows": eyebrows})
         coding_at = html.find('<section id="coding"')
         coding_end = html.find("</section>", coding_at)
         coding_html = html[coding_at:coding_end] if coding_at >= 0 else ""
@@ -247,7 +251,7 @@ def main():
             'class="cw-status"', 'id="cw-status-path"', 'id="cw-status-pos"', 'id="cw-status-size"',
             'id="cw-status-type"', 'id="cw-save"', 'id="cw-find"', 'id="cw-memory-open"',
             'id="cw-name-input"', 'id="cw-content-input"', 'id="cw-content-regex"', 'id="cw-content-case"',
-            'id="cw-content-include"', 'id="cw-content-exclude"', "03 / Coding workspace")))
+            'id="cw-content-include"', 'id="cw-content-exclude"', "02 / Coding workspace")))
         ck(checks, "no_inline_handlers_in_html",
            not re.search(r"\son[a-z]+\s*=", html) and "javascript:" not in html.lower())
         inline_scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html)
@@ -264,7 +268,7 @@ def main():
         st_css, css_text, h_css = c.req("GET", "/styles.css")
         tabs_js = re.search(r"const TABS = \[([^\]]+)\];", app_js)
         tabs_js_list = re.findall(r"'([a-z]+)'", tabs_js.group(1)) if tabs_js else []
-        ck(checks, "app_js_tabs_match", st_app == 200 and tabs_js_list == want_tabs, {"tabs": tabs_js_list})
+        ck(checks, "app_js_tabs_match", st_app == 200 and tabs_js_list == ["overview"] + want_tabs, {"tabs": tabs_js_list})
         ck(checks, "app_js_coding_markers", all(x in app_js for x in (
             "/api/coding/", "initCoding", "window.BubbaCM", "cwPost('search/files'",
             "cwPost('search/content'", "/api/coding/memory?id=", "cwSaveActive", "cwRunContentSearch")))

@@ -101,6 +101,7 @@ import coding_mission as cm  # noqa: E402
 import agent_hub as ah  # noqa: E402
 import token_counter as tc_usage  # noqa: E402
 import website_settings as ws  # noqa: E402
+import theme_store as ths  # noqa: E402
 import finetune_service as ft  # noqa: E402
 import freedive_bridge as fb  # noqa: E402
 import service_guard as sg  # noqa: E402
@@ -1820,6 +1821,7 @@ class WebsiteService:
         self.agent_defaults = ah.load_agent_config(self.config_path.parent)
         self.agents = ah.AgentHub(self.data_dir, defaults=self.agent_defaults, log=self.log)
         self.settings = ws.SettingsStore(self.root, self.config_path.parent, self.data_dir, service=self)
+        self.themes = ths.ThemeStore(self.data_dir, log=self.log)
         # Pass 105b: token limits and saved resume state, agent concurrency guard and FreeDive orchestrator.
         self.limit_store = tl.LimitStore(self.data_dir)
         self._resource_probe = None
@@ -5409,6 +5411,8 @@ class WebsiteService:
         out = self.agents.list_agents()
         out["models"] = self._agent_model_options()
         out["reasoning_choices"] = list(ah.REASONING_CHOICES)
+        out["role_presets"] = ah.role_presets_public()
+        out["role_names"] = list(ah.ROLE_PRESET_NAMES)
         out["concurrency"] = self.concurrency.settings_public()
         out["orchestrator"] = self.orchestrator.state_public()
         return out
@@ -5435,6 +5439,12 @@ class WebsiteService:
         text = body.get("text")
         if text is not None and not isinstance(text, str):
             raise ValueError("agents.md text must be text")
+        role = body.get("role")
+        if role is not None:
+            if not isinstance(role, str) or not role.strip():
+                raise ValueError("role must not be empty")
+            if len(role.strip()) > 80:
+                raise ValueError("role must be at most 80 characters")
         max_concurrent = body.get("max_concurrent")
         if max_concurrent is not None:
             if max_concurrent == "":
@@ -5449,7 +5459,7 @@ class WebsiteService:
                 per = dict(cur.get("perAgent") or {})
                 per[aid] = int(max_concurrent)
                 self.settings.save_setting({"id": "concurrency.json::perAgent", "value": per})
-        saved = self.agents.save(aid, model=model, reasoning=reasoning, text=text)
+        saved = self.agents.save(aid, model=model, reasoning=reasoning, text=text, role=role)
         self.log(f"agent saved id={aid} model={saved.get('model')} reasoning={saved.get('reasoning')} "
                  f"template={saved.get('is_template')}")
         out = self.list_agents()
@@ -6126,6 +6136,8 @@ def make_handler(service):
                     self._send_json(200, service.list_endpoints(), action="endpoints")
                 elif path == "/api/agents":
                     self._send_json(200, service.list_agents(), action="agents")
+                elif path == "/api/themes":
+                    self._send_json(200, service.themes.list_themes(), action="themes")
                 elif path == "/api/reasoning":
                     q = parse_qs(query)
                     wanted = (q.get("model") or ["auto"])[0] or "auto"
@@ -6294,6 +6306,8 @@ def make_handler(service):
                                       "/api/browser/undo",
                                       "/api/endpoints", "/api/endpoints/delete", "/api/endpoints/models",
                                       "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
+                                      "/api/themes", "/api/themes/preview", "/api/themes/save",
+                                      "/api/themes/rename", "/api/themes/delete",
                                       "/api/reasoning", "/api/limits", "/api/limits/action",
                                       "/api/concurrency", "/api/concurrency/stop",
                                       "/api/freedive/orchestrator", "/api/freedive/orchestrate",
@@ -6463,6 +6477,18 @@ def make_handler(service):
                 elif path == "/api/agents/save":
                     action = "agents_save"
                     self._send_json(200, service.save_agent(body), action=action)
+                elif path == "/api/themes/preview":
+                    action = "themes_preview"
+                    self._send_json(200, service.themes.preview(body), action=action)
+                elif path == "/api/themes/save":
+                    action = "themes_save"
+                    self._send_json(200, service.themes.save(body), action=action)
+                elif path == "/api/themes/rename":
+                    action = "themes_rename"
+                    self._send_json(200, service.themes.rename(body), action=action)
+                elif path == "/api/themes/delete":
+                    action = "themes_delete"
+                    self._send_json(200, service.themes.delete(body), action=action)
                 elif path == "/api/agents/reset":
                     action = "agents_reset"
                     self._send_json(200, service.reset_agent(body), action=action)
