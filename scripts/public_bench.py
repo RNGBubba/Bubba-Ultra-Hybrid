@@ -995,6 +995,20 @@ def render_public_markdown(rec):
         b = benchmark_by_id(rec.get("benchmark")) if rec.get("benchmark") in BENCH_BY_ID else {"title": rec.get("benchmark")}
     sample = rec.get("sample") or {}
     cfg = run_configuration(rec)
+    bt = rec.get("batch_total") if isinstance(rec.get("batch_total"), dict) else {}
+    if rec.get("benchmark") == "all":
+        if isinstance(bt.get("score"), (int, float)):
+            score_line = (f"- Batch total: {bt.get('score')}% (batch total from {bt.get('suites_scored', 0)} of "
+                          f"{bt.get('suites_total', 0)} suite results, {bt.get('correct', 0)} of {bt.get('items_total', 0)} "
+                          f"items correct" + ("; partial" if bt.get("partial") else "") + "). This is a batch total, not one "
+                          "suite's score; no single score is combined across benchmarks: each benchmark keeps its own score")
+        else:
+            score_line = ("- Batch total: not scored yet (the batch total is made from the completed suite results; "
+                          "no single score is combined across benchmarks: each benchmark keeps its own score)")
+    elif rec.get("score") is not None:
+        score_line = f"- Score: {rec.get('score')} (W/O Judge: code scorer only)"
+    else:
+        score_line = "- Score: not finished"
     lines = [
         f"# Public benchmark run: {b.get('title')}",
         "",
@@ -1007,9 +1021,9 @@ def render_public_markdown(rec):
         f"- State: {rec.get('state')}" + (f" ({rec.get('error')})" if rec.get("error") else ""),
         f"- Items done: {rec.get('items_done')} of {rec.get('items_total')}",
         f"- Correct: {rec.get('correct')}",
-        (f"- Score: {rec.get('score')}" if rec.get("score") is not None
-         else ("- Score: no single score is combined across benchmarks; each benchmark keeps its own score"
-               if rec.get("benchmark") == "all" else "- Score: not finished")),
+        score_line,
+        "- Judge: off (W/O Judge only). The judge pass is optional and off for public runs; "
+        "the code scorer runs on every suite and the code score is the score. With Judge and the gap callout are only on diagnostic runs.",
         f"- Thinking: {rec.get('thinking')}; sampling: temperature {rec.get('sampling', {}).get('temperature')}, "
         f"seed {rec.get('sampling', {}).get('seed')}, pass@1, max_tokens {rec.get('sampling', {}).get('max_tokens')}",
         f"- Context: {rec.get('context', {}).get('note')}",
@@ -1070,7 +1084,13 @@ def render_public_markdown(rec):
                          f"{ch.get('state') or ''} | {ch.get('score') if ch.get('score') is not None else 'not scored'} | "
                          f"{ch.get('correct') or 0} | {ch.get('items_done') or 0} of {ch.get('items_total') or 0} | "
                          f"{ch.get('error') or ''} |")
+        bt_line = ""
+        if isinstance(bt.get("score"), (int, float)):
+            bt_line = (f" Batch total: {bt.get('score')}% (batch total, not one suite's score; "
+                       f"{bt.get('correct', 0)} of {bt.get('items_total', 0)} items correct across "
+                       f"{bt.get('suites_scored', 0)} of {bt.get('suites_total', 0)} suites).")
         lines += ["", "Order: " + (", ".join(str(t) for t in rec.get("order_titles") or []) or "none") + ". "
                       "The sweep links its child runs by run id: each child run.json has sweep_run_id set to this sweep "
-                      "run id, and this sweep lists them under children. No score is combined across benchmarks.", ""]
+                      "run id, and this sweep lists them under children. Each suite keeps its own score: "
+                      "no single score is combined across benchmarks." + bt_line, ""]
     return "\n".join(lines)

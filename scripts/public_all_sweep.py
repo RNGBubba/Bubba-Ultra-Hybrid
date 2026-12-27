@@ -16,14 +16,15 @@ import json
 import time
 
 import public_bench as pb
+import public_suites as ps
 from benchmark_service import (BenchmarkBusy, BenchmarkCancelled, FULL_MODE_ORDER,
-                               PUBLIC_STOP_MESSAGE, PublicBenchPaused, PublicBenchStopped,
-                               RunProgress, atomic_json, norm_variant, now_iso, public_stop_unload_error,
-                               read_json)
+                               PUBLIC_JUDGE_OFF, PUBLIC_STOP_MESSAGE, PublicBenchPaused, PublicBenchStopped,
+                               RunProgress, atomic_json, norm_variant, now_iso, public_problems_left,
+                               public_stop_message, public_stop_unload_error, read_json)
 
 
 def available_benches(service):
-    """Runnable public benchmarks with official data on disk, in dropdown order."""
+    """Every runnable public benchmark and public-style suite with data on disk, in fixed order."""
     status = pb.dataset_status(service.public_data_dir)
     out = []
     for b in pb.BENCHMARKS:
@@ -32,7 +33,26 @@ def available_benches(service):
         st = status.get(b["id"]) or {}
         if st.get("present"):
             out.append(b)
+    for s in ps.suite_payload(service.root, service.public_data_dir):
+        if s.get("runnable") and s.get("data_present"):
+            out.append({"id": s["id"], "title": s["title"], "category": s.get("category") or "",
+                        "runnable": True, "public_suite": True})
     return out
+
+
+def batch_total_from_children(children):
+    """Score an All-benchmarks batch from the completed per-suite results, labelled as a batch total."""
+    kids = [c for c in (children or []) if isinstance(c, dict)]
+    done = [c for c in kids if c.get("state") == "complete" and isinstance(c.get("score"), (int, float))]
+    items_total = sum(int(c.get("items_total") or 0) for c in done)
+    correct = sum(int(c.get("correct") or 0) for c in done)
+    score = round(100.0 * correct / items_total, 2) if (done and items_total > 0) else None
+    return {
+        "label": "Batch total", "score": score, "correct": correct, "items_total": items_total,
+        "suites_scored": len(done), "suites_total": len(kids), "partial": len(done) < len(kids),
+        "note": ("Batch total = all correct items across the completed suite results divided by all their items. "
+                 "This is a batch total, not one suite's score; each suite keeps its own score from its own run id."),
+    }
 
 
 def _not_ready(err):
@@ -204,7 +224,9 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
             man_sha = hashlib.sha256((service.public_data_dir / bid / "manifest.json").read_bytes()).hexdigest()
         except Exception:
             man_sha = ""
-        if bid == "ifeval":
+        if ps.is_suite(bid):
+            scorer_name = ps.suite_by_id(bid).get("scorer_name") or "public-style suite scorer"
+        elif bid == "ifeval":
             scorer_name = "IFEval official strict prompt-level accuracy (google-research instruction_following_eval)"
         elif bid.startswith("hmmt_"):
             scorer_name = "HMMT boxed final answer match"
@@ -328,7 +350,8 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                        else (f"Mode {mode}: {defs['modes'][mode]['name']}" if full_stack else "Model only")),
         "mode_names": ({l: defs["modes"][l]["name"] for l in letters} if (full_stack and mode == "all") else {}),
         "sweep": False,
-        "note": "All benchmarks, one after another. Each benchmark saves its own run id; the sweep links them and shows no combined score.",
+        "note": ("All benchmarks, one after another. Each benchmark saves its own run id; the sweep links them "
+                 "and shows a batch total from the per-suite results, labelled as a batch total."),
     }
     prog = RunProgress(run_dir, run_id, "public_bench", total_checks, n_benches, modes=[],
                        mode=(mode if full_stack else ""), dry_run=False, model=model, label=label,
@@ -342,6 +365,16 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
         prog.seed_prior(prior_done_total, prior_correct_total, modes=None, tests_done=prior_steps_done)
 
     def _parent_record(state="running", error=None):
+        kids_list = [dict(c) for c in children]
+        bt = batch_total_from_children(kids_list)
+        items_done_n = sum(int(c.get("items_done") or 0) for c in kids_list)
+        prog_extra["batch_total"] = bt
+        prog_extra["batch_total_score"] = bt["score"]
+        prog_extra["batch_total_partial"] = bt["partial"]
+        prog_extra["batch_total_label"] = bt["label"]
+        prog_extra["batch_suites_done"] = bt["suites_scored"]
+        prog_extra["batch_suites_total"] = bt["suites_total"]
+        prog_extra["remaining"] = max(0, total_checks - items_done_n)
         return {
             "format": "bubba-public-benchmark-all-sweep-v1", "kind": "public_bench",
             "run_id": run_id, "created": created, "updated": now_iso(),
@@ -375,24 +408,29 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                              else "Each benchmark's own official prompt, zero-shot, with the answer-format line from the model card"),
             "context": {"sent": None, "note": ("Each benchmark runs with the mode's context size set in "
                                                 "config/llama-swap.yaml; each child run records the exact settings it used.")},
-            "scorer": {"name": "each benchmark's own official scorer, one by one",
-                       "version": pb.SCORER_VERSION, "official": True,
-                       "note": "No score is combined across benchmarks, and no judge pass is added to public runs."},
+            "scorer": {"name": "each suite's own code scorer, one by one",
+                       "version": pb.SCORER_VERSION, "official": False,
+                       "note": ("Code scorer on every suite always. No judge pass is added to public runs (judge off, "
+                                "W/O Judge only). The batch total is labelled as a batch total, not one suite's score.")},
+            "judge": dict(PUBLIC_JUDGE_OFF),
             "project_commit": service._git_commit(),
             "dataset": {"revision": "", "manifest_sha256": "", "item_count": total_checks,
                         "source_url": "", "licence": "see each child run"},
             "label": label, "resumed_from": resumed_from,
             "state": state, "error": error,
-            "items_done": sum(int(c.get("items_done") or 0) for c in children),
+            "items_done": items_done_n,
             "items_total": total_checks,
-            "correct": sum(int(c.get("correct") or 0) for c in children),
+            "correct": sum(int(c.get("correct") or 0) for c in kids_list),
             "score": None, "partial_score": None,
-            "score_note": "No score is combined across benchmarks: each benchmark keeps its own score from its own run id.",
+            "batch_total": bt, "remaining": max(0, total_checks - items_done_n),
+            "score_note": ("Each suite keeps its own score from its own run id. The batch total is labelled "
+                           "separately as a batch total, not one suite's score."),
             "order": [b["id"] for b in benches], "order_titles": [b["title"] for b in benches],
-            "children": [dict(c) for c in children],
+            "children": kids_list,
             "all_sweep": True, "results": [],
             "note": ("All benchmarks, one after another in the order listed. Each benchmark saves its own run id; "
-                     "this sweep lists them under children and each child run.json has sweep_run_id set to this sweep run id."),
+                     "this sweep lists them under children and each child run.json has sweep_run_id set to this sweep "
+                     "run id. The batch total is a batch total from the per-suite results, not one suite's score."),
             "responses_file": "", "progress_file": str(run_dir / "progress.json"),
             "run_file": str(run_dir / "run.json"),
             "elapsed_s": (round(time.perf_counter() - t0, 3) if state != "running" else None),
@@ -520,7 +558,9 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                              "chat_template_kwargs": {"enable_thinking": True}},
                 "settings": settings_c, "prompt_style": prompt_style_c,
                 "context": {"sent": None, "note": ctx_note_c},
-                "scorer": {"name": plan["scorer_name"], "version": pb.SCORER_VERSION, "official": True,
+                "scorer": {"name": plan["scorer_name"],
+                           "version": ps.VERSION if ps.is_suite(bid) else pb.SCORER_VERSION,
+                           "official": not ps.is_suite(bid),
                            "note": bench.get("scoring") or ""},
                 "project_commit": service._git_commit(),
                 "dataset": {"revision": plan["dstat"].get("revision") or "",
@@ -541,6 +581,14 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                 "progress_file": str(child_dir / "progress.json"),
                 "elapsed_s": None, "timings": [],
             }
+            if ps.is_suite(bid):
+                sdef = ps.suite_by_id(bid)
+                child_record["public_suite"] = True
+                child_record["spec_version"] = sdef.get("spec_version") or ""
+                child_record["suite_limits"] = sdef.get("limits") or ""
+                child_record["suite_help"] = sdef.get("help") or ""
+                child_record["suite_sources"] = list(sdef.get("source_urls") or [])
+                child_record["sample"]["note"] = sdef.get("data_note") or ""
             if full_stack and all_modes:
                 child_record["sweep"] = {"order": letters, "modes": [], "results": [],
                                           "note": "Mode A, then B, then C, then D in one run. Between modes the last mode's models are "
@@ -892,7 +940,7 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
                 service._save_public_run(run_dir, record)
                 raise
             except PublicBenchStopped as se:
-                stop_msg = str(se) or PUBLIC_STOP_MESSAGE
+                stop_msg = public_stop_message(child_record.get("items_done"), child_record.get("items_total"))
                 for sm in step_modes:
                     ent2 = step_entries[sm]
                     if ent2.get("state") == "running":
@@ -941,6 +989,11 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
             record["state"] = "complete"
             record["error"] = None
             record["score"] = None
+            record["remaining"] = 0
+            record["batch_total"] = batch_total_from_children(record.get("children"))
+            prog_extra["batch_total"] = record["batch_total"]
+            prog_extra["batch_total_score"] = record["batch_total"]["score"]
+            prog_extra["batch_total_partial"] = record["batch_total"]["partial"]
             state = "complete"
         else:
             record["state"] = "failed"
@@ -961,6 +1014,7 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
         record["state"] = "paused"
         record["error"] = None
         record["score"] = None
+        record["remaining"] = public_problems_left(record.get("items_done"), record.get("items_total"))
         record["elapsed_s"] = round(time.perf_counter() - t0, 3)
         record["updated"] = now_iso()
         service._save_public_run(run_dir, record)
@@ -969,9 +1023,11 @@ def run_public_all(service, benches, size, configuration, full_stack, defs, mode
         unload = service._public_stop_unload()
         record["stop_unload"] = unload
         record["score"] = None
+        stop_msg = public_stop_message(record.get("items_done"), record.get("items_total"))
+        record["remaining"] = public_problems_left(record.get("items_done"), record.get("items_total"))
         if unload.get("confirmed_clear"):
             record["state"] = "stopped"
-            record["error"] = str(se) or PUBLIC_STOP_MESSAGE
+            record["error"] = stop_msg
             state = "stopped"
         else:
             err = public_stop_unload_error(unload)

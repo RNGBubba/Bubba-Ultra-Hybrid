@@ -4561,14 +4561,19 @@ function renderPublicRuns() {
       const kState = run.state || '';
       const kids = Array.isArray(run.children) ? run.children : [];
       const doneN = kids.filter(k => k.state === 'complete').length;
+      const bt = run.batch_total || {};
+      const btText = typeof bt.score === 'number'
+        ? 'Batch total: ' + pbFmt(bt.score) + '%' + (bt.partial ? ` (partial: ${bt.suites_scored || 0} of ${bt.suites_total || 0} suites scored)` : '')
+        : 'Batch total: not scored yet';
       const kItem = el('div', { class: 'pb-run-item pb-run-sweep' },
         el('div', { class: 'pb-run-head' },
           el('strong', {}, `All benchmarks - ${kSample.label || run.size || ''}`),
-          el('span', { class: 'pb-run-score' }, `${doneN} of ${kids.length} benchmarks done`)),
+          el('span', { class: 'pb-run-score' }, `${doneN} of ${kids.length} benchmarks done | ${btText}`)),
         el('div', { class: 'pb-run-meta pb-run-what' }, `${pbRunLabel(run)} | ${run.correct || 0} of ${run.items_total || 0} items correct in total across the sweep | ${run.date || run.created || ''} | state: ${kState}`),
-        el('div', { class: 'pb-run-meta pb-run-config' }, `order: ${(run.order_titles || []).join(', ') || 'none'} | no single score is combined: each benchmark keeps its own score from its own run id`));
+        el('div', { class: 'pb-run-meta pb-run-config' }, `order: ${(run.order_titles || []).join(', ') || 'none'} | batch total from the per-suite results, labelled as a batch total, not one suite's score; no single score is combined: each benchmark keeps its own score from its own run id`),
+        el('div', { class: 'pb-run-meta pb-run-judge' }, 'Judge: off (W/O Judge only); the code scorer runs on every suite always and the code score is the score. With Judge and the gap callout are on diagnostic runs only.'));
       for (const k of kids) {
-        const kText = typeof k.score === 'number' ? pbFmt(k.score) + '%' : 'not scored';
+        const kText = typeof k.score === 'number' ? 'W/O Judge: ' + pbFmt(k.score) + '%' : 'not scored';
         kItem.append(el('div', { class: 'pb-run-meta pb-run-result' },
           `${k.benchmark_title || k.benchmark || 'benchmark'}: ${k.state || 'waiting'}, ${kText}, ${k.correct || 0} of ${k.items_total || 0} items, run ${k.run_id || 'not created yet'}`
           + (k.state !== 'complete' && k.error ? ` - ${k.error}` : '')));
@@ -4587,14 +4592,15 @@ function renderPublicRuns() {
     const isFull = run.configuration === 'full_stack';
     const s = run.settings || {};
     const samp = run.sampling || {};
-    const scoreText = typeof run.score === 'number' ? pbFmt(run.score) + '%'
-      : (run.items_done ? pbFmt(run.partial_score) + '% so far' : 'no score yet');
+    const scoreText = typeof run.score === 'number' ? 'W/O Judge: ' + pbFmt(run.score) + '%'
+      : (run.items_done ? 'W/O Judge: ' + pbFmt(run.partial_score) + '% so far' : 'no score yet');
     const item = el('div', { class: 'pb-run-item' },
       el('div', { class: 'pb-run-head' },
         el('i', { class: 'pb-swatch', style: `background:${pbBenchColor(run.benchmark)}` }),
         el('strong', {}, `${run.benchmark_title || run.benchmark || 'Public benchmark'} - ${sample.label || run.size || ''}`),
         el('span', { class: 'pb-run-score' }, scoreText)),
-      el('div', { class: 'pb-run-meta pb-run-what' }, `${pbRunLabel(run)} | ${run.correct || 0} of ${run.items_total || 0} correct | ${run.date || run.created || ''} | state: ${st}`));
+      el('div', { class: 'pb-run-meta pb-run-what' }, `${pbRunLabel(run)} | ${run.correct || 0} of ${run.items_total || 0} correct | ${run.date || run.created || ''} | state: ${st}`),
+      el('div', { class: 'pb-run-meta pb-run-judge' }, 'Judge: off (W/O Judge only); the code scorer runs on every suite always and the code score is the score. With Judge and the gap callout are on diagnostic runs only.'));
     if (isFull && run.mode === 'all') {
       item.append(el('div', { class: 'pb-run-meta pb-run-config' },
         `full stack, all four modes (A, B, C, D): runs Mode A, then B, then C, then D in one run; between modes llama-swap unloads the last mode's models and /running is checked empty (GPU clear) before the next mode loads | context: ${(run.context || {}).note || ''}`));
@@ -4679,10 +4685,12 @@ function pbSyncStartButton() {
     ? Boolean(data.stack_ready && mi && mi.ready && data.stack_chat_connected)
     : Boolean(data.ready);
   const needModel = cfg === 'model_only' && !models.length;
-  const benchOk = val === 'all' ? avail.length > 0 : Boolean(b && b.runnable && b.data_present);
+  const suites = pbSuites().filter(x => x.runnable && x.data_present);
+  const availAll = avail.length + suites.length;
+  const benchOk = val === 'all' ? availAll > 0 : Boolean(b && b.runnable && b.data_present);
   btn.disabled = Boolean(state.pbStartBusy) || !ready || needModel || !benchOk;
   btn.title = val === 'all'
-    ? `All ${avail.length} benchmark${avail.length === 1 ? '' : 's'} with data on disk, one after another`
+    ? `All ${availAll} benchmark${availAll === 1 ? '' : 's'} with data on disk, one after another`
     : (cfg === 'full_stack'
       ? `Full BubbaAI stack: the site chat path with Mode ${mode || '?'}`
       : 'Model only: the bare model through llama-swap');
@@ -4819,6 +4827,7 @@ function updatePublicRunNote() {
   const benchId = $('#pb-run-bench') ? $('#pb-run-bench').value : '';
   const b = pbBench(benchId);
   const availAll = ((state.pb && state.pb.reference && state.pb.reference.benchmarks) || []).filter(x => x.runnable && x.data_present);
+  const suitesAll = pbSuites().filter(x => x.runnable && x.data_present);
   const size = $('#pb-run-size') ? $('#pb-run-size').value : 'quick';
   const cfg = pbConfig();
   const modeSel = $('#pb-run-mode');
@@ -4837,7 +4846,7 @@ function updatePublicRunNote() {
   }
   if (note) {
     if (benchId === 'all') {
-      if (!availAll.length) {
+      if (!availAll.length && !suitesAll.length) {
         note.textContent = 'No runnable public benchmark dataset is on disk yet. Run the fetch script: python -B scripts/fetch_public_benchmarks.py';
       } else {
         const order = availAll.map(x => x.title).join(', ');
@@ -4847,7 +4856,8 @@ function updatePublicRunNote() {
         const whereBit = cfg === 'full_stack'
           ? (mode === 'all' ? 'All four modes (A, B, C, D): each benchmark runs Mode A, then B, then C, then D.' : `Mode ${mode || '?'}: each benchmark runs that mode.`)
           : `Model only: each benchmark goes to the bare model ${$('#pb-run-model') ? $('#pb-run-model').value : ''}.`;
-        note.textContent = `All ${availAll.length} benchmarks with data on disk, one after another in this order: ${order}. ${sizeBit} ${whereBit} Each benchmark saves its own run id; the sweep links them and saves a sweep run id. The progress bar covers the whole sweep.`;
+        const suiteOrder = suitesAll.length ? (order ? ', ' : '') + suitesAll.map(x => x.title).join(', ') : '';
+        note.textContent = `All ${availAll.length + suitesAll.length} benchmarks and suites with data on disk, one after another in this order: ${order}${suiteOrder}. ${sizeBit} ${whereBit} Each benchmark saves its own run id; the sweep links them and saves a sweep run id. The progress bar covers the whole sweep. The sweep shows a batch total from the per-suite results, labelled as a batch total (not one suite's score); no single score is combined and each benchmark keeps its own score from its own run id.`;
       }
     } else if (!b) {
       note.textContent = '';
@@ -4951,17 +4961,19 @@ async function startPublicRun(resumeId) {
     const labelIn = $('#pb-run-label') ? $('#pb-run-label').value.trim() : '';
     if (benchId === 'all') {
       const availAll = ((state.pb && state.pb.reference && state.pb.reference.benchmarks) || []).filter(x => x.runnable && x.data_present);
-      if (!availAll.length) { showToast('No runnable public benchmark dataset is on disk yet.', true); return; }
+      const suitesAll = pbSuites().filter(x => x.runnable && x.data_present);
+      const totalAll = availAll.length + suitesAll.length;
+      if (!totalAll) { showToast('No runnable public benchmark dataset is on disk yet.', true); return; }
       if (cfg === 'full_stack') {
         if (!mode) { showToast('Pick a serving mode (A, B, C or D) for a full stack run first.', true); return; }
         body = { benchmark: 'all', size, configuration: 'full_stack', mode, label: labelIn, variant: 'base' };
         label = mode === 'all'
-          ? `Running all ${availAll.length} benchmarks through the full stack, all four modes (A, B, C, D), one after another`
-          : `Running all ${availAll.length} benchmarks through the full stack, Mode ${mode}, one after another`;
+          ? `Running all ${totalAll} benchmarks and suites through the full stack, all four modes (A, B, C, D), one after another`
+          : `Running all ${totalAll} benchmarks and suites through the full stack, Mode ${mode}, one after another`;
       } else {
         if (!model) { showToast('Pick a model id from the llama-swap list first.', true); return; }
         body = { benchmark: 'all', size, configuration: 'model_only', model, label: labelIn, variant: 'base' };
-        label = `Running all ${availAll.length} benchmarks on the bare model (model only), one after another`;
+        label = `Running all ${totalAll} benchmarks and suites on the bare model (model only), one after another`;
       }
     } else {
       const b = pbBench(benchId);
@@ -4995,7 +5007,9 @@ async function startPublicRun(resumeId) {
       if (run.benchmark === 'all') {
         const kids = Array.isArray(run.children) ? run.children : [];
         const doneN = kids.filter(k => k.state === 'complete').length;
-        showToast(`All benchmarks sweep saved: ${run.run_id} (${doneN} of ${kids.length} benchmarks complete; each benchmark keeps its own run id).`);
+        const bt = run.batch_total || {};
+        const btText = typeof bt.score === 'number' ? `; batch total ${pbFmt(bt.score)}% (batch total, not one suite's score)` : '';
+        showToast(`All benchmarks sweep saved: ${run.run_id} (${doneN} of ${kids.length} benchmarks complete; each benchmark keeps its own run id${btText}).`);
       } else if (run.mode === 'all' && Array.isArray(run.results)) {
         const bits = run.results.map(r => `Mode ${r.mode} ${typeof r.score === 'number' ? pbFmt(r.score) + '%' : 'not scored'}`);
         showToast(`${pbRunLabel(run)} saved: ${run.run_id} (${bits.join(', ')}).`);

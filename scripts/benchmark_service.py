@@ -132,6 +132,33 @@ PUBLIC_PAUSE_MESSAGE = ("Paused at a safe point. Saved answers are kept. "
                         "Press Resume to continue from the next unsaved item.")
 PUBLIC_STOP_MESSAGE = ("Stopped by choice: saved answers are kept. "
                        "Press Resume to continue from the next unsaved item.")
+PUBLIC_JUDGE_OFF = {
+    "enabled": False, "label": "W/O Judge", "status": "off",
+    "note": ("The judge pass is optional and off for public runs. The code scorer runs on every suite always; "
+             "the code score is the score. With Judge and the gap callout are on diagnostic runs only."),
+}
+
+
+def public_problems_left(done, total):
+    """How many problems were left when a public run stopped or paused."""
+    try:
+        done_n = max(0, int(done or 0))
+        total_n = max(0, int(total or 0))
+    except Exception:
+        return 0
+    return max(0, total_n - done_n)
+
+
+def public_stop_message(done, total):
+    """Plain Stop message that names how many problems were left (scored answers are kept)."""
+    left = public_problems_left(done, total)
+    try:
+        total_n = max(0, int(total or 0))
+    except Exception:
+        total_n = 0
+    bit = f"{left} of {total_n} problems were left" if total_n else f"{left} problems were left"
+    return (f"Stopped by choice: saved answers are kept. {bit}. "
+            "Press Resume to continue from the next unsaved item.")
 
 
 def public_stop_unload_error(unload):
@@ -318,8 +345,12 @@ def build_progress_view(raw, active=False, now=None):
         if kind == "public_bench" and pub.get("all_sweep"):
             b_done = int(pub.get("benchmarks_done") or 0)
             b_total = int(pub.get("benchmarks_total") or 0)
+            bt_score = pub.get("batch_total_score")
+            bt_bit = ""
+            if isinstance(bt_score, (int, float)):
+                bt_bit = f" Batch total: {bt_score}% (batch total, not one suite's score)."
             finish_text = (f"Done: {b_done} of {b_total} benchmarks, {checks_passed} of {checks_total} items correct, "
-                           f"total time {progress_span_text(elapsed_s)}")
+                           f"total time {progress_span_text(elapsed_s)}.{bt_bit}")
     elif state == "paused":
         if kind == "public_bench" and pub.get("all_sweep"):
             b_done = int(pub.get("benchmarks_done") or 0)
@@ -3475,7 +3506,7 @@ class BenchmarkService:
             "label": label, "resumed_from": prior_done if resume_rec else 0,
             "state": "running", "error": None,
             "items_done": prior_done, "items_total": n * len(letters), "correct": prior_correct,
-            "score": None,
+            "score": None, "judge": dict(PUBLIC_JUDGE_OFF), "remaining": None,
             "partial_score": round(100.0 * prior_correct / max(1, n * len(letters)), 2) if prior_done else None,
             "score_note": ("Quick sample: not comparable with the leaderboard." if sample_info.get("is_sample") else ""),
             "tool_use": prior_tools,
@@ -3680,6 +3711,7 @@ class BenchmarkService:
                 record["state"] = "complete"
                 record["score"] = round(100.0 * record["correct"] / max(1, n * len(letters)), 2)
                 record["error"] = None
+                record["remaining"] = 0
                 state = "complete"
             else:
                 record["state"] = "failed"
@@ -3702,6 +3734,7 @@ class BenchmarkService:
             record["state"] = "paused"
             record["error"] = None
             record["score"] = None
+            record["remaining"] = public_problems_left(record.get("items_done"), record.get("items_total"))
             record["elapsed_s"] = round(time.perf_counter() - t0, 3)
             record["updated"] = now_iso()
             self._save_public_run(run_dir, record)
@@ -3710,13 +3743,16 @@ class BenchmarkService:
             unload = self._public_stop_unload()
             record["stop_unload"] = unload
             record["score"] = None
+            left = public_problems_left(record.get("items_done"), record.get("items_total"))
+            record["remaining"] = left
             if unload.get("confirmed_clear"):
+                stop_msg = public_stop_message(record.get("items_done"), record.get("items_total"))
                 for e2 in record["sweep"]["modes"]:
                     if e2.get("state") == "running":
                         e2["state"] = "stopped"
-                        e2["error"] = str(e) or PUBLIC_STOP_MESSAGE
+                        e2["error"] = stop_msg
                 record["state"] = "stopped"
-                record["error"] = str(e) or PUBLIC_STOP_MESSAGE
+                record["error"] = stop_msg
                 state = "stopped"
             else:
                 err = public_stop_unload_error(unload)
@@ -5964,7 +6000,7 @@ class BenchmarkService:
             "label": label, "resumed_from": prior_done if resume_rec else 0,
             "state": "running", "error": None,
             "items_done": prior_done, "items_total": len(picked), "correct": prior_correct,
-            "score": None,
+            "score": None, "judge": dict(PUBLIC_JUDGE_OFF), "remaining": None,
             "partial_score": round(100.0 * prior_correct / max(1, len(picked)), 2) if prior_done else None,
             "score_note": ("Quick sample: not comparable with the leaderboard." if sample_info.get("is_sample") else ""),
             "tool_use": prior_tools if full_stack else None,
@@ -6094,6 +6130,7 @@ class BenchmarkService:
             record["state"] = "complete"
             record["score"] = round(100.0 * correct / max(1, len(picked)), 2)
             record["error"] = None
+            record["remaining"] = 0
             if ps.is_suite(bench_id):
                 rows_sum = []
                 try:
@@ -6118,6 +6155,7 @@ class BenchmarkService:
             record["state"] = "paused"
             record["error"] = None
             record["score"] = None
+            record["remaining"] = public_problems_left(record.get("items_done"), record.get("items_total"))
             record["updated"] = now_iso()
             record["elapsed_s"] = round(time.perf_counter() - t0, 3)
             self._save_public_run(run_dir, record)
@@ -6126,9 +6164,10 @@ class BenchmarkService:
             unload = self._public_stop_unload()
             record["stop_unload"] = unload
             record["score"] = None
+            record["remaining"] = public_problems_left(record.get("items_done"), record.get("items_total"))
             if unload.get("confirmed_clear"):
                 record["state"] = "stopped"
-                record["error"] = str(e) or PUBLIC_STOP_MESSAGE
+                record["error"] = public_stop_message(record.get("items_done"), record.get("items_total"))
                 state = "stopped"
             else:
                 err = public_stop_unload_error(unload)
