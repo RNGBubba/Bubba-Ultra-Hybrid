@@ -108,6 +108,7 @@ Read in this order:
 - `90 Reference\`
   - [[Vault Rules - HARD]]
   - [[Words List]]
+  - [[Licences in Plain Words]]
 
 A note marked "planned note" is a short stub. It holds the place for a full note that is written in the phase named in the stub.
 

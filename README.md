@@ -24,7 +24,8 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
 - Copy or clone this folder to any local drive or folder; set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
 - All 148 tool files are in `tools/`; the 33 DLLs use Git LFS (install it first: `git lfs install`): llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
-- FreeDive's own runtime is vendored in `tools/freedive/vendor/` (embeddable Python 3.12.10 plus 35 pinned wheel files; rebuild offline with `install-offline.cmd`; licences in [NOTICE](NOTICE)). Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
+- FreeDive's own runtime is vendored in `tools/freedive/vendor/` (embeddable Python 3.12.10 plus 35 pinned wheel files; rebuild offline with `install-offline.cmd`; licences in [NOTICE](NOTICE)).
+- Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 
 ## 4. Run
 - Double-click `Start-Bubba.cmd`: it starts memory (8084), J-Space (8087), graph (8088), website (8089), then llama-swap (8080).
@@ -65,5 +66,6 @@ Sources (published values of the base models, not Bubba 4B results): Qwen3.5-4B 
 
 Settings > Benchmarks runs system checks, public benchmarks and diagnostic benchmarks; every run is saved on disk and old runs are never overwritten. Full tables and notes: [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md).
 
-Licence: MIT for our own scripts, website and docs ([LICENSE](LICENSE)); tool licences are in [LICENSES](LICENSES/README.md); renamed models keep their upstream licences ([NOTICE](NOTICE), [MODEL-LICENCES.md](MODEL-LICENCES.md)). FreeDive (optional computer-use helper, https://github.com/lucaslessapacheco/freedive): MIT Licence, Copyright (c) 2026 FreeDive contributors; portions from Freefall, Copyright (c) 2026 Freefall contributors; full text in [LICENSES/FreeDive-LICENSE.txt](LICENSES/FreeDive-LICENSE.txt) and [NOTICE](NOTICE). Revenue cap: none is set yet; the owner must decide any cap before publishing (see [MODEL-LICENCES.md](MODEL-LICENCES.md)).
+Licence: MIT for our own scripts, website and docs ([LICENSE](LICENSE)); third-party notices: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), tool licences in [LICENSES](LICENSES/README.md); renamed models keep their upstream licences ([NOTICE](NOTICE), [MODEL-LICENCES.md](MODEL-LICENCES.md)). Plain words on what you may do, must keep and must not claim with the licences: [Licences in Plain Words](vault/90%20Reference/Licences%20in%20Plain%20Words.md).
+FreeDive (optional computer-use helper, https://github.com/lucaslessapacheco/freedive): MIT Licence, Copyright (c) 2026 FreeDive contributors; portions from Freefall, Copyright (c) 2026 Freefall contributors; full text in [LICENSES/FreeDive-LICENSE.txt](LICENSES/FreeDive-LICENSE.txt) and [NOTICE](NOTICE). Revenue cap: none is set yet; the owner must decide any cap before publishing (see [MODEL-LICENCES.md](MODEL-LICENCES.md)).
 Vault: [Start Here](vault/Start%20Here.md), [Index](vault/Index.md). Start guide: [START.md](START.md).
