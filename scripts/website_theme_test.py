@@ -232,6 +232,14 @@ def main():
         ck(checks, "chart_fallback_uses_variable",
            "var(--chart-default)" in app_js and "--chart-default" in light_colours
            and "--chart-default" in dark_colours)
+        tab_vars = ("--cw-tab-bg", "--cw-tab-fg", "--cw-tab-active-bg", "--cw-tab-active-fg")
+        ck(checks, "coding_sidebar_tab_colours_both_themes",
+           all(v in light_colours and v in dark_colours for v in tab_vars)
+           and all(x in css for x in (".cw-side-tabs", ".cw-side-tab",
+                                      '.cw-side-tab[aria-selected="true"]',
+                                      "var(--cw-tab-bg)", "var(--cw-tab-active-bg)")),
+           {"light": [v for v in tab_vars if v not in light_colours],
+            "dark": [v for v in tab_vars if v not in dark_colours]})
 
         # ---------- contrast checks ----------
         groups = {
@@ -246,6 +254,7 @@ def main():
                            ("diff-legend-del-text", "diff-legend-del-bg"),
                            ("pending-text", "pending-bg"), ("paused-text", "paused-bg"),
                            ("assistant-error-text", "assistant-error-bg")],
+            "coding_tabs": [("cw-tab-fg", "cw-tab-bg"), ("cw-tab-active-fg", "cw-tab-active-bg")],
             "accent_text": [("vermilion", "paper"), ("vermilion", "sheet"),
                             ("vermilion-deep", "paper"), ("vermilion-deep", "sheet"),
                             ("pine", "paper"), ("pine", "sheet"),

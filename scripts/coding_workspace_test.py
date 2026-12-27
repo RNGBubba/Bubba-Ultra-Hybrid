@@ -252,6 +252,56 @@ def main():
             'id="cw-status-type"', 'id="cw-save"', 'id="cw-find"', 'id="cw-memory-open"',
             'id="cw-name-input"', 'id="cw-content-input"', 'id="cw-content-regex"', 'id="cw-content-case"',
             'id="cw-content-include"', 'id="cw-content-exclude"', "02 / Coding workspace")))
+        # Pass 112: coding right sidebar panels in tabs.
+        side_tabs = re.findall(r'<button id="cw-side-tab-([a-z]+)"[^>]*role="tab"[^>]*data-cw-tab="\1"', coding_html)
+        ck(checks, "cw_side_tab_strip_buttons", side_tabs == ["chat", "history", "mission", "agents", "computer"],
+           {"tabs": side_tabs})
+        ck(checks, "cw_side_tab_default_selected",
+           coding_html.count('aria-selected="true"') == 1
+           and 'id="cw-side-tab-chat" class="cw-side-tab" type="button" role="tab" aria-selected="true" aria-controls="cw-side-panel-chat" tabindex="0" data-cw-tab="chat"' in coding_html
+           and re.findall(r'<div id="cw-side-panel-([a-z]+)"[^>]* hidden', coding_html) == ["history", "mission", "agents", "computer"]
+           and all(f'id="cw-side-panel-{t}"' in coding_html and f'aria-controls="cw-side-panel-{t}"' in coding_html
+                   for t in side_tabs))
+        panel_order = re.findall(r'<div id="cw-side-panel-([a-z]+)"', coding_html)
+        ck(checks, "cw_side_panel_order", panel_order == ["chat", "history", "mission", "agents", "computer"],
+           {"panels": panel_order})
+        panel_controls = {
+            "chat": ["cw-chat-new", "cw-chat-mode-badge", "cw-chat-acceptance", "cw-freedive-banner",
+                     "cw-limit-pause", "cw-chat-messages", "cw-chat-chip", "cw-chat-details-btn",
+                     "cw-chat-context-details", "cw-chat-form", "cw-chat-input", "cw-chat-model",
+                     "cw-chat-thinking", "cw-chat-agent", "cw-chat-tool", "cw-chat-token-limit",
+                     "cw-chat-stop", "cw-browser-btn", "cw-computer-btn", "cw-chat-send", "cw-chat-note",
+                     "cw-cmd-menu", "cw-cmd-edit"],
+            "history": ["cw-hist", "cw-hist-arch-toggle", "cw-hist-search", "cw-hist-note",
+                        "cw-hist-search-results", "cw-hist-projects", "cw-hist-list", "cw-hist-more"],
+            "mission": ["cw-mission", "cw-mission-status", "cw-mission-goal", "cw-mission-start",
+                        "cw-mission-pause", "cw-mission-stop", "cw-mission-resume", "cw-mission-clear",
+                        "cw-mission-meta", "cw-mission-steps", "cw-mission-token-limit", "cw-mission-note"],
+            "agents": ["cw-agent-run", "cw-agent-run-stop-all", "cw-agent-run-list", "cw-agent-run-note",
+                       "cw-agent-empty"],
+            "computer": ["cw-browser-panel", "cw-browser-mode", "cw-browser-stop", "cw-browser-hide",
+                         "cw-browser-url", "cw-browser-title", "cw-browser-last", "cw-computer-panel",
+                         "cw-computer-status", "cw-computer-emergency", "cw-computer-hide", "cw-computer-window",
+                         "cw-computer-readonly", "cw-computer-count", "cw-computer-note", "cw-computer-log-save",
+                         "cw-computer-log", "cw-computer-empty"],
+        }
+        starts = [(m.start(), m.group(1)) for m in re.finditer(r'<div id="cw-side-panel-([a-z]+)"', coding_html)]
+        chunks = {}
+        for idx, (pos, nm) in enumerate(starts):
+            end = starts[idx + 1][0] if idx + 1 < len(starts) else len(coding_html)
+            chunks[nm] = coding_html[pos:end]
+        all_controls = [cid for ids in panel_controls.values() for cid in ids]
+        ck(checks, "cw_side_every_panel_in_one_tab",
+           all(all(f'id="{cid}"' in chunks.get(nm, "") for cid in ids)
+               for nm, ids in panel_controls.items())
+           and all(coding_html.count(f'id="{cid}"') == 1 for cid in all_controls),
+           {"missing": {nm: [c for c in ids if f'id="{c}"' not in chunks.get(nm, "")]
+                        for nm, ids in panel_controls.items()},
+            "duplicates": [c for c in all_controls if coding_html.count(f'id="{c}"') != 1]})
+        ck(checks, "cw_side_no_panel_in_two_tabs",
+           all(sum(1 for nm in panel_controls if f'id="{cid}"' in chunks.get(nm, "")) == 1
+               for cid in all_controls),
+           {"panels": len(all_controls)})
         ck(checks, "no_inline_handlers_in_html",
            not re.search(r"\son[a-z]+\s*=", html) and "javascript:" not in html.lower())
         inline_scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html)
@@ -275,6 +325,24 @@ def main():
         ck(checks, "app_js_csp_header", h_app.get("content-security-policy") == CSP_EXPECTED)
         ck(checks, "css_has_workspace_rules", st_css == 200 and all(x in css_text for x in (
             ".cw {", ".cw-strip", ".cw-side", ".cw-status", ".cw-tree", ".cw-tab")))
+        # Pass 112 markers: default tab, stored tab restore, keyboard switch, tab CSS.
+        ck(checks, "cw_side_tab_js_default_and_storage",
+           all(x in app_js for x in (
+               "const CW_SIDE_TABS = ['chat', 'history', 'mission', 'agents', 'computer'];",
+               "const CW_SIDE_TAB_KEY = 'bubba-coding-side-tab';",
+               "function cwStoredSideTab()", "localStorage.getItem(CW_SIDE_TAB_KEY)",
+               "localStorage.setItem(CW_SIDE_TAB_KEY", "cwSideTab(cwStoredSideTab(), { save: false })",
+               "return CW_SIDE_TABS.includes(v) ? v : 'chat';")))
+        ck(checks, "cw_side_tab_js_keyboard",
+           all(x in app_js for x in (
+               "function cwSideTabKeydown(ev)", "ev.key === 'ArrowLeft'", "ev.key === 'ArrowRight'",
+               "ev.key === 'Home'", "ev.key === 'End'", "ev.key === 'Enter'", "ev.key === ' '",
+               "dataset.cwTab", "addEventListener('keydown', cwSideTabKeydown)",
+               "btn.tabIndex = on ? 0 : -1", "aria-selected")))
+        ck(checks, "cw_side_tab_css_markers",
+           st_css == 200 and all(x in css_text for x in (
+               ".cw-side-tabs", '.cw-side-tab[aria-selected="true"]', ".cw-side-panel",
+               "overflow-y: auto", "var(--cw-tab-bg)", "var(--cw-tab-active-bg)")))
 
         st_vendor, vendor_js, h_vendor = c.req("GET", "/vendor/codemirror.bundle.js")
         ck(checks, "editor_asset_served",

@@ -6464,9 +6464,13 @@ const CW_TYPE = {
 };
 const CW_ENC = new TextEncoder();
 
+const CW_SIDE_TABS = ['chat', 'history', 'mission', 'agents', 'computer'];
+const CW_SIDE_TAB_KEY = 'bubba-coding-side-tab';
+
 const CW = {
   inited: false,
   loaded: false,
+  sideTab: 'chat',
   projects: [],
   current: null,
   tree: [],
@@ -6497,7 +6501,7 @@ const CW = {
   treeFocus: '',
   statusNote: '',
   defaultParent: '',
-  chatWidth: 380,
+  chatWidth: 420,
   chatId: null,
   chatPin: null,
   chatVotes: {},
@@ -6729,7 +6733,7 @@ async function cwActivateProject(p) {
   try {
     const st = await fetchJson('/api/coding/state?id=' + encodeURIComponent(p.id));
     CW.sidebarWidth = typeof st.sidebarWidth === 'number' ? Math.max(200, Math.min(560, st.sidebarWidth)) : 260;
-    CW.chatWidth = typeof st.chatWidth === 'number' ? Math.max(280, Math.min(640, st.chatWidth)) : 380;
+    CW.chatWidth = typeof st.chatWidth === 'number' ? Math.max(280, Math.min(640, st.chatWidth)) : 420;
     CW.sidebarCollapsed = !!st.sidebarCollapsed;
     CW.showHidden = !!st.showHidden;
     cwEl('cw-show-hidden').checked = CW.showHidden;
@@ -6781,6 +6785,59 @@ function cwAskForget(p) {
       await cwLoadProjects();
     }
   });
+}
+function cwStoredSideTab() {
+  try {
+    const v = window.localStorage.getItem(CW_SIDE_TAB_KEY);
+    return CW_SIDE_TABS.includes(v) ? v : 'chat';
+  } catch (e) { return 'chat'; }
+}
+function cwSideTab(name, opts = {}) {
+  const want = CW_SIDE_TABS.includes(name) ? name : 'chat';
+  CW.sideTab = want;
+  if (opts.save !== false) {
+    try { window.localStorage.setItem(CW_SIDE_TAB_KEY, want); } catch (e) { /* storage is optional */ }
+  }
+  for (const key of CW_SIDE_TABS) {
+    const btn = cwEl('cw-side-tab-' + key);
+    const panel = cwEl('cw-side-panel-' + key);
+    const on = key === want;
+    if (btn) {
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      btn.tabIndex = on ? 0 : -1;
+    }
+    if (panel) panel.hidden = !on;
+  }
+  return want;
+}
+function cwSideTabKeydown(ev) {
+  const cur = CW.sideTab || 'chat';
+  const i = CW_SIDE_TABS.indexOf(cur);
+  let next = null;
+  if (ev.key === 'ArrowRight') next = CW_SIDE_TABS[(i + 1) % CW_SIDE_TABS.length];
+  else if (ev.key === 'ArrowLeft') next = CW_SIDE_TABS[(i - 1 + CW_SIDE_TABS.length) % CW_SIDE_TABS.length];
+  else if (ev.key === 'Home') next = CW_SIDE_TABS[0];
+  else if (ev.key === 'End') next = CW_SIDE_TABS[CW_SIDE_TABS.length - 1];
+  else if (ev.key === 'Enter' || ev.key === ' ') {
+    const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.cwTab : '';
+    if (focused && CW_SIDE_TABS.includes(focused)) {
+      ev.preventDefault();
+      cwSideTab(focused);
+    }
+    return;
+  } else return;
+  if (next) {
+    ev.preventDefault();
+    const tab = cwSideTab(next);
+    const btn = cwEl('cw-side-tab-' + tab);
+    if (btn) btn.focus();
+  }
+}
+function cwSyncComputerNote() {
+  const note = cwEl('cw-computer-empty');
+  const be = cwEl('cw-browser-panel');
+  const ce = cwEl('cw-computer-panel');
+  if (note && be && ce) note.hidden = !(be.hidden && ce.hidden);
 }
 function cwApplyLayout() {
   const ws = cwEl('coding-workspace');
@@ -8666,7 +8723,13 @@ function initCoding() {
   });
   cwEl('cw-diff-close').addEventListener('click', cwCloseDiff);
   cwEl('cw-chat-resizer').addEventListener('pointerdown', cwStartChatResize);
-  cwEl('cw-chat-resizer').addEventListener('dblclick', () => { CW.chatWidth = 380; cwApplyLayout(); cwSaveStateSoon(); });
+  cwEl('cw-chat-resizer').addEventListener('dblclick', () => { CW.chatWidth = 420; cwApplyLayout(); cwSaveStateSoon(); });
+  cwSideTab(cwStoredSideTab(), { save: false });
+  cwEl('cw-side-tabs').addEventListener('click', (ev) => {
+    const btn = ev.target.closest ? ev.target.closest('.cw-side-tab') : null;
+    if (btn && btn.dataset.cwTab) cwSideTab(btn.dataset.cwTab);
+  });
+  cwEl('cw-side-tabs').addEventListener('keydown', cwSideTabKeydown);
   cwEl('cw-project-toggle').addEventListener('click', (ev) => { ev.stopPropagation(); cwToggleProjects(); });
   document.addEventListener('click', (ev) => {
     const list = cwEl('cw-projects');
@@ -8786,8 +8849,10 @@ async function fdLoadScope() {
     const places = Array.isArray(res.places) ? res.places : [];
     if (places.length) {
       list.textContent = 'Places on your deny list: ' + places.join(', ');
-      list.hidden = false;
+    } else {
+      list.textContent = 'Your deny list is empty until you add folders or paths in Settings.';
     }
+    list.hidden = false;
   } catch (e) {
     list.hidden = true;
   }
@@ -10115,7 +10180,7 @@ function renderScopePanel(res) {
         el('code', {}, item), remove));
     }
   }
-  if (!total) ownerBox.append(el('p', { class: 'footnote' }, 'No entries of your own yet. The built-in default rules above always apply.'));
+  if (!total) ownerBox.append(el('p', { class: 'footnote' }, 'Your own list is empty until you add folders, paths or other entries. The built-in default rules above always apply.'));
 }
 async function addScopeEntry() {
   const kindEl = document.getElementById('scope-entry-kind');
@@ -10556,6 +10621,10 @@ function renderAgentRun(data) {
     const note = document.getElementById(pair[3]);
     if (!panel || !list) continue;
     panel.hidden = rows.length === 0;
+    if (pair[1] === 'cw-agent-run') {
+      const cwEmpty = document.getElementById('cw-agent-empty');
+      if (cwEmpty) cwEmpty.hidden = rows.length > 0;
+    }
     list.textContent = '';
     if (!rows.length) { if (note) note.textContent = ''; continue; }
     for (const r of rows) {
@@ -10715,6 +10784,10 @@ function browserToggle(tab, forceOpen) {
   BROWSER_UI[tab].open = want;
   panel.hidden = !want;
   if (btn) btn.setAttribute('aria-expanded', want ? 'true' : 'false');
+  if (tab === 'coding') {
+    if (want) cwSideTab('computer');
+    cwSyncComputerNote();
+  }
   if (want) browserRefresh(tab);
 }
 
@@ -10875,6 +10948,10 @@ function computerToggle(tab, forceOpen) {
   COMPUTER_UI[tab].open = want;
   panel.hidden = !want;
   if (btn) btn.setAttribute('aria-expanded', want ? 'true' : 'false');
+  if (tab === 'coding') {
+    if (want) cwSideTab('computer');
+    cwSyncComputerNote();
+  }
   if (want) computerRefresh(tab);
 }
 

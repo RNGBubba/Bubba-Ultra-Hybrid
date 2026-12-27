@@ -458,6 +458,15 @@
         </div>
         <div id="cw-chat-resizer" class="cw-resizer cw-chat-resizer" role="separator" aria-orientation="vertical" aria-label="Resize coding chat" title="Drag to resize the chat column"></div>
         <aside id="cw-chat" class="cw-chat" aria-label="Coding chat">
+          <div id="cw-side-tabs" class="cw-side-tabs" role="tablist" aria-label="Coding sidebar panels" aria-orientation="horizontal">
+            <button id="cw-side-tab-chat" class="cw-side-tab" type="button" role="tab" aria-selected="true" aria-controls="cw-side-panel-chat" tabindex="0" data-cw-tab="chat">Chat</button>
+            <button id="cw-side-tab-history" class="cw-side-tab" type="button" role="tab" aria-selected="false" aria-controls="cw-side-panel-history" tabindex="-1" data-cw-tab="history">History</button>
+            <button id="cw-side-tab-mission" class="cw-side-tab" type="button" role="tab" aria-selected="false" aria-controls="cw-side-panel-mission" tabindex="-1" data-cw-tab="mission">Mission</button>
+            <button id="cw-side-tab-agents" class="cw-side-tab" type="button" role="tab" aria-selected="false" aria-controls="cw-side-panel-agents" tabindex="-1" data-cw-tab="agents">Agents</button>
+            <button id="cw-side-tab-computer" class="cw-side-tab" type="button" role="tab" aria-selected="false" aria-controls="cw-side-panel-computer" tabindex="-1" data-cw-tab="computer">Computer</button>
+          </div>
+          <div class="cw-side-bodies">
+          <div id="cw-side-panel-chat" class="cw-side-panel" role="tabpanel" aria-labelledby="cw-side-tab-chat" data-cw-panel="chat">
           <div class="cw-chat-head">
             <div class="cw-chat-title-row">
               <strong class="cw-chat-title">Coding chat</strong>
@@ -473,43 +482,6 @@
                 </select>
               </label>
             </div>
-          </div>
-          <div id="cw-hist" class="hist-panel hist-panel-coding" aria-label="Coding chat history">
-            <div class="hist-head">
-              <span class="hist-title">Chat history</span>
-              <button id="cw-hist-arch-toggle" class="btn btn-ghost btn-xs" type="button" aria-pressed="false" title="Show archived chats and restore them">Archived</button>
-            </div>
-            <label class="hist-search-label" for="cw-hist-search">Search all chats</label>
-            <input id="cw-hist-search" class="hist-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search all chats (2+ letters)" aria-label="Search all chats">
-            <p id="cw-hist-note" class="hist-note" role="status"></p>
-            <div id="cw-hist-search-results" class="hist-results" hidden></div>
-            <div id="cw-hist-projects" class="hist-projects" role="list" aria-label="Coding projects"></div>
-            <div id="cw-hist-list" class="hist-list" role="list" aria-label="Saved project chats"></div>
-            <button id="cw-hist-more" class="btn btn-ghost btn-xs hist-more" type="button" hidden>Show older</button>
-          </div>
-          <div id="cw-mission" class="cw-mission" aria-label="Long mission">
-            <div class="cw-mission-head">
-              <strong>Mission</strong>
-              <span id="cw-mission-status" class="cw-mission-status">No mission</span>
-            </div>
-            <label class="cw-label" for="cw-mission-goal">Long mission goal <small>one goal over many steps</small></label>
-            <textarea id="cw-mission-goal" class="cw-input cw-mission-goal" rows="2" maxlength="8000" placeholder="One goal the model works through over many steps..."></textarea>
-            <div class="cw-mission-actions">
-              <button id="cw-mission-start" class="btn btn-primary btn-xs" type="button" title="Start the mission on the server">Start</button>
-              <button id="cw-mission-pause" class="btn btn-ghost btn-xs" type="button" title="Pause at the end of the current step" disabled>Pause</button>
-              <button id="cw-mission-stop" class="btn btn-ghost btn-xs" type="button" title="Stop and keep completed work" disabled>Stop</button>
-              <button id="cw-mission-resume" class="btn btn-ghost btn-xs" type="button" title="Resume from the last checkpoint" disabled>Resume</button>
-              <button id="cw-mission-clear" class="btn btn-ghost btn-xs" type="button" title="Clear finished mission records" disabled>Clear finished</button>
-            </div>
-            <p id="cw-mission-meta" class="cw-mission-meta"></p>
-            <ol id="cw-mission-steps" class="cw-mission-steps" aria-label="Mission steps"></ol>
-            <label class="composer-pick composer-limit" for="cw-mission-token-limit"><span>Token limit</span><input id="cw-mission-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this mission"></label>
-            <p id="cw-mission-note" class="cw-note" role="status"></p>
-          </div>
-          <div id="cw-agent-run" class="agent-run-panel" aria-label="Agent run" hidden>
-            <div class="agent-run-head"><strong>Agent run</strong><button id="cw-agent-run-stop-all" class="btn btn-ghost btn-xs" type="button">Stop all</button></div>
-            <div id="cw-agent-run-list" class="agent-run-list"></div>
-            <p id="cw-agent-run-note" class="agent-run-note" role="status"></p>
           </div>
           <div id="cw-freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
             <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop. Emergency stop stops every action at once and tells BubbaAI the stop came from you.</span>
@@ -585,34 +557,83 @@
             </div>
           </form>
           <p id="cw-chat-note" class="cw-chat-note" role="status"></p>
-      <div id="cw-browser-panel" class="browser-panel" hidden aria-label="Browser view">
-        <div class="browser-panel-head">
-          <strong>Browser</strong>
-          <span id="cw-browser-mode" class="browser-mode"></span>
-          <button id="cw-browser-stop" class="btn btn-ghost btn-xs" type="button">Stop</button>
-          <button id="cw-browser-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide browser panel">Hide</button>
-        </div>
-        <div class="browser-shot-wrap"><img id="cw-browser-shot" class="browser-shot" alt="Picture of the current page" hidden></div>
-        <p id="cw-browser-url" class="browser-url">No page open yet.</p>
-        <p id="cw-browser-title" class="browser-title"></p>
-        <p id="cw-browser-last" class="browser-last" role="status">Last action: none</p>
-      </div>
-      <div id="cw-computer-panel" class="computer-panel" hidden aria-label="Computer Use panel">
-        <div class="computer-panel-head">
-          <strong>Computer Use</strong>
-          <span id="cw-computer-status" class="computer-status">off</span>
-          <button id="cw-computer-emergency" class="btn btn-sm computer-emergency" type="button" aria-label="Emergency stop: stop every computer action now">Emergency stop</button>
-          <button id="cw-computer-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide Computer Use panel">Hide</button>
-        </div>
-        <p class="computer-stop-text">Emergency stop: press Esc twice within one second, or click Emergency stop. It stops every running computer action at once and tells BubbaAI the stop came from the user.</p>
-        <div class="computer-row"><span class="computer-label">Window</span><span id="cw-computer-window" class="computer-window">No window read yet.</span></div>
-        <label class="computer-readonly"><input id="cw-computer-readonly" type="checkbox"> Read-only mode: BubbaAI may look and read the screen but never click or type.</label>
-        <div class="computer-row"><span class="computer-label">Computer actions</span><span id="cw-computer-count" class="computer-count">0</span></div>
-        <p id="cw-computer-note" class="computer-note" role="status"></p>
-        <button id="cw-computer-carry-on" class="btn btn-primary btn-xs" type="button" hidden>Carry on</button>
-        <div class="computer-log-head"><strong>Action log</strong><button id="cw-computer-log-save" class="btn btn-ghost btn-xs" type="button">Save log</button></div>
-        <div id="cw-computer-log" class="computer-log" role="log" aria-label="Computer action log"></div>
-      </div>
+          </div>
+          <div id="cw-side-panel-history" class="cw-side-panel" role="tabpanel" aria-labelledby="cw-side-tab-history" data-cw-panel="history" hidden>
+          <div id="cw-hist" class="hist-panel hist-panel-coding" aria-label="Coding chat history">
+            <div class="hist-head">
+              <span class="hist-title">Chat history</span>
+              <button id="cw-hist-arch-toggle" class="btn btn-ghost btn-xs" type="button" aria-pressed="false" title="Show archived chats and restore them">Archived</button>
+            </div>
+            <label class="hist-search-label" for="cw-hist-search">Search all chats</label>
+            <input id="cw-hist-search" class="hist-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search all chats (2+ letters)" aria-label="Search all chats">
+            <p id="cw-hist-note" class="hist-note" role="status"></p>
+            <div id="cw-hist-search-results" class="hist-results" hidden></div>
+            <div id="cw-hist-projects" class="hist-projects" role="list" aria-label="Coding projects"></div>
+            <div id="cw-hist-list" class="hist-list" role="list" aria-label="Saved project chats"></div>
+            <button id="cw-hist-more" class="btn btn-ghost btn-xs hist-more" type="button" hidden>Show older</button>
+          </div>
+          </div>
+          <div id="cw-side-panel-mission" class="cw-side-panel" role="tabpanel" aria-labelledby="cw-side-tab-mission" data-cw-panel="mission" hidden>
+          <div id="cw-mission" class="cw-mission" aria-label="Long mission">
+            <div class="cw-mission-head">
+              <strong>Mission</strong>
+              <span id="cw-mission-status" class="cw-mission-status">No mission</span>
+            </div>
+            <label class="cw-label" for="cw-mission-goal">Long mission goal <small>one goal over many steps</small></label>
+            <textarea id="cw-mission-goal" class="cw-input cw-mission-goal" rows="2" maxlength="8000" placeholder="One goal the model works through over many steps..."></textarea>
+            <div class="cw-mission-actions">
+              <button id="cw-mission-start" class="btn btn-primary btn-xs" type="button" title="Start the mission on the server">Start</button>
+              <button id="cw-mission-pause" class="btn btn-ghost btn-xs" type="button" title="Pause at the end of the current step" disabled>Pause</button>
+              <button id="cw-mission-stop" class="btn btn-ghost btn-xs" type="button" title="Stop and keep completed work" disabled>Stop</button>
+              <button id="cw-mission-resume" class="btn btn-ghost btn-xs" type="button" title="Resume from the last checkpoint" disabled>Resume</button>
+              <button id="cw-mission-clear" class="btn btn-ghost btn-xs" type="button" title="Clear finished mission records" disabled>Clear finished</button>
+            </div>
+            <p id="cw-mission-meta" class="cw-mission-meta"></p>
+            <ol id="cw-mission-steps" class="cw-mission-steps" aria-label="Mission steps"></ol>
+            <label class="composer-pick composer-limit" for="cw-mission-token-limit"><span>Token limit</span><input id="cw-mission-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this mission"></label>
+            <p id="cw-mission-note" class="cw-note" role="status"></p>
+          </div>
+          </div>
+          <div id="cw-side-panel-agents" class="cw-side-panel" role="tabpanel" aria-labelledby="cw-side-tab-agents" data-cw-panel="agents" hidden>
+          <div id="cw-agent-run" class="agent-run-panel" aria-label="Agent run" hidden>
+            <div class="agent-run-head"><strong>Agent run</strong><button id="cw-agent-run-stop-all" class="btn btn-ghost btn-xs" type="button">Stop all</button></div>
+            <div id="cw-agent-run-list" class="agent-run-list"></div>
+            <p id="cw-agent-run-note" class="agent-run-note" role="status"></p>
+          </div>
+          <p id="cw-agent-empty" class="cw-side-note">No agent run right now. Running and waiting agents show here.</p>
+          </div>
+          <div id="cw-side-panel-computer" class="cw-side-panel" role="tabpanel" aria-labelledby="cw-side-tab-computer" data-cw-panel="computer" hidden>
+          <div id="cw-browser-panel" class="browser-panel" hidden aria-label="Browser view">
+            <div class="browser-panel-head">
+              <strong>Browser</strong>
+              <span id="cw-browser-mode" class="browser-mode"></span>
+              <button id="cw-browser-stop" class="btn btn-ghost btn-xs" type="button">Stop</button>
+              <button id="cw-browser-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide browser panel">Hide</button>
+            </div>
+            <div class="browser-shot-wrap"><img id="cw-browser-shot" class="browser-shot" alt="Picture of the current page" hidden></div>
+            <p id="cw-browser-url" class="browser-url">No page open yet.</p>
+            <p id="cw-browser-title" class="browser-title"></p>
+            <p id="cw-browser-last" class="browser-last" role="status">Last action: none</p>
+          </div>
+          <div id="cw-computer-panel" class="computer-panel" hidden aria-label="Computer Use panel">
+            <div class="computer-panel-head">
+              <strong>Computer Use</strong>
+              <span id="cw-computer-status" class="computer-status">off</span>
+              <button id="cw-computer-emergency" class="btn btn-sm computer-emergency" type="button" aria-label="Emergency stop: stop every computer action now">Emergency stop</button>
+              <button id="cw-computer-hide" class="btn btn-ghost btn-xs" type="button" aria-label="Hide Computer Use panel">Hide</button>
+            </div>
+            <p class="computer-stop-text">Emergency stop: press Esc twice within one second, or click Emergency stop. It stops every running computer action at once and tells BubbaAI the stop came from the user.</p>
+            <div class="computer-row"><span class="computer-label">Window</span><span id="cw-computer-window" class="computer-window">No window read yet.</span></div>
+            <label class="computer-readonly"><input id="cw-computer-readonly" type="checkbox"> Read-only mode: BubbaAI may look and read the screen but never click or type.</label>
+            <div class="computer-row"><span class="computer-label">Computer actions</span><span id="cw-computer-count" class="computer-count">0</span></div>
+            <p id="cw-computer-note" class="computer-note" role="status"></p>
+            <button id="cw-computer-carry-on" class="btn btn-primary btn-xs" type="button" hidden>Carry on</button>
+            <div class="computer-log-head"><strong>Action log</strong><button id="cw-computer-log-save" class="btn btn-ghost btn-xs" type="button">Save log</button></div>
+            <div id="cw-computer-log" class="computer-log" role="log" aria-label="Computer action log"></div>
+          </div>
+          <p id="cw-computer-empty" class="cw-side-note">Press Browser or Computer Use in the composer to open a panel here.</p>
+          </div>
+          </div>
 
         </aside>
         <button id="cw-expand" class="cw-expand" type="button" title="Show sidebar" aria-label="Show sidebar" hidden>&#8250;</button>
@@ -898,7 +919,7 @@
             <button id="scope-add" class="btn btn-primary btn-sm" type="button">Add entry</button>
             <span id="scope-note" class="settings-note" role="status"></span>
           </div>
-          <div id="scope-owner-list" class="scope-owner-list"></div>
+          <div id="scope-owner-list" class="scope-owner-list"><p class="footnote">Your own list is empty until you add folders, paths or other entries. The built-in default rules above always apply.</p></div>
         </div>
         <div id="settings-summary" class="summary-strip">Reading settings...</div>
         <div class="settings-toolbar">

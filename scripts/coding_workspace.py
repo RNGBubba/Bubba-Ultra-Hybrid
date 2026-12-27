@@ -251,7 +251,7 @@ def sha256_text(text):
     return digest.hexdigest()
 IGNORED_DIRS = ("node_modules", ".git", "__pycache__", ".venv")
 STATE_DEFAULT = {"openTabs": [], "active": "", "sidebarWidth": 260, "sidebarCollapsed": False,
-                 "showHidden": False, "memoryFactId": None, "chatWidth": 380}
+                 "showHidden": False, "memoryFactId": None, "chatWidth": 420}
 MEMORY_TEMPLATE = (
     "# Project memory\n"
     "\n"
