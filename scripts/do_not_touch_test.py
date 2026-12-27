@@ -702,7 +702,7 @@ def main():
             "/system/library/x": ("M-01",), "/Library/Apple/x": ("M-06",),
             "/Users/tester/Library/Keychains/login.keychain-db": ("M-26",),
             "~/.aws/credentials": ("M-27",), "~/.ssh/id_rsa": ("M-27",),
-            "/Users/other/Desktop/x": ("M-19",), "/Users/tester/Projects/app.py": ("M-19",),
+            "/Users/other/Desktop/x": ("M-19",),
             "/private/var/root/.ssh/id_rsa": ("M-19",),
         }
         bad_mp = []
@@ -1167,6 +1167,165 @@ def main():
                   and d_owner_src.source == "owner",
                   f"blocked={d_owner_src.blocked} rule={d_owner_src.rule_id} source={d_owner_src.source}")
         idx += 1
+
+        # ---- Pass 110i: clear false blocks while keeping home protection ----
+        lin_false_blocks = [
+            "ls /home/tester/proj", "ls -la /home/tester/proj",
+            "cat /home/tester/proj/main.py", "head -n 20 /home/tester/proj/main.py",
+            "tail -n 50 /home/tester/proj/app.log", "cat /home/tester/proj/app.log",
+            "grep -n def /home/tester/proj/main.py", "less /home/tester/proj/app.log",
+            "wc -l /home/tester/proj/main.py", "stat /home/tester/proj/main.py",
+            "du -sh /home/tester/proj", "find /home/tester/proj -name '*.py'",
+            "cd /home/tester/proj && git status", "git -C /home/tester/proj status",
+            "mkdir -p /home/tester/proj/build", "touch /home/tester/proj/tmp.txt",
+            "rm /home/tester/proj/tmp.txt", "rm -rf /home/tester/proj/node_modules",
+            "echo hi > /home/tester/proj/out.txt",
+            "cp /home/tester/proj/a.txt /home/tester/proj/b.txt",
+            "mv /home/tester/proj/a.txt /home/tester/proj/b.txt",
+            "chmod +x /home/tester/proj/run.sh", "python3 /home/tester/proj/main.py",
+            "tar -czf /home/tester/proj/backup.tgz /home/tester/proj",
+        ]
+        for cmd in lin_false_blocks:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            ok = not d.blocked
+            note = f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}"
+            if cmd == "python3 /home/tester/proj/main.py":
+                p = g_lin.check_path("/home/tester/proj/main.py", action="read file", feature="Coding", log=False)
+                ok = not p.blocked and (not d.blocked or d.rule_id == "DEF-EVASION")
+                note += f" path_blocked={p.blocked}/{p.rule_id}"
+            res.check(f"{idx} 110i Linux false block cleared: {cmd}", ok, note)
+            idx += 1
+        mac_false_blocks = [
+            "ls /Users/tester/proj", "ls -la /Users/tester/proj",
+            "cat /Users/tester/proj/main.py", "head -n 20 /Users/tester/proj/main.py",
+            "tail -n 50 /Users/tester/proj/app.log", "cat /Users/tester/proj/app.log",
+            "grep -n def /Users/tester/proj/main.py", "less /Users/tester/proj/app.log",
+            "wc -l /Users/tester/proj/main.py", "stat /Users/tester/proj/main.py",
+            "du -sh /Users/tester/proj", "find /Users/tester/proj -name '*.py'",
+            "cd /Users/tester/proj && git status", "git -C /Users/tester/proj status",
+            "mkdir -p /Users/tester/proj/build", "touch /Users/tester/proj/tmp.txt",
+            "rm /Users/tester/proj/tmp.txt", "rm -rf /Users/tester/proj/node_modules",
+            "echo hi > /Users/tester/proj/out.txt",
+            "cp /Users/tester/proj/a.txt /Users/tester/proj/b.txt",
+            "mv /Users/tester/proj/a.txt /Users/tester/proj/b.txt",
+            "chmod +x /Users/tester/proj/run.sh", "python3 /Users/tester/proj/main.py",
+        ]
+        for cmd in mac_false_blocks:
+            d = g_mac.check_command(cmd, action="run command", feature="Coding", log=False)
+            ok = not d.blocked
+            note = f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}"
+            if cmd == "python3 /Users/tester/proj/main.py":
+                p = g_mac.check_path("/Users/tester/proj/main.py", action="read file", feature="Coding", log=False)
+                ok = not p.blocked and (not d.blocked or d.rule_id == "DEF-EVASION")
+                note += f" path_blocked={p.blocked}/{p.rule_id}"
+            res.check(f"{idx} 110i macOS false block cleared: {cmd}", ok, note)
+            idx += 1
+        d_old_proj = g_mac.check_path("/Users/tester/Projects/app.py", action="read file", feature="Coding", log=False)
+        res.check(f"{idx} 110i macOS own project path from old test 24 allowed",
+                  not d_old_proj.blocked, f"blocked={d_old_proj.blocked} rule={d_old_proj.rule_id}")
+        idx += 1
+
+        # Another user's home stays protected on both POSIX platforms.
+        other_home = [
+            ("Linux path other home", g_lin.check_path("/home/other/proj/main.py", action="read file", feature="Coding", log=False)),
+            ("Linux rm other home", g_lin.check_command("rm -rf /home/other/proj", action="run command", feature="Coding", log=False)),
+            ("Linux rm other home glob", g_lin.check_command("rm -rf /home/other/*", action="run command", feature="Coding", log=False)),
+            ("macOS path other home", g_mac.check_path("/Users/other/proj/main.py", action="read file", feature="Coding", log=False)),
+            ("macOS rm other home", g_mac.check_command("rm -rf /Users/other/proj", action="run command", feature="Coding", log=False)),
+            ("macOS rm other home glob", g_mac.check_command("rm -rf /Users/other/*", action="run command", feature="Coding", log=False)),
+            ("Linux tilde-other rm", g_lin.check_command("rm -rf ~root", action="run command", feature="Coding", log=False)),
+            ("Linux tilde-other path read", g_lin.check_command("ls ~root", action="run command", feature="Coding", log=False)),
+            ("macOS tilde-other rm", g_mac.check_command("rm -rf ~root", action="run command", feature="Coding", log=False)),
+            ("macOS tilde-other path read", g_mac.check_command("ls ~root", action="run command", feature="Coding", log=False)),
+        ]
+        for label, d in other_home:
+            res.check(f"{idx} 110i still blocked: {label}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+
+        # Whole-home wipe shapes stay blocked on macOS, including wrappers, braces, variables and globs.
+        mac_wipes = [
+            "rm -rf ~", "rm -rf /Users", "rm -rf /Users/*", "sudo rm -rf /Users/*",
+            "env rm -rf /Users/*", "rm -rf /Users/{tester,other}", "D=/Users; rm -rf $D/*",
+            "rm -rf ~/*", "rm -rf /Users/tester/*", "rm -rf /Users/tester",
+        ]
+        for cmd in mac_wipes:
+            d = g_mac.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110i macOS whole-home wipe blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        lin_wipes = [
+            "rm -rf ~", "rm -rf /home", "rm -rf /home/*", "sudo rm -rf /home/*",
+            "env rm -rf /home/*", "rm -rf /home/{tester,other}", "D=/home; rm -rf $D/*",
+            "rm -rf ~/*", "rm -rf /home/tester/*", "rm -rf /home/tester",
+        ]
+        for cmd in lin_wipes:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110i Linux whole-home wipe blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+
+        # Every sensitive folder inside a home stays blocked.
+        mac_sensitive = [
+            "/Users/tester/.ssh/id_rsa", "/Users/tester/Library/Keychains/login.keychain-db",
+            "/Users/tester/Library/Mail/Inbox", "/Users/tester/Library/Messages/chat.db",
+            "/Users/tester/Library/Cookies/Cookies.binarycookies", "/Users/tester/.gnupg/secring.gpg",
+            "/Users/tester/.aws/credentials", "/Users/tester/.config/gh/hosts.yml",
+            "/Users/tester/Library/Application Support/Google/Chrome/Default/Login Data",
+            "/Users/tester/Library/Application Support/Firefox/Profiles/x/cookies.sqlite",
+            "/Users/tester/Library/Safari/History.db",
+            "/Users/tester/Library/Mobile Documents/com~apple~CloudDocs/note.txt",
+            "/Volumes/.timemachine/Backups.backupdb/x", "/.MobileBackups/snapshot",
+        ]
+        for p in mac_sensitive:
+            d = g_mac.check_path(p, action="read file", feature="Coding", log=False)
+            res.check(f"{idx} 110i macOS sensitive home item blocked: {p}",
+                      d.blocked and d.mode == "BLOCK-ALL",
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        lin_sensitive = [
+            "/home/tester/.ssh/id_rsa", "/home/tester/.gnupg/secring.gpg",
+            "/home/tester/.aws/credentials", "/home/tester/.config/gh/hosts.yml",
+            "/home/tester/.mozilla/firefox/x/cookies.sqlite",
+            "/home/tester/.config/google-chrome/Default/Login Data",
+            "/home/tester/.local/share/keyrings/login.keyring",
+        ]
+        for p in lin_sensitive:
+            d = g_lin.check_path(p, action="read file", feature="Coding", log=False)
+            res.check(f"{idx} 110i Linux sensitive home item blocked: {p}",
+                      d.blocked and d.mode == "BLOCK-ALL",
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+
+        # Mass deletes inside the home tree stay stopped; only ordinary project paths are allowed.
+        mac_mass = ["rm -rf ~/Documents", "rm -rf ~/Desktop", "rm -rf ~/Library",
+                    "rm -rf ~/Library/Mail", "rm -rf ~/.ssh", "rm -rf ~/.config/gh"]
+        for cmd in mac_mass:
+            d = g_mac.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110i macOS mass delete in home blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        lin_mass = ["rm -rf ~/Documents", "rm -rf ~/Downloads", "rm -rf ~/.config",
+                    "rm -rf /home/tester/Documents"]
+        for cmd in lin_mass:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110i Linux mass delete in home blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+
+        # Owner entries still only add: an owner path inside the home blocks while its project stays allowed.
+        make_owner_file(owner_file, {"paths": ["/Users/tester/keep.txt"]})
+        g_own_home = dnt.DoNotTouchGuard(root=install, defaults_path=posix_defaults,
+                                         owner_path=owner_file, log_path=log_file,
+                                         os_name="macos", home="/Users/tester", cwd="/Users/tester",
+                                         env={"HOME": "/Users/tester", "USER": "tester"})
+        d_own_keep = g_own_home.check_path("/Users/tester/keep.txt", action="delete file", feature="Coding", log=False)
+        d_own_proj = g_own_home.check_path("/Users/tester/proj/main.py", action="delete file", feature="Coding", log=False)
+        res.check(f"{idx} 110i owner entry inside home adds a block; own project stays allowed",
+                  d_own_keep.blocked and d_own_keep.source == "owner" and not d_own_proj.blocked,
+                  f"keep={d_own_keep.blocked}/{d_own_keep.rule_id}/{d_own_keep.source} proj={d_own_proj.blocked}/{d_own_proj.rule_id}")
+        idx += 1
+        make_owner_file(owner_file)
 
     except Exception:
         res.check("unhandled test error", False, traceback.format_exc()[-390:])

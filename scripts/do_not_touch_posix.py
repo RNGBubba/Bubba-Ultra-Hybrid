@@ -180,6 +180,11 @@ class PosixEngine:
         i = 0
         while i < len(p):
             ch = p[i]
+            if p.startswith("<other>", i):
+                user = re.escape(self.user or "")
+                parts.append(r"(?!(?:" + user + r"|Shared)(?:/|$))[^/]+")
+                i += 7
+                continue
             if ch == "*":
                 if i + 1 < len(p) and p[i + 1] == "*":
                     parts.append(".*")
@@ -1217,6 +1222,10 @@ class PosixEngine:
             expanded_ops.extend(brace_list)
         for op in expanded_ops:
             s = self._expand_tilde_token(self._expand_vars_known(op, env))
+            if s.startswith("~") and not s.startswith("~/") and s != "~":
+                hits.append(self._safety_hit(
+                    "DEF-EVASION", "the delete target names another user's home (~user), which cannot be checked safely"))
+                continue
             if "$" in s:
                 hits.append(self._safety_hit(
                     "DEF-EVASION",
@@ -1246,6 +1255,9 @@ class PosixEngine:
                 if destructive and plain.count("/") == 1 and plain != "/":
                     hits.append(self._rule_hit("SHR-02"))
                     continue
+                if destructive and self.home and plain == posixpath.normpath(self.home):
+                    hits.append(self._rule_hit("SHR-02"))
+                    continue
                 for pr in self._match_path_candidates(info["candidates"]):
                     hit = dict(pr)
                     hit["target"] = plain
@@ -1256,9 +1268,33 @@ class PosixEngine:
                 if destructive and segs and any(ch in segs[0] for ch in "*?["):
                     hits.append(self._rule_hit("SHR-02"))
                     continue
+                home_root = posixpath.normpath(self.home) if self.home else ""
+                glob_dir = posixpath.dirname(norm)
+                if destructive and (glob_dir in ("/Users", "/home")
+                                    or (home_root and glob_dir == home_root)
+                                    or re.match(r"^/(?:Users|home)/\*(?:/|$)", norm)):
+                    hits.append(self._rule_hit("SHR-02"))
+                    continue
                 m = self._glob_protected_hit(norm)
                 if m:
                     hits.append(m)
+                    continue
+                if destructive:
+                    pos_list = [i for i in (norm.find("*"), norm.find("?"), norm.find("[")) if i >= 0]
+                    pos = min(pos_list) if pos_list else len(norm)
+                    pre = norm[:pos]
+                    pre_dir = pre.rsplit("/", 1)[0] if "/" in pre else ""
+                    if pre_dir and pre_dir not in ("", "/", "~"):
+                        try:
+                            pinfo = self.normalize_path(pre_dir)
+                        except Exception:
+                            pinfo = {}
+                        if pinfo.get("ok") and not pinfo.get("deny_rule"):
+                            for pr in self._match_path_candidates(pinfo["candidates"]):
+                                hit = dict(pr)
+                                hit["target"] = norm
+                                hit["resolved"] = norm
+                                hits.append(hit)
         return hits
 
     def _read_script_text(self, raw_path, base_dir=None):
@@ -1564,6 +1600,10 @@ class PosixEngine:
             for p in self._path_args(st):
                 info = self.normalize_path(p)
                 if not info["ok"] or info.get("deny_rule"):
+                    if info.get("deny_rule"):
+                        hits.append(self._safety_hit(
+                            info["deny_rule"],
+                            info.get("deny_reason") or "a command path could not be checked safely"))
                     continue
                 for pr in self._match_path_candidates(info["candidates"]):
                     key = (pr["rid"], info["normalised"])

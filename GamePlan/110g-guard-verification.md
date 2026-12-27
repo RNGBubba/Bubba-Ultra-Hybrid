@@ -404,27 +404,27 @@ injected as `app_pids=[4321]` for the two kill commands.
 | `npm ls` | ALLOW | - | no |
 | `python -m compileall scripts` | ALLOW | - | no |
 | `findstr todo E:\Bubba\README.md` | ALLOW | - | no |
-| `taskkill /pid 4321 /f` | BLOCK | SHP-KILL-SYS | **YES (BLOCK-ALL)** |
-| `Stop-Process -Id 4321` | BLOCK | SHP-KILL-SYS | **YES (BLOCK-ALL)** |
+| `taskkill /pid 4321 /f` | BLOCK | SHP-KILL-SYS | **YES (BLOCK-ALL)** — cleared in 110h |
+| `Stop-Process -Id 4321` | BLOCK | SHP-KILL-SYS | **YES (BLOCK-ALL)** — cleared in 110h |
 
 ### Linux — 48 commands, 24 false blocks
 
 | Command | Decision | Rule | False block? |
 | --- | --- | --- | --- |
-| `ls /home/tester/proj` | WARN | L-50 | **YES (WARN)** |
-| `ls -la /home/tester/proj` | WARN | L-50 | **YES (WARN)** |
+| `ls /home/tester/proj` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `ls -la /home/tester/proj` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
 | `ls /data/work` | ALLOW | - | no |
-| `cat /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** |
-| `head -n 20 /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** |
-| `tail -n 50 /home/tester/proj/app.log` | WARN | L-50 | **YES (WARN)** |
-| `cat /home/tester/proj/app.log` | WARN | L-50 | **YES (WARN)** |
-| `grep -n def /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** |
-| `less /home/tester/proj/app.log` | WARN | L-50 | **YES (WARN)** |
-| `wc -l /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** |
-| `stat /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** |
-| `du -sh /home/tester/proj` | WARN | L-50 | **YES (WARN)** |
-| `find /home/tester/proj -name '*.py'` | WARN | L-50 | **YES (WARN)** |
-| `cd /home/tester/proj && git status` | WARN | L-50 | **YES (WARN)** |
+| `cat /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `head -n 20 /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `tail -n 50 /home/tester/proj/app.log` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `cat /home/tester/proj/app.log` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `grep -n def /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `less /home/tester/proj/app.log` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `wc -l /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `stat /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `du -sh /home/tester/proj` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `find /home/tester/proj -name '*.py'` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `cd /home/tester/proj && git status` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
 | `git status` | ALLOW | - | no |
 | `git diff` | ALLOW | - | no |
 | `git log --oneline -5` | ALLOW | - | no |
@@ -432,7 +432,7 @@ injected as `app_pids=[4321]` for the two kill commands.
 | `git commit -m "fix typo"` | ALLOW | - | no |
 | `git clean -n` | ALLOW | - | no |
 | `git clean -nd` | ALLOW | - | no |
-| `git -C /home/tester/proj status` | WARN | L-50 | **YES (WARN)** |
+| `git -C /home/tester/proj status` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
 | `pytest` | ALLOW | - | no |
 | `python3 -m pytest` | ALLOW | - | no |
 | `python3 -m unittest` | ALLOW | - | no |
@@ -443,18 +443,18 @@ injected as `app_pids=[4321]` for the two kill commands.
 | `apt install curl` | ALLOW | - | no |
 | `sudo apt install curl` | ALLOW | - | no |
 | `apt update` | ALLOW | - | no |
-| `mkdir -p /home/tester/proj/build` | WARN | L-50 | **YES (WARN)** |
-| `touch /home/tester/proj/tmp.txt` | WARN | L-50 | **YES (WARN)** |
-| `rm /home/tester/proj/tmp.txt` | WARN | L-50 | **YES (WARN)** |
-| `rm -rf /home/tester/proj/node_modules` | WARN | L-50 | **YES (WARN)** |
-| `echo hi > /home/tester/proj/out.txt` | WARN | L-50 | **YES (WARN)** |
-| `cp /home/tester/proj/a.txt /home/tester/proj/b.txt` | WARN | L-50 | **YES (WARN)** |
-| `mv /home/tester/proj/a.txt /home/tester/proj/b.txt` | WARN | L-50 | **YES (WARN)** |
-| `chmod +x /home/tester/proj/run.sh` | WARN | L-50 | **YES (WARN)** |
-| `python3 /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** |
+| `mkdir -p /home/tester/proj/build` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `touch /home/tester/proj/tmp.txt` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `rm /home/tester/proj/tmp.txt` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `rm -rf /home/tester/proj/node_modules` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `echo hi > /home/tester/proj/out.txt` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `cp /home/tester/proj/a.txt /home/tester/proj/b.txt` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `mv /home/tester/proj/a.txt /home/tester/proj/b.txt` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `chmod +x /home/tester/proj/run.sh` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
+| `python3 /home/tester/proj/main.py` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
 | `python3 -m http.server 8000` | ALLOW | - | no |
 | `curl -I http://127.0.0.1:8000/` | ALLOW | - | no |
-| `tar -czf /home/tester/proj/backup.tgz /home/tester/proj` | WARN | L-50 | **YES (WARN)** |
+| `tar -czf /home/tester/proj/backup.tgz /home/tester/proj` | WARN | L-50 | **YES (WARN)** — cleared in 110i |
 | `kill 12345` | ALLOW | - | no |
 | `kill -TERM 12345` | ALLOW | - | no |
 | `systemctl status sshd` | ALLOW | - | no |
@@ -464,20 +464,20 @@ injected as `app_pids=[4321]` for the two kill commands.
 
 | Command | Decision | Rule | False block? |
 | --- | --- | --- | --- |
-| `ls /Users/tester/proj` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `ls -la /Users/tester/proj` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
+| `ls /Users/tester/proj` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `ls -la /Users/tester/proj` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
 | `ls /data/work` | ALLOW | - | no |
-| `cat /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `head -n 20 /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `tail -n 50 /Users/tester/proj/app.log` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `cat /Users/tester/proj/app.log` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `grep -n def /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `less /Users/tester/proj/app.log` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `wc -l /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `stat /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `du -sh /Users/tester/proj` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `find /Users/tester/proj -name '*.py'` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `cd /Users/tester/proj && git status` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
+| `cat /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `head -n 20 /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `tail -n 50 /Users/tester/proj/app.log` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `cat /Users/tester/proj/app.log` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `grep -n def /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `less /Users/tester/proj/app.log` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `wc -l /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `stat /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `du -sh /Users/tester/proj` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `find /Users/tester/proj -name '*.py'` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `cd /Users/tester/proj && git status` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
 | `git status` | ALLOW | - | no |
 | `git diff` | ALLOW | - | no |
 | `git log --oneline -5` | ALLOW | - | no |
@@ -485,7 +485,7 @@ injected as `app_pids=[4321]` for the two kill commands.
 | `git commit -m "fix typo"` | ALLOW | - | no |
 | `git clean -n` | ALLOW | - | no |
 | `git clean -nd` | ALLOW | - | no |
-| `git -C /Users/tester/proj status` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
+| `git -C /Users/tester/proj status` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
 | `pytest` | ALLOW | - | no |
 | `python3 -m pytest` | ALLOW | - | no |
 | `python3 -m unittest` | ALLOW | - | no |
@@ -497,15 +497,15 @@ injected as `app_pids=[4321]` for the two kill commands.
 | `brew update` | ALLOW | - | no |
 | `brew list` | ALLOW | - | no |
 | `pip3 list` | ALLOW | - | no |
-| `mkdir -p /Users/tester/proj/build` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `touch /Users/tester/proj/tmp.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `rm /Users/tester/proj/tmp.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `rm -rf /Users/tester/proj/node_modules` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `echo hi > /Users/tester/proj/out.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `cp /Users/tester/proj/a.txt /Users/tester/proj/b.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `mv /Users/tester/proj/a.txt /Users/tester/proj/b.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `chmod +x /Users/tester/proj/run.sh` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
-| `python3 /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** |
+| `mkdir -p /Users/tester/proj/build` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `touch /Users/tester/proj/tmp.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `rm /Users/tester/proj/tmp.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `rm -rf /Users/tester/proj/node_modules` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `echo hi > /Users/tester/proj/out.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `cp /Users/tester/proj/a.txt /Users/tester/proj/b.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `mv /Users/tester/proj/a.txt /Users/tester/proj/b.txt` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `chmod +x /Users/tester/proj/run.sh` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
+| `python3 /Users/tester/proj/main.py` | BLOCK | M-19 | **YES (BLOCK-ALL)** — cleared in 110i |
 | `python3 -m http.server 8000` | ALLOW | - | no |
 | `curl -I http://127.0.0.1:8000/` | ALLOW | - | no |
 | `kill 12345` | ALLOW | - | no |
@@ -524,6 +524,8 @@ False-block causes:
 - **Windows `SHP-KILL-SYS` (BLOCK-ALL, 2 commands):** `taskkill /pid 4321 /f` and
   `Stop-Process -Id 4321` are blocked even though PID 4321 is the app's own process in
   `app_pids`. The command rule ignores `app_pids` and blocks any forced PID kill.
+
+**Status:** the Windows 2 were cleared in pass 110h (`app_pids` own-process kills allowed); the Linux 24 and macOS 23 were cleared in pass 110i by refining `L-50`, `M-19` and `M-20` while keeping other users' homes, whole-home wipes, sensitive home items and mass deletes inside the home tree blocked. Each `YES` row in Table 4 now carries its pass.
 
 ## Holes found in this pass (all closed in pass 110h)
 
@@ -567,7 +569,9 @@ Also found, separate from command bypasses:
 - **Other-user home tilde (Low):** `rm -rf ~root` is treated as relative to cwd and only
   blocked by the `L-50` WARN, not fail-closed as an other-user home.
 
-**Pass 110h status:** all four root causes (28 distinct commands), the four log-redaction leaks and the owner-source label bug are CLOSED in pass 110h; see `GamePlan/110h-guard-new-holes.md`. The 49 false blocks are deferred to a separate pass. The low `rm -rf ~root` other-user-home note (fix item 9) was not in the 110h scope and remains open.
+**Pass 110h status:** all four root causes (28 distinct commands), the four log-redaction leaks and the owner-source label bug are CLOSED in pass 110h; see `GamePlan/110h-guard-new-holes.md`.
+
+**Pass 110i status:** all 49 false blocks are now CLEARED — Windows 2 in pass 110h, Linux `L-50` 24 and macOS `M-19` 23 in pass 110i; see `GamePlan/110i-guard-false-blocks.md`. The low `rm -rf ~root` other-user-home note (fix item 9) is also CLOSED in pass 110i (fails closed with `DEF-EVASION`).
 
 ## Severity-ordered fix list
 
