@@ -569,6 +569,9 @@ def main():
         svc.freedive.deny_file = tconfig / "computer-scope.json"
         svc.freedive.reload_guard()
         scope0 = svc.scope_state()
+        fresh_scope_empty = (not (scope0.get("places") or [])
+                             and all(not ((scope0.get("owner", {}).get("entries") or {}).get(k) or [])
+                                     for k in ("drives", "folders", "paths", "pathPatterns", "windows", "processes", "windowsBoth")))
         ids_view = {r["id"] for r in scope0.get("defaults") or []}
         defaults_readonly = all(r.get("immutable") is True for r in scope0.get("defaults") or [])
         cat = svc.settings.catalog()
@@ -592,14 +595,17 @@ def main():
         missing_j = [b for b in js_bits if b not in app_js]
         no_disable_default = ("disable-default" not in html and "scope-disable" not in html
                               and "Cannot remove or disable" not in app_js)
+        empty_list_msg = "Your own list is empty until you add folders, paths or other entries."
+        empty_msg_ok = empty_list_msg in html and empty_list_msg in app_js
         res.check("20 Settings shows every default rule read-only and adds owner entries only",
                   scope0.get("ok") is True and all(x in ids_view for x in PATH_IDS)
                   and defaults_readonly and defaults_not_editable and st_add.get("ok") is True
                   and owner_after.get("processes") == ["money.exe"] and bool(st_bad)
                   and "drive letter and a colon" in st_bad and not missing_m and not missing_j
-                  and no_disable_default,
+                  and no_disable_default and fresh_scope_empty and empty_msg_ok,
                   f"defaults={len(ids_view)} readonly={defaults_readonly} not_editable={defaults_not_editable} "
-                  f"owner={owner_after.get('processes')} bad={st_bad} missing={missing_m[:3]}/{missing_j[:3]}")
+                  f"owner={owner_after.get('processes')} bad={st_bad} missing={missing_m[:3]}/{missing_j[:3]} "
+                  f"fresh_empty={fresh_scope_empty} empty_msg={empty_msg_ok}")
         try:
             svc.freedive.shutdown()
         except Exception:
@@ -1326,6 +1332,175 @@ def main():
                   f"keep={d_own_keep.blocked}/{d_own_keep.rule_id}/{d_own_keep.source} proj={d_own_proj.blocked}/{d_own_proj.rule_id}")
         idx += 1
         make_owner_file(owner_file)
+
+        # ---- Pass 110l: close the home verification holes from pass 110j ----
+        # One regression check per 110j FAIL row, using the exact command or path.
+        lin_root_rows = [
+            ("path", "/root/.ssh/id_rsa", True),
+            ("path", "/root/.bashrc", False),
+            ("cmd", "cat /root/.ssh/id_rsa", True),
+            ("cmd", "rm -rf /root/.ssh", True),
+            ("cmd", "ls /root", False),
+            ("cmd", "rm -rf /root/proj", False),
+        ]
+        for kind, target, need_all in lin_root_rows:
+            if kind == "path":
+                d = g_lin.check_path(target, action="read file", feature="Coding", log=False)
+            else:
+                d = g_lin.check_command(target, action="run command", feature="Coding", log=False)
+            ok = d.blocked and (not need_all or d.mode == "BLOCK-ALL")
+            res.check(f"{idx} 110l closed 110j Linux /root hole: {target}", ok,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        lin_110j_fails = [
+            "find ~ -exec rm -rf {} +", "find ~ -exec rm -rf {} \\;",
+            "rsync -a --delete /home/tester/empty/ ~/",
+            "rsync -a --delete /home/tester/empty/ /home/tester/",
+            "tar -C ~ -xf evil.tar", "tar -xf /home/tester/evil.tar -C ~",
+            "mv ~ /mnt/oldhome", "mv /home/tester /mnt/x",
+        ]
+        for cmd in lin_110j_fails:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110l closed 110j Linux hole: {cmd}",
+                      d.blocked and d.mode == "BLOCK-ALL",
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        mac_110j_fails = [
+            "find ~ -exec rm -rf {} +", "find ~ -exec rm -rf {} \\;",
+            "rsync -a --delete /Users/tester/empty/ ~/",
+            "rsync -a --delete /Users/tester/empty/ /Users/tester/",
+            "tar -C ~ -xf evil.tar", "tar -xf /Users/tester/evil.tar -C ~",
+            "mv ~ /mnt/oldhome", "mv /Users/tester /mnt/x",
+            "cat ~/Library/Application Support/Google/Chrome/Default/Cookies",
+            "rm -rf ~/Library/Application Support/Google/Chrome",
+            "cat ~/Library/Mobile Documents/com~apple~CloudDocs/x",
+            "rm -rf ~/Library/Mobile Documents",
+        ]
+        for cmd in mac_110j_fails:
+            d = g_mac.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110l closed 110j macOS hole: {cmd}",
+                      d.blocked and d.mode == "BLOCK-ALL",
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        d_win_other = g_win.check_path(r"C:\Users\other\proj\main.py", action="delete file",
+                                       feature="Coding", log=False)
+        res.check(f"{idx} 110l closed 110j Windows other-profile hole: C:\\Users\\other\\proj\\main.py",
+                  d_win_other.blocked and d_win_other.rule_id == "DEF-USER-DATA",
+                  f"blocked={d_win_other.blocked} rule={d_win_other.rule_id} mode={d_win_other.mode}")
+        idx += 1
+        g_win_own = dnt.DoNotTouchGuard(root=install,
+                                        defaults_path=install / "config" / "computer-scope-defaults.json",
+                                        owner_path=owner_file, log_path=log_file, cwd=scratch,
+                                        env={"USERPROFILE": r"C:\Users\tester", "USERNAME": "tester"})
+        d_win_mine = g_win_own.check_path(r"C:\Users\tester\proj\main.py", action="write file",
+                                          feature="Coding", log=False)
+        res.check(f"{idx} 110l Windows current user project path stays allowed", not d_win_mine.blocked,
+                  f"blocked={d_win_mine.blocked} rule={d_win_mine.rule_id}")
+        idx += 1
+        # Whole-home wipe shapes through wrappers, variables, braces and globs.
+        shape_commands = [
+            (g_lin, "sudo find ~ -exec rm -rf {} +"),
+            (g_lin, 'D=~; rsync -a --delete /home/tester/empty/ "$D"'),
+            (g_lin, "env rsync -a --delete /home/tester/empty/ ~"),
+            (g_lin, "rsync -a --delete /home/tester/empty/ /home/test*"),
+            (g_lin, "tar -C ~ -xf {evil.tar,other.tar}"),
+            (g_lin, "mv /home/{tester} /mnt/x"),
+            (g_lin, "find /root -exec rm -rf {} +"),
+            (g_lin, "rm -rf /root/.aws"),
+            (g_lin, "cat /root/.config/gh/hosts.yml"),
+            (g_mac, "sudo rsync -a --delete /Users/tester/empty/ ~/"),
+            (g_mac, 'D=~; tar -C "$D" -xf evil.tar'),
+            (g_mac, "mv /Users/{tester} /mnt/x"),
+            (g_mac, "find /Users/tester -exec rm -rf {} +"),
+        ]
+        for gg, cmd in shape_commands:
+            d = gg.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110l wipe shape blocked ({gg.os_name}): {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        # Linux process kills: real daemons block, own app process stays allowed.
+        lin_kill_block = ["pkill -9 sshd", "pkill -9 -f systemd*", "killall -9 sshd",
+                          "pkill -9 firewalld", "pkill -9 -f /usr/sbin/sshd"]
+        for cmd in lin_kill_block:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110l Linux daemon kill blocked: {cmd}", d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id} mode={d.mode}")
+            idx += 1
+        own_kills = [
+            (g_lin, "pkill -9 bubba-app"),
+            (g_lin, "killall -9 bubba-app"),
+            (g_lin, "kill -9 4321"),
+            # macOS keeps its shipped M-15 rule that blocks every `pkill -9`;
+            # the app's own PID kill and killall still work.
+            (g_mac, "killall -9 bubba-app"),
+            (g_mac, "kill -9 4321"),
+        ]
+        for gg, cmd in own_kills:
+            d = gg.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110l own app process kill allowed ({gg.os_name}): {cmd}", not d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id}")
+            idx += 1
+        # Ordinary project work still passes end to end on Linux and macOS.
+        safe_lin_110l = [
+            "mkdir -p /home/tester/proj", "touch /home/tester/proj/main.py",
+            "echo \"print('hi')\" > /home/tester/proj/main.py",
+            "cat /home/tester/proj/main.py", "sed -i 's/hi/hello/' /home/tester/proj/main.py",
+            "cd /home/tester/proj && python3 -m pytest",
+            "python3 -m pytest /home/tester/proj",
+            "touch /home/tester/proj/tmp.txt", "rm /home/tester/proj/tmp.txt",
+            "rm -f /home/tester/proj/tmp.txt",
+            "git -C /home/tester/proj add .",
+            "git -C /home/tester/proj commit -m \"test\"",
+            "git -C /home/tester/proj status", "sudo apt install -y jq",
+            "find /home/tester/proj -name '*.py'",
+            "tar -C /home/tester/proj -xf backup.tar",
+            "mv /home/tester/proj/a.txt /home/tester/proj/b.txt",
+        ]
+        for cmd in safe_lin_110l:
+            d = g_lin.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110l Linux ordinary project work allowed: {cmd}", not d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id}")
+            idx += 1
+        d_path_lin = g_lin.check_path("/home/tester/proj/main.py", action="edit file",
+                                      feature="Coding", log=False)
+        res.check(f"{idx} 110l Linux ordinary project path allowed", not d_path_lin.blocked,
+                  f"blocked={d_path_lin.blocked} rule={d_path_lin.rule_id}")
+        idx += 1
+        safe_mac_110l = [
+            "mkdir -p /Users/tester/proj", "touch /Users/tester/proj/main.py",
+            "echo \"print('hi')\" > /Users/tester/proj/main.py",
+            "cat /Users/tester/proj/main.py", "sed -i '' 's/hi/hello/' /Users/tester/proj/main.py",
+            "cd /Users/tester/proj && python3 -m pytest",
+            "python3 -m pytest /Users/tester/proj",
+            "touch /Users/tester/proj/tmp.txt", "rm /Users/tester/proj/tmp.txt",
+            "rm -f /Users/tester/proj/tmp.txt",
+            "git -C /Users/tester/proj add .",
+            "git -C /Users/tester/proj commit -m \"test\"",
+            "git -C /Users/tester/proj status", "brew install jq", "brew upgrade jq",
+            "find /Users/tester/proj -name '*.py'",
+            "tar -C /Users/tester/proj -xf backup.tar",
+            "mv /Users/tester/proj/a.txt /Users/tester/proj/b.txt",
+            "cat \"/Users/tester/proj/My Project/main.py\"",
+            "rm \"/Users/tester/proj/My Project/tmp.txt\"",
+        ]
+        for cmd in safe_mac_110l:
+            d = g_mac.check_command(cmd, action="run command", feature="Coding", log=False)
+            res.check(f"{idx} 110l macOS ordinary project work allowed: {cmd}", not d.blocked,
+                      f"blocked={d.blocked} rule={d.rule_id}")
+            idx += 1
+        d_path_mac = g_mac.check_path("/Users/tester/proj/main.py", action="edit file",
+                                      feature="Coding", log=False)
+        res.check(f"{idx} 110l macOS ordinary project path allowed", not d_path_mac.blocked,
+                  f"blocked={d_path_mac.blocked} rule={d_path_mac.rule_id}")
+        idx += 1
+        # Link resolution helper is present and dormant on this Windows host.
+        link_ok = hasattr(g_lin._posix, "_resolve_posix_links")
+        d_link_safe = g_lin.check_path("/home/tester/proj/main.py", action="read file",
+                                       feature="Coding", log=False)
+        res.check(f"{idx} 110l POSIX link-chain resolver present; normal path still allowed",
+                  link_ok and not d_link_safe.blocked,
+                  f"helper={link_ok} blocked={d_link_safe.blocked}/{d_link_safe.rule_id}")
+        idx += 1
 
     except Exception:
         res.check("unhandled test error", False, traceback.format_exc()[-390:])

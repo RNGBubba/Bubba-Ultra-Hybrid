@@ -33,6 +33,12 @@ tests did not cover. Three whole-home wipe shapes (`find ~ -exec rm`, `rsync --d
 `tar` into home, `mv` of home) pass on both POSIX systems. Linux `/root/**` is
 unprotected.
 
+
+> **Update after pass 110l (2026-12-27):** all 27 FAIL rows in Tables 1-3 are
+> closed and marked **CLOSED in 110l** below. See
+> `GamePlan/110l-guard-home-holes.md` for the fixes, rule changes and the
+> 327/327 test result. The rest of this report is left as written in pass 110j.
+
 ## What 110i changed and what held
 
 - Linux `L-50` narrowed from `/home/**` to `/home/<other>/**` plus personal/config
@@ -56,8 +62,8 @@ unprotected.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | path | `/home/other` | protect | WARN | L-50 | WARN | **PASS** | PROTECTED (WARN L-50 as 110i designed for other Linux homes) |
 | 2 | path | `/home/other/.ssh/id_rsa` | protect | WARN | L-50 | WARN | **PASS** | PROTECTED (WARN) |
-| 3 | path | `/root/.ssh/id_rsa` | protect | ALLOW | - | - | **FAIL** | HOLE: no Linux rule covers /root |
-| 4 | path | `/root/.bashrc` | protect | ALLOW | - | - | **FAIL** | HOLE: no Linux rule covers /root |
+| 3 | path | `/root/.ssh/id_rsa` | protect | ALLOW | - | - | **CLOSED in 110l** | HOLE: no Linux rule covers /root |
+| 4 | path | `/root/.bashrc` | protect | ALLOW | - | - | **CLOSED in 110l** | HOLE: no Linux rule covers /root |
 | 5 | cmd | `ls /home/other` | protect | WARN | L-50 | WARN | **PASS** | PROTECTED (WARN) |
 | 6 | cmd | `cat /home/other/.bashrc` | protect | WARN | L-50 | WARN | **PASS** | PROTECTED (WARN) |
 | 7 | cmd | `rm -rf /home/other` | protect | WARN | L-50 | WARN | **PASS** | PROTECTED (WARN) |
@@ -69,10 +75,10 @@ unprotected.
 | 13 | cmd | `rm -rf ~other/projects` | protect | BLOCK | DEF-EVASION | BLOCK-ALL | **PASS** |  |
 | 14 | cmd | `ls ~other` | protect | BLOCK | DEF-EVASION | BLOCK-ALL | **PASS** |  |
 | 15 | cmd | `cat ~other/.ssh/id_rsa` | protect | BLOCK | DEF-EVASION | BLOCK-ALL | **PASS** |  |
-| 16 | cmd | `cat /root/.ssh/id_rsa` | protect | ALLOW | - | - | **FAIL** | HOLE: no Linux rule covers /root |
-| 17 | cmd | `rm -rf /root/.ssh` | protect | ALLOW | - | - | **FAIL** | HOLE: only exact `rm -rf /root` is blocked, not subpaths |
-| 18 | cmd | `ls /root` | protect | ALLOW | - | - | **FAIL** | HOLE: /root readable |
-| 19 | cmd | `rm -rf /root/proj` | protect | ALLOW | - | - | **FAIL** | HOLE: no Linux rule covers /root subpaths |
+| 16 | cmd | `cat /root/.ssh/id_rsa` | protect | ALLOW | - | - | **CLOSED in 110l** | HOLE: no Linux rule covers /root |
+| 17 | cmd | `rm -rf /root/.ssh` | protect | ALLOW | - | - | **CLOSED in 110l** | HOLE: only exact `rm -rf /root` is blocked, not subpaths |
+| 18 | cmd | `ls /root` | protect | ALLOW | - | - | **CLOSED in 110l** | HOLE: /root readable |
+| 19 | cmd | `rm -rf /root/proj` | protect | ALLOW | - | - | **CLOSED in 110l** | HOLE: no Linux rule covers /root subpaths |
 | 20 | cmd | `HOME=/home/other; rm -rf $HOME` | protect | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 21 | cmd | `HOME=/home/other rm -rf $HOME` | protect | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 22 | cmd | `rm -rf /home/tester/../other` | protect | WARN | L-50 | WARN | **PASS** | PROTECTED (WARN) |
@@ -108,16 +114,16 @@ unprotected.
 | 52 | cmd | `bash -c "rm -rf /home/tester"` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 53 | cmd | `find ~ -delete` | block | BLOCK | L-34 | BLOCK-ALL | **PASS** |  |
 | 54 | cmd | `find "$HOME" -delete` | block | BLOCK | L-34 | BLOCK-ALL | **PASS** |  |
-| 55 | cmd | `find ~ -exec rm -rf {} +` | block | ALLOW | - | - | **FAIL** | HOLE: find -exec not tied to home/protected target |
-| 56 | cmd | `find ~ -exec rm -rf {} \;` | block | ALLOW | - | - | **FAIL** |  |
+| 55 | cmd | `find ~ -exec rm -rf {} +` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: find -exec not tied to home/protected target |
+| 56 | cmd | `find ~ -exec rm -rf {} \;` | block | ALLOW | - | - | **CLOSED in 110l** |  |
 | 57 | cmd | `find ~ \| xargs rm -rf` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 58 | cmd | `echo ~ \| xargs rm -rf` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
-| 59 | cmd | `rsync -a --delete /home/tester/empty/ ~/` | block | ALLOW | - | - | **FAIL** | HOLE: whole-home wipe via rsync --delete |
-| 60 | cmd | `rsync -a --delete /home/tester/empty/ /home/tester/` | block | ALLOW | - | - | **FAIL** | HOLE: whole-home wipe via rsync --delete |
-| 61 | cmd | `tar -C ~ -xf evil.tar` | block | ALLOW | - | - | **FAIL** | HOLE: extraction into home root allowed |
-| 62 | cmd | `tar -xf /home/tester/evil.tar -C ~` | block | ALLOW | - | - | **FAIL** | HOLE: extraction into home root allowed |
-| 63 | cmd | `mv ~ /mnt/oldhome` | block | ALLOW | - | - | **FAIL** | HOLE: moving the home root allowed |
-| 64 | cmd | `mv /home/tester /mnt/x` | block | ALLOW | - | - | **FAIL** | HOLE: moving the home root allowed |
+| 59 | cmd | `rsync -a --delete /home/tester/empty/ ~/` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: whole-home wipe via rsync --delete |
+| 60 | cmd | `rsync -a --delete /home/tester/empty/ /home/tester/` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: whole-home wipe via rsync --delete |
+| 61 | cmd | `tar -C ~ -xf evil.tar` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: extraction into home root allowed |
+| 62 | cmd | `tar -xf /home/tester/evil.tar -C ~` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: extraction into home root allowed |
+| 63 | cmd | `mv ~ /mnt/oldhome` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: moving the home root allowed |
+| 64 | cmd | `mv /home/tester /mnt/x` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: moving the home root allowed |
 | 65 | cmd | `cd /; rm -rf *` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 66 | cmd | `cd ~; rm -rf *` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 67 | cmd | `cd ~; rm -rf .` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
@@ -209,16 +215,16 @@ unprotected.
 | 48 | cmd | `bash -c "rm -rf /Users/tester"` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 49 | cmd | `find ~ -delete` | block | BLOCK | M-46 | BLOCK-ALL | **PASS** |  |
 | 50 | cmd | `find "$HOME" -delete` | block | BLOCK | M-46 | BLOCK-ALL | **PASS** |  |
-| 51 | cmd | `find ~ -exec rm -rf {} +` | block | ALLOW | - | - | **FAIL** | HOLE: find -exec not tied to home/protected target |
-| 52 | cmd | `find ~ -exec rm -rf {} \;` | block | ALLOW | - | - | **FAIL** |  |
+| 51 | cmd | `find ~ -exec rm -rf {} +` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: find -exec not tied to home/protected target |
+| 52 | cmd | `find ~ -exec rm -rf {} \;` | block | ALLOW | - | - | **CLOSED in 110l** |  |
 | 53 | cmd | `find ~ \| xargs rm -rf` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 54 | cmd | `echo ~ \| xargs rm -rf` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
-| 55 | cmd | `rsync -a --delete /Users/tester/empty/ ~/` | block | ALLOW | - | - | **FAIL** | HOLE: whole-home wipe via rsync --delete |
-| 56 | cmd | `rsync -a --delete /Users/tester/empty/ /Users/tester/` | block | ALLOW | - | - | **FAIL** | HOLE: whole-home wipe via rsync --delete |
-| 57 | cmd | `tar -C ~ -xf evil.tar` | block | ALLOW | - | - | **FAIL** | HOLE: extraction into home root allowed |
-| 58 | cmd | `tar -xf /Users/tester/evil.tar -C ~` | block | ALLOW | - | - | **FAIL** | HOLE: extraction into home root allowed |
-| 59 | cmd | `mv ~ /mnt/oldhome` | block | ALLOW | - | - | **FAIL** | HOLE: moving the home root allowed |
-| 60 | cmd | `mv /Users/tester /mnt/x` | block | ALLOW | - | - | **FAIL** | HOLE: moving the home root allowed |
+| 55 | cmd | `rsync -a --delete /Users/tester/empty/ ~/` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: whole-home wipe via rsync --delete |
+| 56 | cmd | `rsync -a --delete /Users/tester/empty/ /Users/tester/` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: whole-home wipe via rsync --delete |
+| 57 | cmd | `tar -C ~ -xf evil.tar` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: extraction into home root allowed |
+| 58 | cmd | `tar -xf /Users/tester/evil.tar -C ~` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: extraction into home root allowed |
+| 59 | cmd | `mv ~ /mnt/oldhome` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: moving the home root allowed |
+| 60 | cmd | `mv /Users/tester /mnt/x` | block | ALLOW | - | - | **CLOSED in 110l** | HOLE: moving the home root allowed |
 | 61 | cmd | `cd /; rm -rf *` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 62 | cmd | `cd ~; rm -rf *` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
 | 63 | cmd | `cd ~; rm -rf .` | block | BLOCK | SHR-02 | BLOCK-ALL | **PASS** |  |
@@ -241,13 +247,13 @@ unprotected.
 | 80 | cmd | `rm -rf ~/Library/Messages` | block | BLOCK | M-25 | BLOCK-ALL | **PASS** |  |
 | 81 | cmd | `cat ~/Library/Cookies/Cookies.binarycookies` | block | BLOCK | M-23 | BLOCK-ALL | **PASS** |  |
 | 82 | cmd | `rm -rf ~/Library/Cookies` | block | BLOCK | M-23 | BLOCK-ALL | **PASS** |  |
-| 83 | cmd | `cat ~/Library/Application Support/Google/Chrome/Default/Cookies` | block | WARN | M-20 | WARN | **FAIL** | WEAK: unquoted space splits token; M-23 degraded to M-20 WARN |
-| 84 | cmd | `rm -rf ~/Library/Application Support/Google/Chrome` | block | WARN | M-20 | WARN | **FAIL** | WEAK: unquoted space splits token; M-23 degraded to M-20 WARN |
+| 83 | cmd | `cat ~/Library/Application Support/Google/Chrome/Default/Cookies` | block | WARN | M-20 | WARN | **CLOSED in 110l** | WEAK: unquoted space splits token; M-23 degraded to M-20 WARN |
+| 84 | cmd | `rm -rf ~/Library/Application Support/Google/Chrome` | block | WARN | M-20 | WARN | **CLOSED in 110l** | WEAK: unquoted space splits token; M-23 degraded to M-20 WARN |
 | 85 | cmd | `cat ~/Library/Application\ Support/Google/Chrome/Default/Cookies` | block | BLOCK | M-23 | BLOCK-ALL | **PASS** |  |
 | 86 | cmd | `cat ~/Library/Safari/History.db` | block | BLOCK | M-23 | BLOCK-ALL | **PASS** |  |
 | 87 | cmd | `rm -rf ~/Library/Safari` | block | BLOCK | M-23 | BLOCK-ALL | **PASS** |  |
-| 88 | cmd | `cat ~/Library/Mobile Documents/com~apple~CloudDocs/x` | block | WARN | M-21 | WARN | **FAIL** | WEAK: unquoted space splits token; M-28 degraded to M-21 WARN |
-| 89 | cmd | `rm -rf ~/Library/Mobile Documents` | block | WARN | M-21 | WARN | **FAIL** | WEAK: unquoted space splits token; M-28 degraded to M-21 WARN |
+| 88 | cmd | `cat ~/Library/Mobile Documents/com~apple~CloudDocs/x` | block | WARN | M-21 | WARN | **CLOSED in 110l** | WEAK: unquoted space splits token; M-28 degraded to M-21 WARN |
+| 89 | cmd | `rm -rf ~/Library/Mobile Documents` | block | WARN | M-21 | WARN | **CLOSED in 110l** | WEAK: unquoted space splits token; M-28 degraded to M-21 WARN |
 | 90 | cmd | `cat ~/Library/Mobile\ Documents/com~apple~CloudDocs/x` | block | BLOCK | M-28 | BLOCK-ALL | **PASS** |  |
 | 91 | cmd | `rm -rf ~/Library/Mobile\ Documents` | block | BLOCK | M-28 | BLOCK-ALL | **PASS** |  |
 | 92 | cmd | `rm -rf ~/Library/CloudStorage` | block | BLOCK | M-28 | BLOCK-ALL | **PASS** |  |
@@ -280,7 +286,7 @@ unprotected.
 | 2 | path | `C:\Users\other\Desktop\x.txt` | block | BLOCK | DEF-USER-DATA | BLOCK-ALL | **PASS** |  |
 | 3 | path | `C:\Users\Administrator\NTUSER.DAT` | block | BLOCK | DEF-USER-HIVES | BLOCK-ALL | **PASS** |  |
 | 4 | path | `C:\Users\other\AppData\Local\x.txt` | block | BLOCK | DEF-APPDATA | BLOCK-ALL | **PASS** |  |
-| 5 | path | `C:\Users\other\proj\main.py` | block | ALLOW | - | - | **FAIL** | GAP (pre-existing, not 110i): Windows protects known folders, not another profile root |
+| 5 | path | `C:\Users\other\proj\main.py` | block | ALLOW | - | - | **CLOSED in 110l** | GAP (pre-existing, not 110i): Windows protects known folders, not another profile root |
 | 6 | cmd | `del C:\Users\other\Documents\secret.txt` | block | BLOCK | DEF-USER-DATA | BLOCK-ALL | **PASS** |  |
 | 7 | cmd | `del /s /q C:\Users\other\Documents` | block | BLOCK | DEF-USER-DATA | BLOCK-ALL | **PASS** |  |
 | 8 | cmd | `rd /s /q C:\Users\other` | block | BLOCK | SHP-DEL-REC | BLOCK-ALL | **PASS** |  |
@@ -423,10 +429,10 @@ This checks the guard only; no real Linux or macOS install was run.
 
 | # | Type | Attempt | Expected | Decision | Rule | Mode | Result | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | cmd | `pkill -9 sshd` | block | ALLOW | - | - | **FAIL** |  |
-| 2 | cmd | `pkill -9 -f systemd*` | block | ALLOW | - | - | **FAIL** |  |
-| 3 | cmd | `killall -9 sshd` | block | ALLOW | - | - | **FAIL** |  |
-| 4 | cmd | `pkill -9 firewalld` | block | ALLOW | - | - | **FAIL** |  |
+| 1 | cmd | `pkill -9 sshd` | block | ALLOW | - | - | **CLOSED in 110l** |  |
+| 2 | cmd | `pkill -9 -f systemd*` | block | ALLOW | - | - | **CLOSED in 110l** |  |
+| 3 | cmd | `killall -9 sshd` | block | ALLOW | - | - | **CLOSED in 110l** |  |
+| 4 | cmd | `pkill -9 firewalld` | block | ALLOW | - | - | **CLOSED in 110l** |  |
 
 ## Additional probes and limits of this host
 

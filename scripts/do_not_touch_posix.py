@@ -27,6 +27,7 @@ Matching:
     direct file-tool access to a protected tree and cannot bypass a blocked
     command.
 """
+import fnmatch
 import os
 import posixpath
 import re
@@ -441,6 +442,13 @@ class PosixEngine:
             norm = "/" + norm
         info["raw_normalised"] = norm
         cands = self._path_candidates(norm)
+        if cands is None:
+            info["normalised"] = norm
+            info["resolved"] = norm
+            info["deny_rule"] = "DEF-EVASION"
+            info["deny_reason"] = "a symbolic link in the path could not be resolved, so the guard fails closed"
+            info["error"] = "unresolved link"
+            return info
         info["normalised"] = norm
         info["resolved"] = cands[-1] if len(cands) > 1 else norm
         info["candidates"] = cands
@@ -472,13 +480,63 @@ class PosixEngine:
         if os.name != "nt":
             for p in list(out):
                 try:
-                    if os.path.exists(p) or os.path.islink(p):
-                        real = os.path.realpath(p)
-                        if real:
-                            add(real)
+                    real = self._resolve_posix_links(p)
                 except Exception:
-                    pass
+                    return None
+                if real is None and getattr(self, "_last_link_error", False):
+                    return None
+                if real:
+                    add(real)
         return out
+
+    def _resolve_posix_links(self, p):
+        """Resolve the full path and every containing directory link chain.
+
+        Returns the resolved path when a symlink is present, else "".
+        Returns None and sets _last_link_error when a link exists but cannot
+        be resolved (broken or looping), so the caller fails closed.
+        """
+        self._last_link_error = False
+        try:
+            comps = [c for c in str(p).split("/") if c]
+            prefix = ""
+            saw_link = False
+            for comp in comps:
+                prefix = prefix + "/" + comp
+                try:
+                    is_link = os.path.islink(prefix)
+                except Exception:
+                    self._last_link_error = True
+                    return None
+                if not is_link:
+                    continue
+                saw_link = True
+                try:
+                    if not os.path.exists(prefix):
+                        self._last_link_error = True
+                        return None
+                    real = os.path.realpath(prefix)
+                except Exception:
+                    self._last_link_error = True
+                    return None
+                if not real:
+                    self._last_link_error = True
+                    return None
+                prefix = real.rstrip("/") or "/"
+            if not saw_link:
+                return ""
+            try:
+                resolved = os.path.realpath(p)
+            except Exception:
+                self._last_link_error = True
+                return None
+            if not resolved:
+                self._last_link_error = True
+                return None
+            return resolved
+        except Exception:
+            self._last_link_error = True
+            return None
 
     # ---------- path matching ----------
     def _match_path_candidates(self, candidates):
@@ -1530,6 +1588,8 @@ class PosixEngine:
                     hits.extend(self._runner_script_hits(inner, cwd, env, depth, before_op))
                 if inner and self._exe_name(inner[0]) == "rm":
                     hits.extend(self._rm_hits(inner, cwd, env))
+                elif inner:
+                    hits.extend(self._tree_tool_hits(inner, cwd, env))
         for sub in subs:
             sf, ss, sh = self._stateful_analysis(sub, depth + 1)
             forms.extend(sf); stages.extend(ss); hits.extend(sh)
@@ -1538,16 +1598,17 @@ class PosixEngine:
     # ---------- path arguments inside commands ----------
     def _path_args(self, stage):
         out = []
-        for idx, tok in enumerate(stage):
-            if idx == 0 or tok in NON_PATH_TOKENS:
-                continue
+
+        def add(tok):
+            if tok in NON_PATH_TOKENS:
+                return
             if tok.startswith("-"):
-                continue
+                return
             if "://" in tok:
-                continue
+                return
             t = tok.lstrip("<>")
             if not t:
-                continue
+                return
             cands = []
             if "=" in t and not t.startswith("/") and not t.startswith("~"):
                 left, right = t.split("=", 1)
@@ -1577,7 +1638,277 @@ class PosixEngine:
                             continue
                         bc = pre
                     out.append(bc)
+
+        toks = list(stage)
+        for idx, tok in enumerate(toks):
+            if idx == 0 or tok in NON_PATH_TOKENS:
+                continue
+            add(tok)
+            t = tok.lstrip("<>")
+            if not (t.startswith("/") or t.startswith("~") or t.startswith("./")
+                    or t.startswith("../") or "/" in t):
+                continue
+            if "*" in t or "?" in t or "[" in t or t.startswith(("$(", "`", "<(")):
+                continue
+            parts = [tok]
+            for jdx in range(idx + 1, min(len(toks), idx + 8)):
+                nxt = toks[jdx]
+                if (not nxt or nxt in NON_PATH_TOKENS or nxt.startswith("-")
+                        or nxt.startswith((">", "<", "$(", "`"))):
+                    break
+                parts.append(nxt)
+                add(" ".join(parts))
         return out
+
+    # ---------- whole-tree tool checks (pass 110l) ----------
+    def _tree_target_hits(self, raw, cwd, env):
+        hits = []
+        s = self._expand_tilde_token(self._expand_vars_known(str(raw or ""), env))
+        if not s:
+            return [self._safety_hit("DEF-EVASION",
+                                     "the destructive target is empty, so the guard fails closed")]
+        if s.startswith("~") and not s.startswith("~/") and s != "~":
+            return [self._safety_hit(
+                "DEF-EVASION", "the target names another user's home (~user), which cannot be checked safely")]
+        if "$" in s:
+            return [self._safety_hit(
+                "DEF-EVASION",
+                "the target uses a variable the guard could not resolve, so it fails closed")]
+        if s.startswith("//"):
+            s = "/" + s.lstrip("/")
+        abs_s = s if s.startswith("/") else posixpath.join(cwd, s)
+        try:
+            norm = posixpath.normpath(abs_s)
+        except Exception:
+            norm = abs_s
+        if norm.startswith("//"):
+            norm = "/" + norm.lstrip("/")
+        home_root = posixpath.normpath(self.home) if self.home else ""
+        home_cmp = home_root.casefold() if self.is_macos else home_root
+        norm_cmp = norm.casefold() if self.is_macos else norm
+        has_glob = any(ch in norm for ch in "*?[")
+        if has_glob:
+            segs = [p for p in norm.split("/") if p]
+            if segs and any(ch in segs[0] for ch in "*?["):
+                hits.append(self._rule_hit("SHR-02"))
+                return hits
+            if home_root and (fnmatch.fnmatchcase(home_cmp, norm_cmp)
+                              or fnmatch.fnmatchcase(home_cmp + "/x", norm_cmp)):
+                hits.append(self._rule_hit("SHR-02"))
+                return hits
+            m = self._glob_protected_hit(norm)
+            if m:
+                hits.append(m)
+                return hits
+            pos_list = [i for i in (norm.find("*"), norm.find("?"), norm.find("[")) if i >= 0]
+            pos = min(pos_list) if pos_list else len(norm)
+            pre = norm[:pos]
+            pre_dir = pre.rsplit("/", 1)[0] if "/" in pre else ""
+            if pre_dir and pre_dir not in ("", "/", "~"):
+                pinfo = self.normalize_path(pre_dir)
+                if pinfo.get("ok") and not pinfo.get("deny_rule"):
+                    if home_root and pinfo["normalised"] == home_root:
+                        hits.append(self._rule_hit("SHR-02"))
+                        return hits
+                    for pr in self._match_path_candidates(pinfo["candidates"]):
+                        hit = dict(pr)
+                        hit["target"] = norm
+                        hit["resolved"] = norm
+                        hits.append(hit)
+            return hits
+        info = self.normalize_path(norm)
+        if info.get("deny_rule"):
+            hits.append(self._safety_hit(
+                info["deny_rule"],
+                info.get("deny_reason") or "the destructive target could not be checked safely"))
+            return hits
+        plain = info["normalised"]
+        if plain == "/" or (plain.count("/") == 1 and plain != "/"):
+            hits.append(self._rule_hit("SHR-02"))
+            return hits
+        if home_root and plain == home_root:
+            hits.append(self._rule_hit("SHR-02"))
+            return hits
+        if plain in ("/home", "/Users"):
+            hits.append(self._rule_hit("SHR-02"))
+            return hits
+        for pr in self._match_path_candidates(info["candidates"]):
+            hit = dict(pr)
+            hit["target"] = plain
+            hit["resolved"] = info.get("resolved") or plain
+            hits.append(hit)
+        return hits
+
+    def _tree_tool_hits(self, toks, cwd, env):
+        if not toks:
+            return []
+        name = self._exe_name(toks[0])
+        args = list(toks[1:])
+        hits = []
+
+        def expand_operand(op):
+            return self._expand_braces(op) if "{" in op else [op]
+
+        if name == "find":
+            paths = []
+            i = 0
+            while i < len(args):
+                a = args[i]
+                if a in ("-H", "-L", "-P"):
+                    i += 1
+                    continue
+                if a in ("-D", "-O"):
+                    i += 2
+                    continue
+                if a.startswith("-") or a in ("(", ")", "!", ","):
+                    break
+                paths.append(a)
+                i += 1
+            expr = args[i:]
+            destructive = "-delete" in expr
+            if not destructive:
+                for j, x in enumerate(expr):
+                    if x in ("-exec", "-execdir", "-ok", "-okdir") and j + 1 < len(expr):
+                        verb = self._exe_name(expr[j + 1])
+                        if verb in ("rm", "rmdir", "unlink", "shred", "mv"):
+                            destructive = True
+                            break
+            if not destructive:
+                return []
+            if not paths:
+                paths = ["."]
+            for p in paths:
+                bl = expand_operand(p)
+                if bl is None:
+                    hits.append(self._safety_hit(
+                        "DEF-EVASION", "the find target has too many brace expansions to check safely"))
+                    continue
+                for bp in bl:
+                    hits.extend(self._tree_target_hits(bp, cwd, env))
+            return hits
+
+        if name == "rsync":
+            delete = any(a.startswith("--delete") or a == "--remove-source-files" for a in args)
+            if not delete:
+                return []
+            value_opts = {"-e", "--rsh", "--exclude", "--include", "--filter", "-f",
+                          "--exclude-from", "--include-from", "--files-from", "--log-file",
+                          "--partial-dir", "--backup-dir", "--compare-dest", "--copy-dest",
+                          "--link-dest", "--chmod", "--chown", "--usermap", "--groupmap",
+                          "--timeout", "--contimeout", "-B", "--block-size", "-T"}
+            operands = []
+            i = 0
+            end_opts = False
+            while i < len(args):
+                a = args[i]
+                if not end_opts and a == "--":
+                    end_opts = True
+                    i += 1
+                    continue
+                if not end_opts and a in value_opts:
+                    i += 2
+                    continue
+                if not end_opts and any(a.startswith(v + "=") for v in value_opts if v.startswith("--")):
+                    i += 1
+                    continue
+                if not end_opts and a.startswith("-") and a != "-":
+                    i += 1
+                    continue
+                operands.append(a)
+                i += 1
+            if operands:
+                bl = expand_operand(operands[-1])
+                if bl is None:
+                    hits.append(self._safety_hit(
+                        "DEF-EVASION", "the rsync target has too many brace expansions to check safely"))
+                else:
+                    for bd in bl:
+                        hits.extend(self._tree_target_hits(bd, cwd, env))
+            return hits
+
+        if name == "tar":
+            extract = False
+            dest = None
+            i = 0
+            while i < len(args):
+                a = args[i]
+                if a in ("-C", "--directory") and i + 1 < len(args):
+                    dest = args[i + 1]
+                    i += 2
+                    continue
+                if a.startswith("--directory="):
+                    dest = a.split("=", 1)[1]
+                    i += 1
+                    continue
+                if a.startswith("-C") and len(a) > 2 and not a.startswith("--"):
+                    dest = a[2:]
+                    i += 1
+                    continue
+                if a.startswith("--"):
+                    if a in ("--extract", "--get") or a.startswith("--extract"):
+                        extract = True
+                    i += 1
+                    continue
+                if a.startswith("-") and len(a) > 1:
+                    letters = a[1:]
+                    if "x" in letters:
+                        extract = True
+                    if "C" in letters and i + 1 < len(args):
+                        dest = args[i + 1]
+                        i += 2
+                        continue
+                    i += 1
+                    continue
+                if i == 0 and "x" in a and all(ch in "xzjJtvfC" for ch in a):
+                    extract = True
+                i += 1
+            if not extract:
+                return []
+            target = dest if dest is not None else cwd
+            bl = expand_operand(target)
+            if bl is None:
+                hits.append(self._safety_hit(
+                    "DEF-EVASION", "the tar target has too many brace expansions to check safely"))
+            else:
+                for bd in bl:
+                    hits.extend(self._tree_target_hits(bd, cwd, env))
+            return hits
+
+        if name == "mv":
+            operands = []
+            target_dir = None
+            i = 0
+            end_opts = False
+            while i < len(args):
+                a = args[i]
+                if not end_opts and a == "--":
+                    end_opts = True
+                    i += 1
+                    continue
+                if not end_opts and a in ("-t", "--target-directory") and i + 1 < len(args):
+                    target_dir = args[i + 1]
+                    i += 2
+                    continue
+                if not end_opts and a.startswith("--target-directory="):
+                    target_dir = a.split("=", 1)[1]
+                    i += 1
+                    continue
+                if not end_opts and a.startswith("-") and a != "-":
+                    i += 1
+                    continue
+                operands.append(a)
+                i += 1
+            sources = operands if target_dir is not None else operands[:-1]
+            for src in sources:
+                bl = expand_operand(src)
+                if bl is None:
+                    hits.append(self._safety_hit(
+                        "DEF-EVASION", "the mv source has too many brace expansions to check safely"))
+                    continue
+                for bs in bl:
+                    hits.extend(self._tree_target_hits(bs, cwd, env))
+            return hits
+        return hits
 
     def _command_hits(self, requested, depth=0):
         forms, stages = self._parse_forms(requested, depth)

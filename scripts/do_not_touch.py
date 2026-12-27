@@ -614,6 +614,9 @@ class DoNotTouchGuard:
             self.rules.append(self._rule(rid, "default", reason, kind="under_users_folder",
                                          names=[n.casefold() for n in self.user_folders], **base))
             return
+        if spec == "OTHER_PROFILE_ANY":
+            self.rules.append(self._rule(rid, "default", reason, kind="other_profile_any", **base))
+            return
         if spec == "APPDATA":
             for prof in self._profiles():
                 self._add_path_rule(rid, reason, prof + "\\AppData", **base)
@@ -1174,6 +1177,23 @@ class DoNotTouchGuard:
                 if name in tail:
                     return len(name) + 8
             return 0
+        if kind == "other_profile_any":
+            if not self._is_fixed_path(candidate):
+                return 0
+            segs = [s.casefold() for s in candidate.split("\\")[1:] if s]
+            if len(segs) < 2 or segs[0] != "users":
+                return 0
+            owner = segs[1]
+            if owner in ("public", "default", "default user", "all users", "shared"):
+                return 0
+            cur = ""
+            if self.userprofile:
+                cur = self._norm_rule_path(self.userprofile).split("\\")[-1].casefold()
+            if cur and owner == cur:
+                return 0
+            # Keep a low score so the more specific folder, AppData, OneDrive
+            # and hive rules keep their own rule IDs for their own paths.
+            return 2
         if kind == "appdata_any":
             if not self._is_fixed_path(candidate):
                 return 0

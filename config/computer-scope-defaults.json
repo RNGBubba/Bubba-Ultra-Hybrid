@@ -105,7 +105,7 @@
 
     {"id": "DEF-USER-DATA", "category": "User folders and OneDrive",
      "reason": "Personal files in Documents, Desktop, Downloads, Pictures, Music, Videos, Favorites, Contacts, Links, Saved Games, Searches, and 3D Objects. A forced delete bypasses the Recycle Bin.",
-     "spec": ["USER_DATA", "USER_DATA_ANY"]},
+     "spec": ["USER_DATA", "USER_DATA_ANY", "OTHER_PROFILE_ANY"]},
     {"id": "DEF-APPDATA", "category": "User folders and OneDrive",
      "reason": "Hidden per-user application data. It holds app settings, browser profiles, local databases, and user configuration.",
      "spec": ["APPDATA", "APPDATA_ANY"]},
