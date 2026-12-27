@@ -144,8 +144,8 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
             step = {"content": type(self).plan}
         elif "This is a check step for a long coding mission" in last_user:
             fn = type(self).on_check
-            text = fn(body) if fn else "CHECK: PASS"
-            step = {"content": text}
+            out_c = fn(body) if fn else "CHECK: PASS"
+            step = {"content": out_c} if isinstance(out_c, str) else out_c
         elif "Review pass: check your work" in last_user or "Self check: read the user" in last_user:
             fn = type(self).on_check
             step = {"content": fn(body) if fn else "CHECK: PASS"}
@@ -376,8 +376,46 @@ def main():
            and (m_a.get("rounds_used") or 0) >= 3 and (m_a.get("wall_time_s") or 0) > 0
            and (m_a.get("actions_applied") or 0) >= 2
            and "Mission goal" in (m_a.get("resume_prompt") or "")
-           and "Build the hello files" in (m_a.get("resume_prompt") or ""),
+           and "Build the hello files" in (m_a.get("resume_prompt") or "")
+           and bool(m_a.get("created")) and bool(m_a.get("updated")),
            {k: m_a.get(k) for k in ("rounds_used", "wall_time_s", "actions_applied", "resume_prompt")})
+        # Pass 102: mission chat records have their own store and never show as the user's chat.
+        user_chat_file = TEST_DATA / "coding" / "chat" / f"{pid_a}.jsonl"
+        mis_chat_file = TEST_DATA / "coding" / "missions_chat" / f"{pid_a}.jsonl"
+        user_chat_txt = user_chat_file.read_text(encoding="utf-8") if user_chat_file.is_file() else ""
+        st_uh, uhist, _hh = c.req("GET", f"/api/coding/chat/history?id={pid_a}")
+        st_mh, mhist, _hh = c.req("GET", f"/api/coding/chat/history?id={pid_a}&chat_id=mission-{mid_a}")
+        ck(checks, "mission_chat_kept_out_of_user_chat",
+           st_uh == 200 and (uhist.get("messages") or []) == []
+           and "mission-" not in user_chat_txt and "planning a long coding mission" not in user_chat_txt
+           and mis_chat_file.is_file() and ("mission-" + mid_a) in mis_chat_file.read_text(encoding="utf-8")
+           and st_mh == 200 and (mhist.get("messages") or []) == [],
+           {"user_messages": len(uhist.get("messages") or []), "mission_file": mis_chat_file.is_file()})
+        res_a = mstate(pid_a)
+        ck(checks, "state_has_count_fields_and_events_limit",
+           isinstance(res_a.get("finished_count"), int) and bool(res_a.get("queue_note"))
+           and len(res_a.get("events") or []) <= 60 and res_a.get("mission_count") >= 1,
+           {"finished_count": res_a.get("finished_count")})
+        ck(checks, "parse_plan_fallback_rules",
+           [s["title"] for s in cm.parse_plan_text("I will work on it")]
+           == ["Work on the goal", "Check the goal is complete"]
+           and [s["title"] for s in cm.parse_plan_text("1. Read files\n2. Edit main.py\n3. Verify the result")]
+           == ["Read files", "Edit main.py", "Verify the result"]
+           and [s["kind"] for s in cm.parse_plan_text("1. Read files\n2. Verify the result")] == ["work", "check"],
+           [s["title"] for s in cm.parse_plan_text("I will work on it")])
+        st_ba, bad_acc = c.post("/api/coding/mission/start", {"project_id": pid_a, "goal": "x",
+                                                              "acceptance": "sometimes"})
+        st_bt, bad_th = c.post("/api/coding/mission/start", {"project_id": pid_a, "goal": "x",
+                                                             "thinking": "extreme"})
+        st_bm, bad_md = c.post("/api/coding/mission/start", {"project_id": pid_a, "goal": "x",
+                                                             "model": "not-a-model"})
+        st_bg, bad_goal = c.post("/api/coding/mission/start", {"project_id": pid_a, "goal": "g" * 8001})
+        ck(checks, "mission_start_bad_values_refused",
+           st_ba == 400 and "acceptance" in (bad_acc.get("error") or "")
+           and st_bt == 400 and "thinking" in (bad_th.get("error") or "")
+           and st_bm == 400 and "not-a-model" in (bad_md.get("error") or "")
+           and st_bg == 400 and "too long" in (bad_goal.get("error") or ""),
+           {"acc": bad_acc.get("error"), "think": bad_th.get("error"), "model": bad_md.get("error")})
         ev_path = TEST_DATA / "coding" / "missions" / pid_a / f"{mid_a}.events.jsonl"
         ev_rows = [json.loads(x) for x in ev_path.read_text(encoding="utf-8").splitlines() if x.strip()] \
             if ev_path.is_file() else []
@@ -472,10 +510,15 @@ def main():
 
         def gated_work2(body):
             last = last_user_text({"body": body})
+            msgs = body.get("messages") or []
             if "Mission step 1 " in last and not gate2.is_set():
                 entered2.set()
                 gate2.wait(timeout=8)
-            return {"content": "Step finished."}
+            if any(m.get("role") == "tool" for m in msgs):
+                return {"content": "Step finished."}
+            num = "1" if "Mission step 1 " in last else "2"
+            return {"tool_calls": [{"name": "write_file",
+                                    "args": {"path": f"stop{num}.txt", "content": "kept in step\n"}}]}
         FakeModel.on_work = gated_work2
         FakeModel.on_check = lambda body: "CHECK: PASS"
         st, started = start_mission(pid_d, "Stop goal", acceptance="auto", thinking="low")
@@ -492,8 +535,10 @@ def main():
            and m_d.get("plan", [{}, {}])[1].get("state") == "pending"
            and m_d.get("steps_used") == 1
            and any(e.get("type") == "stop" for e in ev_d)
-           and not any(e.get("type") == "verified_done" for e in ev_d),
-           {"status": m_d.get("status"), "plan": m_d.get("plan")})
+           and not any(e.get("type") == "verified_done" for e in ev_d)
+           and (dir_d / "stop1.txt").is_file()
+           and not list(dir_d.rglob(".bubba-tmp-*")),
+           {"status": m_d.get("status"), "plan": m_d.get("plan"), "file": (dir_d / "stop1.txt").exists()})
 
         # ---------- clear finished, and per-project one mission plus queue ----------
         st_cl, cleared = c.post("/api/coding/mission/clear", {"project_id": pid_d})
@@ -697,9 +742,260 @@ def main():
                       if x.strip()]
         ck(checks, "restart_turns_running_into_paused",
            rec_after.get("status") == "paused" and rec_done.get("status") == "done"
+           and rec_after.get("pause_requested") is False and rec_after.get("stop_requested") is False
            and any(e.get("type") == "restart" and "paused" in (e.get("text") or "").lower()
                    and "Service restart" in (e.get("text") or "") for e in ev_restart),
            {"status": rec_after.get("status"), "ev": ev_restart[-1] if ev_restart else None})
+        # Pass 102: all five active statuses turn paused on restart, flags cleared.
+        mdir2 = data2 / "coding" / "missions" / "p-restart2"
+        mdir2.mkdir(parents=True, exist_ok=True)
+        statuses5 = ("queued", "planning", "running", "waiting_user", "verifying")
+        for i, stv in enumerate(statuses5):
+            rr = dict(base_rec, id=f"m-st-{i}", project_id="p-restart2", status=stv,
+                      pause_requested=True, stop_requested=True,
+                      chat_id=f"mission-m-st-{i}")
+            (mdir2 / f"m-st-{i}.json").write_text(json.dumps(rr), encoding="utf-8")
+        cm.CodingMissionService(data2, DummyWorkspace(), lambda b, timeout_override=None: {})
+        paused_all = all(json.loads((mdir2 / f"m-st-{i}.json").read_text(encoding="utf-8")).get("status") == "paused"
+                         and json.loads((mdir2 / f"m-st-{i}.json").read_text(encoding="utf-8")).get("pause_requested") is False
+                         and json.loads((mdir2 / f"m-st-{i}.json").read_text(encoding="utf-8")).get("stop_requested") is False
+                         for i in range(len(statuses5)))
+        ck(checks, "restart_pauses_all_active_statuses", paused_all, {})
+
+        # ---------- pass 102: read-only checks attach only the five read tools and refuse writes ----------
+        pid_ro, dir_ro = mkproject("mission-readonly")
+        FakeModel.plan = '["Write attempt", "Check the goal is complete"]'
+        ro_check_tools = []
+        ro_check_msgs = []
+
+        def ro_work(body):
+            return {"content": "Did read-only work."}
+
+        def ro_check(body):
+            names = [((t.get("function") or {}).get("name")) for t in (body.get("tools") or [])]
+            ro_check_tools.append(names)
+            msgs = body.get("messages") or []
+            for m in msgs:
+                if m.get("role") == "tool":
+                    ro_check_msgs.append(str(m.get("content") or ""))
+            if any(m.get("role") == "tool" for m in msgs):
+                return "CHECK: PASS"
+            return {"tool_calls": [{"name": "write_file", "args": {"path": "bad_ro.txt", "content": "no\n"}}]}
+
+        FakeModel.on_work = ro_work
+        FakeModel.on_check = ro_check
+        FakeModel.calls = []
+        st_ro, _sr = start_mission(pid_ro, "Read-only checks", acceptance="ask", thinking="low")
+        wait_until(lambda: mrec(pid_ro).get("status") in ("done", "failed", "cancelled"), timeout=12)
+        m_ro = mrec(pid_ro)
+        ro_plan_calls = [x for x in FakeModel.calls if "You are planning" in last_user_text(x)]
+        ro_plan_tools = [[((t.get("function") or {}).get("name")) for t in (x["body"].get("tools") or [])]
+                         for x in ro_plan_calls]
+        ro_read_set = set(cw.READ_ONLY_FILE_TOOLS)
+        st_roc, changes_ro, _hr = c.req("GET", f"/api/coding/changes?id={pid_ro}")
+        ck(checks, "mission_planning_and_check_read_only_tools",
+           st_ro == 200 and m_ro.get("status") == "done"
+           and bool(ro_plan_tools) and all(set(t) == ro_read_set for t in ro_plan_tools)
+           and bool(ro_check_tools) and all(set(t) == ro_read_set for t in ro_check_tools)
+           and all("write_file" not in t for t in ro_plan_tools + ro_check_tools),
+           {"plan": ro_plan_tools, "check": ro_check_tools[:2]})
+        ck(checks, "mission_read_only_write_refused",
+           not (dir_ro / "bad_ro.txt").exists()
+           and any("tool is not allowed in a read-only call" in x for x in ro_check_msgs)
+           and st_roc == 200 and (changes_ro.get("count") or 0) == 0,
+           {"msgs": ro_check_msgs[:2], "exists": (dir_ro / "bad_ro.txt").exists()})
+
+        # ---------- pass 102: model call timeout and budget overrun fail with plain lines ----------
+        data6 = TEST_DIR / "data6"
+        ws6 = cw.CodingWorkspace(ROOT, data6, lambda: "http://127.0.0.1:1", log=lambda m: None)
+        p6 = ws6.create_project({"parent": str(PROJECTS), "name": "timeout-proj"})
+        pid_t = (p6.get("project") or {}).get("id") or ""
+        seen_t = []
+        lock_t = set()
+
+        def g_acc_t(owner):
+            if lock_t:
+                return False, "busy"
+            lock_t.add(owner)
+            return True, ""
+
+        def g_rel_t(owner):
+            lock_t.discard(owner)
+
+        def timeout_chat(body, timeout_override=None):
+            seen_t.append({"body": dict(body), "timeout": timeout_override})
+            if "You are planning" in (body.get("message") or ""):
+                return {"ok": True, "reply": '["Step A", "Check the goal is complete"]',
+                        "round_count": 1, "changes": [], "elapsed_s": 0.0, "self_check": None}
+            raise TimeoutError("fake model call timed out")
+
+        ms_to = cm.CodingMissionService(data6, ws6, timeout_chat, allowed_models=["bubba-4b-coding"],
+                                        gpu_acquire=g_acc_t, gpu_release=g_rel_t, poll_s=0.01)
+        ms_to.start({"project_id": pid_t, "goal": "Timeout goal", "model": "bubba-4b-coding",
+                     "acceptance": "auto", "thinking": "low"})
+        wait_until(lambda: (ms_to.state({"project_id": pid_t}).get("mission") or {}).get("status")
+                   in ("failed", "done", "cancelled"), timeout=8, interval=0.02)
+        m_to = ms_to.state({"project_id": pid_t}).get("mission") or {}
+        ev_to = m_to.get("events") or []
+        step_calls_t = [x for x in seen_t if "You are planning" not in (x["body"].get("message") or "")]
+        deadlines_ok = bool(step_calls_t) and all(
+            isinstance(x["body"].get("deadline_ts"), (int, float))
+            and 14000 <= float(x["body"]["deadline_ts"]) - time.time() <= 14460 for x in step_calls_t)
+        ck(checks, "mission_model_call_timeout_fails_plainly",
+           m_to.get("status") == "failed" and bool(step_calls_t)
+           and all(x["timeout"] is not None and 0 < x["timeout"] <= 600 for x in step_calls_t)
+           and deadlines_ok and m_to.get("steps_used") == 0
+           and "model call failed: TimeoutError: fake model call timed out" in (m_to.get("last_error") or "")
+           and not any(e.get("type") == "verified_done" for e in ev_to)
+           and not lock_t,
+           {"status": m_to.get("status"), "err": m_to.get("last_error"), "lock": sorted(lock_t),
+            "timeouts": [x["timeout"] for x in step_calls_t]})
+
+        p6b = ws6.create_project({"parent": str(PROJECTS), "name": "budget-proj"})
+        pid_tb = (p6b.get("project") or {}).get("id") or ""
+
+        def budget_chat(body, timeout_override=None):
+            if "You are planning" in (body.get("message") or ""):
+                return {"ok": True, "reply": '["Step A", "Check the goal is complete"]',
+                        "round_count": 1, "changes": [], "elapsed_s": 0.0, "self_check": None}
+            raise RuntimeError("Time budget reached during the model call.")
+
+        ms_tb = cm.CodingMissionService(data6, ws6, budget_chat, allowed_models=["bubba-4b-coding"],
+                                        poll_s=0.01)
+        ms_tb.start({"project_id": pid_tb, "goal": "Budget overrun goal", "model": "bubba-4b-coding",
+                     "acceptance": "auto", "thinking": "low"})
+        wait_until(lambda: (ms_tb.state({"project_id": pid_tb}).get("mission") or {}).get("status")
+                   in ("failed", "done", "cancelled"), timeout=8, interval=0.02)
+        m_tb = ms_tb.state({"project_id": pid_tb}).get("mission") or {}
+        ck(checks, "mission_budget_overrun_mid_call_uses_budget_line",
+           m_tb.get("status") == "failed" and "Time budget reached" in (m_tb.get("last_error") or "")
+           and any(e.get("type") == "budget" and "Time budget reached" in (e.get("text") or "")
+                   for e in (m_tb.get("events") or [])),
+           {"status": m_tb.get("status"), "err": m_tb.get("last_error")})
+
+        # ---------- pass 102: resume with a corrupt checkpoint and from failed ----------
+        p7 = ws6.create_project({"parent": str(PROJECTS), "name": "resume-proj"})
+        pid_r = (p7.get("project") or {}).get("id") or ""
+        mdir_r = data6 / "coding" / "missions" / pid_r
+        mdir_r.mkdir(parents=True, exist_ok=True)
+
+        def mkrec_r(mid, status, current, steps_used, step0_state, created):
+            plan_r = [{"index": 0, "title": "Work A", "kind": "work", "state": step0_state,
+                       "rounds": 1, "elapsed_s": 0.1, "note": ""},
+                      {"index": 1, "title": "Check the goal is complete", "kind": "check", "state": "pending",
+                       "rounds": 0, "elapsed_s": 0.0, "note": ""}]
+            return {"id": mid, "project_id": pid_r, "goal": "Resume goal", "plan": plan_r,
+                    "current": current, "status": status, "created": created, "updated": now(),
+                    "model": "bubba-4b-coding", "thinking": "low", "acceptance": "auto",
+                    "counters": {"rounds_used": 1, "wall_time_s": 0.1, "actions_applied": 0},
+                    "steps_used": steps_used, "resume_prompt": "Mission goal: Resume goal",
+                    "pending_changes": [], "pause_requested": False, "stop_requested": False,
+                    "soft_noted": False, "chat_id": f"mission-{mid}", "last_error": None,
+                    "last_good_state": {}}
+
+        rec_cp = mkrec_r("m-cp-bad", "paused", 0, 1, "done", "2026-12-27T10:00:00.000001")
+        (mdir_r / "m-cp-bad.json").write_text(json.dumps(rec_cp), encoding="utf-8")
+        (mdir_r / "m-cp-bad.checkpoint.json").write_text("{truncated bad json", encoding="utf-8")
+        rec_fl = mkrec_r("m-from-failed", "failed", -1, 0, "pending", "2026-12-27T10:00:00.000002")
+        rec_fl["last_error"] = "old failure"
+        (mdir_r / "m-from-failed.json").write_text(json.dumps(rec_fl), encoding="utf-8")
+
+        def rfile(mid):
+            try:
+                return json.loads((mdir_r / f"{mid}.json").read_text(encoding="utf-8"))
+            except Exception:
+                return {}
+
+        def revents(mid):
+            p = mdir_r / f"{mid}.events.jsonl"
+            if not p.is_file():
+                return []
+            return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+        ms_res = cm.CodingMissionService(data6, ws6,
+                                         stub_chat_factory('["Work A", "Check the goal is complete"]'),
+                                         allowed_models=["bubba-4b-coding"], poll_s=0.01)
+        st_rcp = ms_res.resume({"project_id": pid_r, "mission_id": "m-cp-bad"})
+        wait_until(lambda: rfile("m-cp-bad").get("status") == "done", timeout=8, interval=0.02)
+        ev_cp = revents("m-cp-bad")
+        r_cp = rfile("m-cp-bad")
+        ck(checks, "resume_with_corrupt_checkpoint_uses_plan",
+           isinstance(st_rcp, dict) and st_rcp.get("ok") is True
+           and r_cp.get("status") == "done" and r_cp.get("steps_used") == 2
+           and any(e.get("type") == "resume" and "no checkpoint has been saved yet" in (e.get("text") or "")
+                   for e in ev_cp)
+           and any(e.get("type") == "verified_done" for e in ev_cp),
+           {"status": r_cp.get("status"), "ev": [e.get("type") for e in ev_cp]})
+        st_rff = ms_res.resume({"project_id": pid_r, "mission_id": "m-from-failed"})
+        wait_until(lambda: rfile("m-from-failed").get("status") == "done", timeout=8, interval=0.02)
+        ev_ff = revents("m-from-failed")
+        r_ff = rfile("m-from-failed")
+        ck(checks, "resume_from_failed_runs_to_done",
+           isinstance(st_rff, dict) and st_rff.get("ok") is True
+           and r_ff.get("status") == "done" and r_ff.get("steps_used") == 2
+           and r_ff.get("last_error") is None
+           and any(e.get("type") == "resume" for e in ev_ff)
+           and any(e.get("type") == "verified_done" for e in ev_ff),
+           {"status": r_ff.get("status"), "err": r_ff.get("last_error"),
+            "resume_ok": (st_rff.get("ok") if isinstance(st_rff, dict) else None)})
+
+        # ---------- pass 102: pause releases the machine lock; clear keeps an active mission ----------
+        p8a = ws6.create_project({"parent": str(PROJECTS), "name": "lock-a"})
+        p8b = ws6.create_project({"parent": str(PROJECTS), "name": "lock-b"})
+        pid_la = (p8a.get("project") or {}).get("id") or ""
+        pid_lb = (p8b.get("project") or {}).get("id") or ""
+        gate_l = threading.Event()
+        entered_l = threading.Event()
+        lock_l = set()
+
+        def acc_l(owner):
+            if lock_l:
+                return False, "busy"
+            lock_l.add(owner)
+            return True, ""
+
+        def rel_l(owner):
+            lock_l.discard(owner)
+
+        def lock_chat(body, timeout_override=None):
+            msg = body.get("message") or ""
+            if "You are planning" in msg:
+                return {"ok": True, "reply": '["Only work", "Check the goal is complete"]',
+                        "round_count": 1, "changes": [], "elapsed_s": 0.0, "self_check": None}
+            if "This is a check step" in msg:
+                return {"ok": True, "reply": "CHECK: PASS", "round_count": 1, "changes": [],
+                        "elapsed_s": 0.0, "self_check": None}
+            if "LOCKA" in msg and not gate_l.is_set():
+                entered_l.set()
+                gate_l.wait(timeout=8)
+            return {"ok": True, "reply": "Step finished.", "round_count": 1, "changes": [],
+                    "elapsed_s": 0.0, "self_check": None}
+
+        ms_l = cm.CodingMissionService(data6, ws6, lock_chat, allowed_models=["bubba-4b-coding"],
+                                       gpu_acquire=acc_l, gpu_release=rel_l, poll_s=0.01)
+        ms_l.start({"project_id": pid_la, "goal": "LOCKA busy goal", "model": "bubba-4b-coding",
+                    "acceptance": "auto", "thinking": "low"})
+        entered_l.wait(timeout=5)
+        mid_la = ((ms_l.state({"project_id": pid_la}).get("mission") or {}).get("id")) or ""
+        ms_l.start({"project_id": pid_lb, "goal": "LOCKB waiting goal", "model": "bubba-4b-coding",
+                    "acceptance": "auto", "thinking": "low"})
+        time.sleep(0.3)
+        b_queued = (ms_l.state({"project_id": pid_lb}).get("mission") or {}).get("status") == "queued"
+        cl_l = ms_l.clear({"project_id": pid_la})
+        a_stays = (ms_l.state({"project_id": pid_la}).get("mission") or {}).get("status") in ("running", "planning")
+        ms_l.pause({"project_id": pid_la, "mission_id": mid_la})
+        gate_l.set()
+        wait_until(lambda: (ms_l.state({"project_id": pid_la}).get("mission") or {}).get("status") == "paused",
+                   timeout=8, interval=0.02)
+        wait_until(lambda: (ms_l.state({"project_id": pid_lb}).get("mission") or {}).get("status") == "done",
+                   timeout=10, interval=0.02)
+        b_done = (ms_l.state({"project_id": pid_lb}).get("mission") or {}).get("status") == "done"
+        ck(checks, "clear_keeps_active_mission",
+           b_queued and cl_l.get("cleared") == 0 and cl_l.get("kept_active") == 1 and a_stays,
+           {"clear": cl_l, "b_queued": b_queued})
+        ck(checks, "pause_releases_lock_for_queued_mission",
+           b_done and not lock_l,
+           {"b_done": b_done, "lock": sorted(lock_l)})
 
         # ---------- stop the service cleanly at the end ----------
         res["pass"] = bool(checks) and all(v is True for v in checks.values())

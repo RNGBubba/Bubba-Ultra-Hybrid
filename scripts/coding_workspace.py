@@ -1826,6 +1826,8 @@ class CodingWorkspace:
                 raise ValueError(f"the file changed on disk since the model asked to delete it, so the delete was refused: {rel}")
             real.unlink()
             return
+        if rec.get("snapshots") and not self._snapshot_path(pid, rec["id"], "after").is_file():
+            raise ValueError(f"the saved after snapshot is missing, so the change was refused: {rel}")
         after = self._snapshot_text(pid, rec["id"], "after")
         if rec.get("kind") == "created":
             if real.exists():
@@ -1900,9 +1902,17 @@ class CodingWorkspace:
             # A change that never touched disk (ask mode): rejecting it changes no file.
             rec["state"] = "undone"
             rec["undoneAt"] = now_iso()
+            # Pass 102: drop the rejected change's snapshots and add no empty undo snapshots.
+            if rec.get("snapshots"):
+                for which in ("before", "after"):
+                    try:
+                        self._snapshot_path(pid, rec["id"], which).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                rec["snapshots"] = False
             self._write_changes(pid, rows)
             entry = self._record_change(project, rec.get("chat_id"), rec.get("message_id"), rel, rec.get("kind"),
-                                        "", "", "undo", {"folder": bool(rec.get("isFolder")), "isUndo": True,
+                                        "", "", "undo", {"folder": True, "isUndo": True,
                                                          "undoes": rec.get("id"), "state": "undone", "action": action,
                                                          "applied": False, "oldPath": rec.get("oldPath")})
             return entry
@@ -1941,6 +1951,7 @@ class CodingWorkspace:
             if real.exists():
                 raise ValueError(f"a file now exists at this path, so Undo was refused: {rel}")
             before = self._snapshot_text(pid, rec["id"], "before")
+            self._check_free_space(real, before, rel)
             real.parent.mkdir(parents=True, exist_ok=True)
             self._atomic_write_text(real, before)
             rec["state"] = "undone"
@@ -1987,6 +1998,7 @@ class CodingWorkspace:
                 raise ValueError(f"the created file could not be removed for Undo: {rel} ({exc})")
             restored = ""
         else:
+            self._check_free_space(real, before, rel)
             self._atomic_write_text(real, before)
             restored = before
         rec["state"] = "undone"

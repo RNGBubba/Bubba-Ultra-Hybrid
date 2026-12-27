@@ -6679,7 +6679,11 @@ async function cwSendCodingChat() {
   if (note) { note.textContent = 'Bubba is working...'; note.classList.remove('is-error'); }
   const ctrl = new AbortController();
   CW.chatAbort = ctrl;
-  const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, 305000);
+  // Pass 102: the page wait matches the selected thinking tier (rounds plus self check or review pass).
+  const roundsByTier = { low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 };
+  const waitRounds = (roundsByTier[thinking] || 4) + 2;
+  const abortMs = waitRounds * 300000 + 15000;
+  const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, abortMs);
   try {
     const payload = { project_id: CW.current.id, message: text, model, tool, acceptance, thinking,
                       history: prior, open_file: openFile, selection };

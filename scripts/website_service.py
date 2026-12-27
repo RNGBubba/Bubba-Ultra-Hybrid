@@ -2738,11 +2738,14 @@ class WebsiteService:
     # Pass 100a: "our own stack endpoint" means loopback on the stack llama-swap port (8080).
     own_stack_ports = frozenset({8080})
 
-    def _coding_chat_path(self, pid):
+    def _coding_chat_path(self, pid, chat_id=None):
+        # Pass 102: mission chats live in their own store and never touch the user's chat file.
+        if isinstance(chat_id, str) and chat_id.startswith("mission-"):
+            return self.data_dir / "coding" / "missions_chat" / f"{pid}.jsonl"
         return self.data_dir / "coding" / "chat" / f"{pid}.jsonl"
 
-    def _read_coding_chat_records(self, pid):
-        path = self._coding_chat_path(pid)
+    def _read_coding_chat_records(self, pid, chat_id=None):
+        path = self._coding_chat_path(pid, chat_id)
         if not path.is_file():
             return []
         out = []
@@ -2760,7 +2763,7 @@ class WebsiteService:
 
     def _append_coding_chat_record(self, pid, rec):
         with self._chat_lock:
-            path = self._coding_chat_path(pid)
+            path = self._coding_chat_path(pid, rec.get("chat_id"))
             path.parent.mkdir(parents=True, exist_ok=True)
             with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -2822,9 +2825,12 @@ class WebsiteService:
         cid = None
         if chat_id not in (None, ""):
             cid = self._check_chat_id(chat_id)
+            if cid.startswith("mission-"):
+                cid = None  # a mission chat id is never the user's chat
         else:
             for rec in reversed(recs):
-                if rec.get("type") == "message" and rec.get("chat_id"):
+                if (rec.get("type") == "message" and rec.get("chat_id")
+                        and not str(rec.get("chat_id")).startswith("mission-")):
                     cid = rec["chat_id"]
                     break
         active = {}
@@ -2863,7 +2869,7 @@ class WebsiteService:
 
     def auto_route_coding(self, pid, project_name, chat_id, history):
         """Auto for coding chat: project work always uses the coding role (one pin per chat)."""
-        recs = self._read_coding_chat_records(pid)
+        recs = self._read_coding_chat_records(pid, chat_id)
         pin = self._coding_pin_from(recs, chat_id)
         if pin and pin.get("model") in self.chat_models and pin.get("role") in self.auto_roles:
             role = pin["role"]
@@ -2916,6 +2922,11 @@ class WebsiteService:
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         call_timeout = float(timeout_override) if timeout_override else self.chat_timeout_s
+        # Pass 102: an optional absolute deadline caps every model round and the check call.
+        try:
+            deadline_ts = float(body.get("deadline_ts")) if body.get("deadline_ts") not in (None, "") else None
+        except (TypeError, ValueError):
+            deadline_ts = None
         read_only = bool(body.get("read_only"))
         pid = body.get("project_id")
         if not isinstance(pid, str) or not pid.strip():
@@ -2930,7 +2941,7 @@ class WebsiteService:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
         chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
         # Pass 100a: approval mode and thinking tier (request value, else saved chat choice, else config default).
-        stored = self._coding_settings_from(self._read_coding_chat_records(pid), chat_id)
+        stored = self._coding_settings_from(self._read_coding_chat_records(pid, chat_id), chat_id)
         acceptance = (self._normalize_acceptance(body.get("acceptance"))
                       if body.get("acceptance") not in (None, "") else stored["acceptance"])
         thinking_requested = (self._normalize_thinking(body.get("thinking"))
@@ -2943,13 +2954,14 @@ class WebsiteService:
             thinking_fallback = True
             thinking_note = "Bubba thinking needs our own stack endpoint, so Ultra was used."
         tier = cw.thinking_tier(thinking_mode)
-        self._append_coding_chat_record(pid, {"type": "settings", "created": iso_now(), "chat_id": chat_id,
-                                              "acceptance": acceptance, "thinking": thinking_requested})
         model_in = body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else "auto"
         if model_requested != "auto" and model_requested not in self.chat_models:
             raise ValueError(f"model {model_requested!r} is not in the website chat_models list: "
                              f"use auto or one of: {', '.join(self.chat_models)}")
+        # Pass 102: save the chat settings only after all request values passed validation.
+        self._append_coding_chat_record(pid, {"type": "settings", "created": iso_now(), "chat_id": chat_id,
+                                              "acceptance": acceptance, "thinking": thinking_requested})
         history_in = body.get("history")
         history = []
         if isinstance(history_in, list):
@@ -3005,7 +3017,7 @@ class WebsiteService:
         key = None if (tools_off or read_only) else sel["selected"]
         service_keys = [key] if key else []
         tool_note = sel["note"]
-        if (tier.get("memoryAndGraph") and not tools_off and isinstance(raw_tool, str)
+        if (tier.get("memoryAndGraph") and not tools_off and not read_only and isinstance(raw_tool, str)
                 and raw_tool.strip().lower() == "auto"):
             service_keys = ["memory", "graph"]
             tool_note = "memory and graph both on for this thinking tier"
@@ -3017,7 +3029,8 @@ class WebsiteService:
         if not tools_off:
             tools = [json.loads(json.dumps(t)) for t in cw.FILE_TOOLS
                      if (not read_only or (t.get("function") or {}).get("name") in cw.READ_ONLY_FILE_TOOLS)]
-            file_tool_names = set(cw.FILE_TOOL_NAMES)
+            # Pass 102: a read-only call can dispatch only the five read tools.
+            file_tool_names = set(cw.READ_ONLY_FILE_TOOLS if read_only else cw.FILE_TOOL_NAMES)
         for skey in service_keys:
             service_schemas = self.tool_schemas(skey)
             service_base = self.upstreams[skey]
@@ -3068,7 +3081,17 @@ class WebsiteService:
             if tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
+            if deadline_ts is not None:
+                left = deadline_ts - time.time()
+                if left <= 0.5:
+                    raise UpstreamDown("Time budget reached during the model call.")
+                call_timeout = min(call_timeout, left)
             res = http_json("POST", model_url, payload, timeout=call_timeout, headers=hd)
+            if deadline_ts is not None:
+                if deadline_ts - time.time() <= 0.5:
+                    call_timeout = 0.2
+                else:
+                    call_timeout = min(call_timeout, deadline_ts - time.time())
             if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
                     and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
                 old_role, old_model = route_role, route_model
@@ -3127,7 +3150,14 @@ class WebsiteService:
                     args = {"_raw": args}
                 call_id = tc.get("id") or f"call_{r}_{i}"
                 t_tool = time.perf_counter()
-                if name in file_tool_names:
+                if name in cw.FILE_TOOL_NAMES and name not in file_tool_names:
+                    err = "tool is not allowed in a read-only call"
+                    tool_result = {"ok": False, "error": err}
+                    ev = {"round": r, "name": name, "arguments": args, "http_status": 400,
+                          "elapsed_s": round(time.perf_counter() - t_tool, 3), "ok": False,
+                          "response_preview": json.dumps(tool_result), "error": err}
+                    notices.append(f"{name}: {err}")
+                elif name in file_tool_names:
                     tool_result = self.coding.run_file_tool(pid, name, args, chat_id, assistant_message_id,
                                                             acceptance)
                     if not isinstance(tool_result, dict):
@@ -3215,6 +3245,11 @@ class WebsiteService:
                 "chat_template_kwargs": {"enable_thinking": False},
             }
             t_check = time.perf_counter()
+            if deadline_ts is not None:
+                left = deadline_ts - time.time()
+                if left <= 0.5:
+                    raise UpstreamDown("Time budget reached during the model call.")
+                call_timeout = min(call_timeout, left)
             cres = http_json("POST", model_url, check_payload, timeout=call_timeout, headers=hd)
             if cres["status"] is None:
                 raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({cres['error']})")
@@ -3248,7 +3283,7 @@ class WebsiteService:
             "message_id": assistant_message_id, "model_requested": model_requested,
             "route_model": route_model, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback,
-            "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid), chat_id),
+            "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid, chat_id), chat_id),
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
             "file_tools_attached": [n for n in attached if n in file_tool_names],
@@ -4086,9 +4121,21 @@ def make_handler(service):
                     self._send_json(200, service.finetune.suggest(body), action=action)
                 elif path == "/api/finetune/runs":
                     action = "finetune_start"
-                    res = service.finetune.start_run(body)
-                    self._send_json(200, res, action=action,
-                                    extra={"run_id": res.get("run", {}).get("run_id")})
+                    # Pass 102: a fine-tune start takes the one shared GPU/service lock.
+                    lock_owner = "finetune-start"
+                    got, why = service.benchmarks.acquire_service_lock(lock_owner)
+                    if not got:
+                        res = {"ok": False, "busy": True,
+                               "error": "Another run is already using the GPU: " + why
+                                        + ". Wait for it to finish, then start the fine-tune again."}
+                        self._send_json(409, res, action=action)
+                    else:
+                        try:
+                            res = service.finetune.start_run(body)
+                        finally:
+                            service.benchmarks.release_service_lock(lock_owner)
+                        self._send_json(200, res, action=action,
+                                        extra={"run_id": res.get("run", {}).get("run_id")})
                 elif path.startswith("/api/finetune/runs/"):
                     rest = path[len("/api/finetune/runs/"):].strip("/")
                     parts = rest.split("/")
@@ -4096,17 +4143,31 @@ def make_handler(service):
                         raise ValueError("use /api/finetune/runs/<run_id>/pause, /stop, /resume or /export")
                     run_id, verb = parts
                     action = "finetune_" + verb
+                    res = None
                     if verb in ("pause", "stop"):
                         res = service.finetune.control(run_id, verb)
                     elif verb == "export":
-                        res = service.finetune.export_run(run_id, body)
+                        # Pass 102: an export takes the one shared GPU/service lock and holds it to the end.
+                        lock_owner = f"finetune-export-{run_id}"
+                        got, why = service.benchmarks.acquire_service_lock(lock_owner)
+                        if not got:
+                            self._send_json(409, {"ok": False, "busy": True,
+                                                  "error": "Another run is already using the GPU: " + why
+                                                           + ". Wait for it to finish, then export again."},
+                                            action=action, extra={"run_id": run_id})
+                        else:
+                            try:
+                                res = service.finetune.export_run(run_id, body)
+                            finally:
+                                service.benchmarks.release_service_lock(lock_owner)
                     else:
                         res = service.finetune.resume(run_id, body)
-                    self._send_json(200, res, action=action, extra={"run_id": run_id})
-                    try:
-                        service.log(f"finetune {verb} run={run_id} state={res.get('run', {}).get('state')}")
-                    except Exception:
-                        pass
+                    if res is not None:
+                        self._send_json(200, res, action=action, extra={"run_id": run_id})
+                        try:
+                            service.log(f"finetune {verb} run={run_id} state={res.get('run', {}).get('state')}")
+                        except Exception:
+                            pass
                 elif path == "/api/benchmarks/run":
                     action = "benchmark_run"
                     res = service.benchmarks.start_full_run(body) if body.get("kind") == "full_system" else service.benchmarks.start_run(body)

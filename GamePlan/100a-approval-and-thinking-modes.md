@@ -10,7 +10,7 @@ Date: 2026-12-27. Status: done. Commit locally, nothing pushed. The live stack o
 
 ## Backup
 
-`python -B scripts/backup.py --label pass100a` passed first: `logs/pass100a-backup.txt`, slot1, 287 files copied (the slot rotated as designed), total backup size 240,527,021 bytes against the 429,496,729,600-byte cap. Nothing was written outside the project folders.
+`python -B scripts/backup.py --label pass100a` passed first: `logs/pass100a-backup.txt`, slot1, 289 files copied, 16,655,938 bytes (the slot rotated as designed), total backup size 240,527,021 bytes against the 429,496,729,600-byte cap. Nothing was written outside the project folders.
 
 ## Approval modes
 
@@ -19,9 +19,9 @@ Date: 2026-12-27. Status: done. Commit locally, nothing pushed. The live stack o
 - `ask_once`: the first action of each kind in one chat (write, create, rename, delete, make folder) waits the same way. After the user keeps one change of that kind in that chat, later actions of that same kind in that same chat apply straight away (recorded as pending with `applied: true`, undoable). A new kind asks again. Another chat asks again for every kind.
 - `auto`: all model file actions apply straight away, show in the Change log as applied (pending, undoable), and **Undo**, **Keep all** and **Undo all** work as before.
 - New model tools `rename_file` (`path`, `new_path`) and `delete_file` (`path`) complete the five action kinds. Rename supports a file or folder; delete supports a UTF-8 text file and keeps the whole before text so Undo restores it. The file tool list is now ten: `list_files`, `read_file`, `file_info`, `search_in_file`, `search_files`, `write_file`, `edit_file`, `create_folder`, `rename_file`, `delete_file`.
-- A kept or undone not-yet-applied change never refers back to a partially written file: Keep checks the disk first (a file that appeared or changed on disk is refused with a plain sentence), then writes through the same temp-file swap and free-space check. Undo of an applied rename moves the path back; Undo of an applied delete writes the saved before text back.
+- A kept or undone not-yet-applied change never refers back to a partially written file: Keep checks the disk first (a file that appeared or changed on disk is refused with a plain sentence), then writes through the same temp-file swap and free-space check (write, create and edit need free space; rename, delete and make folder do not). Undo of an applied rename moves the path back; Undo of an applied delete writes the saved before text back.
 - Storage: each `POST /api/coding/chat` appends a `settings` record `{type: "settings", chat_id, acceptance, thinking, created}` to `website\data\coding\chat\<project_id>.jsonl`. A request without `acceptance` or `thinking` reuses the saved chat choice, and a new chat starts from `defaultAcceptanceMode` / `defaultThinkingMode` in `config\coding.json`. `GET /api/coding/chat/history` returns the saved `acceptance` and `thinking` for the chat, plus `defaults`.
-- Change records gain `action` (write, create, rename, delete, make_folder), `applied` (true/false), `oldPath` (rename), `appliedAt`, and the public change list carries them. The Changes view shows `pending approval` for a change that has not touched disk and `applied · undoable` for one that has. Keeping a change now also refreshes the tree and open tabs, because Keep can be the moment a file is written.
+- Change records gain `action` (write, create, rename, delete, make_folder), `applied` (true/false), `oldPath` (rename), `appliedAt` (set only when Keep applies the change), and the public change list carries them. The Changes view shows `pending approval` for a change that has not touched disk and `applied · undoable` for one that has. Keeping a change now also refreshes the tree and open tabs, because Keep can be the moment a file is written.
 
 ## Thinking tiers
 
@@ -59,6 +59,7 @@ Headless Chromium on a temporary site copy with a temporary data folder and a fa
 - `scripts\coding_workspace.py`: config loading for the new keys, `thinking_tier`, `rename_file` and `delete_file` tools, approval gating helpers, applying pending changes on Keep, rejecting unapplied changes on Undo, undo for rename and delete, change record fields `action`, `applied`, `oldPath`, `appliedAt`.
 - `scripts\website_service.py`: settings per chat, validation, tier resolution, Bubba fallback, history trimming per tier, tier max tokens and rounds, memory/graph width injection, Ultra self check, Bubba review pass, memory+graph tools on Auto for Ultra/Bubba, response and saved message fields, history settings and defaults.
 - `website\index.html`, `website\styles.css`, `website\app.js`: two new selects, mode badge, meta line tier and note, payload fields, 20-message client history window, change state words (`pending approval`, `applied · undoable`), tree and tab refresh after Keep, restore and reset of selects per chat.
+- `GamePlan\98-coding-workspace.md`: line refs re-pointed for pass 100a.
 - `scripts\coding_chat_test.py`: fake graph server, `acceptance: "auto"` on the old write tests, 37 new checks, logs renamed to `logs\pass100a-*`.
 - `vault\60 Website\Coding Workspace.md`, `vault\90 Reference\Words List.md`, `GamePlan\README.md`, `config\website.json` comment: updated for pass 100a.
 

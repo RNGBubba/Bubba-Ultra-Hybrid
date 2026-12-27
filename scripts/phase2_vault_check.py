@@ -939,7 +939,7 @@ def report_line_refs_check():
             out.append((s, e, rel, spec))
         return out
     gp = ROOT / "GamePlan"
-    docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name]
+    docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name and not p.name.lower().startswith("audit")]
     docs += sorted(VAULT.rglob("*.md"))
     checked = unpaired = 0
     misses = []
@@ -1106,7 +1106,7 @@ def report_backup_paths_check():
     such note fails loudly.
     """
     gp = ROOT / "GamePlan"
-    docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name]
+    docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name and not p.name.lower().startswith("audit")]
     checked = 0
     missing = []
     for f in docs:

@@ -180,15 +180,19 @@ def main():
         used = set(re.findall(r"var\((--[a-z0-9-]+)", css))
         used |= set(re.findall(r"var\((--[a-z0-9-]+)", app_js))
         used |= set(re.findall(r"var\((--[a-z0-9-]+)", bundle))
-        data_vars = {"--pb-bench"}  # set inline by app.js with a CSS fallback
+        # --pb-bench is set inline by app.js; --scroll-offset is set by the CodeMirror bundle at run time.
+        data_vars = {"--pb-bench", "--scroll-offset"}
         used -= data_vars
-        used_colour = sorted(v for v in used
-                             if v.startswith("--cm-") or v in light_colours or v in dark_colours)
+        # Pass 102: every var() reference must exist; a typo such as --inkk is never filtered out.
+        non_colour_fonts = {"--serif", "--sans", "--mono"}
+        used_colour = sorted(v for v in used if v not in non_colour_fonts)
         missing_used_light = sorted(v for v in used_colour if v not in light_colours)
         missing_used_dark = sorted(v for v in used_colour if v not in dark_colours)
         ck(checks, "every_used_colour_var_defined_in_both_themes",
            not missing_used_light and not missing_used_dark,
            {"light": missing_used_light, "dark": missing_used_dark, "used": len(used_colour)})
+        missing_fonts = sorted(v for v in non_colour_fonts if v in used and v not in light_all)
+        ck(checks, "every_used_font_var_defined", not missing_fonts, {"missing": missing_fonts})
 
         # Theme-driven rules = CSS minus the two theme variable blocks.
         rules = css
@@ -246,7 +250,26 @@ def main():
                             ("vermilion-deep", "paper"), ("vermilion-deep", "sheet"),
                             ("pine", "paper"), ("pine", "sheet"),
                             ("danger", "paper"), ("danger", "sheet")],
+            "syntax": [("cm-keyword", "cm-bg"), ("cm-atom", "cm-bg"), ("cm-literal", "cm-bg"),
+                       ("cm-string", "cm-bg"), ("cm-regexp", "cm-bg"), ("cm-def", "cm-bg"),
+                       ("cm-local", "cm-bg"), ("cm-type", "cm-bg"), ("cm-class", "cm-bg"),
+                       ("cm-special", "cm-bg"), ("cm-property", "cm-bg"), ("cm-comment", "cm-bg"),
+                       ("cm-invalid", "cm-bg"), ("cm-meta", "cm-bg"), ("cm-gutter-fg", "cm-gutter-bg")],
         }
+        # Chart bars and swatches sit on the row track (--paper-2): bar contrast 3:1 or better.
+        bench_vars = sorted(k for k in light_colours if k.startswith("--bench-"))
+        res["bench_colours"] = {"count": len(bench_vars), "low_light": [], "low_dark": []}
+        for theme_name, palette, bucket in (("light", light_colours, "low_light"),
+                                            ("dark", dark_colours, "low_dark")):
+            low = []
+            for k in bench_vars:
+                ratio = round(contrast(palette[k], palette["--paper-2"]), 2)
+                if ratio < 3.0:
+                    low.append({"var": k, "ratio": ratio})
+            res["bench_colours"][bucket] = low
+        ck(checks, "chart_bar_contrast_both_themes",
+           len(bench_vars) >= 19 and not res["bench_colours"]["low_light"]
+           and not res["bench_colours"]["low_dark"], res["bench_colours"])
         res["contrast"] = {"light": {}, "dark": {}}
         for theme_name, palette in (("light", light_colours), ("dark", dark_colours)):
             for group, pairs in groups.items():
@@ -282,6 +305,97 @@ def main():
                                      "theme-btn", "themeChoice() === 'system'",
                                      "data-theme-choice"))
            and app_js.find("initTheme();") < app_js.find("initTabs();"))
+
+        # Pass 102: named colours outside the theme blocks are caught too.
+        named_re = r"\b(white|black|red|blue|green|yellow|orange|purple|grey|gray|silver|maroon|navy|teal|aqua|fuchsia|lime|olive)\b"
+        prop_pat = (r"(?:^|[;{\s])(color|background|background-color|background-image|border(?:-[a-z]+)?-color|"
+                    r"border|fill|stroke|outline|outline-color|box-shadow|text-shadow)\s*:\s*([^;{}]+)")
+        def named_colour_hits(css_text):
+            body = css_text
+            for marker in (":root {", ':root[data-theme="dark"]'):
+                i = body.find(marker)
+                if i >= 0:
+                    j = body.find("}", i)
+                    body = body[:i] + body[j + 1:]
+            out = []
+            for m in re.finditer(prop_pat, body):
+                if re.search(named_re, m.group(2)):
+                    out.append(m.group(0)[:80])
+            return out
+        named_css = named_colour_hits(css)
+        named_js = re.findall(r"(?:color|background)\s*[:=]\s*['\"](?:" + named_re + r")['\"]", app_js)
+        named_html = re.findall(r"(?:color|background)\s*:\s*(?:" + named_re + r")\b", html_text)
+        ck(checks, "no_named_colour_in_theme_rules",
+           not named_css and not named_js and not named_html,
+           {"css": named_css[:5], "js": named_js[:5], "html": named_html[:5]})
+
+        # Pass 102: the missing-variable and named-colour checks fail on a broken copy.
+        sabotaged = css + "\n.zz-typo { color: var(--typo-not-defined); background: white; }\n"
+        sab_used = set(re.findall(r"var\((--[a-z0-9-]+)", sabotaged))
+        sab_light = parse_vars(css_block(sabotaged, ":root {"))
+        sab_light = {k: v for k, v in sab_light.items() if is_colour(v)}
+        sab_missing = sorted(v for v in sab_used if v != "--pb-bench" and v not in sab_light)
+        sab_named = named_colour_hits(sabotaged)
+        ck(checks, "missing_var_and_named_colour_detected",
+           "--typo-not-defined" in sab_missing and bool(sab_named),
+           {"missing": sab_missing, "named": sab_named})
+
+        # Pass 102: run the real theme selector click handler in Node (save path).
+        node = shutil.which("node")
+        sel_node_ok = False
+        sel_result = {}
+        if node:
+            sel_harness = TEST_DIR / "theme_click_harness.js"
+            sel_harness.write_text(
+                "const fs=require('fs'),vm=require('vm');\n"
+                "const js=fs.readFileSync(process.argv[2],'utf8');\n"
+                "const a=js.indexOf('const THEME_KEY'); const b=js.indexOf('const state = {');\n"
+                "const block=js.slice(a,b);\n"
+                "const store={}; const attrs={}; const btns={}; const metaAttrs={};\n"
+                "for(const c of ['system','light','dark']) btns[c]={dataset:{themeChoice:c},attrs:{},setAttribute(k,v){this.attrs[k]=v;}};\n"
+                "const list=Object.values(btns);\n"
+                "const pick={listener:null,addEventListener(t,fn){this.listener=fn;}};\n"
+                "const document={documentElement:{setAttribute(k,v){attrs[k]=v;}},\n"
+                "  querySelector(sel){ if(sel.includes('color-scheme')) return {setAttribute(k,v){metaAttrs[k]=v;}}; return null; }};\n"
+                "const mq={matches:false,addEventListener(){},addListener(){}};\n"
+                "const window={localStorage:{getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=v;}},\n"
+                "  matchMedia:()=>mq,addEventListener(){}};\n"
+                "const $=(sel)=>sel==='#theme-pick'?pick:null;\n"
+                "const $$=(sel)=>sel==='.theme-btn'?list:[];\n"
+                "const ctx={window,document,$,$$}; vm.createContext(ctx); vm.runInContext(block,ctx);\n"
+                "ctx.initTheme();\n"
+                "const out={};\n"
+                "out.load={theme:attrs['data-theme'],choice:attrs['data-theme-choice'],pressed:Object.fromEntries(list.map(b=>[b.dataset.themeChoice,b.attrs['aria-pressed']]))};\n"
+                "function click(name){ pick.listener({target:{closest:()=>btns[name]}}); }\n"
+                "click('dark');\n"
+                "out.dark={stored:store['bubba-theme'],theme:attrs['data-theme'],choice:attrs['data-theme-choice'],pressed:Object.fromEntries(list.map(b=>[b.dataset.themeChoice,b.attrs['aria-pressed']]))};\n"
+                "click('light');\n"
+                "out.light={stored:store['bubba-theme'],theme:attrs['data-theme'],choice:attrs['data-theme-choice'],pressed:Object.fromEntries(list.map(b=>[b.dataset.themeChoice,b.attrs['aria-pressed']]))};\n"
+                "click('system');\n"
+                "out.system={stored:store['bubba-theme'],theme:attrs['data-theme'],choice:attrs['data-theme-choice'],pressed:Object.fromEntries(list.map(b=>[b.dataset.themeChoice,b.attrs['aria-pressed']]))};\n"
+                "console.log(JSON.stringify(out));\n", encoding="utf-8")
+            proc_sel = subprocess.run([node, str(sel_harness), str(SITE / "app.js")],
+                                      capture_output=True, text=True, timeout=30)
+            if proc_sel.returncode == 0 and proc_sel.stdout.strip():
+                try:
+                    sel_result = json.loads(proc_sel.stdout.strip().splitlines()[-1])
+                    sel_node_ok = True
+                except Exception:
+                    sel_result = {}
+            res["selector_proc"] = {"returncode": proc_sel.returncode, "stderr": proc_sel.stderr[-400:]}
+        ck(checks, "theme_selector_click_saves_and_moves_pressed",
+           sel_node_ok
+           and sel_result.get("load", {}).get("pressed") == {"system": "true", "light": "false", "dark": "false"}
+           and sel_result.get("dark", {}).get("stored") == "dark"
+           and sel_result.get("dark", {}).get("theme") == "dark"
+           and sel_result.get("dark", {}).get("pressed") == {"system": "false", "light": "false", "dark": "true"}
+           and sel_result.get("light", {}).get("stored") == "light"
+           and sel_result.get("light", {}).get("theme") == "light"
+           and sel_result.get("light", {}).get("pressed") == {"system": "false", "light": "true", "dark": "false"}
+           and sel_result.get("system", {}).get("stored") == "system"
+           and sel_result.get("system", {}).get("choice") == "system"
+           and sel_result.get("system", {}).get("pressed") == {"system": "true", "light": "false", "dark": "false"},
+           {"result": sel_result, "node": bool(node)})
 
         # Saved choice respected: run the real boot script in Node with small mocks.
         node = shutil.which("node")

@@ -538,6 +538,34 @@ def main():
         st_u5, undo5 = c.post("/api/coding/changes/undo", {"id": pid, "change_id": ch_keep["id"]})
         ck(checks, "undo_after_keep_refused",
            st_u5 == 400 and "kept" in (undo5.get("error") or "").lower(), undo5)
+        # Pass 102: a second Keep on one change is refused with a plain sentence.
+        st_k2, keep2 = c.post("/api/coding/changes/keep", {"id": pid, "change_id": ch_keep["id"]})
+        ck(checks, "keep_twice_refused",
+           st_k2 == 400 and "not kept again" in (keep2.get("error") or ""), keep2)
+
+        # Pass 102: Keep refuses after an outside edit, and when a file appeared at a new path.
+        (proj_dir / "keepedit.txt").write_text("old text\n", encoding="utf-8")
+        FakeModel.script = [
+            {"tool_calls": [{"name": "write_file", "args": {"path": "keepedit.txt", "content": "model text\n"}},
+                            {"name": "write_file", "args": {"path": "keepnew.txt", "content": "new\n"}}]},
+            {"content": "Pending keeps."},
+        ]
+        st, rep_ke = c.post("/api/coding/chat", {"project_id": pid, "message": "Pending keeps",
+                                                 "model": "bubba-4b-coding", "tool": "auto",
+                                                 "acceptance": "ask", "thinking": "medium"})
+        ke_ch = rep_ke.get("changes") or []
+        ke_edit = next((x for x in ke_ch if x.get("path") == "keepedit.txt"), {})
+        ke_new = next((x for x in ke_ch if x.get("path") == "keepnew.txt"), {})
+        (proj_dir / "keepedit.txt").write_text("outside edit\n", encoding="utf-8")
+        (proj_dir / "keepnew.txt").write_text("appeared\n", encoding="utf-8")
+        st_ke1, keep_e1 = c.post("/api/coding/changes/keep", {"id": pid, "change_id": ke_edit.get("id")})
+        st_ke2, keep_e2 = c.post("/api/coding/changes/keep", {"id": pid, "change_id": ke_new.get("id")})
+        ck(checks, "keep_refused_after_outside_edit",
+           st_ke1 == 400 and "changed on disk since the model asked" in (keep_e1.get("error") or "")
+           and (proj_dir / "keepedit.txt").read_text(encoding="utf-8") == "outside edit\n"
+           and st_ke2 == 400 and "a file now exists" in (keep_e2.get("error") or "")
+           and (proj_dir / "keepnew.txt").read_text(encoding="utf-8") == "appeared\n",
+           {"edit": keep_e1.get("error"), "new": keep_e2.get("error")})
 
         # ---------- Keep all / Undo all for one message ----------
         FakeModel.script = [
@@ -826,6 +854,15 @@ def main():
            and all(cw.THINKING_TIERS[k]["rounds"] == r and cw.THINKING_TIERS[k]["maxTokens"] == t
                    and cw.THINKING_TIERS[k]["historyMessages"] == h
                    for k, (r, t, h) in expected_tiers.items()))
+        # Pass 102: pin the tier memory and graph widths to fixed numbers (no self-reference).
+        expected_widths = {"low": (3, 2, 1), "medium": (5, 3, 1), "high": (8, 4, 2),
+                           "ultra": (10, 5, 2), "bubba": (12, 5, 3)}
+        ck(checks, "tier_widths_in_config",
+           all(cw.THINKING_TIERS[k]["memoryWidth"] == mw and cw.THINKING_TIERS[k]["graphWidth"] == gw
+               and cw.THINKING_TIERS[k]["graphHops"] == gh
+               for k, (mw, gw, gh) in expected_widths.items()),
+           {k: (cw.THINKING_TIERS[k]["memoryWidth"], cw.THINKING_TIERS[k]["graphWidth"],
+                cw.THINKING_TIERS[k]["graphHops"]) for k in expected_widths})
 
         FakeModel.calls = []
         FakeModel.script = [{"content": "Hello there."}]
@@ -882,6 +919,17 @@ def main():
            and not (proj_dir / "gate" / "reject.txt").exists()
            and rej_undo_entry.get("tool") == "undo" and rej_undo_entry.get("undoes") == rej_ch.get("id"),
            {"status": st_ru, "change": rej_ch, "undo": undo_rej.get("undone")})
+        # Pass 102: a rejected pending change drops its snapshots and adds no empty undo snapshots.
+        rej_snaps_gone = (not (change_dir / f"{rej_ch.get('id')}.before").exists()
+                          and not (change_dir / f"{rej_ch.get('id')}.after").exists()
+                          and not (change_dir / f"{rej_undo_entry.get('id')}.before").exists()
+                          and not (change_dir / f"{rej_undo_entry.get('id')}.after").exists())
+        ck(checks, "rejected_change_drops_snapshots",
+           rej_snaps_gone and rej_undo_entry.get("snapshots") is False,
+           {"undo_entry": rej_undo_entry, "gone": rej_snaps_gone})
+        st_ru2, undo_rej2 = c.post("/api/coding/changes/undo", {"id": pid, "change_id": rej_ch.get("id")})
+        ck(checks, "reject_twice_refused",
+           st_ru2 == 400 and "already undone" in (undo_rej2.get("error") or ""), undo_rej2)
         (proj_dir / "gate" / "move.txt").write_text("move me\n", encoding="utf-8")
         FakeModel.script = [
             {"tool_calls": [{"name": "rename_file", "args": {"path": "gate/move.txt", "new_path": "gate/moved.txt"}},
@@ -958,10 +1006,14 @@ def main():
             {"content": "New chat waits again."},
         ]
         st, rep_scope = c.post("/api/coding/chat", {"project_id": pid, "message": "Other chat write",
-                                                    "model": "bubba-4b-coding", "tool": "auto"})
+                                                    "model": "bubba-4b-coding", "tool": "auto",
+                                                    "acceptance": "ask_once", "thinking": "medium"})
         scope_ch = (rep_scope.get("changes") or [{}])[0]
         ck(checks, "ask_once_approval_is_chat_scoped",
-           st == 200 and rep_scope.get("acceptance") == "ask" and scope_ch.get("applied") is False
+           st == 200 and rep_scope.get("acceptance") == "ask_once"
+           and rep_scope.get("chat_id") != chat_once
+           and scope_ch.get("action") == "create" and scope_ch.get("applied") is False
+           and scope_ch.get("state") == "pending"
            and not (proj_dir / "once" / "other.txt").exists(), scope_ch)
 
         # ---------- auto mode: rename and delete apply at once and Undo restores them ----------

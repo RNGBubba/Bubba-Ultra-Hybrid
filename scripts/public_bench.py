@@ -44,15 +44,22 @@ CONFIG_LABELS = {"full_stack": "Full BubbaAI stack", "model_only": "Model only"}
 # same colour on every chart on the page (single benchmark view, All view,
 # legend and saved run list). Published bars are solid; Bubba bars are hatched
 # in the same colour so the two are always told apart without neon or a library.
+# Pass 102: each entry is a CSS variable name; light and dark values live in
+# website/styles.css so the bars stay readable in both themes.
 BENCH_COLORS = {
-    "gpqa_diamond": "#2f5d50", "mmlu_pro": "#b5532e", "mmlu_redux": "#3c5f8a",
-    "supergpqa": "#7a4f8f", "ifeval": "#a67c1a", "hmmt_feb_2025": "#2d7f80",
-    "hmmt_nov_2025": "#8a5a3a", "aa_lcr": "#55606b", "longbench_v2": "#6b7f3a",
-    "ifbench": "#9a4a6a", "multichallenge": "#4b6ea8", "livecodebench_v6": "#4f7a52",
-    "ojbench": "#8a6a2f", "bfcl_v4": "#5d5a8c", "tau2_bench": "#a0563f",
-    "hle": "#6a5a4a", "swe_bench_verified": "#3f7466", "terminal_bench_2_1": "#7c5a72",
+    "gpqa_diamond": "var(--bench-gpqa-diamond)", "mmlu_pro": "var(--bench-mmlu-pro)",
+    "mmlu_redux": "var(--bench-mmlu-redux)", "supergpqa": "var(--bench-supergpqa)",
+    "ifeval": "var(--bench-ifeval)", "hmmt_feb_2025": "var(--bench-hmmt-feb-2025)",
+    "hmmt_nov_2025": "var(--bench-hmmt-nov-2025)", "aa_lcr": "var(--bench-aa-lcr)",
+    "longbench_v2": "var(--bench-longbench-v2)", "ifbench": "var(--bench-ifbench)",
+    "multichallenge": "var(--bench-multichallenge)",
+    "livecodebench_v6": "var(--bench-livecodebench-v6)",
+    "ojbench": "var(--bench-ojbench)", "bfcl_v4": "var(--bench-bfcl-v4)",
+    "tau2_bench": "var(--bench-tau2-bench)", "hle": "var(--bench-hle)",
+    "swe_bench_verified": "var(--bench-swe-bench-verified)",
+    "terminal_bench_2_1": "var(--bench-terminal-bench-2-1)",
 }
-DEFAULT_BENCH_COLOR = "#5a564a"
+DEFAULT_BENCH_COLOR = "var(--bench-default)"
 
 
 def bench_color(bench_id):

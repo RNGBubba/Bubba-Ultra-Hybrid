@@ -1737,7 +1737,7 @@ class BenchmarkService:
                 else:
                     ft_busy = self._finetune_busy()
                     if not ft_busy:
-                        self._active.add(owner)
+                        # Pass 102: _active holds benchmark run ids only; the owner goes in _active_gpu.
                         self._active_gpu.add(owner)
                         return True, ""
                     why = ft_busy
@@ -1748,7 +1748,7 @@ class BenchmarkService:
     def release_service_lock(self, owner):
         """Pass 100b: release the shared GPU/service lock taken by acquire_service_lock."""
         with self._active_cond:
-            self._active.discard(owner)
+            # Pass 102: only _active_gpu holds the owner; _active is benchmark run ids only.
             self._active_gpu.discard(owner)
             self._active_cond.notify_all()
 
@@ -1851,8 +1851,9 @@ class BenchmarkService:
         with self._active_cond:
             active = sorted(self._active_gpu)
         for rid in active:
-            base_reasons.append(f"benchmark run {rid} is already using the GPU. "
-                                "Next step: wait for it to finish or stop it on the Benchmarks tab, then try again.")
+            base_reasons.append(("coding mission " + rid.split(":", 1)[1] if rid.startswith("coding-mission:") else "benchmark run " + rid)
+                                + " is already using the GPU. Next step: wait for it to finish or stop it on the "
+                                + ("Coding tab" if rid.startswith("coding-mission:") else "Benchmarks tab") + ", then try again.")
 
         def dedupe(items):
             seen = set()

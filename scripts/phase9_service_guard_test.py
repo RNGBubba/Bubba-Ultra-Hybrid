@@ -2195,11 +2195,22 @@ def pb75_guard_public_bench_unit_checks(checks):
     import public_bench as pb
     import benchmark_service as bm
 
-    # One fixed colour per benchmark, readable hex colours, a stable fallback for unknown ids.
+    # One fixed colour per benchmark, CSS variables defined in both themes, stable fallback for unknown ids.
     cols = list(pb.BENCH_COLORS.values())
+    import re as _re
+    css_txt = (bp.ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+    def _theme_block(marker):
+        i = css_txt.find(marker)
+        j = css_txt.find("{", i)
+        k = css_txt.find("}", j)
+        return css_txt[j + 1:k] if i >= 0 and j >= 0 and k >= 0 else ""
+    light_blk = _theme_block(":root {")
+    dark_blk = _theme_block(':root[data-theme="dark"]')
+    var_names = [_re.fullmatch(r"var\((--[a-z0-9-]+)\)", c).group(1) if _re.fullmatch(r"var\((--[a-z0-9-]+)\)", c) else ""
+                 for c in cols + [pb.DEFAULT_BENCH_COLOR]]
     checks["pb75_guard_all_chart_colors_and_labels"] = (
         len(pb.BENCH_COLORS) == 18 and len(set(cols)) == 18
-        and all(isinstance(c, str) and len(c) == 7 and c.startswith("#") for c in cols)
+        and all(v and (v + ":") in light_blk and (v + ":") in dark_blk for v in var_names)
         and all(pb.bench_color(b["id"]) == pb.BENCH_COLORS[b["id"]] for b in pb.BENCHMARKS)
         and pb.bench_color("not-a-benchmark") == pb.DEFAULT_BENCH_COLOR
         and pb.bench_color("gpqa_diamond") == pb.bench_color("gpqa_diamond"))

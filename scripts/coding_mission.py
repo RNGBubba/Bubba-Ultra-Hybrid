@@ -44,6 +44,11 @@ def _now_iso():
     return datetime.now().isoformat(timespec="seconds")
 
 
+def _now_iso_us():
+    # Pass 102: microsecond timestamps keep same-second missions in true order.
+    return datetime.now().isoformat(timespec="microseconds")
+
+
 def _atomic_write_json(path, obj):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,7 +170,8 @@ class CodingMissionService:
         return self._proj_dir(pid) / f"{mid}.checkpoint.json"
 
     def _read_record(self, pid, mid):
-        if not isinstance(mid, str) or not mid.strip() or "/" in mid or "\\" in mid:
+        if (not isinstance(mid, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", mid)
+                or ".." in mid):
             raise ValueError("mission_id is not valid")
         rec = _read_json(self._record_path(pid, mid))
         if not isinstance(rec, dict) or rec.get("id") != mid:
@@ -189,6 +195,8 @@ class CodingMissionService:
                 rec = _read_json(path)
                 if isinstance(rec, dict) and rec.get("id") and rec.get("project_id"):
                     out.append(rec)
+                elif rec is None:
+                    self._log(f"mission record is unreadable and was skipped: {path}")
         return out
 
     def _project_records(self, pid):
@@ -202,6 +210,8 @@ class CodingMissionService:
             rec = _read_json(path)
             if isinstance(rec, dict) and rec.get("id") and rec.get("project_id") == pid:
                 out.append(rec)
+            elif rec is None:
+                self._log(f"mission record is unreadable and was skipped: {path}")
         out.sort(key=lambda r: (r.get("created") or "", r.get("id") or ""))
         return out
 
@@ -368,7 +378,7 @@ class CodingMissionService:
             mid = f"m-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
             rec = {
                 "id": mid, "project_id": pid, "goal": goal, "plan": [], "current": -1,
-                "status": "queued", "created": _now_iso(), "updated": _now_iso(),
+                "status": "queued", "created": _now_iso_us(), "updated": _now_iso(),
                 "model": model, "thinking": thinking, "acceptance": acceptance,
                 "counters": {"rounds_used": 0, "wall_time_s": 0.0, "actions_applied": 0},
                 "steps_used": 0, "resume_prompt": "", "pending_changes": [],
@@ -496,6 +506,22 @@ class CodingMissionService:
                     except Exception:
                         pass
                 cleared += 1
+            # Pass 102: an unreadable mission record can still be cleared.
+            pdir = self._proj_dir(pid)
+            if pdir.is_dir():
+                for path in sorted(pdir.glob("*.json")):
+                    if path.name.endswith(".checkpoint.json"):
+                        continue
+                    if _read_json(path) is None:
+                        mid_bad = path.name[:-5]
+                        for extra in (path, self._events_path(pid, mid_bad),
+                                      self._checkpoint_path(pid, mid_bad)):
+                            try:
+                                if extra.is_file():
+                                    extra.unlink()
+                            except Exception:
+                                pass
+                        cleared += 1
             return {"ok": True, "project_id": pid, "cleared": cleared, "kept_active": kept,
                     "note": "Finished mission records, logs and checkpoints were cleared; active missions stay."}
 
@@ -554,9 +580,19 @@ class CodingMissionService:
             return 0.0
         return max(0.1, min(self.call_timeout_s, left))
 
-    def _chat(self, body, timeout_s):
+    def _chat(self, body, timeout_s, deadline_ts=None):
         body = dict(body)
+        if deadline_ts is not None:
+            body["deadline_ts"] = deadline_ts
         return self.chat_fn(body, timeout_override=timeout_s)
+
+    def _budget_error(self, pid, mid, e, step_index=None):
+        """Fail with the budget line when a model call ran past the mission wall-time budget."""
+        self._fail(pid, mid,
+                   f"Time budget reached: the mission used its full wall-time budget "
+                   f"({self.max_seconds:.0f} s) and stopped. Completed work is kept; "
+                   "press Resume to carry on from the last checkpoint.", typ="budget", step_index=step_index)
+        return "failed"
 
     def _add_model_result(self, pid, mid, step_index, res, elapsed_s):
         """Add one chat reply's rounds and wall time to the record (and step when given)."""
@@ -667,6 +703,20 @@ class CodingMissionService:
             self._write_record(rec)
             return rec
 
+    def _mark_done(self, pid, mid):
+        with self._lock:
+            rec = self._read_record(pid, mid)
+            rec["status"] = "done"
+            rec["pause_requested"] = False
+            rec["pending_changes"] = []
+            self._append_event(rec, "verified_done",
+                               f"verified done: the check step passed for goal: {rec['goal'][:200]}")
+            self._append_event(rec, "done",
+                               f"Mission done: the check step passed after {rec.get('steps_used', 0)} step(s). "
+                               "Done was set by the passing check, not by a model claim.")
+            self._write_record(rec)
+            return rec
+
     def _pause_now(self, pid, mid):
         with self._lock:
             rec = self._read_record(pid, mid)
@@ -719,6 +769,8 @@ class CodingMissionService:
                 except Exception:
                     ch = None
                 if ch is None:
+                    # Pass 102: a change id that cannot be read counts as rejected, never hangs the wait.
+                    rejected += 1
                     continue
                 state = ch.get("state")
                 if state == "pending" and ch.get("applied") is False:
@@ -806,8 +858,11 @@ class CodingMissionService:
                     res = self._chat({"project_id": pid, "message": self._plan_prompt(rec),
                                       "model": rec["model"], "tool": "auto", "read_only": True,
                                       "thinking": "low", "acceptance": "auto", "chat_id": rec["chat_id"],
-                                      "history": []}, timeout)
+                                      "history": []}, timeout, time.time() + max(0.0, self._time_left(rec)))
                 except Exception as e:
+                    if "Time budget reached" in str(e):
+                        self._budget_error(pid, mid, e)
+                        return
                     self._fail(pid, mid, f"Planning failed: {type(e).__name__}: {e}")
                     return
                 elapsed = time.perf_counter() - t0
@@ -840,6 +895,11 @@ class CodingMissionService:
                 plan = rec.get("plan") or []
                 idx = int(rec.get("current", -1)) + 1
                 if idx >= len(plan):
+                    last = plan[-1] if plan else None
+                    if isinstance(last, dict) and last.get("kind") == "check" and last.get("state") == "done":
+                        # Paused after the final check passed; the next resume marks it done.
+                        self._mark_done(pid, mid)
+                        return
                     self._fail(pid, mid, "The plan ended without a passing check step, so the mission is not marked done.")
                     return
                 used = int(rec.get("steps_used", 0))
@@ -847,6 +907,13 @@ class CodingMissionService:
                     self._fail(pid, mid,
                                f"Hard cap reached: {used} steps used (hard cap {self.hard_cap}). "
                                "The mission stopped; done work is kept.", typ="budget")
+                    return
+                step_limit = min(self.hard_cap, self.soft_cap + self.extra_steps)
+                if used >= step_limit:
+                    self._fail(pid, mid,
+                               f"Step cap reached: {used} steps used (soft cap {self.soft_cap} plus "
+                               f"{self.extra_steps} extra steps). The mission stopped; done work is kept.",
+                               typ="budget")
                     return
                 if used >= self.soft_cap and not rec.get("soft_noted"):
                     extra = max(0, min(self.hard_cap, self.soft_cap + self.extra_steps) - self.soft_cap)
@@ -864,16 +931,10 @@ class CodingMissionService:
                         return
                     # done only when the final check step passes
                     if idx == len(plan) - 1:
-                        with self._lock:
-                            rec = self._read_record(pid, mid)
-                            rec["status"] = "done"
-                            rec["pending_changes"] = []
-                            self._append_event(rec, "verified_done",
-                                               f"verified done: the check step passed for goal: {rec['goal'][:200]}")
-                            self._append_event(rec, "done",
-                                               f"Mission done: the check step passed after {rec.get('steps_used', 0)} step(s). "
-                                               "Done was set by the passing check, not by a model claim.")
-                            self._write_record(rec)
+                        # Pass 102: a Stop or Pause pressed during the final check still counts.
+                        if self._handle_control(pid, mid, self._boundary_control(pid, mid)):
+                            return
+                        self._mark_done(pid, mid)
                         return
                     continue
 
@@ -928,8 +989,11 @@ class CodingMissionService:
             res = self._chat({"project_id": pid, "message": self._work_prompt(rec, idx, step),
                               "model": rec["model"], "tool": "auto",
                               "thinking": rec["thinking"], "acceptance": rec["acceptance"],
-                              "chat_id": rec["chat_id"], "history": []}, timeout)
+                              "chat_id": rec["chat_id"], "history": []}, timeout,
+                             time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:
+            if "Time budget reached" in str(e):
+                return self._budget_error(pid, mid, e, step_index=idx)
             self._fail(pid, mid, f"Step {idx + 1} model call failed: {type(e).__name__}: {e}",
                        step_index=idx)
             return "failed"
@@ -956,8 +1020,8 @@ class CodingMissionService:
                 r["pending_changes"] = pending
                 r["status"] = "waiting_user"
                 r["resume_prompt"] = self._build_resume_prompt(r)
-                self._write_checkpoint(r, {"step": idx + 1, "title": step["title"],
-                                           "summary": summary, "waiting_user": True})
+                # Pass 102: keep the last passing check's state; the waiting summary lives in the step note.
+                self._write_checkpoint(r, r.get("last_good_state") or {})
             self._update(pid, mid, wait_prep, event=(
                 "waiting_user",
                 f"Waiting for you: {len(pending)} change(s) in the Change log need Keep or Undo "
@@ -982,8 +1046,11 @@ class CodingMissionService:
             vres = self._chat({"project_id": pid, "message": self._check_prompt(rec, step, summary, final=False),
                                "model": rec["model"], "tool": "auto", "read_only": True,
                                "thinking": rec["thinking"], "acceptance": "auto",
-                               "chat_id": rec["chat_id"], "history": []}, timeout)
+                               "chat_id": rec["chat_id"], "history": []}, timeout,
+                              time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:
+            if "Time budget reached" in str(e):
+                return self._budget_error(pid, mid, e, step_index=idx)
             self._fail(pid, mid, f"Step {idx + 1} check call failed: {type(e).__name__}: {e}",
                        step_index=idx)
             return "failed"
@@ -1021,8 +1088,12 @@ class CodingMissionService:
             res = self._chat({"project_id": pid, "message": self._check_prompt(rec, step, summary, final=True),
                               "model": rec["model"], "tool": "auto", "read_only": True,
                               "thinking": rec["thinking"], "acceptance": "auto",
-                              "chat_id": rec["chat_id"], "history": []}, timeout)
+                              "chat_id": rec["chat_id"], "history": []}, timeout,
+                             time.time() + max(0.0, self._time_left(rec)))
         except Exception as e:
+            if "Time budget reached" in str(e):
+                self._budget_error(pid, mid, e, step_index=idx)
+                return False
             self._fail(pid, mid, f"Check step model call failed: {type(e).__name__}: {e}", step_index=idx)
             return False
         elapsed = time.perf_counter() - t0
