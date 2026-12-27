@@ -1,5 +1,5 @@
 {
-  "_comment": "Coding workspace limits (pass 99b). Change every byte-size, entry-count and timeout number for the Coding tab here: scripts/coding_workspace.py loads this file at start. A value of 0 means NO LIMIT (the shipped default for file, tree, search and snapshot sizes). maxBodyBytes is the JSON request body limit for the coding write routes (/api/coding/write and /api/coding/memory), and writeRouteTimeoutS is their handler timeout; other website routes keep the website.json request_timeout_s. modelReadWindowLines is the default number of lines one paged model read_file call returns. minFreeBytesReserve is the free disk space kept free on the target drive before a write is refused.",
+  "_comment": "Coding workspace limits and chat modes (pass 99b + 100a). Change every byte-size, entry-count and timeout number for the Coding tab here: scripts/coding_workspace.py loads this file at start. A value of 0 means NO LIMIT (the shipped default for file, tree, search and snapshot sizes). maxBodyBytes is the JSON request body limit for the coding write routes (/api/coding/write and /api/coding/memory), and writeRouteTimeoutS is their handler timeout; other website routes keep the website.json request_timeout_s. modelReadWindowLines is the default number of lines one paged model read_file call returns. minFreeBytesReserve is the free disk space kept free on the target drive before a write is refused. Pass 100a: defaultAcceptanceMode is the approval mode for a new coding chat: ask (user approval needed every time), ask_once (user approval needed once per action type in that chat) or auto (autonomous mode, auto approval). The choice is saved in the chat. defaultThinkingMode is the thinking tier for a new coding chat. thinkingTiers sets, per tier, the tool rounds, maxTokens per model round, how many chat history messages the model sees, the memory search width (k and candidate_k) and the graph search width (k and hops). selfCheck adds one short self check before the reply; reviewPass adds a review pass that checks the work against the request; memoryAndGraph turns on memory and graph search together for an auto tools pick; ourStackOnly limits a tier to our own stack endpoint (Bubba falls back to Ultra on any other endpoint and says so).",
   "maxReadBytes": 0,
   "maxWriteBytes": 0,
   "maxContentFileBytes": 0,
@@ -14,5 +14,69 @@
   "modelListMaxEntries": 0,
   "maxBodyBytes": 2147483648,
   "writeRouteTimeoutS": 3600,
-  "minFreeBytesReserve": 16777216
+  "minFreeBytesReserve": 16777216,
+  "defaultAcceptanceMode": "ask",
+  "defaultThinkingMode": "medium",
+  "thinkingTiers": {
+    "low": {
+      "rounds": 2,
+      "maxTokens": 512,
+      "historyMessages": 4,
+      "memoryWidth": 3,
+      "graphWidth": 2,
+      "graphHops": 1,
+      "selfCheck": false,
+      "reviewPass": false,
+      "memoryAndGraph": false,
+      "ourStackOnly": false
+    },
+    "medium": {
+      "rounds": 4,
+      "maxTokens": 1024,
+      "historyMessages": 8,
+      "memoryWidth": 5,
+      "graphWidth": 3,
+      "graphHops": 1,
+      "selfCheck": false,
+      "reviewPass": false,
+      "memoryAndGraph": false,
+      "ourStackOnly": false
+    },
+    "high": {
+      "rounds": 6,
+      "maxTokens": 1536,
+      "historyMessages": 12,
+      "memoryWidth": 8,
+      "graphWidth": 4,
+      "graphHops": 2,
+      "selfCheck": false,
+      "reviewPass": false,
+      "memoryAndGraph": false,
+      "ourStackOnly": false
+    },
+    "ultra": {
+      "rounds": 10,
+      "maxTokens": 2048,
+      "historyMessages": 16,
+      "memoryWidth": 10,
+      "graphWidth": 5,
+      "graphHops": 2,
+      "selfCheck": true,
+      "reviewPass": false,
+      "memoryAndGraph": true,
+      "ourStackOnly": false
+    },
+    "bubba": {
+      "rounds": 16,
+      "maxTokens": 4096,
+      "historyMessages": 20,
+      "memoryWidth": 12,
+      "graphWidth": 5,
+      "graphHops": 3,
+      "selfCheck": true,
+      "reviewPass": true,
+      "memoryAndGraph": true,
+      "ourStackOnly": true
+    }
+  }
 }

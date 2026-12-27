@@ -2726,6 +2726,9 @@ class WebsiteService:
 
     # ---------- coding chat (pass 99) ----------
 
+    # Pass 100a: "our own stack endpoint" means loopback on the stack llama-swap port (8080).
+    own_stack_ports = frozenset({8080})
+
     def _coding_chat_path(self, pid):
         return self.data_dir / "coding" / "chat" / f"{pid}.jsonl"
 
@@ -2764,6 +2767,41 @@ class WebsiteService:
             elif rec.get("type") == "unpin":
                 pin = None
         return pin
+
+    def _coding_settings_from(self, recs, chat_id):
+        """Latest saved approval and thinking choices for one chat (pass 100a)."""
+        acceptance, thinking = cw.DEFAULT_ACCEPTANCE_MODE, cw.DEFAULT_THINKING_MODE
+        for rec in recs:
+            if rec.get("type") == "settings" and rec.get("chat_id") == chat_id:
+                if rec.get("acceptance") in cw.ACCEPTANCE_MODES:
+                    acceptance = rec["acceptance"]
+                if rec.get("thinking") in cw.THINKING_TIERS:
+                    thinking = rec["thinking"]
+        return {"acceptance": acceptance, "thinking": thinking}
+
+    def _normalize_acceptance(self, value):
+        if isinstance(value, str):
+            key = value.strip().lower().replace("-", "_")
+            if key in cw.ACCEPTANCE_MODES:
+                return key
+        raise ValueError("acceptance must be one of: " + ", ".join(cw.ACCEPTANCE_MODES))
+
+    def _normalize_thinking(self, value):
+        if isinstance(value, str):
+            key = value.strip().lower()
+            if key in cw.THINKING_TIERS:
+                return key
+        raise ValueError("thinking must be one of: " + ", ".join(cw.THINKING_TIERS))
+
+    def is_our_stack_endpoint(self):
+        """True only for the local stack llama-swap front door on our own stack port."""
+        try:
+            parts = urlsplit(str(self.upstreams.get("llama_swap") or ""))
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            return False
+        return (parts.scheme == "http" and (parts.hostname or "") in ("127.0.0.1", "localhost")
+                and port in self.own_stack_ports)
 
     def get_coding_chat(self, pid, chat_id=None):
         """Coding chat messages for one project: newest chat, or ?chat_id=."""
@@ -2804,8 +2842,15 @@ class WebsiteService:
                     item["content"] = rec.get("reply") or ""
                     item["vote"] = active.get(str(rec.get("message_id")))
                     messages.append(item)
+        settings = (self._coding_settings_from(recs, cid) if cid else
+                    {"acceptance": cw.DEFAULT_ACCEPTANCE_MODE, "thinking": cw.DEFAULT_THINKING_MODE})
         return {"ok": True, "project_id": pid, "chat_id": cid, "messages": messages,
-                "auto_pin": self._coding_pin_from(recs, cid) if cid else None, "votes": active}
+                "auto_pin": self._coding_pin_from(recs, cid) if cid else None, "votes": active,
+                "acceptance": settings["acceptance"], "thinking": settings["thinking"],
+                "defaults": {"acceptance": cw.DEFAULT_ACCEPTANCE_MODE,
+                             "thinking": cw.DEFAULT_THINKING_MODE},
+                "acceptance_modes": list(cw.ACCEPTANCE_MODES),
+                "thinking_modes": list(cw.THINKING_TIERS)}
 
     def auto_route_coding(self, pid, project_name, chat_id, history):
         """Auto for coding chat: project work always uses the coding role (one pin per chat)."""
@@ -2869,6 +2914,22 @@ class WebsiteService:
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
         chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
+        # Pass 100a: approval mode and thinking tier (request value, else saved chat choice, else config default).
+        stored = self._coding_settings_from(self._read_coding_chat_records(pid), chat_id)
+        acceptance = (self._normalize_acceptance(body.get("acceptance"))
+                      if body.get("acceptance") not in (None, "") else stored["acceptance"])
+        thinking_requested = (self._normalize_thinking(body.get("thinking"))
+                              if body.get("thinking") not in (None, "") else stored["thinking"])
+        thinking_mode = thinking_requested
+        thinking_fallback = False
+        thinking_note = ""
+        if cw.THINKING_TIERS[thinking_requested].get("ourStackOnly") and not self.is_our_stack_endpoint():
+            thinking_mode = "ultra"
+            thinking_fallback = True
+            thinking_note = "Bubba thinking needs our own stack endpoint, so Ultra was used."
+        tier = cw.thinking_tier(thinking_mode)
+        self._append_coding_chat_record(pid, {"type": "settings", "created": iso_now(), "chat_id": chat_id,
+                                              "acceptance": acceptance, "thinking": thinking_requested})
         model_in = body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else "auto"
         if model_requested != "auto" and model_requested not in self.chat_models:
@@ -2884,7 +2945,8 @@ class WebsiteService:
                 content = item.get("content")
                 if role in ("user", "assistant") and isinstance(content, str) and content.strip():
                     history.append({"role": role, "content": clip(content.strip(), 4000)})
-        history = history[-self.max_history:] if self.max_history > 0 else []
+        hist_n = int(tier["historyMessages"])
+        history = history[-hist_n:] if hist_n > 0 else history
 
         sel = self.select_tools(body, message)
         raw_tool = body.get("tool")
@@ -2926,21 +2988,32 @@ class WebsiteService:
         route_model = model
 
         key = None if tools_off else sel["selected"]
+        service_keys = [key] if key else []
+        tool_note = sel["note"]
+        if (tier.get("memoryAndGraph") and not tools_off and isinstance(raw_tool, str)
+                and raw_tool.strip().lower() == "auto"):
+            service_keys = ["memory", "graph"]
+            tool_note = "memory and graph both on for this thinking tier"
+            if sel.get("note"):
+                tool_note = sel["note"] + "; " + tool_note
         tools = []
         service_paths = {}
         file_tool_names = set()
         if not tools_off:
             tools = [json.loads(json.dumps(t)) for t in cw.FILE_TOOLS]
             file_tool_names = set(cw.FILE_TOOL_NAMES)
-        if key:
-            service_schemas = self.tool_schemas(key)
-            service_base = self.upstreams[key]
+        for skey in service_keys:
+            service_schemas = self.tool_schemas(skey)
+            service_base = self.upstreams[skey]
             for t in service_schemas:
                 name = t["function"]["name"]
-                if name in file_tool_names:
+                if name in file_tool_names or name in service_paths:
                     continue
                 tools.append(t)
                 service_paths[name] = service_base + "/tools/" + name
+        tool_service_out = None
+        if service_keys:
+            tool_service_out = service_keys[0] if len(service_keys) == 1 else "+".join(service_keys)
         attached = [((t.get("function") or {}).get("name")) for t in tools]
         context_text = self._coding_context_text(context)
         system_prompt = CODING_SYSTEM_PROMPT
@@ -2966,13 +3039,13 @@ class WebsiteService:
         max_rounds_reached = False
         model_url = self.upstreams["llama_swap"] + "/v1/chat/completions"
         session = f"coding-{pid}-{ts_tag}"
-        for r in range(1, self.max_tool_rounds + 1):
+        for r in range(1, int(tier["rounds"]) + 1):
             payload = {
                 "model": model,
                 "messages": messages,
                 "temperature": 0,
                 "seed": 42,
-                "max_tokens": self.max_tokens,
+                "max_tokens": int(tier["maxTokens"]),
                 "cache_prompt": self.cache_prompt,
                 "chat_template_kwargs": {"enable_thinking": False},
             }
@@ -3039,7 +3112,8 @@ class WebsiteService:
                 call_id = tc.get("id") or f"call_{r}_{i}"
                 t_tool = time.perf_counter()
                 if name in file_tool_names:
-                    tool_result = self.coding.run_file_tool(pid, name, args, chat_id, assistant_message_id)
+                    tool_result = self.coding.run_file_tool(pid, name, args, chat_id, assistant_message_id,
+                                                            acceptance)
                     if not isinstance(tool_result, dict):
                         tool_result = {"ok": False, "error": "tool returned no result"}
                     ok = tool_result.get("ok") is True
@@ -3059,20 +3133,28 @@ class WebsiteService:
                              f"path={tool_result.get('path')} bytes_before={tool_result.get('bytes_before')} "
                              f"bytes_after={tool_result.get('bytes_after')} ok={ok}")
                 elif name in service_paths:
-                    tr = http_json("POST", service_paths[name], args,
-                                   timeout=180 if key == "memory" else 60)
+                    # Pass 100a: the thinking tier sets the search width when the model did not pick its own.
+                    call_args = dict(args)
+                    if name == "memory_search":
+                        call_args.setdefault("k", int(tier["memoryWidth"]))
+                        call_args.setdefault("candidate_k", min(50, max(1, int(tier["memoryWidth"]) * 2)))
+                    elif name == "graph_search":
+                        call_args.setdefault("k", int(tier["graphWidth"]))
+                        call_args.setdefault("hops", int(tier["graphHops"]))
+                    tr = http_json("POST", service_paths[name], call_args,
+                                   timeout=180 if name.startswith("memory_") else 60)
                     if tr["status"] is None:
                         tool_result = {"ok": False, "error": f"tool service did not answer: {tr['error']}"}
                     else:
                         tool_result = tr["body"]
                     ok = isinstance(tool_result, dict) and tool_result.get("ok") is True
-                    ev = {"round": r, "name": name, "arguments": args, "http_status": tr["status"],
+                    ev = {"round": r, "name": name, "arguments": call_args, "http_status": tr["status"],
                           "elapsed_s": round(tr["elapsed_ms"] / 1000, 3),
                           "ok": ok if isinstance(tool_result, dict) else None,
                           "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
                     if ok:
                         try:
-                            collect_reply_details(reply_details, name, args, tool_result)
+                            collect_reply_details(reply_details, name, call_args, tool_result)
                         except Exception as e:
                             self.log(f"coding chat reply_details error tool={name}: {type(e).__name__}: {e}")
                     else:
@@ -3096,8 +3178,54 @@ class WebsiteService:
             if not final_content:
                 final_content = "I stopped after the maximum number of tool rounds without a final answer."
 
+        # Pass 100a: Ultra gets one short self check; Bubba gets a review pass checked against the request.
+        check_info = None
+        if tier.get("reviewPass") or tier.get("selfCheck"):
+            check_kind = "review_pass" if tier.get("reviewPass") else "self_check"
+            if check_kind == "review_pass":
+                check_prompt = ("Review pass: check your work against the user's request and the project. "
+                                "Look for missing files, wrong paths or claims you cannot support. "
+                                "Then write the final answer only.")
+            else:
+                check_prompt = ("Self check: read the user's request and your draft answer above. "
+                                "Fix mistakes or missing parts, then write the final answer only.")
+            check_payload = {
+                "model": model,
+                "messages": messages + [{"role": "assistant", "content": final_content or ""},
+                                        {"role": "user", "content": check_prompt}],
+                "temperature": 0, "seed": 42,
+                "max_tokens": min(int(tier["maxTokens"]), 1024 if check_kind == "review_pass" else 512),
+                "cache_prompt": self.cache_prompt,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            t_check = time.perf_counter()
+            cres = http_json("POST", model_url, check_payload, timeout=self.chat_timeout_s, headers=hd)
+            if cres["status"] is None:
+                raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} ({cres['error']})")
+            if cres["status"] == 401:
+                raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                                   + sa.KEY_NEXT_STEP)
+            if cres["status"] != 200 or not isinstance(cres["body"], dict):
+                raise UpstreamError(f"llama-swap returned HTTP {cres['status']}: {clip(cres['body'], 400)}")
+            cchoice = (cres["body"].get("choices") or [{}])[0]
+            cmsg = cchoice.get("message") or {}
+            ctext = (cmsg.get("content") or "").strip()
+            cusage = cres["body"].get("usage") or {}
+            for k in usage_total:
+                if isinstance(cusage.get(k), (int, float)):
+                    usage_total[k] += int(cusage[k])
+            check_info = {"ran": True, "kind": check_kind, "used": bool(ctext), "chars": len(ctext),
+                          "elapsed_s": round(time.perf_counter() - t_check, 3),
+                          "finish_reason": cchoice.get("finish_reason"), "usage": cusage}
+            if ctext:
+                final_content = ctext
+
         elapsed = round(time.perf_counter() - t0, 3)
         changes = [c for c in (self.coding.change_public(pid, cid) for cid in change_ids) if c]
+        thinking_budget = {"rounds": int(tier["rounds"]), "maxTokens": int(tier["maxTokens"]),
+                           "historyMessages": int(tier["historyMessages"]),
+                           "memoryWidth": int(tier["memoryWidth"]), "graphWidth": int(tier["graphWidth"]),
+                           "graphHops": int(tier["graphHops"])}
         out = {
             "ok": True, "reply": final_content or "", "model": route_model, "tab": "coding",
             "project_id": pid, "chat_id": chat_id, "user_message_id": user_message_id,
@@ -3105,14 +3233,18 @@ class WebsiteService:
             "route_model": route_model, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback,
             "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid), chat_id),
-            "tool_requested": sel["requested"], "tool_service": key, "tool_note": sel["note"],
+            "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
             "file_tools_attached": [n for n in attached if n in file_tool_names],
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
             "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
             "changes": changes, "notices": notices, "context": context,
             "elapsed_s": elapsed, "thinking": False, "cache_prompt": self.cache_prompt,
-            "max_tokens": self.max_tokens, "max_tool_rounds": self.max_tool_rounds,
+            "acceptance": acceptance, "thinking_mode": thinking_mode,
+            "thinking_requested": thinking_requested, "thinking_fallback": thinking_fallback,
+            "thinking_note": thinking_note, "thinking_budget": thinking_budget,
+            "self_check": check_info, "review_pass": bool(tier.get("reviewPass")),
+            "max_tokens": int(tier["maxTokens"]), "max_tool_rounds": int(tier["rounds"]),
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": now_str(), "sampling": {"temperature": 0, "seed": 42},
             "reply_details": reply_details,
@@ -3122,19 +3254,25 @@ class WebsiteService:
             "message_id": assistant_message_id, "created": now_str(), "reply": out["reply"],
             "model": route_model, "model_requested": model_requested, "route_reason": route_reason,
             "route_role": route_role, "route_pinned": route_pinned, "auto_fallback": auto_fallback,
-            "tool_requested": sel["requested"], "tool_service": key, "tool_note": sel["note"],
+            "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
             "tool_call_count": len(tool_events), "max_rounds_reached": max_rounds_reached,
             "changes": changes, "notices": notices, "context": context,
-            "elapsed_s": elapsed, "thinking": False, "max_tokens": self.max_tokens,
+            "elapsed_s": elapsed, "thinking": False, "max_tokens": int(tier["maxTokens"]),
+            "acceptance": acceptance, "thinking_mode": thinking_mode,
+            "thinking_requested": thinking_requested, "thinking_fallback": thinking_fallback,
+            "thinking_note": thinking_note, "thinking_budget": thinking_budget,
+            "self_check": check_info, "review_pass": bool(tier.get("reviewPass")),
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": out["finished"], "sampling": {"temperature": 0, "seed": 42},
             "reply_details": reply_details,
         })
         self.log(f"coding chat project={pid} chat={chat_id} model={route_model} requested={model_requested} "
-                 f"tool={key or 'file-only' if not tools_off else 'none'} tools_called={[e['name'] for e in tool_events]} "
-                 f"changes={len(changes)} rounds={len(rounds)} elapsed_s={elapsed}")
+                 f"acceptance={acceptance} thinking={thinking_mode}" + (" (fallback from bubba)" if thinking_fallback else "")
+                 + f" tool={tool_service_out or ('file-only' if not tools_off else 'none')} "
+                 f"tools_called={[e['name'] for e in tool_events]} changes={len(changes)} rounds={len(rounds)} "
+                 f"elapsed_s={elapsed}")
         return out
 
     # ---------- model unload control ----------

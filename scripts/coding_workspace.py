@@ -64,11 +64,37 @@ CODING_DEFAULTS = {
     "writeRouteTimeoutS": 3600,
     "minFreeBytesReserve": 16_777_216,
 }
+# Pass 100a: approval modes and thinking tiers. These live in config/coding.json too.
+ACCEPTANCE_MODES = ("ask", "ask_once", "auto")
+DEFAULT_ACCEPTANCE_MODE = "ask"
+DEFAULT_THINKING_MODE = "medium"
+THINKING_TIER_DEFAULTS = {
+    "low": {"rounds": 2, "maxTokens": 512, "historyMessages": 4, "memoryWidth": 3, "graphWidth": 2,
+            "graphHops": 1, "selfCheck": False, "reviewPass": False, "memoryAndGraph": False,
+            "ourStackOnly": False},
+    "medium": {"rounds": 4, "maxTokens": 1024, "historyMessages": 8, "memoryWidth": 5, "graphWidth": 3,
+               "graphHops": 1, "selfCheck": False, "reviewPass": False, "memoryAndGraph": False,
+               "ourStackOnly": False},
+    "high": {"rounds": 6, "maxTokens": 1536, "historyMessages": 12, "memoryWidth": 8, "graphWidth": 4,
+             "graphHops": 2, "selfCheck": False, "reviewPass": False, "memoryAndGraph": False,
+             "ourStackOnly": False},
+    "ultra": {"rounds": 10, "maxTokens": 2048, "historyMessages": 16, "memoryWidth": 10, "graphWidth": 5,
+              "graphHops": 2, "selfCheck": True, "reviewPass": False, "memoryAndGraph": True,
+              "ourStackOnly": False},
+    "bubba": {"rounds": 16, "maxTokens": 4096, "historyMessages": 20, "memoryWidth": 12, "graphWidth": 5,
+              "graphHops": 3, "selfCheck": True, "reviewPass": True, "memoryAndGraph": True,
+              "ourStackOnly": True},
+}
+THINKING_INT_KEYS = ("rounds", "maxTokens", "historyMessages", "memoryWidth", "graphWidth", "graphHops")
+THINKING_BOOL_KEYS = ("selfCheck", "reviewPass", "memoryAndGraph", "ourStackOnly")
 
 
 def load_coding_config(path=None):
     """Read config/coding.json. Missing or bad values fall back to the defaults."""
     cfg = dict(CODING_DEFAULTS)
+    cfg["defaultAcceptanceMode"] = DEFAULT_ACCEPTANCE_MODE
+    cfg["defaultThinkingMode"] = DEFAULT_THINKING_MODE
+    cfg["thinkingTiers"] = json.loads(json.dumps(THINKING_TIER_DEFAULTS))
     cfg_path = Path(path) if path else CONFIG_PATH
     try:
         raw = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -78,6 +104,26 @@ def load_coding_config(path=None):
                 if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0:
                     continue
                 cfg[key] = int(val) if isinstance(default, int) else float(val)
+            acc = raw.get("defaultAcceptanceMode")
+            if isinstance(acc, str) and acc.strip() in ACCEPTANCE_MODES:
+                cfg["defaultAcceptanceMode"] = acc.strip()
+            th = raw.get("defaultThinkingMode")
+            if isinstance(th, str) and th.strip().lower() in THINKING_TIER_DEFAULTS:
+                cfg["defaultThinkingMode"] = th.strip().lower()
+            tiers_in = raw.get("thinkingTiers")
+            if isinstance(tiers_in, dict):
+                for tkey, tdef in THINKING_TIER_DEFAULTS.items():
+                    row = tiers_in.get(tkey)
+                    if not isinstance(row, dict):
+                        continue
+                    for k in THINKING_INT_KEYS:
+                        v = row.get(k)
+                        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                            cfg["thinkingTiers"][tkey][k] = v
+                    for k in THINKING_BOOL_KEYS:
+                        v = row.get(k)
+                        if isinstance(v, bool):
+                            cfg["thinkingTiers"][tkey][k] = v
     except Exception:
         pass
     return cfg
@@ -99,6 +145,19 @@ TOOL_LIST_MAX = CODING_CONFIG["modelListMaxEntries"]
 MAX_BODY_BYTES = CODING_CONFIG["maxBodyBytes"]
 WRITE_ROUTE_TIMEOUT_S = CODING_CONFIG["writeRouteTimeoutS"]
 MIN_FREE_BYTES_RESERVE = CODING_CONFIG["minFreeBytesReserve"]
+DEFAULT_ACCEPTANCE_MODE = CODING_CONFIG["defaultAcceptanceMode"]
+DEFAULT_THINKING_MODE = CODING_CONFIG["defaultThinkingMode"]
+THINKING_TIERS = CODING_CONFIG["thinkingTiers"]
+
+
+def thinking_tier(mode):
+    """Budget dict for one thinking tier (read from config/coding.json at import)."""
+    key = str(mode or "").strip().lower()
+    if key not in THINKING_TIERS:
+        raise ValueError("thinking must be one of: " + ", ".join(THINKING_TIERS))
+    return dict(THINKING_TIERS[key])
+
+
 MEMORY_FILENAME = "BUBBA.md"
 MEMORY_TEXT_MAX = 8_000             # memory service raw text cap
 MEMORY_FACT_MAX = 2_000             # memory service fact cap
@@ -108,7 +167,7 @@ CONTEXT_OPEN_FILE_MAX_CHARS = 12_000     # open file text put into the coding pr
 CONTEXT_SELECTION_MAX_CHARS = 4_000      # selected lines put into the coding prompt
 CONTEXT_MEMORY_MAX_CHARS = 4_000         # BUBBA.md text put into the coding prompt
 FILE_TOOL_NAMES = ("list_files", "read_file", "file_info", "search_in_file", "search_files",
-                   "write_file", "edit_file", "create_folder")
+                   "write_file", "edit_file", "create_folder", "rename_file", "delete_file")
 LIMIT_KEYS = {
     "readBytes": "maxReadBytes", "writeBytes": "maxWriteBytes",
     "contentFileBytes": "maxContentFileBytes", "treeEntries": "maxTreeEntries",
@@ -437,6 +496,19 @@ FILE_TOOLS = [
         "description": "Create a folder inside the project folder. Parent folders are made if needed.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Folder path relative to the project root."}},
+            "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "rename_file",
+        "description": "Rename or move one file or folder inside the project folder. Give the current path and the new path. The new path must not exist yet. Recorded in the Change log with Keep and Undo.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "Current file or folder path relative to the project root."},
+            "new_path": {"type": "string", "description": "New file or folder path relative to the project root."}},
+            "required": ["path", "new_path"]}}},
+    {"type": "function", "function": {
+        "name": "delete_file",
+        "description": "Delete one text file inside the project folder. Recorded in the Change log with Keep and Undo; Undo restores the whole text.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "File path relative to the project root."}},
             "required": ["path"]}}},
 ]
 
@@ -1595,7 +1667,7 @@ class CodingWorkspace:
     def _public_change(rec):
         keys = ("id", "project_id", "chat_id", "message_id", "path", "kind", "added", "removed",
                 "tool", "createdAt", "state", "beforeSize", "afterSize", "snapshots", "isFolder",
-                "isUndo", "undoes", "keptAt", "undoneAt")
+                "isUndo", "undoes", "keptAt", "undoneAt", "action", "applied", "oldPath", "appliedAt")
         return {k: rec.get(k) for k in keys}
 
     def _record_change(self, project, chat_id, message_id, rel, kind, before, after, tool, extra=None):
@@ -1625,6 +1697,9 @@ class CodingWorkspace:
             "isFolder": is_folder, "isUndo": bool((extra or {}).get("isUndo")),
             "undoes": (extra or {}).get("undoes"),
             "beforeExists": (extra or {}).get("beforeExists", kind == "modified"),
+            "action": (extra or {}).get("action"),
+            "applied": bool((extra or {}).get("applied", True)),
+            "oldPath": (extra or {}).get("oldPath"),
         }
         rows = self._read_changes(pid)
         rows.append(rec)
@@ -1671,6 +1746,93 @@ class CodingWorkspace:
             out["ok"] = True
             return out
 
+    def _action_approved(self, pid, chat_id, action):
+        """True when the user already kept a change of this action kind in this chat (ask-once mode)."""
+        if not chat_id or not action:
+            return False
+        for r in self._read_changes(pid):
+            if (r.get("chat_id") == chat_id and r.get("action") == action and r.get("state") == "kept"
+                    and r.get("applied", True) is not False and not r.get("isUndo")):
+                return True
+        return False
+
+    def _needs_approval(self, project, chat_id, action, acceptance):
+        """True when this file action must wait in the Change log as pending and not touch disk yet."""
+        if acceptance == "auto":
+            return False
+        if acceptance == "ask_once":
+            return not self._action_approved(project["id"], chat_id, action)
+        return True
+
+    def _snapshot_text(self, pid, cid, which):
+        pth = self._snapshot_path(pid, cid, which)
+        return pth.read_text(encoding="utf-8", errors="replace") if pth.is_file() else ""
+
+    def _apply_change_to_disk(self, project, rec):
+        """Apply one pending, not-yet-applied change to disk (Keep in ask or ask-once mode)."""
+        pid = project["id"]
+        action = rec.get("action") or ("make_folder" if rec.get("isFolder") else "write")
+        rel = rec.get("path") or ""
+        _lex, real, rel = self._resolve(project, rel)
+        root = self._project_root(project)
+        if action == "make_folder":
+            if real.exists():
+                if not real.is_dir():
+                    raise ValueError(f"a file now exists at this path, so the folder was not made: {rel}")
+                return
+            if not self._inside(str(real), str(root)):
+                raise ValueError(f"path is outside the project folder: {rel}")
+            real.mkdir(parents=True, exist_ok=True)
+            return
+        if action == "rename":
+            old_rel_in = rec.get("oldPath") or ""
+            _lo, old_real, old_rel = self._resolve(project, old_rel_in)
+            if not old_real.exists():
+                raise ValueError(f"the old path is gone on disk, so the rename was refused: {old_rel}")
+            if real.exists():
+                raise ValueError(f"the new path now exists on disk, so the rename was refused: {rel}")
+            if real == old_real:
+                raise ValueError(f"the new path is the same as the old path: {rel}")
+            if old_real.is_dir() and self._inside(str(real), str(old_real)):
+                raise ValueError(f"cannot move a folder inside itself: {old_rel}")
+            real.parent.mkdir(parents=True, exist_ok=True)
+            if not self._inside(str(real.parent), str(root)):
+                raise ValueError(f"path is outside the project folder: {rel}")
+            os.rename(str(old_real), str(real))
+            return
+        if action == "delete":
+            if not real.is_file():
+                raise ValueError(f"the file is missing on disk, so the delete was refused: {rel}")
+            raw = real.read_bytes()
+            if b"\x00" in raw[:8192]:
+                raise ValueError(f"the file is now binary, so the delete was refused: {rel}")
+            current = raw.decode("utf-8", errors="replace")
+            if sha256_text(current) != rec.get("beforeHash"):
+                raise ValueError(f"the file changed on disk since the model asked to delete it, so the delete was refused: {rel}")
+            real.unlink()
+            return
+        after = self._snapshot_text(pid, rec["id"], "after")
+        if rec.get("kind") == "created":
+            if real.exists():
+                raise ValueError(f"a file now exists at this path, so the change was refused: {rel}")
+        else:
+            if not real.is_file():
+                raise ValueError(f"the file is missing on disk, so the change was refused: {rel}")
+            raw = real.read_bytes()
+            if b"\x00" in raw[:8192]:
+                raise ValueError(f"the file is now binary, so the change was refused: {rel}")
+            current = raw.decode("utf-8", errors="replace")
+            if sha256_text(current) != rec.get("beforeHash"):
+                raise ValueError(f"the file changed on disk since the model asked, so the change was refused: {rel}")
+        try:
+            self._check_free_space(real, after, rel)
+        except ValueError as exc:
+            raise ValueError(str(exc))
+        if not self._inside(str(real.parent), str(root)):
+            raise ValueError(f"path is outside the project folder: {rel}")
+        real.parent.mkdir(parents=True, exist_ok=True)
+        self._atomic_write_text(real, after)
+
     def keep_change(self, body):
         """Mark one pending change (or every pending change of one message) as kept and drop snapshots."""
         if not isinstance(body, dict):
@@ -1692,6 +1854,14 @@ class CodingWorkspace:
                     if cid:
                         raise ValueError(f"change is already {rec.get('state')}, so it was not kept again")
                     continue
+                if rec.get("applied", True) is False:
+                    try:
+                        self._apply_change_to_disk(project, rec)
+                    except ValueError:
+                        self._write_changes(pid, rows)
+                        raise
+                    rec["applied"] = True
+                    rec["appliedAt"] = now_iso()
                 rec["state"] = "kept"
                 rec["keptAt"] = now_iso()
                 if rec.get("snapshots"):
@@ -1710,7 +1880,62 @@ class CodingWorkspace:
         """Undo one pending change. Returns the new undo entry; raises ValueError when refused."""
         pid = project["id"]
         rel = rec.get("path") or ""
+        action = rec.get("action") or ("make_folder" if rec.get("isFolder") else "write")
+        if rec.get("applied", True) is False:
+            # A change that never touched disk (ask mode): rejecting it changes no file.
+            rec["state"] = "undone"
+            rec["undoneAt"] = now_iso()
+            self._write_changes(pid, rows)
+            entry = self._record_change(project, rec.get("chat_id"), rec.get("message_id"), rel, rec.get("kind"),
+                                        "", "", "undo", {"folder": bool(rec.get("isFolder")), "isUndo": True,
+                                                         "undoes": rec.get("id"), "state": "undone", "action": action,
+                                                         "applied": False, "oldPath": rec.get("oldPath")})
+            return entry
         _lexical, real, rel = self._resolve(project, rel)
+        if action == "rename":
+            old_rel_in = rec.get("oldPath") or ""
+            _lo, old_real, old_rel = self._resolve(project, old_rel_in)
+            if not real.exists():
+                raise ValueError(f"the renamed path is missing on disk, so Undo was refused: {rel}")
+            if old_real.exists():
+                raise ValueError(f"the old path now exists on disk, so Undo was refused: {old_rel}")
+            if real.is_dir():
+                old_real.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(str(real), str(old_real))
+                restored = ""
+            else:
+                if not real.is_file():
+                    raise ValueError(f"the renamed path is not a file now, so Undo was refused: {rel}")
+                raw = real.read_bytes()
+                current = raw.decode("utf-8", errors="replace")
+                if sha256_text(current) != rec.get("afterHash"):
+                    raise ValueError(f"the file changed on disk since the model moved it, so Undo was refused: {rel}")
+                old_real.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(str(real), str(old_real))
+                restored = current
+            rec["state"] = "undone"
+            rec["undoneAt"] = now_iso()
+            self._write_changes(pid, rows)
+            entry = self._record_change(project, rec.get("chat_id"), rec.get("message_id"), old_rel, "renamed",
+                                        restored, restored, "undo", {"isUndo": True, "undoes": rec.get("id"),
+                                                                     "beforeExists": True, "state": "undone",
+                                                                     "action": "rename", "applied": False,
+                                                                     "oldPath": rel, "folder": bool(rec.get("isFolder"))})
+            return entry
+        if action == "delete":
+            if real.exists():
+                raise ValueError(f"a file now exists at this path, so Undo was refused: {rel}")
+            before = self._snapshot_text(pid, rec["id"], "before")
+            real.parent.mkdir(parents=True, exist_ok=True)
+            self._atomic_write_text(real, before)
+            rec["state"] = "undone"
+            rec["undoneAt"] = now_iso()
+            self._write_changes(pid, rows)
+            entry = self._record_change(project, rec.get("chat_id"), rec.get("message_id"), rel, "deleted",
+                                        "", before, "undo", {"isUndo": True, "undoes": rec.get("id"),
+                                                              "beforeExists": True, "state": "undone",
+                                                              "action": "delete", "applied": False})
+            return entry
         if rec.get("isFolder"):
             if not real.exists():
                 raise ValueError(f"the folder is already gone on disk: {rel}")
@@ -1812,8 +2037,12 @@ class CodingWorkspace:
             rec = next((r for r in self._read_changes(project["id"]) if r.get("id") == change_id), None)
             return self._public_change(rec) if rec else None
 
-    def run_file_tool(self, project_id, name, args, chat_id="", message_id=""):
-        """Run one file tool for the model. Returns a result dict with ok true or a plain error."""
+    def run_file_tool(self, project_id, name, args, chat_id="", message_id="", acceptance="auto"):
+        """Run one file tool for the model. Returns a result dict with ok true or a plain error.
+
+        acceptance is the chat approval mode: ask (default in the chat), ask_once or auto.
+        The low-level default here is auto so direct callers keep working; the chat passes its mode.
+        """
         if name not in FILE_TOOL_NAMES:
             return {"ok": False, "error": f"unknown file tool: {name}"}
         if not isinstance(args, dict):
@@ -1832,11 +2061,15 @@ class CodingWorkspace:
                 if name == "search_files":
                     return self._tool_search_files(project, args)
                 if name == "write_file":
-                    return self._tool_write_file(project, args, chat_id, message_id)
+                    return self._tool_write_file(project, args, chat_id, message_id, acceptance)
                 if name == "edit_file":
-                    return self._tool_edit_file(project, args, chat_id, message_id)
+                    return self._tool_edit_file(project, args, chat_id, message_id, acceptance)
                 if name == "create_folder":
-                    return self._tool_create_folder(project, args, chat_id, message_id)
+                    return self._tool_create_folder(project, args, chat_id, message_id, acceptance)
+                if name == "rename_file":
+                    return self._tool_rename_file(project, args, chat_id, message_id, acceptance)
+                if name == "delete_file":
+                    return self._tool_delete_file(project, args, chat_id, message_id, acceptance)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except FileNotFoundError as exc:
@@ -2026,7 +2259,7 @@ class CodingWorkspace:
                                                 f"recorded and the file was not changed")}
         return None
 
-    def _tool_write_file(self, project, args, chat_id, message_id):
+    def _tool_write_file(self, project, args, chat_id, message_id, acceptance="auto"):
         path = args.get("path")
         content = args.get("content")
         if not isinstance(content, str):
@@ -2050,25 +2283,36 @@ class CodingWorkspace:
         if cap:
             return cap
         kind = "modified" if existed else "created"
-        real.parent.mkdir(parents=True, exist_ok=True)
-        if not self._inside(str(real.parent), str(self._project_root(project))):
-            return {"ok": False, "error": f"path is outside the project folder: {rel}"}
+        action = "write" if existed else "create"
+        gated = self._needs_approval(project, chat_id, action, acceptance)
+        if not gated:
+            real.parent.mkdir(parents=True, exist_ok=True)
+            if not self._inside(str(real.parent), str(self._project_root(project))):
+                return {"ok": False, "error": f"path is outside the project folder: {rel}"}
         try:
             needed = self._check_free_space(real, content, rel)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         if over_limit(needed, WRITE_MAX_BYTES):
             return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
-        written = self._atomic_write_text(real, content)
         bytes_before = utf8_size(before)
+        if gated:
+            rec = self._record_change(project, chat_id, message_id, rel, kind, before, content, "write_file",
+                                      {"beforeExists": existed, "action": action, "applied": False})
+            self._log(f"coding tool write pending id={project['id']} path={rel} kind={kind} change={rec['id']}")
+            return {"ok": True, "path": rel, "kind": kind, "action": action, "applied": False,
+                    "pending_approval": True, "bytes_before": bytes_before, "bytes_after": utf8_size(content),
+                    "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"],
+                    "note": f"{rel} is waiting for your approval in the Change log. Nothing was written yet."}
+        written = self._atomic_write_text(real, content)
         rec = self._record_change(project, chat_id, message_id, rel, kind, before, content, "write_file",
-                                  {"beforeExists": existed})
+                                  {"beforeExists": existed, "action": action, "applied": True})
         self._log(f"coding tool write id={project['id']} path={rel} kind={kind} bytes={written} change={rec['id']}")
-        return {"ok": True, "path": rel, "kind": kind, "bytes_before": bytes_before,
-                "bytes_after": written, "added": rec["added"], "removed": rec["removed"],
-                "change_id": rec["id"]}
+        return {"ok": True, "path": rel, "kind": kind, "action": action, "applied": True,
+                "bytes_before": bytes_before, "bytes_after": written,
+                "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"]}
 
-    def _tool_edit_file(self, project, args, chat_id, message_id):
+    def _tool_edit_file(self, project, args, chat_id, message_id, acceptance="auto"):
         path = args.get("path")
         old_text = args.get("old_text")
         new_text = args.get("new_text")
@@ -2107,16 +2351,25 @@ class CodingWorkspace:
             return {"ok": False, "error": str(exc)}
         if over_limit(needed, WRITE_MAX_BYTES):
             return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
-        written = self._atomic_write_text(real, after)
         bytes_before = utf8_size(before)
+        gated = self._needs_approval(project, chat_id, "write", acceptance)
+        if gated:
+            rec = self._record_change(project, chat_id, message_id, rel, "modified", before, after, "edit_file",
+                                      {"beforeExists": True, "action": "write", "applied": False})
+            self._log(f"coding tool edit pending id={project['id']} path={rel} change={rec['id']}")
+            return {"ok": True, "path": rel, "kind": "modified", "action": "write", "applied": False,
+                    "pending_approval": True, "bytes_before": bytes_before, "bytes_after": utf8_size(after),
+                    "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"],
+                    "note": f"{rel} is waiting for your approval in the Change log. Nothing was written yet."}
+        written = self._atomic_write_text(real, after)
         rec = self._record_change(project, chat_id, message_id, rel, "modified", before, after, "edit_file",
-                                  {"beforeExists": True})
+                                  {"beforeExists": True, "action": "write", "applied": True})
         self._log(f"coding tool edit id={project['id']} path={rel} bytes={written} change={rec['id']}")
-        return {"ok": True, "path": rel, "kind": "modified", "bytes_before": bytes_before,
-                "bytes_after": written, "added": rec["added"], "removed": rec["removed"],
-                "change_id": rec["id"]}
+        return {"ok": True, "path": rel, "kind": "modified", "action": "write", "applied": True,
+                "bytes_before": bytes_before, "bytes_after": written,
+                "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"]}
 
-    def _tool_create_folder(self, project, args, chat_id, message_id):
+    def _tool_create_folder(self, project, args, chat_id, message_id, acceptance="auto"):
         path = args.get("path")
         _lexical, real, rel = self._resolve(project, path)
         if real.is_dir():
@@ -2124,11 +2377,90 @@ class CodingWorkspace:
                     "note": "the folder already exists"}
         if real.exists():
             return {"ok": False, "error": f"a file already exists at this path: {rel}"}
-        real.mkdir(parents=True, exist_ok=True)
         if not self._inside(str(real), str(self._project_root(project))):
             return {"ok": False, "error": f"path is outside the project folder: {rel}"}
+        gated = self._needs_approval(project, chat_id, "make_folder", acceptance)
+        if not gated:
+            real.mkdir(parents=True, exist_ok=True)
         rec = self._record_change(project, chat_id, message_id, rel, "created", "", "", "create_folder",
-                                  {"folder": True, "beforeExists": False})
-        self._log(f"coding tool create_folder id={project['id']} path={rel} change={rec['id']}")
-        return {"ok": True, "path": rel, "kind": "created", "folder": True, "existed": False,
-                "change_id": rec["id"]}
+                                  {"folder": True, "beforeExists": False, "action": "make_folder",
+                                   "applied": not gated})
+        self._log(f"coding tool create_folder id={project['id']} path={rel} applied={not gated} change={rec['id']}")
+        out = {"ok": True, "path": rel, "kind": "created", "folder": True, "existed": False,
+               "action": "make_folder", "applied": not gated, "change_id": rec["id"]}
+        if gated:
+            out["pending_approval"] = True
+            out["note"] = f"Folder {rel} is waiting for your approval in the Change log. Nothing was made yet."
+        return out
+
+    def _tool_rename_file(self, project, args, chat_id, message_id, acceptance="auto"):
+        old_in = args.get("path")
+        new_in = args.get("new_path") or args.get("to")
+        if not isinstance(new_in, str) or not new_in.strip():
+            return {"ok": False, "error": "new_path is required"}
+        _lo, old_real, old_rel = self._resolve(project, old_in)
+        _ln, new_real, new_rel = self._resolve(project, new_in)
+        if not old_real.exists():
+            return {"ok": False, "error": f"file or folder does not exist: {old_rel}"}
+        if new_real == old_real:
+            return {"ok": False, "error": f"the new path is the same as the old path: {old_rel}"}
+        if new_real.exists():
+            return {"ok": False, "error": f"the new path already exists: {new_rel}"}
+        is_folder = old_real.is_dir()
+        if is_folder:
+            if self._inside(str(new_real), str(old_real)):
+                return {"ok": False, "error": f"cannot move a folder inside itself: {old_rel}"}
+            before = after = ""
+        else:
+            try:
+                raw = old_real.read_bytes()
+                before = after = self._decode_text(raw, old_rel)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+        if not self._inside(str(new_real.parent), str(self._project_root(project))):
+            return {"ok": False, "error": f"path is outside the project folder: {new_rel}"}
+        gated = self._needs_approval(project, chat_id, "rename", acceptance)
+        if not gated:
+            new_real.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.rename(str(old_real), str(new_real))
+            except OSError as exc:
+                return {"ok": False, "error": f"rename failed: {exc}"}
+        rec = self._record_change(project, chat_id, message_id, new_rel, "renamed", before, after, "rename_file",
+                                  {"folder": is_folder, "beforeExists": not is_folder, "action": "rename",
+                                   "applied": not gated, "oldPath": old_rel})
+        self._log(f"coding tool rename id={project['id']} from={old_rel} to={new_rel} applied={not gated} change={rec['id']}")
+        out = {"ok": True, "path": new_rel, "old_path": old_rel, "kind": "renamed", "folder": is_folder,
+               "action": "rename", "applied": not gated, "change_id": rec["id"]}
+        if gated:
+            out["pending_approval"] = True
+            out["note"] = f"Rename {old_rel} to {new_rel} is waiting for your approval in the Change log. Nothing was moved yet."
+        return out
+
+    def _tool_delete_file(self, project, args, chat_id, message_id, acceptance="auto"):
+        path = args.get("path")
+        _lex, real, rel = self._resolve(project, path)
+        if real.is_dir():
+            return {"ok": False, "error": f"path is a folder, not a file: {rel}. delete_file removes files only."}
+        if not real.is_file():
+            return {"ok": False, "error": f"file does not exist: {rel}"}
+        try:
+            raw = real.read_bytes()
+            before = self._decode_text(raw, rel)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        gated = self._needs_approval(project, chat_id, "delete", acceptance)
+        if not gated:
+            try:
+                real.unlink()
+            except OSError as exc:
+                return {"ok": False, "error": f"delete failed: {exc}"}
+        rec = self._record_change(project, chat_id, message_id, rel, "deleted", before, "", "delete_file",
+                                  {"beforeExists": True, "action": "delete", "applied": not gated})
+        self._log(f"coding tool delete id={project['id']} path={rel} applied={not gated} change={rec['id']}")
+        out = {"ok": True, "path": rel, "kind": "deleted", "action": "delete", "applied": not gated,
+               "removed": rec["removed"], "change_id": rec["id"]}
+        if gated:
+            out["pending_approval"] = True
+            out["note"] = f"Delete {rel} is waiting for your approval in the Change log. Nothing was deleted yet."
+        return out

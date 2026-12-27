@@ -401,6 +401,7 @@
               <strong class="cw-chat-title">Coding chat</strong>
               <button id="cw-chat-new" class="btn btn-ghost btn-xs" type="button" title="Start a new coding chat">New chat</button>
             </div>
+            <div id="cw-chat-mode-badge" class="cw-chat-mode-badge" role="status">Approval: every time · Thinking: Medium</div>
             <div class="cw-chat-pickers">
               <label class="cw-chat-pick" for="cw-chat-model"><span>Model</span>
                 <select id="cw-chat-model" aria-label="Coding chat model">
@@ -419,6 +420,22 @@
                   <option value="jspace">J-Space + file tools</option>
                   <option value="graph">Graph + file tools</option>
                   <option value="none">No tools · plain chat</option>
+                </select>
+              </label>
+              <label class="cw-chat-pick cw-chat-pick-wide" for="cw-chat-acceptance"><span>Approval</span>
+                <select id="cw-chat-acceptance" aria-label="Coding chat approval mode">
+                  <option value="ask" selected>User approval needed every time</option>
+                  <option value="ask_once">User approval needed once per action type</option>
+                  <option value="auto">Autonomous mode (auto approval)</option>
+                </select>
+              </label>
+              <label class="cw-chat-pick" for="cw-chat-thinking"><span>Thinking</span>
+                <select id="cw-chat-thinking" aria-label="Coding chat thinking mode">
+                  <option value="low">Low</option>
+                  <option value="medium" selected>Medium</option>
+                  <option value="high">High</option>
+                  <option value="ultra">Ultra</option>
+                  <option value="bubba">Bubba</option>
                 </select>
               </label>
             </div>

@@ -1056,6 +1056,10 @@ function appendAssistantMessage(res, opts = {}) {
     const bits = [];
     if (res.model) bits.push(res.model);
     if (res.tab === 'coding') {
+      if (res.thinking_mode) bits.push(`thinking: ${res.thinking_mode}`);
+      if (res.thinking_note) bits.push(res.thinking_note);
+      if (res.self_check && res.self_check.ran) bits.push(res.self_check.kind === 'review_pass' ? 'review pass' : 'self check');
+      if (res.acceptance) bits.push(`approval: ${res.acceptance === 'ask' ? 'every time' : (res.acceptance === 'ask_once' ? 'once per action type' : 'auto')}`);
       if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
       else if (res.file_tools_attached && res.file_tools_attached.length) bits.push('file tools');
     } else if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
@@ -6510,6 +6514,10 @@ async function cwLoadCodingChat() {
       const opts = Array.from(sel.options).map(o => o.value);
       if (opts.includes(lastModelReq)) sel.value = lastModelReq;
     }
+    CW.chatDefaults = data.defaults || CW.chatDefaults || null;
+    cwSetSelectValue('cw-chat-acceptance', data.acceptance || (CW.chatDefaults || {}).acceptance || 'ask');
+    cwSetSelectValue('cw-chat-thinking', data.thinking || (CW.chatDefaults || {}).thinking || 'medium');
+    cwUpdateModeBadge();
     cwRenderContextDetails();
     const note = cwEl('cw-chat-note');
     if (note && data.messages && data.messages.length) {
@@ -6533,8 +6541,35 @@ function cwNewCodingChat() {
   cwRenderContextDetails();
   const sel = cwEl('cw-chat-model');
   if (sel) sel.value = 'bubba-4b-coding';
+  const defs = CW.chatDefaults || {};
+  cwSetSelectValue('cw-chat-acceptance', defs.acceptance || 'ask');
+  cwSetSelectValue('cw-chat-thinking', defs.thinking || 'medium');
+  cwUpdateModeBadge();
   const note = cwEl('cw-chat-note');
   if (note) { note.textContent = 'New chat.'; note.classList.remove('is-error'); }
+}
+function cwSetSelectValue(id, value) {
+  const sel = cwEl(id);
+  if (!sel) return;
+  const opts = Array.from(sel.options).map(o => o.value);
+  if (opts.includes(value)) sel.value = value;
+}
+function cwUpdateModeBadge() {
+  const badge = cwEl('cw-chat-mode-badge');
+  if (!badge) return;
+  const acc = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
+  const th = (cwEl('cw-chat-thinking') || {}).value || 'medium';
+  const accWord = acc === 'ask' ? 'every time' : (acc === 'ask_once' ? 'once per action type' : 'auto approval');
+  const thWord = th ? (th.charAt(0).toUpperCase() + th.slice(1)) : 'Medium';
+  badge.textContent = 'Approval: ' + accWord + ' · Thinking: ' + thWord;
+  badge.title = acc === 'ask'
+    ? 'Every model file action waits as pending in the Change log with its diff until you Keep it.'
+    : (acc === 'ask_once'
+      ? 'The first action of each kind in this chat waits for Keep; later ones of that kind apply straight away.'
+      : 'Every model file action applies straight away and can still be undone in the Change log.')
+    + (th === 'bubba'
+      ? ' Bubba thinking works only on our own stack endpoint; on any other endpoint Ultra is used and the reply meta line says so.'
+      : ' Thinking tier ' + thWord + ' sets rounds, output tokens, history and search width.');
 }
 async function cwRefreshTabsFromChanges(changes) {
   if (!CW.current) return;
@@ -6561,12 +6596,14 @@ async function cwSendCodingChat() {
   if (!text) return;
   const model = (cwEl('cw-chat-model') || {}).value || 'bubba-4b-coding';
   const tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
+  const acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
+  const thinking = (cwEl('cw-chat-thinking') || {}).value || 'medium';
   const tab = cwActiveTab();
   const sel = cwCurrentSelection();
   const useContext = !CW.chatContextDismissed;
   const openFile = useContext && tab ? tab.path : null;
   const selection = useContext && sel ? { startLine: sel.startLine, endLine: sel.endLine, text: sel.text } : null;
-  const prior = CW.chatHistory.slice(-8);
+  const prior = CW.chatHistory.slice(-20);
   const ctx = cwChatCtx();
   const box = cwEl('cw-chat-messages');
   const sendBtn = cwEl('cw-chat-send');
@@ -6584,8 +6621,8 @@ async function cwSendCodingChat() {
   CW.chatAbort = ctrl;
   const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, 305000);
   try {
-    const payload = { project_id: CW.current.id, message: text, model, tool, history: prior,
-                      open_file: openFile, selection };
+    const payload = { project_id: CW.current.id, message: text, model, tool, acceptance, thinking,
+                      history: prior, open_file: openFile, selection };
     if (CW.chatId) payload.chat_id = CW.chatId;
     const res = await fetchJson('/api/coding/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6605,7 +6642,8 @@ async function cwSendCodingChat() {
         ? (res.tool_calls.length + ' tool call' + (res.tool_calls.length === 1 ? '' : 's')) : 'no tool calls';
       const chg = res.changes && res.changes.length
         ? (' · ' + res.changes.length + ' change' + (res.changes.length === 1 ? '' : 's')) : '';
-      note.textContent = 'Done in ' + res.elapsed_s + ' s · ' + used + chg + (res.model ? ' · ' + res.model : '');
+      const th = res.thinking_mode ? (' · thinking ' + res.thinking_mode) : '';
+      note.textContent = 'Done in ' + res.elapsed_s + ' s · ' + used + chg + th + (res.model ? ' · ' + res.model : '');
     }
     if (res.changes && res.changes.length) {
       await cwReloadTree(true);
@@ -6673,7 +6711,8 @@ function cwRenderChanges() {
     );
     const groupEl = el('div', { class: 'cw-change-group' }, head);
     for (const ch of list) {
-      const stateWord = ch.isUndo ? 'undo' : ch.state;
+      const applied = ch.applied !== false;
+      const stateWord = ch.isUndo ? 'undo' : (ch.state === 'pending' ? (applied ? 'applied · undoable' : 'pending approval') : ch.state);
       const row = el('div', {
         class: 'cw-change-item' + (CW.diffOpen === ch.id ? ' is-open' : ''), role: 'button', tabindex: '0',
         title: 'Open the diff for ' + ch.path, dataset: { changeId: ch.id }
@@ -6725,7 +6764,9 @@ async function cwChangeAction(action, opts) {
     } else {
       const kept = res.kept || 0;
       showToast('Kept ' + kept + ' change' + (kept === 1 ? '' : 's') + '. Snapshots dropped.');
+      await cwReloadTree(true);
       await cwLoadChanges();
+      await cwRefreshTabsFromChanges(null);
     }
     if (CW.diffOpen) {
       try { await cwOpenDiff(CW.diffOpen); } catch (e) { cwCloseDiff(); }
@@ -6915,6 +6956,9 @@ function initCoding() {
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); cwSendCodingChat(); }
   });
   cwEl('cw-chat-chip-drop').addEventListener('click', () => { CW.chatContextDismissed = true; cwRenderContextChip(); });
+  cwEl('cw-chat-acceptance').addEventListener('change', cwUpdateModeBadge);
+  cwEl('cw-chat-thinking').addEventListener('change', cwUpdateModeBadge);
+  cwUpdateModeBadge();
   cwEl('cw-chat-details-btn').addEventListener('click', () => {
     const btn = cwEl('cw-chat-details-btn');
     const box = cwEl('cw-chat-context-details');
