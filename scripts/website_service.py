@@ -105,6 +105,10 @@ import finetune_service as ft  # noqa: E402
 import freedive_bridge as fb  # noqa: E402
 import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
+import model_reasoning as mr  # noqa: E402
+import token_limits as tl  # noqa: E402
+import agent_concurrency as ac  # noqa: E402
+import freedive_orchestrator as fo  # noqa: E402
 import stop_bubba as sb  # noqa: E402
 from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
 
@@ -1780,6 +1784,194 @@ class WebsiteService:
         self.agent_defaults = ah.load_agent_config(self.config_path.parent)
         self.agents = ah.AgentHub(self.data_dir, defaults=self.agent_defaults, log=self.log)
         self.settings = ws.SettingsStore(self.root, self.config_path.parent, self.data_dir, service=self)
+        # Pass 105b: token limits and saved resume state, agent concurrency guard and FreeDive orchestrator.
+        self.limit_store = tl.LimitStore(self.data_dir)
+        self._resource_probe = None
+        self._pause_context = {}
+        self.concurrency = ac.ConcurrencyManager(
+            config_path=self.config_path.parent / "concurrency.json",
+            probe=self._resource_snapshot, log=self.log)
+        self.orchestrator = fo.FreediveOrchestrator(
+            self.freedive, agent_runner=self._orchestrator_agent,
+            tool_runner=self._orchestrator_tool, log=self.log)
+
+    def _resource_snapshot(self):
+        if callable(self._resource_probe):
+            return self._resource_probe()
+        out = {"gpu_vram_pct": 0, "gpu_util_pct": 0, "ram_pct": 0}
+        try:
+            g = gpu_mem(timeout=1)
+            if g.get("ok") and g.get("total_mib"):
+                out["gpu_vram_pct"] = round(100.0 * g["used_mib"] / g["total_mib"], 1)
+                out["gpu_util_pct"] = g.get("util_pct") or 0
+        except Exception:
+            pass
+        try:
+            r = ram_status()
+            if r.get("ok") and r.get("total_gb"):
+                out["ram_pct"] = round(100.0 * r["used_gb"] / r["total_gb"], 1)
+        except Exception:
+            pass
+        return out
+
+    def _llama_models_list(self):
+        try:
+            rr = http_json("GET", self.upstreams["llama_swap"] + "/v1/models", timeout=0.6,
+                           headers=self.swap_headers())
+            if rr.get("status") == 200:
+                return mr.models_list_from_reply(rr["body"])
+        except Exception:
+            pass
+        return None
+
+    def _reasoning_choice(self, model_choice):
+        """Copy a model choice and attach the metadata the resolver needs."""
+        choice = dict(model_choice)
+        if choice.get("kind") == "endpoint":
+            rec = choice.get("endpoint") or {}
+            own = self._endpoint_is_own_stack(rec)
+            choice["own_stack"] = own
+            if not own:
+                base = str(rec.get("base_url") or "").rstrip("/")
+                urls = [base + "/models"]
+                if not base.lower().endswith("/v1"):
+                    urls.append(base + "/v1/models")
+                probe = []
+                for url in urls:
+                    rr = http_json("GET", url, timeout=1.5,
+                                   headers=self._endpoint_headers(rec))
+                    if rr.get("status") == 200:
+                        probe = mr.models_list_from_reply(rr["body"])
+                        break
+                choice["probe_models"] = probe
+        else:
+            choice["llama_models"] = self._llama_models_list()
+        return choice
+
+    def _reasoning_public(self, model_requested):
+        choice = self._resolve_model_choice(str(model_requested or "auto").strip() or "auto")
+        choice = self._reasoning_choice(choice)
+        mid = choice.get("model")
+        if not mid or mid == "auto":
+            mid = self.auto_general_model()
+        return mr.describe(self.config_path.parent, choice, mid)
+
+    def _resolve_reasoning(self, model_choice, requested, model_requested=None):
+        choice = self._reasoning_choice(dict(model_choice))
+        mid = choice.get("model")
+        if not mid or mid == "auto":
+            mid = self.auto_general_model() if choice.get("kind") == "local" else mid
+        return mr.resolve(self.config_path.parent, choice, mid, requested, cw.THINKING_TIERS)
+
+    def _resolve_limit(self, body, default_scope, default_id, scope_override=None):
+        if isinstance(body, dict) and "token_limit" in body:
+            lim = tl.normalize_limit(body.get("token_limit"))
+            try:
+                self.limit_store.set(default_scope, str(default_id), lim)
+            except Exception:
+                pass
+            return lim
+        scope, ident = default_scope, str(default_id)
+        if isinstance(scope_override, dict) and scope_override.get("scope") in tl.SCOPES:
+            scope = scope_override["scope"]
+            ident = str(scope_override.get("id") or default_id)
+        elif default_scope == "chat" and ident.startswith("mission-"):
+            scope = "mission"
+            if isinstance(body, dict) and body.get("project_id"):
+                ident = str(body["project_id"])
+        try:
+            return self.limit_store.get(scope, ident)
+        except Exception:
+            return None
+
+    def limit_action(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        action = str(body.get("action") or "").strip().lower()
+        if action not in ("continue", "switch_model", "use_bubba", "save_state"):
+            raise ValueError("action must be one of: continue, switch_model, use_bubba, save_state")
+        tab = str(body.get("tab") or "chat")
+        chat_id = str(body.get("chat_id") or "")
+        scope = str(body.get("scope") or "chat")
+        ident = str(body.get("id") or chat_id or body.get("project_id") or "latest")
+        if action == "continue":
+            cur = self._resolve_limit({}, scope, ident) or tl.normalize_limit(body.get("limit"))
+            if body.get("new_limit") is not None:
+                new_limit = tl.normalize_limit(body.get("new_limit"))
+            else:
+                bump = body.get("raise_by")
+                bump = int(bump) if isinstance(bump, int) and not isinstance(bump, bool) and bump >= 1 else (cur or 1000)
+                new_limit = tl.normalize_limit((cur or 0) + bump)
+            saved = self.limit_store.set(scope, ident, new_limit)
+            return {"ok": True, "action": "continue", "token_limit": new_limit,
+                    "limit": saved, "note": f"Limit raised to {new_limit} tokens."}
+        if action == "switch_model":
+            model = str(body.get("model") or "auto").strip() or "auto"
+            self._resolve_model_choice(model)
+            return {"ok": True, "action": "switch_model", "model": model,
+                    "note": "Model switched to " + model + "."}
+        if action == "use_bubba":
+            model = str(body.get("model") or "auto").strip() or "auto"
+            info = self._reasoning_public(model)
+            if not info.get("bubba"):
+                raise ValueError("Bubba extras are not available for this source; it can run only at its "
+                                 f"highest real level ({info.get('top')})")
+            return {"ok": True, "action": "use_bubba", "reasoning": "bubba", "model": model,
+                    "true_top_level": info.get("top"), "note": "Bubba will continue on top of the model's highest real level."}
+        ctx = self._pause_context.get(chat_id) or {}
+        goal = body.get("goal") if body.get("goal") not in (None, "") else ctx.get("goal")
+        goal = goal if goal not in (None, "") else (body.get("message") or "")
+        if not str(goal or "").strip():
+            raise ValueError("goal is required to save state")
+        done = body.get("done") if body.get("done") not in (None, "") else ctx.get("done")
+        in_progress = body.get("in_progress") if body.get("in_progress") not in (None, "") else ctx.get("in_progress")
+        next_step = body.get("next_step") if body.get("next_step") not in (None, "") else ctx.get("next")
+        todo = body.get("todo") if body.get("todo") not in (None, "") else ctx.get("todo")
+        state = tl.build_state(goal, done, in_progress or "turn paused at the token limit",
+                               next_step or "resume the paused work", todo or ["Resume the paused work"],
+                               model=body.get("model") or ctx.get("model"),
+                               reasoning=body.get("reasoning") or ctx.get("reasoning"),
+                               limit=body.get("limit") or ctx.get("limit"),
+                               tokens_used=body.get("tokens_used") or ctx.get("tokens_used"),
+                               chat_id=chat_id or None, project_id=body.get("project_id") or ctx.get("project_id"),
+                               tab=tab)
+        return self.limit_store.save_state(tab, chat_id or ident, state)
+
+    def _orchestrator_agent(self, step):
+        aid = str(step.get("agent") or "brain").strip().lower()
+        if aid not in ah.AGENT_IDS:
+            aid = "brain"
+        res = self.agent_chat({"agent_id": aid, "message": step.get("text") or "",
+                               "tool": "none", "acceptance": "ask", "orchestrated": True})
+        return {"ok": True, "model": res.get("model"), "agent": aid,
+                "did": res.get("reply") or res.get("error") or "",
+                "tokens": (res.get("usage_total") or {}).get("total_tokens")}
+
+    def _orchestrator_tool(self, step):
+        name = str(step.get("tool") or "")
+        if name not in fb.TOOL_NAMES:
+            raise ValueError(f"unknown FreeDive tool {name!r}")
+        res = self.freedive.dispatch(name, step.get("args") or {}, chat_id="orchestrator",
+                                     message_id="orchestrator", acceptance="ask")
+        return {"ok": bool(res.get("ok")), "model": "FreeDive helper", "agent": "FreeDive tool",
+                "did": str(res.get("message") or res.get("error") or name), "tokens": 0}
+
+    def orchestrate(self, body):
+        res = self.orchestrator.orchestrate(body)
+        chat_id = None
+        try:
+            chat_id = self._check_chat_id((body or {}).get("chat_id"), required=False)
+        except Exception:
+            chat_id = None
+        if chat_id:
+            mid = f"or-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+            self._append_chat_record(chat_id, {
+                "type": "message", "role": "assistant", "message_id": mid, "created": iso_now(),
+                "reply": f"FreeDive orchestrator split the goal into {res.get('step_count', 0)} step(s).",
+                "delegation_rows": res.get("delegation_rows") or [], "model": "FreeDive orchestrator",
+                "stopped": bool(res.get("stopped"))})
+            res["message_id"] = mid
+        return res
 
     FOLDER_LABELS = {
         "root": "Main folder (root)",
@@ -3501,20 +3693,25 @@ class WebsiteService:
                         else body.get("reasoning"))
         reasoning_mode = None
         reasoning_note = ""
+        reasoning_true_top = ""
+        reasoning_extras = []
+        reasoning_requested = "auto"
+        tier_name = None
         if reasoning_in not in (None, ""):
-            rr = str(reasoning_in).strip().lower()
-            if rr not in ("auto",) + tuple(cw.THINKING_TIERS.keys()):
-                raise ValueError("reasoning must be one of: auto, " + ", ".join(cw.THINKING_TIERS.keys()))
-            if rr != "auto":
-                reasoning_mode = rr
+            if not isinstance(reasoning_in, str) or len(reasoning_in.strip()) > 32:
+                raise ValueError("reasoning must be a short level name, or auto")
+            rres = self._resolve_reasoning(model_choice, reasoning_in, model_requested)
+            reasoning_requested = rres["requested"]
+            reasoning_note = rres["note"]
+            reasoning_true_top = rres["true_top"]
+            reasoning_extras = list(rres["extras"])
+            tier_name = rres["tier_name"]
+            if rres["effective"] != "auto":
+                reasoning_mode = rres["effective"]
         if reasoning_mode:
             thinking = True
-        tier = cw.thinking_tier(reasoning_mode) if reasoning_mode else None
-        if (reasoning_mode == "bubba" and model_choice["kind"] == "endpoint"
-                and not self._endpoint_is_own_stack(model_choice["endpoint"])):
-            reasoning_mode = "ultra"
-            tier = cw.thinking_tier("ultra")
-            reasoning_note = "Bubba reasoning needs our own stack endpoint, so Ultra was used."
+        tier = cw.thinking_tier(tier_name) if tier_name else None
+        limit = self._resolve_limit(body, "chat", chat_id, body.get("limit_scope"))
         max_tokens_in = body.get("max_tokens")
         if max_tokens_in is None:
             max_tokens = int(tier["maxTokens"]) if tier else self.max_tokens
@@ -3664,14 +3861,31 @@ class WebsiteService:
         max_rounds_reached = False
         session = str(body.get("session") or f"web-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
         round_cap = int(tier["rounds"]) if tier else self.max_tool_rounds
+        paused_info = None
+        resume_info = None
+        if message.strip().lower() in ("continue", "resume"):
+            saved_state = self.limit_store.pop_state("chat", chat_id)
+            if saved_state:
+                resume_info = tl.describe_resume(saved_state)
+                messages.insert(1, {"role": "system", "content": resume_info})
 
         for r in range(1, round_cap + 1):
+            call_max_tokens = max_tokens
+            if limit is not None:
+                remaining = int(limit) - int(usage_total["total_tokens"])
+                if remaining <= 0:
+                    paused_info = tl.check_limit(limit, usage_total["total_tokens"],
+                                                 usage_total["prompt_tokens"], usage_total["completion_tokens"])
+                    final_content = ("The turn paused at the token limit. Choose Continue, switch to another "
+                                     "model, use Bubba to continue, or save current state until you resume.")
+                    break
+                call_max_tokens = max(1, min(call_max_tokens, remaining))
             payload = {
                 "model": model,
                 "messages": messages,
                 "temperature": 0,
                 "seed": 42,
-                "max_tokens": max_tokens,
+                "max_tokens": call_max_tokens,
                 "cache_prompt": self.cache_prompt,
                 "chat_template_kwargs": {"enable_thinking": bool(thinking)},
             }
@@ -3727,6 +3941,24 @@ class WebsiteService:
                   "prompt_n": timings.get("prompt_n"), "predicted_n": timings.get("predicted_n"),
                   "tool_calls": [((tc.get("function") or {}).get("name")) for tc in tcs],
                   "usage": usage}
+            if limit is not None and usage_total["total_tokens"] >= int(limit):
+                paused_info = tl.check_limit(limit, usage_total["total_tokens"],
+                                             usage_total["prompt_tokens"], usage_total["completion_tokens"])
+                self._pause_context[chat_id] = tl.pause_context(
+                    message, done=[f"round {r} completed"],
+                    in_progress="turn paused at the token limit",
+                    next_step="continue the answer after your choice",
+                    todo=["Continue the paused answer"], model=route_model,
+                    reasoning=reasoning_mode or "auto", limit=limit,
+                    tokens_used=usage_total["total_tokens"], chat_id=chat_id,
+                    project_id=linked_id or "", tab="chat")
+                if not tcs:
+                    final_content = content
+                else:
+                    final_content = ("The turn paused at the token limit. Choose Continue, switch to another "
+                                     "model, use Bubba to continue, or save current state until you resume.")
+                rounds.append(rd)
+                break
             if not tcs:
                 messages.append({"role": "assistant", "content": content})
                 final_content = content
@@ -3846,6 +4078,9 @@ class WebsiteService:
             "tools_attached": attached, "changes": changes, "freedive_changes": fd_changes,
             "notices": notices, "agent_note": agent_note, "agent": (usage_agent or None),
             "reasoning": reasoning_mode or "auto", "reasoning_note": reasoning_note,
+            "reasoning_requested": reasoning_requested, "reasoning_true_top": reasoning_true_top,
+            "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
+            "limit_pause": paused_info, "token_limit": limit, "resumed": resume_info,
             "tool_calls": tool_events, "rounds": rounds,
             "round_count": len(rounds), "tool_call_count": len(tool_events),
             "max_rounds_reached": max_rounds_reached,
@@ -3862,6 +4097,9 @@ class WebsiteService:
             "model_requested": model_requested, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback, "project_id": linked_id,
             "reasoning": reasoning_mode or "auto", "reasoning_note": reasoning_note,
+            "reasoning_requested": reasoning_requested, "reasoning_true_top": reasoning_true_top,
+            "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
+            "limit_pause": paused_info, "token_limit": limit, "resumed": resume_info,
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": sel["note"],
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
             "tool_calls": tool_events, "rounds": rounds, "round_count": len(rounds),
@@ -3945,10 +4183,12 @@ class WebsiteService:
         if isinstance(value, str):
             key = value.strip().lower()
             if key == "auto":
-                return cw.DEFAULT_THINKING_MODE
+                return "auto"
             if key in cw.THINKING_TIERS:
                 return key
-        raise ValueError("thinking must be one of: auto, " + ", ".join(cw.THINKING_TIERS))
+            if re.fullmatch(r"[a-z][a-z0-9_-]{0,23}", key):
+                return key
+        raise ValueError("thinking must be auto, a real model reasoning level, or bubba")
 
     def is_our_stack_endpoint(self):
         """True only for the local stack llama-swap front door on our own stack port."""
@@ -4118,24 +4358,23 @@ class WebsiteService:
         thinking_in = body.get("reasoning") if body.get("reasoning") not in (None, "") else body.get("thinking")
         if subagent and subagent["reasoning"] != "auto":
             thinking_in = subagent["reasoning"]
-        thinking_requested = (self._normalize_thinking(thinking_in)
-                              if thinking_in not in (None, "") else stored["thinking"])
-        thinking_mode = thinking_requested
-        thinking_fallback = False
-        thinking_note = ""
+        raw_thinking = thinking_in if thinking_in not in (None, "") else stored["thinking"]
+        if not isinstance(raw_thinking, str) or len(raw_thinking.strip()) > 32:
+            raise ValueError("thinking must be a short level name, or auto")
         model_in = subagent["model"] if subagent else body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else "auto"
         model_choice = self._resolve_model_choice(model_requested)
-        if cw.THINKING_TIERS[thinking_requested].get("ourStackOnly"):
-            if model_choice["kind"] == "endpoint":
-                own = self._endpoint_is_own_stack(model_choice["endpoint"])
-            else:
-                own = self.is_our_stack_endpoint()
-            if not own:
-                thinking_mode = "ultra"
-                thinking_fallback = True
-                thinking_note = "Bubba thinking needs our own stack endpoint, so Ultra was used."
-        tier = cw.thinking_tier(thinking_mode)
+        rres = self._resolve_reasoning(model_choice, raw_thinking, model_requested)
+        thinking_requested = rres["requested"]
+        thinking_mode = rres["effective"]
+        thinking_fallback = bool(thinking_requested == "bubba" and not rres["bubba"])
+        thinking_note = rres["note"]
+        reasoning_true_top = rres["true_top"]
+        reasoning_extras = list(rres["extras"])
+        tier = cw.thinking_tier(rres["tier_name"]) if rres["tier_name"] else cw.thinking_tier("medium")
+        limit = self._resolve_limit(body, "chat", chat_id, body.get("limit_scope"))
+        paused_info = None
+        resume_info = None
         # Pass 102: save the chat settings only after all request values passed validation.
         self._append_coding_chat_record(pid, {"type": "settings", "created": iso_now(), "chat_id": chat_id,
                                               "acceptance": acceptance, "thinking": thinking_requested})
@@ -4261,13 +4500,28 @@ class WebsiteService:
         final_content = None
         max_rounds_reached = False
         session = f"coding-{pid}-{ts_tag}"
+        if message.strip().lower() in ("continue", "resume"):
+            saved_state = self.limit_store.pop_state("coding", chat_id)
+            if saved_state:
+                resume_info = tl.describe_resume(saved_state)
+                messages.insert(1, {"role": "system", "content": resume_info})
         for r in range(1, int(tier["rounds"]) + 1):
+            call_max_tokens = int(tier["maxTokens"])
+            if limit is not None:
+                remaining = int(limit) - int(usage_total["total_tokens"])
+                if remaining <= 0:
+                    paused_info = tl.check_limit(limit, usage_total["total_tokens"],
+                                                 usage_total["prompt_tokens"], usage_total["completion_tokens"])
+                    final_content = ("The turn paused at the token limit. Choose Continue, switch to another "
+                                     "model, use Bubba to continue, or save current state until you resume.")
+                    break
+                call_max_tokens = max(1, min(call_max_tokens, remaining))
             payload = {
                 "model": model,
                 "messages": messages,
                 "temperature": 0,
                 "seed": 42,
-                "max_tokens": int(tier["maxTokens"]),
+                "max_tokens": call_max_tokens,
                 "cache_prompt": self.cache_prompt,
                 "chat_template_kwargs": {"enable_thinking": False},
             }
@@ -4333,6 +4587,24 @@ class WebsiteService:
                   "prompt_n": timings.get("prompt_n"), "predicted_n": timings.get("predicted_n"),
                   "tool_calls": [((tc.get("function") or {}).get("name")) for tc in tcs],
                   "usage": usage}
+            if limit is not None and usage_total["total_tokens"] >= int(limit):
+                paused_info = tl.check_limit(limit, usage_total["total_tokens"],
+                                             usage_total["prompt_tokens"], usage_total["completion_tokens"])
+                self._pause_context[chat_id] = tl.pause_context(
+                    message, done=[f"round {r} completed"],
+                    in_progress="turn paused at the token limit",
+                    next_step="continue the answer after your choice",
+                    todo=["Continue the paused answer"], model=route_model,
+                    reasoning=thinking_mode or "auto", limit=limit,
+                    tokens_used=usage_total["total_tokens"], chat_id=chat_id,
+                    project_id=pid, tab="coding")
+                if not tcs:
+                    final_content = content
+                else:
+                    final_content = ("The turn paused at the token limit. Choose Continue, switch to another "
+                                     "model, use Bubba to continue, or save current state until you resume.")
+                rounds.append(rd)
+                break
             if not tcs:
                 messages.append({"role": "assistant", "content": content})
                 final_content = content
@@ -4446,7 +4718,7 @@ class WebsiteService:
 
         # Pass 100a: Ultra gets one short self check; Bubba gets a review pass checked against the request.
         check_info = None
-        if tier.get("reviewPass") or tier.get("selfCheck"):
+        if not paused_info and (tier.get("reviewPass") or tier.get("selfCheck")):
             check_kind = "review_pass" if tier.get("reviewPass") else "self_check"
             if check_kind == "review_pass":
                 check_prompt = ("Review pass: check your work against the user's request and the project. "
@@ -4513,6 +4785,9 @@ class WebsiteService:
             "ok": True, "reply": final_content or "", "model": route_model, "tab": "coding",
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
             "reasoning": thinking_mode, "reasoning_note": thinking_note,
+            "reasoning_requested": thinking_requested, "reasoning_true_top": reasoning_true_top,
+            "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
+            "limit_pause": paused_info, "token_limit": limit, "resumed": resume_info,
             "project_id": pid, "chat_id": chat_id, "user_message_id": user_message_id,
             "message_id": assistant_message_id, "model_requested": model_requested,
             "route_model": route_model, "route_reason": route_reason, "route_role": route_role,
@@ -4540,6 +4815,9 @@ class WebsiteService:
             "message_id": assistant_message_id, "created": now_str(), "reply": out["reply"],
             "model": route_model, "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
             "reasoning": thinking_mode, "reasoning_note": thinking_note,
+            "reasoning_requested": thinking_requested, "reasoning_true_top": reasoning_true_top,
+            "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
+            "limit_pause": paused_info, "token_limit": limit, "resumed": resume_info,
             "model_requested": model_requested, "route_reason": route_reason,
             "route_role": route_role, "route_pinned": route_pinned, "auto_fallback": auto_fallback,
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
@@ -4610,6 +4888,8 @@ class WebsiteService:
         out = self.agents.list_agents()
         out["models"] = self._agent_model_options()
         out["reasoning_choices"] = list(ah.REASONING_CHOICES)
+        out["concurrency"] = self.concurrency.settings_public()
+        out["orchestrator"] = self.orchestrator.state_public()
         return out
 
     def save_agent(self, body):
@@ -4627,9 +4907,27 @@ class WebsiteService:
         if reasoning is not None:
             if not isinstance(reasoning, str) or reasoning.strip().lower() not in ah.REASONING_CHOICES:
                 raise ValueError("reasoning must be one of: " + ", ".join(ah.REASONING_CHOICES))
+            model_pick = (str(model).strip() if model is not None
+                          else str((self.agents.get(aid) or {}).get("model") or "auto"))
+            choice = self._resolve_model_choice(model_pick if model_pick else "auto")
+            self._resolve_reasoning(choice, reasoning, model_pick)
         text = body.get("text")
         if text is not None and not isinstance(text, str):
             raise ValueError("agents.md text must be text")
+        max_concurrent = body.get("max_concurrent")
+        if max_concurrent is not None:
+            if max_concurrent == "":
+                cur = self.concurrency.reload()
+                per = dict(cur.get("perAgent") or {})
+                per.pop(aid, None)
+                self.settings.save_setting({"id": "concurrency.json::perAgent", "value": per})
+            else:
+                if isinstance(max_concurrent, bool) or not isinstance(max_concurrent, int) or max_concurrent < 1:
+                    raise ValueError("max_concurrent must be a whole number of 1 or more, or empty for the source default")
+                cur = self.concurrency.reload()
+                per = dict(cur.get("perAgent") or {})
+                per[aid] = int(max_concurrent)
+                self.settings.save_setting({"id": "concurrency.json::perAgent", "value": per})
         saved = self.agents.save(aid, model=model, reasoning=reasoning, text=text)
         self.log(f"agent saved id={aid} model={saved.get('model')} reasoning={saved.get('reasoning')} "
                  f"template={saved.get('is_template')}")
@@ -4681,7 +4979,29 @@ class WebsiteService:
             return res
         req["model"] = agent["model"]
         req["reasoning"] = agent["reasoning"]
-        res = self.chat(req, usage_source="Agents", usage_agent=agent["name"])
+        req["limit_scope"] = {"scope": "agent", "id": aid}
+        if "token_limit" in body:
+            req["token_limit"] = body.get("token_limit")
+        pick = str(agent["model"] or "auto")
+        if pick.startswith(ENDPOINT_MODEL_PREFIX):
+            source = "endpoint"
+        elif str(agent["reasoning"] or "").lower() == "bubba":
+            source = "bubba"
+        else:
+            source = "local"
+        task_id = f"agent-{aid}-{int(time.time() * 1000)}"
+
+        def work(_task):
+            return self.chat(req, usage_source="Agents", usage_agent=agent["name"])
+
+        res = self.concurrency.run_sync(task_id, source=source, agent=aid, model=pick,
+                                        fn=work, agent_name=agent["name"])
+        if isinstance(res, dict) and res.get("queued") and res.get("ok") is False:
+            res["agent"] = {"id": agent["id"], "name": agent["name"], "role": agent["role"],
+                            "model": agent["model"], "reasoning": agent["reasoning"]}
+            res["fallback"] = False
+            res["note"] = "Agent is queued and waiting for resources."
+            return res
         res["agent"] = {"id": agent["id"], "name": agent["name"], "role": agent["role"],
                         "model": agent["model"], "reasoning": agent["reasoning"]}
         res["fallback"] = False
@@ -4723,6 +5043,8 @@ class WebsiteService:
         elif file == "agents.json":
             self.agent_defaults = ah.load_agent_config(self.config_path.parent)
             self.agents.defaults = self.agent_defaults
+        elif file == "concurrency.json":
+            self.concurrency.reload()
 
     # ---------- model unload control ----------
 
@@ -5234,6 +5556,19 @@ def make_handler(service):
                     self._send_json(200, service.list_endpoints(), action="endpoints")
                 elif path == "/api/agents":
                     self._send_json(200, service.list_agents(), action="agents")
+                elif path == "/api/reasoning":
+                    q = parse_qs(query)
+                    wanted = (q.get("model") or ["auto"])[0] or "auto"
+                    self._send_json(200, service._reasoning_public(wanted), action="reasoning")
+                elif path == "/api/limits":
+                    self._send_json(200, {"ok": True, "limits": service.limit_store.all_limits()},
+                                    action="limits")
+                elif path == "/api/concurrency":
+                    self._send_json(200, service.concurrency.status(), action="concurrency")
+                elif path == "/api/freedive/orchestrator":
+                    self._send_json(200, dict(service.orchestrator.state_public(), ok=True,
+                                              orchestrator=service.orchestrator.state_public()),
+                                    action="freedive_orchestrator")
                 elif path == "/api/usage":
                     q = parse_qs(query)
                     wanted = (q.get("window") or [tc_usage.DEFAULT_WINDOW])[0]
@@ -5379,6 +5714,9 @@ def make_handler(service):
                                       "/api/commands", "/api/commands/delete",
                                       "/api/endpoints", "/api/endpoints/delete", "/api/endpoints/models",
                                       "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
+                                      "/api/reasoning", "/api/limits", "/api/limits/action",
+                                      "/api/concurrency", "/api/concurrency/stop",
+                                      "/api/freedive/orchestrator", "/api/freedive/orchestrate",
                                       "/api/usage", "/api/settings", "/api/settings/export",
                                       "/api/settings/save", "/api/settings/reset", "/api/settings/import",
                                       "/api/settings/scan", "/api/settings/presets/add",
@@ -5508,6 +5846,22 @@ def make_handler(service):
                     res = service.agent_chat(body)
                     self._send_json(200, res, action=action,
                                     extra={"model": res.get("model"), "chat_id": res.get("chat_id")})
+                elif path == "/api/limits":
+                    action = "limits_save"
+                    self._send_json(200, service.limit_store.set(body.get("scope"), body.get("id"),
+                                                                 body.get("token_limit")), action=action)
+                elif path == "/api/limits/action":
+                    action = "limits_action"
+                    self._send_json(200, service.limit_action(body), action=action)
+                elif path == "/api/concurrency/stop":
+                    action = "concurrency_stop"
+                    res = service.concurrency.stop(body.get("task_id"), all_tasks=bool(body.get("all")))
+                    self._send_json(200, res, action=action)
+                elif path == "/api/freedive/orchestrate":
+                    action = "freedive_orchestrate"
+                    res = service.orchestrate(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"step_count": res.get("step_count"), "stopped": res.get("stopped")})
                 elif path == "/api/settings/save":
                     action = "settings_save"
                     self._send_json(200, service.settings.save_setting(body), action=action)

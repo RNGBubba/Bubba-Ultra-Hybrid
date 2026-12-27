@@ -350,3 +350,16 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Dry-run import | The Settings import preview: it lists what would change, what is the same and what would be refused with a reason, and writes nothing until Apply is pressed. |
 | Local server preset | One-click server entries in Settings: Ollama 11434, LM Studio 1234, llama.cpp 8080 (or 8093 when 8080 is busy), vLLM 8000 and a custom entry. They reuse the endpoint store from 04 Models. |
 | Loopback scan | The Settings Scan button: it checks the standard local ports on 127.0.0.1 and lists the model ids each answering server returns. No key is needed for a local server. |
+| Reasoning level | A named amount of thinking a model can do, for example Low, Medium, High or Ultra. Pass 105b shows only the levels a model really has. See [[Model Reasoning Levels]]. |
+| Model card (reasoning metadata) | The per-model record in `config/model-cards.json` (or llama-swap `/v1/models` metadata) that can name a model's levels, its true top level and whether extras are allowed. |
+| Plain list (endpoint reasoning) | The fallback reasoning list (low, medium, high, ultra by default) shown when an OpenAI-compatible endpoint does not say which levels its model has. It is marked as a plain list, not as fact. |
+| True top level | The highest reasoning level a model really has (for example `ultra` for the shipped local models). On the Bubba tier the model runs at this level. |
+| Bubba extras | Work added on top of the model's true top level on the Bubba tier: agent loop, self-check, review pass, sub-agents, widest memory and graph. Shown only when the source allows extras. |
+| Token limit | The optional per chat, per agent or per mission stop line in tokens. Empty means off; with a number set, the turn pauses when usage reaches it. See [[Token Limits and Resume]]. |
+| Limit pause card | The card that appears at the token limit with the numbers used and four choices: Continue, Switch to another model, Use Bubba to continue, Save current state until I resume. |
+| Saved resume state | The record written by Save current state: goal, done, in progress, next step and to-do list, stored in `website\data\usage\resume_state.json`. A later `continue` resumes and names it. |
+| Max concurrent agents | The most agents that may run at the same time for a source (local 2, endpoint 32, Bubba 1 by default) or for one agent (per-agent override). Extra agents wait in a queue. See [[Agent Concurrency and Resource Guard]]. |
+| Resource guard | The check of GPU VRAM in use, GPU utilisation and system RAM before a new local or Bubba agent starts. At a threshold the agent is queued instead of started. |
+| Agent run panel | The compact panel in 02 Chat and 03 Coding that lists running and queued agents with model, state, Stop and Stop all; hidden when nothing is running. |
+| FreeDive orchestrator | FreeDive acting as a planner when its toggle is on and consent is given: it splits a goal into steps and delegates them to Agent Hub agents or FreeDive tools, with compact rows in chat. Unavailable when FreeDive is off. |
+| Delegated row | One small chat row for an orchestrated step: which agent, which model, what it did and its status. |

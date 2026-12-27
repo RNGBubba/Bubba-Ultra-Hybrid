@@ -42,6 +42,10 @@ On tab **11 Settings**, the **Usage** card sits beside the storage facts: RAM us
 
 Each window filters rows by their time stamp. Under the dropdown there is one table per group (WORK and SEPARATE), never merged. Each source row shows source, tokens, rows (with estimated count), a small share bar, and under it a breakdown by model and by agent. A footnote says estimated rows are marked `est.` and that prompt characters divided by four is one estimate.
 
+## Token limits read the same numbers (pass 105b)
+
+The optional token limit catch uses the same reported usage numbers shown here. A limit can be set per chat, per agent or per mission under `website\data\usage\limits.json`; empty means off. When a limit is reached the turn pauses with four choices and the used, prompt and completion numbers. Saved resume state lives beside the limits in `website\data\usage\resume_state.json`. Full rule and routes: [[Token Limits and Resume]].
+
 ## Storage and keys
 
 Rows are written to `website\data\usage\usage.jsonl`; `website\data\` is never served. Endpoint API keys are never written to the usage file, the website log or the request log. The memory service reports embed and rerank calls with the same counter module.
@@ -59,5 +63,6 @@ Rows are written to `website\data\usage\usage.jsonl`; `website\data\` is never s
 - [[Trainer Website]]
 - [[Agent Hub]]
 - [[Benchmarks]]
+- [[Token Limits and Resume]]
 - [[Words List]]
 - [[Index]]

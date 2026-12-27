@@ -206,6 +206,7 @@ def main():
         svc.upstreams["llama_swap"] = f"http://127.0.0.1:{model_port}"
         for key in ("memory", "jspace", "graph"):
             svc.upstreams[key] = f"http://127.0.0.1:{tool_port}"
+        svc._resource_probe = lambda: {"gpu_vram_pct": 0, "gpu_util_pct": 0, "ram_pct": 0}
         server = sg.LocalHTTPServer(("127.0.0.1", port), web.make_handler(svc))
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()

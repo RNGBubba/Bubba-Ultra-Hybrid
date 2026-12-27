@@ -63,6 +63,9 @@ Read in this order:
   - [[FreeDive Computer Use]]
   - [[Agent Hub]]
   - [[Token Usage Counter]]
+  - [[Model Reasoning Levels]]
+  - [[Token Limits and Resume]]
+  - [[Agent Concurrency and Resource Guard]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

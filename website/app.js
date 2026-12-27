@@ -1660,6 +1660,9 @@ function appendAssistantMessage(res, opts = {}) {
       if (res.reasoning_note) bits.push(res.reasoning_note);
     }
     if (res.agent_note) bits.push(res.agent_note);
+    if (res.reasoning_true_top) bits.push('true top level: ' + res.reasoning_true_top);
+    if (Array.isArray(res.reasoning_extras) && res.reasoning_extras.length) bits.push('extras: ' + res.reasoning_extras.join(', '));
+    if (res.resumed) bits.push(res.resumed);
     const attachedNames = Array.isArray(res.tools_attached) ? res.tools_attached : [];
     if (attachedNames.length) bits.push('tools attached: ' + attachedNames.join(', '));
     else if (res.tool_service) bits.push(`tool: ${res.tool_service}`);
@@ -2400,7 +2403,10 @@ async function sendChat(message, toolOverride) {
 
   try {
     const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior, acceptance: 'ask', subagent: ($('#chat-agent') || {}).value || '' };
+    const limEl = $('#chat-token-limit');
+    if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
     if (state.chatId) payload.chat_id = state.chatId;
+    state.chatLastText = text;
     const res = await fetchJson('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2410,6 +2416,8 @@ async function sendChat(message, toolOverride) {
     if (res.chat_id) state.chatId = res.chat_id;
     if (res.auto_pin !== undefined) state.chatPin = res.auto_pin;
     appendAssistantMessage(res);
+    if (res.paused) showLimitPause('chat', res); else clearLimitPause('chat');
+    loadAgentRun();
     state.history.push({ role: 'assistant', content: res.reply || '' });
     const used = res.tool_calls && res.tool_calls.length ? `${res.tool_calls.length} tool call${res.tool_calls.length === 1 ? '' : 's'}` : 'no tool calls';
     const route = res.route_reason ? ` · ${res.route_reason}` : '';
@@ -7913,7 +7921,10 @@ async function cwSendCodingChat() {
   try {
     const payload = { project_id: CW.current.id, message: text, model, tool, acceptance, thinking,
                       history: prior, open_file: openFile, selection, subagent: (cwEl('cw-chat-agent') || {}).value || '' };
+    const cwLimEl = cwEl('cw-chat-token-limit');
+    if (cwLimEl) payload.token_limit = String(cwLimEl.value || '').trim() === '' ? '' : Number(String(cwLimEl.value).trim());
     if (CW.chatId) payload.chat_id = CW.chatId;
+    CW.chatLastText = text;
     const res = await fetchJson('/api/coding/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload), signal: ctrl.signal
@@ -7924,6 +7935,8 @@ async function cwSendCodingChat() {
     if (res.auto_pin !== undefined) CW.chatPin = res.auto_pin;
     if (res.context) CW.chatLastContext = res.context;
     appendAssistantMessage(res, { box, ctx });
+    if (res.paused) showLimitPause('coding', res); else clearLimitPause('coding');
+    loadAgentRun();
     CW.chatHistory.push({ role: 'assistant', content: res.reply || '' });
     cwRenderContextDetails();
     if (note) {
@@ -8089,6 +8102,14 @@ async function cwMissionAction(verb) {
       CW.missionNoteIsError = true;
       if (note) { note.textContent = 'Type the mission goal first.'; note.className = 'cw-note is-error'; }
       return;
+    }
+    const limEl = cwEl('cw-mission-token-limit');
+    if (limEl) {
+      const raw = String(limEl.value || '').trim();
+      try {
+        await fetchJson('/api/limits', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: 'mission', id: CW.current.id, token_limit: raw === '' ? '' : Number(raw) }) });
+      } catch (e) { showToast(e.message || 'Mission token limit refused', true); return; }
     }
     body.goal = goal;
     body.model = (cwEl('cw-chat-model') || {}).value || 'auto';
@@ -8527,6 +8548,14 @@ function fdApplyState(st) {
     }
     const banner = fdById(key === 'chat' ? 'freedive-banner' : key + '-freedive-banner');
     if (banner) banner.hidden = !on;
+    const orch = fdById(key + '-orchestrate');
+    if (orch) {
+      orch.disabled = !on;
+      orch.classList.toggle('is-on', on);
+      orch.classList.toggle('is-off', !on);
+      orch.title = on ? 'Split a goal into steps and delegate them (FreeDive orchestrator).'
+        : 'FreeDive orchestrator is unavailable while FreeDive is off.';
+    }
   }
   const dlg = fdById('freedive-consent-dialog');
   if (!on && dlg && dlg.open) { try { dlg.close(); } catch (e) { /* dialog already closed */ } }
@@ -8807,10 +8836,19 @@ function renderAgentEditor() {
   fillAgentModelSelect(modelSel, a.model);
   if (reasonSel) {
     reasonSel.textContent = '';
-    for (const r of (state.agentReasoningChoices || [])) {
-      reasonSel.append(el('option', { value: r }, r.charAt(0).toUpperCase() + r.slice(1)));
-    }
-    reasonSel.value = a.reasoning || 'medium';
+    reasonSel.append(el('option', { value: a.reasoning || 'auto' }, (a.reasoning || 'auto').charAt(0).toUpperCase() + (a.reasoning || 'auto').slice(1)));
+    reasonSel.value = a.reasoning || 'auto';
+    loadAgentReasoning(a.reasoning || 'auto');
+  }
+  const limEl = document.getElementById('agents-token-limit');
+  if (limEl) {
+    const lim = (state.agentLimits || {})['agent:' + a.id];
+    limEl.value = lim ? String(lim) : '';
+  }
+  const mcEl = document.getElementById('agents-max-concurrent');
+  if (mcEl) {
+    const mc = ((state.agentConcurrency || {}).perAgent || {})[a.id];
+    mcEl.value = mc ? String(mc) : '';
   }
   if (chatName) chatName.textContent = a.name;
   renderAgentChat();
@@ -8843,6 +8881,8 @@ function agentNote(text, isError = false) {
 }
 
 function initAgents() {
+  const agentModelSel = document.getElementById('agents-model');
+  if (agentModelSel) agentModelSel.addEventListener('change', () => loadAgentReasoning('auto'));
   const save = document.getElementById('agents-save');
   if (save) save.addEventListener('click', async () => {
     const a = agentById(state.agentSelected);
@@ -8853,16 +8893,26 @@ function initAgents() {
       reasoning: (document.getElementById('agents-reasoning') || {}).value || 'medium',
       text: (document.getElementById('agents-text') || {}).value || ''
     };
+    const mcEl = document.getElementById('agents-max-concurrent');
+    if (mcEl) body.max_concurrent = String(mcEl.value || '').trim() === '' ? '' : Number(String(mcEl.value).trim());
     try {
       const res = await fetchJson('/api/agents/save', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
       });
+      const limEl = document.getElementById('agents-token-limit');
+      if (limEl) {
+        const raw = String(limEl.value || '').trim();
+        await fetchJson('/api/limits', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: 'agent', id: a.id, token_limit: raw === '' ? '' : Number(raw) }) });
+      }
       state.agents = res.agents || [];
+      state.agentConcurrency = res.concurrency || state.agentConcurrency;
       applyAgentListMeta(res);
       agentNote(res.note || 'Saved.');
       showToast('Agent saved.');
       renderAgentsList();
       renderAgentEditor();
+      loadAgentRun();
     } catch (e) { agentNote(e.message || 'Save failed', true); }
   });
   const reset = document.getElementById('agents-reset');
@@ -8946,6 +8996,8 @@ async function loadAgents() {
     state.agents = Array.isArray(res.agents) ? res.agents : [];
     state.agentModels = res.models || { local: [], endpoints: [] };
     state.agentReasoningChoices = res.reasoning_choices || state.agentReasoningChoices;
+    state.agentConcurrency = res.concurrency || state.agentConcurrency;
+    try { const lim = await fetchJson('/api/limits'); state.agentLimits = lim.limits || {}; } catch (e) { /* optional */ }
     state.agentsLoaded = true;
     if (!state.agentSelected || !state.agents.some(a => a.id === state.agentSelected)) {
       state.agentSelected = state.agents.length ? state.agents[0].id : null;
@@ -9366,6 +9418,236 @@ async function loadUsage(window) {
   }
 }
 
+/* ---------------- Pass 105b: reasoning, token limits, agent run panel, orchestrator ---------------- */
+
+function fillReasoningSelect(sel, data, preferred) {
+  if (!sel) return;
+  const keep = preferred || sel.value || 'auto';
+  sel.textContent = '';
+  for (const c of ((data && data.choices) || [{ id: 'auto', label: 'Auto', hint: '' }])) {
+    sel.append(el('option', { value: c.id }, c.label + (c.hint ? ' · ' + c.hint : '')));
+  }
+  const vals = Array.from(sel.options).map(o => o.value);
+  sel.value = vals.includes(keep) ? keep : 'auto';
+}
+
+async function refreshReasoning(selId, model, preferred) {
+  const sel = document.getElementById(selId);
+  if (!sel) return null;
+  try {
+    const data = await fetchJson('/api/reasoning?model=' + encodeURIComponent(model || 'auto'));
+    fillReasoningSelect(sel, data, preferred);
+    sel.title = data.declared
+      ? ('Real levels for ' + data.model + '. True top level: ' + data.top + '.')
+      : (data.note || 'Plain list: this source did not say which levels it has.');
+    return data;
+  } catch (e) {
+    fillReasoningSelect(sel, { choices: [{ id: 'auto', label: 'Auto', hint: 'reasoning list did not load' }] }, 'auto');
+    sel.title = e.message || 'Reasoning list failed to load';
+    return null;
+  }
+}
+
+async function loadAgentReasoning(preferred) {
+  const modelSel = document.getElementById('agents-model');
+  const reasonSel = document.getElementById('agents-reasoning');
+  if (!reasonSel) return null;
+  const want = preferred || reasonSel.value || 'auto';
+  const data = await refreshReasoning('agents-reasoning', modelSel ? modelSel.value : 'auto', want);
+  return data;
+}
+
+function limitPauseEl(tab) {
+  return document.getElementById(tab === 'chat' ? 'chat-limit-pause' : 'cw-limit-pause');
+}
+
+function clearLimitPause(tab) {
+  const box = limitPauseEl(tab);
+  if (box) { box.hidden = true; box.textContent = ''; }
+}
+
+function showLimitPause(tab, res) {
+  const box = limitPauseEl(tab);
+  const lp = res && res.limit_pause;
+  if (!box || !lp) return;
+  box.textContent = '';
+  box.hidden = false;
+  box.append(el('strong', {}, 'Token limit reached'));
+  box.append(el('p', {}, lp.message || 'The turn paused at the token limit.'));
+  box.append(el('p', { class: 'limit-numbers' },
+    'Limit ' + lp.limit + ' · used ' + lp.used + ' · prompt ' + lp.prompt_tokens
+    + ' · completion ' + lp.completion_tokens + ' · remaining ' + lp.remaining));
+  const row = el('div', { class: 'limit-choices' });
+  for (const c of (lp.choices || [])) {
+    const b = el('button', { type: 'button', class: 'btn btn-xs' + (c.id === 'continue' ? ' btn-primary' : ' btn-ghost') }, c.label);
+    b.title = c.hint || '';
+    b.addEventListener('click', () => limitChoice(tab, c.id, res));
+    row.append(b);
+  }
+  box.append(row);
+}
+
+async function limitChoice(tab, action, res) {
+  const lp = (res && res.limit_pause) || {};
+  const isChat = tab === 'chat';
+  const chatId = isChat ? (state.chatId || '') : (CW.chatId || '');
+  const projectId = isChat ? (($('#chat-project') || {}).value || '') : (CW.current ? CW.current.id : '');
+  const model = isChat ? (($('#chat-model') || {}).value || 'auto') : ((cwEl('cw-chat-model') || {}).value || 'auto');
+  const reasoning = isChat ? (($('#chat-reasoning') || {}).value || 'auto') : ((cwEl('cw-chat-thinking') || {}).value || 'auto');
+  const body = {
+    action, tab: isChat ? 'chat' : 'coding', chat_id: chatId || '', project_id: projectId,
+    scope: 'chat', id: chatId || projectId || 'latest', limit: lp.limit, tokens_used: lp.used,
+    model, reasoning
+  };
+  if (action === 'save_state') body.goal = isChat ? (state.chatLastText || '') : (CW.chatLastText || '');
+  try {
+    const out = await fetchJson('/api/limits/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (action === 'save_state') {
+      clearLimitPause(tab);
+      showToast(out.note || 'State saved. Send continue later to resume.');
+      return;
+    }
+    if (action === 'continue') {
+      const inp = isChat ? $('#chat-token-limit') : cwEl('cw-chat-token-limit');
+      if (inp) inp.value = String(out.token_limit);
+    }
+    if (action === 'use_bubba') {
+      const sel = isChat ? $('#chat-reasoning') : cwEl('cw-chat-thinking');
+      if (sel && Array.from(sel.options).some(o => o.value === 'bubba')) sel.value = 'bubba';
+    }
+    if (action === 'switch_model') {
+      const sel = isChat ? $('#chat-model') : cwEl('cw-chat-model');
+      if (sel && res.model && sel.value === res.model) {
+        showToast('Pick another model in the Model list first, then press Switch again.', true);
+        return;
+      }
+    }
+    clearLimitPause(tab);
+    const text = isChat ? (state.chatLastText || 'continue') : (CW.chatLastText || 'continue');
+    if (isChat) await sendChat(text);
+    else {
+      const inp = cwEl('cw-chat-input');
+      if (inp) inp.value = text;
+      await cwSendCodingChat();
+    }
+  } catch (e) {
+    showToast(e.message || 'Limit choice failed', true);
+  }
+}
+
+function renderAgentRun(data) {
+  const running = (data && data.running) || [];
+  const queued = (data && data.queued) || [];
+  const rows = running.concat(queued);
+  for (const pair of [['chat', 'chat-agent-run', 'chat-agent-run-list', 'chat-agent-run-note'],
+                      ['cw', 'cw-agent-run', 'cw-agent-run-list', 'cw-agent-run-note']]) {
+    const panel = document.getElementById(pair[1]);
+    const list = document.getElementById(pair[2]);
+    const note = document.getElementById(pair[3]);
+    if (!panel || !list) continue;
+    panel.hidden = rows.length === 0;
+    list.textContent = '';
+    if (!rows.length) { if (note) note.textContent = ''; continue; }
+    for (const r of rows) {
+      const stop = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Stop');
+      stop.addEventListener('click', async () => {
+        try {
+          await fetchJson('/api/concurrency/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ task_id: r.task_id }) });
+          loadAgentRun();
+        } catch (e) { showToast(e.message || 'Stop failed', true); }
+      });
+      list.append(el('div', { class: 'agent-run-row' },
+        el('strong', {}, r.agent_name || r.agent || 'agent'),
+        el('span', { class: 'agent-run-model' }, r.model || ''),
+        el('span', { class: 'agent-run-state is-' + (r.state || 'queued') }, r.state + (r.reason ? ' · ' + r.reason : '')),
+        stop));
+    }
+    if (note) note.textContent = data.waiting_text || (queued.length ? 'Agents are waiting for resources.' : (running.length + ' running · ' + queued.length + ' queued'));
+  }
+}
+
+async function loadAgentRun() {
+  try { const data = await fetchJson('/api/concurrency'); renderAgentRun(data); } catch (e) { /* optional */ }
+}
+
+async function stopAllAgents() {
+  try {
+    await fetchJson('/api/concurrency/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true }) });
+    loadAgentRun();
+  } catch (e) { showToast(e.message || 'Stop failed', true); }
+}
+
+function appendDelegationRows(box, res) {
+  if (!box) return;
+  const rows = res.delegation_rows || res.rows || res.steps || [];
+  if (!rows.length) return;
+  const wrap = el('div', { class: 'delegation-rows' });
+  for (const r of rows) {
+    wrap.append(el('div', { class: 'delegation-row' },
+      el('span', { class: 'delegation-n' }, String(r.n || '')),
+      el('strong', {}, r.agent || 'agent'),
+      el('span', { class: 'delegation-model' }, r.model || ''),
+      el('span', { class: 'delegation-did' }, r.did || r.status || ''),
+      el('span', { class: 'delegation-state' }, r.status || '')));
+  }
+  box.append(wrap);
+  scrollBox(box);
+}
+
+async function orchestrateGoal(tab) {
+  const isChat = tab === 'chat';
+  const input = isChat ? $('#chat-input') : cwEl('cw-chat-input');
+  const goal = input ? String(input.value || '').trim() : '';
+  if (!goal) { showToast('Type a goal first.', true); return; }
+  const body = {
+    goal,
+    chat_id: isChat ? (state.chatId || '') : (CW.chatId || ''),
+    project_id: isChat ? (($('#chat-project') || {}).value || '') : (CW.current ? CW.current.id : '')
+  };
+  try {
+    const res = await fetchJson('/api/freedive/orchestrate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (isChat) {
+      appendUserMessage(goal);
+      if (input) input.value = '';
+      if (res.chat_id) state.chatId = res.chat_id;
+      appendDelegationRows($('#chat-messages'), res);
+      loadChatList();
+    } else {
+      appendUserMessage(goal, { box: cwEl('cw-chat-messages') });
+      if (input) input.value = '';
+      appendDelegationRows(cwEl('cw-chat-messages'), res);
+    }
+    showToast('FreeDive orchestrator ran ' + (res.step_count || 0) + ' step(s).');
+  } catch (e) {
+    showToast(e.message || 'FreeDive orchestrator is unavailable.', true);
+  }
+}
+
+function initReasoningAndRuns() {
+  const cm = $('#chat-model');
+  if (cm) cm.addEventListener('change', () => refreshReasoning('chat-reasoning', cm.value, 'auto'));
+  const cwm = cwEl('cw-chat-model');
+  if (cwm) cwm.addEventListener('change', () => refreshReasoning('cw-chat-thinking', cwm.value, 'auto'));
+  refreshReasoning('chat-reasoning', cm ? cm.value : 'auto', (($('#chat-reasoning') || {}).value) || 'auto');
+  refreshReasoning('cw-chat-thinking', cwm ? cwm.value : 'auto', ((cwEl('cw-chat-thinking') || {}).value) || 'auto');
+  for (const id of ['chat-orchestrate', 'cw-orchestrate']) {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener('click', () => orchestrateGoal(id === 'chat-orchestrate' ? 'chat' : 'coding'));
+  }
+  for (const id of ['chat-agent-run-stop-all', 'cw-agent-run-stop-all']) {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener('click', stopAllAgents);
+  }
+  loadAgentRun();
+  setInterval(loadAgentRun, 1500);
+}
+
 async function init() {
   initTheme();
   initTabs();
@@ -9385,6 +9667,7 @@ async function init() {
   await initChat();
   initCoding();
   await fdInit();
+  initReasoningAndRuns();
   await refreshAll(false);
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;

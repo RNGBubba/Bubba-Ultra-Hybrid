@@ -1,0 +1,16 @@
+{
+  "_comment": "Pass 105b max concurrent agents and the resource guard. defaults sets the slot count per source (endpoint defaults high because the work is not on this PC). perAgent overrides one agent id. resources sets the GPU VRAM in use, GPU utilisation and system RAM percent thresholds for local models and Bubba; when a threshold is reached new agents queue instead of starting. queueWhenBusy keeps the queue behaviour on. These values are editable in the Settings tab.",
+  "defaults": {
+    "local": 2,
+    "endpoint": 32,
+    "bubba": 1
+  },
+  "perAgent": {},
+  "resources": {
+    "vramPct": 90,
+    "gpuUtilPct": 90,
+    "systemRamPct": 80
+  },
+  "queueWhenBusy": true,
+  "pollS": 0.05
+}

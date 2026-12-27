@@ -1,0 +1,28 @@
+{
+  "_comment": "Pass 105b model reasoning cards. Each model id may state its real reasoning levels, its true top level and whether our extras can run on top. config/coding.json modelReasoning carries the shipped defaults and llama-swap /v1/models metadata can report the same fields at run time. Never add a level a model does not really have.",
+  "bubba-4b": {
+    "reasoning_levels": ["low", "medium", "high", "ultra"],
+    "top": "ultra",
+    "supports_extra": true
+  },
+  "bubba-4b-256k": {
+    "reasoning_levels": ["low", "medium", "high", "ultra"],
+    "top": "ultra",
+    "supports_extra": true
+  },
+  "bubba-4b-coding": {
+    "reasoning_levels": ["low", "medium", "high", "ultra"],
+    "top": "ultra",
+    "supports_extra": true
+  },
+  "bubba-9b": {
+    "reasoning_levels": ["low", "medium", "high", "ultra"],
+    "top": "ultra",
+    "supports_extra": true
+  },
+  "bubba-9b-long": {
+    "reasoning_levels": ["low", "medium", "high", "ultra"],
+    "top": "ultra",
+    "supports_extra": true
+  }
+}

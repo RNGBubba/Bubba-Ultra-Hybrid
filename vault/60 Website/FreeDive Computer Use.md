@@ -39,6 +39,15 @@ FreeDive has four modes: Dry run (plans only), In app (one chosen app's windows)
 
 The privacy shield boxes some numbers and balances but can miss data; password field values are never read, but plain-text passwords on screen are visible. Prompt injection from a web page, email or document can reach the model. Scheduled routines can run while FreeDive's own window is open. FreeDive itself has no folder lock: our bridge, service and helper refuse requests that name the private list, but that is a text filter, not a lock. FreeDive cannot control administrator windows. The installer is not code-signed, so Windows shows "Unknown publisher"; download only from the official release page and never turn off Defender.
 
+## Orchestrator (pass 105b)
+
+With the FreeDive toggle on and consent given, FreeDive can act as an orchestrator: `POST /api/freedive/orchestrate` takes a goal, splits it into steps and delegates each step to an Agent Hub agent or runs a FreeDive tool. The splitter and runners are injectable (`scripts/freedive_orchestrator.py`) so tests use a fake helper with no screen, no model and no input.
+
+- Every delegated step returns a small row with the agent, the model, what it did, its status and tokens. The chat appends these as compact rows (`appendDelegationRows`).
+- Approval modes, token rows, Stop now and Esc-twice stop stay the same. A running delegation shares the orchestrator stop event and calls the bridge stop, so it stops cleanly with the others.
+- With the toggle off, `GET /api/freedive/orchestrator` reports unavailable and `POST /api/freedive/orchestrate` refuses with `FreeDive orchestrator is unavailable while FreeDive is off. Turn on the FreeDive toggle and give consent first.`
+- Buttons `#chat-orchestrate` and `#cw-orchestrate` sit beside the composer and are enabled only while FreeDive is on.
+
 ## What is stored and left behind
 
 FreeDive's own `data\` folder holds its settings and history (20 requests), `.freedive\models` holds downloaded speech models, and Windows Credential Manager keeps a saved API key under `FreeDive/...` entries. In this build all home, cache, temp, model and screenshot files point under `data\freedive` (never the user profile on the system drive). Uninstall removes the app; the speech model stays in the user folder unless it is deleted. Details: [[Computer Use Scope and Stop]].
@@ -54,7 +63,7 @@ FreeDive's own `data\` folder holds its settings and history (20 requests), `.fr
 - Service and helper: `scripts/freedive_service.py`, `scripts/freedive_helper.py`, `scripts/freedive_bridge.py`; vendored source at `tools/freedive` with `tools/freedive/vendor/README.md`.
 - Site: `website/index.html`, `website/app.js`, `website/styles.css`; routes in `scripts/website_service.py` for state, shot, toggle, stop, keep, undo and scope; approval hook in `scripts/coding_workspace.py`.
 - Runtime and offline install: `tools/freedive/vendor/python/` (embeddable Python 3.12.10), `tools/freedive/vendor/wheels/` (35 wheels), `tools/freedive/vendor/venv/` (working environment), `tools/freedive/vendor/install-offline.cmd` and `.sh`, `tools/freedive/vendor/README.md`.
-- Tests and logs: `scripts/freedive_test.py`, `scripts/freedive_fake_helper.py`, `scripts/freedive_runtime_test.py`, logs under `logs/pass104-*` and `logs/pass104b-*`.
+- Tests and logs: `scripts/freedive_test.py`, `scripts/freedive_fake_helper.py`, `scripts/freedive_runtime_test.py`, logs under `logs/pass104-*` and `logs/pass104b-*`; orchestrator checks are in `scripts/website_concurrency_test.py` (logs `logs/pass105b-website-concurrency-test.txt`).
 
 ## Links
 

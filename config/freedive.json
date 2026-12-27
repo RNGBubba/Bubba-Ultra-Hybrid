@@ -31,5 +31,6 @@
   "screenshotMaxEdge": 1280,
   "requireWholeScreenConsent": true,
   "maxTypeChars": 4000,
-  "orchestratorHook": "reserved for a later pass"
+  "orchestratorHook": "pass105b"
+
 }

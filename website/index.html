@@ -166,6 +166,11 @@
             <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop.</span>
             <button id="chat-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
           </div>
+          <div id="chat-agent-run" class="agent-run-panel" aria-label="Agent run" hidden>
+            <div class="agent-run-head"><strong>Agent run</strong><button id="chat-agent-run-stop-all" class="btn btn-ghost btn-xs" type="button">Stop all</button></div>
+            <div id="chat-agent-run-list" class="agent-run-list"></div>
+            <p id="chat-agent-run-note" class="agent-run-note" role="status"></p>
+          </div>
           <div class="chat-toolbar">
             <div class="chat-status" id="chat-status"><i class="dot"></i><span>Ready. No conversation yet.</span></div>
             <div class="chat-toolbar-actions">
@@ -175,6 +180,7 @@
               <button id="chat-clear" class="btn btn-ghost btn-xs" type="button">Clear chat</button>
             </div>
           </div>
+          <div id="chat-limit-pause" class="limit-pause" role="alert" hidden></div>
           <div id="chat-messages" class="chat-messages" aria-live="polite">
             <div id="chat-empty" class="chat-empty">
               <div class="chat-empty-mark" aria-hidden="true">B</div>
@@ -204,12 +210,7 @@
                 </label>
                 <label class="composer-pick" for="chat-reasoning"><span>Reasoning</span>
                   <select id="chat-reasoning" aria-label="Reasoning">
-                    <option value="auto" selected>Auto · no extra thinking (Default)</option>
-                    <option value="low">Low · quick answer, short search</option>
-                    <option value="medium">Medium · balanced depth</option>
-                    <option value="high">High · deeper work</option>
-                    <option value="ultra">Ultra · long work with a self check</option>
-                    <option value="bubba">Bubba · our stack only, review pass</option>
+                    <option value="auto" selected>Auto · uses the model's default</option>
                   </select>
                 </label>
                 <label class="composer-pick" for="chat-project"><span>Project</span>
@@ -229,6 +230,7 @@
                   </select>
                 </label>
                 <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
+                <button id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled title="FreeDive orchestrator is unavailable while FreeDive is off.">Orchestrate</button>
                 <button id="chat-send" class="btn btn-primary send-btn" type="submit">
                   <span>Send</span>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -236,6 +238,7 @@
               </div>
             </div>
             <div class="composer-meta-row">
+              <label class="composer-pick composer-limit" for="chat-token-limit"><span>Token limit</span><input id="chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
               <p id="chat-model-note" class="composer-note">Auto picks one model for this chat, then keeps it.</p>
               <button id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again</button>
               <button id="chat-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="chat-cmd-edit">Edit commands</button>
@@ -475,12 +478,19 @@
             </div>
             <p id="cw-mission-meta" class="cw-mission-meta"></p>
             <ol id="cw-mission-steps" class="cw-mission-steps" aria-label="Mission steps"></ol>
+            <label class="composer-pick composer-limit" for="cw-mission-token-limit"><span>Token limit</span><input id="cw-mission-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this mission"></label>
             <p id="cw-mission-note" class="cw-note" role="status"></p>
+          </div>
+          <div id="cw-agent-run" class="agent-run-panel" aria-label="Agent run" hidden>
+            <div class="agent-run-head"><strong>Agent run</strong><button id="cw-agent-run-stop-all" class="btn btn-ghost btn-xs" type="button">Stop all</button></div>
+            <div id="cw-agent-run-list" class="agent-run-list"></div>
+            <p id="cw-agent-run-note" class="agent-run-note" role="status"></p>
           </div>
           <div id="cw-freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
             <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop.</span>
             <button id="cw-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
           </div>
+          <div id="cw-limit-pause" class="limit-pause" role="alert" hidden></div>
           <div id="cw-chat-messages" class="cw-chat-messages" aria-live="polite">
             <div id="cw-chat-empty" class="cw-chat-empty">
               <div class="cw-chat-empty-mark" aria-hidden="true">B</div>
@@ -518,12 +528,7 @@
                 </label>
                 <label class="composer-pick" for="cw-chat-thinking"><span>Reasoning</span>
                   <select id="cw-chat-thinking" aria-label="Coding chat reasoning">
-                    <option value="auto">Auto · uses the default tier</option>
-                    <option value="low">Low · quick, 2 rounds</option>
-                    <option value="medium" selected>Medium · balanced, 4 rounds (Default)</option>
-                    <option value="high">High · deeper, 6 rounds</option>
-                    <option value="ultra">Ultra · long, 10 rounds and self check</option>
-                    <option value="bubba">Bubba · our stack only, review pass</option>
+                    <option value="auto" selected>Auto · uses the model's default</option>
                   </select>
                 </label>
                 <label class="composer-pick" for="cw-chat-agent"><span>Agent</span>
@@ -540,9 +545,11 @@
                   </select>
                 </label>
                 <button id="cw-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
+                <button id="cw-orchestrate" class="fd-toggle is-off" type="button" disabled title="FreeDive orchestrator is unavailable while FreeDive is off.">Orchestrate</button>
               </div>
             </div>
             <div class="cw-chat-actions">
+              <label class="composer-pick composer-limit" for="cw-chat-token-limit"><span>Token limit</span><input id="cw-chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
               <span id="cw-chat-reasoning-hint" class="composer-hint"></span>
               <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
               <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
@@ -1301,6 +1308,8 @@
               <div class="agents-fields">
                 <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
                 <label for="agents-reasoning">Reasoning tier<select id="agents-reasoning" aria-label="Agent reasoning tier"></select></label>
+                <label for="agents-token-limit">Token limit<input id="agents-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this agent"></label>
+                <label for="agents-max-concurrent">Max concurrent agents<input id="agents-max-concurrent" class="limit-input" type="number" min="1" step="1" placeholder="Default" aria-label="Max concurrent agents for this agent"></label>
               </div>
               <label class="agents-text-label" for="agents-text">agents.md<small id="agents-file-path"></small></label>
               <textarea id="agents-text" class="agents-text" rows="10" spellcheck="false"></textarea>

@@ -829,12 +829,9 @@ def main():
             '<option value="ask" selected>User approval needed every time</option>',
             '<option value="ask_once">User approval needed once per action type</option>',
             '<option value="auto">Autonomous mode (auto approval)</option>',
-            '<option value="auto">Auto · uses the default tier</option>',
-            '<option value="low">Low · quick, 2 rounds</option>',
-            '<option value="medium" selected>Medium · balanced, 4 rounds (Default)</option>',
-            '<option value="high">High · deeper, 6 rounds</option>',
-            '<option value="ultra">Ultra · long, 10 rounds and self check</option>',
-            '<option value="bubba">Bubba · our stack only, review pass</option>')))
+            '<option value="auto" selected>Auto · uses the model\'s default</option>',
+            'id="cw-chat-token-limit"', 'id="cw-orchestrate"',
+            'id="cw-agent-run"', 'id="cw-limit-pause"')))
         ck(checks, "app_js_mode_markers", st_app2 == 200 and all(x in app_js2 for x in (
             "cwUpdateModeBadge", "cw-chat-acceptance", "cw-chat-thinking", "thinking_mode", "pending approval"))
            and st_css2 == 200 and ".cw-chat-mode-badge" in css2)
@@ -1100,8 +1097,12 @@ def main():
             n_calls = rounds + (1 if check_kind else 0)
             budget_results[key] = {"calls": len(payloads), "round_count": rep_t.get("round_count"),
                                    "hist": len(hist_seen), "mode": rep_t.get("thinking_mode")}
+            want_mode = "ultra" if key == "bubba" else key
             ck(checks, f"tier_{key}_budget",
-               st == 200 and len(payloads) == n_calls and rep_t.get("thinking_mode") == key
+               st == 200 and len(payloads) == n_calls and rep_t.get("thinking_mode") == want_mode
+               and rep_t.get("thinking_requested") == key and rep_t.get("reasoning_true_top") == "ultra"
+               and (key != "bubba" or (len(rep_t.get("reasoning_extras") or []) >= 4
+                                       and "Model true top reasoning level: ultra" in (rep_t.get("reasoning_note") or "")))
                and rep_t.get("thinking_budget", {}).get("rounds") == rounds
                and rep_t.get("thinking_budget", {}).get("maxTokens") == toks
                and all(p.get("max_tokens") == toks for p in payloads[:rounds])
@@ -1137,13 +1138,14 @@ def main():
         fb_note = rep_fb.get("thinking_note") or ""
         ck(checks, "bubba_falls_back_to_ultra",
            st == 200 and rep_fb.get("thinking_requested") == "bubba" and rep_fb.get("thinking_mode") == "ultra"
-           and rep_fb.get("thinking_fallback") is True and len(FakeModel.calls) == 11
-           and (rep_fb.get("thinking_budget") or {}).get("rounds") == 10
-           and (rep_fb.get("thinking_budget") or {}).get("maxTokens") == 2048,
+           and rep_fb.get("thinking_fallback") is False and len(FakeModel.calls) == 12
+           and (rep_fb.get("thinking_budget") or {}).get("rounds") == 16
+           and (rep_fb.get("thinking_budget") or {}).get("maxTokens") == 4096,
            {"mode": rep_fb.get("thinking_mode"), "calls": len(FakeModel.calls)})
         ck(checks, "bubba_fallback_note_plain_words",
-           "Bubba" in fb_note and "Ultra" in fb_note and "own stack endpoint" in fb_note
-           and "Bubba thinking needs our own stack endpoint, so Ultra was used." == fb_note, fb_note)
+           "Bubba" in fb_note and "ultra" in fb_note and "Model true top reasoning level: ultra" in fb_note
+           and "Bubba extras ran on top" in fb_note and int(rep_fb.get("thinking_budget", {}).get("maxTokens", 0)) == 4096,
+           fb_note)
 
         # ---------- memory stays on in every tier, with that tier's search width ----------
         mem_widths = {}
@@ -1166,7 +1168,8 @@ def main():
                st == 200 and "memory_search" in (rep_m.get("tools_attached") or [])
                and bool(mcall) and mcall.get("k") == tier["memoryWidth"]
                and mcall.get("candidate_k") == min(50, tier["memoryWidth"] * 2)
-               and rep_m.get("thinking_mode") == key
+               and rep_m.get("thinking_mode") == ("ultra" if key == "bubba" else key)
+               and rep_m.get("thinking_requested") == key
                and len(((rep_m.get("reply_details") or {}).get("memory") or {}).get("items") or []) == 1,
                {"widths": mem_widths[key], "tools": rep_m.get("tools_attached")})
 
@@ -1209,7 +1212,10 @@ def main():
         gcall_b = next((x["body"] for x in FakeGraph.calls if x["path"] == "/tools/graph_search"), {})
         mcall_b = next((x["body"] for x in FakeMemory.calls if x["path"] == "/tools/memory_search"), {})
         ck(checks, "bubba_widest_memory_and_graph",
-           st == 200 and rep_bag.get("thinking_mode") == "bubba"
+           st == 200 and rep_bag.get("thinking_requested") == "bubba"
+           and rep_bag.get("thinking_mode") == "ultra"
+           and rep_bag.get("reasoning_true_top") == "ultra"
+           and len(rep_bag.get("reasoning_extras") or []) >= 4
            and rep_bag.get("tool_service") == "memory+graph"
            and mcall_b.get("k") == b_t["memoryWidth"]
            and gcall_b.get("k") == b_t["graphWidth"] and gcall_b.get("hops") == b_t["graphHops"]

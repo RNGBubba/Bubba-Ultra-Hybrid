@@ -71,6 +71,17 @@ LABELS = {
     "service.max_message_chars": "Maximum message length (characters)",
     "service.status_cache_s": "Status cache (seconds)",
     "service.cache_prompt": "Prompt cache", "service.log_file": "Log file",
+    "defaults.local": "Max concurrent agents for local models",
+    "defaults.endpoint": "Max concurrent agents for endpoints",
+    "defaults.bubba": "Max concurrent agents for Bubba",
+    "resources.vramPct": "GPU VRAM threshold (percent)",
+    "resources.gpuUtilPct": "GPU utilisation threshold (percent)",
+    "resources.systemRamPct": "System RAM threshold (percent)",
+    "queueWhenBusy": "Queue agents when resources are busy",
+    "perAgent": "Max concurrent agents per agent",
+    "modelReasoning": "Model reasoning levels",
+    "plainEndpointLevels": "Plain endpoint reasoning list",
+    "reasoningHints": "Reasoning level hints",
     "service.request_log": "Request log file",
     "upstreams.llama_swap": "Local model front door URL",
     "upstreams.memory": "Memory service URL", "upstreams.jspace": "J-Space service URL",
@@ -92,6 +103,17 @@ LABELS = {
     "missionPollS": "Mission poll interval (seconds)",
 }
 HELPS = {
+    "defaults.local": "Default number of agents that may run at once on local models.",
+    "defaults.endpoint": "Default number of agents that may run at once on OpenAI-compatible endpoints. High because the work is not on this PC.",
+    "defaults.bubba": "Default number of agents that may run at once with Bubba.",
+    "resources.vramPct": "Queue new local agents when GPU VRAM in use reaches this percent.",
+    "resources.gpuUtilPct": "Queue new local agents when GPU utilisation reaches this percent.",
+    "resources.systemRamPct": "Queue new local agents when system RAM use reaches this percent.",
+    "queueWhenBusy": "When on, new local or Bubba agents wait in a queue instead of starting at a threshold.",
+    "perAgent": "Override the concurrent agent limit for one agent id.",
+    "modelReasoning": "Real reasoning levels each model offers, its top level and whether extras can run on top.",
+    "plainEndpointLevels": "Plain reasoning list shown when an endpoint does not report its own levels.",
+    "reasoningHints": "One plain hint for each reasoning level label.",
     "service.host": "The site listens on this address only. Loopback 127.0.0.1 keeps it on this PC.",
     "service.port": "The local port for the website. The default is 8089.",
     "service.max_tool_rounds": "How many model rounds one chat message may use when it calls tools.",
@@ -379,8 +401,14 @@ def _default_section(file, key):
         return "Advanced"
     if file == "agents.json":
         return "Agents"
+    if file == "concurrency.json":
+        return "Agents"
     if file == "coding.json":
+        if top in ("modelReasoning", "plainEndpointLevels", "reasoningHints"):
+            return "Models"
         return "Missions" if top == "mission" or last.startswith("mission") else "Coding"
+    if file == "model-cards.json":
+        return "Models"
     if file == "website-prompts.json":
         return "Chat" if last == "plain_system" else "Tools"
     if file == "memory.json":
@@ -447,6 +475,19 @@ def validate_value(file, key, value, original=None):
     if last == "status_cache_s":
         if not _is_num(value) or value <= 0:
             return "status cache seconds must be a number above 0"
+    if file == "concurrency.json":
+        if top == "defaults":
+            if not _is_int(value) or value < 1:
+                return f"{_human_key(key)} must be a whole number of 1 or more"
+        if top == "perAgent":
+            if not isinstance(value, dict) or not all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in value.values()):
+                return "per-agent concurrent limits must be whole numbers of 1 or more"
+        if last in ("vramPct", "gpuUtilPct", "systemRamPct"):
+            if not _is_int(value) or not (1 <= value <= 100):
+                return f"{_human_key(key)} must be a whole number between 1 and 100"
+        if last == "pollS":
+            if not _is_num(value) or value <= 0:
+                return "poll interval must be a number above 0"
     if last == "context_presets":
         if (not isinstance(value, list) or not value
                 or not all(_is_int(x) and x > 0 for x in value)):

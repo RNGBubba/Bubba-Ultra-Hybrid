@@ -55,12 +55,22 @@ The store is `website\data\agents\<id>\agents.md` plus `website\data\agents\agen
 
 ## Checks
 
-`scripts/website_agents_test.py` passed **22/22** checks (logs `logs\pass105-website-agents-test.txt` and `.json`): eight agents with files, model and tier; badge clears per edit and fully when all are edited; Reset restores template and defaults; agent chat uses its own model and tier (`bubba-4b-coding`, high: thinking on, 1536 tokens); missing hub and missing pick fallback with the right meta line; sub-agent from the hub works in 02 Chat; page markers, CSP, no inline script and `data/agents` not served. QA screenshots in `logs\qa\`: `pass105-agents-1920x1080-light.png`, `pass105-agents-file-1920x1080-light.png`, `pass105-agents-cleared-1920x1080-light.png`, and the same names for 1366x768 and dark, all viewed.
+`scripts/website_agents_test.py` passed **22/22** checks in pass 105 and stays **22/22** in pass 105b (logs `logs\pass105b-website_agents_test.txt`; pass 105 logs `logs\pass105-website-agents-test.txt` and `.json`): eight agents with files, model and tier; badge clears per edit and fully when all are edited; Reset restores template and defaults; agent chat uses its own model and tier (`bubba-4b-coding`, high: thinking on, 1536 tokens); missing hub and missing pick fallback with the right meta line; sub-agent from the hub works in 02 Chat; page markers, CSP, no inline script and `data/agents` not served. QA screenshots in `logs\qa\`: `pass105-agents-1920x1080-light.png`, `pass105-agents-file-1920x1080-light.png`, `pass105-agents-cleared-1920x1080-light.png`, and the same names for 1366x768 and dark, all viewed.
+
+## Pass 105b additions
+
+- **Reasoning picker uses the agent's model:** the Reasoning list in the editor now comes from `GET /api/reasoning?model=<agent model>` and shows only the levels that model really has, plus Bubba only when its top level can be pushed further. Saving an agent with an unreal level for its model is refused with a plain reason. See [[Model Reasoning Levels]].
+- **Token limit per agent:** the editor has a Token limit field, empty by default (off). A set number pauses that agent at the limit with the four choices in [[Token Limits and Resume]].
+- **Max concurrent agents:** the editor has a Max concurrent agents field that saves a per-agent override in `config/concurrency.json`; empty removes it and uses the source default. Queued and running agents show in the Agent run panel and wait for resources as described in [[Agent Concurrency and Resource Guard]].
+- **Orchestrator delegation:** when FreeDive runs as orchestrator, each step can go to an Agent Hub agent; the chat shows a small row with the agent, its model and what it did. See [[FreeDive Computer Use]].
 
 ## Links
 
 - [[Trainer Website]]
 - [[Token Usage Counter]]
+- [[Model Reasoning Levels]]
+- [[Token Limits and Resume]]
+- [[Agent Concurrency and Resource Guard]]
 - [[Coding Workspace]]
 - [[Words List]]
 - [[Index]]

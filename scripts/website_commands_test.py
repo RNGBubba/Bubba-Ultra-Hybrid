@@ -428,18 +428,17 @@ def main():
                                         'id="chat-cmd-save"', 'id="chat-cmd-delete"', 'id="chat-cmd-badge"',
                                         '<option value="auto" selected>Auto</option>',
                                         '<option value="all">All · memory + J-Space + graph</option>',
-                                        '<option value="auto" selected>Auto · no extra thinking (Default)</option>',
-                                        '<option value="low">Low · quick answer, short search</option>',
-                                        '<option value="medium">Medium · balanced depth</option>',
-                                        '<option value="high">High · deeper work</option>',
-                                        '<option value="ultra">Ultra · long work with a self check</option>',
-                                        '<option value="bubba">Bubba · our stack only, review pass</option>')))
+                                        '<option value="auto" selected>Auto · uses the model\'s default</option>',
+                                        'id="chat-token-limit"', 'id="chat-orchestrate"',
+                                        'id="chat-agent-run"', 'id="chat-limit-pause"')))
         ck(checks, "composer_row_coding_markers",
            all(x in code_html for x in ('id="cw-chat-form"', 'class="composer-row"', 'id="cw-chat-model"',
                                         'id="cw-chat-thinking"', 'id="cw-chat-tool"', 'id="cw-cmd-menu"',
                                         'id="cw-cmd-edit"', 'id="cw-cmd-edit-toggle"', 'id="cw-cmd-name"',
                                         'id="cw-cmd-save"', 'id="cw-cmd-delete"', 'id="cw-cmd-badge"',
-                                        '<option value="all">All · memory + J-Space + graph + files</option>')))
+                                        '<option value="all">All · memory + J-Space + graph + files</option>',
+                                        'id="cw-chat-token-limit"', 'id="cw-orchestrate"',
+                                        'id="cw-agent-run"', 'id="cw-limit-pause"')))
         ck(checks, "no_project_picker_in_coding_chat", 'id="cw-chat-project"' not in code_html)
         ck(checks, "endpoint_form_markers",
            all(x in models_html for x in ('id="endpoint-form"', 'id="ep-id"', 'id="ep-name"', 'id="ep-url"',
@@ -761,10 +760,11 @@ def main():
         oc3 = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
         ck(checks, "endpoint_bubba_falls_back_to_ultra",
            st_bb == 200 and rep_bb.get("reasoning") == "ultra"
-           and "Ultra was used" in (rep_bb.get("reasoning_note") or "")
+           and "Bubba extras cannot run on this source" in (rep_bb.get("reasoning_note") or "")
+           and "highest real level (ultra)" in (rep_bb.get("reasoning_note") or "")
            and rep_bb.get("max_tokens") == tier_ultra["maxTokens"]
            and (oc3.get("body") or {}).get("max_tokens") == tier_ultra["maxTokens"]
-           and "Bubba reasoning needs our own stack endpoint" in (rep_bb.get("reasoning_note") or ""),
+           and rep_bb.get("reasoning_true_top") == "ultra",
            {"status": st_bb, "reasoning": rep_bb.get("reasoning"), "note": rep_bb.get("reasoning_note"),
             "sent": (oc3.get("body") or {}).get("max_tokens"), "want": tier_ultra["maxTokens"]})
         # Own front door on loopback: Bubba reasoning stays Bubba (no fallback note).
@@ -781,7 +781,10 @@ def main():
                                                  "reasoning": "bubba", "model": f"endpoint:{own_id}:remote-a"})
             oc4 = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
             ck(checks, "endpoint_own_stack_bubba_no_fallback",
-               st_ob == 200 and rep_ob.get("reasoning") == "bubba" and not (rep_ob.get("reasoning_note") or "")
+               st_ob == 200 and rep_ob.get("reasoning") == "ultra"
+               and "Model true top reasoning level: ultra" in (rep_ob.get("reasoning_note") or "")
+               and "Bubba extras ran on top" in (rep_ob.get("reasoning_note") or "")
+               and len(rep_ob.get("reasoning_extras") or []) >= 4
                and rep_ob.get("max_tokens") == tier_bubba["maxTokens"]
                and (oc4.get("body") or {}).get("max_tokens") == tier_bubba["maxTokens"],
                {"status": st_ob, "reasoning": rep_ob.get("reasoning"), "note": rep_ob.get("reasoning_note")})

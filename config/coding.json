@@ -79,6 +79,47 @@
       "ourStackOnly": true
     }
   },
+  "modelReasoning": {
+    "default": {
+      "levels": ["low", "medium", "high", "ultra"],
+      "top": "ultra",
+      "supports_extra": true
+    },
+    "bubba-4b": {
+      "levels": ["low", "medium", "high", "ultra"],
+      "top": "ultra",
+      "supports_extra": true
+    },
+    "bubba-4b-256k": {
+      "levels": ["low", "medium", "high", "ultra"],
+      "top": "ultra",
+      "supports_extra": true
+    },
+    "bubba-4b-coding": {
+      "levels": ["low", "medium", "high", "ultra"],
+      "top": "ultra",
+      "supports_extra": true
+    },
+    "bubba-9b": {
+      "levels": ["low", "medium", "high", "ultra"],
+      "top": "ultra",
+      "supports_extra": true
+    },
+    "bubba-9b-long": {
+      "levels": ["low", "medium", "high", "ultra"],
+      "top": "ultra",
+      "supports_extra": true
+    }
+  },
+  "plainEndpointLevels": ["low", "medium", "high", "ultra"],
+  "reasoningHints": {
+    "auto": "uses the model's default",
+    "low": "quick answer, short search",
+    "medium": "balanced depth",
+    "high": "deeper work",
+    "ultra": "long work with a self check",
+    "bubba": "the model's highest real level plus our extras"
+  },
   "missionSoftCapSteps": 30,
   "missionExtraSteps": 15,
   "missionHardCapSteps": 60,
