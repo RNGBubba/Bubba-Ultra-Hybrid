@@ -1279,6 +1279,49 @@ class MemoryManager:
                 conn.commit()
             return {"ok": True, "deleted": True, "fact_id": fid, "deleted_chunks": len(chunk_ids)}
 
+    def delete_session(self, req):
+        """Pass 103b: erase every memory row that belongs to one chat namespace."""
+        session = req.get("session") if isinstance(req, dict) else None
+        if not isinstance(session, str) or not session.strip():
+            raise ValueError("session is required")
+        session = session.strip()
+        if len(session) > 200:
+            raise ValueError("session is too long (max 200 chars)")
+        with self.lock:
+            with self.db() as conn:
+                fact_ids = [r["id"] for r in conn.execute(
+                    "SELECT id FROM facts WHERE session=?", (session,)).fetchall()]
+                chunk_ids = []
+                if fact_ids:
+                    q = ",".join("?" for _ in fact_ids)
+                    chunk_ids = [r["id"] for r in conn.execute(
+                        f"SELECT id FROM chunks WHERE fact_id IN ({q})", fact_ids).fetchall()]
+                summary_ids = [r["id"] for r in conn.execute(
+                    "SELECT id FROM summaries WHERE session=?", (session,)).fetchall()]
+                raw_ids = [r["id"] for r in conn.execute(
+                    "SELECT id FROM raw WHERE session=?", (session,)).fetchall()]
+                episode_ids = [r["id"] for r in conn.execute(
+                    "SELECT id FROM episodes WHERE session=?", (session,)).fetchall()]
+                keys = ([f"fact:{i}" for i in fact_ids] + [f"chunk:{i}" for i in chunk_ids]
+                        + [f"summary:{i}" for i in summary_ids] + [f"raw:{i}" for i in raw_ids]
+                        + [f"episode:{i}" for i in episode_ids])
+                for key in keys:
+                    conn.execute("DELETE FROM graph_nodes WHERE key=?", (key,))
+                    conn.execute("DELETE FROM graph_edges WHERE src=? OR dst=?", (key, key))
+                for fid in fact_ids:
+                    conn.execute("DELETE FROM graph_edges WHERE fact_id=?", (fid,))
+                if fact_ids:
+                    q = ",".join("?" for _ in fact_ids)
+                    conn.execute(f"DELETE FROM chunks WHERE fact_id IN ({q})", fact_ids)
+                    conn.execute(f"DELETE FROM facts WHERE id IN ({q})", fact_ids)
+                conn.execute("DELETE FROM summaries WHERE session=?", (session,))
+                conn.execute("DELETE FROM episodes WHERE session=?", (session,))
+                conn.execute("DELETE FROM raw WHERE session=?", (session,))
+                conn.execute("DELETE FROM searches WHERE session=?", (session,))
+                conn.commit()
+            return {"ok": True, "deleted": True, "session": session,
+                    "facts_deleted": len(fact_ids), "chunks_deleted": len(chunk_ids)}
+
     def stats(self):
         counts = self._table_counts()
         with_tiers = {}
@@ -1421,6 +1464,8 @@ def make_handler(manager):
                     res = manager.update_fact(body)
                 elif path in ("/tools/memory_delete", "/memory/delete", "/delete"):
                     res = manager.delete_fact(body)
+                elif path in ("/tools/memory_delete_session", "/memory/delete_session"):
+                    res = manager.delete_session(body)
                 elif path in ("/tools/graph_lookup", "/graph/lookup", "/graph"):
                     res = manager.graph_lookup(body)
                 elif path == "/admin/unload":

@@ -1678,6 +1678,58 @@ class CodingWorkspace:
     def _snapshot_path(self, pid, cid, which):
         return self.changes_dir / pid / f"{cid}.{which}"
 
+    def _chat_change_projects(self, project_id):
+        if project_id:
+            return [str(project_id)]
+        if not self.changes_dir.is_dir():
+            return []
+        return [p.name for p in self.changes_dir.iterdir() if p.is_dir()]
+
+    def count_chat_changes(self, project_id, chat_id):
+        """Pass 103b: change-log rows that belong to one chat id."""
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            return 0
+        chat_id = chat_id.strip()
+        total = 0
+        with self._lock:
+            for pid in self._chat_change_projects(project_id):
+                total += sum(1 for r in self._read_changes(pid) if r.get("chat_id") == chat_id)
+        return total
+
+    def delete_chat_changes(self, project_id, chat_id):
+        """Pass 103b: erase change-log rows and snapshots that belong to one chat id."""
+        if not isinstance(chat_id, str) or not chat_id.strip():
+            return 0
+        chat_id = chat_id.strip()
+        removed = 0
+        with self._lock:
+            for pid in self._chat_change_projects(project_id):
+                rows = self._read_changes(pid)
+                if not rows:
+                    continue
+                keep = []
+                gone = []
+                for r in rows:
+                    if r.get("chat_id") == chat_id:
+                        gone.append(r)
+                    else:
+                        keep.append(r)
+                if not gone:
+                    continue
+                for r in gone:
+                    cid = r.get("id")
+                    if r.get("snapshots") and isinstance(cid, str) and cid and "/" not in cid and ".." not in cid:
+                        for which in ("before", "after"):
+                            try:
+                                p = self._snapshot_path(pid, cid, which)
+                                if p.is_file():
+                                    p.unlink()
+                            except Exception:
+                                pass
+                self._write_changes(pid, keep)
+                removed += len(gone)
+        return removed
+
     @staticmethod
     def _public_change(rec):
         keys = ("id", "project_id", "chat_id", "message_id", "path", "kind", "added", "removed",

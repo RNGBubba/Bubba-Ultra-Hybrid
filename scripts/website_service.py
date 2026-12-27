@@ -1683,6 +1683,11 @@ class WebsiteService:
         self.chat_dir = self.data_dir / "chat"
         self.votes_file = self.data_dir / "votes" / "votes.jsonl"
         self._chat_lock = threading.Lock()
+        # Pass 103b: saved composer picks, history list paging and running-turn guard.
+        self.chat_defaults_file = self.chat_dir / "defaults.json"
+        self.coding_chat_defaults_file = self.data_dir / "coding" / "chat_defaults.json"
+        self._active_turns = {}
+        self._active_lock = threading.Lock()
         # Pass 103a: slash commands saved as markdown files and OpenAI-compatible endpoints.
         self.commands_dir = self.data_dir / "commands"
         self.endpoints_file = self.data_dir / "endpoints" / "endpoints.json"
@@ -2691,8 +2696,159 @@ class WebsiteService:
     def _chat_messages(self, chat_id):
         return [r for r in self._read_chat_records(chat_id) if r.get("type") == "message"]
 
-    def list_chats(self, limit=30):
-        """Recent saved chats: id, title (first user message), updated time and message count."""
+    def _chat_meta_from(self, recs, chat_id=None):
+        meta = {"pinned": False, "archived": False}
+        for rec in recs:
+            if chat_id is not None and rec.get("chat_id") != chat_id:
+                continue
+            t = rec.get("type")
+            if t == "pinned":
+                meta["pinned"] = True
+            elif t == "unpinned":
+                meta["pinned"] = False
+            elif t == "archived":
+                meta["archived"] = True
+            elif t == "unarchived":
+                meta["archived"] = False
+        return meta
+
+    def _chat_prefs_from(self, recs, chat_id=None):
+        out = {}
+        for rec in recs:
+            if rec.get("type") != "prefs":
+                continue
+            if chat_id is not None and rec.get("chat_id") != chat_id:
+                continue
+            for k in ("model", "reasoning", "tool", "project_id", "acceptance"):
+                if k in rec and isinstance(rec.get(k), str):
+                    out[k] = rec.get(k)
+        return out
+
+    def _read_defaults(self, tab):
+        path = self.coding_chat_defaults_file if tab == "coding" else self.chat_defaults_file
+        base = ({"model": "auto", "reasoning": cw.DEFAULT_THINKING_MODE, "tool": "auto",
+                 "acceptance": cw.DEFAULT_ACCEPTANCE_MODE} if tab == "coding"
+                else {"model": "auto", "reasoning": "auto", "tool": "auto", "project_id": ""})
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k in base:
+                    if isinstance(data.get(k), str):
+                        base[k] = data[k]
+        except Exception:
+            pass
+        return base
+
+    def _write_defaults(self, tab, prefs):
+        path = self.coding_chat_defaults_file if tab == "coding" else self.chat_defaults_file
+        cur = self._read_defaults(tab)
+        for k in list(cur.keys()):
+            if isinstance(prefs.get(k), str):
+                cur[k] = prefs[k]
+        with self._chat_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{secrets.token_hex(3)}")
+            tmp.write_text(json.dumps(cur, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(str(tmp), str(path))
+        return cur
+
+    @staticmethod
+    def _chat_memory_session(chat_id, linked_id=None):
+        return f"project:{linked_id}:chat:{chat_id}" if linked_id else f"chat:{chat_id}"
+
+    @staticmethod
+    def _coding_memory_session(pid, chat_id):
+        return f"project:{pid}:chat:{chat_id}"
+
+    def _normalize_prefs(self, tab, body):
+        out = {}
+        if "model" in body:
+            m = body.get("model")
+            if not isinstance(m, str) or not m.strip() or len(m.strip()) > 160:
+                raise ValueError("model must be a short string")
+            out["model"] = m.strip()
+        if "reasoning" in body:
+            r = body.get("reasoning")
+            if not isinstance(r, str) or r.strip().lower() not in ("auto",) + tuple(cw.THINKING_TIERS.keys()):
+                raise ValueError("reasoning must be one of: auto, " + ", ".join(cw.THINKING_TIERS.keys()))
+            out["reasoning"] = r.strip().lower()
+        if "tool" in body:
+            t = body.get("tool")
+            if not isinstance(t, str) or t.strip().lower() not in ("auto", "all", "memory", "jspace", "graph", "none"):
+                raise ValueError("tool must be one of: auto, all, memory, jspace, graph, none")
+            out["tool"] = t.strip().lower()
+        if tab == "chat" and "project_id" in body:
+            p = body.get("project_id")
+            if p in (None, ""):
+                out["project_id"] = ""
+            elif not isinstance(p, str) or not p.strip():
+                raise ValueError("project_id must be a project id or empty")
+            else:
+                self.coding.project_record(p.strip())
+                out["project_id"] = p.strip()
+        if tab == "coding" and "acceptance" in body:
+            out["acceptance"] = self._normalize_acceptance(body.get("acceptance"))
+        return out
+
+    def get_chat_prefs(self, tab="chat"):
+        if tab not in ("chat", "coding"):
+            raise ValueError("tab must be chat or coding")
+        return {"ok": True, "tab": tab, "defaults": self._read_defaults(tab)}
+
+    def save_chat_prefs(self, body):
+        """Pass 103b: save composer picks on one chat and remember them as the new-chat default."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        tab = body.get("tab") or "chat"
+        if tab not in ("chat", "coding"):
+            raise ValueError("tab must be chat or coding")
+        cid = self._check_chat_id(body.get("chat_id"), required=False)
+        pid = ""
+        if tab == "coding":
+            raw = body.get("project_id")
+            if cid and (not isinstance(raw, str) or not raw.strip()):
+                raise ValueError("project_id is required for a coding chat")
+            if raw not in (None, ""):
+                if not isinstance(raw, str) or not raw.strip():
+                    raise ValueError("project_id must be a project id or empty")
+                pid = raw.strip()
+                self.coding.project_record(pid)
+        prefs = self._normalize_prefs(tab, body)
+        rec = {"type": "prefs", "created": iso_now()}
+        rec.update(prefs)
+        if cid:
+            if tab == "coding":
+                rec["chat_id"] = cid
+                rec["project_id"] = pid
+                self._append_coding_chat_record(pid, rec)
+            else:
+                self._append_chat_record(cid, rec)
+                if "project_id" in prefs:
+                    self._append_chat_record(cid, {"type": "project", "created": iso_now(),
+                                                   "project_id": prefs["project_id"]})
+        defaults = self._write_defaults(tab, prefs)
+        return {"ok": True, "tab": tab, "chat_id": cid, "prefs": prefs, "defaults": defaults}
+
+    @staticmethod
+    def _chat_sort_and_page(chats, limit, offset, archived):
+        rows = [c for c in chats if bool(c.get("archived")) == bool(archived)]
+        rows.sort(key=lambda c: (c.get("updated") or "", c.get("chat_id") or ""), reverse=True)
+        if not archived:
+            rows.sort(key=lambda c: 0 if c.get("pinned") else 1)
+        total = len(rows)
+        try:
+            limit = max(1, min(500, int(limit)))
+        except Exception:
+            limit = 50
+        try:
+            offset = max(0, int(offset))
+        except Exception:
+            offset = 0
+        page = rows[offset:offset + limit]
+        return page, total, offset, limit
+
+    def list_chats(self, limit=50, offset=0, archived=False):
+        """All saved chats: newest first, pinned first, paged and filterable by archived."""
         chats = []
         if self.chat_dir.is_dir():
             for path in self.chat_dir.glob("*.jsonl"):
@@ -2712,11 +2868,304 @@ class WebsiteService:
                 if custom_title:
                     title = custom_title
                 updated = max(str(m.get("created") or "") for m in msgs)
+                meta = self._chat_meta_from(recs)
                 chats.append({"chat_id": cid, "title": title or "New chat", "updated": updated,
                               "created": str(msgs[0].get("created") or ""), "message_count": len(msgs),
-                              "project_id": self._chat_project_from(recs)})
-        chats.sort(key=lambda c: (c["updated"], c["chat_id"]), reverse=True)
-        return {"ok": True, "chats": chats[:max(1, int(limit))]}
+                              "project_id": self._chat_project_from(recs),
+                              "pinned": meta["pinned"], "archived": meta["archived"],
+                              "prefs": self._chat_prefs_from(recs)})
+        page, total, off, lim = self._chat_sort_and_page(chats, limit, offset, archived)
+        return {"ok": True, "chats": page, "total": total, "offset": off, "limit": lim,
+                "has_more": off + len(page) < total, "archived": bool(archived),
+                "next_offset": off + len(page) if off + len(page) < total else None}
+
+    def list_coding_chats(self, pid, limit=50, offset=0, archived=False):
+        """One coding project's saved chats: newest first, pinned first, paged, archived filter."""
+        if not isinstance(pid, str) or not pid.strip():
+            raise ValueError("project id is required")
+        pid = pid.strip()
+        recap = self.coding.project_record(pid)
+        recs = self._read_coding_chat_records(pid)
+        by_chat = {}
+        for rec in recs:
+            cid = rec.get("chat_id")
+            if not isinstance(cid, str) or not cid or cid.startswith("mission-"):
+                continue
+            if rec.get("type") not in ("message", "title", "pinned", "unpinned", "archived", "unarchived", "prefs"):
+                continue
+            by_chat.setdefault(cid, []).append(rec)
+        chats = []
+        for cid, rows in by_chat.items():
+            msgs = [r for r in rows if r.get("type") == "message"]
+            if not msgs:
+                continue
+            first_user = next((m for m in msgs if m.get("role") == "user"), msgs[0])
+            title = clip(str(first_user.get("content") or "New chat").replace("\n", " ").strip(), 60)
+            custom = None
+            for r in rows:
+                if r.get("type") == "title" and r.get("title"):
+                    custom = str(r.get("title"))
+            if custom:
+                title = custom
+            updated = max(str(m.get("created") or "") for m in msgs)
+            meta = self._chat_meta_from(rows, cid)
+            chats.append({"chat_id": cid, "title": title or "New chat", "updated": updated,
+                          "created": str(msgs[0].get("created") or ""), "message_count": len(msgs),
+                          "project_id": pid, "project_name": recap.get("name") or pid,
+                          "pinned": meta["pinned"], "archived": meta["archived"],
+                          "prefs": self._chat_prefs_from(rows, cid)})
+        page, total, off, lim = self._chat_sort_and_page(chats, limit, offset, archived)
+        return {"ok": True, "project_id": pid, "project_name": recap.get("name") or pid,
+                "chats": page, "total": total, "offset": off, "limit": lim,
+                "has_more": off + len(page) < total, "archived": bool(archived),
+                "next_offset": off + len(page) if off + len(page) < total else None}
+
+    def chat_action(self, body):
+        """Pass 103b: pin, unpin, archive or unarchive one saved chat."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        tab = body.get("tab") or "chat"
+        if tab not in ("chat", "coding"):
+            raise ValueError("tab must be chat or coding")
+        cid = self._check_chat_id(body.get("chat_id"))
+        action = body.get("action")
+        if action not in ("pin", "unpin", "archive", "unarchive"):
+            raise ValueError("action must be pin, unpin, archive or unarchive")
+        rec_type = {"pin": "pinned", "unpin": "unpinned",
+                    "archive": "archived", "unarchive": "unarchived"}[action]
+        if tab == "coding":
+            pid = body.get("project_id")
+            if not isinstance(pid, str) or not pid.strip():
+                raise ValueError("project_id is required for a coding chat action")
+            pid = pid.strip()
+            self.coding.project_record(pid)
+            rec = {"type": rec_type, "created": iso_now(), "chat_id": cid}
+            self._append_coding_chat_record(pid, rec)
+        else:
+            rec = {"type": rec_type, "created": iso_now()}
+            self._append_chat_record(cid, rec)
+        self.log(f"chat action tab={tab} chat={cid} action={action}")
+        return {"ok": True, "tab": tab, "chat_id": cid, "action": action,
+                "pinned": action in ("pin",) if action in ("pin", "unpin") else None,
+                "archived": action in ("archive",) if action in ("archive", "unarchive") else None}
+
+    def _delete_memory_session(self, session):
+        base = self.upstreams.get("memory")
+        res = http_json("POST", base + "/tools/memory_delete_session", {"session": session}, timeout=30)
+        if res["status"] is None:
+            return {"ok": False, "session": session,
+                    "error": f"memory service is not reachable at {base} ({res['error']})"}
+        body = res["body"] if isinstance(res["body"], dict) else {}
+        ok = res["status"] == 200 and body.get("ok") is True
+        return {"ok": ok, "session": session, "facts_deleted": body.get("facts_deleted"),
+                "status": res["status"], "error": None if ok else (body.get("error") or f"HTTP {res['status']}")}
+
+    def _chat_delete_plan(self, tab, cid, pid=None):
+        if tab not in ("chat", "coding"):
+            raise ValueError("tab must be chat or coding")
+        cid = self._check_chat_id(cid)
+        plan = {"tab": tab, "chat_id": cid, "messages": 0, "votes": 0, "changes": 0,
+                "missions": 0, "memory_sessions": [], "project_id": pid or None, "exists": False}
+        if tab == "chat":
+            recs = self._read_chat_records(cid)
+            msgs = [r for r in recs if r.get("type") == "message"]
+            plan["messages"] = len(msgs)
+            plan["exists"] = bool(msgs) or self._chat_path(cid).is_file()
+            linked = self._chat_project_from(recs)
+            plan["project_id"] = linked
+            ns = [f"chat:{cid}", self._chat_memory_session(cid, linked)]
+            plan["memory_sessions"] = list(dict.fromkeys(ns))
+            plan["changes"] = self.coding.count_chat_changes(linked, cid)
+            plan["missions"] = self.missions.count_for_chat(linked, cid) if linked else 0
+            plan["votes"] = sum(1 for r in self._read_vote_rows()
+                                 if r.get("chat_id") == cid and (r.get("tab") or "chat") == "chat")
+        else:
+            if not isinstance(pid, str) or not pid.strip():
+                raise ValueError("project_id is required for a coding chat delete")
+            pid = pid.strip()
+            self.coding.project_record(pid)
+            plan["project_id"] = pid
+            recs = self._read_coding_chat_records(pid)
+            chat_recs = [r for r in recs if r.get("chat_id") == cid]
+            msgs = [r for r in chat_recs if r.get("type") == "message"]
+            plan["messages"] = len(msgs)
+            plan["exists"] = bool(chat_recs)
+            plan["memory_sessions"] = [self._coding_memory_session(pid, cid)]
+            plan["changes"] = self.coding.count_chat_changes(pid, cid)
+            plan["missions"] = self.missions.count_for_chat(pid, cid)
+            plan["votes"] = sum(1 for r in self._read_vote_rows()
+                                 if r.get("tab") == "coding" and r.get("project_id") == pid
+                                 and r.get("chat_id") == cid)
+        plan["running"] = self._chat_turn_running(cid)
+        return plan
+
+    def chat_delete_info(self, tab, cid, pid=None):
+        plan = self._chat_delete_plan(tab, cid, pid)
+        return {"ok": True, **plan}
+
+    def delete_chat(self, body):
+        """Pass 103b: erase one chat after DELETE is typed, with votes, changes, memory and missions."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        tab = body.get("tab") or "chat"
+        cid = body.get("chat_id")
+        pid = body.get("project_id") if tab == "coding" else None
+        if body.get("confirm") != "DELETE":
+            raise ValueError("Type DELETE to confirm the chat delete.")
+        plan = self._chat_delete_plan(tab, cid, pid)
+        cid = plan["chat_id"]
+        if plan["running"]:
+            raise ValueError("This chat has a turn running. Wait for the turn to end, then delete it.")
+        erased = {"file": False, "messages": plan["messages"], "votes": 0, "changes": 0,
+                  "missions": 0, "memory": []}
+        if tab == "chat":
+            path = self._chat_path(cid)
+            if path.is_file():
+                path.unlink()
+                erased["file"] = True
+            with self._chat_lock:
+                rows = self._read_vote_rows()
+                keep = [r for r in rows if not (r.get("chat_id") == cid and (r.get("tab") or "chat") == "chat")]
+                if len(keep) != len(rows):
+                    self._write_vote_rows(keep)
+                    erased["votes"] = len(rows) - len(keep)
+            linked = plan.get("project_id")
+            erased["changes"] = self.coding.delete_chat_changes(linked, cid)
+            if linked:
+                erased["missions"] = self.missions.delete_for_chat(linked, cid)
+            for ns in plan["memory_sessions"]:
+                erased["memory"].append(self._delete_memory_session(ns))
+        else:
+            pid = plan["project_id"]
+            path = self._coding_chat_path(pid)
+            with self._chat_lock:
+                recs = self._read_coding_chat_records(pid)
+                keep = [r for r in recs if r.get("chat_id") != cid]
+                if len(keep) != len(recs):
+                    if keep:
+                        tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{secrets.token_hex(3)}")
+                        with open(tmp, "w", encoding="utf-8") as f:
+                            for r in keep:
+                                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                        os.replace(str(tmp), str(path))
+                    elif path.is_file():
+                        path.unlink()
+                    erased["file"] = True
+                rows = self._read_vote_rows()
+                keepv = [r for r in rows if not (r.get("tab") == "coding" and r.get("project_id") == pid
+                                                  and r.get("chat_id") == cid)]
+                if len(keepv) != len(rows):
+                    self._write_vote_rows(keepv)
+                    erased["votes"] = len(rows) - len(keepv)
+            erased["changes"] = self.coding.delete_chat_changes(pid, cid)
+            erased["missions"] = self.missions.delete_for_chat(pid, cid)
+            for ns in plan["memory_sessions"]:
+                erased["memory"].append(self._delete_memory_session(ns))
+        self.log(f"chat delete tab={tab} chat={cid} project={plan.get('project_id') or 'none'} "
+                 f"votes={erased['votes']} changes={erased['changes']} missions={erased['missions']}")
+        return {"ok": True, "tab": tab, "chat_id": cid, "project_id": plan.get("project_id"),
+                "erased": erased}
+
+    def search_chats(self, query, limit=200):
+        """Pass 103b: plain case-insensitive keyword search across all saved chat messages."""
+        if not isinstance(query, str):
+            raise ValueError("query is required")
+        q = query.strip()
+        if len(q) < 2:
+            raise ValueError("Type at least 2 characters to search.")
+        ql = q.lower()
+        try:
+            limit = max(1, min(500, int(limit)))
+        except Exception:
+            limit = 200
+        results = []
+        total = 0
+
+        def excerpt(text):
+            t = str(text or "").replace("\r", " ").replace("\n", " ")
+            i = t.lower().find(ql)
+            if i < 0:
+                i = 0
+            start = max(0, i - 60)
+            end = min(len(t), i + len(q) + 120)
+            out = t[start:end]
+            if start > 0:
+                out = "..." + out
+            if end < len(t):
+                out = out + "..."
+            return out
+
+        def scan(recs, tab, cid, pid, title, project_name):
+            nonlocal total
+            for rec in recs:
+                if rec.get("type") != "message":
+                    continue
+                if tab == "coding":
+                    rc = rec.get("chat_id")
+                    if rc != cid or str(rc or "").startswith("mission-"):
+                        continue
+                role = rec.get("role")
+                text = rec.get("content") if role == "user" else (rec.get("reply") or rec.get("content") or "")
+                if not isinstance(text, str) or ql not in text.lower():
+                    continue
+                total += 1
+                if len(results) >= limit:
+                    continue
+                results.append({"tab": tab, "chat_id": cid, "project_id": pid,
+                                "project_name": project_name, "title": title,
+                                "message_id": rec.get("message_id"), "role": role,
+                                "created": rec.get("created"), "excerpt": excerpt(text)})
+
+        if self.chat_dir.is_dir():
+            for path in sorted(self.chat_dir.glob("*.jsonl")):
+                cid = path.stem
+                if not CHAT_ID_RE.fullmatch(cid):
+                    continue
+                try:
+                    recs = self._read_chat_records(cid)
+                except Exception:
+                    continue
+                msgs = [r for r in recs if r.get("type") == "message"]
+                if not msgs:
+                    continue
+                first_user = next((m for m in msgs if m.get("role") == "user"), msgs[0])
+                title = clip(str(first_user.get("content") or "New chat").replace("\n", " ").strip(), 60)
+                custom = self._chat_title_from(recs)
+                if custom:
+                    title = custom
+                scan(recs, "chat", cid, self._chat_project_from(recs), title or "New chat", None)
+        coding_chat_dir = self.data_dir / "coding" / "chat"
+        if coding_chat_dir.is_dir():
+            projects = {}
+            try:
+                for p in (self.coding.list_projects().get("projects") or []):
+                    projects[p.get("id")] = p.get("name") or p.get("id")
+            except Exception:
+                pass
+            for path in sorted(coding_chat_dir.glob("*.jsonl")):
+                pid = path.stem
+                try:
+                    recs = self._read_coding_chat_records(pid)
+                except Exception:
+                    continue
+                by_chat = {}
+                for rec in recs:
+                    c = rec.get("chat_id")
+                    if isinstance(c, str) and c and not c.startswith("mission-"):
+                        by_chat.setdefault(c, []).append(rec)
+                for cid, rows in by_chat.items():
+                    msgs = [r for r in rows if r.get("type") == "message"]
+                    if not msgs:
+                        continue
+                    first_user = next((m for m in msgs if m.get("role") == "user"), msgs[0])
+                    title = clip(str(first_user.get("content") or "New chat").replace("\n", " ").strip(), 60)
+                    custom = self._chat_title_from(rows)
+                    if custom:
+                        title = custom
+                    scan(rows, "coding", cid, pid, title or "New chat", projects.get(pid) or pid)
+        results.sort(key=lambda r: (r.get("created") or ""), reverse=True)
+        return {"ok": True, "query": q, "results": results, "total": total,
+                "truncated": total > len(results), "limit": limit}
 
     def get_chat(self, chat_id):
         """Saved messages for one chat, plus its Auto pin and active votes per reply."""
@@ -2748,9 +3197,12 @@ class WebsiteService:
         custom_title = self._chat_title_from(recs)
         if custom_title:
             title = custom_title
+        meta = self._chat_meta_from(recs)
         return {"ok": True, "chat_id": cid, "title": title or "New chat", "messages": messages,
                 "auto_pin": self._chat_pin_from(recs), "votes": active,
-                "project_id": self._chat_project_from(recs)}
+                "project_id": self._chat_project_from(recs), "prefs": self._chat_prefs_from(recs),
+                "pinned": meta["pinned"], "archived": meta["archived"],
+                "defaults": self._read_defaults("chat")}
 
     def chat_pick_again(self, body):
         """Clear the pinned Auto model for one chat: the next Auto message picks again."""
@@ -2917,7 +3369,43 @@ class WebsiteService:
 
     # ---------- chat with client-side tool loop ----------
 
+    def _turn_key(self, tab, pid, chat_id):
+        return f"{tab}:{pid or ''}:{chat_id}"
+
+    def _begin_turn(self, key):
+        with self._active_lock:
+            self._active_turns[key] = self._active_turns.get(key, 0) + 1
+
+    def _end_turn(self, key):
+        with self._active_lock:
+            n = self._active_turns.get(key, 0) - 1
+            if n <= 0:
+                self._active_turns.pop(key, None)
+            else:
+                self._active_turns[key] = n
+
+    def _chat_turn_running(self, chat_id):
+        suffix = f":{chat_id}"
+        with self._active_lock:
+            return any(k.endswith(suffix) and n > 0 for k, n in self._active_turns.items())
+
     def chat(self, body):
+        cid = None
+        if isinstance(body, dict):
+            try:
+                cid = self._check_chat_id(body.get("chat_id"), required=False)
+            except Exception:
+                cid = None
+        key = self._turn_key("chat", None, cid) if cid else None
+        if key:
+            self._begin_turn(key)
+        try:
+            return self._chat_impl(body)
+        finally:
+            if key:
+                self._end_turn(key)
+
+    def _chat_impl(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         message = body.get("message")
@@ -2987,6 +3475,16 @@ class WebsiteService:
             if project_id:
                 self.coding.project_record(project_id)
         linked_id = project_id or None
+        chat_prefs = {
+            "model": str(body.get("model") or "auto").strip() or "auto",
+            "reasoning": str(body.get("reasoning") or "auto").strip().lower() or "auto",
+            "tool": str(body.get("tool") or "auto").strip().lower() or "auto",
+            "project_id": linked_id or "",
+        }
+        rec_prefs = {"type": "prefs", "created": iso_now()}
+        rec_prefs.update(chat_prefs)
+        self._append_chat_record(chat_id, rec_prefs)
+        self._write_defaults("chat", chat_prefs)
         hd = self.swap_headers() if model_choice["kind"] == "local" else {}
         if model_choice["kind"] == "local":
             swap_health = http_json("GET", self.upstreams["llama_swap"] + "/health", timeout=0.8, headers=hd)
@@ -3180,8 +3678,14 @@ class WebsiteService:
                     tool_result = {"ok": False, "error": f"unknown tool {name}"}
                 else:
                     call_args = dict(args)
-                    if linked_id and name in ("memory_save", "memory_search"):
-                        call_args.setdefault("session", f"project:{linked_id}")
+                    if name in ("memory_save", "memory_search"):
+                        if linked_id:
+                            if name == "memory_search":
+                                call_args.setdefault("session", f"project:{linked_id}")
+                            else:
+                                call_args.setdefault("session", self._chat_memory_session(chat_id, linked_id))
+                        else:
+                            call_args.setdefault("session", self._chat_memory_session(chat_id))
                     tr = http_json("POST", tool_paths[name], call_args,
                                    timeout=180 if name.startswith("memory_") else 60)
                     if tr["status"] is None:
@@ -3387,8 +3891,12 @@ class WebsiteService:
                     messages.append(item)
         settings = (self._coding_settings_from(recs, cid) if cid else
                     {"acceptance": cw.DEFAULT_ACCEPTANCE_MODE, "thinking": cw.DEFAULT_THINKING_MODE})
+        cmeta = self._chat_meta_from(recs, cid) if cid else {"pinned": False, "archived": False}
         return {"ok": True, "project_id": pid, "chat_id": cid, "messages": messages,
                 "auto_pin": self._coding_pin_from(recs, cid) if cid else None, "votes": active,
+                "prefs": self._chat_prefs_from(recs, cid) if cid else {},
+                "pinned": cmeta["pinned"], "archived": cmeta["archived"],
+                "defaults_picks": self._read_defaults("coding"),
                 "acceptance": settings["acceptance"], "thinking": settings["thinking"],
                 "defaults": {"acceptance": cw.DEFAULT_ACCEPTANCE_MODE,
                              "thinking": cw.DEFAULT_THINKING_MODE},
@@ -3442,6 +3950,23 @@ class WebsiteService:
         return "\n\n".join(parts)
 
     def coding_chat(self, body, timeout_override=None):
+        pid = body.get("project_id") if isinstance(body, dict) else None
+        cid = None
+        if isinstance(body, dict):
+            try:
+                cid = self._check_chat_id(body.get("chat_id"), required=False)
+            except Exception:
+                cid = None
+        key = self._turn_key("coding", pid if isinstance(pid, str) else None, cid) if cid else None
+        if key:
+            self._begin_turn(key)
+        try:
+            return self._coding_chat_impl(body, timeout_override=timeout_override)
+        finally:
+            if key:
+                self._end_turn(key)
+
+    def _coding_chat_impl(self, body, timeout_override=None):
         """Coding chat: the model talks about the open project and changes files through file tools.
 
         Pass 100b: timeout_override sets the per-model-call timeout (missions use 10 minutes) and
@@ -3513,6 +4038,13 @@ class WebsiteService:
             raw_tool = "auto"
         tools_off = isinstance(raw_tool, str) and raw_tool.strip().lower().replace("-", "").replace("_", "") \
             in ("", "none", "off", "no", "disabled")
+        coding_prefs = {"model": model_requested, "reasoning": thinking_requested,
+                        "tool": str(raw_tool or "auto").strip().lower() or "auto",
+                        "acceptance": acceptance, "project_id": pid}
+        rec_prefs = {"type": "prefs", "created": iso_now(), "chat_id": chat_id, "project_id": pid}
+        rec_prefs.update(coding_prefs)
+        self._append_coding_chat_record(pid, rec_prefs)
+        self._write_defaults("coding", coding_prefs)
         context = self.coding.chat_context({"id": pid, "open_file": body.get("open_file"),
                                             "selection": body.get("selection")})
         hd = self.swap_headers() if model_choice["kind"] == "local" else {}
@@ -3724,9 +4256,9 @@ class WebsiteService:
                     if name == "memory_search":
                         call_args.setdefault("k", int(tier["memoryWidth"]))
                         call_args.setdefault("candidate_k", min(50, max(1, int(tier["memoryWidth"]) * 2)))
-                        call_args.setdefault("session", f"project:{pid}")
+                        call_args.setdefault("session", self._coding_memory_session(pid, chat_id))
                     elif name == "memory_save":
-                        call_args.setdefault("session", f"project:{pid}")
+                        call_args.setdefault("session", self._coding_memory_session(pid, chat_id))
                     elif name == "graph_search":
                         call_args.setdefault("k", int(tier["graphWidth"]))
                         call_args.setdefault("hops", int(tier["graphHops"]))
@@ -4331,7 +4863,36 @@ def make_handler(service):
                     g = service.read_graph()
                     self._send_json(200 if g.get("ok") else 500, g, action="graph_read")
                 elif path == "/api/chat/list":
-                    self._send_json(200, service.list_chats(), action="chat_list")
+                    q = parse_qs(query)
+                    lim = (q.get("limit") or ["50"])[0]
+                    off = (q.get("offset") or ["0"])[0]
+                    arch = (q.get("archived") or ["0"])[0] in ("1", "true", "yes")
+                    self._send_json(200, service.list_chats(limit=lim, offset=off, archived=arch),
+                                    action="chat_list")
+                elif path == "/api/chat/prefs":
+                    q = parse_qs(query)
+                    tab = (q.get("tab") or ["chat"])[0] or "chat"
+                    self._send_json(200, service.get_chat_prefs(tab), action="chat_prefs")
+                elif path == "/api/chat/search":
+                    q = parse_qs(query)
+                    wanted = (q.get("q") or [""])[0]
+                    lim = (q.get("limit") or ["200"])[0]
+                    self._send_json(200, service.search_chats(wanted, limit=lim), action="chat_search")
+                elif path == "/api/chat/delete-info":
+                    q = parse_qs(query)
+                    tab = (q.get("tab") or ["chat"])[0] or "chat"
+                    cid = (q.get("chat_id") or [None])[0]
+                    pid = (q.get("project_id") or [None])[0]
+                    self._send_json(200, service.chat_delete_info(tab, cid, pid), action="chat_delete_info")
+                elif path == "/api/coding/chats":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [None])[0]
+                    lim = (q.get("limit") or ["50"])[0]
+                    off = (q.get("offset") or ["0"])[0]
+                    arch = (q.get("archived") or ["0"])[0] in ("1", "true", "yes")
+                    self._send_json(200, service.list_coding_chats(wanted, limit=lim, offset=off,
+                                                                      archived=arch),
+                                    action="coding_chat_list")
                 elif path == "/api/chat/history":
                     q = parse_qs(query)
                     wanted = (q.get("chat_id") or [None])[0]
@@ -4443,6 +5004,8 @@ def make_handler(service):
                                       "/api/chat", "/api/chat/list", "/api/chat/history",
                                       "/api/chat/votes/summary", "/api/chat/vote", "/api/chat/pick-again",
                                       "/api/chat/memory/edit", "/api/chat/rename", "/api/chat/project",
+                                      "/api/chat/action", "/api/chat/prefs", "/api/chat/search",
+                                      "/api/chat/delete-info", "/api/chat/delete", "/api/coding/chats",
                                       "/api/commands", "/api/commands/delete",
                                       "/api/endpoints", "/api/endpoints/delete", "/api/endpoints/models",
                                       "/api/coding/projects", "/api/coding/projects/create",
@@ -4534,6 +5097,17 @@ def make_handler(service):
                 elif path == "/api/chat/rename":
                     action = "chat_rename"
                     self._send_json(200, service.chat_rename(body), action=action)
+                elif path == "/api/chat/action":
+                    action = "chat_action"
+                    self._send_json(200, service.chat_action(body), action=action)
+                elif path == "/api/chat/prefs":
+                    action = "chat_prefs_save"
+                    self._send_json(200, service.save_chat_prefs(body), action=action)
+                elif path == "/api/chat/delete":
+                    action = "chat_delete"
+                    res = service.delete_chat(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"tab": res.get("tab"), "chat_id": res.get("chat_id")})
                 elif path == "/api/chat/project":
                     action = "chat_project"
                     self._send_json(200, service.set_chat_project(body), action=action)

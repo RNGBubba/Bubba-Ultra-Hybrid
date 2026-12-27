@@ -288,3 +288,13 @@ Sources: `E:\Bubba\GamePlan\01-gameplan.md` §1, `E:\Bubba\VaultTeaching.md` and
 | Project link (02 Chat) | The saved link between a 02 Chat conversation and a coding project: the chat gets the project folder, file tools, memory namespace `project:<id>`, `BUBBA.md`, change log and approval mode, and reopens linked. Project is `None` by default. |
 | Reasoning tier | The Reasoning choice on 02 Chat and 03 Coding: Auto, Low, Medium, High, Ultra or Bubba, each with a one-line hint. Low to Ultra set rounds and output budgets; Bubba runs on our own stack and falls back to Ultra with a plain note on any other endpoint. |
 | Default reasoning | The marked default choice in the Reasoning picker: Auto on 02 Chat (no extra thinking) and Medium on 03 Coding (balanced, 4 rounds). |
+| History list | The left column in 02 Chat and the panel in 03 Coding that lists every saved chat newest first, grouped into Pinned, Today, Yesterday, Previous 7 days and Older. Each row shows the title, a small time and a "..." actions menu; the active chat is marked. |
+| Chat grouping | The five time buckets used by the history list: Pinned, Today, Yesterday, Previous 7 days, Older. A pinned chat appears only in Pinned, never duplicated in its time bucket. |
+| Pin / Unpin | A row action that puts a chat in the Pinned group at the top of the history list so it stays first; Unpin returns it to its time bucket. |
+| Archive / Restore | A row action that hides a chat from the normal history list while keeping its messages, votes and memory rows. The Archived toggle shows hidden chats and Restore brings one back. |
+| Show older | The button at the bottom of a history list that loads the next page of 50 chats. |
+| Search all chats | The search box at the top of both history lists. Two or more letters run a plain case-insensitive keyword search across all saved messages in both chats and coding projects, including archived chats; each result marks the matched words and jumps to that message. |
+| Jump to message | Opening a chat from a search result and scrolling to the matching message, which gets an outline highlight (`is-jump`). |
+| Per-chat picks | The Model, Reasoning, Tool service and linked Project choices saved with one chat and restored when that chat is reopened. |
+| New-chat default | The last picks saved for the next brand new chat (Auto, Default reasoning, Tool None, Project None at first), so a returning user is not reset every time. |
+| Ctrl+K / Ctrl+N | Keyboard shortcuts: Ctrl+K (Cmd+K on a Mac) focuses the history search box for the open tab; Ctrl+N (Cmd+N) starts a new chat. |

@@ -525,6 +525,49 @@ class CodingMissionService:
             return {"ok": True, "project_id": pid, "cleared": cleared, "kept_active": kept,
                     "note": "Finished mission records, logs and checkpoints were cleared; active missions stay."}
 
+    def count_for_chat(self, pid, chat_id):
+        """Pass 103b: count mission records that belong to one chat id."""
+        if not isinstance(pid, str) or not isinstance(chat_id, str) or not chat_id.strip():
+            return 0
+        chat_id = chat_id.strip()
+        count = 0
+        with self._lock:
+            for rec in self._project_records(pid):
+                mid = rec.get("id")
+                if not mid:
+                    continue
+                if rec.get("chat_id") == chat_id or chat_id == f"mission-{mid}":
+                    count += 1
+        return count
+
+    def delete_for_chat(self, pid, chat_id):
+        """Pass 103b: delete mission records that belong to one chat id (chat delete)."""
+        if not isinstance(pid, str) or not isinstance(chat_id, str) or not chat_id.strip():
+            return 0
+        chat_id = chat_id.strip()
+        count = 0
+        with self._lock:
+            pdir = self._proj_dir(pid)
+            if not pdir.is_dir():
+                return 0
+            for rec in self._project_records(pid):
+                mid = rec.get("id")
+                if not mid:
+                    continue
+                if rec.get("chat_id") != chat_id and chat_id != f"mission-{mid}":
+                    continue
+                if self._thread_alive(mid):
+                    continue
+                for path in (self._record_path(pid, mid), self._events_path(pid, mid),
+                             self._checkpoint_path(pid, mid)):
+                    try:
+                        if path.is_file():
+                            path.unlink()
+                    except Exception:
+                        pass
+                count += 1
+        return count
+
     def shutdown(self):
         self._closed = True
         for t in list(self._threads.values()):

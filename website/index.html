@@ -145,6 +145,18 @@
         </div>
       </div>
       <div class="chat-layout">
+        <aside id="chat-hist" class="hist-panel" aria-label="Chat history">
+          <div class="hist-head">
+            <button id="chat-hist-new" class="btn btn-primary btn-xs" type="button">New chat</button>
+            <button id="chat-hist-arch-toggle" class="btn btn-ghost btn-xs" type="button" aria-pressed="false" title="Show archived chats and restore them">Archived</button>
+          </div>
+          <label class="hist-search-label" for="chat-hist-search">Search all chats</label>
+          <input id="chat-hist-search" class="hist-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search all chats (2+ letters)" aria-label="Search all chats">
+          <p id="chat-hist-note" class="hist-note" role="status"></p>
+          <div id="chat-hist-search-results" class="hist-results" hidden></div>
+          <div id="chat-hist-list" class="hist-list" role="list" aria-label="Saved chats"></div>
+          <button id="chat-hist-more" class="btn btn-ghost btn-xs hist-more" type="button" hidden>Show older</button>
+        </aside>
         <div class="chat-panel">
           <div class="chat-toolbar">
             <div class="chat-status" id="chat-status"><i class="dot"></i><span>Ready. No conversation yet.</span></div>
@@ -255,6 +267,21 @@
         </div>
       </template>
     </section>
+
+    <dialog id="hist-delete-dialog" class="cw-dialog" aria-labelledby="hist-delete-title">
+      <div class="cw-dialog-body">
+        <h3 id="hist-delete-title">Delete chat?</h3>
+        <p id="hist-delete-report" class="hist-delete-report"></p>
+        <ul id="hist-delete-list" class="hist-delete-list"></ul>
+        <label class="cw-label" for="hist-delete-input">Type DELETE to confirm</label>
+        <input id="hist-delete-input" class="cw-input" type="text" maxlength="12" spellcheck="false" autocomplete="off" placeholder="DELETE">
+        <p id="hist-delete-error" class="cw-dialog-error" role="alert"></p>
+        <div class="cw-dialog-actions">
+          <button id="hist-delete-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+          <button id="hist-delete-ok" class="btn btn-danger btn-sm" type="button" disabled>Delete chat</button>
+        </div>
+      </div>
+    </dialog>
 
     <section id="coding" class="section tab-panel coding-panel" role="tabpanel" aria-labelledby="tab-coding" tabindex="0" hidden>
       <div class="section-head cw-head">
@@ -406,6 +433,19 @@
                 </select>
               </label>
             </div>
+          </div>
+          <div id="cw-hist" class="hist-panel hist-panel-coding" aria-label="Coding chat history">
+            <div class="hist-head">
+              <span class="hist-title">Chat history</span>
+              <button id="cw-hist-arch-toggle" class="btn btn-ghost btn-xs" type="button" aria-pressed="false" title="Show archived chats and restore them">Archived</button>
+            </div>
+            <label class="hist-search-label" for="cw-hist-search">Search all chats</label>
+            <input id="cw-hist-search" class="hist-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search all chats (2+ letters)" aria-label="Search all chats">
+            <p id="cw-hist-note" class="hist-note" role="status"></p>
+            <div id="cw-hist-search-results" class="hist-results" hidden></div>
+            <div id="cw-hist-projects" class="hist-projects" role="list" aria-label="Coding projects"></div>
+            <div id="cw-hist-list" class="hist-list" role="list" aria-label="Saved project chats"></div>
+            <button id="cw-hist-more" class="btn btn-ghost btn-xs hist-more" type="button" hidden>Show older</button>
           </div>
           <div id="cw-mission" class="cw-mission" aria-label="Long mission">
             <div class="cw-mission-head">

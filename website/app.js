@@ -349,7 +349,8 @@ async function cmdRename(tab, title) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
     showToast('Renamed to: ' + (res.title || title));
-    if (tab === 'chat') await loadChatList();
+    if (tab === 'chat') { await loadChatHist(false); await loadChatList(); }
+    else { await loadCwHist(false); }
   } catch (e) {
     showToast(e.message || 'Rename failed', true);
   }
@@ -1308,6 +1309,8 @@ function appendUserMessage(text, opts = {}) {
     el('div', { class: 'msg-role' }, 'You'),
     el('div', { class: 'msg-bubble' }, text)
   );
+  const mid = opts && opts.messageId ? String(opts.messageId) : '';
+  if (mid) { msg.id = 'msg-' + mid; msg.dataset.messageId = mid; }
   box.append(msg);
   scrollBox(box);
   return msg;
@@ -1703,6 +1706,13 @@ function resetChatBox() {
   ));
 }
 
+function histApplySelect(id, value, fallback) {
+  const sel = document.getElementById(id);
+  if (!sel) return;
+  const opts = Array.from(sel.options).map(o => o.value);
+  sel.value = opts.includes(value) ? value : fallback;
+}
+
 function startNewChat() {
   if (state.busy) return;
   state.chatId = null;
@@ -1710,13 +1720,19 @@ function startNewChat() {
   state.chatVotes = {};
   state.history = [];
   resetChatBox();
-  const sel = $('#chat-model');
-  if (sel) sel.value = 'auto';
+  const defs = state.chatDefaults || { model: 'auto', reasoning: 'auto', tool: 'auto', project_id: '' };
+  histApplySelect('chat-model', defs.model || 'auto', 'auto');
+  histApplySelect('chat-reasoning', defs.reasoning || 'auto', 'auto');
+  histApplySelect('chat-tool', defs.tool || 'auto', 'auto');
   const projSel = $('#chat-project');
-  if (projSel) projSel.value = '';
+  if (projSel) {
+    const vals = Array.from(projSel.options).map(o => o.value);
+    projSel.value = defs.project_id && vals.includes(defs.project_id) ? defs.project_id : '';
+  }
   const recent = $('#chat-recent');
   if (recent) recent.value = '';
-  setChatStatus('Ready. New chat. Auto picks the model.', '');
+  renderChatHist();
+  setChatStatus('Ready. New chat.', '');
   updateChatModelNote();
 }
 
@@ -1759,7 +1775,7 @@ async function loadChatHistory(chatId) {
     let lastModelReq = null;
     for (const m of msgs) {
       if (m.role === 'user') {
-        appendUserMessage(m.content || '');
+        appendUserMessage(m.content || '', { messageId: m.message_id });
         state.history.push({ role: 'user', content: m.content || '' });
         if (m.model_requested) lastModelReq = m.model_requested;
       } else if (m.role === 'assistant') {
@@ -1767,20 +1783,27 @@ async function loadChatHistory(chatId) {
         state.history.push({ role: 'assistant', content: m.reply || m.content || '' });
       }
     }
+    const prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
     const sel = $('#chat-model');
     if (sel) {
       const opts = Array.from(sel.options).map(o => o.value);
-      sel.value = lastModelReq && opts.includes(lastModelReq) ? lastModelReq : 'auto';
+      const wantModel = prefs.model || lastModelReq || 'auto';
+      sel.value = opts.includes(wantModel) ? wantModel : 'auto';
     }
+    histApplySelect('chat-reasoning', prefs.reasoning || 'auto', 'auto');
+    histApplySelect('chat-tool', prefs.tool || 'auto', 'auto');
     const recent = $('#chat-recent');
     if (recent) recent.value = state.chatId;
     const projSel = $('#chat-project');
-    if (projSel && data.project_id && !Array.from(projSel.options).some(o => o.value === data.project_id)) {
+    const linkedProj = prefs.project_id !== undefined && prefs.project_id !== null && prefs.project_id !== ''
+      ? prefs.project_id : (data.project_id || '');
+    if (projSel && linkedProj && !Array.from(projSel.options).some(o => o.value === linkedProj)) {
       await loadChatProjects();
     }
-    if (projSel) projSel.value = data.project_id || '';
+    if (projSel) projSel.value = linkedProj || '';
     setChatStatus(msgs.length ? `Restored chat · ${msgs.length} message${msgs.length === 1 ? '' : 's'}` : 'New chat.', '');
     updateChatModelNote();
+    renderChatHist();
     scrollChat();
   } catch (e) {
     showToast(e.message || 'Could not load chat history', true);
@@ -1812,13 +1835,506 @@ async function loadChatProjects() {
   } catch (e) { /* the chat still works without the project list */ }
 }
 
+/* ---------------- Pass 103b: history lists, actions, search and picks ---------------- */
+
+const CHAT_HIST = { archived: false, chats: [], total: 0, hasMore: false, timer: null, seq: 0 };
+const HIST_DELETE = { tab: 'chat', chat: null };
+
+function histGroupChats(chats) {
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startYest = new Date(startToday); startYest.setDate(startYest.getDate() - 1);
+  const start7 = new Date(startToday); start7.setDate(start7.getDate() - 7);
+  const buckets = { Pinned: [], Today: [], Yesterday: [], 'Previous 7 days': [], Older: [] };
+  for (const c of chats || []) {
+    if (c.pinned) { buckets.Pinned.push(c); continue; }
+    const d = new Date(String(c.updated || ''));
+    if (Number.isNaN(d.getTime())) { buckets.Older.push(c); continue; }
+    if (d >= startToday) buckets.Today.push(c);
+    else if (d >= startYest) buckets.Yesterday.push(c);
+    else if (d >= start7) buckets['Previous 7 days'].push(c);
+    else buckets.Older.push(c);
+  }
+  return buckets;
+}
+
+function histTimeText(iso) {
+  const d = new Date(String(iso || ''));
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (d >= startToday) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function histNote(id, text, isError = false) {
+  const n = document.getElementById(id);
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'hist-note' + (isError ? ' is-error' : '');
+}
+
+function histHighlight(text, q) {
+  const wrap = el('span', { class: 'hist-hit-text' });
+  const t = String(text || '');
+  const lower = t.toLowerCase();
+  const ql = String(q || '').toLowerCase();
+  if (!ql) { wrap.textContent = t; return wrap; }
+  let i = 0;
+  while (i < t.length) {
+    const at = lower.indexOf(ql, i);
+    if (at < 0) { wrap.append(document.createTextNode(t.slice(i))); break; }
+    if (at > i) wrap.append(document.createTextNode(t.slice(i, at)));
+    wrap.append(el('mark', {}, t.slice(at, at + q.length)));
+    i = at + q.length;
+  }
+  return wrap;
+}
+
+function histCloseMenus() {
+  for (const m of $$('.hist-menu')) m.hidden = true;
+}
+
+document.addEventListener('click', (ev) => {
+  if (ev.target.closest && ev.target.closest('.hist-menu, .hist-menu-btn')) return;
+  histCloseMenus();
+});
+
+function jumpToMessage(box, messageId) {
+  if (!box) return false;
+  const mid = String(messageId || '');
+  if (!mid) return false;
+  let target = null;
+  for (const n of box.querySelectorAll('.msg[data-message-id]')) {
+    if (n.dataset.messageId === mid) { target = n; break; }
+  }
+  if (!target) return false;
+  for (const n of document.querySelectorAll('.msg.is-jump')) n.classList.remove('is-jump');
+  target.classList.add('is-jump');
+  try { target.scrollIntoView({ block: 'center' }); } catch (e) { /* ok */ }
+  return true;
+}
+
+function histBuildRow(tab, c, active) {
+  const row = el('div', { class: 'hist-row' + (active ? ' is-active' : ''), role: 'listitem' });
+  const main = el('button', {
+    type: 'button', class: 'hist-row-main', title: c.title || 'New chat',
+    'aria-current': active ? 'true' : null
+  });
+  const title = el('span', { class: 'hist-row-title' }, c.title || 'New chat');
+  const time = el('span', { class: 'hist-row-time' }, histTimeText(c.updated));
+  main.append(title, time);
+  main.addEventListener('click', () => { histOpenChat(tab, c); });
+  const menuBtn = el('button', {
+    type: 'button', class: 'hist-menu-btn', 'aria-label': 'Chat actions for ' + (c.title || 'New chat'),
+    'aria-haspopup': 'menu', title: 'Chat actions'
+  }, '\u2026');
+  menuBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const menu = row.querySelector('.hist-menu');
+    const wasHidden = menu.hidden;
+    histCloseMenus();
+    menu.hidden = !wasHidden;
+    if (!menu.hidden) {
+      menu.classList.remove('is-up');
+      const r = menu.getBoundingClientRect();
+      if (r.bottom > window.innerHeight - 8) menu.classList.add('is-up');
+    }
+  });
+  const menu = el('div', { class: 'hist-menu', role: 'menu', hidden: true });
+  const act = (label, fn, extra = '') => {
+    const b = el('button', { type: 'button', class: 'hist-menu-item' + (extra ? ' ' + extra : ''), role: 'menuitem' }, label);
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); menu.hidden = true; fn(); });
+    return b;
+  };
+  menu.append(
+    act('Rename', () => histStartRename(tab, c, row)),
+    act(c.pinned ? 'Unpin' : 'Pin', () => histAction(tab, c, c.pinned ? 'unpin' : 'pin')),
+    c.archived ? act('Restore', () => histAction(tab, c, 'unarchive'))
+      : act('Archive', () => histAction(tab, c, 'archive')),
+    act('Delete', () => openHistDelete(tab, c), 'is-danger')
+  );
+  row.append(main, menuBtn, menu);
+  return row;
+}
+
+function histStartRename(tab, c, row) {
+  const titleEl = row.querySelector('.hist-row-title');
+  if (!titleEl) return;
+  const input = el('input', {
+    type: 'text', class: 'hist-rename-input', value: c.title || '', maxlength: 80,
+    'aria-label': 'New chat title'
+  });
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save) histRename(tab, c, input.value);
+    else histReload(tab);
+  };
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); finish(true); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => { setTimeout(() => { if (!done) finish(false); }, 0); });
+  titleEl.replaceWith(input);
+  input.focus();
+  try { input.select(); } catch (e) { /* ok */ }
+}
+
+async function histRename(tab, c, value) {
+  const title = String(value || '').trim();
+  if (!title) { histReload(tab); return; }
+  try {
+    const body = { tab, chat_id: c.chat_id, title };
+    if (tab === 'coding') body.project_id = c.project_id;
+    const res = await fetchJson('/api/chat/rename', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    c.title = res.title || title;
+    showToast('Renamed to: ' + c.title);
+    await histReload(tab);
+  } catch (e) { showToast(e.message || 'Rename failed', true); }
+}
+
+async function histAction(tab, c, action) {
+  try {
+    const body = { tab, chat_id: c.chat_id, action };
+    if (tab === 'coding') body.project_id = c.project_id;
+    await fetchJson('/api/chat/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const word = action === 'pin' ? 'Pinned' : action === 'unpin' ? 'Unpinned'
+      : action === 'archive' ? 'Archived' : 'Restored';
+    showToast(word + ': ' + (c.title || 'New chat'));
+    await histReload(tab);
+  } catch (e) { showToast(e.message || 'Chat action failed', true); }
+}
+
+function histReload(tab) {
+  if (tab === 'coding') return loadCwHist(false);
+  return loadChatHist(false);
+}
+
+async function histOpenChat(tab, c) {
+  if (tab === 'chat') {
+    if (state.busy) { showToast('Wait for the current reply to finish.', true); return; }
+    await loadChatHistory(c.chat_id);
+  } else {
+    if (CW.chatBusy) { showToast('Wait for the current reply to finish.', true); return; }
+    if (!CW.current || CW.current.id !== c.project_id) {
+      const hit = (CW.projects || []).find(p => p.id === c.project_id);
+      if (!hit) { showToast('Project not found: ' + (c.project_name || c.project_id), true); return; }
+      await cwActivateProject(hit);
+    }
+    await cwLoadCodingChat(c.chat_id);
+    renderCwHist();
+  }
+}
+
+async function loadChatHist(append = false) {
+  const box = document.getElementById('chat-hist-list');
+  if (!box) return;
+  const offset = append ? (CHAT_HIST.chats || []).length : 0;
+  try {
+    const data = await fetchJson('/api/chat/list?limit=50&offset=' + offset + '&archived=' + (CHAT_HIST.archived ? '1' : '0'));
+    const rows = Array.isArray(data.chats) ? data.chats : [];
+    CHAT_HIST.chats = append ? (CHAT_HIST.chats || []).concat(rows) : rows;
+    CHAT_HIST.total = Number(data.total) || CHAT_HIST.chats.length;
+    CHAT_HIST.hasMore = !!data.has_more;
+    state.chatChats = CHAT_HIST.chats;
+    renderChatHist();
+  } catch (e) { histNote('chat-hist-note', e.message || 'Could not read chats', true); }
+}
+
+function renderChatHist() {
+  const box = document.getElementById('chat-hist-list');
+  if (!box) return;
+  box.textContent = '';
+  const more = document.getElementById('chat-hist-more');
+  if (more) more.hidden = !CHAT_HIST.hasMore;
+  const searching = (document.getElementById('chat-hist-search') || {}).value || '';
+  if (searching.trim().length >= 2) return;
+  const chats = CHAT_HIST.chats || [];
+  const noteText = CHAT_HIST.archived
+    ? ('Archived chats: ' + chats.length + '. Restore brings a chat back with its messages.')
+    : (chats.length ? (CHAT_HIST.total + ' saved chat' + (CHAT_HIST.total === 1 ? '' : 's')) : 'No saved chats yet.');
+  histNote('chat-hist-note', noteText);
+  if (!chats.length) { box.append(el('p', { class: 'hist-empty' }, CHAT_HIST.archived ? 'No archived chats.' : 'Start a chat and it shows here.')); return; }
+  const buckets = histGroupChats(chats);
+  for (const name of Object.keys(buckets)) {
+    const rows = buckets[name];
+    if (!rows.length) continue;
+    box.append(el('div', { class: 'hist-group-head' }, name));
+    for (const c of rows) box.append(histBuildRow('chat', c, state.chatId === c.chat_id));
+  }
+}
+
+function initHistoryUi() {
+  const newBtn = document.getElementById('chat-hist-new');
+  if (newBtn) newBtn.addEventListener('click', startNewChat);
+  const arch = document.getElementById('chat-hist-arch-toggle');
+  if (arch) arch.addEventListener('click', () => {
+    CHAT_HIST.archived = !CHAT_HIST.archived;
+    arch.setAttribute('aria-pressed', CHAT_HIST.archived ? 'true' : 'false');
+    loadChatHist(false);
+  });
+  const more = document.getElementById('chat-hist-more');
+  if (more) more.addEventListener('click', () => loadChatHist(true));
+  const search = document.getElementById('chat-hist-search');
+  if (search) search.addEventListener('input', () => histSearchSoon('chat'));
+  const carch = document.getElementById('cw-hist-arch-toggle');
+  if (carch) carch.addEventListener('click', () => {
+    CW.histArchived = !CW.histArchived;
+    carch.setAttribute('aria-pressed', CW.histArchived ? 'true' : 'false');
+    loadCwHist(false);
+  });
+  const cmore = document.getElementById('cw-hist-more');
+  if (cmore) cmore.addEventListener('click', () => loadCwHist(true));
+  const csearch = document.getElementById('cw-hist-search');
+  if (csearch) csearch.addEventListener('input', () => histSearchSoon('coding'));
+  const dlg = document.getElementById('hist-delete-dialog');
+  const input = document.getElementById('hist-delete-input');
+  if (input) input.addEventListener('input', () => {
+    const ok = document.getElementById('hist-delete-ok');
+    if (ok) ok.disabled = input.value.trim() !== 'DELETE';
+  });
+  const cancel = document.getElementById('hist-delete-cancel');
+  if (cancel) cancel.addEventListener('click', () => cwHideDialog('hist-delete-dialog'));
+  const ok = document.getElementById('hist-delete-ok');
+  if (ok) ok.addEventListener('click', confirmHistDelete);
+  document.addEventListener('keydown', histGlobalKeys);
+}
+
+function histGlobalKeys(ev) {
+  const mod = ev.ctrlKey || ev.metaKey;
+  if (!mod || ev.altKey) return;
+  const k = String(ev.key || '').toLowerCase();
+  if (k === 'k') {
+    const id = state.activeTab === 'coding' ? 'cw-hist-search' : (state.activeTab === 'chat' ? 'chat-hist-search' : null);
+    if (!id) return;
+    const inp = document.getElementById(id);
+    if (inp) { ev.preventDefault(); inp.focus(); try { inp.select(); } catch (e) { /* ok */ } }
+  } else if (k === 'n') {
+    if (state.activeTab === 'coding') {
+      if (CW.current) { ev.preventDefault(); cwNewCodingChat(); }
+    } else if (state.activeTab === 'chat') {
+      ev.preventDefault(); startNewChat();
+    }
+  }
+}
+
+async function loadPrefsDefaults() {
+  try {
+    const data = await fetchJson('/api/chat/prefs?tab=chat');
+    state.chatDefaults = data.defaults || state.chatDefaults;
+  } catch (e) { /* defaults stay at Auto/Default/None */ }
+  try {
+    const data = await fetchJson('/api/chat/prefs?tab=coding');
+    CW.chatPickDefaults = data.defaults || CW.chatPickDefaults;
+  } catch (e) { /* defaults stay at Auto/Default/None */ }
+}
+
+let prefsSaveTimer = null;
+async function savePrefs(tab) {
+  const body = { tab };
+  if (tab === 'chat') {
+    body.model = ($('#chat-model') || {}).value || 'auto';
+    body.reasoning = ($('#chat-reasoning') || {}).value || 'auto';
+    body.tool = ($('#chat-tool') || {}).value || 'auto';
+    body.project_id = ($('#chat-project') || {}).value || '';
+    if (state.chatId) body.chat_id = state.chatId;
+  } else {
+    body.model = (cwEl('cw-chat-model') || {}).value || 'auto';
+    body.reasoning = (cwEl('cw-chat-thinking') || {}).value || 'medium';
+    body.tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
+    body.acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
+    if (CW.chatId) { body.chat_id = CW.chatId; body.project_id = CW.current ? CW.current.id : ''; }
+  }
+  try {
+    const res = await fetchJson('/api/chat/prefs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (res && res.defaults) {
+      if (tab === 'chat') state.chatDefaults = res.defaults;
+      else CW.chatPickDefaults = res.defaults;
+    }
+  } catch (e) { /* pick save is a convenience */ }
+}
+function savePrefsSoon(tab) {
+  clearTimeout(prefsSaveTimer);
+  prefsSaveTimer = setTimeout(() => { savePrefs(tab); }, 180);
+}
+
+function histSearchSoon(tab) {
+  const st = tab === 'coding' ? CW : null;
+  const inputId = tab === 'coding' ? 'cw-hist-search' : 'chat-hist-search';
+  const inp = document.getElementById(inputId);
+  const q = inp ? inp.value.trim() : '';
+  clearTimeout(tab === 'coding' ? CW.histTimer : CHAT_HIST.timer);
+  const run = () => histSearch(tab);
+  if (tab === 'coding') CW.histTimer = setTimeout(run, 160);
+  else CHAT_HIST.timer = setTimeout(run, 160);
+  if (q.length < 2) run();
+}
+
+async function histSearch(tab) {
+  const p = tab === 'coding' ? 'cw-hist' : 'chat-hist';
+  const input = document.getElementById(p + '-search');
+  const results = document.getElementById(p + '-search-results');
+  const list = document.getElementById(p + '-list');
+  const more = document.getElementById(p + '-more');
+  if (!input || !results || !list) return;
+  const q = input.value.trim();
+  if (q.length < 2) {
+    results.hidden = true;
+    results.textContent = '';
+    list.hidden = false;
+    if (more) more.hidden = tab === 'coding' ? !(CW.histHasMore) : !CHAT_HIST.hasMore;
+    if (tab === 'coding') renderCwHist(); else renderChatHist();
+    return;
+  }
+  list.hidden = true;
+  if (more) more.hidden = true;
+  results.hidden = false;
+  const seq = tab === 'coding' ? (CW.histSeq = (CW.histSeq || 0) + 1) : (CHAT_HIST.seq += 1);
+  results.textContent = '';
+  results.append(el('p', { class: 'hist-empty' }, 'Searching...'));
+  try {
+    const data = await fetchJson('/api/chat/search?q=' + encodeURIComponent(q) + '&limit=200');
+    if (tab === 'coding' ? seq !== CW.histSeq : seq !== CHAT_HIST.seq) return;
+    results.textContent = '';
+    const rows = Array.isArray(data.results) ? data.results : [];
+    histNote(p + '-note', rows.length
+      ? (rows.length + ' match' + (rows.length === 1 ? '' : 'es') + (data.truncated ? ' (first ' + rows.length + ' of ' + data.total + ')' : ''))
+      : ('No matches for "' + q + '".'));
+    if (!rows.length) { results.append(el('p', { class: 'hist-empty' }, 'No saved chat message matched.')); return; }
+    for (const r of rows) {
+      const btn = el('button', { type: 'button', class: 'hist-hit' });
+      const where = r.tab === 'coding' ? ('Coding · ' + (r.project_name || r.project_id || '')) : 'Chat';
+      btn.append(
+        el('span', { class: 'hist-hit-head' },
+          el('strong', { class: 'hist-hit-chat' }, r.title || 'New chat'),
+          el('small', { class: 'hist-hit-meta' }, where + ' · ' + (r.role === 'user' ? 'your message' : 'reply') + ' · ' + histTimeText(r.created))),
+        histHighlight(r.excerpt || '', q)
+      );
+      btn.addEventListener('click', () => histJumpToResult(r));
+      results.append(btn);
+    }
+  } catch (e) {
+    if (tab === 'coding' ? seq !== CW.histSeq : seq !== CHAT_HIST.seq) return;
+    results.textContent = '';
+    results.append(el('p', { class: 'hist-empty is-error' }, e.message || 'Search failed.'));
+  }
+}
+
+async function histJumpToResult(r) {
+  if (r.tab === 'chat') {
+    if (state.busy) { showToast('Wait for the current reply to finish.', true); return; }
+    selectTab('chat', { historyMode: 'push' });
+    await loadChatHistory(r.chat_id);
+    const ok = jumpToMessage(document.getElementById('chat-messages'), r.message_id);
+    if (!ok) showToast('Opened the chat. The matching message is not shown in this page.', true);
+  } else {
+    if (CW.chatBusy) { showToast('Wait for the current reply to finish.', true); return; }
+    selectTab('coding', { historyMode: 'push' });
+    if (!CW.current || CW.current.id !== r.project_id) {
+      const hit = (CW.projects || []).find(p => p.id === r.project_id);
+      if (hit) await cwActivateProject(hit);
+      else await cwLoadProjects(r.project_id);
+    }
+    await cwLoadCodingChat(r.chat_id);
+    renderCwHist();
+    const ok = jumpToMessage(document.getElementById('cw-chat-messages'), r.message_id);
+    if (!ok) showToast('Opened the chat. The matching message is not shown in this page.', true);
+  }
+}
+
+async function openHistDelete(tab, c) {
+  HIST_DELETE.tab = tab;
+  HIST_DELETE.chat = c;
+  const dialog = document.getElementById('hist-delete-dialog');
+  if (!dialog) return;
+  document.getElementById('hist-delete-title').textContent = 'Delete "' + (c.title || 'New chat') + '"? This cannot be undone.';
+  const report = document.getElementById('hist-delete-report');
+  const list = document.getElementById('hist-delete-list');
+  const err = document.getElementById('hist-delete-error');
+  const input = document.getElementById('hist-delete-input');
+  const ok = document.getElementById('hist-delete-ok');
+  report.textContent = 'Reading what will be erased...';
+  list.textContent = '';
+  err.textContent = '';
+  input.value = '';
+  ok.disabled = true;
+  if (typeof cwShowDialog === 'function') cwShowDialog('hist-delete-dialog');
+  else dialog.setAttribute('open', '');
+  try {
+    let url = '/api/chat/delete-info?tab=' + encodeURIComponent(tab) + '&chat_id=' + encodeURIComponent(c.chat_id);
+    if (tab === 'coding') url += '&project_id=' + encodeURIComponent(c.project_id || '');
+    const info = await fetchJson(url);
+    report.textContent = info.running
+      ? 'This chat has a turn running. Delete is refused until the turn ends.'
+      : 'This will erase the chat and everything listed below. It cannot be undone.';
+    const items = [
+      'Chat file and ' + (info.messages || 0) + ' message' + (info.messages === 1 ? '' : 's'),
+      'Votes: ' + (info.votes || 0),
+      'Change log entries: ' + (info.changes || 0),
+      'Mission records: ' + (info.missions || 0),
+      'Memory rows in namespace: ' + ((info.memory_sessions || []).join(', ') || '(none)')
+    ];
+    for (const line of items) list.append(el('li', {}, line));
+  } catch (e) {
+    report.textContent = 'Could not read the delete report. Delete is still checked by the server.';
+    err.textContent = e.message || 'Could not read delete info';
+  }
+  setTimeout(() => { try { input.focus(); } catch (e) { /* ok */ } }, 20);
+}
+
+async function confirmHistDelete() {
+  const c = HIST_DELETE.chat;
+  if (!c) return;
+  const tab = HIST_DELETE.tab;
+  const input = document.getElementById('hist-delete-input');
+  const err = document.getElementById('hist-delete-error');
+  const ok = document.getElementById('hist-delete-ok');
+  const confirm = input ? input.value.trim() : '';
+  if (confirm !== 'DELETE') { if (err) err.textContent = 'Type DELETE to confirm.'; return; }
+  if (ok) ok.disabled = true;
+  if (err) err.textContent = '';
+  try {
+    const body = { tab, chat_id: c.chat_id, confirm };
+    if (tab === 'coding') body.project_id = c.project_id;
+    const res = await fetchJson('/api/chat/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    cwHideDialog('hist-delete-dialog');
+    HIST_DELETE.chat = null;
+    const erased = res.erased || {};
+    showToast('Deleted chat. Erased ' + (erased.votes || 0) + ' votes, ' + (erased.changes || 0) + ' change entries and ' + (erased.missions || 0) + ' mission records.');
+    if (tab === 'chat') {
+      if (state.chatId === c.chat_id) startNewChat();
+      await loadChatHist(false);
+      await loadChatList();
+      await loadVoteSummary();
+    } else {
+      if (CW.chatId === c.chat_id) cwNewCodingChat();
+      await loadCwHist(false);
+    }
+  } catch (e) {
+    if (err) err.textContent = e.message || 'Delete failed';
+    if (ok && input && input.value.trim() === 'DELETE') ok.disabled = false;
+  }
+}
+
 async function initChat() {
-  await loadChatList();
   await loadChatProjects();
-  const chats = state.chatChats || [];
+  await loadChatHist(false);
+  await loadChatList();
+  const chats = CHAT_HIST.chats || [];
   if (chats.length) await loadChatHistory(chats[0].chat_id);
   await loadVoteSummary();
   updateChatModelNote();
+  renderChatHist();
 }
 
 async function pickAgain() {
@@ -1883,6 +2399,7 @@ async function sendChat(message, toolOverride) {
     if (projSel2) projSel2.value = res.project_id || '';
     setChatStatus(`Done in ${res.elapsed_s} s · ${used} · ${res.model || ''}${route}`, 'online');
     updateChatModelNote();
+    loadChatHist(false);
     loadChatList();
     loadVoteSummary();
     loadStatus(true);
@@ -5552,9 +6069,14 @@ function bindEvents() {
   const chatPickBtn = $('#chat-pick-again');
   if (chatPickBtn) chatPickBtn.addEventListener('click', pickAgain);
   const chatModelSel = $('#chat-model');
-  if (chatModelSel) chatModelSel.addEventListener('change', updateChatModelNote);
+  if (chatModelSel) chatModelSel.addEventListener('change', () => { updateChatModelNote(); savePrefsSoon('chat'); });
+  const chatReasonSel = $('#chat-reasoning');
+  if (chatReasonSel) chatReasonSel.addEventListener('change', () => savePrefsSoon('chat'));
+  const chatToolSel = $('#chat-tool');
+  if (chatToolSel) chatToolSel.addEventListener('change', () => savePrefsSoon('chat'));
   const chatProjSel = $('#chat-project');
   if (chatProjSel) chatProjSel.addEventListener('change', async () => {
+    savePrefsSoon('chat');
     if (!state.chatId) { showToast('Project link saves with the first message.'); return; }
     try {
       await fetchJson('/api/chat/project', {
@@ -5763,7 +6285,14 @@ const CW = {
   missionEvents: [],
   missionFinished: 0,
   missionSig: '',
-  missionGoalDraft: ''
+  missionGoalDraft: '',
+  histArchived: false,
+  histChats: [],
+  histTotal: 0,
+  histHasMore: false,
+  histTimer: null,
+  histSeq: 0,
+  chatPickDefaults: null
 };
 
 function cwEl(id) { return document.getElementById(id); }
@@ -5884,6 +6413,7 @@ async function cwLoadProjects(wantedId = '') {
 function cwRenderProjects() {
   const nameEl = cwEl('cw-project-name');
   if (nameEl) nameEl.textContent = CW.current ? CW.current.name : 'No project';
+  if (typeof renderCwHistProjects === 'function') renderCwHistProjects();
   const list = cwEl('cw-projects');
   if (!list) return;
   list.textContent = '';
@@ -5991,7 +6521,9 @@ async function cwActivateProject(p) {
     cwSetNote(skipped.length ? ('Skipped missing files: ' + skipped.join(', ')) : '');
     if (!CW.openTabs.length) cwSetEmptyText('Pick a file in the tree, or search by name or content.');
     cwRenderContextChip();
-    await Promise.all([cwLoadCodingChat(), cwLoadChanges(), cwLoadMission()]);
+    await loadCwHist(false);
+    const firstChat = (CW.histChats || [])[0];
+    await Promise.all([cwLoadCodingChat(firstChat ? firstChat.chat_id : undefined), cwLoadChanges(), cwLoadMission()]);
   } catch (e) {
     showToast(e.message || 'Could not open the project', true);
     cwMsg('cw-tree-note', 'Could not open the project: ' + (e.message || 'error'), 'is-error');
@@ -7099,11 +7631,110 @@ function cwRenderContextDetails() {
     mem.exists ? ((mem.chars || 0) + ' characters sent; cap ' + caps.memory + (mem.truncated ? ' (clipped to the cap)' : ''))
       : 'BUBBA.md is missing in this project.', mem.text);
 }
-async function cwLoadCodingChat() {
+async function loadCwHist(append = false) {
+  const box = cwEl('cw-hist-list');
+  if (!box) return;
+  if (!CW.current) {
+    CW.histChats = []; CW.histTotal = 0; CW.histHasMore = false;
+    renderCwHist();
+    return;
+  }
+  const offset = append ? (CW.histChats || []).length : 0;
+  try {
+    const data = await fetchJson('/api/coding/chats?id=' + encodeURIComponent(CW.current.id)
+      + '&limit=50&offset=' + offset + '&archived=' + (CW.histArchived ? '1' : '0'));
+    const rows = Array.isArray(data.chats) ? data.chats : [];
+    CW.histChats = append ? (CW.histChats || []).concat(rows) : rows;
+    CW.histTotal = Number(data.total) || CW.histChats.length;
+    CW.histHasMore = !!data.has_more;
+    renderCwHist();
+  } catch (e) { histNote('cw-hist-note', e.message || 'Could not read project chats', true); }
+}
+
+function renderCwHistProjects() {
+  const box = cwEl('cw-hist-projects');
+  if (!box) return;
+  box.textContent = '';
+  if (!(CW.projects || []).length) {
+    box.append(el('p', { class: 'hist-empty' }, 'No projects yet.'));
+    return;
+  }
+  for (const p of CW.projects) {
+    const isCur = CW.current && CW.current.id === p.id;
+    const row = el('div', { class: 'hist-proj-row' + (isCur ? ' is-active' : ''), role: 'listitem' },
+      el('button', {
+        type: 'button', class: 'hist-proj-pick', title: p.path,
+        onclick: () => histPickProject(p)
+      }, p.name + (p.exists === false ? ' (missing)' : '')),
+      el('button', {
+        type: 'button', class: 'hist-proj-new',
+        onclick: (ev) => { ev.stopPropagation(); histNewChatInProject(p); }
+      }, 'New chat')
+    );
+    box.append(row);
+  }
+}
+
+async function histPickProject(p) {
+  if (CW.current && CW.current.id === p.id) return;
+  if (CW.chatBusy) { showToast('Wait for the current reply to finish.', true); return; }
+  const hit = (CW.projects || []).find(x => x.id === p.id);
+  if (hit) await cwActivateProject(hit);
+}
+
+async function histNewChatInProject(p) {
+  if (CW.chatBusy) { showToast('Wait for the current reply to finish.', true); return; }
+  if (!CW.current || CW.current.id !== p.id) {
+    const hit = (CW.projects || []).find(x => x.id === p.id);
+    if (hit) await cwActivateProject(hit);
+  }
+  cwNewCodingChat();
+  renderCwHist();
+  const inp = cwEl('cw-chat-input');
+  if (inp) { try { inp.focus(); } catch (e) { /* ok */ } }
+}
+
+function renderCwHist() {
+  renderCwHistProjects();
+  const box = cwEl('cw-hist-list');
+  if (!box) return;
+  box.textContent = '';
+  const more = cwEl('cw-hist-more');
+  if (more) more.hidden = !CW.histHasMore;
+  const search = (cwEl('cw-hist-search') || {}).value || '';
+  if (search.trim().length >= 2) return;
+  if (!CW.current) {
+    histNote('cw-hist-note', 'Open a project to see its chats.');
+    box.append(el('p', { class: 'hist-empty' }, 'No project open.'));
+    return;
+  }
+  const chats = CW.histChats || [];
+  histNote('cw-hist-note', CW.histArchived
+    ? ('Archived chats: ' + chats.length + '. Restore brings a chat back with its messages.')
+    : (chats.length ? ('Chats in ' + CW.current.name + ': ' + chats.length + ' of ' + CW.histTotal)
+      : 'No saved chats in this project yet.'));
+  if (!chats.length) {
+    box.append(el('p', { class: 'hist-empty' }, CW.histArchived ? 'No archived chats.' : 'Start a chat in this project and it shows here.'));
+    return;
+  }
+  const buckets = histGroupChats(chats);
+  for (const name of Object.keys(buckets)) {
+    const rows = buckets[name];
+    if (!rows.length) continue;
+    box.append(el('div', { class: 'hist-group-head' }, name));
+    for (const c of rows) {
+      box.append(histBuildRow('coding', c, CW.chatId === c.chat_id && CW.current && CW.current.id === c.project_id));
+    }
+  }
+}
+
+async function cwLoadCodingChat(chatId) {
   if (!CW.current) { cwResetCodingChatBox(); cwRenderContextDetails(); return; }
   const box = cwEl('cw-chat-messages');
   try {
-    const data = await fetchJson('/api/coding/chat/history?id=' + encodeURIComponent(CW.current.id));
+    let url = '/api/coding/chat/history?id=' + encodeURIComponent(CW.current.id);
+    if (chatId) url += '&chat_id=' + encodeURIComponent(chatId);
+    const data = await fetchJson(url);
     CW.chatId = data.chat_id || null;
     CW.chatPin = data.auto_pin || null;
     CW.chatVotes = data.votes && typeof data.votes === 'object' ? data.votes : {};
@@ -7114,7 +7745,7 @@ async function cwLoadCodingChat() {
     let lastModelReq = null;
     for (const m of (data.messages || [])) {
       if (m.role === 'user') {
-        appendUserMessage(m.content || '', { box });
+        appendUserMessage(m.content || '', { box, messageId: m.message_id });
         CW.chatHistory.push({ role: 'user', content: m.content || '' });
         if (m.model_requested) lastModelReq = m.model_requested;
       } else if (m.role === 'assistant') {
@@ -7123,15 +7754,21 @@ async function cwLoadCodingChat() {
         if (m.context) CW.chatLastContext = m.context;
       }
     }
+    const prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
     const sel = cwEl('cw-chat-model');
-    if (sel && lastModelReq) {
+    if (sel) {
+      const wantModel = prefs.model || lastModelReq || 'auto';
       const opts = Array.from(sel.options).map(o => o.value);
-      if (opts.includes(lastModelReq)) sel.value = lastModelReq;
+      if (opts.includes(wantModel)) sel.value = wantModel; else sel.value = 'auto';
     }
+    const picks = data.defaults_picks || {};
+    cwSetSelectValue('cw-chat-tool', prefs.tool || picks.tool || 'auto');
     CW.chatDefaults = data.defaults || CW.chatDefaults || null;
-    cwSetSelectValue('cw-chat-acceptance', data.acceptance || (CW.chatDefaults || {}).acceptance || 'ask');
-    cwSetSelectValue('cw-chat-thinking', data.thinking || (CW.chatDefaults || {}).thinking || 'medium');
+    cwSetSelectValue('cw-chat-acceptance', prefs.acceptance || data.acceptance || (CW.chatDefaults || {}).acceptance || 'ask');
+    cwSetSelectValue('cw-chat-thinking', prefs.reasoning || data.thinking || (CW.chatDefaults || {}).thinking || 'medium');
     cwUpdateModeBadge();
+    cwUpdateReasoningHint();
+    renderCwHist();
     cwRenderContextDetails();
     const note = cwEl('cw-chat-note');
     if (note && data.messages && data.messages.length) {
@@ -7153,12 +7790,19 @@ function cwNewCodingChat() {
   CW.chatLastContext = null;
   cwResetCodingChatBox();
   cwRenderContextDetails();
+  const defs = CW.chatPickDefaults || {};
   const sel = cwEl('cw-chat-model');
-  if (sel) sel.value = 'bubba-4b-coding';
-  const defs = CW.chatDefaults || {};
-  cwSetSelectValue('cw-chat-acceptance', defs.acceptance || 'ask');
-  cwSetSelectValue('cw-chat-thinking', defs.thinking || 'medium');
+  if (sel) {
+    const opts = Array.from(sel.options).map(o => o.value);
+    const want = defs.model || 'auto';
+    sel.value = opts.includes(want) ? want : 'auto';
+  }
+  cwSetSelectValue('cw-chat-tool', defs.tool || 'auto');
+  cwSetSelectValue('cw-chat-acceptance', defs.acceptance || (CW.chatDefaults || {}).acceptance || 'ask');
+  cwSetSelectValue('cw-chat-thinking', defs.reasoning || (CW.chatDefaults || {}).thinking || 'medium');
   cwUpdateModeBadge();
+  cwUpdateReasoningHint();
+  renderCwHist();
   const note = cwEl('cw-chat-note');
   if (note) { note.textContent = 'New chat.'; note.classList.remove('is-error'); }
 }
@@ -7278,6 +7922,7 @@ async function cwSendCodingChat() {
       await cwRefreshTabsFromChanges(res.changes);
       await cwLoadChanges();
     }
+    loadCwHist(false);
   } catch (e) {
     clearTimeout(timer);
     typing.remove();
@@ -7748,8 +8393,12 @@ function initCoding() {
   initCommandsFor('coding');
   initCommandsFor('chat');
   cwEl('cw-chat-chip-drop').addEventListener('click', () => { CW.chatContextDismissed = true; cwRenderContextChip(); });
-  cwEl('cw-chat-acceptance').addEventListener('change', cwUpdateModeBadge);
-  cwEl('cw-chat-thinking').addEventListener('change', () => { cwUpdateModeBadge(); cwUpdateReasoningHint(); });
+  cwEl('cw-chat-acceptance').addEventListener('change', () => { cwUpdateModeBadge(); savePrefsSoon('coding'); });
+  cwEl('cw-chat-thinking').addEventListener('change', () => { cwUpdateModeBadge(); cwUpdateReasoningHint(); savePrefsSoon('coding'); });
+  const cwModelSel = cwEl('cw-chat-model');
+  if (cwModelSel) cwModelSel.addEventListener('change', () => savePrefsSoon('coding'));
+  const cwToolSel = cwEl('cw-chat-tool');
+  if (cwToolSel) cwToolSel.addEventListener('change', () => savePrefsSoon('coding'));
   cwUpdateModeBadge();
   cwUpdateReasoningHint();
   cwEl('cw-mission-goal').addEventListener('input', (ev) => { CW.missionGoalDraft = ev.target.value; });
@@ -7845,6 +8494,8 @@ async function init() {
   initEndpoints();
   await loadCommands();
   await loadEndpoints();
+  await loadPrefsDefaults();
+  initHistoryUi();
   initFinetune();
   initBenchmarks();
   await initChat();

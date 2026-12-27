@@ -1219,6 +1219,60 @@ def main():
            {"m": mcall_b, "g": gcall_b, "reply": rep_bag.get("reply")})
         svc.own_stack_ports = orig_ports
 
+        # ---------- pass 103b: coding history list, actions, picks and delete ----------
+        FakeModel.calls = []
+        FakeModel.script = [{"content": "History probe reply."}]
+        st_hp, rep_hp = c.post("/api/coding/chat", {"project_id": pid, "message": "history list probe",
+                                                    "model": "bubba-4b-coding", "tool": "none",
+                                                    "thinking": "low", "acceptance": "auto", "history": []})
+        h_cid = rep_hp.get("chat_id") or ""
+        st_hl, hl, _h = c.req("GET", f"/api/coding/chats?id={pid}&limit=100")
+        hl_rows = hl.get("chats") or []
+        hl_row = next((x for x in hl_rows if x.get("chat_id") == h_cid), {})
+        ck(checks, "history_list_has_saved_chat_and_picks",
+           st_hp == 200 and bool(h_cid) and st_hl == 200 and hl.get("total") >= 2
+           and hl_rows and any(x.get("chat_id") == h_cid for x in hl_rows)
+           and hl_row.get("project_id") == pid
+           and (hl_row.get("prefs") or {}).get("model") == "bubba-4b-coding"
+           and (hl_row.get("prefs") or {}).get("reasoning") == "low"
+           and (hl_row.get("prefs") or {}).get("tool") == "none",
+           {"status": st_hp, "total": hl.get("total"), "row": hl_row})
+        st_hpin, _hp = c.post("/api/chat/action", {"tab": "coding", "project_id": pid,
+                                                  "chat_id": h_cid, "action": "pin"})
+        hl_pin = c.req("GET", f"/api/coding/chats?id={pid}&limit=100")[1].get("chats") or []
+        st_harch, _ha = c.post("/api/chat/action", {"tab": "coding", "project_id": pid,
+                                                   "chat_id": h_cid, "action": "archive"})
+        hl_no = c.req("GET", f"/api/coding/chats?id={pid}&limit=100")[1].get("chats") or []
+        hl_arch = c.req("GET", f"/api/coding/chats?id={pid}&limit=100&archived=1")[1].get("chats") or []
+        h_hi = c.req("GET", f"/api/coding/chat/history?id={pid}&chat_id={h_cid}")[1]
+        ck(checks, "history_pin_archive_and_history_kept",
+           st_hpin == 200 and hl_pin and hl_pin[0].get("chat_id") == h_cid and hl_pin[0].get("pinned") is True
+           and st_harch == 200 and not any(x.get("chat_id") == h_cid for x in hl_no)
+           and any(x.get("chat_id") == h_cid for x in hl_arch)
+           and len(h_hi.get("messages") or []) == 2,
+           {"pin_first": hl_pin[0].get("chat_id") if hl_pin else None,
+            "arch": [x.get("chat_id") for x in hl_arch], "msgs": len(h_hi.get("messages") or [])})
+        st_hun, _hu = c.post("/api/chat/action", {"tab": "coding", "project_id": pid,
+                                                  "chat_id": h_cid, "action": "unarchive"})
+        st_hrn, hrn = c.post("/api/chat/rename", {"tab": "coding", "project_id": pid,
+                                                  "chat_id": h_cid, "title": "History renamed"})
+        hl_back = c.req("GET", f"/api/coding/chats?id={pid}&limit=100")[1].get("chats") or []
+        ck(checks, "history_restore_and_rename",
+           st_hun == 200 and st_hrn == 200 and hrn.get("title") == "History renamed"
+           and any(x.get("chat_id") == h_cid and x.get("title") == "History renamed" for x in hl_back),
+           {"cr": hrn})
+        st_hd1, hd1 = c.post("/api/chat/delete", {"tab": "coding", "project_id": pid,
+                                                  "chat_id": h_cid, "confirm": "delete"})
+        st_hd2, _hd2 = c.post("/api/chat/delete", {"tab": "coding", "project_id": pid,
+                                                   "chat_id": h_cid, "confirm": "DELETE"})
+        h_hi2 = c.req("GET", f"/api/coding/chat/history?id={pid}&chat_id={h_cid}")[1]
+        hl_gone = c.req("GET", f"/api/coding/chats?id={pid}&limit=100")[1].get("chats") or []
+        ck(checks, "history_delete_refused_without_DELETE_and_erases",
+           st_hd1 == 400 and "DELETE" in (hd1.get("error") or "") and st_hd2 == 200
+           and len(h_hi2.get("messages") or []) == 0
+           and not any(x.get("chat_id") == h_cid for x in hl_gone),
+           {"bad": hd1, "status": st_hd2, "left": len(h_hi2.get("messages") or [])})
+
         # ---------- state remembers chat width ----------
         st_sw, st_w = c.post("/api/coding/state", {"id": pid, "chatWidth": 9999})
         st_sg, st_g, _h = c.req("GET", f"/api/coding/state?id={pid}")
