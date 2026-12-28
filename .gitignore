@@ -26,8 +26,9 @@ config/phase*-snapshots/
 .cloud-attachments/
 .freebuff/
 
-# Public benchmark data, vendor packages and run folders stay local (E: only).
-/benchmarks/data/
+# Pass 127: the 6 public-style sample and manifest files under benchmarks/data/
+# ship so the Quick sample suites work offline in a clean copy. Vendor packages
+# and run folders stay local (E: only).
 /benchmarks/vendor/
 /benchmarks/runs/
 

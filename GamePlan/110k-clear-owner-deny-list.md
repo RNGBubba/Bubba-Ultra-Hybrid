@@ -4,7 +4,7 @@ Date: 2026-12-27. This pass stops the Settings/consent UI from showing the owner
 private machine folders and confirms the shipped files carry none of the seven names.
 The owner's local protection remains his own business.
 
-Backup first: `backups/slot1/2026-12-27/pass110k/` (scripts, website, config, vault
+Backup first: `backups/slot1/2026-12-27/pass110k/` (backup rotated out in pass 127) (scripts, website, config, vault
 note, 110i report).
 
 ## Name redaction in this report
@@ -39,7 +39,7 @@ Exact search over the whole repo with hidden and ignored files:
 | --- | --- | --- | --- |
 | `backups/main/2026-12-18/vault/90 Reference/Vault Rules - HARD.md` | 47 | N1–N6 | ignored backup; old vault rule; left as backup |
 | `backups/main/2026-12-18/vault/Index.md` | 73 | N1–N6 | ignored backup; old vault index; left as backup |
-| `backups/slot1/2026-12-27/pass110c-sources/vault/.obsidian/workspace.json` | 30, 224 | N7 | ignored backup workspace state; left as backup |
+| `backups/slot1/2026-12-27/pass110c-sources/vault/.obsidian/workspace.json` (backup rotated out in pass 127) | 30, 224 | N7 | ignored backup workspace state; left as backup |
 | `backups/slot1/2026-12-27/vault/.obsidian/workspace.json` | 30, 224 | N7 | ignored backup workspace state; left as backup |
 | `backups/slot2/2027-01-01/vault/.obsidian/workspace.json` | 30, 44, 223 | N7 | ignored backup workspace state; left as backup |
 | `backups/slot3/2027-01-02/vault/.obsidian/workspace.json` | 30, 44, 223 | N7 | ignored backup workspace state; left as backup |
@@ -118,7 +118,7 @@ public archive.
 - `python scripts/phase2_vault_check.py` — `RESULT: PASS`.
 - No JavaScript syntax check was run; `website/app.js` changed and was exercised by
   the website tests that read it. `node --check` is recommended before a release.
-- Backup: `backups/slot1/2026-12-27/pass110k/`.
+- Backup: `backups/slot1/2026-12-27/pass110k/` (backup rotated out in pass 127).
 - Working tree note: passes 110l and 112 were committed by another task while this
   pass was running; the `app.js`, `index.html` and test-20 edits landed in
   `9df323c` and `9cab31f`. This pass did not rewrite those commits. The 110k commit
@@ -131,7 +131,7 @@ Not pushed.
 
 - Old HEAD: `8fdf5ab34b413cfdf2e7fdee204e62043d4c5d2a`.
 - Rewrite HEAD: `ec00bce0e510bfb1ab39b1e0f1332ca12148c679`.
-- Backup: `backups/slot1/2026-12-27/history-rewrite/` (51 GB: `repo/` 50 GB,
+- Backup: `backups/slot1/2026-12-27/history-rewrite/` (backup rotated out in pass 127) (51 GB: `repo/` 50 GB,
   `git-dir/` 912 MB); the old HEAD and tree were verified in the backup.
 - Tool: `git filter-repo` 2.47.0 (installed in ignored `tmp/filterrepo`) with
   `--replace-text`, exact case, `--preserve-commit-hashes` and

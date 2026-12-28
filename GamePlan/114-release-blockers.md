@@ -1,7 +1,7 @@
 # 114 — Release blockers that need no model
 
 Date: 2026-12-27. Start HEAD: `449b1376bbfe894a432f90a06feb87f62de1b09c`.
-Backup before edits: `backups/slot1/2026-12-27/pass114` (config, scripts, vault, GamePlan, root docs and licence files).
+Backup before edits: `backups/slot1/2026-12-27/pass114` (backup rotated out in pass 127) (config, scripts, vault, GamePlan, root docs and licence files).
 No GPU, no model load, no training run, no stack start and no push. Website page files were not touched (another chat is walk-testing the running site).
 Commit message: `114: clear release blockers` (local only).
 
@@ -61,5 +61,5 @@ Scope: every tracked file (text and binary), scanned for the owner's real first 
 | `python -B scripts/phase2_vault_check.py` | PASS (63 vault notes, 475 public files, 1,818 log refs, 0 unresolved wikilinks, 0 forbidden name hits, 0 drive-rule hits, 0 control chars) |
 | `node --check website/app.js` | PASS (exit 0); no JS file changed this pass, website page files untouched |
 
-- Backup exists at `backups/slot1/2026-12-27/pass114`.
+- Backup exists at `backups/slot1/2026-12-27/pass114` (backup rotated out in pass 127).
 - Not run: no model load, no GPU work, no training run, no real website walk-through (another chat is walk-testing), no push.

@@ -4,7 +4,7 @@ Date: 2026-12-27. This pass changes rule behaviour on purpose so normal project 
 inside the current user's own home is allowed, while other users' homes, whole-home
 wipes, sensitive home items and other protected trees stay stopped.
 
-Backup first: `backups/slot1/2026-12-27/pass110i/` (scripts, config, vault note and
+Backup first: `backups/slot1/2026-12-27/pass110i/` (backup rotated out in pass 127) (scripts, config, vault note and
 the 110g report).
 
 ## Result

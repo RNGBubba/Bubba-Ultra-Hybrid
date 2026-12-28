@@ -6,7 +6,7 @@ Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.
 ## 1. Machine requirements
 
 - **Windows:** Windows 10 or Windows 11, 64-bit. (Built and tested on the author's test PC: Windows 10 Home 64-bit, 2026-12-17; test-PC record in `vault/70 Tests and benchmarks/Benchmarks.md`.)
-- **Python:** Python 3.11 or newer. Check with `python --version` in a terminal. On Windows, tick **Add python.exe to PATH** during install. (Tested with Python 3.15.2; checked live on 2026-12-21 with `python --version`.) No extra Python packages are needed to run the site; the small services use only the Python standard library. The local trainer, export scripts and public-benchmark tools use the pinned packages in `requirements.txt` (see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md) for the CUDA and CPU-only install ways).
+- **Python:** Python 3.12 or newer. Check with `python --version` in a terminal. On Windows, tick **Add python.exe to PATH** during install. (Tested with Python 3.15.2; checked live on 2026-12-21 with `python --version`.) No extra Python packages are needed to run the site; the small services use only the Python standard library. The local trainer, export scripts and public-benchmark tools use the pinned packages in `requirements.txt` (see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md) for the CUDA and CPU-only install ways).
 - **GPU:** an NVIDIA GPU with enough VRAM and a CUDA-capable driver. (Author's test PC, 2026-12-17: RTX 3060 12 GB, 12288 MiB; source line in `vault/70 Tests and benchmarks/Benchmarks.md`.)
 - **NVIDIA driver and CUDA:** a current NVIDIA driver with CUDA 13.5 support. (Test PC record, 2026-12-17: NVIDIA-SMI 621.40, CUDA driver version 13.5, recorded in `vault/80 Work on the project/Logs/Phase 9 - Log.md` section 15; no raw nvidia-smi line is saved in `logs/`; TODO (owner): save one if a public raw log is wanted. The engine loads the CUDA 13 runtime DLLs `cublas64_13` and `cudart64_13`.)
 - **RAM:** 32 GB. (Test PC, 2026-12-17: 32 GB total, `logs/phase2-benchmarks.txt` reads `total_gb: 31.94`; tests limited to 60% = 19.2 GB per `config/memory.json`.)
@@ -19,13 +19,14 @@ Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.
 - **Model files (`.gguf`):** not shipped and not downloaded by the launcher. Get them with the script in section 4.
 - **Tool programs:** included in this project folder: `llama-server.exe` and its DLLs (llama.cpp b13435, Windows CUDA 13.5 build) and `llama-swap.exe` (llama-swap v284). See section 3 and `LICENSES\`.
 - **Folders left out of the public set:** `BaseResearch/` (research reports), `backups/`, `logs/`, `tmp/` and `private/`.
+- **Public-style benchmark samples:** the 6 sample and manifest files under `benchmarks/data/` (`livecodebench_style`, `bfcl_style`, `longctx_style`) ship, so the Quick sample suites work offline.
 - **Old archive:** the old project archive is not part of this build and is not used.
 
 ## 3. Tool programs (included in this repo)
 
-The tool programs are included in `tools\` in this project package. The llama.cpp build is the **Windows CUDA 13.5 x64** build. Versions and release archive hashes come from `logs/phase1-download.log` (2026-12-17), `logs/phase1-engine-version.txt` and `logs/phase1-llama-swap-version.txt`.
+The tool programs are included in `tools\` in this project package. The llama.cpp build is the **Windows CUDA 13.5 x64** build. The version and release archive hash values here come from the author's build logs (not shipped: `logs/phase1-download.log` 2026-12-17, `logs/phase1-engine-version.txt` and `logs/phase1-llama-swap-version.txt`).
 
-**Git LFS first:** the repo keeps the 33 DLLs in Git LFS (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). Install it before cloning with `git lfs install`; a clone without Git LFS gets small pointer files instead of those DLLs. If you cannot use Git LFS, download the two release archives from the links above and check that `tools\llama.cpp\b13435\cublasLt64_13.dll` is 499,102,832 bytes.
+**Git LFS first:** the repo keeps the 54 DLLs in Git LFS (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store): 33 under `tools\llama.cpp\b13435\` and 21 under `tools\freedive\vendor\`. A GitHub-style ZIP download gives small pointer files, not the real DLLs; get the real files with `git clone` after `git lfs install`. A clone without Git LFS gets pointer files instead of those DLLs. If you cannot use Git LFS, download the two release archives from the links above and check that `tools\llama.cpp\b13435\cublasLt64_13.dll` is 499,102,832 bytes.
 
 - **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build) — included at `tools\llama.cpp\b13435\` (58 files, 846,131,318 bytes):
   - Release page: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
@@ -38,11 +39,11 @@ The tool programs are included in `tools\` in this project package. The llama.cp
   - The release archive was unpacked into that folder; `llama-swap.exe` and `LICENSE.md` are there.
 - Licence texts: `LICENSES\README.md` lists every source. llama-swap v284 ships MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 is MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repository at tag b13435; copy in `tools\llama.cpp\b13435\LICENSE`) and ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs stay in the build and the full NVIDIA CUDA Toolkit EULA, Release 13.5, is saved as `tools\llama.cpp\b13435\NVIDIA-CUDA-13.5-EULA.pdf`, with quoted terms in `LICENSES\NVIDIA-CUDA-EULA-NOTE.md`.
 - Check a file in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above for a re-downloaded archive.
-- Size and storage (2026-12-27): `tools\` tool programs hold 150 files and 894,023,950 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (33 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
+- Size and storage (2026-12-27): `tools\` tool programs hold 150 files and 894,023,950 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (54 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
 
 ## 4. Model files (download these)
 
-The 8 files are about 12.71 GB together (12,707,151,680 bytes; `models` folder, 2026-12-17). Hashes come from `logs/phase1-models-sha256.txt` (6 files) and `logs/phase2-extra-models-sha256.txt` (2 files added in Phase 2; `logs/phase1-models.txt` lists only the first 6). Put them in the `models` folder with these exact names:
+The 8 files are about 12.71 GB together (12,707,151,680 bytes; `models` folder, 2026-12-17). Hashes come from the author's build logs (not shipped: `logs/phase1-models-sha256.txt` for 6 files and `logs/phase2-extra-models-sha256.txt` for 2 files added in Phase 2; `logs/phase1-models.txt` lists only the first 6). Put them in the `models` folder with these exact names:
 
 ### Get the models with one script
 
@@ -75,7 +76,7 @@ The exact URL for each file is in the marked `FILE SOURCES` block at the top of 
 | `qwen3-reranker-0.6b-q8_0.gguf` | 639,153,184 | `22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48` | Memory rerank model |
 | `mmproj-Qwen3.5-4B-Q8_0.gguf` | 366,894,560 | `5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654` | Image projector for Bubba 4B |
 
-Hashes come from `logs/phase1-models-sha256.txt` and `logs/phase2-extra-models-sha256.txt` (2026-12-17).
+Hashes come from the author's build logs (not shipped): `logs/phase1-models-sha256.txt` and `logs/phase2-extra-models-sha256.txt` (2026-12-17).
 
 Download pages (match files by name, then check size and SHA-256):
 - Qwen3.5-4B, its MTP head and its image projector: https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF
@@ -95,22 +96,23 @@ You can edit `config/paths.json` by hand, or open the website after the first ru
 
 ### One-time step before the first run (fresh clone or moved folder)
 
-After you clone the repo or move the project folder, set `root` in `config/paths.json` to that folder (the default `.` means "this folder"), then run this once before `Start-Bubba.cmd`:
+The 8 model files must be in `models\` first (section 4). After you clone the repo or move the project folder, set `root` in `config/paths.json` to that folder (the default `.` means "this folder"), then run this once before `Start-Bubba.cmd`:
 
 ```
 python -B scripts/phase3_slot_config.py
 ```
 
-It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-swap.yaml` uses relative paths from the project root; this step sets them for your folder and is also needed after any other config change (section 8).
+It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-swap.yaml` uses relative paths from the project root; this step sets them for your folder and is also needed after any other config change (section 8). It stops with `slot model file does not exist` until the 8 model files are in `models\` (section 4).
 
 ## 6. First run
 
-1. If you cloned the repo or moved the folder, run the one-time step in section 5 first. Then double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
+1. If you cloned the repo or moved the folder, run the one-time step in section 5 first (it needs the 8 model files from section 4 in `models\`). Then double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
    It reads `config/paths.json` and starts the services in this order:
    - memory on `127.0.0.1:8084`
    - J-Space on `127.0.0.1:8087`
    - graph on `127.0.0.1:8088`
    - website on `127.0.0.1:8089`
+   - FreeDive on `127.0.0.1:8090` (the optional computer-use helper; its switch stays off until you turn it on)
    - llama-swap on `127.0.0.1:8080` (it loads a model only when a request asks for one)
 2. After the website answers, `Start-Bubba.cmd` opens **http://127.0.0.1:8089** in your default browser. If no browser opens, open that address yourself. To skip the browser, run `Start-Bubba.cmd --no-browser` or set `BUBBA_NO_BROWSER=1`.
 3. To stop everything, double-click **`Stop-Bubba.cmd`**. It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
@@ -119,7 +121,7 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 
 ## 7. Check it works
 
-1. Start the stack with `Start-Bubba.cmd`; wait for `[ok]` for memory, J-Space, graph, website and llama-swap. The site opens at `http://127.0.0.1:8089`.
+1. Start the stack with `Start-Bubba.cmd`; wait for `[ok]` for memory, J-Space, graph, website, FreeDive and llama-swap. The site opens at `http://127.0.0.1:8089`.
 2. Open `http://127.0.0.1:8080/health` in a browser (or run `curl.exe http://127.0.0.1:8080/health`); llama-swap v284 returns plain text `OK` (the site accepts plain `OK` or JSON `{"status":"ok"}`).
 3. Load Bubba 4B: open `http://127.0.0.1:8089`, go to the **Chat** tab and choose model `bubba-4b` (or send a request with `"model": "bubba-4b"` to `http://127.0.0.1:8080/v1/chat/completions`). llama-swap loads the model on demand; the first load takes a few seconds.
 4. Ask one chat question (for example "Reply with OK.") and check that a reply appears.
@@ -127,7 +129,7 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_save -H "Content-Type: application/json" -d "{\"text\":\"The launch code is cedar-42.\",\"facts\":[\"The launch code is cedar-42.\"]}"`
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_search -H "Content-Type: application/json" -d "{\"query\":\"launch code\",\"k\":1}"`
    - The search reply must contain `cedar-42`.
-6. Double-click **`Stop-Bubba.cmd`**; it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8087, 8088 and 8089 are closed.
+6. Double-click **`Stop-Bubba.cmd`**; it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8087, 8088, 8089 and 8090 are closed.
 
 ### Try the Coding tab (02 Coding)
 
@@ -141,6 +143,15 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `website\data\finetune\runs\`.
 2. Open **Settings > Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.
 3. Double-click **`Stop-Bubba.cmd`** when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. Real training needs a local trainer set in `config\finetune.json`; the dry run needs no model or GPU.
+
+### Real training and export need `training/` (not in git)
+
+The dry run needs no model and no GPU. Real training and export need files in `training\`, which is not shipped. The Fine-tuner page says `folder missing` for each base until you get them:
+
+- **Base weights (safetensors):** the Fine-tuner page lists the base each part needs, its size and download URL. To download with the helper script, run `python -B scripts/fetch_trainer_bases.py --targets main_4b` (or `--targets main_4b embedder_06b reranker_06b drafter_08b drafter_2b sidecar_9b mtp_4b vision_4b` for all eight). It writes to `training\base\<name>\`, checks sizes and hashes, and keeps a log at `logs\trainer-bases-download.log`; `--check-only` verifies files already on disk without the network. This is a large download on E: (the main 4B base is about 9.3 GB); nothing downloads by itself.
+- **llama.cpp converters:** no script copies them. Copy `convert_hf_to_gguf.py`, `convert_lora_to_gguf.py` and the `conversion\` folder from the llama.cpp b13435 source (release page in section 3) into `training\llama.cpp\`. Export needs those files there.
+- **Vision sample:** the 2-image sample under `training\data\vision-sample` is also not shipped; make your own folder with images and `captions.txt` (one line per image: file name, caption).
+- **Python packages:** install `requirements.txt` into Python 3.12 (see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md)); set `trainingPython` in `config\finetune.json` if the trainer should use a different Python.
 
 ## 8. Change a setting and rebuild the llama-swap config
 

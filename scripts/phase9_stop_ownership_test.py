@@ -281,7 +281,8 @@ def _run_checks(res, checks):
         try:
             corrupt_summary = sb.stop_recorded_processes(log=lambda *_a: None)
             checks["corrupt_pid_file_values_refused"] = (
-                isinstance(corrupt_summary, dict) and len(corrupt_summary.get("shutdown") or []) == 4)
+                isinstance(corrupt_summary, dict) and len(corrupt_summary.get("shutdown") or []) == 5
+                and any(x.get("name") == "freedive" for x in corrupt_summary.get("shutdown") or []))
         except Exception:
             checks["corrupt_pid_file_values_refused"] = False
 

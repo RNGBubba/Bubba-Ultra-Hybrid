@@ -1,6 +1,6 @@
 # Pass 122 — website commands test (2026-12-27)
 
-Date: 2026-12-27. Start HEAD: `8244d76d029e5eeda85359155a67e66cb7a726c6` (pass 119). Backup before edits: `backups/slot1/2026-12-27/pass122/`. No model load, no GPU work, no push. Files kept out of this pass: `scripts/finetune_bench_test.py`, the benchmark service, the website page files, and the docs finished in pass 119.
+Date: 2026-12-27. Start HEAD: `8244d76d029e5eeda85359155a67e66cb7a726c6` (pass 119). Backup before edits: `backups/slot1/2026-12-27/pass122/` (backup rotated out in pass 127). No model load, no GPU work, no push. Files kept out of this pass: `scripts/finetune_bench_test.py`, the benchmark service, the website page files, and the docs finished in pass 119.
 
 ## Failure and truth
 

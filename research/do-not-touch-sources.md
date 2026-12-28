@@ -1,6 +1,6 @@
 # Do-not-touch rules: numbered sources
 
-Source list for the Linux and macOS do-not-touch rules in `research/do-not-touch-linux-macos.json`.
+Source list for the Linux and macOS do-not-touch rules shipped in `config/computer-scope-defaults-linux-macos.json`.
 Each rule cites these numbers in its `sources` field. Where a page supports the operation but not the
 consequence, the rule stays conservative: the default is to block.
 

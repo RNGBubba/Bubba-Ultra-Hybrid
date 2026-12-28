@@ -1,4 +1,4 @@
-# BubbaAI Python packages (Python 3.12).
+# BubbaAI Python packages (Python 3.12 or newer; pins tested with Python 3.12).
 # The small services use only the Python standard library.
 # These packages are for the local trainer, export scripts and public-benchmark tools.
 # Versions match the author's venv. For a CPU-only PC, see the vault note

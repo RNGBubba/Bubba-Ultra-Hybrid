@@ -76,6 +76,6 @@ Screenshots for every fix and caveat are in `logs/125-walkthrough-fixes/` (144 P
 
 ## Backup and state
 
-- Backup: `backups/slot1/2026-12-27/pass125/` (config and website data).
+- Backup: `backups/slot1/2026-12-27/pass125/` (backup rotated out in pass 127) (config and website data).
 - Temp site, temp project, helper scripts and probe files were removed after the walk; real website data and benchmark runs were not changed by the walk.
 - No model was loaded and nothing was pushed. The live site on 8089 was not restarted; the walk used the temporary site copy on 8091.

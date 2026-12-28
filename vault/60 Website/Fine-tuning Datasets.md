@@ -24,8 +24,8 @@ Each folder holds:
 | `xlam-tool-calling` | tool usage | `lockon/xlam-function-calling-60k` (CC-BY-4.0, mirror of Salesforce) | CC-BY-4.0 | 60,000 | 5,000 | 104,231,899 |
 | `memory-notes-sft` | memory (explicit facts recall) | `WhitehatD/ministral-cortex-memory-sft` | Apache-2.0 | 20,432 | 3,000 | 735,609,645 |
 | `s1k-reasoning` | reasoning with verifiable answers | `simplescaling/s1K-1.1` | MIT | 1,000 | 958 in `train.jsonl` (1,000 before the guard) | 99,486,386 |
-| `codex-agent-trajectories` | agentic workflow (tool loops) | `israellaguan/codex-tool-use-trajectories` | MIT | 403 | 403 | 81,876,089 |
-| `codex-subagent-pairs` | sub-agents (brief and report) | `israellaguan/codex-tool-use-trajectories` | MIT | 284 | 284 | 2,633,947 |
+| `agent-trajectories` | agentic workflow (tool loops) | `israellaguan` tool-use trajectories dataset on Hugging Face | MIT | 403 | 403 | 81,876,089 |
+| `subagent-pairs` | sub-agents (brief and report) | `israellaguan` tool-use trajectories dataset on Hugging Face | MIT | 284 | 284 | 2,633,947 |
 
 Total download is about 939 MB of raw files and about 1.17 GB with the clean files, well under the 40 GB budget.
 
@@ -40,9 +40,9 @@ The old kinds are unchanged: `memory`, `router`, `format-classification`, `image
 | Kind | Input row shape | What the text row holds | Used by |
 | --- | --- | --- | --- |
 | `tool-chat` | `query`, `tools`, `answers` | `TOOLS:` block, `USER:`, `ASSISTANT TOOL CALLS:` | `xlam-tool-calling` |
-| `chat-messages` | `messages` (OpenAI roles, optional `tool_calls`) | role transcript with `TOOL_CALLS:` lines | `memory-notes-sft`, `codex-agent-trajectories` |
+| `chat-messages` | `messages` (OpenAI roles, optional `tool_calls`) | role transcript with `TOOL_CALLS:` lines | `memory-notes-sft`, `agent-trajectories` |
 | `commit-edit` | `old_file`, `new_file`, `old_contents`, `new_contents`, `subject` / `message` | `TASK:`, `CURRENT CODE:`, `UPDATED CODE:` | `commitpackft-python` |
-| `subagent-pair` | `brief`, `report` | `DELEGATED TASK:`, `SUB-AGENT REPORT:` | `codex-subagent-pairs` |
+| `subagent-pair` | `brief`, `report` | `DELEGATED TASK:`, `SUB-AGENT REPORT:` | `subagent-pairs` |
 | `reasoning-cot` | `question`, `solution`, thinking and attempt | `QUESTION:`, `REASONING:`, `RESPONSE:`, `FINAL ANSWER:` | `s1k-reasoning` |
 
 `commit-edit` skips duplicate edits, rows over `--max-chars` (default 12,000) and rows where nothing changed, and reports the counts. `tool-chat` skips duplicate and empty rows and reports the counts. Every converter is stdlib only: no torch, no GPU, no model load.
@@ -65,8 +65,8 @@ Every set is text rows (`{"text": "..."}`). They fit **Main model (Bubba 4B)**, 
 | `xlam-tool-calling` | tool usage | 5,000 | 60 steps (about 480 examples). Check tool call JSON shape. |
 | `memory-notes-sft` | memory | 3,000 | 60 steps. Ask the 18-check recall set afterwards. |
 | `commitpackft-python` | coding | 4,000 | 60 to 80 steps. Check one small code edit. |
-| `codex-agent-trajectories` | agentic workflow | 403 | 40 to 60 steps. Long chats are cut at 2,048 tokens. |
-| `codex-subagent-pairs` | sub-agents | 284 | 40 to 60 steps. Only 284 rows, so keep steps small. |
+| `agent-trajectories` | agentic workflow | 403 | 40 to 60 steps. Long chats are cut at 2,048 tokens. |
+| `subagent-pairs` | sub-agents | 284 | 40 to 60 steps. Only 284 rows, so keep steps small. |
 
 The direct main 4B command pattern is in `GamePlan\66-finetuning-datasets.md` section 6 and in each folder's `README.md`. Only the owner starts every real run.
 
@@ -80,7 +80,7 @@ The direct main 4B command pattern is in `GamePlan\66-finetuning-datasets.md` se
 - `eason-hk-barcelona/agentmemory-trajectories` — card says never train on it (benchmark questions inside).
 - `WenyiWU0111/CoMEM-agent-memory-trajectories` — GUI VLM agent runs, mostly failures, not text memory recall.
 - `rmems/agent-memory-compaction-trajectories`, `rmems/multi-agent-coordination-transcripts` — cards say research only and training blocked.
-- `rmems/delegation-planning-trajectories` — synthetic scripted toy; real Codex pairs chosen instead.
+- `rmems/delegation-planning-trajectories` — synthetic scripted toy; real sub-agent pairs chosen instead.
 - `cogito233/subagent-study-data` — benchmark task rollouts; large compressed archives.
 - `semianalysisai/cc-traces-weka-with-subagents-060826` — request timing and hash stats, not usable text rows.
 - `AlicanKiraz0/Agentic-Chain-of-Thought-Coding-SFT-Dataset`, `Nexlab/fable5-agentic-coding-sft` — synthetic distilled filler with unclear provenance.

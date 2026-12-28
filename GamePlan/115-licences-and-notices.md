@@ -1,6 +1,6 @@
 # Pass 115: keep third-party licences correct
 
-Date: 2026-12-27. Start HEAD: `25ed7e97f28738b142658054ec7a670ca7f4b21c` (pass 114). Backup: `backups/slot1/2026-12-27/pass115`. No model load, GPU work, training run, stack start or push. Website page files untouched. Commit subject: `115: keep third-party licences correct`.
+Date: 2026-12-27. Start HEAD: `25ed7e97f28738b142658054ec7a670ca7f4b21c` (pass 114). Backup: `backups/slot1/2026-12-27/pass115` (backup rotated out in pass 127). No model load, GPU work, training run, stack start or push. Website page files untouched. Commit subject: `115: keep third-party licences correct`.
 
 ## 1. Why this pass
 
@@ -58,4 +58,4 @@ Date: 2026-12-27. Start HEAD: `25ed7e97f28738b142658054ec7a670ca7f4b21c` (pass 1
 - OpenSSL 3 DLLs inside the embeddable Python runtime have no separate OpenSSL notice in the embed zip; add one before publishing if needed.
 - Existing model questions stay open in `MODEL-LICENCES.md`: embedding/reranker attribution wording and Ornith Qwen3.5/Gemma 4 notices.
 - Revenue cap: still unset; the owner must decide before publishing.
-- Backup path: `backups/slot1/2026-12-27/pass115` contains the pre-fix copies including the altered `llama-connect.exe` and the two vendor metadata files.
+- Backup path: `backups/slot1/2026-12-27/pass115` (backup rotated out in pass 127) contains the pre-fix copies including the altered `llama-connect.exe` and the two vendor metadata files.

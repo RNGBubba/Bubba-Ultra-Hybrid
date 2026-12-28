@@ -4,7 +4,7 @@ Date: 2026-12-27. Repo `E:\Bubba`, HEAD `1dbf8b6` (110j). This pass closes the
 27 FAIL rows from `GamePlan/110j-guard-home-verification.md` (Linux 14, macOS 12,
 Windows 1). Blocks only get stricter: no rule was removed, weakened or renamed, and
 the owner file still only adds entries. Backup before edits:
-`backups/slot1/2026-12-27/pass110l/` (scripts, config, vault note, 110j report).
+`backups/slot1/2026-12-27/pass110l/` (backup rotated out in pass 127) (scripts, config, vault note, 110j report).
 
 ## Result
 

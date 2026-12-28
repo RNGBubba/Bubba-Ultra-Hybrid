@@ -101,8 +101,8 @@ What I traced in code and fake data:
 
 | Set | Rows | Characters | Main hits |
 | --- | ---: | ---: | ---: |
-| codex-agent-trajectories | 403 | 40,680,554 | 0 |
-| codex-subagent-pairs | 284 | 1,283,042 | 0 |
+| agent-trajectories | 403 | 40,680,554 | 0 |
+| subagent-pairs | 284 | 1,283,042 | 0 |
 | commitpackft-python | 4,000 | 7,886,905 | 0 |
 | memory-notes-sft | 3,000 | 93,348,518 | 0 |
 | s1k-reasoning | 958 | 30,279,611 | 0 |
@@ -126,7 +126,7 @@ What I traced in code and fake data:
 
 | Short public prompt | Hits | Example file:line (row contains it) |
 | --- | ---: | --- |
-| `−4 +  ( −3 )=` (normalizes to `4 3`) | 2,658 | `training/data/codex-agent-trajectories/train.jsonl:35` (`...5 4 3 2 1...`) |
+| `−4 +  ( −3 )=` (normalizes to `4 3`) | 2,658 | `training/data/agent-trajectories/train.jsonl:35` (`...5 4 3 2 1...`) |
 | `Marketing research:` | 18 | `training/data/memory-notes-sft/train.jsonl:1217` ("full service marketing research firm...") |
 | `Neural networks:` | 14 | `training/data/memory-notes-sft/train.jsonl:188` ("convolutional neural networks...") |
 | `(1+i)^10 =` (normalizes to `1 i 10`) | 14 | `training/data/memory-notes-sft/train.jsonl:1234` ("for i 1 i 10 i...") |
@@ -138,7 +138,7 @@ These are 2–3 token phrase/term collisions, not full-prompt copies; one is a b
 **Supplement 2 — excluded diagnostic item fields** (`logs\pass90-leak-scan-excluded.txt`):
 
 - 1,172 distinct values from `id`, `suite`, `job`, `kind`, `gold` across the 1,161 generated items; 812 had 2+ normalized tokens (gold 385, id 427) and were scanned by exact token containment; 360 one-token values (suite/job/kind/short gold) were skipped.
-- **66 hits, all key `gold`**: 61 are two-token numeric/boolean values (`31, 48`, `FALSE 12`, `FALSE 20`, `51; 27`, `63; 45`, `74; 30`, `FALSE 140`, ...) found as digit pairs in rows (e.g. `training/data/codex-agent-trajectories/train.jsonl:3` `aria-expanded="false 20..."`, `memory-notes-sft/train.jsonl:248` `31 48`); 5 are the required phrase `I DO NOT KNOW` (`memory-notes-sft/train.jsonl:2455, 2746`; `s1k-reasoning/train.jsonl:31, 198, 345`). No `id` hit. No item id, suite id, job name, kind or longer gold answer hit.
+- **66 hits, all key `gold`**: 61 are two-token numeric/boolean values (`31, 48`, `FALSE 12`, `FALSE 20`, `51; 27`, `63; 45`, `74; 30`, `FALSE 140`, ...) found as digit pairs in rows (e.g. `training/data/agent-trajectories/train.jsonl:3` `aria-expanded="false 20..."`, `memory-notes-sft/train.jsonl:248` `31 48`); 5 are the required phrase `I DO NOT KNOW` (`memory-notes-sft/train.jsonl:2455, 2746`; `s1k-reasoning/train.jsonl:31, 198, 345`). No `id` hit. No item id, suite id, job name, kind or longer gold answer hit.
 
 **Verdict for area 2:** no diagnostic item text, no judge prompt text and no public prompt of 4+ tokens occurs in the six training sets; the only literal hits are 2–3 token public stems and required-refusal/numeric gold values. Because MrBubba wants zero leaks and 4 one-token prompts plus 360 one-token diagnostic metadata values were not scannable this way, WARN rather than PASS.
 

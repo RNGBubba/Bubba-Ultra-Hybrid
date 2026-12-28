@@ -1,6 +1,6 @@
 # Pass 119 — documents tell the truth (2026-12-27)
 
-Date: 2026-12-27. Backup before edits: `backups/slot1/2026-12-27/pass119/`. Read-only on code: only `scripts/phase2_vault_check.py` was extended, with the new checks in `scripts/doc_truth_checks.py`; no website page files were edited. Local commit subject: `119: documents match the code`. Nothing pushed.
+Date: 2026-12-27. Backup before edits: `backups/slot1/2026-12-27/pass119/` (backup rotated out in pass 127). Read-only on code: only `scripts/phase2_vault_check.py` was extended, with the new checks in `scripts/doc_truth_checks.py`; no website page files were edited. Local commit subject: `119: documents match the code`. Nothing pushed.
 
 ## Result in one look
 

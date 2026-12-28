@@ -108,8 +108,8 @@
 - Severity: major.
 
 ### 11. New project accepts a protected folder, then every file action is blocked (major)
-- Did: New project, name `walk-scratch`, parent `C:\Users\MrBub\AppData\Local\Temp\bubba-walk-parent`.
-- Saw: dialog closes, toast "Project created: walk-scratch", `BUBBA.md` is created on disk, project opens. Then the tree shows "This folder is empty…" and the note prints a long refusal: "Blocked by Do-Not-Touch rule DEF-APPDATA: C:\Users\MrBub\AppData\Local\Temp\bubba-walk-parent\walk-scratch is protected. Hidden per-user application data. It holds app settings, browser profiles, local databases, and user configuration. The action was not started. Resolved path: C:\Users\MrBub\AppData\Local\Temp\bubba-walk-parent\walk-scratch." The "+ File" prompt accepts `hello.txt` and shows the same refusal in tiny dialog text; the tree never loads.
+- Did: New project, name `walk-scratch`, parent `C:\Users\<user>\AppData\Local\Temp\bubba-walk-parent`.
+- Saw: dialog closes, toast "Project created: walk-scratch", `BUBBA.md` is created on disk, project opens. Then the tree shows "This folder is empty…" and the note prints a long refusal: "Blocked by Do-Not-Touch rule DEF-APPDATA: C:\Users\<user>\AppData\Local\Temp\bubba-walk-parent\walk-scratch is protected. Hidden per-user application data. It holds app settings, browser profiles, local databases, and user configuration. The action was not started. Resolved path: C:\Users\<user>\AppData\Local\Temp\bubba-walk-parent\walk-scratch." The "+ File" prompt accepts `hello.txt` and shows the same refusal in tiny dialog text; the tree never loads.
   Screenshot: `31-coding-project-created.png`.
 - Expected: New project checks the do-not-touch rules before it writes anything and refuses inside the dialog with "This folder is protected; pick another parent". A user who picks Temp (a normal scratch place) gets a dead project and has to remove it.
 - Where: `website/app.js:6884` (`cwCreateProject` calls `projects/create` then opens the project; the tree call `cwReloadTree` fails later), server route `/api/coding/projects/create` (`scripts/website_service.py:6540`), tree route `/api/coding/tree`.

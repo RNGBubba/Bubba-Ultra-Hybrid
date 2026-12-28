@@ -255,7 +255,7 @@ REFERENCE = {
         "qwen3.5-9b": _score("14.7", MODE_NOT_STATED, "ornith-card",
                               "Qwen3.5-9B column of the Ornith-1.5-9B model card (HLE no tools; with tools 24.5)."),
         "ornith-1.5-9b": _score("20.2", MODE_NOT_STATED, "ornith-card",
-                                 "HLE (no tools); the card also reports HLE with tools 30.5. HLE was used with Claude 4.6 Opus as judge."),
+                                 "HLE (no tools); the card also reports HLE with tools 30.5. HLE was scored with an external model as judge (named on the card)."),
     },
     "swe_bench_verified": {
         "qwen3.5-9b": _score("53.2", MODE_NOT_STATED, "ornith-card",
@@ -265,9 +265,9 @@ REFERENCE = {
     },
     "terminal_bench_2_1": {
         "qwen3.5-9b": _score("21.3", MODE_NOT_STATED, "ornith-card",
-                              "Qwen3.5-9B column of the Ornith-1.5-9B model card, Terminus-2 harness (Claude Code harness 18.9)."),
+                              "Qwen3.5-9B column of the Ornith-1.5-9B model card, Terminus-2 harness (a second agent harness scored 18.9)."),
         "ornith-1.5-9b": _score("46.2", MODE_NOT_STATED, "ornith-card",
-                                 "Terminus-2 harness; the card also reports 47 with the Claude Code harness."),
+                                 "Terminus-2 harness; the card also reports 47 with a second agent harness."),
     },
 }
 
@@ -362,7 +362,7 @@ BENCHMARKS = [
                "runs. There is no Docker here, so it cannot run locally."},
     {"id": "terminal_bench_2_1", "title": "Terminal-Bench 2.1", "category": "Coding agent", "runnable": False,
      "source_label": "Terminal-Bench 2.1", "source_url": "",
-     "reason": "Needs Docker, a 4-hour agent run per task and a harness (Terminus-2 or Claude Code). There is no "
+     "reason": "Needs Docker, a 4-hour agent run per task and an agent harness (Terminus-2 or another one). There is no "
                "Docker here, so it cannot run locally."},
 ]
 BENCH_BY_ID = {b["id"]: b for b in BENCHMARKS}

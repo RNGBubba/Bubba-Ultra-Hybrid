@@ -11,7 +11,7 @@ Short answer: FreeDive is MIT, well tested on paper (1,397 Python test functions
 | Area | Files | Count | Safe without real input? | Needs a desktop or admin? |
 | --- | --- | --- | --- | --- |
 | `tests/` (brain, pytest) | 150 `test_*.py` + helpers | 1,303 test functions | Yes, by rule: offline, fake providers, synthetic frames (CONTRIBUTING.md rule 1) | No real input. A few use loopback sockets, ctypes or mss; 36 tests are skipped on Windows by name in `tests/conftest.py` (issue #63) |
-| `tests/` helpers | `conftest.py`, `brain_host.py`, `coarse_clock.py`, `codex_stub.py`, `fake_github.py`, `ws_test_server.py`, `fixtures/voice/`, `fixtures/voice-bench/` | 6 files + WAV fixtures | Yes | No |
+| `tests/` helpers | `conftest.py`, `brain_host.py`, `coarse_clock.py`, a stub-CLI helper, `fake_github.py`, `ws_test_server.py`, `fixtures/voice/`, `fixtures/voice-bench/` | 6 files + WAV fixtures | Yes | No |
 | `freedive/tests/` (app, pytest) | 8 `test_*.py` | 94 test functions | 7 files yes; `test_bar_windows.py` (4 tests) uses ctypes and tkinter | `test_bar_windows.py` needs a Windows desktop session (CI runs it on a Windows runner) |
 | Rust workspace `clients/` | `core/tests/session_fake.rs` (24 tests), `core/tests/brain_e2e.rs` (6), `protocol/tests/spec.rs` (5), `brain/gate/tests/parity.rs` (8), `windows/tests/brain_platform.rs`, `com_threads.rs`, `e2e_windows.rs` (5), `linux/tests/xvfb_e2e.rs`, plus inline `#[cfg(test)]` in `src/` (keys.rs 14, frame.rs 10, uia.rs 9, ...) | 183 `#[test]`, 1 `#[ignore]` (`launch.rs`: opens Calculator for real) | Most yes: fakes for capture, input and accessibility (`core/src/fakes.rs`) | `e2e_windows.rs` needs a real Windows desktop, `FREEDIVE_WINDOWS_E2E=1` and `FREEDIVE_PYTHON`: it captures the screen, sends `SendInput`, starts Edge and needs Edge at the standard path (line 442). `xvfb_e2e.rs` needs Linux + Xvfb. `#[ignore]` test opens a real app |
 | Swift app `app/Tests/` | 59 `.swift` files | about 450 `@Test` / `func test` lines (grep count) | n/a here | macOS + Xcode or Command Line Tools only |
@@ -66,7 +66,7 @@ Not run, and why: all 1,397 Python tests (no pytest, no pins: httpx, pillow, mss
 | PowerShell | 5.1.19041.6456 |
 | Browsers | Microsoft Edge NOT found: `where msedge` fails, the Edge folder holds only `Edge.dat*` files, no `Application\msedge.exe`. No Chrome, no Firefox. Brave is installed (`C:\Program Files\BraveSoftware\Brave-Browser`) |
 | OCR / Tesseract | Tesseract not installed. On Windows FreeDive uses Windows' own text recognition through `winrt-Windows.Media.Ocr` (pyproject `shield` extra), not Tesseract |
-| Agent CLIs / local model | `codex`, `claude`, `ollama`: none on PATH |
+| Agent CLIs / local model | vendor CLIs and `ollama`: none on PATH |
 | FreeDive install | none found (`%USERPROFILE%\.freedive-dev` and a project `.venv` do not exist) |
 
 ### 2.2 What a user must have for FreeDive on Windows 10 Home 19045 + RTX 3060 + 32 GB
@@ -77,7 +77,7 @@ For the shipped installer (`FreeDive-Setup.exe`, README.md lines 42-48): no admi
 2. Microsoft Edge. The Windows app opens its window as an Edge app window (`--app=`), and `winapi.py` line 362 finds `msedge.exe` through the registry App Paths key or the usual install folders. If Edge is missing, `freedive_app.pyw` lines 1043-1050 show a message box ("O FreeDive usa o Microsoft Edge para a janela, e ele não foi encontrado.") and exit. README.md line 416 says every Windows 11 PC has Edge; this is a Windows 10 PC and Edge is absent here. This is the first blocker.
 3. Internet for the first install. `FreeDive-Setup.exe` bundles the app, the native client (`freedive-windows.exe`), the brain wheel and `uv.exe`, but not Python and not the brain's libraries. At install time `setup.ps1` uses `uv` to download Python 3.12 into `<install>\python` (lines 69-80) and the pinned libraries including `freedive[local-stt,shield]` into `<install>\runtime` (lines 83-91). No internet at install = fail with "não consegui baixar o Python (sem internet?)" (line 80).
 4. Optional, for the voice: the on-device speech model, about 670 MB, downloaded once and checked with SHA-256 (README.md line 46, setup.ps1 lines 95-100); or Whisper small, about 250 MB.
-5. A model source: a signed-in Codex CLI (ChatGPT plan), Claude Code (Claude plan), an API key (OpenAI, Anthropic, Gemini, OpenRouter), Ollama with a vision model, or Demo (offline, scripted, no key). With none of them, FreeDive starts on Demo (README.md lines 122-125).
+5. A model source: a signed-in vendor CLI (vendor plan), an API key (OpenAI, Anthropic, Google, OpenRouter), Ollama with a vision model, or Demo (offline, scripted, no key). With none of them, FreeDive starts on Demo (README.md lines 122-125).
 6. A display the user is signed in to, not locked. No admin is needed for normal use. Windows will warn that the installer is unsigned (README.md line 48).
 7. Disk: 14 MB installer (README.md line 144) plus Python runtime and libraries (roughly a few hundred MB), 670 MB voice model if ticked, and `data/` for history (latest 20 before/after pictures), runs and logs.
 
@@ -94,7 +94,7 @@ Rule: include everything needed, tools included; extras may download with `.cmd`
 | Brain libraries (pydantic, httpx, pillow, onnxruntime, pywinrt OCR, ...) | Downloaded at install time (setup.ps1 lines 88-91) | NOT OK for the core |
 | Speech model (670 MB) | Optional download at install or later | OK as an extra |
 | Microsoft Edge | Assumed to exist; not bundled, not detected at install, not offered as a download | NOT OK: needed for the app window, and missing on this PC |
-| Codex / Claude CLI, Ollama, API keys | User's choice, not bundled | OK (model source is the user's plan or key; Demo works offline) |
+| Vendor CLIs, Ollama, API keys | User's choice, not bundled | OK (model source is the user's plan or key; Demo works offline) |
 | Tesseract | Not needed on Windows (Windows OCR) | OK |
 
 What FreeDive must bundle or download with a visible downloader so an average person needs nothing extra: (1) an Edge check in the installer that says so, downloads the Edge installer, or ships a bundled WebView2/Chromium window instead of Edge; (2) put the Python 3.12 runtime and the pinned wheels into the installer, or make the install-time download a clear optional step that works offline with a bundled copy; (3) keep the voice model as an optional download.
@@ -112,7 +112,7 @@ There is no claim of screenshots per second in the repo. The claims are about la
 | 5 | Whole screen click waits "0.14 to 0.3 s at the default speed" for the companion, then puts the pointer back | README.md lines 281-283 | `ACTION_SPEEDS` in freedive_core.py line 824 gives 65/100/160 percent for deliberate/balanced/fast; "instant" is the default (line 527) | Run 20 single clicks in Tela toda with a fixed target and action speed "instant"; read the `cursor` event's `ms` field and the click time |
 | 6 | "each click now waits 0.55 to 1.2 s for it to land" | README.md lines 375-376 | Text only; contradicts claim 5 and the "Instant" default | Same as 5; state which number holds for each action speed |
 | 7 | Review wait is "4 seconds" and also "2 seconds" | README.md line 190 (4 s) vs line 302 (2 s); site/src/i18n.py lines 74, 255 (4 s) | `confirm.request` carries `countdown_s`; app `ask()` uses `countdown_s or 60` (freedive_app.pyw line 404) | Read the actual `countdown_s` from a real run, once with the default settings, and fix the docs to one number |
-| 8 | Six requests take 5 to 15 s each on a Windows 11 laptop, Claude Opus | README.md lines 361-376 ("Measured on a real PC") | Single runs, not a benchmark; model-dependent | Repeat the 6 requests once each with the same model; report each time and the model name; do not call it a benchmark |
+| 8 | Six requests take 5 to 15 s each on a Windows 11 laptop, a frontier model | README.md lines 361-376 ("Measured on a real PC") | Single runs, not a benchmark; model-dependent | Repeat the 6 requests once each with the same model; report each time and the model name; do not call it a benchmark |
 | 9 | 21 tasks median 8.4 s done, 1.8 s first action; 32 tasks 56/60 and 57/64 | benchmarks/windows-tasks-2026-12-17.md lines 54-59, 70-73 | Real clicks and a real model on the author's Windows machine; the file names no OS build | Run `tools/bench/run_bench.py --modes drive,background --runs 1` on this PC with the same model; compare medians; keep the result file |
 | 10 | Offline pipeline speed (endpoint, feedback, pointer, action, answer, done) | `scripts/bench_speed.py` docstring lines 1-36; benchmarks/speed-*.json | 30 runs on Apple M1 Pro with simulated STT 300 ms, planner 1200 ms, decider 400 ms, jitter 0.15; not a real screen, not a real model | Not a test of this PC's screen or model. Run it only to check the pipeline regresses; do not quote as computer-use speed |
 

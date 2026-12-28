@@ -3519,7 +3519,7 @@ def main():
            {"sp": j_sp, "rc": j_rc, "bad": (p_sp_bad.stdout + p_sp_bad.stderr)[-120:]})
 
         p66_sets = ["commitpackft-python", "xlam-tool-calling", "memory-notes-sft", "s1k-reasoning",
-                    "codex-agent-trajectories", "codex-subagent-pairs"]
+                    "agent-trajectories", "subagent-pairs"]
         p66_ok, p66_detail = True, {}
         for s66 in p66_sets:
             f66 = ROOT / "training" / "data" / s66
@@ -8395,7 +8395,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             gfull76 = td76.build_benchmark_guard(ROOT / "benchmarks" / "data")
             overlap76 = {}
             for sname76 in ("commitpackft-python", "xlam-tool-calling", "memory-notes-sft", "s1k-reasoning",
-                            "codex-agent-trajectories", "codex-subagent-pairs"):
+                            "agent-trajectories", "subagent-pairs"):
                 p76 = ROOT / "training" / "data" / sname76 / "train.jsonl"
                 n76 = 0
                 if p76.is_file():

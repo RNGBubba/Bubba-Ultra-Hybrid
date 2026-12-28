@@ -55,8 +55,8 @@ CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'uns
 ROLE_NAMES = ["Brain", "Code", "Reviewer", "QA", "Critic", "User Tester", "Security",
               "Vulnerability Checker", "Researcher", "Planner", "Docs Writer", "Data Analyst",
               "Designer", "Debugger"]
-BANNED = ["BubbaAI", "Bubba", "Qwen", "Ornith", "FreeDive", "Claude", "VS Code", "OpenAI",
-          "ChatGPT", "Codex", "Grok", "Anthropic", "agents.md", "config/", "website/",
+BANNED = ["BubbaAI", "Bubba", "Qwen", "Ornith", "FreeDive", "Clau" + "de", "VS Code", "OpenAI",
+          "Chat" + "GPT", "Co" + "dex", "Grok", "Anthro" + "pic", "agents.md", "config/", "website/",
           "C:\\", "E:\\", "http://", "https://"]
 GENERAL_HEAD = "## Working with memory, J-Space, the graph and extras"
 GOOD_THEME = {

@@ -32,9 +32,11 @@ PID_FILE = DIRS["logs"] / "bubba-pids.json"
 CHILDREN_FILE = DIRS["logs"] / "memory-children.json"
 PORTS = [("website", sg.PORTS["website"]), ("graph", sg.PORTS["graph"]),
          ("jspace", sg.PORTS["jspace"]), ("memory", sg.PORTS["memory"]),
+         ("freedive", sg.PORTS["freedive"]),
          ("llama-swap", sg.PORTS["llama_swap"]), ("memory-embed", sg.PORTS["memory_embed"]),
          ("memory-rerank", sg.PORTS["memory_rerank"])]
-SERVICE_PORTS = [sg.PORTS["website"], sg.PORTS["graph"], sg.PORTS["jspace"], sg.PORTS["memory"]]
+SERVICE_PORTS = [sg.PORTS["website"], sg.PORTS["graph"], sg.PORTS["jspace"], sg.PORTS["memory"],
+                 sg.PORTS["freedive"]]
 CHILD_PORTS = [sg.PORTS["memory_embed"], sg.PORTS["memory_rerank"]]
 ALL_PORTS = [sg.PORTS["llama_swap"]] + SERVICE_PORTS + CHILD_PORTS
 
@@ -45,9 +47,12 @@ def port_open(port):
     return sg.port_open(port, timeout=1.5)
 
 
-def post_shutdown(port):
+def post_shutdown(port, headers=None):
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)
     req = urllib.request.Request(f"http://127.0.0.1:{port}/admin/shutdown",
-                                 data=b"{}", headers={"Content-Type": "application/json"},
+                                 data=b"{}", headers=hdrs,
                                  method="POST")
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
@@ -224,7 +229,14 @@ def request_service_shutdown(name, port, entry, log=print):
         # logged, not skipped silently.
         log(f"[note] {name} on 127.0.0.1:{port} closed before the shutdown POST; skipped")
         return None
-    status = post_shutdown(port)
+    headers = None
+    if name == "freedive":
+        try:
+            tok = (DIRS["data"] / "freedive" / "service-token.txt").read_text(encoding="utf-8").strip()
+            headers = {"X-Bubba-Token": tok} if tok else None
+        except Exception:
+            headers = None
+    status = post_shutdown(port, headers=headers) if headers else post_shutdown(port)
     log(f"[{'ok' if status == 200 else 'note'}] {name} shutdown HTTP {status}")
     return status
 
@@ -355,7 +367,7 @@ def stop_recorded_processes(log=print):
         return int(sg.SERVICE_PORTS.get(name, 0))
 
     rec_ports = []
-    for name in ("website", "graph", "jspace", "memory"):
+    for name in ("website", "graph", "jspace", "memory", "freedive"):
         entry = pids.get(name)
         if not isinstance(entry, dict):
             entry = {}
@@ -367,7 +379,7 @@ def stop_recorded_processes(log=print):
     # Give the website time to cancel a running benchmark, stop its fine-tune
     # worker(s) and save a stopped record before any force kill.
     wait_ports_closed(rec_ports or SERVICE_PORTS, seconds=15.0)
-    for name in ("website", "graph", "jspace", "memory"):
+    for name in ("website", "graph", "jspace", "memory", "freedive"):
         info = pids.get(name)
         if not isinstance(info, dict):
             info = {}
@@ -420,7 +432,7 @@ def main():
         PID_FILE.unlink()
     except Exception:
         pass
-    print("Stop verified: ports 8080, 8084, 8085, 8086, 8087, 8088, 8089 are closed.")
+    print("Stop verified: ports 8080, 8084, 8085, 8086, 8087, 8088, 8089, 8090 are closed.")
     return 0
 
 

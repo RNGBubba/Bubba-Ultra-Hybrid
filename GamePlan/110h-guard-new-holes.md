@@ -1,7 +1,7 @@
 # Pass 110h — close the guard holes found in 110g verification
 
 Date: 2026-12-27. Repo `E:\Bubba`. Backup before edits:
-`backups/slot1/2026-12-27/pass110h/` (scripts, vault note, 110g report).
+`backups/slot1/2026-12-27/pass110h/` (backup rotated out in pass 127) (scripts, vault note, 110g report).
 No rule ID, mode, risk, default path or default command pattern was removed or
 softened. Both defaults files are unchanged and the owner file stays empty.
 No destructive command was run.
@@ -111,5 +111,5 @@ Also closed:
 - `python scripts/do_not_touch_test.py` — **126/126 checks passed**.
 - `python scripts/phase2_vault_check.py` — `RESULT: PASS`.
 - No JavaScript file changed, so `node --check` was not needed.
-- Backups: `backups/slot1/2026-12-27/pass110h/`.
+- Backups: `backups/slot1/2026-12-27/pass110h/` (backup rotated out in pass 127).
 - Local commit by MrBubba: `110h: close guard holes from verification`. Not pushed.

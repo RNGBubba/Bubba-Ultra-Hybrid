@@ -85,7 +85,7 @@ No browser check or screenshot was taken in this pass.
 
 - Edited: `website/index.html`, `website/app.js`, `website/styles.css`, `scripts/coding_workspace.py`, `scripts/coding_workspace_test.py`, `scripts/website_theme_test.py`, `Vault/60 Website/Coding Workspace.md`.
 - New: `GamePlan/112-coding-sidebar-tabs.md`.
-- Backup: `backups/slot1/2026-12-27/pass112/`.
+- Backup: `backups/slot1/2026-12-27/pass112/` (backup rotated out in pass 127).
 
 ## What the owner must try by hand
 

@@ -1,7 +1,7 @@
 # Pass 110f — close the remaining guard review items
 
 Date: 2026-12-27. Repo `E:\Bubba`. Backup before edits:
-`backups/slot1/2026-12-27/pass110f/`.
+`backups/slot1/2026-12-27/pass110f/` (backup rotated out in pass 127).
 
 This pass closes the last four items from `GamePlan/110d-guard-security-review.md`.
 No rule ID, mode, risk or path was removed or softened. The defaults files did
@@ -78,5 +78,5 @@ Nothing from the 110d review is left open.
 - `python scripts/phase2_vault_check.py` — passed.
 - `python -m py_compile` on changed Python — passed.
 - No JavaScript file changed, so no `node --check` was needed.
-- Backup: `backups/slot1/2026-12-27/pass110f/`.
+- Backup: `backups/slot1/2026-12-27/pass110f/` (backup rotated out in pass 127).
 - Local commit: `110f: close remaining guard review items` by MrBubba. Not pushed.

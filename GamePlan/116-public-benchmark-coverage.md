@@ -70,7 +70,7 @@ The same URLs are in each suite's `source_urls`, `help` and limits text, in the 
 - Existing suites: `do_not_touch_test.py` 327/327; `coding_workspace_test.py` 128/128; `website_settings_v2_test.py` 35/35; `website_settings_test.py` 27/27 (`logs/pass116-*.txt`).
 - `scripts/finetune_bench_test.py` was not run to completion this pass: it already fails before the benchmark checks on this repo state because the website tabs moved in pass 111 (no `tab-finetune` element) and a temp-site full-system POST reaches live upstreams. Its pass-72 invariants (`BENCHMARKS` length 18, the exact card F dropdown lines, no URL or em dash in the public JS and card F) were kept and are also checked by the new test.
 - `phase2_vault_check.py`: FAIL on this run, only for files owned by the two other active chats: `LICENSES/NVIDIA-CUDA-13.5-EULA.pdf` (new untracked binary, UTF-8 read error in the control scan) and `GamePlan/98-coding-workspace.md` (line refs to `scripts/coding_workspace.py`, changed by another chat at 15:21). Zero control-character hits, forbidden-name hits, drive-letter hits or unresolved wikilinks; the pass 116 docs and refs pass. Re-run after those chats finish.
-- Backup before edits: `backups/slot1/2026-12-27/pass116/` (701 files).
+- Backup before edits: `backups/slot1/2026-12-27/pass116/` (backup rotated out in pass 127) (701 files).
 - Commit: local commit as MrBubba, message `116: public benchmark coverage`, not pushed (hash is the commit that contains this report).
 
 Links: [[Benchmarks]], [[Fine-tuner and Benchmarks]], [[Phase 9 - Tests and Benchmarks]].

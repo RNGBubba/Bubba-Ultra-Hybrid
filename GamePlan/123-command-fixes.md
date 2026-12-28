@@ -1,6 +1,6 @@
 # Pass 123 — command fixes (2026-12-27)
 
-Date: 2026-12-27. Start HEAD: `27ae08e6a0acda4dd065bd7d3827dcecca4efe48` (pass 122). Backup before edits: `backups/slot1/2026-12-27/pass123/`. Scope: website command core (`website/app.js`), built-in command seed/help (`scripts/website_service.py`), its test (`scripts/website_commands_test.py`), the doc count registry (`scripts/doc_truth_checks.py`), the matching vault note (`vault/60 Website/Chat Model Choice Votes Panels.md`) and this report. No model load, no GPU work, no push. Files kept out of this pass: `scripts/finetune_service.py`, `scripts/finetune_bench_test.py` and the benchmark service.
+Date: 2026-12-27. Start HEAD: `27ae08e6a0acda4dd065bd7d3827dcecca4efe48` (pass 122). Backup before edits: `backups/slot1/2026-12-27/pass123/` (backup rotated out in pass 127). Scope: website command core (`website/app.js`), built-in command seed/help (`scripts/website_service.py`), its test (`scripts/website_commands_test.py`), the doc count registry (`scripts/doc_truth_checks.py`), the matching vault note (`vault/60 Website/Chat Model Choice Votes Panels.md`) and this report. No model load, no GPU work, no push. Files kept out of this pass: `scripts/finetune_service.py`, `scripts/finetune_bench_test.py` and the benchmark service.
 
 ## 1. `/clear` clears the conversation only
 

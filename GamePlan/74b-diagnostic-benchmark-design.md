@@ -44,7 +44,7 @@ Tool services the site chat can auto-pick: **memory** (8084), **J-Space** (8087)
 
 The best real evidence of mode behaviour so far is one partial owner run `bm-20261224-214300-7e23ef` (Modes A, B, C complete, Mode D not started, partial average 92.86 on the 142 system checks, stopped by hand). No public benchmark real run had been recorded in the reports read. No measured GPU timings for the new suites exist yet.
 
-The project has **no sub-agent runner or delegation tool in the serving stack**. The only sub-agent assets are fine-tuning data (`codex-subagent-pairs`, 284 pairs, pass 66). So a sub-agent benchmark can only test the sub-agent skill through a simulated delegation protocol defined here, and must say so. (See suite S4.)
+The project has **no sub-agent runner or delegation tool in the serving stack**. The only sub-agent assets are fine-tuning data (`subagent-pairs`, 284 pairs, pass 66). So a sub-agent benchmark can only test the sub-agent skill through a simulated delegation protocol defined here, and must say so. (See suite S4.)
 
 ---
 

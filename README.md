@@ -14,7 +14,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - Settings > Fine-tuner has a local trainer with checkpoints and export, a part picker for eight parts, auto-merge with Rollback, and an embedder switch. Only the owner starts runs. Details: [Fine-tuner and Benchmarks](vault/60%20Website/Fine-tuner%20and%20Benchmarks.md).
 
 ## 2. What you need
-- Windows 10 or 11, 64-bit; Python 3.11 or newer (tested with 3.15.2, checked 2026-12-21); a web browser. No internet connection is needed at run time for BubbaAI's own models and services; all of them stay on `127.0.0.1`.
+- Windows 10 or 11, 64-bit; Python 3.12 or newer (tested with 3.15.2, checked 2026-12-21); a web browser. No internet connection is needed at run time for BubbaAI's own models and services; all of them stay on `127.0.0.1`.
 - An NVIDIA GPU with a driver for CUDA 13.5 (author's test PC, 2026-12-17: RTX 3060 12 GB, NVIDIA-SMI 621.40 / CUDA 13.5; source lines in [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md)).
 - About 32 GB RAM (test PC 2026-12-17: 32 GB total, tests limited to 60% = 19.2 GB) and about 15 GB free disk for the model files; the local trainer adds about 10 GB for the safetensors base weights and caches (`training/`, not in git).
 - Python packages for the optional trainer, export and public-benchmark tools are pinned in `requirements.txt` (see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md)); the small services use only the standard library.
@@ -23,14 +23,16 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 ## 3. Install
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
 - Copy or clone this folder to any local drive or folder; set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
-- All 150 tool files are in `tools/`; the 33 DLLs use Git LFS (install it first: `git lfs install`): llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
+- All 150 tool files are in `tools/`; the 54 DLLs use Git LFS (install it first: `git lfs install`): llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284; versions and SHA-256 in `START.md`.
+- A GitHub-style ZIP download gives small LFS pointer files, not the real DLLs. Get the real files with `git clone` after `git lfs install` (or use the release archives in `START.md`).
+- The 6 public-style sample and manifest files under `benchmarks/data/` ship, so the Quick sample suites work offline.
 - FreeDive's own runtime is vendored in `tools/freedive/vendor/` (embeddable Python 3.12.10 plus 35 pinned wheel files; rebuild offline with `install-offline.cmd`; licences in [NOTICE](NOTICE)).
 - Not included: model files, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 
 ## 4. Run
-- Double-click `Start-Bubba.cmd`: it starts memory (8084), J-Space (8087), graph (8088), website (8089), then llama-swap (8080).
+- Double-click `Start-Bubba.cmd`: it starts memory (8084), J-Space (8087), graph (8088), website (8089), FreeDive (8090), then llama-swap (8080).
 - When the website answers, the launcher opens `http://127.0.0.1:8089` in your default browser; if no browser opens, open that address yourself.
-- The launcher, website and services read their folders and ports from `config/paths.json`.
+- The launcher, website and services read their folders from `config/paths.json`; the port map is fixed in `scripts/service_guard.py` (see `START.md` section 8).
 - To change a setting, open Settings and use the typed controls, help lines and Reset to default; every save writes the same config file the code reads. Uploadable themes and agent roles live there too.
 
 ## 5. Check it works
@@ -42,7 +44,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 6. Double-click `Stop-Bubba.cmd`; it stops the services and jobs, saves a running benchmark as stopped, and checks the ports.
 
 ## 6. Results, licence and links
-Bubba 4B measured on the author's test PC (RTX 3060 12 GB, llama.cpp b13435, Q4_K_M, `q8_0` KV cache, 3-run mean, long-read prompt; source `logs/phase2-benchmarks.txt`, machine log 2026-12-17, vault date 2026-12-18; source log lines are copied into [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md) because `logs/` is not in the public clone):
+Bubba 4B measured on the author's test PC (RTX 3060 12 GB, llama.cpp b13435, Q4_K_M, `q8_0` KV cache, 3-run mean, long-read prompt; source: the author's build log `logs/phase2-benchmarks.txt` (not shipped), machine log 2026-12-17, vault date 2026-12-18; source log lines are copied into [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md) because `logs/` is not in the public clone):
 
 | Context | Output speed | Mode |
 | --- | --- | --- |

@@ -2,7 +2,7 @@
 
 **Superseded at pass 119 (2026-12-27):** `GamePlan/98-coding-workspace.md` now points at the live lines and `phase2_vault_check.py` PASSES; the FAIL statements in section 5 and section 6 are the dated pass 117 state.
 
-Date: 2026-12-27. Start HEAD: `6aab71c72d5f43741d80ce0facfc85d3f858e887` (pass 115). Backup: `backups/slot1/2026-12-27/pass117`. No model load, GPU work, training run, stack start or push. Website page files untouched. Commit subject: `117: close CUDA and OpenSSL licence gaps`.
+Date: 2026-12-27. Start HEAD: `6aab71c72d5f43741d80ce0facfc85d3f858e887` (pass 115). Backup: `backups/slot1/2026-12-27/pass117` (backup rotated out in pass 127). No model load, GPU work, training run, stack start or push. Website page files untouched. Commit subject: `117: close CUDA and OpenSSL licence gaps`.
 
 ## 1. NVIDIA CUDA 13.5 DLLs: decision and quote
 
@@ -94,4 +94,4 @@ Final run after the report and log were in place: FAIL only on `report_line_refs
 
 - Confirm the Qwen3-Embedding / Qwen3-Reranker attribution wording and the Ornith Qwen3.5 / Gemma 4 notices (still in `MODEL-LICENCES.md`).
 - Decide the revenue cap before publishing.
-- Backup path: `backups/slot1/2026-12-27/pass117`.
+- Backup path: `backups/slot1/2026-12-27/pass117` (backup rotated out in pass 127).

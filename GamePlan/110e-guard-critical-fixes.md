@@ -1,7 +1,7 @@
 # Pass 110e — close critical and high do-not-touch guard bypasses
 
 Date: 2026-12-27. Repo `E:\Bubba`. Backup before edits:
-`backups/slot1/2026-12-27/pass110e/`.
+`backups/slot1/2026-12-27/pass110e/` (backup rotated out in pass 127).
 
 This pass fixes the critical and high FAILs from
 `GamePlan/110d-guard-security-review.md` only. No rule ID, mode, risk or path was
@@ -94,5 +94,5 @@ Each row in `GamePlan/110d-guard-security-review.md` is marked "fixed in 110e".
   scripts/do_not_touch_test.py` — passed.
 - No JavaScript file changed in this pass, so no `node --check` run was needed.
 - No Windows defaults rule was added or changed.
-- Backup: `backups/slot1/2026-12-27/pass110e/`.
+- Backup: `backups/slot1/2026-12-27/pass110e/` (backup rotated out in pass 127).
 - Local commit: `110e: close critical guard bypasses` by MrBubba. Not pushed.

@@ -17,8 +17,8 @@ No hand-written or project-made test set is in this feature. Every benchmark, da
   - HMMT February and November 2025, Qwen3-4B-2507: the Qwen3.5-2B card column shows 57.5 (February) and 69.6 (November); the Qwen3-4B-Thinking-2507 card reports "HMMT25" 55.5 as one overall figure (a different aggregation). Both are shown.
   - BFCL-V4, Qwen3-4B-2507: 39.9 on the Qwen3.5-2B card (V4); the Thinking-2507 card lists BFCL-v3 71.2 instead (a different version). TAU2-Bench, Qwen3-4B-2507: 43.2 on the Qwen3.5-2B card; the Thinking-2507 card splits TAU2 into retail 53.5, airline 58.0 and telecom 27.2.
   - GPQA Diamond, Qwen3.5-9B: the Ornith-1.5-9B card's comparison column also shows 81.7 (agrees). GPQA Diamond, Ornith-1.5-9B: the model card and the ornith.ai blog agree on 86.4.
-  - HLE: only the Ornith-1.5-9B card publishes HLE numbers. It gives no-tools scores (Qwen3.5-9B 14.7, Ornith 20.2) and with-tools scores (24.5 and 30.5); the card used Claude 4.6 Opus as the judge. The no-tools row is in the table; the with-tools numbers are noted.
-  - SWE-bench Verified and Terminal-Bench 2.1: only the Ornith-1.5-9B card publishes them (Qwen3.5-9B 53.2 and Ornith 70.6 on SWE-bench Verified with the OpenHands harness; Qwen3.5-9B 21.3 and Ornith 46.2 on Terminal-Bench 2.1 with the Terminus-2 harness; the card also gives Ornith 47 with the Claude Code harness).
+  - HLE: only the Ornith-1.5-9B card publishes HLE numbers. It gives no-tools scores (Qwen3.5-9B 14.7, Ornith 20.2) and with-tools scores (24.5 and 30.5); the card used an external frontier model as the judge (named on the card). The no-tools row is in the table; the with-tools numbers are noted.
+  - SWE-bench Verified and Terminal-Bench 2.1: only the Ornith-1.5-9B card publishes them (Qwen3.5-9B 53.2 and Ornith 70.6 on SWE-bench Verified with the OpenHands harness; Qwen3.5-9B 21.3 and Ornith 46.2 on Terminal-Bench 2.1 with the Terminus-2 harness; the card also gives Ornith 47 with a second agent harness).
   - Non-thinking Qwen3-4B-Instruct-2507 numbers (MMLU-Pro 69.6, MMLU-Redux 84.2, SuperGPQA 42.8, IFEval 83.4, LiveCodeBench v6 35.1) are noted beside the thinking cells but are not used as the comparison bar, because this feature runs with thinking on.
 
 ## 2. Published scores and sources
@@ -175,7 +175,7 @@ Every row is one benchmark from the cards. A cell holds the exact published scor
 - Qwen3.5-9B: 14.7 (not stated on the card); source: https://huggingface.co/ornith-ai/Ornith-1.5-9B; Qwen3.5-9B column of the Ornith-1.5-9B model card (HLE no tools; with tools 24.5).
 - Qwen3.5-2B: not published on the card.
 - Qwen3.5-0.8B: not published on the card.
-- Ornith-1.5-9B: 20.2 (not stated on the card); source: https://huggingface.co/ornith-ai/Ornith-1.5-9B; HLE (no tools); the card also reports HLE with tools 30.5. HLE was used with Claude 4.6 Opus as judge.
+- Ornith-1.5-9B: 20.2 (not stated on the card); source: https://huggingface.co/ornith-ai/Ornith-1.5-9B; HLE (no tools); the card also reports HLE with tools 30.5. HLE was scored with an external model as judge (named on the card).
 - Qwen3-4B-2507 (thinking): not published on the card.
 
 **SWE-bench Verified**
@@ -188,10 +188,10 @@ Every row is one benchmark from the cards. A cell holds the exact published scor
 
 **Terminal-Bench 2.1**
 - Qwen3.5-4B (base): not published on the card.
-- Qwen3.5-9B: 21.3 (not stated on the card); source: https://huggingface.co/ornith-ai/Ornith-1.5-9B; Qwen3.5-9B column of the Ornith-1.5-9B model card, Terminus-2 harness (Claude Code harness 18.9).
+- Qwen3.5-9B: 21.3 (not stated on the card); source: https://huggingface.co/ornith-ai/Ornith-1.5-9B; Qwen3.5-9B column of the Ornith-1.5-9B model card, Terminus-2 harness (a second agent harness scored 18.9).
 - Qwen3.5-2B: not published on the card.
 - Qwen3.5-0.8B: not published on the card.
-- Ornith-1.5-9B: 46.2 (not stated on the card); source: https://huggingface.co/ornith-ai/Ornith-1.5-9B; Terminus-2 harness; the card also reports 47 with the Claude Code harness.
+- Ornith-1.5-9B: 46.2 (not stated on the card); source: https://huggingface.co/ornith-ai/Ornith-1.5-9B; Terminus-2 harness; the card also reports 47 with a second agent harness.
 - Qwen3-4B-2507 (thinking): not published on the card.
 
 ### Sources
@@ -234,7 +234,7 @@ A benchmark runs here only if its official dataset can be downloaded, its offici
 | TAU2-Bench | Needs a user-simulator model (a second LLM that plays the customer) and domain tool servers. One local model cannot play both sides, so it cannot run locally. |
 | HLE (no tools) | The official dataset (cais/hle) is gated on Hugging Face (login and access approval) and the card's own run used an LLM judge; it cannot run locally. |
 | SWE-bench Verified | Needs Docker, a repository image per task and an agent harness with many GB of images and long runs. There is no Docker here, so it cannot run locally. |
-| Terminal-Bench 2.1 | Needs Docker, a 4-hour agent run per task and a harness (Terminus-2 or Claude Code). There is no Docker here, so it cannot run locally. |
+| Terminal-Bench 2.1 | Needs Docker, a 4-hour agent run per task and a harness (Terminus-2 or another agent harness). There is no Docker here, so it cannot run locally. |
 
 ## 4. Datasets on disk
 

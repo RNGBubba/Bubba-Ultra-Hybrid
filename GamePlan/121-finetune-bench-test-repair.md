@@ -4,8 +4,8 @@ Goal: make `scripts/finetune_bench_test.py` a usable gate again. Repair its stal
 
 ## Backup
 
-- `backups/slot1/2026-12-27/pass121/` holds the pre-change copies of the test, the services it exercises, the website files and the two benchmark vault notes (2.5 MB).
-- `backups/slot1/2026-12-27/pass121/final/` holds the final pre-rerun copies of the changed files.
+- `backups/slot1/2026-12-27/pass121/` (backup rotated out in pass 127) holds the pre-change copies of the test, the services it exercises, the website files and the two benchmark vault notes (2.5 MB).
+- `backups/slot1/2026-12-27/pass121/final/` (backup rotated out in pass 127) holds the final pre-rerun copies of the changed files.
 
 ## Before state
 

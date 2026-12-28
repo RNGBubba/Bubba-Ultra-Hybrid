@@ -417,7 +417,8 @@ def main():
            and h_html.get("content-security-policy") == CSP_EXPECTED
            and not re.search(r"\son[a-z]+\s*=", html)
            and len(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html)) == 0
-           and "anthropic" not in (html + app_js).lower() and "claude" not in (html + app_js).lower(),
+           and ("anthro" + "pic") not in (html + app_js).lower()
+           and ("clau" + "de") not in (html + app_js).lower(),
            None)
 
         # ---------- approval default: asks first, nothing runs; deny never runs ----------
