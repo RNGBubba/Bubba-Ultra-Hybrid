@@ -1921,6 +1921,26 @@ class ThemeStore:
             return {"ok": True, "id": "system", "hash": digest, "href": "/theme-css/%s.css" % digest,
                     "css": css, "theme": theme}
 
+    # ----- editor preferences (pass 138b: Advanced section open or closed) -----
+    def editor_prefs_file(self):
+        return self.base / "editor-prefs.json"
+
+    def get_editor_prefs(self):
+        doc = self._read_json(self.editor_prefs_file())
+        adv = bool(doc.get("advanced_open")) if isinstance(doc, dict) else False
+        return {"ok": True, "advanced_open": adv}
+
+    def save_editor_prefs(self, body):
+        if not isinstance(body, dict):
+            return {"ok": False, "error": "request body must be a JSON object.", "http_status": 400}
+        raw = body.get("advanced_open")
+        if not isinstance(raw, bool):
+            return {"ok": False, "error": "advanced_open must be true or false.", "http_status": 400}
+        with self._lock:
+            self._atomic_write(self.editor_prefs_file(),
+                               json.dumps({"advanced_open": raw}, indent=2) + "\n")
+        return {"ok": True, "advanced_open": raw}
+
     def active_css(self):
         tid = self.get_active()
         info = self.css_for(tid)

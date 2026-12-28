@@ -828,18 +828,18 @@ function populateModelSelects() {
     sel.textContent = '';
     sel.append(el('option', { value: 'auto' }, 'Auto'));
     const loc = el('optgroup', { label: 'Local models' });
-    for (const id of localIds) loc.append(el('option', { value: id }, modelPlainName(id)));
+    for (const id of localIds) loc.append(el('option', { value: id }, modelPlainName(id) + ctxSuffixForSelect(id)));
     sel.append(loc);
     if (userModels.length) {
       const ugrp = el('optgroup', { label: 'Your local GGUF models' });
-      for (const m of userModels) ugrp.append(el('option', { value: m.id }, m.name || m.id));
+      for (const m of userModels) ugrp.append(el('option', { value: m.id }, (m.name || m.id) + ctxSuffixForSelect(m.id)));
       sel.append(ugrp);
     }
     for (const ep of endpoints) {
       if (!ep.models || !ep.models.length) continue;
       const grp = el('optgroup', { label: 'Endpoint · ' + ep.name });
       for (const m of ep.models) {
-        grp.append(el('option', { value: 'endpoint:' + ep.id + ':' + m }, m));
+        grp.append(el('option', { value: 'endpoint:' + ep.id + ':' + m }, m + ctxSuffixForSelect('endpoint:' + ep.id + ':' + m)));
       }
       sel.append(grp);
     }
@@ -867,6 +867,7 @@ async function loadEndpoints() {
     renderEndpoints();
     renderModelSourcesPage();
     updateChatEmptyNote();
+    loadContextLimits();
   } catch (e) {
     state.endpoints = [];
     renderEndpoints();
@@ -1887,6 +1888,8 @@ function renderModels(swap, models, runningIds) {
       if (info.mode) meta.append(el('span', { class: 'meta-tag mode' }, info.mode));
       if (info.group) meta.append(el('span', { class: 'meta-tag' }, info.group));
     }
+    const ctxMaxTxt = contextMaxForApp(id);
+    if (ctxMaxTxt) meta.append(el('span', { class: 'meta-tag ctx-max' }, ctxMaxTxt));
     if (runningSet.has(id)) meta.append(el('span', { class: 'meta-tag' }, 'running now'));
     card.append(meta);
     if (detail) {
@@ -7858,6 +7861,7 @@ function cwRenderProjects() {
   const nameEl = cwEl('cw-project-name');
   if (nameEl) nameEl.textContent = CW.current ? CW.current.name : 'No project';
   if (typeof renderCwHistProjects === 'function') renderCwHistProjects();
+  cwRenderChatProjectPick();
   const list = cwEl('cw-projects');
   if (!list) return;
   list.textContent = '';
@@ -10039,6 +10043,11 @@ function initCoding() {
   });
   cwEl('cw-side-tabs').addEventListener('keydown', cwSideTabKeydown);
   cwEl('cw-project-toggle').addEventListener('click', (ev) => { ev.stopPropagation(); cwToggleProjects(); });
+  const cwProjSel = cwEl('cw-chat-project');
+  if (cwProjSel) cwProjSel.addEventListener('change', (ev) => {
+    const p = (CW.projects || []).find(x => x.id === ev.target.value);
+    if (p) cwPickProject(p);
+  });
   document.addEventListener('click', (ev) => {
     const list = cwEl('cw-projects');
     if (!list || list.hidden) return;
@@ -10132,9 +10141,11 @@ function fdApplyState(st) {
       orch.disabled = !on;
       orch.classList.toggle('is-on', on);
       orch.classList.toggle('is-off', !on);
-      orch.title = on ? 'Split a goal into steps and delegate them (FreeDive orchestrator).'
-        : 'FreeDive orchestrator is unavailable while FreeDive is off.';
+      orch.title = on ? 'Orchestrate: orchestrates the task to agents and sub-agents, using everything possible for that task.'
+        : 'Orchestrate is greyed because FreeDive is off. FreeDive turns off on every server restart.';
     }
+    const why = fdById(key + '-orchestrate-why');
+    if (why) why.hidden = on;
   }
   const dlg = fdById('freedive-consent-dialog');
   if (!on && dlg && dlg.open) { try { dlg.close(); } catch (e) { /* dialog already closed */ } }
@@ -12564,5 +12575,190 @@ async function init() {
     cwLoadMission();
   }, 2000);
 }
+
+/* ---------------- Pass 138b: context limits, mode models, Orchestrate help ---------------- */
+function ctxMaxText(t) {
+  if (!t) return '';
+  const parts = [];
+  if (t.max) parts.push('max ' + Number(t.max).toLocaleString() + ' tokens');
+  if (t.context && t.max && t.context !== t.max) parts.push('limit ' + Number(t.context).toLocaleString());
+  return parts.join(' · ');
+}
+function contextTargetByKey(key) {
+  const st = state.contextLimits;
+  return (st && Array.isArray(st.targets)) ? st.targets.find(t => t.key === key) : null;
+}
+function ctxSuffixForSelect(value) {
+  const st = state.contextLimits;
+  if (!st || !Array.isArray(st.targets)) return '';
+  let t = null;
+  if (String(value).startsWith('endpoint:')) {
+    const rest = String(value).slice(9);
+    const i = rest.indexOf(':');
+    const eid = rest.slice(0, i), mid = rest.slice(i + 1);
+    const ep = (state.endpoints || []).find(x => x.id === eid) || {};
+    let base = String(ep.base_url || '').trim().replace(/\/+$/, '').toLowerCase();
+    if (base && !base.endsWith('/v1')) base += '/v1';
+    t = st.targets.find(x => x.kind === 'endpoint' && x.model === mid && (!base || x.key.toLowerCase().startsWith('endpoint:' + base + '|')));
+  } else {
+    t = st.targets.find(x => x.key === 'front:' + value) || st.targets.find(x => x.key === 'local:' + value);
+  }
+  const txt = ctxMaxText(t);
+  return txt ? ' · ' + txt : '';
+}
+function contextMaxForApp(appId) {
+  const t = contextTargetByKey('front:' + appId);
+  if (!t || !t.max) return '';
+  return 'max ' + Number(t.max).toLocaleString() + ' context' + (t.user_set && t.context ? ' · set ' + Number(t.context).toLocaleString() : '');
+}
+function cwRenderChatProjectPick() {
+  const psel = document.getElementById('cw-chat-project');
+  if (!psel) return;
+  psel.textContent = '';
+  const cur = CW.current ? CW.current.id : '';
+  if (!(CW.projects || []).length) psel.append(el('option', { value: '' }, 'None'));
+  for (const p of (CW.projects || [])) psel.append(el('option', { value: p.id }, p.name + (p.exists === false ? ' (missing)' : '')));
+  psel.value = cur;
+  if (psel.value !== cur) psel.value = '';
+}
+function applyModeCatalogLabels(modes) {
+  const map = {};
+  for (const m of (modes || [])) map[m.id] = m;
+  for (const selId of ['chat-mode', 'cw-chat-mode']) {
+    const sel = document.getElementById(selId);
+    if (!sel) continue;
+    for (const opt of Array.from(sel.options)) {
+      const m = map[opt.value];
+      if (!m) continue;
+      const ctx = m.context_limit ? ' · ' + Number(m.context_limit).toLocaleString() + ' context' : '';
+      opt.textContent = 'Mode ' + m.id + ' · ' + (m.name || '') + ' — ' + (m.desc || '') + ' Uses ' + (m.model || '') + ctx + '.';
+    }
+  }
+}
+async function loadContextLimits() {
+  try {
+    const res = await fetchJson('/api/context-limits');
+    if (!res || !res.ok) return;
+    state.contextLimits = res;
+    populateModelSelects();
+    applyModeCatalogLabels(res.modes || []);
+    renderContextLimits();
+    renderModeModels();
+  } catch (e) { /* keep the old labels */ }
+}
+function ctxSourceText(t) {
+  if (!t) return '';
+  if (t.max) return 'Maximum ' + Number(t.max).toLocaleString() + ' tokens · ' + (t.source_text || t.source || 'scanned');
+  return 'Maximum not scanned yet. Press Scan. ' + (t.source_text || '');
+}
+function renderContextLimits() {
+  const box = document.getElementById('model-context-list');
+  if (!box) return;
+  const st = state.contextLimits;
+  box.textContent = '';
+  if (!st || !Array.isArray(st.targets) || !st.targets.length) {
+    box.append(el('p', { class: 'footnote' }, 'No models were found yet.'));
+    return;
+  }
+  st.targets.forEach((t, idx) => {
+    const input = el('input', { id: 'ctx-limit-' + idx, type: 'number', min: '256', step: '1', placeholder: 'Use default', 'aria-label': 'Context limit for ' + t.label });
+    if (t.context) input.value = String(t.context);
+    const scanBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, t.max ? 'Scan again' : 'Scan');
+    const saveBtn = el('button', { class: 'btn btn-primary btn-xs', type: 'button' }, 'Save limit');
+    const clearBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Use default');
+    const warn = el('span', { class: 'ctx-warn', role: 'status' });
+    const updateWarn = () => {
+      const v = parseInt(input.value, 10);
+      warn.textContent = (t.max && v > t.max) ? (v.toLocaleString() + ' is above the scanned maximum of ' + Number(t.max).toLocaleString() + '. It may fail or cut off on this machine; some setups can do more.') : '';
+    };
+    input.addEventListener('input', updateWarn);
+    updateWarn();
+    scanBtn.addEventListener('click', async () => {
+      const note = document.getElementById('model-context-note');
+      try {
+        const res = await fetchJson('/api/context-limits/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: t.key }) });
+        if (note) note.textContent = (res.source_text || 'Scan finished.') + ' Press Save limit to store a value.';
+        await loadContextLimits();
+      } catch (e) { if (note) note.textContent = e.message || 'The scan failed.'; }
+    });
+    saveBtn.addEventListener('click', async () => {
+      const note = document.getElementById('model-context-note');
+      const raw = input.value.trim();
+      const body = { key: t.key, context: raw === '' ? null : parseInt(raw, 10) };
+      if (raw !== '' && (!Number.isFinite(body.context) || body.context < 256)) { if (note) note.textContent = 'Enter a whole number of 256 or more.'; return; }
+      if (t.max) { body.max = t.max; body.source = t.source; body.source_text = t.source_text; }
+      try {
+        const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const act = res.front_door_action || {};
+        if (note) note.textContent = 'Saved ' + t.label + '.' + (res.warning ? ' ' + res.warning : '') + (act.notice ? ' ' + act.notice : '');
+        await loadContextLimits();
+        await loadStatus(true);
+      } catch (e) { if (note) note.textContent = e.message || 'The limit could not be saved.'; }
+    });
+    clearBtn.addEventListener('click', async () => {
+      const note = document.getElementById('model-context-note');
+      try {
+        const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: t.key, context: null }) });
+        const act = res.front_door_action || {};
+        if (note) note.textContent = 'Cleared the saved limit for ' + t.label + '.' + (act.notice ? ' ' + act.notice : '');
+        await loadContextLimits();
+        await loadStatus(true);
+      } catch (e) { if (note) note.textContent = e.message || 'The limit could not be cleared.'; }
+    });
+    box.append(el('div', { class: 'model-context-row', 'data-key': t.key },
+      el('strong', { class: 'ctx-label' }, t.label + (t.user_set ? ' · limit set' : '')),
+      el('span', { class: 'ctx-key' }, t.key),
+      input, scanBtn, saveBtn, clearBtn,
+      el('span', { class: 'ctx-meta' }, ctxSourceText(t)),
+      warn));
+  });
+}
+function renderModeModels() {
+  const box = document.getElementById('mode-model-list');
+  if (!box) return;
+  const st = state.contextLimits;
+  box.textContent = '';
+  if (!st || !Array.isArray(st.modes) || !st.modes.length) return;
+  const choices = (st.mode_choices && st.mode_choices.length ? st.mode_choices : ((state.localModels || []).slice())).filter(x => x !== 'auto');
+  const rowInputs = [];
+  for (const m of st.modes) {
+    const sel = el('select', { 'aria-label': 'Model for Mode ' + m.id });
+    const opts = choices.slice();
+    if (m.model && !opts.includes(m.model)) opts.unshift(m.model);
+    for (const c of opts) sel.append(el('option', { value: c }, c + (c === m.model_default ? ' (default)' : '')));
+    sel.value = opts.includes(m.model) ? m.model : (opts[0] || '');
+    const ctxIn = el('input', { type: 'number', min: '256', step: '1', placeholder: 'Context', 'aria-label': 'Context limit for Mode ' + m.id });
+    if (m.context_limit) ctxIn.value = String(m.context_limit);
+    rowInputs.push({ id: m.id, sel, ctxIn });
+    box.append(el('div', { class: 'mode-model-row' },
+      el('strong', {}, 'Mode ' + m.id + ' · ' + (m.name || '')),
+      el('label', {}, 'Model', sel),
+      el('label', {}, 'Context', ctxIn),
+      el('span', { class: 'ctx-meta' }, m.changed ? 'Changed from the default.' : 'Default model and context.')));
+  }
+  const saveAll = el('button', { class: 'btn btn-primary btn-sm', type: 'button' }, 'Save mode models and context');
+  saveAll.addEventListener('click', async () => {
+    const note = document.getElementById('mode-model-note');
+    const modes = {};
+    for (const r of rowInputs) {
+      const raw = r.ctxIn.value.trim();
+      const ctx = raw === '' ? null : parseInt(raw, 10);
+      if (raw !== '' && (!Number.isFinite(ctx) || ctx < 256)) { if (note) note.textContent = 'Mode ' + r.id + ': enter a whole number of 256 or more.'; return; }
+      modes[r.id] = { model: r.sel.value, context: ctx };
+    }
+    try {
+      await fetchJson('/api/model-modes/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ modes }) });
+      if (note) note.textContent = 'Saved. Chat and coding use these mode models and context limits on the next message.';
+      await loadContextLimits();
+    } catch (e) { if (note) note.textContent = e.message || 'The mode models could not be saved.'; }
+  });
+  box.append(saveAll);
+}
+(function wireOrchestrateHelp() {
+  for (const id of ['chat-freedive-on', 'cw-freedive-on']) {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener('click', () => fdOpenConsent());
+  }
+})();
 
 document.addEventListener('DOMContentLoaded', init);

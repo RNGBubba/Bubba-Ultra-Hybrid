@@ -71,3 +71,7 @@ The reply carries `resumed` with that same text so the meta line names what it r
 - [[Agent Concurrency and Resource Guard]]
 - [[Words List]]
 - [[Index]]
+
+## Pass 138 part B note: raw model window is separate
+
+Pass 138 part B adds a per-model context limit that trims the raw message list and caps the output of one model call to fit that model's window (see [[Models and Endpoints]]). It is not the chat token-limit counter described on this note: the token-limit counter still counts prompt and completion tokens across the turn and pauses with Continue when the user's limit is reached. Memory, the graph, J-Space and multi-pass work are unchanged and still carry work past the model window.

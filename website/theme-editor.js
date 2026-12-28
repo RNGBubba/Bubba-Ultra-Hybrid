@@ -1126,4 +1126,18 @@ function initThemes() {
     if (files.length) themeImportFolder(files);
   });
   renderImageRoleOptions();
+  // Pass 138b: Advanced section starts closed, opens on click, and the open or
+  // closed state is saved per user on the server so it survives reload and restart.
+  const adv = document.getElementById('theme-advanced');
+  if (adv) {
+    fetchJson('/api/themes/editor-prefs').then((res) => {
+      adv.open = !!(res && res.advanced_open);
+    }).catch(() => { adv.open = false; });
+    adv.addEventListener('toggle', () => {
+      fetchJson('/api/themes/editor-prefs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ advanced_open: !!adv.open })
+      }).catch(() => { /* the choice still holds on this page */ });
+    });
+  }
 }

@@ -3377,3 +3377,32 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
   .chat-form .composer-mode { flex: 1 1 100%; min-width: 0; }
   .chat-form .composer-mode select { min-width: 0; width: 100%; max-width: 100%; }
 }
+
+/* ---------- Pass 138b: Advanced theme fold, Orchestrate reason, compact coding row, context limits ---------- */
+.theme-advanced { margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.theme-advanced > summary { cursor: pointer; font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--ink-soft); padding: 2px 0; list-style-position: inside; }
+.theme-advanced[open] > summary { margin-bottom: 6px; color: var(--ink); }
+.orchestrate-why { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; line-height: 1.25; color: var(--ink-soft); white-space: normal; overflow: visible; }
+.orchestrate-why[hidden] { display: none; }
+.cw-chat-form .cw-tight-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; align-items: end; width: 100%; }
+.cw-chat-form .cw-tight-row .composer-pick { min-width: 0; }
+.cw-chat-form .cw-tight-row .composer-pick > span { font-size: 9.5px; line-height: 1.1; }
+.cw-chat-form .cw-tight-row .composer-pick select { font-size: 10px; padding: 2px 4px; min-height: 24px; width: 100%; max-width: none; min-width: 0; }
+.cw-chat-form .cw-tight-row #cw-chat-model-fit { grid-column: 1 / -1; justify-self: start; }
+.cw-chat-form .cw-tight-row .fit-pill[hidden] { display: none; }
+.cw-chat-actions .fd-toggle, .cw-chat-actions .composer-pick { flex: 0 0 auto; }
+.cw-chat-actions .orchestrate-why { flex: 1 1 100%; }
+.model-context-list, .mode-model-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.model-context-row, .mode-model-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); }
+.model-context-row .ctx-label { flex: 1 1 180px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.model-context-row .ctx-meta { flex: 1 1 100%; font-size: 11px; color: var(--ink-soft); }
+.model-context-row .ctx-warn { flex: 1 1 100%; font-size: 11px; color: var(--danger); }
+.model-context-row input[type="number"], .mode-model-row input[type="number"] { width: 110px; }
+.model-context-row .ctx-key { font-family: var(--mono); font-size: 10px; color: var(--ink-soft); overflow-wrap: anywhere; }
+.mode-model-row label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.mode-model-row select { max-width: 240px; min-width: 0; }
+@media (max-width: 640px) {
+  .cw-chat-form .cw-tight-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cw-chat-actions { gap: 4px; }
+  .cw-chat-actions .fd-toggle, .cw-chat-actions .btn { font-size: 10.5px; padding: 3px 5px; }
+}

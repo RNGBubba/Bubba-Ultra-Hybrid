@@ -87,3 +87,7 @@ FreeDive's own `data\` folder holds its settings and history (20 requests), `.fr
 FreeDive's internal names were changed to neutral words in pass 134b. In pass 134c a compatibility read was added so nothing a user saved before stops working. FreeDive checks the new name first and then the old name for a saved provider id, a saved key in Windows Credential Manager, an old key environment variable and an old config value. The saved key is stored under the new entry name when it is read. The desktop helper and config file names now live in one place, `tools/freedive/src/freedive/_neutral.py`, so no tracked file spells a product name. See [[Start Here]] and [[Words List]].
 
 [[Trainer Website]] · [[Coding Workspace]] · [[Computer Use Scope and Stop]] · [[Words List]] · [[Index]] · [[Start Here]]
+
+## Pass 138 part B: Orchestrate purpose and reason line
+
+The Orchestrate buttons on 02 Chat (`#chat-orchestrate`) and 03 Coding (`#cw-orchestrate`) now say what they do in their title and label help: "orchestrates the task to agents and sub-agents, using everything possible for that task". The buttons stay disabled while FreeDive is off. Beside each one a short line (`#chat-orchestrate-why`, `#cw-orchestrate-why`) says "FreeDive is off, and FreeDive turns off on every server restart." and has a **Turn on FreeDive...** button that opens the existing consent dialog (`fdOpenConsent`). FreeDive is still turned on only after the user accepts that dialog, through `POST /api/freedive/toggle` with `on` and `consent`.

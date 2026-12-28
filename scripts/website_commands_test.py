@@ -463,7 +463,11 @@ def main():
                                         '<option value="all">All · memory + J-Space + graph + files</option>',
                                         'id="cw-chat-token-limit"', 'id="cw-orchestrate"',
                                         'id="cw-agent-run"', 'id="cw-limit-pause"')))
-        ck(checks, "no_project_picker_in_coding_chat", 'id="cw-chat-project"' not in code_html)
+        # Pass 138b: the coding composer now has a project pick in its one tight row.
+        ck(checks, "project_picker_in_coding_tight_row",
+           'id="cw-chat-project"' in code_html
+           and code_html.index('cw-tight-row') < code_html.index('id="cw-chat-project"')
+           and code_html.index('id="cw-chat-mode"') < code_html.index('id="cw-chat-model"'))
         ck(checks, "endpoint_form_markers",
            all(x in models_html for x in ('id="endpoint-form"', 'id="ep-id"', 'id="ep-name"', 'id="ep-url"',
                                           'id="ep-key"', 'id="ep-model"', 'id="ep-fetch"', 'id="ep-models"',

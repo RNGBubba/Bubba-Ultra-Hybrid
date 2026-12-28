@@ -112,6 +112,7 @@ import model_reasoning as mr  # noqa: E402
 import gguf_reader as gg  # noqa: E402
 import model_sources as msrc  # noqa: E402
 import front_door_config as fdc  # noqa: E402
+import model_limits as mlim  # noqa: E402
 import modes as bmodes  # noqa: E402
 import token_limits as tl  # noqa: E402
 import agent_concurrency as ac  # noqa: E402
@@ -2930,12 +2931,20 @@ class WebsiteService:
             return None
         raw = str(body.get("mode") or "auto").strip()
         low = raw.lower()
-        if low not in ("auto", "a", "b", "c", "d"):
-            raise ValueError("mode must be auto, A, B, C or D")
+        if low not in ("auto", "a", "b", "c", "d", "off"):
+            raise ValueError("mode must be auto, A, B, C, D or Off")
+        if low == "off":
+            info = bmodes.off_info()
+            info["model_handpicked"] = bool(model_handpicked)
+            info["badge"] = bmodes.badge_text(info)
+            info["badge_text"] = info["badge"]
+            info["fallback_notice"] = ""
+            return info
         manual_pick = low in ("a", "b", "c", "d")
         use_sticky = None if manual_pick else sticky
         info = bmodes.resolve_mode(raw if manual_pick else "auto", self._mode_available_models(),
-                                   message=message, sticky=use_sticky)
+                                   message=message, sticky=use_sticky,
+                                   overrides=mlim.load_mode_overrides(self.data_dir))
         info["model_handpicked"] = bool(model_handpicked)
         info["applied"] = not bool(model_handpicked)
         info["badge"] = bmodes.badge_text(info)
@@ -2969,7 +2978,9 @@ class WebsiteService:
         if not mode_info:
             return None
         avail = self._mode_available_models()
-        cand = bmodes.fallback_from(mode_info.get("mode"), avail, exclude_models=[failed_app_id])
+        ov = mlim.load_mode_overrides(self.data_dir)
+        cand = bmodes.fallback_from(mode_info.get("mode"), avail, exclude_models=[failed_app_id],
+                                    overrides=ov)
         if not cand:
             return None
         try:
@@ -2979,7 +2990,7 @@ class WebsiteService:
         old = mode_info.get("mode")
         line = (f"Mode {old} needs a model that failed to load, so Mode {cand['mode']} "
                 f"({bmodes.MODES[cand['mode']]['name']}) ran this reply.")
-        info = bmodes.apply_mode_fallback(mode_info, cand["mode"], cand["model"], line)
+        info = bmodes.apply_mode_fallback(mode_info, cand["mode"], cand["model"], line, overrides=ov)
         info["model_handpicked"] = False
         return info, new_choice, cand["model"]
 
@@ -2991,7 +3002,213 @@ class WebsiteService:
                 "reason": info.get("reason") or "", "score": info.get("score"),
                 "signals": info.get("signals") or [],
                 "requested_mode": info.get("requested_mode"),
-                "fallback": bool(info.get("fallback"))}
+                "fallback": bool(info.get("fallback")),
+                "context_limit": info.get("context_limit")}
+
+    # ---------- Pass 138b: context limits per model, mode model + context ----------
+
+    def _mode_overrides(self):
+        return mlim.load_mode_overrides(self.data_dir)
+
+    def _context_key_for_choice(self, app_or_model, model_choice, route_model):
+        if model_choice.get("kind") == "endpoint":
+            ep = model_choice.get("endpoint") or {}
+            return mlim.endpoint_key(ep.get("base_url") or "", model_choice.get("model") or "")
+        app = str(app_or_model or "")
+        if app in ("", "auto"):
+            app = str(route_model or "")
+        return mlim.front_key(app)
+
+    def _turn_context_limit(self, mode_info, mode_applied, app_or_model, model_choice, route_model):
+        """Chosen raw input+output window for this turn: mode limit, else model limit."""
+        if mode_applied and isinstance(mode_info, dict):
+            ctx = mode_info.get("context_limit")
+            if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0:
+                return int(ctx), "mode"
+        limits = mlim.load_limits(self.data_dir)
+        key = self._context_key_for_choice(app_or_model, model_choice, route_model)
+        rec = limits.get(key) or {}
+        if isinstance(rec.get("context"), int):
+            return int(rec["context"]), key
+        if model_choice.get("kind") == "local":
+            for alt in (mlim.local_key(str(app_or_model or "")),
+                        mlim.local_key(str(route_model or "")),
+                        mlim.local_key(str(model_choice.get("user_model") or ""))):
+                rr = limits.get(alt) or {}
+                if isinstance(rr.get("context"), int):
+                    return int(rr["context"]), alt
+        return None, key
+
+    def context_targets(self):
+        """Every model a context limit can be set for, with saved value and scanned max."""
+        limits = mlim.load_limits(self.data_dir)
+        shipped = mlim._shipped_entries(self.root)
+        rows = []
+
+        def add(key, kind, label, model, default_ctx):
+            rec = limits.get(key) or {}
+            mx = rec.get("max") if isinstance(rec.get("max"), int) else None
+            ctx = rec.get("context") if isinstance(rec.get("context"), int) else default_ctx
+            rows.append({
+                "key": key, "kind": kind, "label": label, "model": model,
+                "default": default_ctx if isinstance(default_ctx, int) else None,
+                "context": ctx if isinstance(ctx, int) else None,
+                "user_set": isinstance(rec.get("context"), int),
+                "max": mx,
+                "source": rec.get("source") or "",
+                "source_text": rec.get("source_text") or "Not scanned yet.",
+                "scanned": bool(mx),
+                "warning": mlim.above_max_warning(ctx, mx) if isinstance(ctx, int) else "",
+                "above_max": bool(mx and isinstance(ctx, int) and ctx > mx),
+            })
+
+        for app_id in self.chat_models:
+            ent = shipped.get(app_id) or {}
+            add(mlim.front_key(app_id), "front", f"Front-door model {app_id}", app_id, ent.get("ctx"))
+        reg = mlim.registry_models(self.data_dir)
+        for mid in sorted(reg):
+            rec = reg.get(mid) or {}
+            add(mlim.local_key(mid), "local", f"{rec.get('name') or mid} (local GGUF)", mid,
+                rec.get("context") if isinstance(rec.get("context"), int) else None)
+        for ep in (self.model_sources.list_endpoints().get("endpoints") or []):
+            mids = list(ep.get("models") or [])
+            if ep.get("model_id") and ep["model_id"] not in mids:
+                mids.insert(0, ep["model_id"])
+            for mid in mids:
+                add(mlim.endpoint_key(ep.get("base_url") or "", mid), "endpoint",
+                    f"{(ep.get('name') or ep.get('id') or 'Endpoint')} / {mid}", mid, None)
+        return rows
+
+    def context_limits_state(self):
+        overrides = self._mode_overrides()
+        modes = bmodes.mode_list(overrides)
+        for m in modes:
+            m["model_default"] = bmodes.MODES[m["id"]]["model"]
+            m["context_default"] = bmodes.MODES[m["id"]].get("context_limit")
+            m["changed"] = bool(m["model"] != m["model_default"]
+                                or m.get("context_limit") != m["context_default"])
+        return {
+            "ok": True,
+            "targets": self.context_targets(),
+            "modes": modes,
+            "mode_choices": ["auto"] + list(self.chat_models),
+            "note": ("A chosen limit sets only the raw input and output window of that model. "
+                     "Memory, the graph, J-Space and the multi-pass work stay on and carry work past the window."),
+        }
+
+    def _scan_target(self, key, free_mib=None):
+        limits = mlim.load_limits(self.data_dir)
+        shipped = mlim._shipped_entries(self.root)
+        reg = mlim.registry_models(self.data_dir)
+        eps = msrc.load_endpoints(self.data_dir / "endpoints")
+        if key.startswith("front:"):
+            app = key[len("front:"):]
+            row = fdc._map_rows(self.data_dir).get(app) or {}
+            kind = str(row.get("kind") or "").lower()
+            if kind == msrc.MAP_KIND_LOCAL:
+                res = mlim.scan_local(reg, row.get("model") or "", free_mib=free_mib)
+            elif kind == msrc.MAP_KIND_ENDPOINT:
+                ep = next((r for r in eps if r.get("id") == row.get("endpoint_id")), None) or {}
+                target = row.get("model") or ep.get("model_id") or ((ep.get("models") or [""])[0])
+                res = mlim.probe_endpoint_context(ep.get("base_url") or "", target or "", key=ep.get("key") or "")
+                res["max"] = res.get("max")
+            else:
+                res = mlim.scan_shipped(self.root, app, free_mib=free_mib)
+        elif key.startswith("local:"):
+            res = mlim.scan_local(reg, key[len("local:"):], free_mib=free_mib)
+        elif key.startswith("endpoint:"):
+            base, _, model_id = key[len("endpoint:"):].rpartition("|")
+            ep = None
+            for r in eps:
+                try:
+                    if msrc.normalize_base_url(r.get("base_url") or "") == base:
+                        ep = r
+                        break
+                except Exception:
+                    continue
+            ep = ep or {}
+            res = mlim.probe_endpoint_context(ep.get("base_url") or base, model_id, key=ep.get("key") or "")
+        else:
+            raise ValueError("key must start with front:, local: or endpoint:")
+        res["scanned"] = mlim._now()
+        if res.get("max"):
+            try:
+                mlim.save_limit(self.data_dir, key, None, info=res)
+            except Exception as e:
+                res["store_warning"] = f"Scanned, but the value could not be saved: {type(e).__name__}"
+        return res
+
+    def scan_context_limit(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        key = str(body.get("key") or "").strip()
+        if not mlim.valid_key(key):
+            raise ValueError("key must start with front:, local: or endpoint:")
+        free_mib = body.get("free_mib") if isinstance(body.get("free_mib"), int) else None
+        if free_mib is None:
+            try:
+                free_mib = self.model_sources.free_gpu_mib()
+            except Exception:
+                free_mib = None
+        scan = self._scan_target(key, free_mib=free_mib)
+        out = {"ok": bool(scan.get("ok")), "key": key, "max": scan.get("max"),
+               "trained": scan.get("trained"), "loadable": scan.get("loadable"),
+               "source": scan.get("source"), "source_text": scan.get("source_text"),
+               "scanned": scan.get("scanned")}
+        if scan.get("store_warning"):
+            out["store_warning"] = scan["store_warning"]
+        target = next((t for t in self.context_targets() if t["key"] == key), None)
+        out["target"] = target
+        return out
+
+    def save_context_limit(self, body):
+        """Save one model context limit; rewrite the front-door config when it changed."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        key = str(body.get("key") or "").strip()
+        if not mlim.valid_key(key):
+            raise ValueError("key must start with front:, local: or endpoint:")
+        raw_ctx = body.get("context")
+        if raw_ctx in (None, ""):
+            ctx = None
+        else:
+            if isinstance(raw_ctx, bool):
+                raise ValueError("context must be a whole number")
+            try:
+                ctx = int(raw_ctx)
+            except (TypeError, ValueError):
+                raise ValueError("context must be a whole number")
+            if str(ctx) != str(raw_ctx).strip() and not isinstance(raw_ctx, int):
+                raise ValueError("context must be a whole number")
+        info = None
+        for name in ("max", "source", "source_text", "scanned"):
+            if body.get(name) not in (None, ""):
+                info = info or {}
+                if name == "max":
+                    if isinstance(body.get(name), bool) or not isinstance(body.get(name), int):
+                        raise ValueError("max must be a whole number")
+                    info["max"] = body.get(name)
+                else:
+                    info[name] = str(body.get(name))[:300]
+        before = self._before_front_door()
+        rec = mlim.save_limit(self.data_dir, key, ctx, info=info)
+        action = self._after_front_door(before)
+        out = {"ok": True, "key": key, "limit": rec,
+               "warning": mlim.above_max_warning(rec.get("context"), rec.get("max")),
+               "front_door_action": action}
+        out["target"] = next((t for t in self.context_targets() if t["key"] == key), None)
+        return out
+
+    def save_mode_models(self, body):
+        """Save model + context for Bubba Modes A-D (pass 138b)."""
+        saved = mlim.save_mode_overrides(self.data_dir, body)
+        modes = bmodes.mode_list(saved)
+        for m in modes:
+            m["model_default"] = bmodes.MODES[m["id"]]["model"]
+            m["context_default"] = bmodes.MODES[m["id"]].get("context_limit")
+            m["changed"] = bool(m["model"] != m["model_default"]
+                                or m.get("context_limit") != m["context_default"])
+        return {"ok": True, "overrides": saved, "modes": modes}
 
     def _register_control(self, control):
         with self._control_lock:
@@ -3085,7 +3302,7 @@ class WebsiteService:
             sticky = self.chat_mode_pin(chat_id) if chat_id else None
             mode_info = self.resolve_mode_choice(body, body.get("message") or "", sticky=sticky,
                                                  model_handpicked=(new_model != "auto"))
-            if model_requested == "auto" and mode_info:
+            if model_requested == "auto" and mode_info and mode_info.get("mode") in bmodes.MODES:
                 model_requested = mode_info["model"]
         # 1. Validate the new target BEFORE stopping the running reply.
         try:
@@ -4540,9 +4757,9 @@ class WebsiteService:
 
     def _read_defaults(self, tab):
         path = self.coding_chat_defaults_file if tab == "coding" else self.chat_defaults_file
-        base = ({"model": "auto", "reasoning": cw.DEFAULT_THINKING_MODE, "tool": "auto",
+        base = ({"model": "auto", "mode": "auto", "reasoning": cw.DEFAULT_THINKING_MODE, "tool": "auto",
                  "acceptance": cw.DEFAULT_ACCEPTANCE_MODE} if tab == "coding"
-                else {"model": "auto", "reasoning": "auto", "tool": "auto", "project_id": "",
+                else {"model": "auto", "mode": "auto", "reasoning": "auto", "tool": "auto", "project_id": "",
                       "acceptance": "ask"})
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -4584,9 +4801,9 @@ class WebsiteService:
             out["model"] = m.strip()
         if "mode" in body:
             md = str(body.get("mode") or "auto").strip()
-            if md.lower() not in ("auto", "a", "b", "c", "d"):
-                raise ValueError("mode must be auto, A, B, C or D")
-            out["mode"] = "auto" if md.lower() == "auto" else md.upper()
+            if md.lower() not in ("auto", "a", "b", "c", "d", "off"):
+                raise ValueError("mode must be auto, A, B, C, D or Off")
+            out["mode"] = md.lower() if md.lower() in ("auto", "off") else md.upper()
         if "reasoning" in body:
             r = body.get("reasoning")
             if not isinstance(r, str) or r.strip().lower() not in ("auto",) + tuple(cw.THINKING_TIERS.keys()):
@@ -5277,7 +5494,7 @@ class WebsiteService:
         mode_info = self.resolve_mode_choice(
             body, message, sticky=self.chat_mode_pin(chat_id),
             model_handpicked=(model_requested != "auto"))
-        mode_applied = bool(mode_info and model_requested == "auto")
+        mode_applied = bool(mode_info and model_requested == "auto" and not mode_info.get("off") and mode_info.get("mode") in bmodes.MODES)
         if mode_applied:
             model_requested = mode_info["model"]
         if control is not None:
@@ -5410,6 +5627,11 @@ class WebsiteService:
             model = model_choice["model"]
             route_model = model
         mode_info = self._finalize_mode_info(mode_info, route_model, mode_applied)
+        ctx_limit, ctx_source = self._turn_context_limit(mode_info, mode_applied, ui_model_requested,
+                                                         model_choice, route_model)
+        if mode_info:
+            mode_info["context_limit"] = ctx_limit
+            mode_info["context_source"] = ctx_source
         if mode_info and not mode_info.get("model_handpicked"):
             self._append_chat_record(chat_id, self._mode_record(mode_info))
 
@@ -5553,9 +5775,10 @@ class WebsiteService:
                                      "model, use Bubba to continue, or save current state until you resume.")
                     break
                 call_max_tokens = max(1, min(call_max_tokens, remaining))
+            send_messages, call_max_tokens, _win = mlim.apply_window(messages, ctx_limit, call_max_tokens)
             payload = {
                 "model": model,
-                "messages": messages,
+                "messages": send_messages,
                 "temperature": 0,
                 "seed": 42,
                 "max_tokens": call_max_tokens,
@@ -6240,7 +6463,7 @@ class WebsiteService:
         mode_info = self.resolve_mode_choice(
             body, message, sticky=self._coding_mode_pin(pid, chat_id),
             model_handpicked=(model_requested != "auto"))
-        mode_applied = bool(mode_info and model_requested == "auto")
+        mode_applied = bool(mode_info and model_requested == "auto" and not mode_info.get("off") and mode_info.get("mode") in bmodes.MODES)
         if mode_applied:
             model_requested = mode_info["model"]
         if control is not None:
@@ -6336,6 +6559,11 @@ class WebsiteService:
             model = model_choice["model"]
             route_model = model
         mode_info = self._finalize_mode_info(mode_info, route_model, mode_applied)
+        ctx_limit, ctx_source = self._turn_context_limit(mode_info, mode_applied, ui_model_requested,
+                                                         model_choice, route_model)
+        if mode_info:
+            mode_info["context_limit"] = ctx_limit
+            mode_info["context_source"] = ctx_source
         if mode_info and not mode_info.get("model_handpicked"):
             rec_mode = self._mode_record(mode_info)
             rec_mode["chat_id"] = chat_id
@@ -6463,9 +6691,10 @@ class WebsiteService:
                                      "model, use Bubba to continue, or save current state until you resume.")
                     break
                 call_max_tokens = max(1, min(call_max_tokens, remaining))
+            send_messages, call_max_tokens, _win = mlim.apply_window(messages, ctx_limit, call_max_tokens)
             payload = {
                 "model": model,
-                "messages": messages,
+                "messages": send_messages,
                 "temperature": 0,
                 "seed": 42,
                 "max_tokens": call_max_tokens,
@@ -7748,9 +7977,15 @@ def make_handler(service):
                     swap = service.get_llama_swap_state()
                     self._send_json(200, {"ok": True, "time": now_str(), "llama_swap": swap}, action="models")
                 elif path == "/api/modes":
-                    self._send_json(200, {"ok": True, "modes": bmodes.mode_list(),
+                    self._send_json(200, {"ok": True,
+                                          "modes": bmodes.mode_list(service._mode_overrides()),
                                           "default": bmodes.DEFAULT_MODE,
-                                          "weights": bmodes.WEIGHTS}, action="modes")
+                                          "weights": bmodes.WEIGHTS,
+                                          "off": {"id": "off", "name": "Off"}}, action="modes")
+                elif path == "/api/context-limits":
+                    self._send_json(200, service.context_limits_state(), action="context_limits")
+                elif path == "/api/themes/editor-prefs":
+                    self._send_json(200, service.themes.get_editor_prefs(), action="themes_editor_prefs")
                 elif path == "/api/model-sources":
                     self._send_json(200, service.model_sources_state(), action="model_sources")
                 elif path == "/api/llama-swap/status":
@@ -8063,12 +8298,15 @@ def make_handler(service):
                                       "/api/endpoints/test", "/api/model-sources", "/api/model-sources/scan",
                                       "/api/model-sources/local", "/api/model-sources/local/remove",
                                       "/api/model-sources/map", "/api/model-sources/map/clear",
+                                      "/api/context-limits", "/api/context-limits/scan",
+                                      "/api/context-limits/save", "/api/model-modes/save",
                                       "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
                                       "/api/themes", "/api/themes/read", "/api/themes/active", "/api/themes/save",
                                       "/api/themes/duplicate", "/api/themes/rename", "/api/themes/delete",
                                       "/api/themes/active", "/api/themes/import",
                                       "/api/themes/export", "/api/themes/validate",
-                                      "/api/themes/reset-role", "/api/themes/upload-asset", "/theme-css/<hash>.css",
+                                      "/api/themes/reset-role", "/api/themes/upload-asset",
+                                      "/api/themes/editor-prefs", "/theme-css/<hash>.css",
                                       "/theme-assets/<id>/<asset>", "/api/themes/preview",
                                       "/api/reasoning", "/api/limits", "/api/limits/action",
                                       "/api/concurrency", "/api/concurrency/stop",
@@ -8325,6 +8563,18 @@ def make_handler(service):
                 elif path == "/api/model-sources/map/clear":
                     action = "model_sources_map_clear"
                     self._send_json(200, service.clear_model_map(body), action=action)
+                elif path == "/api/context-limits/scan":
+                    action = "context_limits_scan"
+                    self._send_json(200, service.scan_context_limit(body), action=action,
+                                    extra={"key": body.get("key") if isinstance(body, dict) else None})
+                elif path == "/api/context-limits/save":
+                    action = "context_limits_save"
+                    res = service.save_context_limit(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"key": res.get("key")})
+                elif path == "/api/model-modes/save":
+                    action = "model_modes_save"
+                    self._send_json(200, service.save_mode_models(body), action=action)
                 elif path == "/api/agents/save":
                     action = "agents_save"
                     self._send_json(200, service.save_agent(body), action=action)
@@ -8383,6 +8633,11 @@ def make_handler(service):
                     res = service.themes.upload_asset(body)
                     code = res.pop("http_status", 200 if res.get("ok") else 400)
                     self._send_json(code, self._theme_payload(res), action=action)
+                elif path == "/api/themes/editor-prefs":
+                    action = "themes_editor_prefs_save"
+                    res = service.themes.save_editor_prefs(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, res, action=action)
                 elif path == "/api/agents/reset":
                     action = "agents_reset"
                     self._send_json(200, service.reset_agent(body), action=action)

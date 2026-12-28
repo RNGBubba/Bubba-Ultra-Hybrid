@@ -124,3 +124,9 @@ Pass 133 adds a plain note on Settings > Appearance that the style role list in 
 ## Pass 137: look pass editor checks
 
 Pass 137 checked the theme editor at 1920x1080, 1366x768 and 390x844 in light and dark and fixed: the Light/Dark edit switch now syncs `aria-pressed` on load, theme change and editor load (`themeSyncModeButtons`); the contrast panel shows `Change a role to check contrast.` on load instead of staying blank; mode buttons have a hover style; full rgba values fit in 12rem role inputs; and the phone `Page` label and select stay together in one field. Editing Light shows warning-only state-colour ratios (#ad7714 on #f2ecdb 3.28:1 and on warning background 2.99:1) while saving stays allowed. All editor shots have 0 failing contrast pairs and 0 console errors. Final shots: `logs/qa/final/settings-theme-editor-*.png`; report: `GamePlan/137-look-pass.md`.
+
+## Pass 138 part B: Advanced section starts closed
+
+No fold called "Advanced" existed in the theme editor at the pass 138 part B start, so this pass added one: `<details id="theme-advanced">` with `<summary>Advanced</summary>` wraps the upload row (font, image, image role, page wallpaper) and the editor grid (style role list and contrast check). All labels and fields are the same as before, and the section is closed by default so the editor takes much less height. Opening it shows the same fields.
+
+The open or closed state is saved per user on the server: `GET /api/themes/editor-prefs` and `POST /api/themes/editor-prefs` with `{"advanced_open": true|false}` write `website/data/themes/editor-prefs.json` (owner-only) through `ThemeStore`. `theme-editor.js` loads the state when the editor starts and posts on every `toggle`, so the choice survives a reload and a server restart. Default is closed when the request fails or the file is missing. Checked in `scripts/pass138b_test.py`.

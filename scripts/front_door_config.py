@@ -29,6 +29,7 @@ import re
 import sys
 from pathlib import Path
 
+import model_limits as mlim
 import model_sources as msrc
 import serving_auth as sa
 
@@ -55,6 +56,52 @@ def _map_rows(data_dir):
     data = msrc.read_json_file(Path(data_dir) / "model-sources" / "model-map.json", {})
     m = data.get("map") if isinstance(data, dict) else None
     return {str(k): v for k, v in (m or {}).items() if isinstance(v, dict)} if isinstance(m, dict) else {}
+
+
+def _front_contexts(data_dir):
+    """Saved per-model context limits: front door and per local model (pass 138b)."""
+    limits = mlim.load_limits(data_dir)
+    out = {}
+    for key, rec in limits.items():
+        ctx = rec.get("context")
+        if isinstance(ctx, int) and ctx > 0:
+            out[key] = ctx
+    return out
+
+
+def _shipped_block_ranges(lines):
+    """Return (region_start, [(model_id, start, end)], region_end) for the models block."""
+    mstart, rstart, rend = _split_model_region(lines)
+    if mstart is None:
+        return None, [], None
+    region = lines[rstart:rend]
+    key_idx = [i for i, ln in enumerate(region) if _MODEL_KEY_RE.match(ln)]
+    bounds = key_idx + [len(region)]
+    out = []
+    for k in range(len(bounds) - 1):
+        s, e = bounds[k], bounds[k + 1]
+        while e > s and region[e - 1].strip() == "":
+            e -= 1
+        m = _MODEL_KEY_RE.match(region[s])
+        mid = m.group(1) or m.group(2) or m.group(3)
+        out.append((mid, rstart + s, rstart + e))
+    return rstart, out, rend
+
+
+def _patched_shipped_block(lines, mid, ctx):
+    """Copy one shipped model block with its --ctx-size line set to ctx."""
+    _rstart, ranges, _rend = _shipped_block_ranges(lines)
+    for name, s, e in ranges:
+        if name != mid:
+            continue
+        block = list(lines[s:e])
+        for i, ln in enumerate(block):
+            if re.match(r"^\s*--ctx-size\s+\d+\s*$", ln):
+                indent = ln[:len(ln) - len(ln.lstrip())]
+                block[i] = f"{indent}--ctx-size {int(ctx)}"
+                return block
+        return None
+    return None
 
 
 def endpoint_env_from_rows(rows):
@@ -234,6 +281,9 @@ def build_preview(root, base_config_path, data_dir, auth_dir=None, llama_server=
     order = []
     overrides = []
     problems = []
+    contexts = _front_contexts(data_dir)
+    base_lines = base_text.replace("\r\n", "\n").split("\n")
+    mapped_ids = set(mapping)
     for app_id in sorted(mapping):
         row = mapping[app_id]
         kind = str(row.get("kind") or "").strip().lower()
@@ -254,11 +304,17 @@ def build_preview(root, base_config_path, data_dir, auth_dir=None, llama_server=
                 err = f"The vision file for local model {mid} mapped to {app_id} was not found: {mm}"
                 problems.append({"app_id": app_id, "kind": "local", "error": err})
                 continue
-            blocks[app_id] = local_block(app_id, rec, llama)
+            ctx = contexts.get(mlim.front_key(app_id)) or contexts.get(mlim.local_key(mid))
+            rec_use = dict(rec)
+            if ctx:
+                rec_use["context"] = int(ctx)
+            blocks[app_id] = local_block(app_id, rec_use, llama)
             order.append(app_id)
             overrides.append({"app_id": app_id, "kind": "local", "model": mid,
                               "name": rec.get("name") or mid,
-                              "label": f"{rec.get('name') or mid} (local GGUF)"})
+                              "label": f"{rec.get('name') or mid} (local GGUF)",
+                              "context": int(rec_use.get("context") or 8192),
+                              "context_source": "user" if ctx else "model"})
         elif kind == msrc.MAP_KIND_ENDPOINT:
             eid = str(row.get("endpoint_id") or "").strip()
             rec = endpoints.get(eid)
@@ -280,10 +336,30 @@ def build_preview(root, base_config_path, data_dir, auth_dir=None, llama_server=
                                  "error": f"The endpoint {eid} mapped to {app_id} could not be used: {e}"})
                 continue
             order.append(app_id)
+            ectx = contexts.get(mlim.front_key(app_id)) or contexts.get(
+                mlim.endpoint_key(rec.get("base_url") or "", target))
             overrides.append({"app_id": app_id, "kind": "endpoint", "model": target,
                               "endpoint_id": eid,
                               "name": f"{rec.get('name') or eid} / {target}",
-                              "label": f"{rec.get('name') or eid} / {target}"})
+                              "label": f"{rec.get('name') or eid} / {target}",
+                              "context": int(ectx) if ectx else None,
+                              "context_source": "user" if ectx else "model"})
+    # Shipped front-door models with a user context limit: copy the tracked block
+    # and set its --ctx-size. The tracked config itself is never edited.
+    for app_id in sorted(contexts):
+        if not app_id.startswith("front:"):
+            continue
+        name = app_id[len("front:"):]
+        if not name or name in mapped_ids or name in blocks:
+            continue
+        block = _patched_shipped_block(base_lines, name, contexts[app_id])
+        if block is None:
+            continue
+        blocks[name] = block
+        order.append(name)
+        overrides.append({"app_id": name, "kind": "shipped", "model": name,
+                          "name": name, "label": name + " (shipped model)",
+                          "context": int(contexts[app_id]), "context_source": "user"})
     text = apply_model_blocks(base_text, blocks, order) if blocks else base_text
     adir = Path(auth_dir) if auth_dir else Path(base).parent
     a = sa.read_auth(adir)
@@ -299,6 +375,7 @@ def build_preview(root, base_config_path, data_dir, auth_dir=None, llama_server=
         "text": text,
         "overrides": overrides,
         "problems": problems,
+        "contexts": {o["app_id"]: o.get("context") for o in overrides if o.get("context")},
         "env": endpoint_env_from_rows(endpoint_rows),
         "endpoint_count": len(endpoint_rows),
     }

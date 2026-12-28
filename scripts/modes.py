@@ -37,6 +37,7 @@ MODES = {
         "retry": False,
         "subagent": 0,
         "context": "8k",
+        "context_limit": 8192,
         "wait": "2-8 s",
     },
     "B": {
@@ -51,6 +52,7 @@ MODES = {
         "retry": False,
         "subagent": 0,
         "context": "32k",
+        "context_limit": 32768,
         "wait": "5-20 s",
     },
     "C": {
@@ -65,6 +67,7 @@ MODES = {
         "retry": False,
         "subagent": 0,
         "context": "256k",
+        "context_limit": 262144,
         "wait": "20-90 s",
     },
     "D": {
@@ -79,6 +82,7 @@ MODES = {
         "retry": True,
         "subagent": 1,
         "context": "256k",
+        "context_limit": 262144,
         "wait": "1-5 min",
     },
 }
@@ -192,15 +196,43 @@ def reason_text(fired):
     return " ".join(parts)
 
 
-def mode_public(mode_id):
+def _effective(mode_id, overrides=None):
+    """One mode dict with the saved model/context override applied (pass 138b)."""
     m = MODES.get(str(mode_id or "").upper())
+    if not m:
+        return None
+    out = {k: (list(v) if isinstance(v, list) else v) for k, v in m.items()}
+    ov = (overrides or {}).get(m["id"]) if isinstance(overrides, dict) else None
+    if isinstance(ov, dict):
+        if isinstance(ov.get("model"), str) and ov["model"].strip():
+            out["model"] = ov["model"].strip()
+        ctx = ov.get("context")
+        if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0:
+            out["context_limit"] = int(ctx)
+    return out
+
+
+def mode_public(mode_id, overrides=None):
+    m = _effective(mode_id, overrides)
     if not m:
         return None
     return {k: (list(v) if isinstance(v, list) else v) for k, v in m.items()}
 
 
-def mode_list():
-    return [mode_public(mid) for mid in MODE_ORDER]
+def mode_list(overrides=None):
+    return [mode_public(mid, overrides) for mid in MODE_ORDER]
+
+
+def off_info(reason="manual model and reasoning picks are used as they are"):
+    """Mode Off: no mode rule picks anything; manual picks are used as they are."""
+    return {
+        "mode": "off", "mode_id": "off", "off": True, "name": "Off",
+        "title": "Mode Off", "desc": "No mode rules. Your model and reasoning picks are used as they are.",
+        "model": None, "reason": reason, "requested_mode": "off", "fallback": False,
+        "fallback_line": "", "manual": False, "manual_pick": False, "score": None,
+        "signals": [], "rounds": 0, "reasoning": None, "self_check": 0, "retry": False,
+        "subagent": 0, "context_limit": None, "applied": False,
+    }
 
 
 def mode_title(mode_id):
@@ -208,16 +240,16 @@ def mode_title(mode_id):
     return m["title"] if m else ""
 
 
-def pick_model(mode_id, available):
+def pick_model(mode_id, available, overrides=None):
     """First model preference of one mode that is in the available list, or None."""
-    m = MODES.get(str(mode_id or "").upper())
+    m = _effective(mode_id, overrides)
     if not m:
         return None
     avail = set(str(x) for x in (available or []))
     return m["model"] if m["model"] in avail else None
 
 
-def resolve_mode(requested_mode, available, message=None, route_reason=None, sticky=None):
+def resolve_mode(requested_mode, available, message=None, route_reason=None, sticky=None, overrides=None):
     """Resolve one mode and model, with the D > C > B > A fallback chain.
 
     requested_mode: 'A'..'D' (by hand), or None/'auto' for a rule pick.
@@ -246,7 +278,7 @@ def resolve_mode(requested_mode, available, message=None, route_reason=None, sti
         wanted = sinfo["mode"]
         why = sinfo["reason"]
     chosen = None
-    model = pick_model(wanted, avail)
+    model = pick_model(wanted, avail, overrides)
     if model:
         chosen = wanted
     else:
@@ -255,19 +287,20 @@ def resolve_mode(requested_mode, available, message=None, route_reason=None, sti
         wanted_idx = MODE_ORDER.index(wanted)
         candidates = list(reversed(MODE_ORDER[:wanted_idx])) + list(MODE_ORDER[wanted_idx + 1:])
         for cand in candidates:
-            model = pick_model(cand, avail)
+            model = pick_model(cand, avail, overrides)
             if model:
                 chosen = cand
                 break
     if chosen is None:
         # No listed mode model is available: use the first offered model under A.
-        model = avail[0] if avail else MODES[wanted]["model"]
+        model = avail[0] if avail else _effective(wanted, overrides)["model"]
         chosen = "A"
     fallback = chosen != wanted
     fallback_line = ""
     if fallback:
         fallback_line = (f"Mode {wanted} needs a model that is not installed here, "
                          f"so Mode {chosen} ({MODES[chosen]['name']}) ran this reply.")
+    eff = _effective(chosen, overrides)
     info = {
         "mode": chosen,
         "mode_id": chosen,
@@ -288,6 +321,7 @@ def resolve_mode(requested_mode, available, message=None, route_reason=None, sti
         "self_check": MODES[chosen]["self_check"],
         "retry": MODES[chosen]["retry"],
         "subagent": MODES[chosen]["subagent"],
+        "context_limit": eff.get("context_limit"),
     }
     return info
 
@@ -308,6 +342,8 @@ def badge_text(mode_info):
     mid = mode_info.get("mode")
     if not mid:
         return ""
+    if mid == "off" or mode_info.get("off"):
+        return f"Mode Off \u00b7 {model_txt or 'manual pick'} \u2014 manual model and reasoning picks are used as they are"
     if mode_info.get("applied") is False:
         return f"Model {model_txt} \u2014 you picked this model; mode rules were not used"
     name = mode_info.get("name") or MODES.get(mid, {}).get("name", "")
@@ -318,7 +354,7 @@ def badge_text(mode_info):
     return line
 
 
-def fallback_from(current_mode, available, exclude_models=()):
+def fallback_from(current_mode, available, exclude_models=(), overrides=None):
     """Next lower mode in D > C > B > A order whose model is still available."""
     cur = str(current_mode or "").upper()
     if cur not in MODE_ORDER:
@@ -327,15 +363,16 @@ def fallback_from(current_mode, available, exclude_models=()):
     avail = [str(x) for x in (available or []) if str(x) not in skip]
     idx = MODE_ORDER.index(cur)
     for cand in reversed(MODE_ORDER[:idx]):
-        m = pick_model(cand, avail)
+        m = pick_model(cand, avail, overrides)
         if m:
             return {"mode": cand, "model": m}
     return None
 
 
-def apply_mode_fallback(mode_info, new_mode, new_model, line):
+def apply_mode_fallback(mode_info, new_mode, new_model, line, overrides=None):
     """Return a copy of mode_info switched to another mode after a missing/failed model."""
     m = MODES[str(new_mode).upper()]
+    eff = _effective(new_mode, overrides) or m
     info = dict(mode_info or {})
     info.update({
         "mode": m["id"], "mode_id": m["id"], "name": m["name"], "title": m["title"],
@@ -343,6 +380,7 @@ def apply_mode_fallback(mode_info, new_mode, new_model, line):
         "fallback": True, "fallback_line": line, "reason": line,
         "rounds": m["rounds"], "reasoning": m["reasoning"], "self_check": m["self_check"],
         "retry": m["retry"], "subagent": m["subagent"],
+        "context_limit": eff.get("context_limit"),
     })
     info["badge"] = badge_text(info)
     info["badge_text"] = info["badge"]

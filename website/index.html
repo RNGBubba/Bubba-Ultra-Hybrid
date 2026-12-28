@@ -207,9 +207,10 @@
                   <option value="B">Mode B · Standard — Every-day chat. Uses Bubba 9B.</option>
                   <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
                   <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
+                  <option value="off">Off · no mode rules; your model and reasoning picks are used as they are</option>
                 </select>
               </label>
-              <span id="chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat.</span>
+              <span id="chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
             </div>
             <div class="composer-row">
               <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
@@ -248,7 +249,8 @@
                   </select>
                 </label>
                 <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
-                <button id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled title="FreeDive orchestrator is unavailable while FreeDive is off.">Orchestrate</button>
+                <button id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled title="Orchestrate: orchestrates the task to agents and sub-agents, using everything possible for that task. Needs FreeDive on.">Orchestrate</button>
+                <span id="chat-orchestrate-why" class="orchestrate-why" role="status" hidden>FreeDive is off, and FreeDive turns off on every server restart. <button id="chat-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
                 <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
                 <button id="chat-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
                 <button id="chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
@@ -543,50 +545,53 @@
               </div>
             </div>
             <div id="cw-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
-            <div class="composer-mode-row" role="group" aria-label="Coding mode">
-              <label class="composer-pick composer-mode" for="cw-chat-mode"><span>Mode</span>
-                <select id="cw-chat-mode" aria-label="Coding chat mode">
-                  <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
-                  <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
-                  <option value="B">Mode B · Standard — Every-day chat. Uses Bubba 9B.</option>
-                  <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
-                  <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
-                </select>
-              </label>
-              <span id="cw-chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat.</span>
-            </div>
             <div class="composer-row">
               <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (/ opens commands, Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
-              <div class="composer-controls" role="group" aria-label="Coding composer options">
+              <div class="composer-controls cw-tight-row" role="group" aria-label="Coding mode and model">
+                <label class="composer-pick composer-mode" for="cw-chat-mode"><span>Mode</span>
+                  <select id="cw-chat-mode" aria-label="Coding chat mode">
+                    <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
+                    <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
+                    <option value="B">Mode B · Standard — Every-day chat. Uses Bubba 9B.</option>
+                    <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
+                    <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
+                    <option value="off">Off · no mode rules; your model and reasoning picks are used as they are</option>
+                  </select>
+                </label>
                 <label class="composer-pick" for="cw-chat-model"><span>Model</span>
                   <select id="cw-chat-model" aria-label="Coding chat model"><option value="auto">Auto</option></select>
                 </label>
-                <span id="cw-chat-model-fit" class="fit-pill" role="status" hidden></span>
                 <label class="composer-pick" for="cw-chat-thinking"><span>Reasoning</span>
                   <select id="cw-chat-thinking" aria-label="Coding chat reasoning">
                     <option value="auto" selected>Auto · uses the model's default</option>
                   </select>
                 </label>
-                <label class="composer-pick" for="cw-chat-agent"><span>Agent</span>
-                  <select id="cw-chat-agent" aria-label="Coding chat agent"><option value="">None</option></select>
+                <label class="composer-pick" for="cw-chat-project"><span>Project</span>
+                  <select id="cw-chat-project" aria-label="Coding project"><option value="">None</option></select>
                 </label>
-                <label class="composer-pick" for="cw-chat-tool"><span>Tools</span>
-                  <select id="cw-chat-tool" aria-label="Coding chat tools">
-                    <option value="auto" selected>Auto · what it needs</option>
-                    <option value="all">All · memory + J-Space + graph + files</option>
-                    <option value="memory">Memory + file tools</option>
-                    <option value="jspace">J-Space + file tools</option>
-                    <option value="graph">Graph + file tools</option>
-                    <option value="none">No tools · plain chat</option>
-                  </select>
-                </label>
-                <button id="cw-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
-                <button id="cw-orchestrate" class="fd-toggle is-off" type="button" disabled title="FreeDive orchestrator is unavailable while FreeDive is off.">Orchestrate</button>
+                <span id="cw-chat-model-fit" class="fit-pill" role="status" hidden></span>
               </div>
             </div>
             <div class="cw-chat-actions">
               <span id="cw-skills-picked" class="composer-skills" role="status" aria-label="Skills on the next message" hidden></span>
               <label class="composer-pick composer-limit" for="cw-chat-token-limit"><span>Token limit</span><input id="cw-chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
+              <span id="cw-chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
+              <label class="composer-pick" for="cw-chat-agent"><span>Agent</span>
+                <select id="cw-chat-agent" aria-label="Coding chat agent"><option value="">None</option></select>
+              </label>
+              <label class="composer-pick" for="cw-chat-tool"><span>Tools</span>
+                <select id="cw-chat-tool" aria-label="Coding chat tools">
+                  <option value="auto" selected>Auto · what it needs</option>
+                  <option value="all">All · memory + J-Space + graph + files</option>
+                  <option value="memory">Memory + file tools</option>
+                  <option value="jspace">J-Space + file tools</option>
+                  <option value="graph">Graph + file tools</option>
+                  <option value="none">No tools · plain chat</option>
+                </select>
+              </label>
+              <button id="cw-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
+              <button id="cw-orchestrate" class="fd-toggle is-off" type="button" disabled title="Orchestrate: orchestrates the task to agents and sub-agents, using everything possible for that task. Needs FreeDive on.">Orchestrate</button>
+              <span id="cw-orchestrate-why" class="orchestrate-why" role="status" hidden>FreeDive is off, and FreeDive turns off on every server restart. <button id="cw-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
               <span id="cw-chat-reasoning-hint" class="composer-hint"></span>
               <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
               <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
@@ -965,6 +970,8 @@
               <input id="theme-role-search" type="search" placeholder="Find a role" aria-label="Find a style role" spellcheck="false" autocomplete="off">
             </div>
             <p id="theme-editor-state" class="theme-editor-state" role="status"></p>
+            <details id="theme-advanced" class="theme-advanced">
+            <summary>Advanced</summary>
             <div class="theme-upload-row">
               <label class="btn btn-ghost btn-xs" for="theme-upload-font">Upload WOFF2 font</label>
               <input id="theme-upload-font" type="file" accept=".woff2,font/woff2" hidden>
@@ -980,6 +987,7 @@
               <div id="theme-role-list" class="theme-role-list" role="list" aria-label="Style roles"></div>
               <aside id="theme-contrast" class="theme-contrast" aria-label="Contrast check"></aside>
             </div>
+            </details>
           </div>
           <h4>Theme list</h4>
           <div id="theme-list" class="theme-list" role="list"></div>
@@ -1050,6 +1058,15 @@
       </div>
       <div id="model-map-list" class="model-map-list"></div>
       <p id="model-map-note" class="settings-note" role="status"></p>
+      <h3>Context limit per model</h3>
+      <p class="settings-note">Set the raw input and output window for each model. Press Scan to read the maximum: the GGUF metadata for a local file, or a real request for an endpoint. A limit above the maximum is allowed, with a warning that it may fail or cut off.</p>
+      <p class="settings-note">A chosen limit sets only the raw input and output window of that model. Memory, the graph, J-Space and the multi-pass work stay on and carry work past the window.</p>
+      <div id="model-context-list" class="model-context-list"></div>
+      <p id="model-context-note" class="settings-note" role="status"></p>
+      <h3>Bubba Modes: model and context</h3>
+      <p class="settings-note">Each mode uses the model and context limit below. Off mode uses your own manual model and reasoning picks.</p>
+      <div id="mode-model-list" class="mode-model-list"></div>
+      <p id="mode-model-note" class="settings-note" role="status"></p>
       <h3>Your local models</h3>
       <div id="model-sources-local" class="model-sources-local"></div>
       <h3>Saved endpoints</h3>
