@@ -787,4 +787,4 @@ Open items are in section 3 (O-01 to O-06). Owner's eyes short list:
 
 ## 9. Commits
 
-Committed locally as MrBubba in small steps, not pushed. Final commit hash is reported in the pass reply and in `GamePlan/README.md` row 137.
+Committed locally as MrBubba in small steps, not pushed: code fixes `b1ba3d9`, QA harness `a9bf6f6`, and this report plus vault and README updates in the last commit of the pass (hash reported in the pass reply).
