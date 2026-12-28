@@ -845,55 +845,6 @@
       <details class="footnote-more"><summary>More details</summary><p class="footnote">State from <code>GET 127.0.0.1:8080/v1/models</code>, <code>/running</code> and <code>/health</code> (all with the API key while the key switch is on). “Unload llama-swap” calls <code>POST /api/models/unload</code>. The Serving box calls <code>GET /api/llama-swap/status</code>, <code>POST /api/llama-swap/start</code>, <code>POST /api/llama-swap/stop</code>, <code>POST /api/llama-swap/key</code> and <code>POST /api/llama-swap/key/new</code>: Start serving runs the same command as Start-Bubba.cmd with <code>config/llama-swap.yaml</code>, or its runtime copy while the key is on. The key and its switch live in the gitignored file <code>config/serving-auth.json</code>, and the runtime copy is the gitignored file <code>config/llama-swap.runtime.yaml</code>.</p></details>
     </section>
 
-    <div id="model-add-popup" class="modal-backdrop" hidden>
-      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="model-add-title">
-        <div class="modal-head">
-          <h3 id="model-add-title">Add a model</h3>
-          <button id="model-add-close" class="btn btn-ghost btn-xs" type="button">Close</button>
-        </div>
-        <form id="model-add-form" class="model-add-form" autocomplete="off">
-          <label for="ma-source">Source
-            <select id="ma-source"></select>
-          </label>
-          <label id="ma-path-row" for="ma-path">Model file or folder path on this PC
-            <input id="ma-path" type="text" spellcheck="false" placeholder="Full path to a .gguf file or a folder">
-          </label>
-          <label id="ma-name-row" for="ma-name">Name (optional)
-            <input id="ma-name" type="text" maxlength="120" spellcheck="false" placeholder="Leave empty to use the file name; shown in the Model picker">
-          </label>
-          <label id="ma-url-row" for="ma-url">Base address
-            <input id="ma-url" type="text" maxlength="500" spellcheck="false" placeholder="http://127.0.0.1:1234/v1">
-          </label>
-          <label id="ma-model-row" for="ma-model">Model id
-            <input id="ma-model" type="text" maxlength="200" spellcheck="false" placeholder="Model id from the server">
-          </label>
-          <label id="ma-key-row" for="ma-key">API key (optional)
-            <input id="ma-key" type="password" maxlength="500" autocomplete="new-password" placeholder="Leave empty when the server needs no key">
-          </label>
-          <label for="ma-context">Context size
-            <input id="ma-context" type="number" min="256" max="1048576" step="1" placeholder="Default: smaller of trained and 8192">
-          </label>
-          <label for="ma-tools">Tools
-            <select id="ma-tools"><option value="yes" selected>Yes, this model can use tools</option><option value="no">No, this model cannot use tools</option></select>
-          </label>
-          <div class="modal-actions">
-            <button id="ma-test" class="btn btn-ghost btn-sm" type="button">Test connection</button>
-            <button id="ma-scan" class="btn btn-ghost btn-sm" type="button">Scan folder</button>
-            <button id="ma-save" class="btn btn-primary btn-sm" type="submit">Save</button>
-          </div>
-          <p id="ma-note" class="serving-note" role="status"></p>
-          <div id="ma-running-warning" class="modal-warning" hidden>
-            <p id="ma-running-text"></p>
-            <div class="modal-actions">
-              <button id="ma-unload-add" class="btn btn-primary btn-sm" type="button">Unload the running model and add this one</button>
-              <button id="ma-keep" class="btn btn-ghost btn-sm" type="button">Keep the current model and add later</button>
-            </div>
-          </div>
-          <div id="ma-preview" class="model-preview" hidden></div>
-        </form>
-        <p class="modal-more"><a href="#settings/models" id="ma-more-settings" class="modal-link">More settings</a> opens Settings &gt; Models in this page.</p>
-      </div>
-    </div>
     <section id="agents" class="section tab-panel" role="tabpanel" aria-labelledby="tab-agents" tabindex="0" hidden>
         <div class="section-head">
           <div>
@@ -1003,8 +954,10 @@
                 <button type="button" class="theme-mode-btn" id="theme-mode-dark" data-mode="dark" aria-pressed="false">Dark</button>
               </div>
               <button id="theme-copy-mode" class="btn btn-ghost btn-xs" type="button">Copy from other mode</button>
-              <label for="theme-page-select">Page</label>
-              <select id="theme-page-select" aria-label="Page to edit"></select>
+              <span class="theme-page-field">
+                <label for="theme-page-select">Page</label>
+                <select id="theme-page-select" aria-label="Page to edit"></select>
+              </span>
               <button id="theme-undo" class="btn btn-ghost btn-xs" type="button" disabled>Undo</button>
               <button id="theme-redo" class="btn btn-ghost btn-xs" type="button" disabled>Redo</button>
               <input id="theme-role-search" type="search" placeholder="Find a role" aria-label="Find a style role" spellcheck="false" autocomplete="off">
@@ -1756,6 +1709,56 @@
       </section>
 
   </main>
+
+    <div id="model-add-popup" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="model-add-title">
+        <div class="modal-head">
+          <h3 id="model-add-title">Add a model</h3>
+          <button id="model-add-close" class="btn btn-ghost btn-xs" type="button">Close</button>
+        </div>
+        <form id="model-add-form" class="model-add-form" autocomplete="off">
+          <label for="ma-source">Source
+            <select id="ma-source"></select>
+          </label>
+          <label id="ma-path-row" for="ma-path">Model file or folder path on this PC
+            <input id="ma-path" type="text" spellcheck="false" placeholder="Full path to a .gguf file or a folder">
+          </label>
+          <label id="ma-name-row" for="ma-name">Name (optional)
+            <input id="ma-name" type="text" maxlength="120" spellcheck="false" placeholder="Leave empty to use the file name; shown in the Model picker">
+          </label>
+          <label id="ma-url-row" for="ma-url">Base address
+            <input id="ma-url" type="text" maxlength="500" spellcheck="false" placeholder="http://127.0.0.1:1234/v1">
+          </label>
+          <label id="ma-model-row" for="ma-model">Model id
+            <input id="ma-model" type="text" maxlength="200" spellcheck="false" placeholder="Model id from the server">
+          </label>
+          <label id="ma-key-row" for="ma-key">API key (optional)
+            <input id="ma-key" type="password" maxlength="500" autocomplete="new-password" placeholder="Leave empty when the server needs no key">
+          </label>
+          <label for="ma-context">Context size
+            <input id="ma-context" type="number" min="256" max="1048576" step="1" placeholder="Default: smaller of trained and 8192">
+          </label>
+          <label for="ma-tools">Tools
+            <select id="ma-tools"><option value="yes" selected>Yes, this model can use tools</option><option value="no">No, this model cannot use tools</option></select>
+          </label>
+          <div class="modal-actions">
+            <button id="ma-test" class="btn btn-ghost btn-sm" type="button">Test connection</button>
+            <button id="ma-scan" class="btn btn-ghost btn-sm" type="button">Scan folder</button>
+            <button id="ma-save" class="btn btn-primary btn-sm" type="submit">Save</button>
+          </div>
+          <p id="ma-note" class="serving-note" role="status"></p>
+          <div id="ma-running-warning" class="modal-warning" hidden>
+            <p id="ma-running-text"></p>
+            <div class="modal-actions">
+              <button id="ma-unload-add" class="btn btn-primary btn-sm" type="button">Unload the running model and add this one</button>
+              <button id="ma-keep" class="btn btn-ghost btn-sm" type="button">Keep the current model and add later</button>
+            </div>
+          </div>
+          <div id="ma-preview" class="model-preview" hidden></div>
+        </form>
+        <p class="modal-more"><a href="#settings/models" id="ma-more-settings" class="modal-link">More settings</a> opens Settings &gt; Models in this page.</p>
+      </div>
+    </div>
 
   <footer class="footer">
     <div class="footer-brand">

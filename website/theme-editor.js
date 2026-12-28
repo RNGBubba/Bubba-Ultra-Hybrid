@@ -775,6 +775,8 @@ async function loadThemeIntoEditor(id, livePreview = true) {
     renderImageRoleOptions();
     renderRoleList();
     renderEditorState();
+    renderThemeContrast(null);
+    themeSyncModeButtons();
     renderPageWallpaperOptions();
     renderThemePreview(state.themeDraft);
     renderThemeList();
@@ -811,12 +813,16 @@ async function loadThemes() {
   }
 }
 
+function themeSyncModeButtons() {
+  for (const b of Array.from(document.querySelectorAll('.theme-mode-btn'))) {
+    b.setAttribute('aria-pressed', b.dataset.mode === state.themeMode ? 'true' : 'false');
+  }
+}
+
 function themeSetMode(mode) {
   if (mode !== 'light' && mode !== 'dark') return;
   state.themeMode = mode;
-  for (const b of Array.from(document.querySelectorAll('.theme-mode-btn'))) {
-    b.setAttribute('aria-pressed', b.dataset.mode === mode ? 'true' : 'false');
-  }
+  themeSyncModeButtons();
   renderRoleList();
   renderEditorState();
   renderThemePreview(state.themeDraft);
@@ -1065,6 +1071,7 @@ function initThemes() {
   state.themeUiReady = true;
   const pageMode = (document.documentElement && document.documentElement.getAttribute('data-theme')) === 'dark' ? 'dark' : 'light';
   state.themeMode = state.themeMode || pageMode;
+  themeSyncModeButtons();
   state.themePage = state.themePage || '';
   state.themeHistory = state.themeHistory || [];
   state.themeFuture = state.themeFuture || [];

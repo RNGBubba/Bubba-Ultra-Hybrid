@@ -955,7 +955,8 @@ class SettingsStore:
                 if _split_key(key)[-1] in ENUMS:
                     row["choices"] = list(ENUMS[_split_key(key)[-1]])
                 if rtype == "list":
-                    row["item_type"] = ("int" if value and all(_is_int(x) for x in value)
+                    row["item_type"] = ("json" if value and all(isinstance(x, (dict, list)) for x in value)
+                                        else "int" if value and all(_is_int(x) for x in value)
                                         else "float" if value and all(_is_num(x) for x in value)
                                         else "string")
                 rows.append(row)

@@ -10727,17 +10727,32 @@ function initThemes() {
 
 function buildSettingList(input, row, values) {
   input.textContent = '';
-  input.dataset.itemType = row.item_type || 'string';
+  const kind = row.item_type || 'string';
+  input.dataset.itemType = kind;
   const rows = Array.isArray(values) ? values : [];
   const addRow = (val) => {
-    const field = el('input', { type: 'text', class: 'setting-list-item', spellcheck: 'false', 'aria-label': row.label + ' item' });
-    field.value = val === null || val === undefined ? '' : String(val);
+    let field;
+    if (kind === 'json') {
+      // Lists of objects (for example the benchmark test catalog) are edited in
+      // their config file. Show a readable label and keep the full JSON for save.
+      const obj = (val && typeof val === 'object') ? val : {};
+      const labelText = (obj.id ? String(obj.id) : 'item') + (obj.title ? (' — ' + String(obj.title)) : (obj.name ? (' — ' + String(obj.name)) : ''));
+      field = el('div', { class: 'setting-list-item setting-list-json', 'aria-label': row.label + ' item', title: 'Edit this structured item in ' + (row.file || 'its config file') }, labelText);
+      field.dataset.json = JSON.stringify(val);
+    } else {
+      field = el('input', { type: 'text', class: 'setting-list-item', spellcheck: 'false', 'aria-label': row.label + ' item' });
+      field.value = val === null || val === undefined ? '' : String(val);
+    }
     const del = el('button', { type: 'button', class: 'btn btn-ghost btn-xs setting-list-remove', title: 'Remove this item' }, 'Remove');
     const line = el('div', { class: 'setting-list-row' }, field, del);
     del.addEventListener('click', () => line.remove());
     input.append(line);
   };
   rows.forEach(addRow);
+  if (kind === 'json') {
+    input.append(el('p', { class: 'setting-list-note' }, 'Structured items cannot be edited here. Remove deletes one when you Save; edit values in ' + (row.file || 'the config file') + '.'));
+    return;
+  }
   const add = el('button', { type: 'button', class: 'btn btn-ghost btn-xs setting-list-add' }, 'Add item');
   add.addEventListener('click', () => {
     addRow('');
@@ -10802,6 +10817,10 @@ function readSettingInput(row, input) {
     const kind = input.dataset.itemType || 'string';
     const out = [];
     for (const field of Array.from(input.querySelectorAll('.setting-list-item'))) {
+      if (kind === 'json') {
+        try { out.push(JSON.parse(field.dataset.json || 'null')); } catch (e) { throw new Error('a structured list item is not valid JSON'); }
+        continue;
+      }
       const raw = String(field.value || '');
       if (kind === 'int') {
         if (!/^-?\d+$/.test(raw.trim())) throw new Error('every list item must be a whole number');
