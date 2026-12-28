@@ -46,6 +46,44 @@ LOGS = bp.LOGS
 OUT_TXT = LOGS / "launcher-check.txt"
 OUT_JSON = LOGS / "launcher-check.json"
 TEST_DIR = bp.TEMP / f"_launcher_check_{os.getpid()}"
+GUARD_FIXTURE_RELS = (
+    "gpqa_diamond/gpqa_diamond.csv",
+    "mmlu_pro/test.jsonl",
+    "mmlu_redux/test.jsonl",
+    "supergpqa/SuperGPQA-all.jsonl",
+    "ifeval/ifeval_input_data.jsonl",
+    "hmmt_feb_2025/problems.json",
+    "hmmt_nov_2025/problems.json",
+)
+
+
+def make_guard_fixture(base):
+    """Pass 136 N8: tiny valid guard files inside TEST_DIR for a clean clone."""
+    base = Path(base)
+    (base / "gpqa_diamond").mkdir(parents=True, exist_ok=True)
+    q_gpqa = "Which synthetic fixture planet has exactly seven silver rings in this guard data test?"
+    a_gpqa = "The synthetic fixture answer names the planet Ringor and is longer than forty characters."
+    (base / "gpqa_diamond" / "gpqa_diamond.csv").write_text(
+        "Question,Correct Answer\n" + q_gpqa + "," + a_gpqa + "\n", encoding="utf-8")
+    for rel, key in (("mmlu_pro/test.jsonl", "question"), ("mmlu_redux/test.jsonl", "question"),
+                     ("supergpqa/SuperGPQA-all.jsonl", "question"), ("ifeval/ifeval_input_data.jsonl", "prompt")):
+        p = base / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        q = ("Synthetic " + p.parent.name + " fixture prompt asks about a made up local signal "
+             "with seven colored markers and no real benchmark text at all?")
+        row = {key: q}
+        if key == "question":
+            row["answer"] = ("The synthetic fixture answer for " + p.parent.name +
+                             " is a long sentence with no real benchmark data in it.")
+        p.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    for bid in ("hmmt_feb_2025", "hmmt_nov_2025"):
+        d = base / bid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "problems.json").write_text(json.dumps([{
+            "problem": "Synthetic " + bid + " fixture problem asks for a made up sum of seven colored markers in a row?",
+            "answer": "The synthetic fixture answer for " + bid + " is a long sentence with no real benchmark data."
+        }]) + "\n", encoding="utf-8")
+    return base
 
 
 def now():
@@ -164,10 +202,24 @@ def main():
 
     proc = None
     fake_server = None
+    guard_env_prev = None
+    guard_env_changed = False
     try:
         if TEST_DIR.exists():
             shutil.rmtree(TEST_DIR, ignore_errors=True)
         (TEST_DIR / "data").mkdir(parents=True, exist_ok=True)
+        # Pass 136 N8: a clean clone has no official benchmark data. The
+        # product guard stays active; give this service process a tiny
+        # synthetic temp fixture and restore the environment in finally.
+        have_real_guard = any((ROOT / "benchmarks" / "data" / rel).is_file() for rel in GUARD_FIXTURE_RELS)
+        guard_fixture = TEST_DIR / "bench_data"
+        if not have_real_guard:
+            make_guard_fixture(guard_fixture)
+            guard_env_prev = os.environ.get("BUBBA_BENCHMARK_DATA_DIR")
+            os.environ["BUBBA_BENCHMARK_DATA_DIR"] = str(guard_fixture)
+            guard_env_changed = True
+        res["guard_fixture"] = {"used": not have_real_guard,
+                                "dir": str(guard_fixture) if not have_real_guard else ""}
 
         def _live_snapshot():
             data_dir = ROOT / "website" / "data"
@@ -624,6 +676,11 @@ def main():
                 fake_server.server_close()
             except Exception:
                 pass
+        if guard_env_changed:
+            if guard_env_prev is None:
+                os.environ.pop("BUBBA_BENCHMARK_DATA_DIR", None)
+            else:
+                os.environ["BUBBA_BENCHMARK_DATA_DIR"] = guard_env_prev
         shutil.rmtree(TEST_DIR, ignore_errors=True)
 
     res["finished"] = now()
