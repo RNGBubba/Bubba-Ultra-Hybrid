@@ -4183,13 +4183,13 @@ def main():
             ck("kw68_header_button_and_confirm",
                st_h68 == 200 and st_c68 == 200 and st_j68 == 200
                and 0 <= _idx_local < _idx_kill < _idx_pill
-               and ">kill website</button>" in _topbar
+               and ">stop all services</button>" in _topbar
                and 'id="kill-dialog"' in _h_low
-               and "this closes the website, the front door and every local service. continue?" in _h_low
+               and "this stops the website, llama-swap and every local helper service. to use the app again, run start-bubba.cmd. continue?" in _h_low
                and 'id="kill-confirm"' in _h_low and 'id="kill-cancel"' in _h_low
                and "/api/site/kill" in _j_low and "handlekillwebsite" in _j_low
                and "confirmkillwebsite" in _j_low
-               and "window.confirm('this closes the website, the front door and every local service. continue?')" in _j_low
+               and "window.confirm('this stops all services: the website, the front door and every local service. continue?')" in _j_low
                and "the site is closed. you can start it again with start-bubba.cmd." in _j_low
                and "the site is closed. you can start it again with start-bubba.cmd." in _h_low
                and "state.siteclosed" in _j_low and ".kill-btn" in css68 and ".kill-dialog" in css68,
