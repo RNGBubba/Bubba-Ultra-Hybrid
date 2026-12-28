@@ -159,20 +159,39 @@ function applyThemePage() {
   try { document.documentElement.setAttribute('data-page', themePageName()); } catch (e) { /* optional */ }
 }
 
+function themeSwapHeadCss(href, id) {
+  if (!/^\/theme-css\/[0-9a-f]{64}\.css$/.test(String(href || ''))) return;
+  const old = document.querySelector('head link[data-theme-active]');
+  if (old) { old.href = href; old.setAttribute('data-theme-active', id); return; }
+  const link = document.createElement('link');
+  link.rel = 'stylesheet'; link.href = href; link.setAttribute('data-theme-active', id);
+  document.head.append(link);
+}
+
+function themeApplyActive(id, cssHint) {
+  return fetchJson('/api/themes/active', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: id })
+  }).then((res) => {
+    const href = (res && res.css) || cssHint || '';
+    if (href) themeSwapHeadCss(href, id);
+    const choice = (id === 'system' || id === 'light' || id === 'dark') ? id : ('theme:' + id);
+    try { window.localStorage.setItem(THEME_KEY, choice); window.localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* storage is optional */ }
+    applyTheme(choice);
+    try { state.themeActive = id; } catch (e) { /* optional */ }
+    if (typeof renderTopbarThemes === 'function') renderTopbarThemes();
+    if (typeof renderThemeList === 'function') renderThemeList();
+    return res;
+  });
+}
+
 function activateUploadedTheme(theme) {
-  if (!theme || !theme.id) return;
-  const choice = 'theme:' + theme.id;
+  if (!theme || !theme.id) return null;
   try {
-    window.localStorage.setItem(THEME_KEY, choice);
-    window.localStorage.setItem(THEME_CUSTOM_KEY, JSON.stringify(theme));
-  } catch (e) { /* storage is optional */ }
-  applyTheme(choice);
-  try {
-    fetchJson('/api/themes/active', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: theme.id })
-    }).catch(() => {});
-  } catch (e) { /* optional */ }
+    return themeApplyActive(theme.id, theme.css).catch((e) => {
+      if (typeof themeNote === 'function') themeNote((e && e.message) || 'Could not activate theme.', true);
+    });
+  } catch (e) { return null; }
 }
 
 function initTheme() {
@@ -186,6 +205,10 @@ function initTheme() {
       if (!btn) return;
       const raw = btn.dataset.themeChoice;
       const picked = (THEME_CHOICES.includes(raw) || themeCustomChoice(raw)) ? raw : 'system';
+      if (themeCustomChoice(picked)) {
+        activateUploadedTheme({ id: picked.slice('theme:'.length) });
+        return;
+      }
       try { window.localStorage.setItem(THEME_KEY, picked); } catch (e) { /* storage is optional */ }
       applyTheme(picked);
     });

@@ -2,7 +2,7 @@
 
 Part: Website. Folder: `60 Website\`.
 
-Pass 132a (2026-12-28) turns themes into typed data behind the full theme editor (pass 132b adds the editor screen). A theme is never code. The server checks every value, checks contrast, builds one same-origin CSS file and links it in the page head before the body paints. The strict page CSP is not loosened.
+Pass 132a (2026-12-28) turns themes into typed data, and pass 132b adds the editor screen in Settings > Appearance. A theme is never code. The server checks every value, checks contrast, builds one same-origin CSS file and links it in the page head before the body paints. The strict page CSP is not loosened.
 
 ## Built-in themes
 
@@ -88,9 +88,20 @@ Contrast is checked in both modes. Text pairs need 4.5:1; interface parts (input
 
 `POST /api/themes/reset-role` with `id`, `role` and `mode` (`light`, `dark` or `both`) copies that one role back from the built-in named in the theme's `basedOn`. The active theme id is stored in `website/data/themes/active.json` (default `system`). Every page request injects `<link rel="stylesheet" href="/theme-css/<hash>.css" data-theme-active="<id>">` before `</head>`, after `styles.css`, so the active theme applies on every page before the body paints. A corrupt `theme.json` is reported in the list and never stops the server; the active page falls back to the built-in `system` theme.
 
-## What is left for pass 132b
+## Theme editor (pass 132b)
 
-The editor screen (live preview, token list, colour picker, contrast panel, undo/redo), browser file uploads for packs and assets, live preview while editing, and screenshots. Pass 132a is complete and testable on its own with the built-in themes and the API.
+Settings > Appearance holds the editor. It reads `GET /api/themes` and builds every control from the schema: all 80 roles in their 11 groups, each with its plain label. Colours get a colour picker and a text box; lengths, weights, radii, spacing, shadows and layers get a number box with a slider; font, shadow, image and image-position choices get a dropdown. No role name is hard-coded in the page script, so the screen stays in step with the schema.
+
+- **Light and dark:** a Light/Dark switch picks which set you edit; **Copy from other mode** copies every role of the other set into this one.
+- **Contrast panel:** runs the same check as save and lists each failing pair by plain label with both colours. Text pairs need 4.5:1, interface parts need 3:1; state colours warn only.
+- **Undo and redo:** every role edit is one step; **Reset role** copies that one role back from the built-in named in the theme's `basedOn`.
+- **Live preview:** changes show on the page you are on before saving. Preview uses the schema-checked draft through the page's CSS object model, never raw text in a stylesheet. **Save** writes the theme and swaps the head CSS link; **Revert** drops unsaved edits.
+- **Uploads in the browser:** a WOFF2 font and a PNG, JPEG or WebP image for the page background, header, chat wallpaper or logo go through `POST /api/themes/upload-asset`. A refused file (wrong type, too big, SVG, bad font) shows a plain sentence such as `SVG images are not allowed. Use PNG, JPEG or WebP.` and leaves no file behind.
+- **Per-page overrides:** pick one of the six allowed pages (`overview`, `chat`, `coding`, `models`, `agents`, `settings`), edit only that page, and see which roles differ from the all-pages value; **Clear override** removes one page value.
+- **Packs and list controls:** import a zip or a folder, export the current theme as a zip, delete a user theme after a warning, duplicate a built-in into an editable copy, rename a user theme, and **Reset everything to System**.
+- **Phone width:** below 760 px the editor is one column with stacked controls and the contrast panel above the roles.
+
+Real-browser proof: 17/17 checks in `logs/pass132b-browser-qa.json`, screenshots in `logs/qa/pass132b-*.png` (light, dark, page override, bad upload, phone). Report: `GamePlan/132b-theme-editor.md`.
 
 ## Related notes
 

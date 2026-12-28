@@ -198,12 +198,19 @@ def schema_public():
     roles = []
     for name in ROLE_ORDER:
         r = ROLES[name]
-        row = {"name": name, "label": r["label"], "group": r["group"], "type": r["type"]}
+        row = {"name": name, "label": r["label"], "group": r["group"], "type": r["type"],
+               "css": r["css"]}
         if r["options"]:
             row.update(r["options"])
+        if r["type"] == "font":
+            row["choices"] = ["sans", "serif", "mono"]
         roles.append(row)
     return {"format": FORMAT, "version": VERSION, "role_count": len(ROLE_ORDER),
             "roles": roles, "groups": GROUPS, "pages": list(PAGE_IDS),
+            "page_roles": list(PAGE_OVERRIDE_ROLES),
+            "image_targets": {"image.pageAsset": "page", "image.headerAsset": "header",
+                              "image.wallpaperAsset": "wallpaper", "image.logoAsset": "logo"},
+            "font_stacks": dict(FONT_STACKS), "shadow_values": dict(SHADOW_VALUES),
             "builtin_ids": list(BUILTIN_IDS), "modes": ["light", "dark"]}
 
 
@@ -870,6 +877,19 @@ def build_css(theme):
     if wall and wall in assets:
         out.append('body { background-color: var(--bg-canvas); background-image: url("/theme-assets/%s/%s"); background-position: var(--image-position); background-size: cover; background-attachment: scroll; }'
                    % (tid, wall))
+    header = light.get("image.headerAsset") or ""
+    if header and header in assets:
+        out.append('.topbar { background-image: url("/theme-assets/%s/%s"); background-position: var(--image-position); background-size: cover; background-repeat: no-repeat; }'
+                   % (tid, header))
+    pageimg = light.get("image.pageAsset") or ""
+    if pageimg and pageimg in assets:
+        out.append('main { background-image: url("/theme-assets/%s/%s"); background-position: var(--image-position); background-size: cover; background-repeat: no-repeat; }'
+                   % (tid, pageimg))
+    logo = light.get("image.logoAsset") or ""
+    if logo and logo in assets:
+        out.append('.brand-mark { background-image: url("/theme-assets/%s/%s"); background-size: contain; background-position: center; background-repeat: no-repeat; }'
+                   % (tid, logo))
+        out.append('.brand-mark svg { display: none; }')
     out.append(":focus-visible { outline-color: var(--focus-ring); }")
     return "\n".join(out) + "\n"
 
@@ -1376,9 +1396,14 @@ class ThemeStore:
                 if isinstance(got, dict):
                     return got
                 theme_text, assets_bytes = got
+            elif "files" in body:
+                got = self._read_pack_files_map(body.get("files"))
+                if isinstance(got, dict):
+                    return got
+                theme_text, assets_bytes = got
             else:
                 return {"ok": False, "http_status": 400,
-                        "errors": [_err("bad_request", "Send a zip_b64 pack or a folder path.")]}
+                        "errors": [_err("bad_request", "Send a zip_b64 pack, a folder path or a files map.")]}
             res = self._validate_pack_tree(theme_text, assets_bytes)
             if not res.get("ok"):
                 return dict(res, http_status=400)
@@ -1510,6 +1535,162 @@ class ThemeStore:
                 zf.close()
             except Exception:
                 pass
+
+    def _read_pack_files_map(self, files):
+        """Browser folder import: same rules as a folder on disk, files sent as base64."""
+        if not isinstance(files, dict) or not files:
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("bad_pack", "Folder import must send a map of file path to base64 data.")]}
+        if len(files) > PACK_FILES_MAX:
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("too_many_files", "A theme pack can hold at most %d files." % PACK_FILES_MAX)]}
+        total = 0
+        theme_text = None
+        assets = {}
+        for rel in sorted(files.keys()):
+            raw_val = files[rel]
+            if not isinstance(rel, str) or not rel or ".." in rel or "\\" in rel or rel.startswith("/") \
+                    or re.match(r"^[A-Za-z]:", rel):
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_pack", "A pack path is not allowed: %s" % str(rel)[:120])]}
+            if rel != "theme.json" and not ASSET_FILE_RE.match(rel):
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_pack", "The folder holds a file that is not allowed: %s" % rel[:120])]}
+            if rel == "theme.json" and theme_text is not None:
+                return {"ok": False, "http_status": 400, "errors": [_err("two_themes", "The folder holds more than one theme.json.")]}
+            if not isinstance(raw_val, str) or not raw_val.strip() or len(raw_val) > ZIP_B64_MAX * 2:
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_pack", "A file in the folder is not valid base64 data: %s" % rel[:120])]}
+            try:
+                raw = base64.b64decode(raw_val, validate=True)
+            except Exception:
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_pack", "A file in the folder is not valid base64 data: %s" % rel[:120])]}
+            total += len(raw)
+            if total > PACK_UNCOMPRESSED_MAX:
+                return {"ok": False, "http_status": 413, "errors": [_err("pack_too_large", "The theme pack is larger than 64 MB.")]}
+            cap = MANIFEST_MAX if rel == "theme.json" else (FONT_MAX if rel.endswith(".woff2") else IMAGE_MAX)
+            if len(raw) > cap:
+                return {"ok": False, "http_status": 413,
+                        "errors": [_err("file_too_large", "A file in the pack is too large: %s" % rel[:120])]}
+            if rel == "theme.json":
+                try:
+                    theme_text = raw.decode("utf-8")
+                except Exception:
+                    return {"ok": False, "http_status": 400, "errors": [_err("bad_json", "theme.json must be UTF-8 JSON.")]}
+            else:
+                assets[rel] = raw
+        if theme_text is None:
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("bad_pack", "The folder must hold theme.json at its top level.")]}
+        if theme_text.count("bubba.theme") > 1:
+            return {"ok": False, "http_status": 400, "errors": [_err("two_themes", "The pack holds more than one theme.")]}
+        return theme_text, assets
+
+    def upload_asset(self, body):
+        """Browser file upload for one theme asset (WOFF2 font or PNG/JPEG/WebP image)."""
+        try:
+            if not isinstance(body, dict):
+                return {"ok": False, "http_status": 400, "errors": [_err("bad_request", "Request body must be a JSON object.")]}
+            tid = body.get("id")
+            kind = body.get("kind")
+            if tid in BUILTIN_IDS:
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("builtin_readonly", "Built-in themes cannot be changed. Duplicate it first.")]}
+            if not isinstance(tid, str) or not ID_RE.match(tid):
+                return {"ok": False, "http_status": 400, "errors": [_err("bad_id", "Theme id is not allowed.")]}
+            if kind not in ("font", "image"):
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_kind", "Upload kind must be font or image.")]}
+            name = body.get("name")
+            if not isinstance(name, str) or not name.strip() or len(name) > 120 or _bad(name):
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_name", "File name is not allowed.")]}
+            low = name.strip().lower()
+            ext = low.rsplit(".", 1)[1] if "." in low else ""
+            if kind == "font":
+                if ext == "svg":
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("svg_refused", "SVG files are not allowed. Use PNG, JPEG or WebP for images and WOFF2 for fonts.")]}
+                if ext != "woff2":
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("bad_asset_type", "Fonts must be WOFF2 files (.woff2).")]}
+                cap, cap_word = FONT_MAX, "2 MB"
+            else:
+                if ext == "svg":
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("svg_refused", "SVG images are not allowed. Use PNG, JPEG or WebP.")]}
+                if ext not in ("png", "jpg", "jpeg", "webp"):
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("bad_asset_type", "Images must be PNG, JPEG or WebP files.")]}
+                cap, cap_word = IMAGE_MAX, "5 MB"
+            b64 = body.get("data_b64")
+            if not isinstance(b64, str) or not b64.strip():
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_request", "File data is missing. Pick a file and try again.")]}
+            if len(b64) > cap * 2:
+                return {"ok": False, "http_status": 413,
+                        "errors": [_err("asset_too_large", "The %s file is too large. The limit is %s." % ("font" if kind == "font" else "image", cap_word))]}
+            try:
+                raw = base64.b64decode(b64, validate=True)
+            except Exception:
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_request", "File data is not valid base64.")]}
+            if not raw:
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_request", "That file is empty.")]}
+            if len(raw) > cap:
+                return {"ok": False, "http_status": 413,
+                        "errors": [_err("asset_too_large", "The %s file is too large (%d bytes). The limit is %s." % (
+                            "font" if kind == "font" else "image", len(raw), cap_word))]}
+            if not _magic_ok(ext, kind, raw):
+                msg = ("That file is not a real WOFF2 font." if kind == "font"
+                       else "That file is not a real %s image." % ext.upper())
+                return {"ok": False, "http_status": 400, "errors": [_err("bad_asset_content", msg)]}
+            with self._lock:
+                theme, err = self._load(tid)
+                if err:
+                    return {"ok": False, "http_status": 404 if err["code"] == "not_found" else 400, "errors": [err]}
+                if theme.get("builtin"):
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("builtin_readonly", "Built-in themes cannot be changed. Duplicate it first.")]}
+                stem = re.sub(r"[^a-z0-9]+", "-", low.rsplit(".", 1)[0]).strip("-")[:32] or kind
+                existing = set(theme.get("assets", {}).keys())
+                aid, n = stem, 2
+                while aid in existing:
+                    aid = "%s-%d" % (stem, n)
+                    n += 1
+                meta = {"file": "assets/%s.%s" % (aid, ext), "kind": kind,
+                        "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw),
+                        "media_type": MEDIA_TYPES[ext]}
+                if self._quota_used() + len(raw) > QUOTA_MAX:
+                    return {"ok": False, "http_status": 413,
+                            "errors": [_err("quota", "The themes folder is full. Delete a theme before uploading.")]}
+                td = self.theme_dir(tid)
+                dest = td / meta["file"]
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                _chmod(dest.parent, 0o700)
+                self._atomic_write(dest, raw)
+                theme.setdefault("assets", {})[aid] = meta
+                res = validate_theme(theme)
+                if not res.get("ok"):
+                    try:
+                        dest.unlink()
+                    except Exception:
+                        pass
+                    return dict(res, http_status=400)
+                self._atomic_write(td / "theme.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
+                css_hash, _ = self._css_for_theme(theme)
+            return {"ok": True, "theme": theme,
+                    "asset": {"id": aid, "kind": kind, "meta": meta,
+                              "url": "/theme-assets/%s/%s" % (tid, aid)},
+                    "themes": self._user_list(), "css": "/theme-css/%s.css" % css_hash,
+                    "warnings": res.get("warnings", []),
+                    "note": "Uploaded %s '%s'." % ("font" if kind == "font" else "image", name.strip())}
+        except Exception as e:
+            self.log("theme upload error: %s: %s" % (type(e).__name__, e))
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("upload_error", "The file could not be uploaded.")]}
 
     def _read_pack_folder(self, folder):
         try:

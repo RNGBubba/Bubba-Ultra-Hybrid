@@ -373,6 +373,14 @@ The **02 Chat** tab can turn on the optional computer-use helper: see [[FreeDive
 - **Usage area:** every computer action writes a usage row under source Tools with kind `computer_use`; `TokenCounter.summary` adds `computer_actions` and the Usage card lists Computer actions beside RAM, disk free and backups.
 - **Routes and cleanup:** `GET /api/computer/state`, `POST /api/computer/readonly`, `POST /api/computer/continue`, `POST /api/computer/log/save`, `POST /api/computer/emergency-stop`. Chat delete removes that chat's screenshots; service stop clears every screenshot and the shot index. Report: `GamePlan/110-computer-use-extras.md`.
 
+## Pass 132b: theme editor
+
+- **Editor screen:** Settings > Appearance builds every control from `GET /api/themes`: 80 roles in 11 groups with plain labels, colour pickers for colours, number boxes with sliders for lengths, weights, radii, spacing, shadows and layers, and dropdowns for font, shadow, image and image-position choices. The page script holds no hard-coded role list.
+- **Editing tools:** Light/Dark switch, Copy from other mode, contrast panel with plain labels and both colours (text 4.5:1, interface 3:1, state warns only), undo/redo, per-role reset to the `basedOn` built-in, and Save/Revert for the live preview on the current page.
+- **Uploads:** a WOFF2 font and a PNG/JPEG/WebP image (page background, header, chat wallpaper, logo) go through the browser to `POST /api/themes/upload-asset`; refused files show a plain sentence and leave no file. Preview uses schema-checked values through the CSS object model; strict CSP and no-flash load are kept.
+- **Pages, packs and list:** per-page overrides for the six allowlisted pages mark roles that differ from all pages; import a zip or folder pack, export the current theme as a zip, delete after a warning, duplicate a built-in, rename a user theme, and reset everything to System.
+- **Proof:** browser QA 17/17 PASS with five screenshots viewed (light, dark, page override, bad upload, phone width), `website_theme_v2_test.py` 36/36, `website_settings_v2_test.py` 38 of 38; two faults fixed (stale top bar theme id after save; contrast panel unreadable during page preview). Full note: [[Themes]]. Report: `GamePlan\132b-theme-editor.md`.
+
 ## Pass 132a: theme engine v2
 
 - **Typed theme engine:** schema version 2 with 80 style roles (plain label and group), six built-in themes stored as `website/data/themes/<id>/theme.json`, owner-only atomic storage, zip and folder packs with one validation path, contrast checks with plain words (state colours warn only), reset one role from its built-in, duplicate and hard delete, and a server-built hashed same-origin CSS file linked in `<head>` before paint on every page. Per-page overrides use `data-page` with the all-pages `:root` fallback. Editor screen is pass 132b. Full note: [[Themes]]. Report: `GamePlan\132a-theme-engine.md`.

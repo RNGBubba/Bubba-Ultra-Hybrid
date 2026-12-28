@@ -963,15 +963,54 @@
           <p id="usage-estimate-note" class="footnote">Estimated rows are marked "est." in the tables. Prompt characters divided by four is one estimate.</p>
         </div>
         <div id="settings-appearance" class="ledger-card settings-appearance" aria-label="Appearance and themes">
-          <div class="card-head"><span class="card-no">T</span><h3>Appearance and themes</h3><span class="card-note">Built-in and uploaded themes</span></div>
-          <p class="front-door-plain">Built-in themes are System, Light and Dark. Upload a small JSON theme file that sets colour and style values by named slots. You see the preview before saving. Uploaded themes sit in the top bar theme list beside the built-ins and apply to every page. A theme file can never carry scripts, links, remote fonts or images.</p>
-          <div class="theme-upload-row">
-            <label class="btn btn-ghost btn-sm" for="theme-upload-file">Choose theme file</label>
-            <input id="theme-upload-file" type="file" accept="application/json,.json" hidden>
-            <button id="theme-save" class="btn btn-primary btn-sm" type="button" disabled>Save theme</button>
+          <div class="card-head"><span class="card-no">T</span><h3>Appearance and themes</h3><span class="card-note">Theme editor</span></div>
+          <p class="front-door-plain">Pick a theme to edit. Built-in themes are safe: press Duplicate to make your own copy. Every style role comes from the server schema with a plain label and a fitting control. Changes show on this page before you save. The contrast panel checks text at 4.5:1 and interface parts at 3:1; state colours warn only.</p>
+          <div class="theme-toolbar">
+            <label for="theme-select">Edit theme</label>
+            <select id="theme-select" aria-label="Theme to edit"></select>
+            <button id="theme-duplicate" class="btn btn-ghost btn-sm" type="button">Duplicate</button>
+            <button id="theme-reset-all" class="btn btn-ghost btn-sm" type="button">Reset everything to System</button>
+            <button id="theme-save" class="btn btn-primary btn-sm" type="button" disabled>Save</button>
+            <button id="theme-revert" class="btn btn-ghost btn-sm" type="button" disabled>Revert</button>
             <span id="theme-note" class="settings-note" role="status"></span>
           </div>
+          <div class="theme-pack-row">
+            <label class="btn btn-ghost btn-sm" for="theme-upload-file">Import zip pack</label>
+            <input id="theme-upload-file" type="file" accept=".zip,application/zip" hidden>
+            <label class="btn btn-ghost btn-sm" for="theme-import-folder">Import folder pack</label>
+            <input id="theme-import-folder" type="file" accept=".json,.woff2,.png,.jpg,.jpeg,.webp" webkitdirectory multiple hidden>
+            <button id="theme-export" class="btn btn-ghost btn-sm" type="button">Export current theme as zip</button>
+          </div>
           <div id="theme-preview" class="theme-preview" hidden></div>
+          <div class="theme-editor" id="theme-editor">
+            <div class="theme-editor-bar">
+              <div class="theme-mode-switch" role="group" aria-label="Edit mode">
+                <button type="button" class="theme-mode-btn" id="theme-mode-light" data-mode="light" aria-pressed="true">Light</button>
+                <button type="button" class="theme-mode-btn" id="theme-mode-dark" data-mode="dark" aria-pressed="false">Dark</button>
+              </div>
+              <button id="theme-copy-mode" class="btn btn-ghost btn-xs" type="button">Copy from other mode</button>
+              <label for="theme-page-select">Page</label>
+              <select id="theme-page-select" aria-label="Page to edit"></select>
+              <button id="theme-undo" class="btn btn-ghost btn-xs" type="button" disabled>Undo</button>
+              <button id="theme-redo" class="btn btn-ghost btn-xs" type="button" disabled>Redo</button>
+              <input id="theme-role-search" type="search" placeholder="Find a role" aria-label="Find a style role" spellcheck="false" autocomplete="off">
+            </div>
+            <p id="theme-editor-state" class="theme-editor-state" role="status"></p>
+            <div class="theme-upload-row">
+              <label class="btn btn-ghost btn-xs" for="theme-upload-font">Upload WOFF2 font</label>
+              <input id="theme-upload-font" type="file" accept=".woff2,font/woff2" hidden>
+              <label class="btn btn-ghost btn-xs" for="theme-upload-image">Upload image</label>
+              <input id="theme-upload-image" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" hidden>
+              <label for="theme-image-role">Use image for</label>
+              <select id="theme-image-role" aria-label="Image role"></select>
+              <span id="theme-upload-note" class="settings-note" role="status"></span>
+            </div>
+            <div class="theme-editor-grid">
+              <div id="theme-role-list" class="theme-role-list" role="list" aria-label="Style roles"></div>
+              <aside id="theme-contrast" class="theme-contrast" aria-label="Contrast check"></aside>
+            </div>
+          </div>
+          <h4>Theme list</h4>
           <div id="theme-list" class="theme-list" role="list"></div>
         </div>
         <div id="settings-scope" class="ledger-card settings-scope" aria-label="Do-not-touch list">
@@ -1770,5 +1809,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/vendor/codemirror.bundle.js"></script>
   <script src="/app.js"></script>
+  <script src="/theme-editor.js"></script>
 </body>
 </html>

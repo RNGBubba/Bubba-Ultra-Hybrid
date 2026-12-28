@@ -3203,6 +3203,49 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
 .agents-role { color: var(--muted); }
 .theme-btn-uploaded { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------- Pass 132b: schema-driven theme editor ---------- */
+.theme-toolbar, .theme-pack-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.theme-toolbar select, .theme-pack-row select { max-width: 100%; }
+.theme-editor { border: 1px solid var(--line); background: var(--sheet); padding: 10px; margin-top: 10px; }
+.theme-editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.theme-editor-bar input[type="search"] { flex: 1 1 160px; min-width: 120px; padding: 4px 6px; border: 1px solid var(--line); background: var(--field); color: var(--ink); }
+.theme-mode-switch { display: inline-flex; border: 1px solid var(--line); }
+.theme-mode-btn { padding: 4px 10px; border: 0; background: var(--field); color: var(--ink); }
+.theme-mode-btn[aria-pressed="true"] { background: var(--vermilion); color: var(--on-accent); }
+.theme-editor-state { margin: 6px 0; color: var(--muted); font-size: 0.85rem; }
+.theme-editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); gap: 12px; align-items: start; }
+.theme-role-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.theme-role-group { border-top: 1px solid var(--line); padding-top: 6px; }
+.theme-role-group > h4 { margin: 0 0 4px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; color: var(--ink-soft); }
+.theme-role-row { display: grid; grid-template-columns: minmax(140px, 1.1fr) minmax(0, 1.4fr) auto; gap: 6px; align-items: center; padding: 4px 0; border-top: 1px dashed var(--line); }
+.theme-role-name { display: flex; flex-direction: column; min-width: 0; }
+.theme-role-name strong { font-weight: 600; overflow-wrap: anywhere; }
+.theme-role-flag { color: var(--vermilion-deep); font-size: 11px; }
+.theme-role-input { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.theme-role-input input[type="text"], .theme-role-input input[type="number"], .theme-role-input select { min-width: 0; max-width: 100%; padding: 3px 5px; border: 1px solid var(--line); background: var(--field); color: var(--ink); }
+.theme-role-input input[type="text"] { width: 9rem; }
+.theme-role-input input[type="number"] { width: 5.5rem; }
+.theme-role-input input[type="color"] { width: 2.2rem; height: 1.8rem; padding: 0; border: 1px solid var(--line); background: var(--field); }
+.theme-role-input select { max-width: 12rem; }
+.theme-role-reset { white-space: nowrap; }
+.theme-role-row.is-override { background: var(--accent-soft); }
+.theme-contrast { border: 1px solid var(--line); background: var(--sheet); color: var(--ink); padding: 8px; position: sticky; top: 70px; max-height: 70vh; overflow-y: auto; }
+.theme-contrast h4 { margin: 0 0 6px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; }
+.theme-contrast-note { color: var(--muted); font-size: 0.82rem; margin: 0; }
+.theme-contrast-ok { color: var(--pine); font-size: 0.85rem; margin: 0 0 6px; }
+.theme-contrast-row { display: flex; gap: 6px; align-items: flex-start; font-size: 0.82rem; padding: 4px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.theme-contrast-row.is-fail { color: var(--danger); }
+.theme-contrast-row.is-warn { color: var(--ink-soft); }
+.theme-swatch { flex: 0 0 auto; width: 14px; height: 14px; border: 1px solid var(--line-strong); margin-top: 2px; }
+.theme-preview-title { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.theme-preview-logo .brand-mark svg { display: none; }
+@media (max-width: 760px) {
+  .theme-editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .theme-contrast { position: static; max-height: none; }
+  .theme-role-row { grid-template-columns: minmax(0, 1fr); }
+  .theme-role-input input[type="text"] { width: 100%; }
+}
+
 /* ---------- Pass 118: composer layout, footnotes, agents hint, phone top bar ---------- */
 .cw-chat-form .composer-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex-wrap: wrap; align-items: end; gap: 6px; width: 100%; }
 .cw-chat-form .composer-pick { flex: none; min-width: 0; }

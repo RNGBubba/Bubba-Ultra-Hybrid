@@ -7157,6 +7157,9 @@ CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inlin
        "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 # Pass 99b: coding write routes get the big streamed JSON body limit and a longer timeout.
 CODING_BIG_BODY_ROUTES = ("/api/coding/write", "/api/coding/memory")
+# Pass 132b: theme asset upload and pack import carry base64 files (font 2 MB, image 5 MB, pack 64 MB).
+THEME_BIG_BODY_ROUTES = ("/api/themes/upload-asset", "/api/themes/import")
+THEME_BIG_BODY_MAX = 96 * 1024 * 1024
 
 
 def make_handler(service):
@@ -7627,7 +7630,7 @@ def make_handler(service):
                                       "/api/themes/duplicate", "/api/themes/rename", "/api/themes/delete",
                                       "/api/themes/active", "/api/themes/import",
                                       "/api/themes/export", "/api/themes/validate",
-                                      "/api/themes/reset-role", "/theme-css/<hash>.css",
+                                      "/api/themes/reset-role", "/api/themes/upload-asset", "/theme-css/<hash>.css",
                                       "/theme-assets/<id>/<asset>", "/api/themes/preview",
                                       "/api/reasoning", "/api/limits", "/api/limits/action",
                                       "/api/concurrency", "/api/concurrency/stop",
@@ -7712,6 +7715,12 @@ def make_handler(service):
                     self._request_deadline = time.monotonic() + float(service.coding_write_timeout_s)
                     body = sg.read_json_object_to_file(self, service.coding.tmp_dir,
                                                        max_bytes=service.coding_max_body_bytes)
+                elif path in THEME_BIG_BODY_ROUTES:
+                    # Theme uploads carry base64 file data up to 96 MB; stream to a temp file under the themes folder.
+                    self.timeout = 120
+                    self._request_deadline = time.monotonic() + 120.0
+                    body = sg.read_json_object_to_file(self, service.themes.base,
+                                                       max_bytes=THEME_BIG_BODY_MAX)
                 else:
                     body = self._body()
                 service.request_count += 1
@@ -7927,6 +7936,11 @@ def make_handler(service):
                 elif path == "/api/themes/reset-role":
                     action = "themes_reset_role"
                     res = service.themes.reset_role(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
+                elif path == "/api/themes/upload-asset":
+                    action = "themes_upload_asset"
+                    res = service.themes.upload_asset(body)
                     code = res.pop("http_status", 200 if res.get("ok") else 400)
                     self._send_json(code, self._theme_payload(res), action=action)
                 elif path == "/api/agents/reset":

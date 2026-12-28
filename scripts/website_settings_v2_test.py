@@ -185,9 +185,43 @@ def main():
            and all(x in app_js for x in ("/api/themes/preview", "/api/themes/save", "/api/themes/rename",
                                          "/api/themes/delete", "loadThemes", "activateUploadedTheme",
                                          "renderThemePreview", "theme-btn-uploaded")))
+        st_e, editor_js, h_e = c.req("GET", "/theme-editor.js")
         ck(checks, "no_inline_script_or_handlers",
            not re.search(r"\son[a-z]+=", html) and "javascript:" not in html.lower()
            and len(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html)) == 0)
+        ck(checks, "appearance_editor_markers",
+           st_e == 200 and h_e.get("content-security-policy") == CSP_EXPECTED
+           and '<script src="/theme-editor.js"></script>' in html
+           and all(x in html for x in ('id="theme-editor"', 'id="theme-select"', 'id="theme-duplicate"',
+                                       'id="theme-reset-all"', 'id="theme-revert"', 'id="theme-undo"',
+                                       'id="theme-redo"', 'id="theme-mode-light"', 'id="theme-mode-dark"',
+                                       'id="theme-copy-mode"', 'id="theme-page-select"', 'id="theme-contrast"',
+                                       'id="theme-role-list"', 'id="theme-upload-font"', 'id="theme-upload-image"',
+                                       'id="theme-image-role"', 'id="theme-import-folder"', 'id="theme-export"',
+                                       'id="theme-role-search"'))
+           and all(x in editor_js for x in ("schema.roles", "schema.groups", "themeSchema.pages",
+                                            "schema.page_roles", "schema.image_targets", "schema.font_stacks",
+                                            "/api/themes/validate", "/api/themes/upload-asset",
+                                            "/api/themes/import", "/api/themes/export",
+                                            "/api/themes/save", "/api/themes/duplicate",
+                                            "/api/themes/rename", "/api/themes/delete", "themeApplyActive"))
+           and "/api/themes/active" in app_js,
+           {"status": st_e, "csp": h_e.get("content-security-policy")})
+        role_keys = [r["name"] for r in ths.schema_public()["roles"]]
+        hard_roles = [k for k in role_keys if (chr(34) + k + chr(34)) in editor_js or (chr(39) + k + chr(39)) in editor_js]
+        ck(checks, "appearance_editor_schema_driven_safe",
+           not hard_roles and "innerHTML" not in editor_js and "cssText" not in editor_js
+           and "document.write" not in editor_js and "eval(" not in editor_js
+           and "http://" not in editor_js and "https://" not in editor_js
+           and "\"--" not in editor_js
+           and all(x in css for x in (".theme-toolbar", ".theme-editor-grid", ".theme-role-row",
+                                      ".theme-contrast-row", ".theme-mode-btn", "@media (max-width: 760px)")),
+           {"hard_roles": hard_roles[:10]})
+        ck(checks, "appearance_editor_has_upload_and_page_labels",
+           all(x in editor_js for x in ("Differs from all pages", "Clear override", "Copied the ",
+                                        "Uploaded font", "Uploaded image", "Contrast check"))
+           and all(x in html for x in ("Undo", "Redo", "Upload WOFF2 font", "Import zip pack",
+                                       "Import folder pack", "Export current theme as zip")))
         ck(checks, "theme_boot_handles_uploaded_theme",
            "theme:" in boot_js and "bubba-theme-custom" in boot_js and "setProperty" in boot_js
            and "load" not in boot_js and "DOMContentLoaded" not in boot_js)

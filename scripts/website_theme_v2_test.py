@@ -540,6 +540,121 @@ def main():
            and "--paper:" in sys_css2 and "--z-modal: 300;" in sys_css2
            and ":focus-visible { outline-color: var(--focus-ring); }" in sys_css2)
 
+        # ---------- Pass 132b: schema fields for the editor ----------
+        sch = ts.schema_public()
+        ck(checks, "schema_exposes_editor_fields",
+           all(r.get("css") == ts.ROLES[r["name"]]["css"] for r in sch["roles"])
+           and sch.get("page_roles") == list(ts.PAGE_OVERRIDE_ROLES)
+           and all(r.get("choices") == ["sans", "serif", "mono"] for r in sch["roles"] if r["type"] == "font")
+           and isinstance(sch.get("image_targets"), dict) and len(sch["image_targets"]) == 4
+           and isinstance(sch.get("font_stacks"), dict) and isinstance(sch.get("shadow_values"), dict),
+           {"roles_without_css": [r["name"] for r in sch["roles"] if not r.get("css")]})
+
+        # ---------- Pass 132b: browser asset upload route ----------
+        up_theme = base_theme("uploadtest", "Upload Test")
+        st_us, r_us = c.post("/api/themes/save", {"theme": up_theme})
+        st_f, r_f = c.post("/api/themes/upload-asset", {
+            "id": "uploadtest", "kind": "font", "name": "My Font.woff2",
+            "data_b64": b64(WOFF2_MIN + b"font-bytes")})
+        st_g, r_g = c.post("/api/themes/upload-asset", {
+            "id": "uploadtest", "kind": "image", "name": "bg.png", "data_b64": b64(PNG_1X1)})
+        fa = (r_f.get("asset") or {})
+        ga = (r_g.get("asset") or {})
+        up_dir = TEST_DATA / "themes" / "uploadtest" / "assets"
+        ck(checks, "upload_asset_font_and_image_ok",
+           st_us == 200 and st_f == 200 and r_f.get("ok") and st_g == 200 and r_g.get("ok")
+           and fa.get("kind") == "font" and ga.get("kind") == "image"
+           and up_dir.joinpath(fa.get("meta", {}).get("file", "x").split("/")[-1]).is_file()
+           and up_dir.joinpath(ga.get("meta", {}).get("file", "x").split("/")[-1]).is_file()
+           and fa.get("url") == "/theme-assets/uploadtest/%s" % fa.get("id")
+           and len((r_g.get("theme") or {}).get("assets", {})) == 2,
+           {"save": st_us, "font": [st_f, fa, r_f.get("errors")], "image": [st_g, ga, r_g.get("errors")]})
+        ref_theme = (r_g.get("theme") or {})
+        ref_theme["modes"]["light"]["font.ui"] = fa.get("id")
+        ref_theme["modes"]["light"]["image.wallpaperAsset"] = ga.get("id")
+        ref_theme["modes"]["light"]["image.headerAsset"] = ga.get("id")
+        ref_theme["modes"]["light"]["image.pageAsset"] = ga.get("id")
+        ref_theme["modes"]["light"]["image.logoAsset"] = ga.get("id")
+        st_rs, r_rs = c.post("/api/themes/save", {"theme": ref_theme})
+        st_css, css_u, _h_u = c.req("GET", (r_rs.get("css") or "/theme-css/" + "0" * 64 + ".css"))
+        css_u = css_u.decode("utf-8") if isinstance(css_u, bytes) else css_u
+        st_af, af, h_af = c.req("GET", fa.get("url", "/theme-assets/uploadtest/none"))
+        st_ag, ag, h_ag = c.req("GET", ga.get("url", "/theme-assets/uploadtest/none"))
+        ck(checks, "uploaded_assets_used_in_css_and_served",
+           st_rs == 200 and st_css == 200 and st_af == 200 and st_ag == 200
+           and "@font-face" in css_u and "BubbaThemeFont-" in css_u
+           and ('.topbar { background-image: url("/theme-assets/uploadtest/%s")' % ga.get("id")) in css_u
+           and ('.brand-mark { background-image: url("/theme-assets/uploadtest/%s")' % ga.get("id")) in css_u
+           and ('.brand-mark svg { display: none; }' in css_u)
+           and ("main { background-image: url(\"/theme-assets/uploadtest/%s\")" % ga.get("id")) in css_u
+           and h_af.get("content-type", "").startswith("font/woff2")
+           and h_ag.get("content-type", "").startswith("image/png")
+           and af == WOFF2_MIN + b"font-bytes" and ag == PNG_1X1,
+           {"save": st_rs, "css": st_css, "font": [st_af, h_af.get("content-type")], "img": [st_ag, h_ag.get("content-type")]})
+        bad_uploads = {}
+        cases = [
+            ("wrong_image_type", {"id": "uploadtest", "kind": "image", "name": "evil.exe", "data_b64": b64(b"MZ")}, 400),
+            ("svg_image", {"id": "uploadtest", "kind": "image", "name": "x.svg", "data_b64": b64(SVG_BYTES)}, 400),
+            ("font_wrong_ext", {"id": "uploadtest", "kind": "font", "name": "font.ttf", "data_b64": b64(WOFF2_MIN)}, 400),
+            ("font_bad_magic", {"id": "uploadtest", "kind": "font", "name": "font.woff2", "data_b64": b64(b"not a font at all")}, 400),
+            ("image_bad_magic", {"id": "uploadtest", "kind": "image", "name": "pic.png", "data_b64": b64(b"not a png")}, 400),
+            ("font_too_big", {"id": "uploadtest", "kind": "font", "name": "big.woff2", "data_b64": b64(b"wOF2" + b"\x00" * (ts.FONT_MAX + 1))}, 413),
+            ("bad_kind", {"id": "uploadtest", "kind": "exe", "name": "a.png", "data_b64": b64(PNG_1X1)}, 400),
+            ("bad_base64", {"id": "uploadtest", "kind": "image", "name": "a.png", "data_b64": "not base64!!"}, 400),
+            ("builtin_refused", {"id": "light", "kind": "image", "name": "a.png", "data_b64": b64(PNG_1X1)}, 400),
+            ("bad_name", {"id": "uploadtest", "kind": "image", "name": "<script>.png", "data_b64": b64(PNG_1X1)}, 400),
+            ("bad_id", {"id": "../escape", "kind": "image", "name": "a.png", "data_b64": b64(PNG_1X1)}, 400),
+        ]
+        for label, payload, want in cases:
+            st_x, r_x = c.post("/api/themes/upload-asset", payload)
+            msg = ((r_x.get("errors") or [{}])[0].get("message") if isinstance(r_x, dict) else "") or ""
+            bad_uploads[label] = {"status": st_x, "ok": r_x.get("ok") if isinstance(r_x, dict) else None, "message": msg}
+        ck(checks, "upload_asset_refused_plain_errors",
+           all(v["status"] in (400, 413) and v["ok"] is False and v["message"]
+               and "<" not in v["message"] for v in bad_uploads.values())
+           and bad_uploads["wrong_image_type"]["status"] == 400
+           and bad_uploads["svg_image"]["status"] == 400
+           and bad_uploads["font_too_big"]["status"] == 413
+           and "SVG" in bad_uploads["svg_image"]["message"]
+           and "WOFF2" in bad_uploads["font_bad_magic"]["message"]
+           and "too large" in bad_uploads["font_too_big"]["message"]
+           and "built-in" in bad_uploads["builtin_refused"]["message"].lower(),
+           bad_uploads)
+        files_after = sorted(p.name for p in up_dir.iterdir()) if up_dir.is_dir() else []
+        ck(checks, "upload_asset_refusals_leave_no_files",
+           len(files_after) == 2 and all(f.endswith((".woff2", ".png")) for f in files_after),
+           {"files": files_after})
+
+        # ---------- Pass 132b: browser folder import (files map) ----------
+        fm = base_theme("foldermap", "Folder Map")
+        fm["assets"] = {"pic": asset_meta("pic", "image", PNG_1X1)}
+        fm["modes"]["light"]["image.logoAsset"] = "pic"
+        fm_text = json.dumps(fm)
+        st_fm, r_fm = c.post("/api/themes/import", {"files": {
+            "theme.json": b64(fm_text.encode("utf-8")), "assets/pic.png": b64(PNG_1X1)}})
+        st_fmc, fm_css, _h_fmc = c.req("GET", (r_fm.get("css") or "/theme-css/" + "0" * 64 + ".css"))
+        fm_css = fm_css.decode("utf-8") if isinstance(fm_css, bytes) else fm_css
+        ck(checks, "import_files_map_folder_ok",
+           st_fm == 200 and r_fm.get("ok") and (r_fm.get("theme") or {}).get("id") == "foldermap"
+           and (TEST_DATA / "themes" / "foldermap" / "assets" / "pic.png").is_file()
+           and st_fmc == 200 and 'background-image: url("/theme-assets/foldermap/pic")' in fm_css,
+           {"status": st_fm, "errors": r_fm.get("errors") if isinstance(r_fm, dict) else r_fm})
+        fm_hostile = {}
+        fm_cases = [
+            ("climb", {"../evil.json": b64(b"{}")}),
+            ("svg_file", {"theme.json": b64(fm_text.encode("utf-8")), "assets/x.svg": b64(SVG_BYTES)}),
+            ("extra_file", {"theme.json": b64(fm_text.encode("utf-8")), "notes.txt": b64(b"x")}),
+            ("no_theme", {"assets/pic.png": b64(PNG_1X1)}),
+            ("empty", {}),
+            ("bad_b64", {"theme.json": "not base64!!"}),
+            ("not_a_map", ["theme.json"]),
+        ]
+        for label, payload in fm_cases:
+            st_x, r_x = c.post("/api/themes/import", {"files": payload})
+            fm_hostile[label] = {"status": st_x, "ok": r_x.get("ok") if isinstance(r_x, dict) else None}
+        ck(checks, "import_files_map_hostile_typed_4xx",
+           all(v["status"] == 400 and v["ok"] is False for v in fm_hostile.values()), fm_hostile)
+
         res["pass"] = bool(checks) and all(v is True for v in checks.values())
         log("checks: " + json.dumps(checks))
         log(f"THEME V2 RESULT: {'PASS' if res['pass'] else 'FAIL'}")
