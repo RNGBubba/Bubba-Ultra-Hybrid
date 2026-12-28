@@ -423,6 +423,32 @@ def main():
         ck(checks, "no_banned_names_in_new_public_text",
            not any(w.lower() in (html + market_js + css + json.dumps(shipped)).lower() for w in bn.BRAND_WORDS),
            None)
+        # Pass 139b: market.js must call only helpers that exist (loadMcpMarket once broke the console).
+        app_js_139b = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+
+        def _strip_js_139b(src):
+            src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+            src = re.sub(r"//[^\n]*", "", src)
+            src = re.sub(r"`(?:\\.|[^`\\])*`", '""', src, flags=re.S)
+            src = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+            src = re.sub(r"'(?:\\.|[^'\\])*'", "''", src)
+            return src
+
+        defined_139b = set(re.findall(r"function\s+([A-Za-z_$][\w$]*)\s*\(", market_js + "\n" + app_js_139b))
+        for src_139b in (market_js, app_js_139b):
+            defined_139b |= set(re.findall(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function|\()", src_139b))
+        called_139b = set(m.group(1) for m in re.finditer(r"(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(", _strip_js_139b(market_js)))
+        allowed_139b = {"if", "for", "while", "switch", "catch", "function", "return", "typeof", "new", "async",
+                        "await", "else", "of", "in", "String", "Number", "Boolean", "Array", "Object", "Set", "Map",
+                        "JSON", "encodeURIComponent", "decodeURIComponent", "parseInt", "parseFloat", "isNaN",
+                        "setTimeout", "clearTimeout", "setInterval", "clearInterval", "Promise", "Error",
+                        "URLSearchParams", "Date", "Math", "RegExp", "document", "window", "navigator", "localStorage"}
+        unknown_139b = sorted(n for n in called_139b if n not in defined_139b and n not in allowed_139b)
+        ck(checks, "market_js_calls_only_defined_helpers",
+           unknown_139b == [] and "loadMcpMarket" not in market_js
+           and "function mcpMarketLoad(" in market_js
+           and "await mcpMarketLoad('', {});" in market_js,
+           {"unknown": unknown_139b})
 
         # ---------- B. MCP marketplace module ----------
         DATA_MCP = TMP / "data_mcp"

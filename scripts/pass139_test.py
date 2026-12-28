@@ -405,9 +405,9 @@ def main():
                    and r.get("num", "").endswith(" tokens") and r.get("model") for r in urows)
            and bool(usage.get("screenshot")),
            usage)
-        # The one page error is pre-existing (market.js loadMcpMarket, also in the before JSON).
+        # Pass 139b: the old market.js loadMcpMarket page error is fixed, so allow none.
         ck(checks, "qa_after_no_new_page_errors",
-           [e for e in (qa.get("page_errors") or []) if "loadMcpMarket" not in str(e)] == [],
+           qa.get("page_errors") == [],
            qa.get("page_errors"))
     except Exception as e:
         import traceback

@@ -72,10 +72,10 @@ No redesign; all other text and controls stay as they were.
 - `scripts/coding_mission_test.py` first run failed one check (`resume_from_failed_runs_to_done`, Windows `WinError 5` rename in a temp file) and passed 46/46 on the immediate rerun; treated as a transient Windows temp-file lock, not a pass 139 regression.
 - `scripts/phase2_vault_check.py`: first run failed `report_line_refs` because pass 139 edits shifted 18 line references to `scripts/website_service.py` in old reports (`GamePlan/131b`, `131c`, `132a`, `132b`, `132c`); all 18 were re-pointed to the current lines and the rerun is **PASS** (also caught and fixed a forbidden personal name and drive-letter phrase in this report).
 - `scripts/no_hardcoded_pc_test.py`: pre-existing failure, not from this pass (`GamePlan/136-n7-n8-n11-fixes.md`, drive/path scan 3/4) - named as pre-existing.
-- QA console: one page error `ReferenceError: loadMcpMarket is not defined` appears in BOTH the before and after browser JSON (pre-existing in `website/market.js`); pass 139 added no new page errors.
+- QA console: one page error `ReferenceError: loadMcpMarket is not defined` appeared in BOTH the before and after browser JSON (pre-existing in `website/market.js`); pass 139 added no new page errors. Fixed in pass 139b: `marketInit()` now calls `mcpMarketLoad('', {})` and the refreshed after JSON has no page errors.
 
 ## Anything left / for the owner
 
 - The 0.5B test file (491,400,032 bytes) sits in `models/qwen2.5-0.5b-instruct-q4_k_m.gguf`; it is not committed and not registered in the site. Delete it if you do not want to keep it.
-- Pre-existing page error `loadMcpMarket is not defined` (marketplace script) is outside pass 139 and untouched.
+- Page error `loadMcpMarket is not defined` (marketplace script) was outside pass 139; fixed in pass 139b (`GamePlan/139b-mcp-market-fix.md`).
 - The FreeDive helper service on port 8090 is running after the standard stack restart (idle, consent off, no model); the live stack is otherwise as found: website 8089 and llama-swap 8080 healthy, shipped config, `/running` empty.

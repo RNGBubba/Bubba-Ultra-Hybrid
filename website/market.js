@@ -555,7 +555,7 @@ function initSkillsMarket() {
 async function marketInit() {
   initMcpMarket();
   initSkillsMarket();
-  await loadMcpMarket('', {});
+  await mcpMarketLoad('', {});
   await loadMcpComputer();
   await loadSkillsCatalogue('');
 }
