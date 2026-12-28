@@ -24,7 +24,7 @@ class Voice:
     """Speech to text for the talk button and the hold-to-talk shortcut.
 
     Local (the default) runs the brain's on-device models
-    (freedive.audio.local_speech): nothing leaves the PC. OpenAI sends the
+    (freedive.audio.local_speech): nothing leaves the PC. the cloud API vendor sends the
     recording to its transcription API with the saved key."""
 
     def __init__(self, on_change):
@@ -47,7 +47,7 @@ class Voice:
         runtime = bool(ls and ls.runtime_available())
         installed = bool(runtime and ls.installed(settings.voice_model))
         if settings.voice_engine == "openai":
-            ready, why = bool(keys.get("OPENAI_API_KEY")), tr("Falta a chave da OpenAI (Configurações, ChatGPT com o CLI desligado).")
+            ready, why = bool(keys.get("OPENAI_API_KEY")), tr("Falta a chave da the cloud API vendor (Configurações, Cloud plan A com o CLI desligado).")
         elif not runtime:
             ready, why = False, tr("A voz local não está instalada. Rode o instalador do FreeDive de novo.")
         elif not installed:
@@ -106,7 +106,7 @@ class Voice:
         if settings.voice_engine == "openai":
             key = keys.get("OPENAI_API_KEY")
             if not key:
-                raise core.RequestError(tr("Falta a chave da OpenAI para a voz."))
+                raise core.RequestError(tr("Falta a chave da the cloud API vendor para a voz."))
             from freedive.audio.stt import OpenAITranscription
 
             stt = OpenAITranscription(core.OPENAI_STT_MODEL, key, "https://api.openai.com/v1", "openai", language)

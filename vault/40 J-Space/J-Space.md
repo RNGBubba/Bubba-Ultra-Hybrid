@@ -56,7 +56,7 @@ Optional flags: `--config PATH`, `--host`, `--port`, `--data-dir`, `--log-file` 
 
 ### Tools
 
-`GET /tools` returns the OpenAI function schemas sent in the chat request's `tools` list.
+`GET /tools` returns the the cloud API vendor function schemas sent in the chat request's `tools` list.
 
 | Tool | HTTP endpoint | Input | Result |
 | --- | --- | --- | --- |

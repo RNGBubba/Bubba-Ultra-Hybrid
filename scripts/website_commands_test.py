@@ -3,7 +3,7 @@
 
 Starts the real website handler in-process on a free temp port outside 8080-8089
 with a temp data folder, fake memory / graph / J-Space services, a fake llama-swap
-model server and a fake OpenAI-compatible endpoint server. Live services are never
+model server and a fake chat-completions compatible endpoint server. Live services are never
 called. All temp files live under tmp/ and are
 removed at the end.
 
@@ -20,7 +20,7 @@ Checks:
   - project picker link: chat links to a project (file tools, BUBBA.md, memory namespace
     project:<id>, change log, approval mode) and the link saves and reopens;
   - endpoints: fetch GET /v1/models list, save with key masked (never shown back, never
-    logged), edit keeps key, model list grouped values, fake OpenAI-compatible call from
+    logged), edit keeps key, model list grouped values, fake chat-completions compatible call from
     02 Chat and coding chat, reasoning Low/Ultra applied, Bubba falls back to Ultra with
     a plain note unless the endpoint is our own front door on loopback, remove endpoint;
   - composer row markers in the page for both tabs and the endpoint form on 04 Models.
@@ -773,7 +773,7 @@ def main():
            secret not in json.dumps(ep_list) and secret not in json.dumps(ep_saved)
            and secret not in json.dumps(hist3) and secret not in html and secret not in app_js)
 
-        # Fake OpenAI-compatible call from 02 Chat with Low reasoning.
+        # Fake chat-completions compatible call from 02 Chat with Low reasoning.
         FakeOpenAI.calls = []
         tier_low = cw.thinking_tier("low")
         st_ec, rep_ep = c.post("/api/chat", {"message": "Hello remote endpoint.", "tool": "none",

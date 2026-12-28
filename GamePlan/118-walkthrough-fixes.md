@@ -8,7 +8,7 @@
 
 ## Decisions where the fix needed a choice
 
-- **Rule 4 (item 1) — revised scope applied.** Removed the one chat-model product name from public text: the Benchmarks judge placeholder `gpt-5-mini` is now `e.g. bubba-9b`. Kept the names the revised rule allows and a user needs: base model families (Qwen3.5-*, Qwen3-4B-2507, Ornith-1.5-9B), model files (GGUF), local server programs (Ollama, LM Studio, llama.cpp, vLLM, llama-swap), the model hub (Hugging Face) and the code host (GitHub), plus the "OpenAI-compatible" API format label that describes how to point an endpoint at the site. Grepped `website/` for other AI vendors' chat and coding tool names: none remain.
+- **Rule 4 (item 1) — revised scope applied.** Removed the one chat-model product name from public text: the Benchmarks judge placeholder `gpt-5-mini` is now `e.g. bubba-9b`. Kept the names the revised rule allows and a user needs: base model families (Qwen3.5-*, Qwen3-4B-2507, Ornith-1.5-9B), model files (GGUF), local server programs (Ollama, LM Studio, llama.cpp, vLLM, llama-swap), the model hub (Hugging Face) and the code host (GitHub), plus the "chat-completions compatible" API format label that describes how to point an endpoint at the site. Grepped `website/` for other AI vendors' chat and coding tool names: none remain.
 - **Item 11 — plain refusal before anything is written.** New project checks the built-in and owner do-not-touch rules on the parent folder and the target folder before `os.mkdir` and before writing `BUBBA.md` or a project record. Refusal text: "This folder is protected (do-not-touch rule DEF-APPDATA). Pick another parent folder." It shows inline in the New project dialog and the dialog stays open. Open folder gets the same check, so a protected folder cannot become a dead project either.
 - **Item 4 — unknown slash command.** Enter on `/doesnotexist` with no matching command now sends the text as a plain chat message and closes the command menu, instead of doing nothing.
 - **Item 6 — helper models.** `bubba-slot` and `bubba-slot-256k` (Drafter slot, Slot router) stay on the Models page but no longer appear in the Chat, Coding or Agent model pickers; they are not chat picks.
@@ -23,7 +23,7 @@
 
 | # | Severity | Item | Result | What changed |
 | --- | --- | --- | --- | --- |
-| 1 | major | Public text names other vendors/products | **Fixed (revised rule 4)** | Removed `gpt-5-mini` placeholder; kept the allowed model families, local server programs, model hub, code host and OpenAI-compatible format label; banned chat/coding tool names grep clean. |
+| 1 | major | Public text names other vendors/products | **Fixed (revised rule 4)** | Removed `gpt-5-mini` placeholder; kept the allowed model families, local server programs, model hub, code host and chat-completions compatible format label; banned chat/coding tool names grep clean. |
 | 2 | minor | Developer words in public footnotes | **Fixed** | Chat, Coding, Models, Fine-tuner and Benchmarks footnotes now lead with one plain sentence; the technical detail sits in a folded "More details" block. |
 | 3 | observation | No Data tab | **Not counted / no change** | Observation only, not a defect in 113's counts. |
 | 4 | minor | Unknown slash command + Enter does nothing | **Fixed** | Enter with no matching command sends the text as a plain message and closes the menu. |

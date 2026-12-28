@@ -2,7 +2,7 @@
 the screen; its function calls become FreeDive line commands.
 
     mic PCM ──────────────┐
-    screen frames (≤fps) ─┼─> LiveBackend (Gemini Live / OpenAI Realtime / Qwen)
+    screen frames (≤fps) ─┼─> LiveBackend (Gemini Live / realtime voice / Qwen)
                           │         │ tool calls          │ transcripts, audio
                           │         v                     v
                           │   act / find / check / say / task   -> client bubble, speaker

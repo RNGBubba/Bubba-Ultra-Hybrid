@@ -64,7 +64,7 @@ Every downloaded `train.jsonl` was checked for exact duplicate text and empty te
 ## 5. New converters in `scripts\trainer_data.py` (existing kinds unchanged)
 
 - `--kind tool-chat`: rows `{"query", "tools", "answers"}` (tools and answers can be JSON strings or lists) become text with a `TOOLS:` block, `USER:` and `ASSISTANT TOOL CALLS:`. Duplicate and empty rows are skipped and counted in the note.
-- `--kind chat-messages`: rows `{"messages": [...]}` (OpenAI roles `system`, `user`, `assistant`, `tool`, optional `tool_calls`) become a plain role transcript with `TOOL_CALLS:` lines. Used for memory notes and agent trajectories.
+- `--kind chat-messages`: rows `{"messages": [...]}` (the cloud API vendor roles `system`, `user`, `assistant`, `tool`, optional `tool_calls`) become a plain role transcript with `TOOL_CALLS:` lines. Used for memory notes and agent trajectories.
 - `--kind commit-edit`: rows with `old_file`, `new_file`, `old_contents`, `new_contents`, `subject` or `message` become a `TASK:` + `CURRENT CODE:` + `UPDATED CODE:` text. Duplicate edits, rows over `--max-chars` (default 12,000) and no-change rows are skipped and counted.
 - `--kind subagent-pair`: rows `{"brief", "report"}` become `DELEGATED TASK:` + `SUB-AGENT REPORT:` text.
 - `--kind reasoning-cot`: rows with `question`, `solution`, `deepseek_thinking_trajectory` and `deepseek_attempt` become `QUESTION:` + `REASONING:` + `RESPONSE:` + `FINAL ANSWER:` text.

@@ -1,7 +1,7 @@
 """Pluggable speech-to-text. Specs:
 
-  openai:<model>          OpenAI /v1/audio/transcriptions (e.g. gpt-4o-mini-transcribe)
-  groq:<model>            any OpenAI-compatible transcription endpoint via base_urls
+  openai:<model>          the cloud API vendor /v1/audio/transcriptions (e.g. gpt-4o-mini-transcribe)
+  groq:<model>            any chat-completions compatible transcription endpoint via base_urls
   gemini:<model>          Google Gemini generateContent with inline WAV audio
   whisper-local[:<model>] a Whisper server on this Mac (whisper.cpp or faster-whisper),
                           loopback only: the audio never leaves the machine (README: Voice that stays on your Mac)
@@ -79,7 +79,7 @@ def language_name(code: str | None) -> str:
     return LANGUAGES.get(base, base)
 
 
-VENDOR_LABELS = {"openai": "OpenAI", "groq": "Groq", "deepseek": "DeepSeek", "gemini": "Gemini"}
+VENDOR_LABELS = {"openai": "the cloud API vendor", "groq": "Groq", "deepseek": "DeepSeek", "gemini": "Gemini"}
 
 
 class MissingSTTKey(RuntimeError):
@@ -115,7 +115,7 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
     return buf.getvalue()
 
 
-# Local OpenAI-compatible servers (LiteLLM, vLLM, faster-whisper-server, ...)
+# Local chat-completions compatible servers (LiteLLM, vLLM, faster-whisper-server, ...)
 # often run without a key, like the openai-compatible planner provider.
 KEYLESS_VENDORS = {"openai-compatible"}
 
@@ -244,7 +244,7 @@ def loopback_url(url: str) -> str:
 
 
 class LocalWhisper(OpenAITranscription):
-    """OpenAI-compatible transcription on a Whisper server bound to loopback.
+    """chat-completions compatible transcription on a Whisper server bound to loopback.
 
     Audio stays on this Mac: the URL must be 127.0.0.1 or ::1, redirects are
     refused (never followed), proxy settings from the environment are ignored

@@ -208,7 +208,7 @@ PLAIN_CODE_IS_SCORE = "The code score is the score. The judge is a second opinio
 JUDGE_METHODS = {
     "local_model": ("Local model (a llama-swap model id; loaded only after the suite run finished, "
                     "with the main model unloaded first)"),
-    "endpoint": ("OpenAI-compatible endpoint (base URL, model name and optional key; "
+    "endpoint": ("chat-completions compatible endpoint (base URL, model name and optional key; "
                  "no local model and no local GPU memory used)"),
 }
 

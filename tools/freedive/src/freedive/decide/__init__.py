@@ -2,7 +2,7 @@
 
 Specs:
   local                          offline heuristics (default, no network)
-  openai:gpt-6-luna              OpenAI Decisions API
+  openai:gpt-6-luna              the cloud API vendor Decisions API
   structured:<provider spec>     JSON answers from any provider, e.g.
                                  structured:openrouter:google/gemini-2.5-flash
   jev[:<model>]                  TypeSafe Jev (optional)

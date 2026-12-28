@@ -1,4 +1,4 @@
-"""Stream text commands from the OpenAI Responses SSE endpoint."""
+"""Stream text commands from the the cloud API vendor Responses SSE endpoint."""
 
 import base64
 import json
@@ -50,7 +50,7 @@ class OpenAIResponses:
             body["tools"] = [{"type": "function", **asdict(t)} for t in tools]
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
-            raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
+            raise ProviderError("no compatible API key (set OPENAI_API_KEY)")
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream(
                 "POST",
@@ -94,7 +94,7 @@ class OpenAIResponses:
                         "response.incomplete",
                         "response.refusal.done",
                     ):
-                        raise ProviderError(f"OpenAI Responses: {kind}" + _event_reason(event))
+                        raise ProviderError(f"the cloud API vendor Responses: {kind}" + _event_reason(event))
                 if not saw_event:
                     kind = response.headers.get("content-type", "").split(";")[0] or "no content type"
                     raise ProviderError(f"{host} sent no stream events (reply type {kind})")

@@ -94,7 +94,7 @@ HEADER = struct.Struct(">BdI")
 ACTION_TIMES_KEPT = 200
 MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
-# Planners with a local process to start before the first request (Codex's
+# Planners with a local process to start before the first request (Cloud plan A CLI's
 # app-server). HTTP providers already reuse one pooled connection.
 WARM_VENDORS = {"chatgpt", "codex"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
@@ -465,7 +465,7 @@ class Session:
 
     async def warm_provider(self):
         """Get the configured planner ready while the user is still speaking:
-        for Codex, start its app-server now (shared, so a request that comes
+        for Cloud plan A CLI, start its app-server now (shared, so a request that comes
         first waits for this start instead of a second one). Only that local
         process starts; nothing about the screen is sent. Any failure is left
         for the first request to report, as before."""

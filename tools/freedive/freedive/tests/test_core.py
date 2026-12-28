@@ -55,7 +55,7 @@ def test_missing_key_and_decider():
     assert core.missing_key(core.Settings(provider="ollama"), {}) is None
     assert core.decider_for({}) == "local"
     assert core.decider_for({"OPENAI_API_KEY": "k"}) == "openai:gpt-6-luna"
-    # A model on the PC, or the Demo: the safety check stays offline even with OpenAI's key saved.
+    # A model on the PC, or the Demo: the safety check stays offline even with the cloud API vendor's key saved.
     for local in ("ollama", "demo"):
         assert core.decider_for({"OPENAI_API_KEY": "k"}, local) == "local"
         cmd = core.brain_command("py", core.Settings(provider=local), {"OPENAI_API_KEY": "k"}, 1, "runs")
@@ -183,13 +183,13 @@ def test_read_new_events_keeps_partial_lines(tmp_path):
 def test_chatgpt_sign_in_provider():
     s = core.Settings(provider="chatgpt")
     assert s.model_spec() == "chatgpt:" and core.missing_key(s, {}) is None
-    assert core.model_label(s) == "ChatGPT · CLI · modelo padrão"
+    assert core.model_label(s) == "Cloud plan A · CLI · modelo padrão"
     s.model = "gpt-6.1-terra"
     assert s.model_spec() == "chatgpt:gpt-6.1-terra"
     assert core.account_problem("chatgpt", {"codex": "signed-in"}) is None
     assert "não está logado" in core.account_problem("chatgpt", {"codex": "signed-out"})
     assert core.account_problem("claude-code", {"claude": "signed-in"}) is None
-    assert "Claude Code não foi encontrado" in core.account_problem("claude-code", {"codex": "signed-in"})
+    assert "Cloud plan B CLI não foi encontrado" in core.account_problem("claude-code", {"codex": "signed-in"})
     assert core.Settings(provider="claude-code").model_spec() == "claude-code:sonnet"
     assert core.default_provider({"claude": "signed-in"}, {}) == "claude-code"
     assert "não foi encontrado" in core.account_problem("chatgpt", {})
@@ -596,7 +596,7 @@ def test_the_other_plan_only_when_it_is_signed_in():
 def test_fallback_and_shield_show_as_steps():
     steps = core.steps_from_events([{"type": "fallback", "was": "claude-code:sonnet", "now": "chatgpt:"},
                                     {"type": "shield", "covered": {"cpf": 1, "card": 1}}])
-    assert steps[0] == ("act", "O limite do Claude acabou: continuei pelo ChatGPT")
+    assert steps[0] == ("act", "O limite do Cloud plan B acabou: continuei pelo Cloud plan A")
     assert steps[1][0] == "look" and "CPF" in steps[1][1] and "cartão" in steps[1][1]
 
 

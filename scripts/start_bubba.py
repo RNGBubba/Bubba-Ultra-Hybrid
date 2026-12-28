@@ -186,14 +186,86 @@ def _missing_entry(label, p):
     return f"{label}: {p}"
 
 
-def missing_files():
-    """Check the tool files and every model file named in the config files."""
+# Every DLL tracked in Git LFS (54 files). A ZIP download or a clone without
+# Git LFS has small pointer files here; llama-swap would start but no model
+# could load, so the launcher refuses them before any service starts.
+LFS_DLL_FILES = (
+    "freedive/vendor/python/libcrypto-3.dll",
+    "freedive/vendor/python/libffi-8.dll",
+    "freedive/vendor/python/libssl-3.dll",
+    "freedive/vendor/python/python3.dll",
+    "freedive/vendor/python/python312.dll",
+    "freedive/vendor/python/sqlite3.dll",
+    "freedive/vendor/python/vcruntime140.dll",
+    "freedive/vendor/python/vcruntime140_1.dll",
+    "freedive/vendor/venv/Lib/site-packages/isapi/PyISAPI_loader.dll",
+    "freedive/vendor/venv/Lib/site-packages/pythonwin/scintilla.dll",
+    "freedive/vendor/venv/Lib/site-packages/pywin32_system32/pythoncom312.dll",
+    "freedive/vendor/venv/Lib/site-packages/pywin32_system32/pywintypes312.dll",
+    "freedive/vendor/venv/Lib/site-packages/win32/perfmondata.dll",
+    "freedive/vendor/venv/libcrypto-3.dll",
+    "freedive/vendor/venv/libffi-8.dll",
+    "freedive/vendor/venv/libssl-3.dll",
+    "freedive/vendor/venv/python3.dll",
+    "freedive/vendor/venv/python312.dll",
+    "freedive/vendor/venv/sqlite3.dll",
+    "freedive/vendor/venv/vcruntime140.dll",
+    "freedive/vendor/venv/vcruntime140_1.dll",
+    "llama.cpp/b13435/cublas64_13.dll",
+    "llama.cpp/b13435/cublasLt64_13.dll",
+    "llama.cpp/b13435/cudart64_13.dll",
+    "llama.cpp/b13435/ggml-base.dll",
+    "llama.cpp/b13435/ggml-cpu-alderlake.dll",
+    "llama.cpp/b13435/ggml-cpu-cannonlake.dll",
+    "llama.cpp/b13435/ggml-cpu-cascadelake.dll",
+    "llama.cpp/b13435/ggml-cpu-cooperlake.dll",
+    "llama.cpp/b13435/ggml-cpu-haswell.dll",
+    "llama.cpp/b13435/ggml-cpu-icelake.dll",
+    "llama.cpp/b13435/ggml-cpu-ivybridge.dll",
+    "llama.cpp/b13435/ggml-cpu-piledriver.dll",
+    "llama.cpp/b13435/ggml-cpu-sandybridge.dll",
+    "llama.cpp/b13435/ggml-cpu-sapphirerapids.dll",
+    "llama.cpp/b13435/ggml-cpu-skylakex.dll",
+    "llama.cpp/b13435/ggml-cpu-sse42.dll",
+    "llama.cpp/b13435/ggml-cpu-x64.dll",
+    "llama.cpp/b13435/ggml-cpu-zen4.dll",
+    "llama.cpp/b13435/ggml-cuda.dll",
+    "llama.cpp/b13435/ggml-rpc.dll",
+    "llama.cpp/b13435/ggml.dll",
+    "llama.cpp/b13435/libomp.dll",
+    "llama.cpp/b13435/llama-batched-bench-impl.dll",
+    "llama.cpp/b13435/llama-bench-impl.dll",
+    "llama.cpp/b13435/llama-cli-impl.dll",
+    "llama.cpp/b13435/llama-common.dll",
+    "llama.cpp/b13435/llama-completion-impl.dll",
+    "llama.cpp/b13435/llama-fit-params-impl.dll",
+    "llama.cpp/b13435/llama-perplexity-impl.dll",
+    "llama.cpp/b13435/llama-quantize-impl.dll",
+    "llama.cpp/b13435/llama-server-impl.dll",
+    "llama.cpp/b13435/llama.dll",
+    "llama.cpp/b13435/mtmd.dll",
+)
+
+
+def tool_files_missing():
+    """Check the tool programs and every LFS-tracked DLL (real file, not a pointer)."""
     missing = []
     for label, p in (("llama-server.exe", DIRS["tools"] / "llama.cpp/b13435/llama-server.exe"),
                      ("llama-swap.exe", DIRS["tools"] / "llama-swap/v284/llama-swap.exe")):
         entry = _missing_entry(label, p)
         if entry:
             missing.append(entry)
+    for rel in LFS_DLL_FILES:
+        p = DIRS["tools"] / rel
+        entry = _missing_entry("tool library", p)
+        if entry:
+            missing.append(entry)
+    return missing
+
+
+def model_files_missing():
+    """Check every model file named in the config files (a warning, not a block)."""
+    missing = []
     try:
         drafter = json.loads((bp.CONFIG / "drafter.json").read_text(encoding="utf-8"))
         key = (drafter.get("drafter") or {}).get("model")
@@ -234,22 +306,34 @@ def missing_files():
     return missing
 
 
+def missing_files():
+    """All tool and model file problems combined (kept for tests and callers)."""
+    return tool_files_missing() + model_files_missing()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Start the BubbaAI local stack and open the website.")
     ap.add_argument("--no-browser", action="store_true",
                     help="do not open the website in the default browser (the address is still printed)")
     args = ap.parse_args(argv)
-    missing = missing_files()
-    if missing:
-        lfs_any = any("Git LFS pointer file" in item for item in missing)
+    tool_missing = tool_files_missing()
+    if tool_missing:
+        lfs_any = any("Git LFS pointer file" in item for item in tool_missing)
         if lfs_any:
-            print("[FAIL] some required files are Git LFS pointer files, not the real files. "
-                  "Run `git lfs install` and clone again, or use the release archives in START.md.")
+            print("[FAIL] some required tool files are Git LFS pointer files, not the real files. "
+                  "Fetch Git LFS with `git lfs install` and clone again, or use the release download "
+                  "(the release archives listed in START.md).")
         else:
-            print("[FAIL] required files are missing. Put the model files in the models folder (see START.md):")
-        for item in missing:
+            print("[FAIL] required tool files are missing. Restore the tools folder (see START.md):")
+        for item in tool_missing:
             print("  - " + item)
         return 1
+    model_missing = model_files_missing()
+    if model_missing:
+        print("[note] model files are missing. The site still starts so you can open Add Model or Settings. "
+              "Run download-bubba.cmd, or add your own GGUF in the Model list.")
+        for item in model_missing:
+            print("  - " + item)
     if not CONFIG.is_file():
         print(f"[FAIL] llama-swap config not found: {CONFIG}. Run once before the first start: "
               "python -B scripts/phase3_slot_config.py")

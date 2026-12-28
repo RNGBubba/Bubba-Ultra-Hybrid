@@ -2,7 +2,7 @@
 
 Runs each CLI's own status command, all at once, each with its own
 deadline: `codex login status`, `claude auth status`, `agy login --status`.
-Same boundary as the ChatGPT plan provider (providers/chatgpt.py):
+Same boundary as the Cloud plan A provider (providers/chatgpt.py):
 
 - The CLI is found in the usual install folders, then absolute PATH folders
   (never empty, relative or current-folder entries), and run only if
@@ -12,9 +12,9 @@ Same boundary as the ChatGPT plan provider (providers/chatgpt.py):
   tokens; the CLI keeps its own state. The output is reduced to a category and
   dropped (it can hold an email address or a masked key).
 
-Only a ChatGPT sign-in can be used as a model today (`chatgpt:`). Anthropic's
-terms do not let other apps route requests through a Claude Free, Pro, Max or
-Ultra plan, so a signed-in Claude Code leads to an Anthropic API key instead.
+Only a Cloud plan A sign-in can be used as a model today (`chatgpt:`). the model vendor's
+terms do not let other apps route requests through a Cloud plan B Free, Pro, Max or
+Ultra plan, so a signed-in Cloud plan B CLI leads to an the model vendor API key instead.
 There is no Antigravity route yet. Kept in step with
 app/Sources/FreeDiveCore/AgentAccounts.swift.
 """
@@ -86,13 +86,13 @@ class AgentCLI:
 
 
 CLIS = (
-    AgentCLI("codex", "codex", ("login", "status"), "ChatGPT", "provider chatgpt: (no API key)", _classify_codex),
+    AgentCLI("codex", "codex", ("login", "status"), "Cloud plan A", "provider chatgpt: (no API key)", _classify_codex),
     AgentCLI(
         "claude",
         "claude",
         ("auth", "status"),
-        "Claude",
-        "provider claude-code: (your own Claude Code CLI; check Anthropic's terms for your plan)",
+        "Cloud plan B",
+        "provider claude-code: (your own Cloud plan B CLI; check the model vendor's terms for your plan)",
         _classify_claude,
     ),
     AgentCLI(

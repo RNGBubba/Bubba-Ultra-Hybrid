@@ -105,7 +105,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Per-app notes go into the planner prompt: a user who turned them off
         # keeps them off whatever a cloned repo says.
         "app_notes",
-        # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
+        # Sent as-is to chat-completions compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
     }
@@ -236,7 +236,7 @@ class Config:
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
 
-    # ChatGPT plan (provider "chatgpt:"): runs the user's own Codex CLI. Off
+    # Cloud plan A (provider "chatgpt:"): runs the user's own Cloud plan A CLI. Off
     # unless that provider is picked. "" = find a trusted `codex` in the usual
     # install folders, then absolute PATH folders; else an absolute path. Never
     # installed or downloaded by FreeDive, and never set by ./freedive.toml.
@@ -247,7 +247,7 @@ class Config:
     # answer with command lines fast. [ollama] think = true keeps it on for
     # every model; think = ["qwen3-vl:8b"] keeps it on for those models only.
     ollama: dict[str, Any] = field(default_factory=dict)
-    # OpenAI-compatible servers (openai-compatible, lmstudio, vllm, and
+    # chat-completions compatible servers (openai-compatible, lmstudio, vllm, and
     # ollama with thinking kept on): sent as `reasoning_effort` when set, e.g.
     # "none" to turn thinking off on a server that thinks by default. "" =
     # not sent. OpenRouter, DeepSeek and Vercel never send it.

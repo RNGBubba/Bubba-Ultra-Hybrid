@@ -4363,7 +4363,7 @@ def pb88_guard_optional_judge_unit_checks(checks):
         and dg.PLAIN_CODE_IS_SCORE == "The code score is the score. The judge is a second opinion."
         and "local_model" in dg.JUDGE_METHODS and "endpoint" in dg.JUDGE_METHODS
         and "Local model" in dg.JUDGE_METHODS["local_model"]
-        and "OpenAI-compatible endpoint" in dg.JUDGE_METHODS["endpoint"]
+        and "chat-completions compatible endpoint" in dg.JUDGE_METHODS["endpoint"]
         and "no local model" in dg.JUDGE_METHODS["endpoint"]
         and isinstance(msgs, list) and len(msgs) == 2 and msgs[0]["role"] == "system"
         and it0["prompt"][:50] in msgs[1]["content"]

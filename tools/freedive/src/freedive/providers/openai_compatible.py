@@ -1,4 +1,4 @@
-"""OpenAI-compatible Chat Completions streaming: Ollama, LM Studio, vLLM, any
+"""chat-completions compatible Chat Completions streaming: Ollama, LM Studio, vLLM, any
 server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 
 from __future__ import annotations

@@ -76,7 +76,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
         ),
         r"\1" + MARK,
     ),
-    # OpenAI, OpenRouter, Anthropic, DashScope style: sk-..., sk-or-v1-..., sk-ant-...
+    # the cloud API vendor, OpenRouter, the model vendor, DashScope style: sk-..., sk-or-v1-..., sk-ant-...
     (re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"), MARK),
     # Vercel AI Gateway keys
     (re.compile(r"\bvck_[A-Za-z0-9_\-]{16,}"), MARK),

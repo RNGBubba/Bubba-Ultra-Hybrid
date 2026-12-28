@@ -73,6 +73,8 @@ Read in this order:
   - [[Skills]]
   - [[MCP Tool Servers]]
   - [[Built-in Browser]]
+  - [[Bubba Modes and Stop]]
+  - [[Models and Endpoints]]
 - `70 Tests and benchmarks\`
   - [[Benchmarks]]
   - [[Llama.cpp Pre-flight]]

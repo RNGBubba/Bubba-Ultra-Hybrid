@@ -34,7 +34,7 @@
 FreeDive is a voice and screen agent for Windows 10 and 11, and for Linux (beta). Press **Ctrl+Space**, say or type
 what you want, and it looks at the screen, plans the steps and does them: in one app without
 touching your mouse, or on the whole screen with a companion that dives to each spot before it
-clicks. It runs on **the ChatGPT or Claude plan you already pay for**, through the Codex or Claude
+clicks. It runs on **the Cloud plan A or Cloud plan B you already pay for**, through the Cloud plan A CLI or Cloud plan B
 Code CLI signed in on your PC, so no API key is needed. Speech is turned into text on your PC.
 
 ## Install
@@ -107,8 +107,8 @@ For Wayland screen capture, install `libpipewire-0.3-dev` and `clang` before it.
 How it differs from Windows:
 
 - **The window** opens in Chromium, Chrome, Edge or Brave (app mode).
-- **Keys** go to the desktop keyring (GNOME Keyring, KWallet). Without one, use your ChatGPT or
-  Claude plan, or Ollama.
+- **Keys** go to the desktop keyring (GNOME Keyring, KWallet). Without one, use your Cloud plan A or
+  Cloud plan B, or Ollama.
 - **Ctrl+Space** brings FreeDive's window forward on X11. Wayland does not let apps take the
   keyboard, so there the shortcut (a GNOME custom shortcut FreeDive creates) turns on the voice,
   and **Ctrl+Shift+Space** does the same everywhere. On KDE Wayland, make a shortcut to
@@ -119,8 +119,8 @@ How it differs from Windows:
 - **The review pause** (cancel by touching the mouse) runs where the desktop reports input idle
   time: X11 and GNOME. Elsewhere every question waits for your answer in the window.
 
-**First run.** FreeDive looks for a signed-in Codex CLI (your ChatGPT plan), then Claude Code
-(your Claude plan), then a saved key; with none of them it starts on **Demo**, a scripted model
+**First run.** FreeDive looks for a signed-in Cloud plan A CLI (your Cloud plan A), then Cloud plan B CLI
+(your Cloud plan B), then a saved key; with none of them it starts on **Demo**, a scripted model
 that needs no key and no network. Change it any time in Settings (the gear).
 
 ## Why FreeDive
@@ -132,7 +132,7 @@ that needs no key and no network. Change it any time in Settings (the gear).
 - **Privacy shield.** Before the screen goes to the AI, FreeDive covers ID numbers (CPF, CNPJ),
   card numbers, security codes and account balances, on your PC, with Windows' own text
   recognition (about 20 ms a frame) or, on Linux, Tesseract (`sudo apt install tesseract-ocr`). The model is told the boxes are FreeDive's and works around them.
-- **Both plans, no key.** It runs on the ChatGPT or Claude plan you already pay for. With both
+- **Both plans, no key.** It runs on the Cloud plan A or Cloud plan B you already pay for. With both
   signed in, when one hits its usage limit mid-request, the other goes on with the same step.
 - **Instant.** Common commands ("rola pra baixo", "nova aba", "abre o Chrome") run in half a
   second with no model. See [Instant commands](#instant-commands).
@@ -152,7 +152,7 @@ flowchart LR
     V --> R[Request<br/>+ the conversation<br/>+ your notes]
     B --> R
     R --> P[The brain<br/>plans one command per line]
-    P -->|your ChatGPT or Claude plan,<br/>or an API key| M[(Model)]
+    P -->|your Cloud plan A or Cloud plan B,<br/>or an API key| M[(Model)]
     P --> G[Safety gate<br/>review, confirmation]
     G --> C[Windows client<br/>UI Automation, SendInput]
     C --> S[Your apps]
@@ -176,8 +176,8 @@ flowchart LR
   doing, in the language of a dive: bubbles while it listens, water while it thinks, a dive to
   each spot before the click, a splash on it. Your pointer goes back where you left it. See
   [The companion](#the-companion).
-- **Your plan, no key.** ChatGPT through the Codex CLI or Claude through Claude Code, each locked
-  down to returning command lines. API keys work too: OpenAI, Anthropic, Google Gemini,
+- **Your plan, no key.** Cloud plan A through the Cloud plan A CLI or Cloud plan B through Cloud plan B CLI, each locked
+  down to returning command lines. API keys work too: the cloud API vendor, the model vendor, Google Gemini,
   OpenRouter, and Ollama on your PC. See [Models](#models).
 - **Voice that stays on your PC.** Parakeet v3 (multilingual) or Whisper small run locally; nothing
   is sent. Talk in the room that is not meant for FreeDive is dropped.
@@ -195,7 +195,7 @@ flowchart LR
   one you pick in Settings. You can ask in any language either way.
 - **Memory.** "Remember that I use Chrome" becomes a note, kept on your PC, sent as context.
 - **Live mode.** Always listening: on your plan (each sentence becomes a request), or with Gemini
-  Live or OpenAI Realtime and a key.
+  Live or realtime voice and a key.
 - **Keys stay safe.** In Windows Credential Manager, encrypted by Windows; the window only ever
   shows a SHA-256 fingerprint, once.
 
@@ -317,41 +317,41 @@ In every mode, **Esc twice** within one second stops everything.
 
 ## Models
 
-Each AI is one line in Settings. ChatGPT and Claude have a **CLI** switch:
+Each AI is one line in Settings. Cloud plan A and Cloud plan B have a **CLI** switch:
 
 | Choice | Uses | Needs |
 |---|---|---|
-| ChatGPT · CLI | your ChatGPT plan through the Codex CLI, locked down (no shell, apps, web search or MCP servers, read-only, ephemeral) | `codex login` once |
-| Claude · CLI | your Claude plan through Claude Code, headless and locked down (no tools, MCP servers, hooks or saved session) | `claude` signed in once |
-| ChatGPT · API, Claude · API | the OpenAI or Anthropic API | an API key |
+| Cloud plan A · CLI | your Cloud plan A through the Cloud plan A CLI, locked down (no shell, apps, web search or MCP servers, read-only, ephemeral) | sign in once |
+| Cloud plan B · CLI | your Cloud plan B through Cloud plan B CLI, headless and locked down (no tools, MCP servers, hooks or saved session) | sign in once |
+| Cloud API A, Cloud API B | the the cloud API vendor or the model vendor API | an API key |
 | Google Gemini, OpenRouter | their APIs | an API key |
 | Ollama | a model on your PC (`qwen3-vl` by default) | Ollama running |
 | Demo | a scripted model, offline | nothing |
 
-The CLI routes let you choose the model (for Claude: Sonnet, Opus, Haiku, Fable) and the effort
+The CLI routes let you choose the model (for Cloud plan B: Sonnet, Opus, Haiku, Fable) and the effort
 (Fast, Balanced, Thorough). Check that your plan's terms allow this use, especially before you
 share FreeDive with others.
 
 **Speech to text.** On your PC by default: Parakeet v3 (multilingual, about 670 MB) or Whisper
 small (about 250 MB), downloaded once into `%USERPROFILE%\.freedive\models` and checked against
-their SHA-256. A sentence takes about half a second. OpenAI's transcription is optional and needs
+their SHA-256. A sentence takes about half a second. the cloud API vendor's transcription is optional and needs
 its key. Spoken replies (off by default) use a Windows voice.
 
 **Live mode.** The Live button keeps listening. On your plan (the default, no key) the PC's voice
 model cuts each sentence and each becomes a request; "para" stops the running one. With spoken
 replies on and no headphones, FreeDive ignores its own voice coming back through the mic; with
 headphones, turn on "Interromper falando" and starting to talk cuts the reply off. With a key,
-Gemini Live or OpenAI Realtime hears you and watches the screen continuously.
+Gemini Live or realtime voice hears you and watches the screen continuously.
 
 ## What leaves your computer
 
 | What | Goes to | When |
 |---|---|---|
-| Screen frames (in In app: that app's windows only), with ID numbers, cards and balances covered by the privacy shield (Windows, and Linux with tesseract-ocr) | the model you picked (through the CLI, your OpenAI or Anthropic account) | once per planning turn, while a request runs |
+| Screen frames (in In app: that app's windows only), with ID numbers, cards and balances covered by the privacy shield (Windows, and Linux with tesseract-ocr) | the model you picked (through the CLI, your the cloud API vendor or the model vendor account) | once per planning turn, while a request runs |
 | Before/after pictures of the screen | nowhere: `data\history`, the latest 20 requests | Whole screen and In app requests |
 | The request, the conversation of the last 15 minutes, your notes | the same model | with each request |
-| Your voice | by default nowhere: transcribed on your PC | unless you pick OpenAI's transcription or a realtime Live model |
-| The action and the screen, for the safety check | OpenAI, when its key is saved (offline otherwise, and always offline with Ollama or Demo) | before clicks and typing |
+| Your voice | by default nowhere: transcribed on your PC | unless you pick the cloud API vendor's transcription or a realtime Live model |
+| The action and the screen, for the safety check | the cloud API vendor, when its key is saved (offline otherwise, and always offline with Ollama or Demo) | before clicks and typing |
 | API keys | nowhere: Windows Credential Manager, entries `FreeDive/...` | handed only to the brain process FreeDive starts |
 
 There is no telemetry: settings, notes and logs stay in `%USERPROFILE%\FreeDive\data`. A mode that
@@ -360,7 +360,7 @@ this page makes no such promise.
 
 ## Measured on a real PC
 
-Single runs on a Windows 11 laptop with two monitors, Claude Opus through the Claude Code CLI,
+Single runs on a Windows 11 laptop with two monitors, Cloud plan B Opus through the Cloud plan B CLI,
 from Enter to the answer. Not a benchmark.
 
 | Request | Mode | Result | Time |
@@ -377,18 +377,18 @@ The Whole screen runs were measured before the companion's flight; each click no
 
 ## FreeDive compared
 
-| | FreeDive | OpenAI Skydive | Opensky |
+| | FreeDive | the cloud API vendor Skydive | Opensky |
 |---|---|---|---|
 | Platform | Windows 10 and 11, Linux (beta) | macOS 26 or later, Windows 10 and 11 (since December 18) | macOS, Windows, Linux |
-| Model | your ChatGPT or Claude plan, any API key, or local (Ollama) | OpenAI | your ChatGPT plan, API keys, or a local model |
-| Needs | a ChatGPT or Claude plan you already have, or a key | ChatGPT Pro or Business Premium, with a weekly limit of hours (Plus and Business Standard: a trial until January 2) | a ChatGPT plan, a key, or nothing (local) |
-| Your voice | turned into text on your PC | streamed as audio to OpenAI's model | turned into text on your computer (Mac, Windows); live mode sends it |
-| Private data on screen | ID numbers, cards and balances covered before the screen leaves your PC | OpenAI says it does not keep the images | with the local model, nothing leaves |
+| Model | your Cloud plan A or Cloud plan B, any API key, or local (Ollama) | the cloud API vendor | your Cloud plan A, API keys, or a local model |
+| Needs | a Cloud plan A or Cloud plan B you already have, or a key | Cloud plan A Pro or Business Premium, with a weekly limit of hours (Plus and Business Standard: a trial until January 2) | a Cloud plan A, a key, or nothing (local) |
+| Your voice | turned into text on your PC | streamed as audio to the cloud API vendor's model | turned into text on your computer (Mac, Windows); live mode sends it |
+| Private data on screen | ID numbers, cards and balances covered before the screen leaves your PC | the cloud API vendor says it does not keep the images | with the local model, nothing leaves |
 | Without the AI | instant commands, scheduled routines, numbers on buttons | not stated | built-in commands run on the computer |
 | Open source | yes, MIT | no | yes, MIT |
 | Opens with | Ctrl+Space, a bar at the top | Control+Space, a panel at the top | |
 
-Details as of December 2026, from [OpenAI's Skydive page](https://openai.com/index/meet-skydive/) and the
+Details as of December 2026, from [the cloud API vendor's Skydive page]((link removed)) and the
 [Opensky README](https://github.com/saadkamal/opensky). FreeDive is not affiliated with either. On a Mac,
 Opensky is a good pick: FreeDive does not run there yet.
 
@@ -406,7 +406,7 @@ GNOME shortcuts; `--keep-keys`, `--keep-data`).
 
 ## FAQ
 
-**Do I need an API key?** No. If the Codex CLI (ChatGPT) or Claude Code is signed in on your PC,
+**Do I need an API key?** No. If the Cloud plan A CLI or Cloud plan B CLI is signed in on your PC,
 FreeDive uses your plan. Without either, Demo runs offline, and Ollama runs a model locally.
 
 **Will it take over my mouse?** Only in Whole screen, which asks you to accept its terms once.
@@ -420,7 +420,7 @@ every Windows 11 PC has. So the microphone permission for the window is Edge's; 
 Keep your hands off until it finishes, or use In app, where you can keep working.
 
 **Can it see my passwords?** Password field values are never read. The screen is sent to the
-model you picked while a request runs, and to OpenAI for the safety check when its key is saved;
+model you picked while a request runs, and to the cloud API vendor for the safety check when its key is saved;
 use In app to share one app only. See [What leaves your computer](#what-leaves-your-computer).
 
 **Does it work with several monitors?** Yes. It sees the monitor of the active window, and when it

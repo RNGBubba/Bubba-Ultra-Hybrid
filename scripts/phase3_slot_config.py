@@ -508,7 +508,7 @@ def render(data, key, slot, drafting, draft_mode, ornith, mtp_override=None, mem
     y.append(f"# Ornith MTP: {mtp_summary}")
     y.append(f"# Ornith LoRA adapter (llama-server --lora): {o_lora if o_lora else 'off'}")
     y.append("# Port map (plan 01-gameplan.md §4.1, draft 4):")
-    y.append(f"#   {sg.PORTS['llama_swap']} llama-swap front: one OpenAI-compatible address for all clients")
+    y.append(f"#   {sg.PORTS['llama_swap']} llama-swap front: one chat-completions compatible address for all clients")
     y.append(f"#   {sg.PORTS['model_4b']} Bubba 4B: bubba-4b (Mode A, 32768), bubba-4b-256k (Mode D/E), bubba-4b-coding (Mode B, plain 32768)")
     y.append(f"#   {sg.PORTS['slot']} drafter slot: bubba-slot (Mode A group) and bubba-slot-256k (Mode D group)")
     y.append(f"#   {sg.PORTS['ornith']} Bubba 9B (Ornith-1.5-9B): " + ", ".join(f"{eid} (Mode {'B' if eid == 'bubba-9b' else 'C'}, {ent['ctx']})" for eid, ent in o_entries.items()))

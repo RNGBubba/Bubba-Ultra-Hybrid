@@ -31,19 +31,19 @@ class Provider:
 
 
 PROVIDERS: dict[str, Provider] = {
-    "chatgpt": Provider("ChatGPT · CLI", "chatgpt:", None, "Pela sua conta, com o Codex logado neste PC.",
+    "chatgpt": Provider("Cloud plan A · CLI", "chatgpt:", None, "Pela sua conta, com o Cloud plan A CLI logado neste PC.",
                         ("gpt-6.1-terra", "gpt-6-luna"), "FREEDIVE_CODEX_EFFORT"),
-    "claude-code": Provider("Claude · CLI", "claude-code:sonnet", None, "Pela sua conta, com o Claude Code logado neste PC.",
+    "claude-code": Provider("Cloud plan B · CLI", "claude-code:sonnet", None, "Pela sua conta, com o Cloud plan B CLI logado neste PC.",
                             ("sonnet", "opus", "haiku", "fable"), "FREEDIVE_CLAUDE_EFFORT"),
     "openrouter": Provider(
         "OpenRouter", "openrouter:google/gemini-3.1-flash-lite", "OPENROUTER_API_KEY", "Uma chave dá acesso a vários modelos.",
         ("google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-terra"),
     ),
-    "openai": Provider("ChatGPT · API", "openai:gpt-6.1-terra", "OPENAI_API_KEY", "Com chave de API de platform.openai.com.",
+    "openai": Provider("Cloud API A", "openai:gpt-6.1-terra", "OPENAI_API_KEY", "Com chave de API de the provider platform page.",
                        ("gpt-6.1-terra", "gpt-6-luna")),
     "anthropic": Provider(
-        "Claude · API", "anthropic:claude-haiku-5-5", "ANTHROPIC_API_KEY",
-        "Com chave de API de console.anthropic.com.",
+        "Cloud API B", "anthropic:claude-haiku-5-5", "ANTHROPIC_API_KEY",
+        "Com chave de API de the provider console.",
         ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"),
     ),
     "gemini": Provider("Google Gemini", "gemini:gemini-3.1-flash-lite", "GEMINI_API_KEY", "Chave do Google AI Studio.",
@@ -66,8 +66,8 @@ class Family:
 
 
 FAMILIES: tuple[Family, ...] = (
-    Family("chatgpt", "ChatGPT", "chatgpt", "openai"),
-    Family("claude", "Claude", "claude-code", "anthropic"),
+    Family("chatgpt", "Cloud plan A", "chatgpt", "openai"),
+    Family("claude", "Cloud plan B", "claude-code", "anthropic"),
     Family("openrouter", "OpenRouter", None, "openrouter"),
     Family("gemini", "Google Gemini", None, "gemini"),
     Family("ollama", "Ollama (no seu PC)", None, "ollama"),
@@ -90,7 +90,7 @@ EFFORTS = ("low", "medium", "high")
 # Speech to text. Local runs the brain's on-device models (freedive.audio.local_speech).
 VOICE_ENGINES = {
     "local": "No PC (nada sai do computador)",
-    "openai": "OpenAI (precisa da chave; o áudio vai para a OpenAI)",
+    "openai": "the cloud API vendor (precisa da chave; o áudio vai para a the cloud API vendor)",
 }
 VOICE_MODELS = {  # spec: (label, approximate download in MB)
     "parakeet:v3": ("Parakeet v3, multilíngue, o mais preciso", 670),
@@ -107,7 +107,7 @@ LIVE_PROVIDERS = {  # spec: (label, key it needs)
     # each one goes to the chosen model as a request (the user's own plan).
     LOCAL_LIVE: ("Pela sua assinatura (sem chave)", ""),
     "gemini-live:gemini-4-live": ("Gemini Live (Google)", "GEMINI_API_KEY"),
-    "openai-realtime:gpt-realtime-2.1": ("OpenAI Realtime", "OPENAI_API_KEY"),
+    "openai-realtime:gpt-realtime-2.1": ("realtime voice", "OPENAI_API_KEY"),
 }
 LIVE_RATE = 24_000  # Live audio: 24 kHz, mono, 16-bit
 LIVE_SECONDS = 3600  # one Live session at most
@@ -117,7 +117,7 @@ def live_problem(settings: "Settings", keys: dict[str, str]) -> str | None:
     """Why Live mode cannot start, in plain words, or None."""
     label, env = LIVE_PROVIDERS[settings.live_provider]
     if env and not keys.get(env):
-        where = "Google Gemini" if env == "GEMINI_API_KEY" else tr("ChatGPT com o CLI desligado")
+        where = "Google Gemini" if env == "GEMINI_API_KEY" else tr("Cloud plan A com o CLI desligado")
         return (tr("O ao vivo usa o {label}, que precisa da chave {env}. Cole a chave em "
                   "Configurações > Modelo > {where}.",
                   label=tr(label), env=env, where=where))
@@ -525,16 +525,16 @@ class Settings:
     bar_pos: str = "center"  # the bar at the top of the screen: left, center or right
     bar_voice: bool = True  # the bar opens listening (Ctrl+D switches to typing)
     action_speed: str = "instant"  # Tela toda: how long FreeDive's own cursor glides to each spot
-    # Claude plan: Haiku runs the plain steps, the chosen model plans and fixes. Off by
+    # Cloud plan B: Haiku runs the plain steps, the chosen model plans and fixes. Off by
     # default: on the task benchmark it was slower and missed more (it repeats steps).
     fast_steps: bool = False
     screen_elements: bool = True  # whole screen: the window in front's controls go to the model, clicked by name
-    think_first: bool = True  # Claude plan: hidden extended thinking before each step (off: faster)
+    think_first: bool = True  # Cloud plan B: hidden extended thinking before each step (off: faster)
     # Widest screenshot sent to the model (640-1920). 1280 by default: on the task
     # benchmark, as many tasks done as 1920 and a faster first answer (fewer image tokens).
     frame_width: int = 1280
     shield: bool = True  # privacy shield: private data covered on the screen before the model sees it
-    plan_fallback: bool = True  # when one plan (ChatGPT or Claude) hits its limit, the other goes on
+    plan_fallback: bool = True  # when one plan (Cloud plan A or Cloud plan B) hits its limit, the other goes on
     routines: dict = field(default_factory=dict)  # name -> requests, done again in order (routines.py)
     schedules: dict = field(default_factory=dict)  # routine name -> {"at": "HH:MM", "days": [0..6], "mode"}
     update_check: str = "ask"  # ask | on | off: look once a day for a new version on GitHub (asked first)
@@ -621,7 +621,7 @@ LOCAL_PROVIDERS = ("ollama", "demo")  # the model runs on the PC, or is a script
 def decider_for(keys: dict[str, str], provider: str = "") -> str:
     """The fast safety/decision model. It sees the action and the screen, so
     with a model on the PC (Ollama) or the Demo it stays offline whatever
-    keys are saved; otherwise OpenAI's when its key is saved, else offline."""
+    keys are saved; otherwise the cloud API vendor's when its key is saved, else offline."""
     if provider in LOCAL_PROVIDERS:
         return "local"
     return "openai:gpt-6-luna" if keys.get("OPENAI_API_KEY") else "local"
@@ -703,7 +703,7 @@ _OTHER_PLAN = {"chatgpt": "claude-code", "claude-code": "chatgpt"}
 
 
 def fallback_spec(s: "Settings", accounts: dict[str, str]) -> str | None:
-    """The other plan, when it is signed in on this PC: ChatGPT under Claude, or the reverse."""
+    """The other plan, when it is signed in on this PC: Cloud plan A under Cloud plan B, or the reverse."""
     other = _OTHER_PLAN.get(s.provider)
     if not s.plan_fallback or other is None:
         return None
@@ -714,7 +714,7 @@ FAST_CLAUDE = "claude-code:haiku"
 
 def fast_planner_spec(s: "Settings") -> str | None:
     """The faster model for plain steps (the brain's fast planner), or None:
-    Claude Haiku under the Claude plan, unless the plan already is Haiku."""
+    Cloud plan B Haiku under the Cloud plan B, unless the plan already is Haiku."""
     if not s.fast_steps or s.provider != "claude-code":
         return None
     main = s.model_spec()
@@ -980,8 +980,8 @@ def friendly(err: str) -> str:
 ACCOUNT_PROVIDERS = {"codex": "chatgpt", "claude": "claude-code"}
 _ACCOUNT_OF = {v: k for k, v in ACCOUNT_PROVIDERS.items()}
 _HOWTO = {
-    "codex": ("O Codex", "npm install -g @openai/codex", "codex login, e escolha Sign in with ChatGPT"),
-    "claude": ("O Claude Code", "o instalador de code.claude.com", "claude, e entre com a sua conta"),
+    "codex": ("O Cloud plan A CLI", "npm install -g @openai/codex", "codex login, e escolha Sign in with Cloud plan A"),
+    "claude": ("O Cloud plan B CLI", "o instalador de the provider download page", "claude, e entre com a sua conta"),
 }
 
 
@@ -1011,7 +1011,7 @@ def account_problem(provider: str, accounts: dict[str, str]) -> str | None:
 
 
 def default_provider(accounts: dict[str, str], keys: dict[str, str]) -> str:
-    """First run: a signed-in CLI (ChatGPT, then Claude), a saved key, or the demo."""
+    """First run: a signed-in CLI (Cloud plan A, then Cloud plan B), a saved key, or the demo."""
     for cli, provider in ACCOUNT_PROVIDERS.items():
         if accounts.get(cli) == "signed-in":
             return provider
@@ -1181,8 +1181,8 @@ def steps_from_events(events: list[dict]) -> list[tuple[str, str]]:
             if (d := describe_command(e["command"])) is not None:
                 out.append(d)
         elif e.get("type") == "fallback":
-            now = "Claude" if "claude" in str(e.get("now", "")) else "ChatGPT"
-            was = "Claude" if "claude" in str(e.get("was", "")) else "ChatGPT"
+            now = "Cloud plan B" if "claude" in str(e.get("now", "")) else "Cloud plan A"
+            was = "Cloud plan B" if "claude" in str(e.get("was", "")) else "Cloud plan A"
             out.append(("act", tr("O limite do {was} acabou: continuei pelo {now}", was=was, now=now)))
         elif e.get("type") == "shield" and isinstance(e.get("covered"), dict):
             what = {"cpf": "CPF", "cnpj": "CNPJ", "card": tr("cartão"), "cvv": tr("código de segurança"), "balance": tr("saldo")}

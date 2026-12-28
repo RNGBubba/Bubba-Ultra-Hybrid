@@ -1,13 +1,13 @@
 """Vercel AI Gateway: one key (AI_GATEWAY_API_KEY), models from many labs.
 
 Spec `vercel:<provider/model>`, e.g. `vercel:google/gemini-3.1-flash-lite`.
-The gateway speaks OpenAI Chat Completions at https://ai-gateway.vercel.sh/v1,
+The gateway speaks the cloud API vendor Chat Completions at https://ai-gateway.vercel.sh/v1,
 so frames travel as `image_url` parts. There is no default model yet: the
 spec must name one (`freedive models --provider vercel --vision --tools` lists the
 models that take images and call tools).
 
 FreeDive drives models with command lines (the brain grammar). When the brain passes
-tools, they are sent as OpenAI function tools, and a streamed tool call comes
+tools, they are sent as the cloud API vendor function tools, and a streamed tool call comes
 back as one command line (`click 120 340`), so it goes through the same parser
 and safety gate as text.
 """

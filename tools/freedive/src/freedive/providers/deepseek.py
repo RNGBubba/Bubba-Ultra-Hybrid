@@ -1,4 +1,4 @@
-"""DeepSeek Chat Completions (OpenAI format), streamed.
+"""DeepSeek Chat Completions (the cloud API vendor format), streamed.
 
 `deepseek:deepseek-flash` always names the newest Flash model, which reads
 images. `deepseek-v4-pro` is text only, so it cannot plan from the screen."""

@@ -16,9 +16,11 @@ What it does:
 Every failure raises McpError with a plain message that names the server and
 what went wrong (timeout, dead server, bad reply, refused request).
 """
+import http.client
 import json
 import os
 import queue
+import socket
 import re
 import shutil
 import subprocess
@@ -276,7 +278,7 @@ class _StdioTransport:
             msg["params"] = params
         self._send(msg)
 
-    def request(self, req_id, method, params=None, timeout=None):
+    def request(self, req_id, method, params=None, timeout=None, cancel=None):
         wait = self.timeout if timeout is None else float(timeout)
         msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
@@ -284,6 +286,9 @@ class _StdioTransport:
         self._send(msg)
         deadline = time.monotonic() + wait
         while True:
+            if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+                self.close()
+                raise McpError(f"stopped by you while waiting for {method}")
             left = deadline - time.monotonic()
             if left <= 0:
                 raise McpError(
@@ -361,39 +366,76 @@ class _HttpTransport:
         for k, v in ((server or {}).get("headers") or {}).items():
             self.headers[str(k)] = str(v)
 
-    def _post(self, msg, timeout):
+    def _post(self, msg, timeout, cancel=None):
         headers = dict(self.headers)
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         raw = json.dumps(msg, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(self.url, data=raw, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                sid = resp.headers.get("Mcp-Session-Id")
+        parts = urlsplit(self.url)
+        path = parts.path or "/"
+        if parts.query:
+            path += "?" + parts.query
+        conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        box = {}
+        done = threading.Event()
+        held = {}
+
+        def _work():
+            conn = None
+            try:
+                conn = conn_cls(parts.hostname, parts.port, timeout=timeout)
+                held["conn"] = conn
+                conn.request("POST", path, body=raw, headers=headers)
+                resp = conn.getresponse()
+                sid = resp.getheader("Mcp-Session-Id")
                 if sid:
                     self.session_id = sid
-                ctype = (resp.headers.get("Content-Type") or "").lower()
+                ctype = (resp.getheader("Content-Type") or "").lower()
                 body = resp.read().decode("utf-8", errors="replace")
-                return body, ctype
-        except urllib.error.HTTPError as e:
-            detail = ""
-            try:
-                detail = e.read().decode("utf-8", errors="replace")[:300]
-            except Exception:
-                pass
-            raise McpError(f"Tool server {self.name!r} returned HTTP {e.code}"
+                if resp.status >= 400:
+                    box["http"] = (resp.status, body[:300])
+                else:
+                    box["res"] = (body, ctype)
+                conn.close()
+            except BaseException as e:  # noqa: BLE001 - re-raised on the caller thread
+                box["err"] = e
+            finally:
+                done.set()
+
+        if cancel is None:
+            _work()
+        else:
+            worker = threading.Thread(target=_work, daemon=True)
+            worker.start()
+            while not done.wait(0.05):
+                if getattr(cancel, "is_set", lambda: False)():
+                    conn = held.get("conn")
+                    if conn is not None:
+                        try:
+                            if conn.sock:
+                                conn.sock.shutdown(socket.SHUT_RDWR)
+                        except Exception:
+                            pass
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                    raise McpError("stopped by you while waiting for a tool server reply")
+        if "http" in box:
+            code, detail = box["http"]
+            raise McpError(f"Tool server {self.name!r} returned HTTP {code}"
                            + (f": {detail}" if detail else ""))
-        except urllib.error.URLError as e:
-            reason = getattr(e, "reason", e)
-            if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+        if "err" in box:
+            e = box["err"]
+            if isinstance(e, TimeoutError):
                 raise McpError(f"Tool server {self.name!r} timed out after {timeout:g}s")
-            raise McpError(f"Tool server {self.name!r} did not answer at {self.url}. "
-                           "Check that it is running and that the address and port are right.")
-        except TimeoutError:
-            raise McpError(f"Tool server {self.name!r} timed out after {timeout:g}s")
-        except OSError:
-            raise McpError(f"Tool server {self.name!r} did not answer at {self.url}. "
-                           "Check that it is running and that the address and port are right.")
+            if isinstance(e, OSError):
+                raise McpError(f"Tool server {self.name!r} did not answer at {self.url}. "
+                               "Check that it is running and that the address and port are right.")
+            if isinstance(e, McpError):
+                raise e
+            raise McpError(f"Tool server {self.name!r} call failed: {type(e).__name__}: {e}")
+        return box["res"]
 
     @staticmethod
     def _from_sse(body, req_id):
@@ -413,12 +455,12 @@ class _HttpTransport:
             msg["params"] = params
         self._post(msg, self.timeout)
 
-    def request(self, req_id, method, params=None, timeout=None):
+    def request(self, req_id, method, params=None, timeout=None, cancel=None):
         wait = self.timeout if timeout is None else float(timeout)
         msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             msg["params"] = params
-        body, ctype = self._post(msg, wait)
+        body, ctype = self._post(msg, wait, cancel=cancel)
         if not body.strip():
             raise McpError(f"Tool server {self.name!r} sent an empty reply to {method}")
         if "text/event-stream" in ctype:
@@ -552,17 +594,19 @@ class McpClient:
                 break
         return out
 
-    def call_tool(self, tool_name, arguments=None, timeout=None):
+    def call_tool(self, tool_name, arguments=None, timeout=None, cancel=None):
         """Run one tool through the server. Returns a plain result dict.
 
         A tool that reports an error returns ok False with the server's text;
-        transport and protocol failures raise McpError.
+        transport and protocol failures raise McpError. When cancel is set,
+        the transport is closed and the call ends at once.
         """
         if self.transport is None:
             self.connect()
         args = arguments if isinstance(arguments, dict) else {}
         res = self.transport.request(self._next(), "tools/call",
-                                      {"name": str(tool_name), "arguments": args}, timeout=timeout)
+                                      {"name": str(tool_name), "arguments": args}, timeout=timeout,
+                                      cancel=cancel)
         if not isinstance(res, dict):
             raise McpError(f"Tool server {self.name!r} sent an unexpected tools/call result for {tool_name}")
         content = res.get("content") if isinstance(res.get("content"), list) else []

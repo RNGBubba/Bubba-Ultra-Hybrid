@@ -223,6 +223,7 @@ rem Existing final file: skip if complete and SHA-256 matches.
 if exist "!DEST!" (
   for %%A in ("!DEST!") do set "FS=%%~zA"
   if "!FS!"=="!SIZE!" (
+    echo [!NAME!] checking SHA-256...
     call :sha256 "!DEST!"
     if /i "!HASH!"=="!SHA!" (
       echo [!NAME!] already complete and SHA-256 matches; skip
@@ -252,6 +253,7 @@ rem Existing partial file.
 if exist "!PART!" (
   for %%A in ("!PART!") do set "PS=%%~zA"
   if "!PS!"=="!SIZE!" (
+    echo [!NAME!] checking SHA-256 of the partial file...
     call :sha256 "!PART!"
     if /i "!HASH!"=="!SHA!" (
       if "!DRYRUN!"=="1" (
@@ -341,6 +343,7 @@ if not "!PS!"=="!SIZE!" (
   set "FAIL_FLAG=1"
   goto :run_done
 )
+echo [!NAME!] verifying SHA-256...
 call :sha256 "!PART!"
 if /i not "!HASH!"=="!SHA!" (
   echo [!NAME!] FAILED: SHA-256 is !HASH!, want !SHA!

@@ -41,7 +41,7 @@ MODES = {
     },
     "B": {
         "id": "B", "name": "Standard", "default": True,
-        "title": "Bubba Mode B - Standard (default)",
+        "title": "Bubba Mode B - Standard",
         "desc": "Every-day chat. Good default.",
         "model": "bubba-9b",
         "models": ["bubba-9b", "bubba-4b"],
@@ -50,7 +50,7 @@ MODES = {
         "self_check": 0,
         "retry": False,
         "subagent": 0,
-        "context": "16k",
+        "context": "32k",
         "wait": "5-20 s",
     },
     "C": {
@@ -64,7 +64,7 @@ MODES = {
         "self_check": 1,
         "retry": False,
         "subagent": 0,
-        "context": "16-32k",
+        "context": "256k",
         "wait": "20-90 s",
     },
     "D": {
@@ -78,7 +78,7 @@ MODES = {
         "self_check": 1,
         "retry": True,
         "subagent": 1,
-        "context": "32k",
+        "context": "256k",
         "wait": "1-5 min",
     },
 }

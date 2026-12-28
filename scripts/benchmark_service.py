@@ -4221,14 +4221,14 @@ class BenchmarkService:
         method = str(raw.get("method") or "").strip().lower()
         if method not in dg.JUDGE_METHODS:
             raise ValueError("The judge method is missing or not known: pick local_model (a local model id) "
-                             "or endpoint (an OpenAI-compatible base URL), or turn the judge off. "
+                             "or endpoint (an chat-completions compatible base URL), or turn the judge off. "
                              "Nothing ran and no run record was made.")
         model = str(raw.get("model") or "").strip()[:160]
         base_url = str(raw.get("base_url") or "").strip()[:400]
         if not model:
             if method == "endpoint":
                 raise ValueError("The judge model name is missing. Type the judge model name for the "
-                                 "OpenAI-compatible endpoint, or turn the judge off. Nothing ran and no run record was made.")
+                                 "chat-completions compatible endpoint, or turn the judge off. Nothing ran and no run record was made.")
             raise ValueError("The judge model is missing. Pick a local judge model id from the llama-swap list, "
                              "or turn the judge off. Nothing ran and no run record was made.")
         if method == "local_model":
@@ -4242,7 +4242,7 @@ class BenchmarkService:
         else:
             if not base_url:
                 raise ValueError("The judge endpoint base URL is missing. Type the base URL (http:// or https://) "
-                                 "of the OpenAI-compatible judge endpoint, or turn the judge off. "
+                                 "of the chat-completions compatible judge endpoint, or turn the judge off. "
                                  "Nothing ran and no run record was made.")
             if not re.match(r"^https?://[^\s/]+\.[^\s]+|^https?://[^\s/:]+(:\d+)?$", base_url):
                 raise ValueError("The judge endpoint base URL must start with http:// or https://. "
@@ -4299,7 +4299,7 @@ class BenchmarkService:
                 "note": "llama-swap /api/models/unload is called, then /running is polled until it lists no model."}
 
     def _judge_ask(self, cfg, messages):
-        """One judge chat call, local (llama-swap model id) or OpenAI-compatible endpoint."""
+        """One judge chat call, local (llama-swap model id) or chat-completions compatible endpoint."""
         method = cfg.get("method")
         model = cfg.get("model")
         if method == "local_model":

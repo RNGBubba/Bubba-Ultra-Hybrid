@@ -1,7 +1,7 @@
 """Child processes without a window.
 
 The brain runs without a console on Windows (FreeDive starts it hidden), so
-every console program it starts (the Claude Code and Codex CLIs, their status
+every console program it starts (the Cloud plan B CLI and Cloud plan A CLIs, their status
 commands) would get a console window of its own, flashing open and shut on
 each planning turn. HIDDEN keeps them out of sight; it is empty elsewhere.
 """

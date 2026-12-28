@@ -1,4 +1,4 @@
-"""OpenAI Realtime backend for the always-on session (gpt-realtime-2.1).
+"""realtime voice backend for the always-on session (gpt-realtime-2.1).
 
 One persistent WebSocket with server VAD (barge-in cancels the reply), audio
 in at 24 kHz, screen frames as still `input_image` conversation items, and

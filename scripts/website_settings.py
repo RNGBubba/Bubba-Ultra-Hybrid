@@ -19,6 +19,8 @@ import os
 import re
 import shutil
 import socket
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -146,7 +148,7 @@ LABELS = {
 }
 HELPS = {
     "defaults.local": "Default number of agents that may run at once on local models.",
-    "defaults.endpoint": "Default number of agents that may run at once on OpenAI-compatible endpoints. High because the work is not on this PC.",
+    "defaults.endpoint": "Default number of agents that may run at once on chat-completions compatible endpoints. High because the work is not on this PC.",
     "defaults.bubba": "Default number of agents that may run at once with Bubba.",
     "resources.vramPct": "Queue new local agents when GPU VRAM in use reaches this percent.",
     "resources.gpuUtilPct": "Queue new local agents when GPU utilisation reaches this percent.",
@@ -805,17 +807,30 @@ PRESETS = (
 PRESET_BY_ID = {p["id"]: p for p in PRESETS}
 
 
+GENERATOR_FILES = ("drafter.json", "ornith.json", "memory.json", "jspace.json", "graph.json",
+                   "website.json", "paths.json")
+RESTART_FILES = GENERATOR_FILES + ("freedive.json",)
+STOP_START = "Close with Stop-Bubba.cmd, then start again with Start-Bubba.cmd."
+REBUILD_CMD = "python -B scripts/phase3_slot_config.py"
+
 RESTART_HINTS = {
-    "memory.json": "Restart the memory service to apply it.",
-    "jspace.json": "Restart the J-Space service to apply it.",
-    "graph.json": "Restart the graph service to apply it.",
-    "freedive.json": "Restart the FreeDive service to apply it.",
-    "paths.json": "Restart every service to apply folder changes.",
+    "memory.json": "Needs a restart; its config rebuilds on save: " + STOP_START,
+    "jspace.json": "Needs a restart; its config rebuilds on save: " + STOP_START,
+    "graph.json": "Needs a restart; its config rebuilds on save: " + STOP_START,
+    "drafter.json": "Needs a restart; its config rebuilds on save: " + STOP_START,
+    "ornith.json": "Needs a restart; its config rebuilds on save: " + STOP_START,
+    "website.json": "Needs a restart; its config rebuilds on save: " + STOP_START,
+    "paths.json": "Needs a restart; its config rebuilds on save: " + STOP_START,
+    "freedive.json": "Needs a restart: " + STOP_START,
 }
 
 
 def restart_note(file):
-    return RESTART_HINTS.get(file, "Restart the related service if it reads the file only at start.")
+    return RESTART_HINTS.get(file, "Applies at once; no restart is needed.")
+
+
+def needs_restart(file):
+    return file in RESTART_FILES
 
 
 class SettingsStore:
@@ -922,6 +937,9 @@ class SettingsStore:
                     "help": help_text,
                     "value": value,
                     "type": rtype,
+                    "restart": needs_restart(file),
+                    "needs_rebuild": file in GENERATOR_FILES,
+                    "restart_note": restart_note(file),
                 }
                 if rtype in ("int", "float"):
                     last = _split_key(key)[-1]
@@ -984,7 +1002,10 @@ class SettingsStore:
                          "alt_port": p.get("alt_port"),
                          "alt_base_url": p.get("alt_base_url"),
                          "key_required": False} for p in PRESETS],
-            "note": "Saving writes the config file. Restart the related service if it reads the file only at start.",
+            "note": ("Saving writes the config file. Rows marked Needs a restart take effect after you close the stack: " + STOP_START
+                     + " Rows marked Rebuilds llama-swap also run " + REBUILD_CMD + "."),
+            "restart_steps": STOP_START,
+            "rebuild_command": REBUILD_CMD,
         }
 
     # ---------- save and reset ----------
@@ -1018,9 +1039,16 @@ class SettingsStore:
                 self.service.apply_config_change(file, key, value)
             except Exception:
                 pass
+        rebuild = self._rebuild_swap_config(file)
         rows = [r for r in self.catalog() if r["id"] == rid]
+        note = restart_note(file)
+        if rebuild.get("ran") and rebuild.get("ok"):
+            note += " llama-swap.yaml was rebuilt."
+        elif file in GENERATOR_FILES and rebuild.get("note"):
+            note += " " + rebuild["note"]
         return {"ok": True, "id": rid, "setting": rows[0] if rows else None,
-                "note": "Saved to config/" + file + ".", "restart_note": restart_note(file)}
+                "note": "Saved to config/" + file + ".", "restart_note": note,
+                "rebuild": rebuild}
 
     def reset_setting(self, body):
         if not isinstance(body, dict):
@@ -1054,9 +1082,43 @@ class SettingsStore:
                 self.service.apply_config_change(file, key, default)
             except Exception:
                 pass
+        rebuild = self._rebuild_swap_config(file)
         rows = [r for r in self.catalog() if r["id"] == rid]
+        note = restart_note(file)
+        if rebuild.get("ran") and rebuild.get("ok"):
+            note += " llama-swap.yaml was rebuilt."
+        elif file in GENERATOR_FILES and rebuild.get("note"):
+            note += " " + rebuild["note"]
         return {"ok": True, "id": rid, "setting": rows[0] if rows else None,
-                "note": "Reset to the shipped default.", "restart_note": restart_note(file)}
+                "note": "Reset to the shipped default.", "restart_note": note,
+                "rebuild": rebuild}
+
+    def _rebuild_swap_config(self, file):
+        """Rebuild config/llama-swap.yaml from the config files after a save."""
+        if file not in GENERATOR_FILES:
+            return {"ran": False, "ok": True}
+        try:
+            in_place = Path(self.config_dir).resolve() == (Path(self.root) / "config").resolve()
+        except Exception:
+            in_place = False
+        if not in_place:
+            return {"ran": False, "ok": False,
+                    "note": "Run " + REBUILD_CMD + " to rebuild config/llama-swap.yaml."}
+        script = Path(self.root) / "scripts" / "phase3_slot_config.py"
+        if not script.is_file():
+            return {"ran": False, "ok": False,
+                    "note": "The generator script was not found. Run " + REBUILD_CMD + " by hand."}
+        try:
+            proc = subprocess.run([sys.executable, "-B", str(script)], cwd=str(self.root),
+                                  capture_output=True, text=True, timeout=120)
+        except Exception as e:
+            return {"ran": True, "ok": False,
+                    "note": f"The llama-swap config was not rebuilt ({type(e).__name__}). Run {REBUILD_CMD} by hand."}
+        if proc.returncode == 0:
+            return {"ran": True, "ok": True, "note": "Config rebuilt."}
+        first = ((proc.stderr or proc.stdout or "").strip().splitlines() or ["generator error"])[0]
+        return {"ran": True, "ok": False,
+                "note": f"The llama-swap config was not rebuilt: {first[:160]}. Run {REBUILD_CMD} by hand."}
 
     # ---------- export and import ----------
 

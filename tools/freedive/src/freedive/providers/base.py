@@ -4,7 +4,7 @@ A provider streams plain text. The brain parses complete command lines out of
 that text while the model is still writing, so adapters must yield text
 deltas as soon as they arrive and never buffer the whole reply.
 
-Adapter conventions (all providers, including the OpenAI ones):
+Adapter conventions (all providers, including the the cloud API vendor ones):
 
 - Module exposes `create(model: str, config) -> Provider`. `config` is an
   `freedive.config.Config`; use `config.api_key(vendor)` and

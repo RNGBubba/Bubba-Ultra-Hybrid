@@ -349,13 +349,16 @@ def main():
         st_pt, r_pt = c.post("/api/themes/import", {"zip_b64": b64(z_pt)})
         css_r = store.css_for("pagetest")
         css_p = css_r.get("css", "")
-        page_block = re.search(r':root\[data-page="chat"\] \{\n(.*?)\n\}', css_p, re.S)
+        page_block = re.search(r':root\[data-page="chat"\]:not\(\[data-theme="dark"\]\) \{\n(.*?)\n\}', css_p, re.S)
         base_block = re.search(r":root \{\n(.*?)\n\}", css_p, re.S)
         ck(checks, "per_page_override_and_fallback_in_css",
            st_pt == 200 and r_pt.get("ok")
            and page_block and "--paper: #101010;" in page_block.group(1)
            and base_block and "--paper: #f2ecdb;" in base_block.group(1)
            and ':root[data-theme="dark"][data-page="chat"]' in css_p
+           and ':root[data-page="chat"]:not([data-theme="dark"])' in css_p
+           and '--paper:' in css_p and 'var(--bg-canvas)' not in css_p
+           and 'background-color: var(--paper)' in css_p
            and 'background-image: url("/theme-assets/pagetest/wall")' in css_p
            and "background-attachment: scroll" in css_p,
            {"status": st_pt, "errors": r_pt.get("errors")})

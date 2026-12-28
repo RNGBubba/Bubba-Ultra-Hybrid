@@ -1,8 +1,8 @@
-"""ChatGPT plan provider: plans through the user's own Codex CLI.
+"""Cloud plan A provider: plans through the user's own Cloud plan A CLI.
 
-`chatgpt:` runs the Codex CLI the user already installed and signed in with
+`chatgpt:` runs the Cloud plan A CLI the user already installed and signed in with
 (`codex login`), in app-server mode over stdio (JSON-RPC, one JSON object per
-line). People with a ChatGPT plan can then run FreeDive without an API key.
+line). People with a Cloud plan A can then run FreeDive without an API key.
 
 What FreeDive does and does not do here:
 
@@ -10,13 +10,13 @@ What FreeDive does and does not do here:
   (never empty, relative or current-folder entries), or takes an absolute
   `codex_bin` / FREEDIVE_CODEX_BIN. The file and its folder must be owned by
   root or the user and not writable by others. It never installs or downloads
-  it, and every Codex command runs with that one path, a trimmed environment
+  it, and every Cloud plan A CLI command runs with that one path, a trimmed environment
   (no API keys) and the home or an empty folder as working folder.
-- It never reads, copies or forwards the user's Codex credentials. It only
+- It never reads, copies or forwards the user's Cloud plan A CLI credentials. It only
   runs the CLI, which signs in by itself; sign-in state comes from the
   protocol's `account/read` (account type and plan, no token) or from
   `codex login status`, whose output is classified and never printed.
-- Codex runs locked down: the shell, apps, plugins, browser, computer use,
+- Cloud plan A CLI runs locked down: the shell, apps, plugins, browser, computer use,
   image tools, sub-agents and web search are off, every configured MCP server
   is disabled for this process (the list must be read in full, and the running
   app-server must then report no MCP server on, or the provider stops), the sandbox is read-only, approvals are never
@@ -25,11 +25,11 @@ What FreeDive does and does not do here:
   hands FreeDive command lines back.
 - Lines from that tool are yielded as plain text, so they go through the same
   LineParser, safety gate and mode (dry-run, background, drive) as every other
-  provider. If Codex starts any other tool, the turn is interrupted and the
+  provider. If Cloud plan A CLI starts any other tool, the turn is interrupted and the
   step fails closed.
 
 Each `stream()` call is one ephemeral thread with one turn: the brain sends a
-fresh system prompt and context every turn, so no history is kept in Codex.
+fresh system prompt and context every turn, so no history is kept in Cloud plan A CLI.
 One app-server process is shared per event loop and binary.
 """
 
@@ -80,13 +80,13 @@ TOOL_SPEC: dict[str, Any] = {
 }
 
 TOOL_PREAMBLE = (
-    "You are running inside FreeDive through the Codex CLI. You have exactly one tool, "
+    "You are running inside FreeDive through the Cloud plan A CLI. You have exactly one tool, "
     f"{TOOL_NAME}. Deliver this turn's command lines by calling {TOOL_NAME} once with all of them, "
     "then end your turn. Do not write the commands as chat text and do not use any other tool.\n\n"
 )
 
-# Codex features turned off for the FreeDive process, when this Codex version
-# has them (an unknown `--disable` name makes Codex refuse to start).
+# Cloud plan A CLI features turned off for the FreeDive process, when this Cloud plan A CLI version
+# has them (an unknown `--disable` name makes Cloud plan A CLI refuse to start).
 DISABLE_FEATURES = (
     "shell_tool",
     "unified_exec",
@@ -111,18 +111,18 @@ DISABLE_FEATURES = (
     "skill_mcp_dependency_install",
     "request_permissions_tool",
 )
-# Fail closed: refuse to run a Codex that cannot turn these off.
+# Fail closed: refuse to run a Cloud plan A CLI that cannot turn these off.
 REQUIRED_DISABLED = ("shell_tool",)
-# Thread items a FreeDive turn may contain. Anything else means Codex used a
+# Thread items a FreeDive turn may contain. Anything else means Cloud plan A CLI used a
 # tool it should not have: the turn is interrupted and the step fails.
 ALLOWED_ITEMS = {"userMessage", "agentMessage", "reasoning", "plan", "dynamicToolCall", "contextCompaction"}
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 _V1_APPROVALS = {"execCommandApproval", "applyPatchApproval"}
 _V2_APPROVALS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
 
-SIGN_IN_HINT = "Run `codex login` in Terminal and choose Sign in with ChatGPT."
+SIGN_IN_HINT = "Run `codex login` in Terminal and choose Sign in with Cloud plan A."
 INSTALL_HINT = (
-    "FreeDive could not find a trusted Codex CLI. Install it yourself (see developers.openai.com/codex), "
+    "FreeDive could not find a trusted Cloud plan A CLI. Install it yourself (see developers.openai.com/codex), "
     "run `codex login`, or set codex_bin / FREEDIVE_CODEX_BIN to its absolute path."
 )
 
@@ -181,7 +181,7 @@ def ownership_issue() -> str | None:
     modes, or the Windows check in freedive._win32)."""
     if not hasattr(os, "getuid") and not WINDOWS:
         return (
-            "FreeDive could not find a trusted Codex CLI because file ownership checks "
+            "FreeDive could not find a trusted Cloud plan A CLI because file ownership checks "
             "are unavailable on this platform. Choose another provider."
         )
     return None
@@ -239,14 +239,14 @@ def _path_dirs(env: dict[str, str]) -> list[str]:
 
 
 def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
-    """Absolute path to the user's Codex CLI, or None. Looks only; never installs.
+    """Absolute path to the user's Cloud plan A CLI, or None. Looks only; never installs.
 
     An explicit `codex_bin` / FREEDIVE_CODEX_BIN must be an absolute path to
     a trusted executable, and nothing else is tried. Otherwise the usual install
     folders come first, then absolute PATH folders (empty, relative and
     current-folder entries are skipped). Every candidate must pass
     `trusted_executable`. Callers keep the returned path and use it for every
-    Codex command they run."""
+    Cloud plan A CLI command they run."""
     if ownership_issue():
         return None
     env = os.environ if env is None else env
@@ -284,7 +284,7 @@ def _parents_to(path: str, top: str) -> list[str]:
         cur = parent
 
 
-# Environment the Codex CLI gets: what it needs to run and reach the network,
+# Environment the Cloud plan A CLI gets: what it needs to run and reach the network,
 # never the brain's API keys (OPENAI_API_KEY and friends) or anything else.
 _ENV_KEEP = {
     "HOME",
@@ -335,7 +335,7 @@ _ENV_KEEP_WINDOWS = {
 
 
 def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
-    """A trimmed environment for Codex. PATH holds only trusted folders: where
+    """A trimmed environment for Cloud plan A CLI. PATH holds only trusted folders: where
     `codex` was found, where it really lives (an npm install runs
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
@@ -356,7 +356,7 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
 
 
 def _run(argv: list[str], timeout: float = 15) -> subprocess.CompletedProcess | None:
-    """Run a Codex CLI command: trimmed environment, home folder as the working
+    """Run a Cloud plan A CLI command: trimmed environment, home folder as the working
     folder (no project config from wherever the brain was started)."""
     try:
         return subprocess.run(
@@ -396,14 +396,14 @@ def available_features(codex: str, run: Callable[..., Any] = _run) -> set[str]:
     return {line.split()[0] for line in r.stdout.splitlines() if line.strip()}
 
 
-MCP_LIST_FAILED = "could not list Codex MCP servers, so FreeDive cannot turn them off"
+MCP_LIST_FAILED = "could not list Cloud plan A CLI MCP servers, so FreeDive cannot turn them off"
 
 
 def mcp_server_names(codex: str, run: Callable[..., Any] = _run, flags: Sequence[str] = ()) -> list[str] | None:
-    """Names of every MCP server in the user's Codex config (only the names are
+    """Names of every MCP server in the user's Cloud plan A CLI config (only the names are
     kept), or None when the list cannot be read completely. `flags` are the
     app-server's `--disable` flags: with plugins off, plugin servers are gone,
-    and an override for a server Codex does not have makes it refuse to start."""
+    and an override for a server Cloud plan A CLI does not have makes it refuse to start."""
     r = run([codex, *flags, "mcp", "list", "--json"])
     if r is None or r.returncode != 0:
         return None
@@ -423,13 +423,13 @@ def mcp_server_names(codex: str, run: Callable[..., Any] = _run, flags: Sequence
 
 def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
     """The locked-down `codex app-server` command line. Raises ProviderError when
-    this Codex cannot be locked down (fail closed)."""
+    this Cloud plan A CLI cannot be locked down (fail closed)."""
     features = available_features(codex, run)
     missing = [f for f in REQUIRED_DISABLED if f not in features]
     if missing:
         raise ProviderError(
-            f"this Codex CLI cannot turn off {', '.join(missing)}, so FreeDive will not run it. "
-            "Update Codex (`codex --version`) and try again."
+            f"this Cloud plan A CLI cannot turn off {', '.join(missing)}, so FreeDive will not run it. "
+            "Update Cloud plan A CLI (`codex --version`) and try again."
         )
     flags = [x for f in DISABLE_FEATURES if f in features for x in ("--disable", f)]
     names = mcp_server_names(codex, run, flags)
@@ -439,7 +439,7 @@ def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
     for name in names:  # every server, also those already off: the override is what we can prove
         if not _BARE_KEY.match(name):
             raise ProviderError(
-                f"cannot turn off the Codex MCP server {name!r} for FreeDive; rename or disable "
+                f"cannot turn off the Cloud plan A CLI MCP server {name!r} for FreeDive; rename or disable "
                 "it in ~/.codex/config.toml"
             )
         argv += ["-c", f"mcp_servers.{name}.enabled=false"]
@@ -455,7 +455,7 @@ def disabled_mcp_servers(argv: Sequence[str]) -> set[str]:
     }
 
 
-async def verify_no_mcp(client: "CodexClient", disabled: set[str]) -> None:
+async def verify_no_mcp(client: "CloudPlanACliClient", disabled: set[str]) -> None:
     """Ask the running app-server which MCP servers it has. Every one must be a
     server FreeDive turned off, with no tools. Anything else, or no answer,
     stops the provider before any thread starts (fail closed)."""
@@ -468,22 +468,22 @@ async def verify_no_mcp(client: "CodexClient", disabled: set[str]) -> None:
             page = await client.request("mcpServerStatus/list", params, timeout=30)
         except ProviderError as exc:
             raise ProviderError(
-                f"could not confirm that Codex MCP servers are off ({exc}), so FreeDive will not use this Codex"
+                f"could not confirm that Cloud plan A CLI MCP servers are off ({exc}), so FreeDive will not use this Cloud plan A CLI"
             ) from exc
         data = page.get("data") if isinstance(page, dict) else None
         if not isinstance(data, list):
-            raise ProviderError("could not confirm that Codex MCP servers are off (unexpected answer)")
+            raise ProviderError("could not confirm that Cloud plan A CLI MCP servers are off (unexpected answer)")
         for server in data:
             name = server.get("name") if isinstance(server, dict) else None
             if name not in disabled or server.get("tools"):
                 raise ProviderError(
-                    f"the Codex MCP server {name!r} is still on, so FreeDive will not use this Codex. "
+                    f"the Cloud plan A CLI MCP server {name!r} is still on, so FreeDive will not use this Cloud plan A CLI. "
                     "Disable it in ~/.codex/config.toml"
                 )
         cursor = page.get("nextCursor")
         if not cursor:
             return
-    raise ProviderError("could not confirm that Codex MCP servers are off (too many pages)")
+    raise ProviderError("could not confirm that Cloud plan A CLI MCP servers are off (too many pages)")
 
 
 # ---------------------------------------------------------------------- transport
@@ -517,7 +517,7 @@ def _kill_leftovers() -> None:
 
 
 class ProcessTransport(Transport):
-    """Runs the Codex CLI as a child process and speaks JSON-RPC on its stdio."""
+    """Runs the Cloud plan A CLI as a child process and speaks JSON-RPC on its stdio."""
 
     def __init__(self, argv: list[str], cwd: str | None = None, env: dict[str, str] | None = None):
         self.argv, self.cwd = argv, cwd
@@ -539,7 +539,7 @@ class ProcessTransport(Transport):
                 **HIDDEN,
             )
         except OSError as exc:
-            raise ProviderError(f"could not start the Codex CLI ({exc.strerror or exc})") from exc
+            raise ProviderError(f"could not start the Cloud plan A CLI ({exc.strerror or exc})") from exc
         _LIVE_PIDS.add(self.proc.pid)
         self._err_task = asyncio.create_task(self._drain_stderr())
 
@@ -553,12 +553,12 @@ class ProcessTransport(Transport):
 
     async def send(self, msg: dict) -> None:
         if not self.proc or not self.proc.stdin or self.proc.stdin.is_closing():
-            raise ProviderError("the Codex CLI is not running")
+            raise ProviderError("the Cloud plan A CLI is not running")
         self.proc.stdin.write((json.dumps(msg, separators=(",", ":")) + "\n").encode())
         try:
             await self.proc.stdin.drain()
         except (BrokenPipeError, ConnectionResetError) as exc:
-            raise ProviderError("the Codex CLI closed its input") from exc
+            raise ProviderError("the Cloud plan A CLI closed its input") from exc
 
     async def recv(self) -> dict | None:
         assert self.proc and self.proc.stdout
@@ -597,7 +597,7 @@ class ProcessTransport(Transport):
 
 
 # ------------------------------------------------------------------ JSON-RPC client
-class CodexClient:
+class CloudPlanACliClient:
     """JSON-RPC client for `codex app-server`. Routes server requests and
     notifications to the thread they belong to."""
 
@@ -644,7 +644,7 @@ class CodexClient:
         finally:
             self.closed = True
             gone = ProviderError(
-                "the Codex CLI stopped" + (f": {self.t.stderr_tail()}" if self.t.stderr_tail() else "")
+                "the Cloud plan A CLI stopped" + (f": {self.t.stderr_tail()}" if self.t.stderr_tail() else "")
             )
             for fut in self._pending.values():
                 if not fut.done():
@@ -658,7 +658,7 @@ class CodexClient:
 
     async def request(self, method: str, params: dict, timeout: float = 60) -> Any:
         if self.closed:
-            raise ProviderError("the Codex CLI is not running")
+            raise ProviderError("the Cloud plan A CLI is not running")
         self._next += 1
         rid = self._next
         fut = asyncio.get_running_loop().create_future()
@@ -668,10 +668,10 @@ class CodexClient:
             msg = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError as exc:
             self._pending.pop(rid, None)
-            raise ProviderError(f"the Codex CLI did not answer {method} in {timeout:.0f} s") from exc
+            raise ProviderError(f"the Cloud plan A CLI did not answer {method} in {timeout:.0f} s") from exc
         if "error" in msg:
             err = msg["error"] if isinstance(msg["error"], dict) else {}
-            raise ProviderError(f"Codex {method} failed: {str(err.get('message') or 'error')[:200]}")
+            raise ProviderError(f"Cloud plan A CLI {method} failed: {str(err.get('message') or 'error')[:200]}")
         return msg.get("result")
 
     async def reply(self, request: dict, result: Any = None, error: dict | None = None) -> None:
@@ -700,13 +700,13 @@ class CodexClient:
 
 
 # One app-server per command line, on the event loop that started it.
-_CLIENTS: dict[tuple[str, ...], CodexClient] = {}
+_CLIENTS: dict[tuple[str, ...], CloudPlanACliClient] = {}
 _LOCKS: dict[tuple[str, ...], tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
 
 
 async def shared_client(
     argv: list[str], cwd: str | None, transport_factory: Callable[[list[str], str | None], Transport] | None = None
-) -> CodexClient:
+) -> CloudPlanACliClient:
     loop = asyncio.get_running_loop()
     key = tuple(argv)
     if key not in _LOCKS or _LOCKS[key][0] is not loop:
@@ -721,7 +721,7 @@ async def shared_client(
             transport = ProcessTransport(argv, cwd)
         if hasattr(transport, "start"):
             await transport.start()
-        client = CodexClient(transport)
+        client = CloudPlanACliClient(transport)
         try:
             await client.start()
             await verify_no_mcp(client, disabled_mcp_servers(argv))
@@ -774,8 +774,8 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
     return TOOL_PREAMBLE + system, items
 
 
-class ChatGPTProvider:
-    """Plans with the user's ChatGPT plan through their own Codex CLI."""
+class CloudPlanAProvider:
+    """Plans with the user's Cloud plan A through their own Cloud plan A CLI."""
 
     supports_images = True
     supports_audio_in = False
@@ -809,13 +809,13 @@ class ChatGPTProvider:
             self._argv = launch_argv(self.codex_bin)
         return self._argv
 
-    async def _client(self) -> CodexClient:
+    async def _client(self) -> CloudPlanACliClient:
         argv = await asyncio.to_thread(self._launch) if self._argv is None else self._argv
         if self.workdir:
             Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
         client = await shared_client(argv, self.workdir, self._factory)
         if not client.account:
-            raise ProviderError(f"the Codex CLI is not signed in. {SIGN_IN_HINT}")
+            raise ProviderError(f"the Cloud plan A CLI is not signed in. {SIGN_IN_HINT}")
         return client
 
     async def warm(self) -> None:
@@ -854,7 +854,7 @@ class ChatGPTProvider:
         started = await client.request("thread/start", self._thread_params(instructions))
         thread_id = str(((started or {}).get("thread") or {}).get("id") or "")
         if not thread_id:
-            raise ProviderError("Codex thread/start returned no thread id")
+            raise ProviderError("Cloud plan A CLI thread/start returned no thread id")
         queue = client.subscribe(thread_id)
         turn_id = ""
         finished = False
@@ -877,12 +877,12 @@ class ChatGPTProvider:
                 msg = await asyncio.wait_for(queue.get(), left)
                 if msg is None:
                     raise ProviderError(
-                        "the Codex CLI stopped mid-turn"
+                        "the Cloud plan A CLI stopped mid-turn"
                         + (f": {client.t.stderr_tail()}" if client.t.stderr_tail() else "")
                     )
                 method = msg.get("method")
                 params = msg.get("params") or {}
-                if "id" in msg:  # a request from Codex
+                if "id" in msg:  # a request from Cloud plan A CLI
                     if method == "item/tool/call" and params.get("tool") == TOOL_NAME and not params.get("namespace"):
                         lines = split_lines(params.get("arguments"))
                         await client.reply(
@@ -905,14 +905,14 @@ class ChatGPTProvider:
                         continue
                     await self._deny(client, msg)
                     raise ProviderError(
-                        f"Codex asked for {method or 'a tool'}, which FreeDive does not allow; the step was stopped"
+                        f"Cloud plan A CLI asked for {method or 'a tool'}, which FreeDive does not allow; the step was stopped"
                     )
                 if method == "item/started":
                     kind = (params.get("item") or {}).get("type")
                     tool = (params.get("item") or {}).get("tool")
                     if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and tool != TOOL_NAME):
                         raise ProviderError(
-                            f"Codex started a {kind} step, which FreeDive does not allow; the step was stopped"
+                            f"Cloud plan A CLI started a {kind} step, which FreeDive does not allow; the step was stopped"
                         )
                 elif method == "item/agentMessage/delta":
                     text.append(str(params.get("delta") or ""))
@@ -922,13 +922,13 @@ class ChatGPTProvider:
                     self.timing.output_tokens = last.get("outputTokens", self.timing.output_tokens)
                 elif method == "error" and not params.get("willRetry"):
                     err = params.get("error") or {}
-                    raise ProviderError(f"Codex error: {str(err.get('message') or 'unknown')[:200]}")
+                    raise ProviderError(f"Cloud plan A CLI error: {str(err.get('message') or 'unknown')[:200]}")
                 elif method == "turn/completed":
                     finished = True
                     t = params.get("turn") or {}
                     if t.get("status") == "failed":
                         err = t.get("error") or {}
-                        raise ProviderError(f"Codex turn failed: {str(err.get('message') or 'unknown')[:200]}")
+                        raise ProviderError(f"Cloud plan A CLI turn failed: {str(err.get('message') or 'unknown')[:200]}")
                     break
             if not sent_lines and "".join(text).strip():
                 # The model wrote its lines as chat text: the parser and the
@@ -936,11 +936,11 @@ class ChatGPTProvider:
                 self.timing.mark_token()
                 yield "".join(text).strip() + "\n"
         except TimeoutError as exc:
-            raise ProviderError(f"the Codex turn took longer than {self.turn_timeout_s:.0f} s") from exc
+            raise ProviderError(f"the Cloud plan A CLI turn took longer than {self.turn_timeout_s:.0f} s") from exc
         finally:
             client.unsubscribe(thread_id)
             if turn_id and not finished and not client.closed:
-                # Stopped (Esc twice, a new utterance, an error): stop Codex too.
+                # Stopped (Esc twice, a new utterance, an error): stop Cloud plan A CLI too.
                 # Fire and forget, so cancellation is never held up.
                 try:
                     task = asyncio.ensure_future(
@@ -952,7 +952,7 @@ class ChatGPTProvider:
             self.timing.mark_done()
 
     @staticmethod
-    async def _deny(client: CodexClient, msg: dict) -> None:
+    async def _deny(client: CloudPlanACliClient, msg: dict) -> None:
         method = msg.get("method")
         if method in _V2_APPROVALS:
             await client.reply(msg, {"decision": "cancel"})
@@ -962,9 +962,9 @@ class ChatGPTProvider:
             await client.reply(msg, error={"code": -32601, "message": "not supported by FreeDive"})
 
 
-def create(model: str, config: Any) -> ChatGPTProvider:
+def create(model: str, config: Any) -> CloudPlanAProvider:
     data_dir = Path(getattr(config, "data_dir", "") or Path.home() / ".freedive").expanduser()
-    return ChatGPTProvider(
+    return CloudPlanAProvider(
         model,
         codex_bin=find_codex(config),
         workdir=str(data_dir / "chatgpt-workdir"),

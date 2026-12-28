@@ -7025,7 +7025,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             ck("sa73_page_serving_box_markup_and_js",
                _h73 == 200 and _j73 == 200 and _cs73 == 200 and _html_ok
                and all(x in _box73 for x in (">Serving<", ">Start serving<", ">Stop serving<",
-                                             "OpenAI-compatible</strong> means", "API key</strong> is a secret password",
+                                             "chat-completions compatible</strong> means", "API key</strong> is a secret password",
                                              "one address the site and apps talk to", "http://127.0.0.1:8080/v1"))
                and all(f'id="{x}"' in _box73 for x in _ids73)
                and "Start llama-swap" not in _box73 and "Stop llama-swap" not in _box73
@@ -12191,7 +12191,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             ck("pb88_judge_endpoint_key_store_rerun_old_run_no_local_unload",
                r88e.get("ok") is True and rec88e.get("score") == 100.0
                and jr88e.get("ok") is True and jb88e.get("status") == "complete"
-               and jb88e.get("method") == "endpoint" and "OpenAI-compatible endpoint" in str(jb88e.get("method_label"))
+               and jb88e.get("method") == "endpoint" and "chat-completions compatible endpoint" in str(jb88e.get("method_label"))
                and jb88e.get("model") == "judge-model-x" and jb88e.get("key_used") is True
                and resj88e.get("code_score") == 100.0 and resj88e.get("judge_score") == 100.0
                and resj88e.get("agreement_rate") == 100.0
@@ -12325,7 +12325,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                                      "what": "wrong", "items": ["s1-error_recovery-01"]}],
                     "honesty": None,
                     "judge": {"status": "complete", "method": "endpoint",
-                              "method_label": "OpenAI-compatible endpoint", "model": "judge-x",
+                              "method_label": "chat-completions compatible endpoint", "model": "judge-x",
                               "prompt_version": "judge-answer-pass-v1", "temperature": 0,
                               "code_score": 75.0, "judge_score": 100.0, "agreement_rate": 75.0,
                               "agreement_count": 9, "judge_total": 12, "gap": None,

@@ -3,7 +3,7 @@
 
 A local model reads its real levels from config/coding.json (modelReasoning),
 a model card file (config/model-cards.json) and llama-swap /v1/models metadata.
-An OpenAI-compatible endpoint is asked through GET <base>/v1/models; when the
+An chat-completions compatible endpoint is asked through GET <base>/v1/models; when the
 reply carries reasoning metadata (reasoning_levels or a reasoning object with
 levels/top/supports_extra) those real levels are shown. When the endpoint does
 not say, a plain list is shown and marked as a fallback, never as fact.
@@ -207,7 +207,7 @@ def local_info(config_dir, model_id, llama_models=None):
 
 
 def endpoint_info(config_dir, rec, model_id, probe_models=None, own_stack=False):
-    """Ask an OpenAI-compatible endpoint for reasoning metadata, else plain list."""
+    """Ask an chat-completions compatible endpoint for reasoning metadata, else plain list."""
     if own_stack:
         info = local_info(config_dir, model_id)
         info["source"] = "endpoint"

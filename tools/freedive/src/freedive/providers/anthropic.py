@@ -1,4 +1,4 @@
-"""Anthropic Messages API (streaming SSE) over httpx."""
+"""the model vendor Messages API (streaming SSE) over httpx."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
         blocks = [
             {"type": "image", "source": {"type": "base64", "media_type": f.mime, "data": f.b64()}} for f in images
         ]
-        # Images before the text of the last user turn, as Anthropic recommends.
+        # Images before the text of the last user turn, as the model vendor recommends.
         convo[-1]["content"] = blocks + convo[-1]["content"]
     payload = {"model": model, "max_tokens": max_tokens, "messages": convo, "stream": True}
     if system:
@@ -51,7 +51,7 @@ class AnthropicProvider:
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
         if not self._key:
-            raise ProviderError("no Anthropic API key (set ANTHROPIC_API_KEY)")
+            raise ProviderError("no the model vendor API key (set ANTHROPIC_API_KEY)")
         self.timing = StreamTiming()
         headers = {"x-api-key": self._key, "anthropic-version": API_VERSION, "content-type": "application/json"}
         payload = build_payload(self.model, messages, images, max_tokens)
@@ -62,12 +62,12 @@ class AnthropicProvider:
             if kind == "content_block_delta":
                 delta = ev.get("delta")
                 if not isinstance(delta, dict):
-                    raise ProviderError("Anthropic sent an invalid content block delta")
+                    raise ProviderError("the model vendor sent an invalid content block delta")
                 if delta.get("type") != "text_delta":
                     continue
                 text = delta.get("text")
                 if not isinstance(text, str):
-                    raise ProviderError("Anthropic sent an invalid content block delta")
+                    raise ProviderError("the model vendor sent an invalid content block delta")
                 if text:
                     self.timing.mark_token()
                     yield text
@@ -77,11 +77,11 @@ class AnthropicProvider:
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
             elif kind == "error":
-                raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
+                raise ProviderError(f"the model vendor error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":
                 self.timing.mark_done()
                 return
-        raise ProviderError("Anthropic stream ended before message_stop")
+        raise ProviderError("the model vendor stream ended before message_stop")
 
 
 def create(model: str, config) -> AnthropicProvider:

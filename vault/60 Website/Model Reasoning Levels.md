@@ -11,7 +11,7 @@ A reasoning level is a named amount of thinking the model can do, for example Lo
 | Source | How its levels are read |
 | --- | --- |
 | Local model | `config/coding.json` entry under `modelReasoning` (per model, else the `default` entry), then `config/model-cards.json` card fields (`reasoning_levels`, `top`, `supports_extra`), then llama-swap `/v1/models` metadata (`reasoning_levels` or a `reasoning` object with `levels`, `top`, `supports_extra`). |
-| OpenAI-compatible endpoint | The site asks the endpoint's models route (`/models` or `/v1/models`). If an entry carries documented reasoning metadata (`reasoning_levels` or a `reasoning` object), those real levels are shown. If the endpoint does not say, a plain list is shown and marked `declared: false`, never as fact. |
+| chat-completions compatible endpoint | The site asks the endpoint's models route (`/models` or `/v1/models`). If an entry carries documented reasoning metadata (`reasoning_levels` or a `reasoning` object), those real levels are shown. If the endpoint does not say, a plain list is shown and marked `declared: false`, never as fact. |
 
 The plain list for a silent endpoint lives in `config/coding.json` under `plainEndpointLevels` (default low, medium, high, ultra). Its note says: `This source did not say which reasoning levels the model has, so a plain list is shown.`
 

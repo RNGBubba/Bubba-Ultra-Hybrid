@@ -1,8 +1,8 @@
 """FreeDive's Linux calls: the same names as winapi.py, so the app runs on both.
 
 - API keys in the desktop's keyring (Secret Service: GNOME Keyring, KWallet),
-  never in a file. Without a keyring, a key cannot be saved: the ChatGPT or
-  Claude plan, Ollama, or an environment variable still work.
+  never in a file. Without a keyring, a key cannot be saved: the Cloud plan A or
+  Cloud plan B, Ollama, or an environment variable still work.
 - The global hotkey: XGrabKey on X11. Wayland gives no global keys to apps, so
   on GNOME the hotkey becomes a desktop shortcut that runs `freedive --bar`,
   which signals this process (SIGUSR1; --voice is SIGUSR2).

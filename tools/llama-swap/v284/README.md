@@ -5,7 +5,7 @@
 
 # llama-swap
 
-Run multiple generative AI models on your machine and hot-swap between them on demand. llama-swap works with any OpenAI and Anthropic API compatible server and is used by thousands of people to power their local AI workflows.
+Run multiple generative AI models on your machine and hot-swap between them on demand. llama-swap works with any the cloud API vendor and the model vendor API compatible server and is used by thousands of people to power their local AI workflows.
 
 Built in Go for performance and simplicity, llama-swap has zero dependencies and is incredibly easy to set up. Get started in minutes - just one binary and one configuration file.
 
@@ -18,7 +18,7 @@ Built in Go for performance and simplicity, llama-swap has zero dependencies and
 - ✅ Easy to deploy and configure: one binary, one configuration file. no external dependencies
 - ✅ On-demand model switching for many local AI servers (llama.cpp + forks, vllm, stable-diffusion.cpp, audio.cpp, ComfyUI, etc.)
   - future proof, upgrade your inference servers at any time.
-- ✅ OpenAI API supported endpoints:
+- ✅ compatible API supported endpoints:
   - `v1/completions`
   - `v1/chat/completions`
   - `v1/responses`
@@ -30,7 +30,7 @@ Built in Go for performance and simplicity, llama-swap has zero dependencies and
   - `v1/realtime` - websocket, model from the `?model={model_id}` query parameter or the first `session.update` event
   - `v1/images/generations`
   - `v1/images/edits`
-- ✅ Anthropic API supported endpoints:
+- ✅ the model vendor API supported endpoints:
   - `v1/messages`
   - `v1/messages/count_tokens`
 - ✅ llama-server (llama.cpp) supported endpoints
@@ -347,7 +347,7 @@ can ask about your configuration too. See
 
 ## How does llama-swap work?
 
-When a request is made to an OpenAI compatible endpoint, llama-swap will extract the `model` value and load the appropriate server configuration to serve it. If the wrong upstream server is running, it will be replaced with the correct one. This is where the "swap" part comes in. The upstream server is automatically swapped to handle the request correctly.
+When a request is made to an chat-completions compatible endpoint, llama-swap will extract the `model` value and load the appropriate server configuration to serve it. If the wrong upstream server is running, it will be replaced with the correct one. This is where the "swap" part comes in. The upstream server is automatically swapped to handle the request correctly.
 
 In the most basic configuration llama-swap handles one model at a time. For more advanced use cases, using a `matrix` allows multiple models to be loaded at the same time. You have complete control over how your system resources are used.
 
@@ -405,6 +405,6 @@ curl -Ns 'http://host/logs/stream?no-history'
 
 ## Do I need to use llama.cpp's server (llama-server)?
 
-Any OpenAI compatible server would work. llama-swap was originally designed for llama-server and it is the best supported.
+Any chat-completions compatible server would work. llama-swap was originally designed for llama-server and it is the best supported.
 
 For Python based inference servers like vllm or tabbyAPI it is recommended to run them via podman or docker. This provides clean environment isolation as well as responding correctly to `SIGTERM` signals for proper shutdown.

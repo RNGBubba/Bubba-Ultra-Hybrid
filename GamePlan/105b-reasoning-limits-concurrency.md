@@ -14,7 +14,7 @@ Date: 2026-12-27. Base commit before this pass: `e349515`. This pass makes reaso
 
 - New `scripts/model_reasoning.py` resolves the real levels for one model:
   - Local model: `config/coding.json` (`modelReasoning` per model or default), then `config/model-cards.json`, then llama-swap `/v1/models` reasoning metadata (`reasoning_levels` or a `reasoning` object with levels, top and supports_extra).
-  - OpenAI-compatible endpoint: asks `GET <base>/models` (or `/v1/models`) and reads documented reasoning metadata. If the source does not say, a plain list (`plainEndpointLevels`, default low/medium/high/ultra) is shown and the response is marked `declared: false` with a plain note.
+  - chat-completions compatible endpoint: asks `GET <base>/models` (or `/v1/models`) and reads documented reasoning metadata. If the source does not say, a plain list (`plainEndpointLevels`, default low/medium/high/ultra) is shown and the response is marked `declared: false` with a plain note.
 - Only real levels are shown. Each level has a plain hint from `reasoningHints` plus built-in hints. The composer row in 02 Chat and 03 Coding and the Agents picker refresh from `GET /api/reasoning?model=...`; no fixed list remains in the page.
 - **Bubba** is the top option only when the model's true highest level can be pushed further (`supports_extra`). On Bubba the model runs at its own highest real level (for the shipped local models, `ultra`) and our extras run on top: agent loop, self-check, review pass, sub-agents, widest memory and graph. The reply carries `reasoning_true_top`, `reasoning_extras` and `reasoning_note`, for example `Model true top reasoning level: ultra. Bubba extras ran on top: agent loop, self-check, review pass, sub-agents, widest memory and graph.`
 - A source that cannot take extras runs at its highest real level and says so plainly: `Bubba extras cannot run on this source, so the model ran at its highest real level (<top>).`
@@ -37,7 +37,7 @@ Date: 2026-12-27. Base commit before this pass: `e349515`. This pass makes reaso
 ## C. Max concurrent agents and resource guard
 
 - New `scripts/agent_concurrency.py` and `config/concurrency.json`, editable in tab 11 Settings:
-  - `defaults.local` 2, `defaults.endpoint` **32** (OpenAI-compatible sources are not on this PC), `defaults.bubba` 1.
+  - `defaults.local` 2, `defaults.endpoint` **32** (chat-completions compatible sources are not on this PC), `defaults.bubba` 1.
   - `perAgent.<agent id>` override per agent, also saved from the Agents editor (`max_concurrent` field; empty removes the override).
   - `resources.vramPct` 90, `resources.gpuUtilPct` 90, `resources.systemRamPct` 80 and `queueWhenBusy` true; `pollS` 0.05.
 - Before each new local or Bubba agent, the manager probes GPU VRAM in use, GPU utilisation and system RAM. At a threshold the new agent is queued instead of started; status says `Agents are waiting for resources.` with the threshold reason (for example `GPU VRAM in use is 95% (threshold 90%)`). Endpoint agents do not probe this PC.

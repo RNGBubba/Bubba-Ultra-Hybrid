@@ -5,7 +5,7 @@ J-Space is a lightweight workspace store for multi-step tasks and scratch steps.
 It adds NO model weights: it is one Python HTTP process with JSON files in the J-Space folder from config/paths.json.
 Data stays under the jspace folder set in config/paths.json and config/jspace.json.
 
-Tools (OpenAI function schemas at GET /tools):
+Tools (the cloud API vendor function schemas at GET /tools):
   POST /tools/jspace_open       {"task": "..."}   (always creates a fresh workspace)
   POST /tools/jspace_write_step {"workspace": "...", "text": "..."}
   POST /tools/jspace_read       {"workspace": "..."}

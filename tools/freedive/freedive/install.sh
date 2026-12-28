@@ -137,7 +137,7 @@ if "$PY" -B -c "from freedive.audio import local_speech as l; import sys; sys.ex
   fi
   echo "$(m "  voz local ok" "  local speech ok")"
 else
-  warn "$(m "a voz local não carrega neste Python; a voz pelo seu plano (OpenAI) continua disponível" "local speech does not load in this Python; speech through OpenAI (your own key) is still available")"
+  warn "$(m "a voz local não carrega neste Python; a voz pelo seu plano (the cloud API vendor) continua disponível" "local speech does not load in this Python; speech through the cloud API vendor (your own key) is still available")"
 fi
 
 # ---------------------------------------------------------------- 3. client

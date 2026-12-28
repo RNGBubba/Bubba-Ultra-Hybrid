@@ -84,7 +84,7 @@ Name: "{userdesktop}\FreeDive"; Filename: "{app}\runtime\Scripts\pythonw.exe"; P
 
 [Run]
 ; Through Explorer: started by Setup itself, FreeDive would inherit its
-; RedirectionGuard and could not run a Claude or Codex kept behind a folder link (nvm).
+; RedirectionGuard and could not run a Cloud plan B or Cloud plan A CLI kept behind a folder link (nvm).
 Filename: "{win}\explorer.exe"; Parameters: """{userprograms}\FreeDive.lnk"""; Description: "{cm:Launch}"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]

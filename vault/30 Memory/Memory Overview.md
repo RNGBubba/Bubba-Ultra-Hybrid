@@ -24,7 +24,7 @@ The memory system is new in this build; the old project is not used. It adds no 
 | Path | Tool / action | Input (JSON) |
 | --- | --- | --- |
 | `GET /health` | health check | — |
-| `GET /tools` | OpenAI function schemas for 4 tools | — |
+| `GET /tools` | the cloud API vendor function schemas for 4 tools | — |
 | `GET /stats` | six-tier counts, graph counts, loaded child servers, load history | — |
 | `POST /tools/memory_save` | save text + facts + entities/triples, embed, link graph, summarise session | `{"text", "facts"?, "session"?, "source"?, "entities"?, "triples"?}` |
 | `POST /tools/memory_search` | vector search → graph expansion → rerank | `{"query", "k"?, "session"?}` |

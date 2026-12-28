@@ -4,7 +4,7 @@
 Starts the real website handler in-process on a free temp port outside 8080-8089
 with a temp copy of config/ and a temp data folder. Two fake model servers answer:
 one local llama-swap shape with /v1/models reasoning metadata and one
-OpenAI-compatible endpoint. Checks:
+chat-completions compatible endpoint. Checks:
   - levels shown are only the model's real ones (config/coding.json, model card
     and llama-swap /v1/models metadata), never invented;
   - an endpoint that reports reasoning metadata shows its real levels; one that
@@ -276,7 +276,7 @@ def main():
            and "ultra" not in cod_ids and "high" not in cod_ids and "bubba" not in cod_ids,
            {"ids": cod_ids, "top": cod.get("top")})
 
-        # ---------- OpenAI-compatible endpoint: real metadata or plain fallback ----------
+        # ---------- chat-completions compatible endpoint: real metadata or plain fallback ----------
         st_ep, ep = c.post("/api/endpoints", {"name": "Rich API", "base_url": f"http://127.0.0.1:{ep_port}/v1",
                                               "key": "", "models": ["remote-rich", "remote-plain"]})
         eid = (ep.get("endpoint") or {}).get("id") or ""

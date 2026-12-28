@@ -19,7 +19,7 @@ reranker, /v1/rerank):
 A monitor thread unloads GPU memory models when llama-swap switches to a tight mode
 or when idle for idle_unload_seconds.
 
-Tools (OpenAI function schemas at GET /tools):
+Tools (the cloud API vendor function schemas at GET /tools):
   POST /tools/memory_save   {"text": "...", "facts": [...], "session": "...", "source": "...",
                              "triples": [["subject","relation","object"],...], "entities": [...]}
   POST /tools/memory_search {"query": "...", "k": 5, "session": "..."}

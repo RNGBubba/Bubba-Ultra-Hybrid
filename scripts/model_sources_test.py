@@ -22,7 +22,7 @@ Covers:
     shows the banner;
   - the four plain-word errors (stack down, model missing, model failed to load,
     port in use) with raw text in details;
-  - fake OpenAI-compatible server (models list, stream SSE, tool call, error) and
+  - fake chat-completions compatible server (models list, stream SSE, tool call, error) and
     fake llama-swap; page markers for the Add Model row in both pickers.
 
 Writes logs/pass131a-model-sources-test.txt and .json. Temp files live under tmp/.
@@ -198,7 +198,7 @@ class FakeLlamaSwap(http.server.BaseHTTPRequestHandler):
 
 
 class FakeOpenAI(http.server.BaseHTTPRequestHandler):
-    """Fake OpenAI-compatible server: models list, stream, tool call, error."""
+    """Fake chat-completions compatible server: models list, stream, tool call, error."""
     key = "sk-test-secret-9988"
     models = ["remote-a", "remote-b"]
     mode = "ok"  # ok | tools_400 | always_tools_400 | key_reject
@@ -727,7 +727,7 @@ def main():
            and t_bad["status"] == "key_rejected" and t_down["status"] == "unreachable"
            and "sk-test-secret-9988" not in json.dumps(t_ok),
            {"ok": t_ok.get("status"), "bad": t_bad.get("status"), "down": t_down.get("status")})
-        # Stream SSE from the fake OpenAI-compatible server.
+        # Stream SSE from the fake chat-completions compatible server.
         req = urllib.request.Request(oa_base + "/chat/completions",
                                      data=json.dumps({"model": "remote-a", "messages": [], "stream": True}).encode(),
                                      headers={"Content-Type": "application/json",
@@ -1089,6 +1089,17 @@ def main():
         ck(checks, "endpoint_keys_never_logged",
            secret not in logs_text and FakeOpenAI.key not in logs_text,
            {"has_secret": secret in logs_text})
+
+        # Pass 134: remote label is neutral; folder source hides Name, sets the URL and says Scan folder.
+        _ms_src = (ROOT / "scripts" / "model_sources.py").read_text(encoding="utf-8")
+        _app_src = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+        ck(checks, "pass134_remote_label_and_folder_source",
+           "Remote compatible API endpoint" in _ms_src
+           and "function updateModelAddFields(forceUrl)" in _app_src
+           and "'Scan folder'" in _app_src
+           and "nameOverride" in _app_src
+           and "updateModelAddFields(true)" in _app_src,
+           {"app_hits": sum(1 for x in ("updateModelAddFields(true)", "Scan folder", "nameOverride") if x in _app_src)})
 
         res["passed"] = sum(1 for v in checks.values() if v)
         res["total"] = len(checks)

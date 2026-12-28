@@ -5,7 +5,7 @@ A light knowledge graph with notes (nodes) and typed links (edges), plus
 Graph RAG search that follows the links. It adds NO model weights: one Python
 HTTP process with one SQLite database in the graph folder set in config/paths.json and config/graph.json.
 
-Tools (OpenAI function schemas at GET /tools):
+Tools (the cloud API vendor function schemas at GET /tools):
   POST /tools/graph_add_note  {"title": "...", "text": "...", "tags": ["..."]}
   POST /tools/graph_add_link  {"source": "id or title", "target": "id or title", "relation": "..."}
   POST /tools/graph_search    {"query": "...", "hops": 2, "k": 3}

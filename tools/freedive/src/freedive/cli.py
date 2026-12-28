@@ -432,14 +432,14 @@ def doctor_fixes(
         fixes.append(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
             "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
-            "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
+            "use your Cloud plan A: install the Cloud plan A CLI, sign in, then --provider chatgpt:. "
             "Using the app instead? Paste the key in FreeDive.app > Settings > Models; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
             "freedive run --provider fake:demo --text hi"
         )
     elif not _vendor_has_key(cfg, cfg.provider):
         # The key's vendor, not the spec's: claude:... and openai-responses:...
-        # need the Anthropic and OpenAI keys the app's providers use.
+        # need the the model vendor and the cloud API vendor keys the app's providers use.
         key_vendor = _key_vendor(cfg.provider) or vendor
         env = KEY_ENV_FOR.get(key_vendor, f"the {key_vendor} key")
         alt = next((DEFAULT_PING_MODELS[v] for v in DEFAULT_PING_MODELS if v in key_vendors), None)
@@ -560,33 +560,33 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
 
 
 def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | None]:
-    """(status line, fix or None) for "Use my ChatGPT plan". Runs only
+    """(status line, fix or None) for "Use my Cloud plan A". Runs only
     `codex login status` and reports its category: never a token, never the
-    CLI's own output, and Codex's credential files are never opened."""
+    CLI's own output, and Cloud plan A CLI's credential files are never opened."""
     from .providers import chatgpt
 
     codex = (find or chatgpt.find_codex)(cfg)
     selected = split_spec(cfg.provider)[0] in ("chatgpt", "codex")
     if not codex:
         if chatgpt.ownership_issue():
-            line = "Codex CLI lookup skipped (file ownership checks unavailable on this platform)"
-            fix = "FreeDive cannot verify Codex CLI file ownership. Choose another provider."
+            line = "Cloud plan A CLI lookup skipped (file ownership checks unavailable on this platform)"
+            fix = "FreeDive cannot verify Cloud plan A CLI file ownership. Choose another provider."
             return line, fix if selected else None
         return (
-            "Codex CLI not found (optional: lets FreeDive use your ChatGPT plan, provider chatgpt:)",
+            "Cloud plan A CLI not found (optional: lets FreeDive use your Cloud plan A, provider chatgpt:)",
             chatgpt.INSTALL_HINT if selected else None,
         )
     state = (status or chatgpt.login_status)(codex)
     words = {
-        "chatgpt": "signed in with ChatGPT",
-        "api-key": "signed in with an API key (not a ChatGPT plan)",
+        "chatgpt": "signed in with Cloud plan A",
+        "api-key": "signed in with an API key (not a Cloud plan A)",
         "signed-out": "not signed in",
         "unknown": "sign-in state unknown",
     }[state]
-    line = f"Codex CLI at {codex}, {words}" + ("; selected" if selected else "; use it with --provider chatgpt:")
+    line = f"Cloud plan A CLI at {codex}, {words}" + ("; selected" if selected else "; use it with --provider chatgpt:")
     fix = None
     if selected and state in ("signed-out", "unknown"):
-        fix = f"The ChatGPT plan is selected but the Codex CLI is {words}. {chatgpt.SIGN_IN_HINT}"
+        fix = f"The Cloud plan A is selected but the Cloud plan A CLI is {words}. {chatgpt.SIGN_IN_HINT}"
     return line, fix
 
 
@@ -642,7 +642,7 @@ def cmd_doctor(args) -> int:
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
-    print("\nLocal OpenAI-compatible servers:")
+    print("\nLocal chat-completions compatible servers:")
     local = asyncio.run(_local_servers(cfg))
     for vendor, status in local:
         print(f"  {vendor:<18} {status}")
@@ -670,14 +670,14 @@ def cmd_doctor(args) -> int:
     voice_line, voice_fix = voice_check(cfg)
     print(f"Voice (speech-to-text): {voice_line}")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
-    print(f"ChatGPT plan: {plan_line}")
+    print(f"Cloud plan A: {plan_line}")
     print("Agent CLIs signed in on this Mac (their own status command only):")
     for line in agent_accounts_check():
         print(f"  {line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     up = _local_up(local)
-    if "signed in with ChatGPT" in plan_line:
-        up.add("chatgpt")  # the user's ChatGPT plan is a usable model with no key
+    if "signed in with Cloud plan A" in plan_line:
+        up.add("chatgpt")  # the user's Cloud plan A is a usable model with no key
     fixes = doctor_fixes(perms, keys, up, cfg, _host_app(), selection)
     if failed_pings:
         fixes.append(f"Check the ping results above for {', '.join(failed_pings)}. Verify the model name and access.")

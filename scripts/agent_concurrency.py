@@ -7,7 +7,7 @@ Settings live in config/concurrency.json and are editable in the Settings tab:
   resources.vramPct / gpuUtilPct / systemRamPct          thresholds (percent)
   queueWhenBusy                                         queue instead of start
 
-OpenAI-compatible endpoints default high (32) because the work is not on this
+chat-completions compatible endpoints default high (32) because the work is not on this
 PC. Local models and Bubba check GPU VRAM in use, GPU utilisation and system
 RAM before each new concurrent agent. When a threshold is reached the new
 agent is queued, not started, and the status says agents are waiting for

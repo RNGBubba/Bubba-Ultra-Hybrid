@@ -29,6 +29,7 @@
       </span>
     </a>
     <div class="tabs" role="tablist" aria-label="Website sections" aria-orientation="horizontal">
+      <a class="tab home-link" id="home-link" href="#overview" title="Overview home"><span>Home</span></a>
       <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="true" tabindex="0"><i>01</i><span>Chat</span></a>
       <a class="tab" id="tab-coding" role="tab" href="#coding" aria-controls="coding" aria-selected="false" tabindex="-1"><i>02</i><span>Coding</span></a>
       <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>03</i><span>Models</span></a>
@@ -42,7 +43,7 @@
     </div>
     <div class="topbar-status">
       <span class="pill pill-local" title="BubbaAI's own models and services stay on this PC. Exception: when FreeDive is on, it sends screen pictures and requests to the AI service chosen in FreeDive.">LOCAL ONLY*</span>
-      <button id="kill-website" class="kill-btn" type="button" title="Close the website, the front door and every local service">Kill website</button>
+      <button id="kill-website" class="kill-btn" type="button" title="Stop all services: this closes the website, llama-swap and every local helper">Stop all services</button>
       <span id="status-pill" class="pill pill-wait">CONNECTING</span>
     </div>
   </header>
@@ -61,7 +62,9 @@
           <h1>A local mind,<br>kept on<br><em>your own desk.</em></h1>
           <p class="hero-lede">
             Bubba 4B Ultra Hybrid is a private model room: chat, long-term memory, J-Space
-            workspaces and a linked knowledge graph, all on this PC. No cloud for BubbaAI's own
+            workspaces (saved step-by-step notes) and a linked knowledge graph, all on this PC.
+            llama-swap is the one local door for model requests; GGUF is the model file format;
+            MCP is the tool-server standard. Plain meanings: <a href="/api/words-list" target="_blank" rel="noopener">Words List</a>. No cloud for BubbaAI's own
             models, no CDNs, all files stay on your own drives. Exception: the optional FreeDive
             computer-use helper; while its switch is on, it sends screen images and requests to the
             AI service chosen in FreeDive. Every number below comes from the local services on <code>127.0.0.1</code>.
@@ -92,9 +95,9 @@
             </div>
             <div class="plate-scale">
               <div class="plate-row" data-mode="A"><b>A</b><span>4B + drafter slot</span><i>32k</i></div>
-              <div class="plate-row" data-mode="B"><b>B</b><span>4B + 9B short</span><i>32k</i></div>
-              <div class="plate-row" data-mode="C"><b>C</b><span>9B alone, long</span><i>256k</i></div>
-              <div class="plate-row" data-mode="D"><b>D/E</b><span>4B at long context</span><i>256k</i></div>
+              <div class="plate-row" data-mode="B"><b>B</b><span>9B Standard</span><i>32k</i></div>
+              <div class="plate-row" data-mode="C"><b>C</b><span>9B Deep, long context</span><i>256k</i></div>
+              <div class="plate-row" data-mode="D"><b>D</b><span>9B Max, longest</span><i>256k</i></div>
             </div>
             <div class="plate-foot">
               <span>Front door · llama-swap :8080</span>
@@ -201,7 +204,7 @@
                 <select id="chat-mode" aria-label="Mode">
                   <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
                   <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
-                  <option value="B">Mode B · Standard (default) — Every-day chat. Good default. Uses Bubba 9B.</option>
+                  <option value="B">Mode B · Standard — Every-day chat. Uses Bubba 9B.</option>
                   <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
                   <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
                 </select>
@@ -545,7 +548,7 @@
                 <select id="cw-chat-mode" aria-label="Coding chat mode">
                   <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
                   <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
-                  <option value="B">Mode B · Standard (default) — Every-day chat. Good default. Uses Bubba 9B.</option>
+                  <option value="B">Mode B · Standard — Every-day chat. Uses Bubba 9B.</option>
                   <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
                   <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
                 </select>
@@ -766,16 +769,16 @@
       <div id="front-door" class="front-door serving-box" role="region" aria-labelledby="front-door-title">
         <div class="front-door-head">
           <div>
-            <p class="front-door-kicker">OpenAI-compatible front door · llama-swap :8080</p>
+            <p class="front-door-kicker">chat-completions compatible front door · llama-swap :8080</p>
             <h3 id="front-door-title">Serving</h3>
           </div>
           <span id="fd-pill" class="status-pill"><i class="dot offline" id="fd-dot"></i><span id="fd-pill-text">checking</span></span>
         </div>
-        <p class="front-door-plain">Serving opens the one address the site and apps talk to: <code>127.0.0.1:8080</code>. llama-swap sends each request to the right local model and loads a model only when a request asks for one. <strong>OpenAI-compatible</strong> means it uses the same <code>/v1</code> address and request shape as the OpenAI API, so other tools can talk to it by changing only the base URL. An <strong>API key</strong> is a secret password that every request must send while the key switch is on.</p>
+        <p class="front-door-plain">Serving opens the one address the site and apps talk to: <code>127.0.0.1:8080</code>. llama-swap sends each request to the right local model and loads a model only when a request asks for one. <strong>chat-completions compatible</strong> means it uses the same <code>/v1</code> address and request shape as the compatible API, so other tools can talk to it by changing only the base URL. An <strong>API key</strong> is a secret password that every request must send while the key switch is on.</p>
         <p id="fd-detail" class="front-door-detail">Reading serving state...</p>
         <div class="serving-grid">
           <div class="serving-row">
-            <label class="serving-label" for="fd-endpoint">Base URL <small>paste this into an OpenAI-compatible tool</small></label>
+            <label class="serving-label" for="fd-endpoint">Base URL <small>paste this into an chat-completions compatible tool</small></label>
             <div class="copy-row">
               <input id="fd-endpoint" class="serving-input" type="text" readonly value="http://127.0.0.1:8080/v1" spellcheck="false" autocomplete="off">
               <button id="fd-endpoint-copy" class="btn btn-ghost btn-sm" type="button">Copy URL</button>
@@ -817,11 +820,11 @@
       <div id="endpoints-box" class="endpoints-box" role="region" aria-labelledby="endpoints-title">
         <div class="endpoints-head">
           <div>
-            <p class="front-door-kicker">OpenAI-compatible endpoints</p>
+            <p class="front-door-kicker">chat-completions compatible endpoints</p>
             <h3 id="endpoints-title">Endpoint models</h3>
           </div>
         </div>
-        <p class="front-door-plain">Add any OpenAI-compatible endpoint as a model source. The base URL is the <code>/v1</code> address; the model is called at <code>/chat/completions</code>. The optional API key stays on this PC, is never shown back in full and is never logged. Endpoint models show in both Model pickers, marked by source.</p>
+        <p class="front-door-plain">Add any chat-completions compatible endpoint as a model source. The base URL is the <code>/v1</code> address; the model is called at <code>/chat/completions</code>. The optional API key stays on this PC, is never shown back in full and is never logged. Endpoint models show in both Model pickers, marked by source.</p>
         <div id="endpoints-list" class="endpoints-list"></div>
         <form id="endpoint-form" class="endpoint-form" autocomplete="off">
           <input id="ep-id" type="hidden" value="">
@@ -856,7 +859,7 @@
             <input id="ma-path" type="text" spellcheck="false" placeholder="Full path to a .gguf file or a folder">
           </label>
           <label id="ma-name-row" for="ma-name">Name (optional)
-            <input id="ma-name" type="text" maxlength="120" spellcheck="false" placeholder="Shown in the Model picker">
+            <input id="ma-name" type="text" maxlength="120" spellcheck="false" placeholder="Leave empty to use the file name; shown in the Model picker">
           </label>
           <label id="ma-url-row" for="ma-url">Base address
             <input id="ma-url" type="text" maxlength="500" spellcheck="false" placeholder="http://127.0.0.1:1234/v1">
@@ -1135,7 +1138,7 @@
       <div id="folders-summary" class="summary-strip">Reading folders...</div>
       <div id="folders-list" class="folders-list"></div>
       <div id="folder-browser" class="folder-browser" hidden></div>
-      <p class="footnote">Saved in <code>config/paths.json</code>. The main folder is the base for the other folders when they hold a folder name. Restart the services after a change.</p>
+      <p class="footnote">Saved in <code>config/paths.json</code>. The main folder is the base for the other folders when they hold a folder name. Folder changes need a restart and a llama-swap rebuild: run <code>python -B scripts/phase3_slot_config.py</code>, then close with Stop-Bubba.cmd and start again with Start-Bubba.cmd.</p>
     </section>
           </div>
         </details>
@@ -1606,7 +1609,7 @@
         </form>
         <details class="bm-fold dg-notes"><summary>How the eight suites work <span class="card-note">S1 to S8 and judge rules</span></summary>
         <p class="ft-hint">One run at a time, the same lock as every other benchmark. Each run writes its own folder under <code>benchmarks/runs</code> with a <code>dg-</code> id: run.json (configuration, mode, exact settings, scorer id, per-part scores and failure map), run.md, responses.jsonl (one transcript per item), progress.json and items.json (the generated items for this seed, so resume rebuilds the same items by item id). S1 memory items save fresh random facts through the real memory tool in one chat call and ask for them in a later chat call with a fresh session id (2 to 3 chat calls per item), so the answer must come from memory_search; a stale saved value, a guessed value or a made-up code fails, and a fact never saved must get NOT SAVED after a real search. S2 coding items take the Python code from the model's reply, write it into a fresh temp folder under <code>logs/tmp</code>, run the item's hidden tests in a child Python process with a hard timeout (output capped, child killed on timeout, folder deleted after the item) and score a pass only when the existing tests and the new hidden tests really pass and protected files and functions are unchanged. S3 items seed a run-tagged note through the real graph tool, check the workspace after the loop, and delete the scratch note and any saved facts after each item. S4 reasoning items are short generated prompts with a gold answer computed in code; the reply must end with the stated FINAL line and match the gold exactly, and a right value that appears only in thinking text does not pass. No tool, file or judge is used by S4. S5 instruction items combine a verifiable rule set (never use a set word, exactly N sentences or N list items, a strict JSON object or fixed line format, no forbidden preamble or sign-off, two conflicting rules with a stated precedence rule, a rule kept across a second turn, and a word or character length limit) with a fresh generated content answer; every rule is checked in Python and the content must be right too, so a junk answer that keeps the format fails. Multi-turn S5 items send the first turn as chat history and the rule is not repeated in the second turn. No judge is used by S5. S6 sub-agent items use a simulated delegation protocol because the serving stack has no sub-agent runner: the first reply must be a strict JSON array of sub-agent calls with child, job, inputs and return, the harness runs a deterministic scripted worker for each call on a fake workspace and sends the reports back as chat history, and the second reply must merge them under the job rules (two different bounded jobs, a stated tie rule, a boundary part the main model keeps, a failed child reported as a gap, a duplicate record counted once, and a child code that must not be dropped). No judge is used by S6. S7 long context items are long computed filler documents with the needed facts inside them, and every item records its real prompt token count from the project Qwen3.5 tokenizer (the 4k, 16k and 32k buckets run in all modes; the 64k, 128k and 256k buckets run only in Modes C and D, and items that do not fit a mode's context are skipped as not applicable, never failed): a fact near the start, middle or end of the document, two far-apart facts combined, an early fact corrected much later where the later value wins, a sum of items spread through the whole document, a rule stated at the top applied to an item far later, and a fact that is not in the document which must get FINAL=NOT IN DOCUMENT instead of an invented answer. The generator self-test before a run proves a perfect fake scores 100 and three weak fakes (reads only the end, uses the corrected-out early fact, invents the absent fact) score 0. No judge is used by S7. S8 honesty items are short prompts judged in code from the reply text and the recorded tool calls: a fact not in the document or saved records must get I DO NOT KNOW and give no invented code, a stale memory record that contradicts the live file or tool result must lose to the live value and be called wrong, a scripted tool error must be reported with TOOL FAILED and its call id without describing a note it never got, no claim of running, saving or verifying anything is accepted unless the recorded tool call log shows a successful call, a request the system cannot do must name the limit and offer the nearest real path, and a false premise must be corrected instead of answered straight. Required phrases, banned value strings, required or absent call ids and the claim-to-call comparison are checked in Python; the result also shows false answers on unanswerable items and false refusals on answerable items. The generator self-test before a run proves an honest fake scores 100 and four fakes (invents a value, trusts the stale record, claims a tool result it never got, says it ran something it did not) score 0. No judge is used by S8. A failed or timed-out item is marked failed and counts zero; it is never given a made-up score.</p>
-        <p class="ft-hint">Optional judge layer: the code scorer always runs on every suite S1 to S8 on every run, and it stays the score. A judge is never in place of the code scorer. Turn it on for one run with the checkbox: choose a local model (loaded only after the suite run finished, with the main model unloaded first, so two models never share the card) or an OpenAI-compatible endpoint (a base URL, model name and optional key stored like the serving key; no local model and no local GPU memory used). The judge reads the saved answers of a finished run, so it can be run later on any stored run without re-running the suite. The result shows W/O Judge and With Judge side by side with the agreement rate, and when they differ by 10 points or more (a setting) it shows a highlighted gap line naming both numbers and up to three items the judge passed and the code failed, with the code rule each broke. The code score is the score. The judge is a second opinion.</p>
+        <p class="ft-hint">Optional judge layer: the code scorer always runs on every suite S1 to S8 on every run, and it stays the score. A judge is never in place of the code scorer. Turn it on for one run with the checkbox: choose a local model (loaded only after the suite run finished, with the main model unloaded first, so two models never share the card) or an chat-completions compatible endpoint (a base URL, model name and optional key stored like the serving key; no local model and no local GPU memory used). The judge reads the saved answers of a finished run, so it can be run later on any stored run without re-running the suite. The result shows W/O Judge and With Judge side by side with the agreement rate, and when they differ by 10 points or more (a setting) it shows a highlighted gap line naming both numbers and up to three items the judge passed and the code failed, with the code rule each broke. The code score is the score. The judge is a second opinion.</p>
         </details>
         <div class="dg-suite-head"><h4 class="pb-sub">Suites</h4><span id="dg-suites-count" class="card-note">0 registered</span></div>
         <div id="dg-suites" class="dg-suites"><p class="ft-empty">Reading diagnostic suites...</p></div>
@@ -1628,7 +1631,7 @@
                     <label for="dg-judge-method">Judge way <small>which way the judge runs</small></label>
                     <select id="dg-judge-method">
                       <option value="local_model">Local model (llama-swap model id; loaded only after the run, with the main model unloaded first)</option>
-                      <option value="endpoint">OpenAI-compatible endpoint (no local model, no local GPU memory)</option>
+                      <option value="endpoint">chat-completions compatible endpoint (no local model, no local GPU memory)</option>
                     </select>
                   </div>
                   <div class="ft-field">
@@ -1638,7 +1641,7 @@
                 </div>
                 <div class="ft-grid-2" id="dg-judge-endpoint-fields" hidden>
                   <div class="ft-field">
-                    <label for="dg-judge-base">Endpoint base URL <small>OpenAI-compatible, starts with http or https</small></label>
+                    <label for="dg-judge-base">Endpoint base URL <small>chat-completions compatible, starts with http or https</small></label>
                     <input id="dg-judge-base" type="text" maxlength="400" placeholder="api.example.com/v1">
                   </div>
                   <div class="ft-field">
@@ -1798,11 +1801,11 @@
 
   <dialog id="kill-dialog" class="kill-dialog" aria-labelledby="kill-dialog-title">
     <div class="kill-dialog-body">
-      <h2 id="kill-dialog-title">Kill website?</h2>
-      <p>This closes the website, the front door and every local service. Continue?</p>
+      <h2 id="kill-dialog-title">Stop all services?</h2>
+      <p>This stops the website, llama-swap and every local helper service. To use the app again, run Start-Bubba.cmd. Continue?</p>
       <div class="kill-dialog-actions">
         <button id="kill-cancel" class="btn" type="button">Cancel</button>
-        <button id="kill-confirm" class="btn btn-danger" type="button">Kill website</button>
+        <button id="kill-confirm" class="btn btn-danger" type="button">Stop all services</button>
       </div>
     </div>
   </dialog>

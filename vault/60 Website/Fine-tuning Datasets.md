@@ -40,7 +40,7 @@ The old kinds are unchanged: `memory`, `router`, `format-classification`, `image
 | Kind | Input row shape | What the text row holds | Used by |
 | --- | --- | --- | --- |
 | `tool-chat` | `query`, `tools`, `answers` | `TOOLS:` block, `USER:`, `ASSISTANT TOOL CALLS:` | `xlam-tool-calling` |
-| `chat-messages` | `messages` (OpenAI roles, optional `tool_calls`) | role transcript with `TOOL_CALLS:` lines | `memory-notes-sft`, `agent-trajectories` |
+| `chat-messages` | `messages` (the cloud API vendor roles, optional `tool_calls`) | role transcript with `TOOL_CALLS:` lines | `memory-notes-sft`, `agent-trajectories` |
 | `commit-edit` | `old_file`, `new_file`, `old_contents`, `new_contents`, `subject` / `message` | `TASK:`, `CURRENT CODE:`, `UPDATED CODE:` | `commitpackft-python` |
 | `subagent-pair` | `brief`, `report` | `DELEGATED TASK:`, `SUB-AGENT REPORT:` | `subagent-pairs` |
 | `reasoning-cot` | `question`, `solution`, thinking and attempt | `QUESTION:`, `REASONING:`, `RESPONSE:`, `FINAL ANSWER:` | `s1k-reasoning` |

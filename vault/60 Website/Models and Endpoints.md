@@ -2,7 +2,7 @@
 
 Part: Website. Folder: `60 Website\`.
 
-Pass 131a (2026-12-28) lets BubbaAI run on any model the owner has: our shipped models, a GGUF file on this PC, a folder of GGUFs, a local model server, or a remote OpenAI-compatible endpoint. It also lets the owner swap any front-door model id for one of those.
+Pass 131a (2026-12-28) lets BubbaAI run on any model the owner has: our shipped models, a GGUF file on this PC, a folder of GGUFs, a local model server, or a remote chat-completions compatible endpoint. It also lets the owner swap any front-door model id for one of those.
 
 ## Add Model (both pickers)
 
@@ -16,7 +16,7 @@ At the bottom of the Model picker in Chat and Coding there is an **Add Model...*
 | Ollama (port 11434) | Endpoint preset with base address `http://127.0.0.1:11434/v1`. |
 | llama-server (try 9931 then 8080) | Endpoint preset that probes port 9931 first and then 8080. |
 | vLLM (port 8000) | Endpoint preset with base address `http://127.0.0.1:8000/v1`. |
-| Remote OpenAI-compatible endpoint | Any base address, with or without `/v1`; the site normalises it to end in `/v1`. |
+| Remote chat-completions compatible endpoint | Any base address, with or without `/v1`; the site normalises it to end in `/v1`. |
 
 Fields: source, base address, model id, optional key, context size, tools yes/no and a **Test connection** button. On save the pop-up closes, the picker refreshes, the new model is selected, and a fit pill shows **Fits**, **May be slow**, **Will not fit** or **Memory unknown**. Fit is a warning only and never blocks the add: file size plus the q8_0 K/V cache for the chosen context plus about 1 GB overhead is compared with free GPU memory where it can be read; otherwise the pill is Memory unknown. Default context is the smaller of the trained context and 8192.
 
@@ -62,7 +62,7 @@ Four plain-word errors each say the cause and the next step, with the raw text i
 
 ## Routes and files
 
-`GET /api/model-sources`, `POST /api/model-sources/scan`, `POST /api/model-sources/local`, `POST /api/model-sources/local/remove`, `POST /api/model-sources/map`, `POST /api/model-sources/map/clear`, `POST /api/endpoints/test` (plus the existing `/api/endpoints` save/list/delete). Files: `website\data\model-sources\registry.json`, `website\data\model-sources\model-map.json`, `website\data\endpoints\endpoint-keys.json`, `config\user-models\*.yaml`. Proof: `scripts\model_sources_test.py` (62 checks, fake OpenAI-compatible server + fake llama-swap, no model load); pass 131c covers hostile YAML names and paths, split shard total size, same-folder projector pairing, `/running` 401/timeout/odd shape fail-safe, real owner-only checks on this OS, the port-in-use plain error and the JSON-answer-to-stream case.
+`GET /api/model-sources`, `POST /api/model-sources/scan`, `POST /api/model-sources/local`, `POST /api/model-sources/local/remove`, `POST /api/model-sources/map`, `POST /api/model-sources/map/clear`, `POST /api/endpoints/test` (plus the existing `/api/endpoints` save/list/delete). Files: `website\data\model-sources\registry.json`, `website\data\model-sources\model-map.json`, `website\data\endpoints\endpoint-keys.json`, `config\user-models\*.yaml`. Proof: `scripts\model_sources_test.py` (62 checks, fake chat-completions compatible server + fake llama-swap, no model load); pass 131c covers hostile YAML names and paths, split shard total size, same-folder projector pairing, `/running` 401/timeout/odd shape fail-safe, real owner-only checks on this OS, the port-in-use plain error and the JSON-answer-to-stream case.
 
 ## Modes, mid-reply switch and Stop (pass 131b)
 

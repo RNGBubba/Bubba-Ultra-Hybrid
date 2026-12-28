@@ -21,7 +21,7 @@ Kinds:
   tool-chat          convert rows {"query", "tools", "answers"} (tools and answers
                      are JSON strings or lists; xLAM shape) into prompt text rows
                      with a TOOLS block, the user request and the assistant tool call.
-  chat-messages      convert rows {"messages": [...]} (OpenAI role list; optional
+  chat-messages      convert rows {"messages": [...]} (the cloud API vendor role list; optional
                      tool_calls and tool role) into plain chat transcript text.
   commit-edit        convert rows {"old_file", "new_file", "old_contents",
                      "new_contents", "subject", "message"} (CommitPackFT shape)
@@ -695,7 +695,7 @@ def _chat_content_text(content):
 
 
 def build_chat_message_rows(path, max_examples=2000, guard=None, benchmarks_dir=None):
-    """OpenAI-style role message rows -> plain chat transcript text rows."""
+    """compatible-API-style role message rows -> plain chat transcript text rows."""
     guard = guard if guard is not None else build_benchmark_guard(benchmarks_dir)
     rows, skipped_bench = [], 0
     for i, item in enumerate(load_input_rows(path), 1):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Serving API key store and runtime llama-swap config (pass 73).
 
-The owner can require an API key on the OpenAI-compatible front door
+The owner can require an API key on the chat-completions compatible front door
 (llama-swap). llama-swap enforces a top-level `apiKeys:` list in its config:
 an empty or missing list lets every local request in; a non-empty list makes
 every request send one of the keys as `Authorization: Bearer <key>`,

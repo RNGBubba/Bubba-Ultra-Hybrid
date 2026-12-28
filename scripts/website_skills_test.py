@@ -3,7 +3,7 @@
 
 Starts the real website handler in-process on a free temp port outside 8080-8089
 with a temp copy of config/ and a temp data folder. Fake local llama-swap and fake
-OpenAI-compatible endpoint servers answer; the live stack and real website/data
+chat-completions compatible endpoint servers answer; the live stack and real website/data
 are never touched.
 
 Checks:

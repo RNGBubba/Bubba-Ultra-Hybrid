@@ -53,7 +53,7 @@ Optional flags: `--config`, `--host`, `--port`, `--data-dir`, `--database`, `--l
 
 ### Tools and endpoints
 
-`GET /tools` returns OpenAI function schemas.
+`GET /tools` returns the cloud API vendor function schemas.
 
 | Tool | HTTP endpoint | Input | Result |
 | --- | --- | --- | --- |

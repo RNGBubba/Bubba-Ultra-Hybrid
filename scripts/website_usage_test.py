@@ -3,7 +3,7 @@
 
 Starts the real website handler in-process on a free temp port outside 8080-8089
 with a temp data folder, fake memory/graph tool services, a fake llama-swap model
-server and a fake OpenAI-compatible endpoint. The live stack is never called.
+server and a fake chat-completions compatible endpoint. The live stack is never called.
 Temp files live under tmp/ and are removed at the end.
 
 Checks:

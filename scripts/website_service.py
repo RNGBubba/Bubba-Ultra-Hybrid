@@ -59,7 +59,7 @@ It serves the local static website from the website folder set in config/paths.j
   POST /admin/shutdown       stop the website service
 
 Chat tool loop:
-  - tools come from the selected service's GET /tools (OpenAI function schemas)
+  - tools come from the selected service's GET /tools (the cloud API vendor function schemas)
   - tool calls run against that service's POST /tools/<name>
   - if several tool flags/services are requested, priority is memory > J-Space > graph
   - thinking is off by default and prompt cache is on
@@ -79,6 +79,7 @@ import json
 import mimetypes
 import re
 import secrets
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -511,18 +512,21 @@ def http_json(method, url, body=None, timeout=30, headers=None, cancel=None):
     """Return dict: status (None on connection error), body, elapsed_ms, error.
 
     When cancel is a threading.Event-like object, the call runs in a worker
-    thread and returns at once with cancelled=True once Stop is pressed.
+    thread with its open socket held in a box. On Stop the socket is shut down
+    and closed, so the request and the server-side work end at once instead of
+    waiting for the timeout; the caller gets cancelled=True.
     """
     if cancel is not None:
         if cancel.is_set():
             return {"status": None, "body": None, "elapsed_ms": 0.0,
                     "error": "stopped by you", "cancelled": True}
         box = {}
+        held = {}
         done = threading.Event()
 
         def _worker():
             try:
-                box["res"] = _http_json_call(method, url, body, timeout, headers)
+                box["res"] = _http_json_call(method, url, body, timeout, headers, held)
             except Exception as e:  # noqa: BLE001 - returned to the caller below
                 box["error"] = f"{type(e).__name__}: {e}"
             finally:
@@ -531,6 +535,21 @@ def http_json(method, url, body=None, timeout=30, headers=None, cancel=None):
         threading.Thread(target=_worker, daemon=True).start()
         while not done.wait(0.05):
             if cancel.is_set():
+                conn = held.get("conn")
+                if conn is not None:
+                    try:
+                        sock = getattr(conn, "sock", None)
+                        if sock is not None:
+                            try:
+                                sock.shutdown(socket.SHUT_RDWR)
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
                 return {"status": None, "body": None, "elapsed_ms": 0.0,
                         "error": "stopped by you", "cancelled": True}
         if cancel.is_set():
@@ -543,7 +562,54 @@ def http_json(method, url, body=None, timeout=30, headers=None, cancel=None):
     return _http_json_call(method, url, body, timeout, headers)
 
 
-def _http_json_call(method, url, body=None, timeout=30, headers=None):
+def _http_json_call(method, url, body=None, timeout=30, headers=None, held=None):
+    data = None
+    hdrs = dict(headers or {})
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
+    parts = urlsplit(url)
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(parts.hostname, parts.port, timeout=timeout)
+    if held is not None:
+        held["conn"] = conn
+    t0 = time.perf_counter()
+    try:
+        conn.request(method, path, body=data, headers=hdrs)
+        r = conn.getresponse()
+        raw = r.read()
+        status = r.status
+    except Exception as e:  # noqa: BLE001 - mapped to the same dict as before
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return {"status": None, "body": None, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "error": f"{type(e).__name__}: {e}"}
+    try:
+        conn.close()
+    except Exception:
+        pass
+    parsed = None
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        parsed = raw.decode("utf-8", errors="replace")
+    if status >= 400:
+        return {"status": status, "body": parsed, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "error": None}
+    try:
+        body_parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        body_parsed = raw.decode("utf-8", errors="replace")
+    return {"status": status, "body": body_parsed, "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+            "error": None}
+
+
+def _http_json_call_unused(method, url, body=None, timeout=30, headers=None):
     data = None
     hdrs = dict(headers or {})
     if body is not None:
@@ -636,7 +702,7 @@ class TurnControl:
 
 
 def http_model_call(url, payload, timeout, headers=None, control=None, stream=False, on_delta=None):
-    """POST one OpenAI-compatible chat call with an optional cancel flag and SSE stream.
+    """POST one chat-completions compatible chat call with an optional cancel flag and SSE stream.
 
     Returns the same {status, body, elapsed_ms, error} shape as http_json. Raises
     TurnStopped when control is cancelled, so the caller can keep partial text.
@@ -874,7 +940,7 @@ class FrontDoor:
         return f"http://{SWAP_LISTEN_HOST}:{self.port}"
 
     def endpoint(self):
-        """OpenAI-compatible base URL to copy into other tools."""
+        """chat-completions compatible base URL to copy into other tools."""
         return f"http://{SWAP_LISTEN_HOST}:{self.port}/v1"
 
     def auth_dir(self):
@@ -1952,7 +2018,7 @@ class WebsiteService:
         # Pass 131b: active turn controls for Stop and mid-reply model switch.
         self._turn_controls = {}
         self._control_lock = threading.Lock()
-        # Pass 103a: slash commands saved as markdown files and OpenAI-compatible endpoints.
+        # Pass 103a: slash commands saved as markdown files and chat-completions compatible endpoints.
         self.commands_dir = self.data_dir / "commands"
         self.endpoints_dir = self.data_dir / "endpoints"
         self.endpoints_file = self.endpoints_dir / "endpoints.json"
@@ -3353,8 +3419,13 @@ class WebsiteService:
                 mapping[ns] = {"server": srv, "tool": t.get("name"), "namespace": ns}
         return tools, mapping, notes
 
-    def _mcp_execute(self, entry, args):
-        """Run one MCP tool through its server (fresh connection each call)."""
+    def _mcp_execute(self, entry, args, cancel=None):
+        """Run one MCP tool through its server (fresh connection each call).
+
+        When cancel is set, the transport is closed and the call stops at once.
+        """
+        if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+            return {"ok": False, "stopped": True, "error": "Stopped by you before the tool server call ran."}
         srv = entry.get("server") or {}
         fresh = self.mcp.get_raw(srv.get("id"))
         if fresh is None:
@@ -3365,8 +3436,11 @@ class WebsiteService:
                     "error": f"tool server {fresh.get('name') or fresh.get('id')} is disabled; the tool did not run"}
         try:
             with mc.McpClient(fresh, root=self.root, log=self.log) as cli:
-                res = cli.call_tool(entry.get("tool"), args if isinstance(args, dict) else {})
+                res = cli.call_tool(entry.get("tool"), args if isinstance(args, dict) else {}, cancel=cancel)
         except mc.McpError as e:
+            if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+                return {"ok": False, "stopped": True, "server": fresh.get("id"),
+                        "tool": entry.get("tool"), "error": "Stopped by you; the tool server call was cut."}
             return {"ok": False, "server": fresh.get("id"), "tool": entry.get("tool"), "error": str(e)}
         except Exception as e:
             return {"ok": False, "server": fresh.get("id"), "tool": entry.get("tool"),
@@ -3408,9 +3482,9 @@ class WebsiteService:
             return {"ok": False, "server": srv.get("id"), "tool": entry.get("tool"),
                     "error": f"tool server {name} is disabled or removed; the tool did not run"}
         if fresh.get("auto_approve"):
-            out = self._mcp_execute(entry, args)
+            out = self._mcp_execute(entry, args, cancel=cancel)
             if cancel is not None and getattr(cancel, "is_set", lambda: False)():
-                return {"ok": False, "stopped": True, "error": "Stopped by you; the tool server result was dropped."}
+                return {"ok": False, "stopped": True, "error": "Stopped by you; the tool server call was cut."}
             return out
         rec = self.mcp_pending.add({
             "server": fresh.get("id"), "server_name": fresh.get("name") or fresh.get("id"),
@@ -3531,7 +3605,7 @@ class WebsiteService:
             raise ValueError("approval id is required")
         return self.browser_svc.undo(rid)
 
-    # ---------- Pass 103a: OpenAI-compatible endpoints ----------
+    # ---------- Pass 103a: chat-completions compatible endpoints ----------
 
     def _load_endpoints(self):
         return msrc.load_endpoints(self.endpoints_dir)
@@ -7447,6 +7521,13 @@ def make_handler(service):
                     self._send_json(200, service.list_endpoints(), action="endpoints")
                 elif path == "/api/agents":
                     self._send_json(200, service.list_agents(), action="agents")
+                elif path == "/api/words-list":
+                    try:
+                        wl = Path(service.root) / "vault" / "90 Reference" / "Words List.md"
+                        text = wl.read_text(encoding="utf-8")
+                    except Exception:
+                        text = "The Words List file was not found in the vault folder."
+                    self._send_bytes("text/plain; charset=utf-8", text.encode("utf-8"), cache="no-cache")
                 elif path == "/api/themes":
                     self._send_json(200, service.themes.list_themes(), action="themes")
                 elif path == "/api/themes/active":
@@ -7807,7 +7888,9 @@ def make_handler(service):
                         service.log(f"chat stream error: {type(e).__name__}: {e}")
                         try:
                             self._stream_line({"type": "error", "ok": False,
-                                               "error": f"{type(e).__name__}: {e}"})
+                                               "error": "The site could not finish this reply because of an internal error.",
+                                               "next_step": "Send the message again. If it fails again, check the website log in the logs folder.",
+                                               "details": f"{type(e).__name__}: {e}"})
                         except Exception:
                             pass
                     self._elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)

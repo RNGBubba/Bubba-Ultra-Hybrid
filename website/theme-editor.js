@@ -750,7 +750,7 @@ async function themeLoadList() {
   return res;
 }
 
-async function loadThemeIntoEditor(id) {
+async function loadThemeIntoEditor(id, livePreview = true) {
   try {
     const res = await themeApi('/api/themes/read?id=' + encodeURIComponent(id), null, 'GET');
     if (!res || !res.theme) throw new Error('The theme could not be read.');
@@ -780,7 +780,7 @@ async function loadThemeIntoEditor(id) {
     renderThemeList();
     themeNote('');
     themeUploadNote('');
-    themeRunValidate();
+    if (livePreview !== false) themeRunValidate();
   } catch (e) {
     themeNote(e.message || 'Could not read that theme.', true);
   }
@@ -793,7 +793,8 @@ async function loadThemes() {
     const want = (state.themeEditingId && ids.indexOf(state.themeEditingId) >= 0)
       ? state.themeEditingId
       : (ids.indexOf(state.themeActive) >= 0 ? state.themeActive : 'system');
-    await loadThemeIntoEditor(want);
+    await loadThemeIntoEditor(want, false);
+    themeClearPreview();
     const cur = themeChoice();
     if (themeCustomChoice(cur)) {
       const tid = cur.slice('theme:'.length);
@@ -1062,7 +1063,8 @@ function initThemes() {
   const first = document.getElementById('theme-editor');
   if (!first) return;
   state.themeUiReady = true;
-  state.themeMode = state.themeMode || 'light';
+  const pageMode = (document.documentElement && document.documentElement.getAttribute('data-theme')) === 'dark' ? 'dark' : 'light';
+  state.themeMode = state.themeMode || pageMode;
   state.themePage = state.themePage || '';
   state.themeHistory = state.themeHistory || [];
   state.themeFuture = state.themeFuture || [];

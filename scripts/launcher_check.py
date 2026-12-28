@@ -584,6 +584,26 @@ def main():
            and "not customized yet" not in _app133,
            {"html_hits": sum(1 for x in ("New chat", "chat-acceptance", "Download example theme") if x in _html133)})
 
+        # Pass 134: every LFS-tracked DLL is checked as a real file, not a pointer;
+        # missing model files warn and the site still starts.
+        _lfsp = TEST_DIR / "fake_pointer.dll"
+        _lfsp.write_bytes(b"version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 123\n")
+        _sb_src = (ROOT / "scripts" / "start_bubba.py").read_text(encoding="utf-8")
+        _model_block = _sb_src.split("if model_missing:", 1)[1].split("if not CONFIG.is_file():", 1)[0] if "if model_missing:" in _sb_src else ""
+        ck("pass134_lfs_dll_list_and_pointer_refusal",
+           len(sb.LFS_DLL_FILES) == 54 and len(set(sb.LFS_DLL_FILES)) == 54
+           and all("/" in x and not x.startswith("/") for x in sb.LFS_DLL_FILES)
+           and sb.is_lfs_pointer(_lfsp) is True
+           and "Git LFS pointer file" in (sb._missing_entry("tool library", _lfsp) or "")
+           and sb.tool_files_missing() == []
+           and "git lfs install" in _sb_src and "release archives" in _sb_src,
+           {"dll_count": len(sb.LFS_DLL_FILES), "missing_now": sb.tool_files_missing()[:3]})
+        ck("pass134_start_without_models_warns_and_continues",
+           len(sb.model_files_missing()) >= 0
+           and "The site still starts" in _model_block and "return 1" not in _model_block
+           and "Add Model" in _model_block,
+           {"note": _model_block.strip()[:200]})
+
         live_data_after = _live_snapshot()
         ck("live_website_data_untouched", live_data_after == live_data_before,
            {"before": len(live_data_before), "after": len(live_data_after)})

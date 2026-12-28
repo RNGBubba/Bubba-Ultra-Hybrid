@@ -46,7 +46,7 @@ Backup before edits: `python -B scripts/backup.py --label "pass 131a model sourc
 | Item | File and line | Proof |
 | --- | --- | --- |
 | Endpoint records normalized to `/v1`; key stored only in owner-only `endpoint-keys.json`; never shown in full, never logged; public view has hint only | `scripts/model_sources.py:261`, `scripts/model_sources.py:301`, `scripts/model_sources.py:358` | endpoint_base_url_with_or_without_v1, endpoint_key_owner_only_file_not_in_records, endpoint_key_masked_never_shown, api_endpoint_saved_v1_normalized_key_masked, endpoint_keys_never_logged. `website_commands_test.py` key assertion now checks the key file and that `endpoints.json` has no secret (51/51). |
-| Test connection calls `/v1/models` with short timeout and saves reachable / key rejected / unreachable | `scripts/model_sources.py:400`, `scripts/website_service.py:3302` | Fake OpenAI-compatible server: endpoint_test_reachable_key_rejected_unreachable, api_endpoint_test_saves_status. |
+| Test connection calls `/v1/models` with short timeout and saves reachable / key rejected / unreachable | `scripts/model_sources.py:400`, `scripts/website_service.py:3302` | Fake chat-completions compatible server: endpoint_test_reachable_key_rejected_unreachable, api_endpoint_test_saves_status. |
 
 ## 6. Front-door swap and tool support
 
@@ -63,7 +63,7 @@ Backup before edits: `python -B scripts/backup.py --label "pass 131a model sourc
 
 ## Tests and docs
 
-- New test: `scripts/model_sources_test.py` (50 checks, fake OpenAI-compatible server with models list / SSE stream / tool call / 400 error, fake llama-swap with `/health`, `/running`, `/v1/models` capabilities and `/api/models/unload`, fake tool service, real in-process website service on temp dirs). No test skipped. Log: `logs/pass131a-model-sources-test.txt` and `.json`.
+- New test: `scripts/model_sources_test.py` (50 checks, fake chat-completions compatible server with models list / SSE stream / tool call / 400 error, fake llama-swap with `/health`, `/running`, `/v1/models` capabilities and `/api/models/unload`, fake tool service, real in-process website service on temp dirs). No test skipped. Log: `logs/pass131a-model-sources-test.txt` and `.json`.
 - `scripts/finetune_bench_test.py` expectation updated for the new llama-swap argv (`-config-dir` + `-watch-config`); `scripts/website_commands_test.py` key assertion updated for the key file.
 - Vault: new `vault/60 Website/Models and Endpoints.md`; updated `vault/60 Website/Settings.md` and `vault/20 Server and engine/Server and Ports.md`. README stays inside 70-80 lines (74 lines, model sources bullet at `README.md:13`).
 - Old doc truth kept: `GamePlan/13-fix-pass4-a-code-tests.md` line reference for `health_payload_ok` moved from 432 to 439 after the new class was added above it; `doc_truth_checks.py` and `phase2_vault_check.py` pass.

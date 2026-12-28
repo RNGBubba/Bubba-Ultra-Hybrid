@@ -47,7 +47,7 @@
 
 | 118 item (113 item) | Fix | Result in pass 124 | Evidence |
 | --- | --- | --- | --- |
-| 1 (113-1) | Other vendor names / Rule 4 scope | **PASS** | Grep of `website/index.html` and `website/app.js` found no banned chat or coding vendor names; only the allowed base families, local server programs, Hugging Face, GitHub and the "OpenAI-compatible" format label remain. `gpt-5-mini` is gone. |
+| 1 (113-1) | Other vendor names / Rule 4 scope | **PASS** | Grep of `website/index.html` and `website/app.js` found no banned chat or coding vendor names; only the allowed base families, local server programs, Hugging Face, GitHub and the "chat-completions compatible" format label remain. `gpt-5-mini` is gone. |
 | 2 (113-2) | Developer words in footnotes folded | **PASS** | Page footnotes lead plain and technical detail is behind "More details" (Chat, Coding, Models, Fine-tuner, Benchmarks). Caveat: the Fine-tuner Auto-merge inline hint is still a long open paragraph (F8). |
 | 3 (113-4) | Unknown slash command + Enter sends plain message | **PASS** | `/ZZZ not a command` was sent as a plain message (fake POST); `/HELP` answered locally with the clear-command hint; `/HELP` did not POST. `fix118-unknown-command-sent.png`, `fix123-help-uppercase.png` |
 | 4 (113-5) | Agent picker no repeated name | **PASS** | Agent picker names are clean and roles appear only when different; no repeated name/role pair in Chat, Coding or Agents. |
@@ -75,7 +75,7 @@
 
 ## Words, banned names and base names
 
-- **Banned product names:** no banned chat or coding tool/vendor names were found in public page text or JS. The only vendor-like matches are the allowed "OpenAI-compatible" format label, local server program names (Ollama, LM Studio, llama.cpp, llama-swap, vLLM), Hugging Face and GitHub. `cursor` matches are CSS `cursor` properties, not the editor product.
+- **Banned product names:** no banned chat or coding tool/vendor names were found in public page text or JS. The only vendor-like matches are the allowed "chat-completions compatible" format label, local server program names (Ollama, LM Studio, llama.cpp, llama-swap, vLLM), Hugging Face and GitHub. `cursor` matches are CSS `cursor` properties, not the editor product.
 - **Base model names:** per the pass 118 revised Rule 4 scope, base families are allowed where a user needs them. In this walk `Qwen3.5-*`, `Qwen3-4B-2507`, `Qwen3-Embedding`/`Reranker`, and `Ornith` appeared only in allowed places: Models cards/labels (for example `Bubba 9B (Ornith)`), Benchmarks Card E comparison copy and mode notes, the Fine-tuner base weights/target card/model list, and footer/licence-adjacent configuration labels. They did **not** appear in Chat, Coding or Agent picker labels; those show friendly Bubba names or opaque `bubba-*` ids. No licence-required base name was found in a place where it must not appear.
 - **Plain words:** besides F2/F4/F9/F13, the major flows use plain sentences. Mode names, field labels such as "Grad accum", "Ctx" and "Mtp" are technical but understandable in their pages; the Settings help issue is the main wording defect.
 

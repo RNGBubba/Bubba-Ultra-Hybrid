@@ -177,8 +177,8 @@ class DryRunOnly(ValueError):
 # How the apps name each keyed vendor (Settings > Models).
 VENDOR_NAMES = {
     "openrouter": "OpenRouter",
-    "openai": "OpenAI",
-    "anthropic": "Anthropic",
+    "openai": "the cloud API vendor",
+    "anthropic": "the model vendor",
     "gemini": "Gemini",
     "deepseek": "DeepSeek",
     "vercel": "Vercel AI Gateway",

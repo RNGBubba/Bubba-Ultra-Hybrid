@@ -100,9 +100,9 @@ def script_texts() -> set[str]:
 
 # The same in both languages: names, key names, units.
 SAME = re.compile(
-    r"^(?:FreeDive|Esc|English|ChatGPT|Claude|OpenRouter|Google Gemini|Ollama|(?:ChatGPT|Claude) · (?:CLI|API)|Total"
-    r"|OpenAI Realtime|Gemini Live \(Google\)|npm install .*|Ctrl \+ Alt \+ [VM]|Zoom normal|Word|Excel|PowerPoint"
-    r"|WhatsApp|Teams|Spotify|VS Code|Firefox|Google Chrome|Microsoft Edge|Downloads|Tema|60|CLI)$"
+    r"^(?:FreeDive|Esc|English|Cloud plan A|Cloud plan B|OpenRouter|Google Gemini|Ollama|(?:Cloud plan A|Cloud plan B) · (?:CLI|API)|Total"
+    r"|realtime voice|Gemini Live \(Google\)|npm install .*|Ctrl \+ Alt \+ [VM]|Zoom normal|Word|Excel|PowerPoint"
+    r"|WhatsApp|Teams|Spotify|a code editor|Firefox|Google Chrome|Microsoft Edge|Downloads|Tema|60|CLI)$"
 )
 
 

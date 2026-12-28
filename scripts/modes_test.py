@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pass 131b modes A-D, mid-reply model switch, Chat Stop test (fakes only).
 
-No GPU, no real model load. Uses a fake llama-swap/OpenAI-compatible server
+No GPU, no real model load. Uses a fake llama-swap/chat-completions compatible server
 that streams SSE slowly so Stop and mid-reply switch can be checked end to end.
 
 Writes logs/pass131b-modes-test.txt and .json. Temp files live under tmp/.
@@ -806,7 +806,7 @@ def main():
         ck(checks, "page_mode_rows_above_model_both_pickers",
            st_p == 200 and st_a == 200
            and all(x in html for x in ('id="chat-mode"', 'id="cw-chat-mode"',
-                                       'Mode A · Quick', 'Mode B · Standard (default)',
+                                       'Mode A · Quick', 'Mode B · Standard',
                                        'Mode C · Deep', 'Mode D · Max',
                                        'id="chat-stop"', 'id="cw-chat-stop"'))
            and html.index('id="chat-mode"') < html.index('id="chat-model"')

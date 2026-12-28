@@ -394,6 +394,12 @@ def main():
                 except Exception:
                     sel_result = {}
             res["selector_proc"] = {"returncode": proc_sel.returncode, "stderr": proc_sel.stderr[-400:]}
+        _html134 = (SITE / "index.html").read_text(encoding="utf-8")
+        ck(checks, "pass134_topbar_choice_persists_for_fresh_browser",
+           "themeApplyActive(picked)" in app_js and "data-theme-active" in app_js
+           and "data-theme-mode" in app_js
+           and all(('data-theme-choice="%s"' % x) in _html134 for x in ("system", "light", "dark")),
+           {"has_apply": "themeApplyActive(picked)" in app_js})
         ck(checks, "theme_selector_click_saves_and_moves_pressed",
            sel_node_ok
            and sel_result.get("load", {}).get("pressed") == {"system": "true", "light": "false", "dark": "false"}

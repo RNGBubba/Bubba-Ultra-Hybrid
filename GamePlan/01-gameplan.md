@@ -40,7 +40,7 @@ This is the working plan. The end target is in [[00-END-GOAL]]. Every number is 
 | Server | A local program on `127.0.0.1` (this PC only) that offers the models and tools. |
 | Endpoint | One address (a URL path) on the local server that offers one function, for example `/v1/embeddings` for embeddings. |
 | Health check | A small test request that shows a server is up and ready (for example the `/health` address). |
-| OpenAI-compatible | Speaks the same API format as OpenAI's server (for example `/v1/chat/completions`), so existing clients and tools can use it. |
+| chat-completions compatible | Speaks the same API format as the cloud API vendor's server (for example `/v1/chat/completions`), so existing clients and tools can use it. |
 | Tool call (function call) | The model asks the server to run a function (for example "search memory") and gets the result back. |
 | MCP | Model Context Protocol: a standard way to give a model tools as small server programs. |
 | YAML | A plain-text config file format. It uses indentation and lines like `key: value`. |
@@ -190,11 +190,11 @@ All VRAM at 4k values are **estimates** (no model loaded on this PC yet). File s
 - **256k drafting rule:** separate draft-simple cannot work at 256k (the draft model needs the same context: 4B 7.9 + 0.8B 4.6 = 12.5 GB estimate, does not fit). At 256k use `--spec-type draft-mtp` if the build supports it, else run plain. MTP extra VRAM for 4B is not measured; test in Phase 2.
 - Vision: `--mmproj` (Qwen3.5 vision needs its projector; Ornith: `--mmproj` + `--image-min-tokens 1024`).
 - Tool template: `--jinja` (on by default in current builds; an unknown template falls back to a Generic handler that may use more tokens) (`04-research-1.md` §4).
-- Ports (draft; freeze in Phase 1): 8080 = llama-swap front (one OpenAI-compatible address for all clients); internal model ports: 8081 = Bubba 4B, 8082 = drafter slot, 8083 = Ornith, 8084 = tool services (memory, J-Space, graph, tool router). Bind all to `127.0.0.1`.
+- Ports (draft; freeze in Phase 1): 8080 = llama-swap front (one chat-completions compatible address for all clients); internal model ports: 8081 = Bubba 4B, 8082 = drafter slot, 8083 = Ornith, 8084 = tool services (memory, J-Space, graph, tool router). Bind all to `127.0.0.1`.
 
 ### 4.2 Swap tool, load and unload
 
-**Swap tool: llama-swap (MIT)** with **groups** ([repo](https://github.com/mostlygeek/llama-swap), [features](https://llama-swap.ai/features), `04-research-1.md` §3). It is a small Go proxy with a YAML config. It reads the `model` field from the request; stops the conflicting server, starts the right one and waits for its health check; groups say which models may share the card; `ttl` unloads idle models; clients get one stable OpenAI-compatible address; each model has its own launch flags.
+**Swap tool: llama-swap (MIT)** with **groups** ([repo](https://github.com/mostlygeek/llama-swap), [features](https://llama-swap.ai/features), `04-research-1.md` §3). It is a small Go proxy with a YAML config. It reads the `model` field from the request; stops the conflicting server, starts the right one and waits for its health check; groups say which models may share the card; `ttl` unloads idle models; clients get one stable chat-completions compatible address; each model has its own launch flags.
 
 **Backup: llama-server router mode (MIT).** One fewer part. It reads the `model` field and auto-loads from `--models-dir` or `--models-preset`; LRU unload at `--models-max` (default 4) or `--models-memory-margin`; `--sleep-idle-seconds` ([server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)). It limits loaded models by count or memory margin, not by named groups. Use it only if llama-swap fails.
 

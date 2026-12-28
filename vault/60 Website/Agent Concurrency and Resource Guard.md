@@ -9,7 +9,7 @@ Part: Website. Folder: `60 Website\`.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `defaults.local` | 2 | Most local-model agents that may run at once. |
-| `defaults.endpoint` | **32** | Most OpenAI-compatible endpoint agents that may run at once. This is high because that work is not on this PC. |
+| `defaults.endpoint` | **32** | Most chat-completions compatible endpoint agents that may run at once. This is high because that work is not on this PC. |
 | `defaults.bubba` | 1 | Most Bubba-tier agents that may run at once. |
 | `perAgent.<agent id>` | none | Override the concurrent limit for one agent id. The Agents editor has a Max concurrent agents field; empty removes the override. |
 | `resources.vramPct` | 90 | Queue a new local or Bubba agent when GPU VRAM in use reaches this percent. |

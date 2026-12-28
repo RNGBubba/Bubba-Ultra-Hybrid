@@ -249,7 +249,7 @@ APPS = {
     "configuracion": ("Configurações", "settings"),
     "word": ("Word", "winword"), "excel": ("Excel", "excel"), "powerpoint": ("PowerPoint", "powerpnt"),
     "whatsapp": ("WhatsApp", "whatsapp"), "teams": ("Teams", "teams"), "spotify": ("Spotify", "spotify"),
-    "vs code": ("VS Code", "code"), "vscode": ("VS Code", "code"), "visual studio code": ("VS Code", "code"),
+    "vs code": ("a code editor", "code"), "vscode": ("a code editor", "code"), "visual studio code": ("a code editor", "code"),
 }
 FOLDERS = {
     "downloads": ("Downloads", "downloads"), "transferencias": ("Downloads", "downloads"),

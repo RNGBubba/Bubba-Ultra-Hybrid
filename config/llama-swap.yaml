@@ -6,7 +6,7 @@
 # Selected drafter: bubba-0.8b (Bubba 0.8B) | drafting mode: draft-mtp
 # Ornith MTP: bubba-9b=on, bubba-9b-long=off
 # Port map (plan 01-gameplan.md §4.1, draft 4):
-#   8080 llama-swap front: one OpenAI-compatible address for all clients
+#   8080 llama-swap front: one chat-completions compatible address for all clients
 #   8081 Bubba 4B: bubba-4b (Mode A, 32768), bubba-4b-256k (Mode D/E), bubba-4b-coding (Mode B, plain 32768)
 #   8082 drafter slot: bubba-slot (Mode A group) and bubba-slot-256k (Mode D group)
 #   8083 Bubba 9B (Ornith-1.5-9B): bubba-9b (Mode B, 32768), bubba-9b-long (Mode C, 262144)

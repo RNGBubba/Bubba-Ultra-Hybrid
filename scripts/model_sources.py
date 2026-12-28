@@ -187,7 +187,7 @@ def source_presets():
          "urls": ["http://127.0.0.1:9931/v1", "http://127.0.0.1:8080/v1"]},
         {"id": "vllm", "label": "vLLM (port 8000)", "kind": "endpoint",
          "base_url": "http://127.0.0.1:8000/v1", "urls": ["http://127.0.0.1:8000/v1"]},
-        {"id": "remote", "label": "Remote OpenAI-compatible endpoint", "kind": "endpoint",
+        {"id": "remote", "label": "Remote compatible API endpoint", "kind": "endpoint",
          "base_url": "", "urls": []},
     ]
 

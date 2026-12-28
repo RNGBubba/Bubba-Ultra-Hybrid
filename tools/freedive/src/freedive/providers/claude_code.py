@@ -1,11 +1,11 @@
-"""Claude Code provider: plans through the user's own signed-in `claude` CLI.
+"""Cloud plan B CLI provider: plans through the user's own signed-in `claude` CLI.
 
 `claude-code:` (or `claude-code:sonnet`, `claude-code:haiku`, a full model
-id) runs the Claude Code CLI the user installed and signed in with, in
+id) runs the Cloud plan B CLI the user installed and signed in with, in
 headless print mode, once per planner turn. The user's own CLI, account and
 plan; FreeDive never reads, copies or forwards its credentials.
 
-Boundary, as for the Codex provider (providers/chatgpt.py):
+Boundary, as for the Cloud plan A CLI provider (providers/chatgpt.py):
 
 - `claude` is found in the usual install folders, then absolute PATH folders,
   and only run when `chatgpt.trusted_executable` passes (POSIX modes, or the
@@ -20,7 +20,7 @@ Boundary, as for the Codex provider (providers/chatgpt.py):
 - What it writes is plain text, parsed by the same LineParser, safety gate and
   mode as every other provider. If the CLI reports any tool use, the step fails.
 
-Whether a plan may be used this way is between the user and Anthropic's terms.
+Whether a plan may be used this way is between the user and the model vendor's terms.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from . import chatgpt
 
 SIGN_IN_HINT = "Run `claude` in a terminal and sign in (or `claude auth login`)."
 INSTALL_HINT = (
-    "FreeDive could not find a trusted Claude Code CLI. Install it yourself (see code.claude.com), "
+    "FreeDive could not find a trusted Cloud plan B CLI. Install it yourself (see the provider download page), "
     "sign in, or set FREEDIVE_CLAUDE_BIN to its absolute path."
 )
 _CONFIG_VARS = ("CLAUDE_CONFIG_DIR",)  # where the CLI keeps its own settings; never a key
@@ -106,8 +106,8 @@ def user_message(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[
     return system, {"type": "user", "message": {"role": "user", "content": content}}
 
 
-class ClaudeCodeProvider:
-    """Plans with the user's Claude Code sign-in through their own CLI."""
+class CloudPlanBCodeProvider:
+    """Plans with the user's Cloud plan B CLI sign-in through their own CLI."""
 
     supports_images = True
     supports_audio_in = False
@@ -226,12 +226,12 @@ class ClaudeCodeProvider:
                 kind = event.get("type")
                 if kind == "system" and event.get("subtype") == "init":
                     if event.get("tools") or event.get("mcp_servers"):
-                        raise ProviderError("Claude Code started with tools or MCP servers on; the step was stopped")
+                        raise ProviderError("Cloud plan B CLI started with tools or MCP servers on; the step was stopped")
                 elif kind == "stream_event":
                     e = event.get("event") or {}
                     delta = e.get("delta") or {}
                     if e.get("type") == "content_block_start" and (e.get("content_block") or {}).get("type") == "tool_use":
-                        raise ProviderError("Claude Code tried to use a tool, which FreeDive does not allow")
+                        raise ProviderError("Cloud plan B CLI tried to use a tool, which FreeDive does not allow")
                     if delta.get("type") == "text_delta" and delta.get("text"):
                         self.timing.mark_token()
                         wrote = True
@@ -253,14 +253,14 @@ class ClaudeCodeProvider:
                     if event.get("is_error"):
                         text = str(event.get("result") or event.get("subtype") or "unknown")
                         if "login" in text.lower() or "auth" in text.lower():
-                            raise ProviderError(f"Claude Code is not signed in. {SIGN_IN_HINT}")
-                        raise ProviderError(f"Claude Code error: {text[:200]}")
+                            raise ProviderError(f"Cloud plan B CLI is not signed in. {SIGN_IN_HINT}")
+                        raise ProviderError(f"Cloud plan B CLI error: {text[:200]}")
                     break
             if not finished:
                 err = (await proc.stderr.read(2000)).decode("utf-8", "replace").strip() if proc.stderr else ""
-                raise ProviderError("Claude Code stopped mid-turn" + (f": {err[:200]}" if err else ""))
+                raise ProviderError("Cloud plan B CLI stopped mid-turn" + (f": {err[:200]}" if err else ""))
         except TimeoutError as exc:
-            raise ProviderError(f"the Claude Code turn took longer than {self.turn_timeout_s:.0f} s") from exc
+            raise ProviderError(f"the Cloud plan B CLI turn took longer than {self.turn_timeout_s:.0f} s") from exc
         finally:
             if proc.returncode is None and not finished:
                 try:
@@ -333,11 +333,11 @@ async def _reap(proc) -> None:
         pass
 
 
-def create(model: str, config: Any) -> ClaudeCodeProvider:
+def create(model: str, config: Any) -> CloudPlanBCodeProvider:
     data_dir = Path(getattr(config, "data_dir", "") or Path.home() / ".freedive").expanduser()
     # Effort per planner turn: FREEDIVE_CLAUDE_EFFORT (low, medium, high, xhigh, max); unset = the CLI's default.
     effort = (os.environ.get("FREEDIVE_CLAUDE_EFFORT") or "").strip().lower()
     # FREEDIVE_CLAUDE_THINKING=off: no hidden extended thinking before each turn's commands.
     thinking = (os.environ.get("FREEDIVE_CLAUDE_THINKING") or "on").strip().lower() != "off"
-    return ClaudeCodeProvider(model, claude_bin=find_claude(), workdir=str(data_dir / "claude-code-workdir"), effort=effort,
+    return CloudPlanBCodeProvider(model, claude_bin=find_claude(), workdir=str(data_dir / "claude-code-workdir"), effort=effort,
                               thinking=thinking)

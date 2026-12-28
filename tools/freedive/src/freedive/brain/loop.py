@@ -296,10 +296,10 @@ class Brain:
         self.provider = provider
         # Two planners on one plan: `main` makes the plan (the first turn) and
         # takes over whenever a step goes wrong; `fast` (a smaller model, e.g.
-        # Claude Haiku) runs the plain steps in between. None = main only.
+        # Cloud plan B Haiku) runs the plain steps in between. None = main only.
         self.main_provider, self.fast_provider = provider, fast_provider
         self._escalate = True
-        # The user's other plan (Claude under ChatGPT, or the reverse): takes
+        # The user's other plan (Cloud plan B under Cloud plan A, or the reverse): takes
         # over for the rest of the request when the first one hits its limit.
         self.fallback_provider = fallback_provider
         # The user's per-app notes (app_notes.AppNotes); None = none sent.

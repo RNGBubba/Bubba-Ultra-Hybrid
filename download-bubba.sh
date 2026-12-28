@@ -17,7 +17,7 @@
 #
 # Terms (see vault/90 Reference/Words List.md): SHA-256 is a fingerprint of a file;
 # a partial file is a file that stopped before the end; free space is disk space
-# not used yet. No extra programs are needed besides bash and curl.
+# not used yet. Needs bash, curl, and either sha256sum or shasum (both are standard on Linux and macOS).
 # Run this from a terminal so the final table and RESULT line stay visible.
 
 set -u

@@ -2,7 +2,7 @@
 """Pass 105b token limit test (light; no GPU, no real model).
 
 Starts the real website handler in-process on a free temp port outside 8080-8089
-with a temp copy of config/ and a temp data folder, plus a fake OpenAI-compatible
+with a temp copy of config/ and a temp data folder, plus a fake chat-completions compatible
 model server that reports usage. Checks:
   - no limit means no pause at all;
   - a token limit pauses the turn at the limit with four choices and the numbers

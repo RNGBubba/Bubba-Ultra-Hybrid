@@ -147,7 +147,7 @@ class CountingDecider:
 
 def decision_cost(counter: dict) -> float:
     # Decisions API: $0.10 per 1M input tokens, output free. ~300 text tokens
-    # per call plus ~1,600 per 1280 px screenshot (OpenAI image tiling).
+    # per call plus ~1,600 per 1280 px screenshot (the cloud API vendor image tiling).
     return (counter["calls"] * 300 + counter["images"] * 1600) * 0.10 / 1e6
 
 

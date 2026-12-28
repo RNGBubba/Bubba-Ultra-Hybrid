@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import threading
 import zipfile
 from datetime import datetime
@@ -773,7 +774,7 @@ CONTRAST_DARK = {
     "border.input": "#ffffff",
     "success": "#00ff66", "successBg": "rgba(0, 255, 102, 0.12)",
     "warning": "#ffcc00", "warningBg": "rgba(255, 204, 0, 0.12)",
-    "danger": "#ff6666", "dangerBg": "rgba(255, 102, 102, 12.0)",
+    "danger": "#ff6666", "dangerBg": "rgba(255, 102, 102, 0.12)",
     "info": "#66ccff", "infoBg": "rgba(102, 204, 255, 0.12)",
     "code.bg": "#000000", "code.text": "#ffffff", "code.addBg": "#003300",
     "code.addFg": "#b3ffb3", "code.delBg": "#330000", "code.delFg": "#ffb3b3",
@@ -782,7 +783,6 @@ CONTRAST_DARK = {
     "chart.4": "#d1a6e8", "chart.5": "#e6c25a", "chart.6": "#7fe0e1", "chart.7": "#e0b08a",
     "chart.8": "#b8c4d0", "chart.label": "#ffffff",
 }
-CONTRAST_DARK["dangerBg"] = "rgba(255, 102, 102, 0.12)"
 BUILTIN_NAMES = {
     "system": "System", "light": "Light", "dark": "Dark",
     "sepia": "Sepia", "midnight": "Midnight", "contrast": "High Contrast",
@@ -870,17 +870,17 @@ def build_css(theme):
     for page in sorted(theme.get("pages", {})):
         cfg = theme["pages"][page]
         if cfg.get("light"):
-            out.append(':root[data-page="%s"] {\n%s\n}' % (page, "\n".join(role_lines(cfg["light"]))))
+            out.append(':root[data-page="%s"]:not([data-theme="dark"]) {\n%s\n}' % (page, "\n".join(role_lines(cfg["light"]))))
         if cfg.get("dark"):
             out.append(':root[data-theme="dark"][data-page="%s"] {\n%s\n}'
                        % (page, "\n".join(role_lines(cfg["dark"]))))
         wall = cfg.get("wallpaper") or ""
         if wall and wall in assets:
-            out.append(':root[data-page="%s"] body { background-color: var(--bg-canvas); background-image: url("/theme-assets/%s/%s"); background-position: var(--image-position); background-size: cover; background-attachment: scroll; }'
+            out.append(':root[data-page="%s"] body { background-color: var(--paper); background-image: url("/theme-assets/%s/%s"); background-position: var(--image-position); background-size: cover; background-attachment: scroll; }'
                        % (page, tid, wall))
     wall = light.get("image.wallpaperAsset") or ""
     if wall and wall in assets:
-        out.append('body { background-color: var(--bg-canvas); background-image: url("/theme-assets/%s/%s"); background-position: var(--image-position); background-size: cover; background-attachment: scroll; }'
+        out.append('body { background-color: var(--paper); background-image: url("/theme-assets/%s/%s"); background-position: var(--image-position); background-size: cover; background-attachment: scroll; }'
                    % (tid, wall))
     header = light.get("image.headerAsset") or ""
     if header and header in assets:
@@ -900,10 +900,20 @@ def build_css(theme):
 
 
 def _chmod(path, mode):
-    try:
-        os.chmod(path, mode)
-    except Exception:
-        pass
+    """Make one theme file or folder owner-only; raise if it cannot be done."""
+    if os.name == "nt":
+        user = os.environ.get("USERNAME") or ""
+        if not user:
+            raise RuntimeError("could not find the current Windows user name for the theme folder ACL")
+        proc = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            msg = (proc.stderr or proc.stdout or "").strip()
+            raise RuntimeError(f"icacls could not set owner-only permissions on {Path(path).name}: {msg}")
+        return
+    os.chmod(path, mode)
+    if not (mode & 0o077) and (os.stat(path).st_mode & 0o077):
+        raise RuntimeError(f"{Path(path).name} permissions are not owner-only")
 
 
 class ThemeStore:
@@ -1713,15 +1723,21 @@ class ThemeStore:
                 meta = {"file": "assets/%s.%s" % (aid, ext), "kind": kind,
                         "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw),
                         "media_type": MEDIA_TYPES[ext]}
-                if self._quota_used() + len(raw) > QUOTA_MAX:
+                td = self.theme_dir(tid)
+                new_theme = dict(theme)
+                new_theme["assets"] = dict(theme.get("assets") or {})
+                new_theme["assets"][aid] = meta
+                new_manifest = len((json.dumps(new_theme, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+                old_tf = td / "theme.json"
+                old_manifest = old_tf.stat().st_size if old_tf.is_file() else 0
+                if self._quota_used() + len(raw) + max(0, new_manifest - old_manifest) > QUOTA_MAX:
                     return {"ok": False, "http_status": 413,
                             "errors": [_err("quota", "The themes folder is full. Delete a theme before uploading.")]}
-                td = self.theme_dir(tid)
                 dest = td / meta["file"]
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 _chmod(dest.parent, 0o700)
                 self._atomic_write(dest, raw)
-                theme.setdefault("assets", {})[aid] = meta
+                theme = new_theme
                 res = validate_theme(theme)
                 if not res.get("ok"):
                     try:
@@ -1846,8 +1862,6 @@ class ThemeStore:
         if theme_text is None:
             return {"ok": False, "http_status": 400,
                     "errors": [_err("bad_pack", "The folder must hold theme.json at its top level.")]}
-        if theme_text.count("bubba.theme") > 1:
-            return {"ok": False, "http_status": 400, "errors": [_err("two_themes", "The pack holds more than one theme.")]}
         return theme_text, assets
 
     # ----- CSS cache and assets -----
@@ -1954,6 +1968,12 @@ class ThemeStore:
                 if not p.is_file():
                     continue
                 if exclude and (self.base / exclude) in p.parents:
+                    continue
+                try:
+                    rel = p.relative_to(self.base)
+                except Exception:
+                    continue
+                if rel.parts and rel.parts[0] == "cache":
                     continue
                 try:
                     total += p.stat().st_size

@@ -36,7 +36,7 @@
   - Fine-tuner: target card "E:\Bubba\training\base\Qwen3.5-4B" and "8.68 GB listed for https://huggingface.co/Qwen/Qwen3.5-4B" (`website/app.js:2953`), model list "mmproj-Qwen3.5-4B…, Ornith-1.5-9B-Q4_K_M.gguf…, Qwen3-Embedding-0.6B…, qwen3-reranker…, Qwen3.5-0.8B…, Qwen3.5-2B…".
   - Models page cards: "Plain 4B beside Ornith" and group "ORNITH-LONG" (`website/app.js:8-13`); `MODEL_INFO` labels "(Ornith)" (`website/app.js:12-13`).
   - FreeDive consent text: "Download it only from the FreeDive GitHub release page" (`website/index.html:1629`).
-  - Also "OpenAI-compatible" / "OpenAI API" on the Models page (`website/index.html:736,741`).
+  - Also "chat-completions compatible" / "compatible API" on the Models page (`website/index.html:736,741`).
 - Expected: no public text names another AI vendor's models or another product (per the job's rule 4). Benchmark comparison and base-weight source can be described without vendor names on the page, or the rule needs an explicit exception for these two places.
 - Severity: major.
 
@@ -188,7 +188,7 @@
 - Did: opened Settings → General, row "Status cache (seconds)" (`service.status_cache_s`, shipped default `2.0`), typed `3`, pressed Save ("Saved service.status_cache_s in config/website.json."), then pressed "Reset to default".
 - Saw: note stays "Saved …", the input stays `3`, and the row shows the error "saved default is not valid: Status cache s must be a whole number" (same text from the API: `{"ok": false, "error": "saved default is not valid: Status cache s must be a whole number"}`). The setting is only restored by hand.
 - Expected: Reset puts `2.0` back and says "Reset service.status_cache_s to the shipped default."
-- Where: `scripts/website_settings.py:626-628` (validation compares the value type to the current file value; after saving `3` the original is an int, the default `2.0` is a float), `scripts/website_settings.py:1043-1049` (`_apply_reset`), `config/website.json:16` (`"status_cache_s": 2.0`). Same pattern can hit any float setting where the user saves a whole number.
+- Where: `scripts/website_settings.py:626-628` (validation compares the value type to the current file value; after saving `3` the original is an int, the default `2.0` is a float), `scripts/website_settings.py:1071` (`_apply_reset`), `config/website.json:16` (`"status_cache_s": 2.0`). Same pattern can hit any float setting where the user saves a whole number.
 - Severity: major.
 
 ### 20. The "Add a local server" presets are vendor names and the click adds nothing without a local app (minor + part of item 1)

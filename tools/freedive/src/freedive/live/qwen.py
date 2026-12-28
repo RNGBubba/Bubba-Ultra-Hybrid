@@ -4,7 +4,7 @@ EXPERIMENTAL and UNTESTED against the live API: no DashScope key was
 available when this was written. The app never offers or starts it; only the
 CLI can select it with `live_provider = "qwen:..."`.
 
-The DashScope realtime endpoint follows the OpenAI Realtime event shape
+The DashScope realtime endpoint follows the realtime voice event shape
 (session.update, input_audio_buffer.append, response.*), with two documented
 differences handled here:
 
@@ -16,7 +16,7 @@ differences handled here:
   dashscope.aliyuncs.com for mainland China via `base_urls.dashscope`).
 
 Function calling on the realtime Omni models was not confirmed in the docs we
-read. If the model never calls tools, use Gemini Live or OpenAI Realtime.
+read. If the model never calls tools, use Gemini Live or realtime voice.
 See the Live mode section of the README.
 """
 

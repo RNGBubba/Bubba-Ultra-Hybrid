@@ -23,7 +23,8 @@ const SOURCE_PRESETS_FALLBACK = [
   { id: 'ollama', label: 'Ollama (port 11434)', kind: 'endpoint', base_url: 'http://127.0.0.1:11434/v1' },
   { id: 'llama-server', label: 'llama-server (try 9931 then 8080)', kind: 'endpoint', base_url: 'http://127.0.0.1:9931/v1' },
   { id: 'vllm', label: 'vLLM (port 8000)', kind: 'endpoint', base_url: 'http://127.0.0.1:8000/v1' },
-  { id: 'remote', label: 'Remote OpenAI-compatible endpoint', kind: 'endpoint', base_url: '' }
+          {
+          id: 'remote', label: 'Remote compatible API endpoint', kind: 'endpoint', base_url: '' }
 ];
 const SERVICE_META = {
   memory: {
@@ -69,10 +70,18 @@ function themeCustomChoice(choice) {
 function themeChoice() {
   try {
     const v = window.localStorage.getItem(THEME_KEY);
-    return (THEME_CHOICES.includes(v) || themeCustomChoice(v)) ? v : 'system';
-  } catch (e) {
-    return 'system';
-  }
+    if (THEME_CHOICES.includes(v) || themeCustomChoice(v)) return v;
+  } catch (e) { /* storage is optional */ }
+  // A fresh browser has no saved choice: use the server's stored active theme and mode.
+  try {
+    const root = document.documentElement;
+    const id = root ? String(root.getAttribute('data-theme-active') || '') : '';
+    const mode = root ? String(root.getAttribute('data-theme-mode') || '') : '';
+    if (id === 'light' || id === 'dark') return id;
+    if (id === 'system') return (mode === 'light' || mode === 'dark') ? mode : 'system';
+    if (id) return 'theme:' + id;
+  } catch (e) { /* optional */ }
+  return 'system';
 }
 
 function themeResolved(choice) {
@@ -201,6 +210,7 @@ function initTheme() {
       }
       try { window.localStorage.setItem(THEME_KEY, picked); } catch (e) { /* storage is optional */ }
       applyTheme(picked);
+      try { Promise.resolve(themeApplyActive(picked)).catch(() => { /* local choice still stands */ }); } catch (e) { /* optional */ }
     });
   }
   try {
@@ -855,6 +865,7 @@ async function loadEndpoints() {
     populateModelSelects();
     renderEndpoints();
     renderModelSourcesPage();
+    updateChatEmptyNote();
   } catch (e) {
     state.endpoints = [];
     renderEndpoints();
@@ -1007,7 +1018,7 @@ function showModelFitPill(tab, pill, title) {
 function sourcePresets() {
   return (state.modelSources && state.modelSources.presets) || SOURCE_PRESETS_FALLBACK;
 }
-function updateModelAddFields() {
+function updateModelAddFields(forceUrl) {
   const sel = $('#ma-source');
   if (!sel) return;
   const preset = sourcePresets().find(p => p.id === sel.value) || sourcePresets()[0];
@@ -1016,16 +1027,17 @@ function updateModelAddFields() {
   const isEndpoint = !isLocal;
   const show = (id, on) => { const n = document.getElementById(id); if (n) n.hidden = !on; };
   show('ma-path-row', isLocal);
-  show('ma-name-row', isLocal);
+  show('ma-name-row', isLocal && !isFolder);
   show('ma-url-row', isEndpoint);
   show('ma-model-row', isEndpoint);
   show('ma-key-row', isEndpoint);
   const scan = $('#ma-scan'); if (scan) scan.hidden = !isFolder;
   const test = $('#ma-test'); if (test) test.hidden = !isEndpoint;
+  const saveBtn = $('#ma-save'); if (saveBtn) saveBtn.textContent = isFolder ? 'Scan folder' : 'Save';
   const pathLabel = $('#ma-path-row');
   if (pathLabel) pathLabel.firstChild.textContent = isFolder ? 'Folder path on this PC' : 'Model file path on this PC';
   const url = $('#ma-url');
-  if (url && !url.value && preset.base_url) url.value = preset.base_url;
+  if (url && (forceUrl || !url.value)) url.value = preset.base_url || '';
   const preview = $('#ma-preview'); if (preview) { preview.hidden = true; preview.textContent = ''; }
   const warn = $('#ma-running-warning'); if (warn) warn.hidden = true;
   state.modelAdd.pending = null;
@@ -1102,8 +1114,9 @@ async function modelAddScanFolder() {
     for (const row of rows) {
       const ctx = row.default_context || 8192;
       const pill = row.fit_pill || 'unknown';
+      const rowName = row.name || String(row.path || '').split(/[\\/]/).pop().replace(/\.gguf$/i, '');
       const addBtn = el('button', { class: 'btn btn-primary btn-xs', type: 'button' }, 'Add this model');
-      addBtn.addEventListener('click', () => addLocalFromPopup(row.path, ctx, $('#ma-tools').value === 'yes', false, row.mmproj || null));
+      addBtn.addEventListener('click', () => addLocalFromPopup(row.path, ctx, $('#ma-tools').value === 'yes', false, row.mmproj || null, rowName));
       preview.append(el('div', { class: 'preview-row' },
         el('div', {}, el('strong', {}, row.name || row.path), el('div', { class: 'preview-path' }, row.path)),
         el('span', { class: 'preview-meta' }, (row.size_text || '') + ' · ctx ' + (row.context_length || '?') + (row.quant ? ' · ' + row.quant : '') + (row.mmproj ? ' · vision' : '')),
@@ -1117,12 +1130,12 @@ async function modelAddScanFolder() {
     note.className = 'serving-note is-error';
   }
 }
-async function addLocalFromPopup(path, context, tools, unloadFirst, mmproj) {
+async function addLocalFromPopup(path, context, tools, unloadFirst, mmproj, nameOverride) {
   const note = $('#ma-note');
   const warn = $('#ma-running-warning');
   const body = { path, context, tools: !!tools };
   if (mmproj) body.mmproj = mmproj;
-  const name = ($('#ma-name') || {}).value ? $('#ma-name').value.trim() : '';
+  const name = nameOverride || (($('#ma-name') || {}).value ? $('#ma-name').value.trim() : '');
   if (name) body.name = name;
   if (unloadFirst) body.unload_first = true;
   note.textContent = 'Saving the model...';
@@ -1204,7 +1217,7 @@ function initModelAddPopup() {
   if (!pop) return;
   const close = $('#model-add-close'); if (close) close.addEventListener('click', closeModelAddPopup);
   pop.addEventListener('click', (ev) => { if (ev.target === pop) closeModelAddPopup(); });
-  const src = $('#ma-source'); if (src) src.addEventListener('change', updateModelAddFields);
+  const src = $('#ma-source'); if (src) src.addEventListener('change', () => updateModelAddFields(true));
   const test = $('#ma-test'); if (test) test.addEventListener('click', modelAddTestConnection);
   const scan = $('#ma-scan'); if (scan) scan.addEventListener('click', modelAddScanFolder);
   const form = $('#model-add-form');
@@ -2466,9 +2479,23 @@ function updateChatModelNote() {
       ? `Auto is pinned to ${pin.model} for this chat. Pick again clears the pin.`
       : 'Auto picks one model for this chat, then keeps it.';
   } else {
-    note.textContent = `Pinned to ${sel.value} for this chat.`;
+    note.textContent = `Pinned to ${sel.value} for this chat and for new chats (pick Auto to undo).`;
   }
   if (pick) pick.hidden = !(pin && pin.model);
+}
+
+function updateChatEmptyNote() {
+  const note = document.querySelector('#chat-empty-models');
+  const sel = $('#chat-model');
+  if (!note || !sel) return;
+  const real = Array.from(sel.options).filter(o => o.value !== 'auto' && o.value !== ADD_MODEL_VALUE);
+  if (!real.length) {
+    note.hidden = false;
+    note.textContent = 'No model is installed yet. Press Add Model in the Model list to add a GGUF file, or run download-bubba.cmd, then start again.';
+  } else {
+    note.hidden = true;
+    note.textContent = '';
+  }
 }
 
 function resetChatBox() {
@@ -2477,8 +2504,10 @@ function resetChatBox() {
   box.append(el('div', { class: 'chat-empty', id: 'chat-empty' },
     el('div', { class: 'chat-empty-mark' }, 'B'),
     el('h3', {}, 'Start a local conversation'),
-    el('p', {}, 'Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Chat is text-only; use Coding for file context.')
+    el('p', {}, 'Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Chat is text-only; use Coding for file context.'),
+    el('p', { class: 'footnote', id: 'chat-empty-models', hidden: true })
   ));
+  updateChatEmptyNote();
 }
 
 function histApplySelect(id, value, fallback) {
@@ -3272,8 +3301,14 @@ async function runChatStream(payload, opts = {}) {
     });
     if (!res.ok || !res.body) {
       let txt = '';
-      try { txt = (await res.text()).slice(0, 300); } catch (e) { /* no body */ }
-      throw new Error('The site did not answer the streaming reply (HTTP ' + res.status + '). ' + txt);
+      try { txt = await res.text(); } catch (e) { /* no body */ }
+      let msg = 'The site did not answer the streaming reply (HTTP ' + res.status + ').';
+      try {
+        const data = JSON.parse(txt);
+        if (data && data.error) msg = String(data.error) + (data.next_step ? ' ' + String(data.next_step) : '');
+        else msg += ' ' + txt.slice(0, 300);
+      } catch (e) { msg += ' ' + txt.slice(0, 300); }
+      throw new Error(msg);
     }
     await readNdjson(res, (ev) => {
       if (!ev || !ev.type) return;
@@ -6066,7 +6101,7 @@ function dgSyncJudge() {
   const note = $('#dg-judge-note');
   if (note) {
     note.textContent = !on ? '' : (method === 'endpoint'
-      ? 'Running way: OpenAI-compatible endpoint. It uses no local model and no local GPU memory. The judge reads the saved answers after the run finished; the code score stays the score.'
+      ? 'Running way: chat-completions compatible endpoint. It uses no local model and no local GPU memory. The judge reads the saved answers after the run finished; the code score stays the score.'
       : 'Running way: local model through llama-swap. It loads only after the suite run finished, with the main model unloaded first, so two models never sit on the card together. The code score stays the score.');
   }
 }
@@ -7221,6 +7256,8 @@ function bindEvents() {
   if (epCopy) epCopy.addEventListener('click', () => copyServingField('fd-endpoint', 'fd-endpoint-copy', 'Base URL copied.'));
   const killBtn = $('#kill-website');
   if (killBtn) killBtn.addEventListener('click', handleKillWebsite);
+  const restartAllBtn = $('#settings-restart-all');
+  if (restartAllBtn) restartAllBtn.addEventListener('click', handleKillWebsite);
   const killCancel = $('#kill-cancel');
   if (killCancel) killCancel.addEventListener('click', () => {
     const dlg = $('#kill-dialog');
@@ -10791,8 +10828,10 @@ function renderSettings(data) {
   if (!box) return;
   box.textContent = '';
   const sections = (data && data.sections) || [];
-  if (sum) sum.textContent = sections.length ? (data.total + ' settings in ' + sections.length + ' section' + (sections.length === 1 ? '' : 's')) : 'No setting matched that search.';
   const searching = !!(data && data.query);
+  if (sum) sum.textContent = sections.length ? (data.total + ' settings in ' + sections.length + ' section' + (sections.length === 1 ? '' : 's')) : (searching ? 'No setting matched that search.' : 'No settings were loaded.');
+  const listNote = document.getElementById('settings-note');
+  if (listNote && data && data.note) listNote.textContent = data.note;
   for (const sec of sections) {
     const det = el('details', { class: 'settings-section' });
     if (searching) det.open = true;
@@ -10802,10 +10841,13 @@ function renderSettings(data) {
     const body = el('div', { class: 'settings-section-body' });
     for (const row of sec.settings) {
       const wrap = el('div', { class: 'setting-row', dataset: { settingId: row.id } });
+      const badge = row.restart ? el('span', { class: 'setting-restart-badge', title: row.restart_note || '' },
+        row.needs_rebuild ? 'Needs a restart · Rebuilds llama-swap' : 'Needs a restart') : null;
       const head = el('div', { class: 'setting-head' },
         el('strong', { class: 'setting-label' }, row.label),
         el('code', { class: 'setting-key' }, row.key),
-        el('span', { class: 'setting-file' }, row.file));
+        el('span', { class: 'setting-file' }, row.file),
+        badge);
       const help = el('p', { class: 'setting-help' }, row.help);
       const input = settingInputFor(row);
       const err = el('p', { class: 'setting-error', role: 'alert', hidden: true });
@@ -11274,7 +11316,12 @@ async function loadSettings(query) {
     renderSettingEndpoints(res.endpoints || []);
   } catch (e) {
     const sum = document.getElementById('settings-summary');
-    if (sum) sum.textContent = 'Could not read settings: ' + (e.message || 'error');
+    if (sum) {
+      sum.textContent = 'Could not read settings: ' + (e.message || 'error') + ' ';
+      const retry = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Try again');
+      retry.addEventListener('click', () => loadSettings());
+      sum.append(retry);
+    }
   }
   loadScopePanel();
 }

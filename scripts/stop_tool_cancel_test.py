@@ -272,6 +272,36 @@ def main():
         time.sleep(0.1)
         c = Client(site_port)
 
+        # Pass 134: a direct slow tool-server call is cut at once when cancel is set.
+        FakeTool.started.clear()
+        FakeTool.release.clear()
+        cancel_ev = threading.Event()
+        direct_box = {}
+
+        def run_direct():
+            t0 = time.perf_counter()
+            direct_box["res"] = web.http_json("POST", f"http://127.0.0.1:{tool_port}/tools/memory_search",
+                                              {"query": "slow"}, timeout=8, cancel=cancel_ev)
+            direct_box["elapsed"] = time.perf_counter() - t0
+
+        tdirect = threading.Thread(target=run_direct, daemon=True)
+        tdirect.start()
+        direct_started = FakeTool.started.wait(4)
+        time.sleep(0.15)
+        cancel_ev.set()
+        tdirect.join(3)
+        FakeTool.release.set()
+        ck(checks, "slow_tool_http_cut_on_cancel_before_timeout",
+           direct_started is True and not tdirect.is_alive()
+           and (direct_box.get("res") or {}).get("cancelled") is True
+           and direct_box.get("elapsed", 99) < 2.5,
+           {"started": direct_started, "alive": tdirect.is_alive(), "res": direct_box.get("res"),
+            "elapsed": direct_box.get("elapsed")})
+        time.sleep(0.1)
+        FakeTool.started.clear()
+        FakeTool.release.clear()
+        FakeTool.hits = []
+
         turn_id = "turn-tool-stop"
         chat_box = {}
 
@@ -288,18 +318,21 @@ def main():
         tool_started = FakeTool.started.wait(6)
 
         def release_later():
-            time.sleep(0.3)
+            time.sleep(6)
             FakeTool.release.set()
 
         threading.Thread(target=release_later, daemon=True).start()
+        t0_stop = time.perf_counter()
         st_stop, stop_res = c.post("/api/chat/stop", {"turn_id": turn_id}, timeout=15)
+        stop_elapsed = time.perf_counter() - t0_stop
         tchat.join(8)
         chat_res = chat_box.get("res") or {}
         ck(checks, "stop_waits_for_running_tool_turn_to_end",
            tool_started is True and st_stop == 200 and stop_res.get("stopped") is True
-           and stop_res.get("ended") is True and not tchat.is_alive(),
+           and stop_res.get("ended") is True and not tchat.is_alive()
+           and stop_elapsed < 3.0,
            {"tool_started": tool_started, "stop_status": st_stop, "stop": stop_res,
-            "box_error": chat_box.get("error")})
+            "stop_elapsed": stop_elapsed, "box_error": chat_box.get("error")})
         ck(checks, "stop_mid_tool_drops_result_and_stops_turn",
            chat_box.get("status") == 200 and chat_res.get("ok") is True
            and chat_res.get("stopped") is True

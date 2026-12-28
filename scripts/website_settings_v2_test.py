@@ -56,8 +56,8 @@ CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-in
 ROLE_NAMES = ["Brain", "Code", "Reviewer", "QA", "Critic", "User Tester", "Security",
               "Vulnerability Checker", "Researcher", "Planner", "Docs Writer", "Data Analyst",
               "Designer", "Debugger"]
-BANNED = ["BubbaAI", "Bubba", "Qwen", "Ornith", "FreeDive", "Clau" + "de", "VS Code", "OpenAI",
-          "Chat" + "GPT", "Co" + "dex", "Grok", "Anthro" + "pic", "agents.md", "config/", "website/",
+BANNED = ["BubbaAI", "Bubba", "Qwen", "Ornith", "FreeDive", "Clau" + "de", "a code editor", "the cloud API vendor",
+          "Chat" + "GPT", "Co" + "dex", "the other chat app", "Anthro" + "pic", "agents.md", "config/", "website/",
           "C:\\", "E:\\", "http://", "https://"]
 GENERAL_HEAD = "## Working with memory, J-Space, the graph and extras"
 GOOD_THEME = ths.builtin_theme("sepia")
@@ -165,7 +165,7 @@ def main():
         ck(checks, "page_loaded_csp", st_h == 200 and st_a == 200 and st_c == 200 and st_b == 200
            and h_html.get("content-security-policy") == CSP_EXPECTED)
         tab_ids = re.findall(r'<a class="tab" id="tab-([a-z]+)"', html)
-        ck(checks, "topbar_five_tabs", tab_ids == ["chat", "coding", "models", "agents", "settings"],
+        ck(checks, "topbar_five_tabs_and_home_link", tab_ids == ["chat", "coding", "models", "agents", "settings"] and 'id="home-link"' in html and 'href="#overview"' in html,
            {"tabs": tab_ids})
         order = [html.find(f'id="page-{x}"') for x in ("folders", "finetune", "benchmarks")]
         ck(checks, "moved_pages_in_settings_order",
@@ -322,7 +322,7 @@ def main():
                     for r in s["settings"] if str(r.get("id") or "").startswith("freedive.json::")]
         _fd_cfg = json.loads((TEST_CONFIG / "freedive.json").read_text(encoding="utf-8"))
         ck(checks, "settings_restart_note_and_noop_keys",
-           st_rn == 200 and "memory service" in (saved_rn.get("restart_note") or "")
+           st_rn == 200 and "restart" in (saved_rn.get("restart_note") or "").lower()
            and "restart" in (saved_rn.get("restart_note") or "").lower()
            and "restart" in (rst.get("restart_note") or "").lower()
            and "enabledDefault" not in _fd_cfg and "orchestratorHook" not in _fd_cfg

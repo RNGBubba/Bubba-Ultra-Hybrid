@@ -105,7 +105,7 @@ The rule is not fully applied. Jargon without a gloss remains. "Jargon" here mea
 | 7.12 | `01-gameplan.md` 262, 277, 386 | tokenizer | Not in the glossary. |
 | 7.13 | `01-gameplan.md` 110, 174, 296, 309 | endpoint | Not in the glossary. |
 | 7.14 | `01-gameplan.md` 170 | acceptance (rate) | Not in the glossary. |
-| 7.15 | `01-gameplan.md` 174, 178 | OpenAI-compatible | Not in the glossary. |
+| 7.15 | `01-gameplan.md` 174, 178 | chat-completions compatible | Not in the glossary. |
 | 7.16 | `01-gameplan.md` 340 | SHA-256 | Not in the glossary. |
 | 7.17 | `01-gameplan.md` 363, 364, 367 | XML, prefill, stack overflow | Not in the glossary. |
 | 7.18 | `01-gameplan.md` 372 | quant | Glossary has "Quantization". |
@@ -153,7 +153,7 @@ All others PASS: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11.
 ## Required fixes for draft 3
 
 1. **`00-END-GOAL.md`: add plain meanings for the words listed in 7.1–7.6** — GGUF (line 23), quant (83, 98), health check (43, 121), tokenizer (48, 99), XML, prefill and stack overflow (99), delta (60, 68). Put them in the word table at lines 9–33, or add them to the `01-gameplan.md` §1 glossary and keep the link at line 9.
-2. **`01-gameplan.md` §1 glossary: add plain meanings for the words used in the plan and listed in 7.7–7.18** — proxy (26, 178), YAML (178, 264), ttl (178), LRU (180), health check (178, 193, 264), nvidia-smi (195, 330), hot path (223), tokenizer (262, 277, 386), endpoint (110, 174, 296, 309), acceptance (170), OpenAI-compatible (174, 178), SHA-256 (340), XML (363), prefill (364), stack overflow (367), quant (372).
+2. **`01-gameplan.md` §1 glossary: add plain meanings for the words used in the plan and listed in 7.7–7.18** — proxy (26, 178), YAML (178, 264), ttl (178), LRU (180), health check (178, 193, 264), nvidia-smi (195, 330), hot path (223), tokenizer (262, 277, 386), endpoint (110, 174, 296, 309), acceptance (170), chat-completions compatible (174, 178), SHA-256 (340), XML (363), prefill (364), stack overflow (367), quant (372).
 3. **`README.md`: add a one-line pointer to the glossary** (`[[01-gameplan]]` §1) and gloss or link J-Space (14, 36), HDD and SSD (54), and WikiLinks (41). Also say in `00-END-GOAL.md` 5 and `02-names.md` 3 that `[[VaultTeaching]]` is a HARD rule (already said in `01-gameplan.md` 318–319 and `README.md` 41).
 
 ## Minor notes
