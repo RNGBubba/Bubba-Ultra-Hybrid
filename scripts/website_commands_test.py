@@ -452,22 +452,37 @@ def main():
                                         'id="chat-cmd-save"', 'id="chat-cmd-delete"', 'id="chat-cmd-badge"',
                                         '<option value="auto" selected>Auto</option>',
                                         '<option value="all">All · memory + J-Space + graph</option>',
-                                        '<option value="auto" selected>Auto · uses the model\'s default</option>',
+                                        '<option value="auto" selected>Auto</option>',
                                         'id="chat-token-limit"', 'id="chat-orchestrate"',
                                         'id="chat-agent-run"', 'id="chat-limit-pause"')))
         ck(checks, "composer_row_coding_markers",
-           all(x in code_html for x in ('id="cw-chat-form"', 'class="composer-row"', 'id="cw-chat-model"',
+           all(x in code_html for x in ('id="cw-chat-form"', 'id="cw-main-row"', 'id="cw-chat-model"',
                                         'id="cw-chat-thinking"', 'id="cw-chat-tool"', 'id="cw-cmd-menu"',
                                         'id="cw-cmd-edit"', 'id="cw-cmd-edit-toggle"', 'id="cw-cmd-name"',
                                         'id="cw-cmd-save"', 'id="cw-cmd-delete"', 'id="cw-cmd-badge"',
                                         '<option value="all">All · memory + J-Space + graph + files</option>',
+                                        '<option value="auto" selected>Auto</option>',
+                                        'id="cw-main-row"', 'id="cw-more"', 'id="cw-more-body"',
                                         'id="cw-chat-token-limit"', 'id="cw-orchestrate"',
                                         'id="cw-agent-run"', 'id="cw-limit-pause"')))
-        # Pass 138b: the coding composer now has a project pick in its one tight row.
-        ck(checks, "project_picker_in_coding_tight_row",
+        # Pass 139: Mode, Model, Reasoning and Send share the main row; Project and the
+        # other secondary controls sit behind the closed More fold.
+        ck(checks, "project_picker_in_coding_more_fold",
            'id="cw-chat-project"' in code_html
-           and code_html.index('cw-tight-row') < code_html.index('id="cw-chat-project"')
-           and code_html.index('id="cw-chat-mode"') < code_html.index('id="cw-chat-model"'))
+           and code_html.index('id="cw-main-row"') < code_html.index('id="cw-more"')
+           and code_html.index('id="cw-more"') < code_html.index('id="cw-chat-project"')
+           and code_html.index('id="cw-chat-mode"') < code_html.index('id="cw-chat-model"')
+           and code_html.index('id="cw-chat-model"') < code_html.index('id="cw-chat-thinking"')
+           and code_html.index('id="cw-chat-thinking"') < code_html.index('id="cw-chat-send"')
+           and code_html.index('id="cw-chat-send"') < code_html.index('id="cw-more"')
+           and code_html.index('id="cw-more"') < code_html.index('</details>', code_html.index('id="cw-more"'))
+           and code_html.index('id="cw-chat-agent"') < code_html.index('</details>', code_html.index('id="cw-more"'))
+           and code_html.index('id="cw-chat-tool"') < code_html.index('</details>', code_html.index('id="cw-more"'))
+           and code_html.index('id="cw-freedive-toggle"') < code_html.index('</details>', code_html.index('id="cw-more"'))
+           and code_html.index('id="cw-cmd-edit-toggle"') < code_html.index('</details>', code_html.index('id="cw-more"'))
+           and code_html.index('id="cw-browser-btn"') < code_html.index('</details>', code_html.index('id="cw-more"'))
+           and code_html.index('id="cw-computer-btn"') < code_html.index('</details>', code_html.index('id="cw-more"'))
+           and '<details id="cw-more" class="cw-more">' in code_html)
         ck(checks, "endpoint_form_markers",
            all(x in models_html for x in ('id="endpoint-form"', 'id="ep-id"', 'id="ep-name"', 'id="ep-url"',
                                           'id="ep-key"', 'id="ep-model"', 'id="ep-fetch"', 'id="ep-models"',

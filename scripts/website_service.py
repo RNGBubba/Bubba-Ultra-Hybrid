@@ -2316,8 +2316,12 @@ class WebsiteService:
         aid = str(step.get("agent") or "brain").strip().lower()
         if aid not in ah.AGENT_IDS:
             aid = "brain"
-        res = self.agent_chat({"agent_id": aid, "message": step.get("text") or "",
-                               "tool": "none", "acceptance": "ask", "orchestrated": True})
+        body = {"agent_id": aid, "message": step.get("text") or "",
+                "tool": "auto", "acceptance": "ask", "orchestrated": True}
+        project_id = str(getattr(self, "_orchestrator_project", "") or "")
+        if project_id:
+            body["project_id"] = project_id
+        res = self.agent_chat(body)
         return {"ok": True, "model": res.get("model"), "agent": aid,
                 "did": res.get("reply") or res.get("error") or "",
                 "tokens": (res.get("usage_total") or {}).get("total_tokens")}
@@ -2332,7 +2336,11 @@ class WebsiteService:
                 "did": str(res.get("message") or res.get("error") or name), "tokens": 0}
 
     def orchestrate(self, body):
-        res = self.orchestrator.orchestrate(body)
+        self._orchestrator_project = str((body or {}).get("project_id") or "") if isinstance(body, dict) else ""
+        try:
+            res = self.orchestrator.orchestrate(body)
+        finally:
+            self._orchestrator_project = ""
         chat_id = None
         try:
             chat_id = self._check_chat_id((body or {}).get("chat_id"), required=False)
@@ -2340,10 +2348,13 @@ class WebsiteService:
             chat_id = None
         if chat_id:
             mid = f"or-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+            by_fd = bool(res.get("freedive"))
             self._append_chat_record(chat_id, {
                 "type": "message", "role": "assistant", "message_id": mid, "created": iso_now(),
-                "reply": f"FreeDive orchestrator split the goal into {res.get('step_count', 0)} step(s).",
-                "delegation_rows": res.get("delegation_rows") or [], "model": "FreeDive orchestrator",
+                "reply": (("FreeDive orchestrator" if by_fd else "Orchestrator") +
+                          f" split the goal into {res.get('step_count', 0)} step(s)."),
+                "delegation_rows": res.get("delegation_rows") or [],
+                "model": "FreeDive orchestrator" if by_fd else "Orchestrator (agents only)",
                 "stopped": bool(res.get("stopped"))})
             res["message_id"] = mid
         return res
@@ -7315,7 +7326,15 @@ class WebsiteService:
         for rec in self._load_endpoints():
             endpoints.append({"id": rec["id"], "name": rec.get("name") or rec["id"],
                               "models": list(rec.get("models") or [])})
-        return {"local": list(self.chat_models), "endpoints": endpoints}
+        local = list(self.chat_models)
+        try:
+            for rec in self.model_sources.list_local():
+                mid = rec.get("id")
+                if mid and mid not in local:
+                    local.append(mid)
+        except Exception:
+            pass
+        return {"local": local, "endpoints": endpoints}
 
     def list_agents(self):
         out = self.agents.list_agents()
@@ -7469,6 +7488,18 @@ class WebsiteService:
         out = self.usage_counter.summary(window)
         out["storage"] = ws.usage_storage(self.root, self)
         return out
+
+    def delete_usage_model(self, body):
+        """Delete every saved usage record for one model; other models stay."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        model = body.get("model")
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("model is required")
+        res = self.usage_counter.delete_model(model.strip())
+        self.log(f"usage model delete model={clip(model.strip(), 80)} "
+                 f"deleted_rows={res.get('deleted_rows')} kept_rows={res.get('kept_rows')}")
+        return res
 
     def apply_config_change(self, file, key, value):
         """Update live WebsiteService fields for website.json changes (best effort)."""
@@ -8388,7 +8419,8 @@ def make_handler(service):
                                       "/api/reasoning", "/api/limits", "/api/limits/action",
                                       "/api/concurrency", "/api/concurrency/stop",
                                       "/api/freedive/orchestrator", "/api/freedive/orchestrate",
-                                      "/api/usage", "/api/settings", "/api/settings/export",
+                                      "/api/usage", "/api/usage/model/delete",
+                                      "/api/settings", "/api/settings/export",
                                       "/api/settings/save", "/api/settings/reset", "/api/settings/import",
                                       "/api/settings/scan", "/api/settings/presets/add",
                                       "/api/coding/projects", "/api/coding/projects/create",
@@ -8748,6 +8780,12 @@ def make_handler(service):
                 elif path == "/api/limits/action":
                     action = "limits_action"
                     self._send_json(200, service.limit_action(body), action=action)
+                elif path == "/api/usage/model/delete":
+                    action = "usage_model_delete"
+                    res = service.delete_usage_model(body)
+                    self._send_json(200, res, action=action,
+                                    extra={"model": res.get("model"),
+                                           "deleted_rows": res.get("deleted_rows")})
                 elif path == "/api/concurrency/stop":
                     action = "concurrency_stop"
                     res = service.concurrency.stop(body.get("task_id"), all_tasks=bool(body.get("all")))

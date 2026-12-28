@@ -359,12 +359,29 @@ def main():
            and callable(getattr(svc.benchmarks, "release_service_lock", None)))
 
         # ---------- FreeDive orchestrator ----------
+        # Pass 139: with FreeDive off, Orchestrate still works for agent/coding steps.
+        off_calls = []
         st_o0, o0 = c.req("GET", "/api/freedive/orchestrator")
-        st_ob, o_off = c.post("/api/freedive/orchestrate", {"goal": "Plan and build."})
-        ck(checks, "orchestrator_unavailable_when_off",
-           st_o0 == 200 and o0.get("available") is False
-           and st_ob == 400 and "unavailable while FreeDive is off" in (o_off.get("error") or ""),
-           {"state": o0, "post": o_off})
+        svc.orchestrator.planner = lambda goal: [
+            {"text": "Plan the work", "agent": "brain"},
+            {"text": "Write the code", "agent": "code"},
+            {"text": "Take a screenshot", "kind": "tool", "tool": "screenshot"}]
+        svc.orchestrator.agent_runner = lambda step: (off_calls.append(step.get("agent")) or
+                                                      {"model": "fake-off-model", "did": "did " + step.get("text", "")[:20]})
+        svc.orchestrator.tool_runner = lambda step: {"model": "fake-tool", "did": "ran tool"}
+        st_ob, o_off = c.post("/api/freedive/orchestrate", {"goal": "Plan the work. Write the code. Take a screenshot."})
+        off_rows = o_off.get("rows") or []
+        ck(checks, "orchestrator_agents_only_when_freedive_off",
+           st_o0 == 200 and o0.get("available") is False and o0.get("agents_only") is True
+           and o0.get("freedive") is False and "coding and agent work" in (o0.get("message") or "")
+           and st_ob == 200 and o_off.get("ok") is True and o_off.get("mode") == "agents_only"
+           and o_off.get("freedive") is False and o_off.get("step_count") == 3
+           and off_calls == ["brain", "code"]
+           and [r.get("status") for r in off_rows] == ["done", "done", "needs_freedive"]
+           and off_rows[0].get("model") == "fake-off-model"
+           and "needs FreeDive on" in (off_rows[2].get("did") or "")
+           and "coding and agent work" in (o_off.get("note") or ""),
+           {"state": o0, "status": st_ob, "post": o_off, "off_calls": off_calls})
         # Turn FreeDive on in memory (fake bridge state; no helper is started).
         svc.freedive.state.update({"on": True, "consent": True, "whole_screen_consent": True})
         calls = []

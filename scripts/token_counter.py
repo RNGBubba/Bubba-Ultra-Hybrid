@@ -199,6 +199,70 @@ class TokenCounter:
             out.append(row)
         return out
 
+    def model_totals(self):
+        """All saved rows totalled per model, across both groups and all dates."""
+        by_model = {}
+        for row in self.rows():
+            model = str(row.get("model") or "(none)")
+            b = by_model.setdefault(model, {
+                "model": model, "total_tokens": 0, "prompt_tokens": 0,
+                "completion_tokens": 0, "rows": 0, "estimated_rows": 0, "sources": set()})
+            t = int(row.get("total_tokens") or 0)
+            b["total_tokens"] += t
+            b["prompt_tokens"] += int(row.get("prompt_tokens") or 0)
+            b["completion_tokens"] += int(row.get("completion_tokens") or 0)
+            b["rows"] += 1
+            if not row.get("reported", True):
+                b["estimated_rows"] += 1
+            if row.get("source"):
+                b["sources"].add(str(row.get("source")))
+        out = []
+        for b in by_model.values():
+            item = dict(b)
+            item["sources"] = sorted(b["sources"])
+            out.append(item)
+        out.sort(key=lambda x: (-x["total_tokens"], x["model"]))
+        return out
+
+    def delete_model(self, model):
+        """Delete every saved row for one model; other models stay byte-for-byte."""
+        target = str(model if model is not None else "").strip() or "(none)"
+        result = {"ok": True, "model": target, "deleted_rows": 0, "kept_rows": 0,
+                  "note": "No saved records for this model."}
+        with self._lock:
+            if not self.file.is_file():
+                return result
+            try:
+                lines = self.file.read_text(encoding="utf-8").splitlines()
+            except Exception as e:
+                raise ValueError("Could not read the usage records: " + str(e))
+            kept = []
+            deleted = 0
+            for line in lines:
+                s = line.strip()
+                if not s:
+                    kept.append(line)
+                    continue
+                try:
+                    row = json.loads(s)
+                except Exception:
+                    kept.append(line)
+                    continue
+                if (isinstance(row, dict) and row.get("source") in SOURCE_GROUP
+                        and str(row.get("model") or "(none)") == target):
+                    deleted += 1
+                    continue
+                kept.append(line)
+            if deleted:
+                tmp = self.file.with_name(self.file.name + ".tmp")
+                tmp.write_text(("\n".join(kept) + "\n") if kept else "", encoding="utf-8")
+                os.replace(tmp, self.file)
+            result["deleted_rows"] = deleted
+            result["kept_rows"] = sum(1 for ln in kept if ln.strip())
+            if deleted:
+                result["note"] = f"Deleted {deleted} record(s) for {target}. Other models stay."
+        return result
+
     @staticmethod
     def window_info(window):
         for key, label, days in WINDOWS:
@@ -290,5 +354,6 @@ class TokenCounter:
             "total_rows": total_rows,
             "estimated_rows": estimated_rows,
             "computer_actions": computer_actions,
+            "model_totals": self.model_totals(),
             "estimated_note": "Rows marked estimated were not reported by the model; the note on each row says how they were estimated.",
         }

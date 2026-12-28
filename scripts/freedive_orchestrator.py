@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Pass 105b: FreeDive as orchestrator.
+"""Pass 105b: the orchestrator. Pass 139: it works with or without FreeDive.
 
-With the FreeDive toggle on and consent given, FreeDive can take a goal, split
-it into steps, and delegate each step to an Agent Hub agent or run a tool
-itself. Every delegated step is returned as a small row (agent, model, what it
-did) so the chat can show it. Approval modes, token rows, Stop now and the
-Esc-twice stop stay the same: the orchestrator shares the bridge stop event and
-calls stop on the bridge so a running delegation stops cleanly with the others.
+An orchestrator is the project manager that directs the other agents: it splits
+a goal into steps, delegates each step to an Agent Hub agent or sub-agent, and
+returns one small row (agent, model, what it did) per step.
 
-With the toggle off, the orchestrator is unavailable and says so.
+With FreeDive on (and consent given), tool steps can also control the PC
+(screen, mouse, keyboard, apps) through the bridge. With FreeDive off, the
+orchestrator still runs for coding and agent work; tool steps are marked
+"needs_freedive" with a plain line instead of running. Approval modes, token
+rows, Stop now and the Esc-twice stop stay the same: the orchestrator shares the
+bridge stop event and calls stop on the bridge so a running delegation stops
+cleanly with the others.
 
 The splitter and the agent/tool runners are injectable so tests can use a fake
 helper without a model, a screen or any real input.
@@ -26,8 +29,11 @@ AGENT_KEYWORDS = (
     ("user_tester", ("user", "screen", "ux", "try")),
     ("brain", ("plan", "split", "goal", "step")),
 )
-UNAVAILABLE_TEXT = ("FreeDive orchestrator is unavailable while FreeDive is off. "
-                    "Turn on the FreeDive toggle and give consent first.")
+AGENTS_ONLY_NOTE = ("FreeDive is off: Orchestrate works for coding and agent work. "
+                    "Turn on FreeDive for full control of the PC (screen, mouse, keyboard, apps).")
+FREEDIVE_ON_NOTE = ("FreeDive is on: Orchestrate delegates to agents and sub-agents and can also "
+                    "control the PC (screen, mouse, keyboard, apps).")
+NEEDS_FREEDIVE_TEXT = "FreeDive is off. This PC tool step needs FreeDive on."
 
 
 def pick_agent(text):
@@ -109,7 +115,9 @@ class FreediveOrchestrator:
         return bool(getattr(self.bridge, "enabled", False) and state.get("consent"))
 
     def state_public(self):
-        return {"available": self.available(), "message": "" if self.available() else UNAVAILABLE_TEXT}
+        on = self.available()
+        return {"available": on, "freedive": on, "agents_only": True,
+                "message": FREEDIVE_ON_NOTE if on else AGENTS_ONLY_NOTE}
 
     def stop(self):
         """Stop the running delegation cleanly with the others."""
@@ -125,8 +133,7 @@ class FreediveOrchestrator:
     def orchestrate(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
-        if not self.available():
-            raise ValueError(UNAVAILABLE_TEXT)
+        freedive_on = self.available()
         goal = str(body.get("goal") or body.get("message") or "").strip()
         if not goal:
             raise ValueError("goal is required")
@@ -153,6 +160,12 @@ class FreediveOrchestrator:
             row = {"n": step["n"], "text": step["text"], "kind": kind,
                    "agent": step.get("agent") or ("tool" if kind == "tool" else "brain"),
                    "model": "", "did": "", "status": "done"}
+            if kind == "tool" and not freedive_on:
+                row["agent"] = "FreeDive tool"
+                row["status"] = "needs_freedive"
+                row["did"] = NEEDS_FREEDIVE_TEXT
+                rows.append(row)
+                continue
             try:
                 if kind == "tool":
                     runner = self.tool_runner
@@ -179,7 +192,10 @@ class FreediveOrchestrator:
                 row["did"] = f"{type(e).__name__}: {e}"
             rows.append(row)
         out = {"ok": True, "goal": goal, "steps": rows, "delegation_rows": rows,
-               "rows": rows, "stopped": stopped, "step_count": len(rows)}
+               "rows": rows, "stopped": stopped, "step_count": len(rows),
+               "freedive": freedive_on, "mode": "freedive" if freedive_on else "agents_only",
+               "note": FREEDIVE_ON_NOTE if freedive_on else AGENTS_ONLY_NOTE}
         self.last = out
-        self.log(f"freedive orchestrator goal steps={len(rows)} stopped={stopped}")
+        self.log(f"orchestrator goal steps={len(rows)} stopped={stopped} "
+                 f"mode={'freedive' if freedive_on else 'agents_only'}")
         return out

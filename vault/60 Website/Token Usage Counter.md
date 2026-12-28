@@ -66,3 +66,10 @@ Rows are written to `website\data\usage\usage.jsonl`; `website\data\` is never s
 - [[Token Limits and Resume]]
 - [[Words List]]
 - [[Index]]
+
+## Pass 139: total tokens per model with delete
+
+- `TokenCounter.model_totals()` totals every saved row across both groups and all dates, one row per model (empty model shown as `(none)`), sorted by total tokens then name, with prompt, completion, rows, estimated rows and sources. `GET /api/usage` returns it as `model_totals` (it reads the same `usage.jsonl`; no numbers are invented).
+- Settings > Usage shows **Total tokens per model** (`#usage-model-totals`) above the time window: one `.usage-model-row` per model with name, share bar, number and a small ✕ button (`.usage-model-del`). The button asks one short confirm ("Delete all token records for ...? Every other model stays.") and posts `{model}` to `POST /api/usage/model/delete`.
+- `TokenCounter.delete_model(model)` rewrites `usage.jsonl` keeping every other line byte-for-byte (including other models, other groups and unreadable lines) and returns `{ok, model, deleted_rows, kept_rows, note}`. Deleting a missing model changes nothing.
+- On the live records (2026-12-28): Bubba Rerank 0.6B 4,155; bubba-4b 197; Bubba Embed 0.6B 189; (none) 65 tokens. Tested in `scripts/pass139_test.py` (44/44) with a temp usage file, plus the browser check in `settings-usage-after.png`.

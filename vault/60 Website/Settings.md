@@ -52,3 +52,8 @@ Pass 137 fixed Settings > Config > Benchmarks Tests: list items that are objects
 ## Pass 138 part B: context limits, mode models and the Advanced fold
 
 Settings > Models now has **Context limit per model** (`#model-context-list`) and **Bubba Modes: model and context** (`#mode-model-list`) under the mapping table. Each model row shows its key, a number box, Scan, Save limit and Use default buttons, the scanned maximum with its source, and a plain warning when the value is above the maximum. The two plain lines under the heading state the rule: a limit sets only the raw input and output window; memory, the graph, J-Space and the multi-pass work stay on. Details and routes are in [[Models and Endpoints]] and [[Bubba Modes and Stop]]. In Settings > Appearance the theme editor now keeps its upload and style role fields inside an **Advanced** fold that starts closed and remembers the open or closed state; see [[Themes]].
+
+## Pass 139: Usage per-model totals and shared context controls
+
+- Settings > Usage now shows **Total tokens per model** (`#usage-model-totals`) above the Time window selector, one row per model with bar, number and a delete button that removes only that model's records; see [[Token Usage Counter]].
+- Settings > Models and 03 Models use the same `buildContextControl` builder and the same `context-limits.json` store; see [[Models and Endpoints]].

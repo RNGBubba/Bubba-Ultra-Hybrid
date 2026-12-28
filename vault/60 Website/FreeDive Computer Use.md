@@ -91,3 +91,11 @@ FreeDive's internal names were changed to neutral words in pass 134b. In pass 13
 ## Pass 138 part B: Orchestrate purpose and reason line
 
 The Orchestrate buttons on 02 Chat (`#chat-orchestrate`) and 03 Coding (`#cw-orchestrate`) now say what they do in their title and label help: "orchestrates the task to agents and sub-agents, using everything possible for that task". The buttons stay disabled while FreeDive is off. Beside each one a short line (`#chat-orchestrate-why`, `#cw-orchestrate-why`) says "FreeDive is off, and FreeDive turns off on every server restart." and has a **Turn on FreeDive...** button that opens the existing consent dialog (`fdOpenConsent`). FreeDive is still turned on only after the user accepts that dialog, through `POST /api/freedive/toggle` with `on` and `consent`.
+
+## Pass 139: Orchestrate works with or without FreeDive
+
+- The Orchestrate buttons (`#chat-orchestrate`, `#cw-orchestrate`) are enabled with FreeDive off. The title says what Orchestrate is in simple words: "the project manager that directs the other agents", then both states: "Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps)."
+- With FreeDive off, `scripts/freedive_orchestrator.py` still splits the goal and delegates every agent step through the Agent Hub runner; a PC tool step is marked `needs_freedive` with "FreeDive is off. This PC tool step needs FreeDive on." instead of running. The reply has `freedive: false`, `mode: "agents_only"` and a plain note; the chat record says "Orchestrator (agents only)".
+- The old part B block that stopped the button ("FreeDive is off, and FreeDive turns off on every server restart.") is gone. Beside each Orchestrate button a short note stays: "With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps)." with **Turn on FreeDive…** (`#chat-freedive-on`, `#cw-freedive-on`), hidden while FreeDive is on.
+- FreeDive still turns on only through its consent dialog (`fdOpenConsent` and `POST /api/freedive/toggle` with `on` and `consent`).
+- Tests: `scripts/pass139_test.py` (44/44, fake runners, no model load) and `scripts/website_concurrency_test.py` (17/17; agents-only with FreeDive off, PC tool step needs FreeDive).

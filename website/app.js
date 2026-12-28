@@ -257,7 +257,7 @@ const state = {
   localModels: [],
   modelSources: null,
   swapAppId: null,
-  modelAdd: { tab: 'chat', pending: null, lastTest: null },
+  modelAdd: { tab: 'chat', pending: null, lastTest: null, returnSwap: null },
   browserKey: null,
   ftOptions: null,
   ftRuns: [],
@@ -1055,10 +1055,11 @@ function updateModelAddFields(forceUrl) {
   state.modelAdd.lastTest = null;
   const note = $('#ma-note'); if (note) { note.textContent = ''; note.className = 'serving-note'; }
 }
-function openModelAddPopup(tab) {
+function openModelAddPopup(tab, opts) {
   const pop = $('#model-add-popup');
   if (!pop) return;
-  state.modelAdd.tab = tab === 'coding' ? 'coding' : 'chat';
+  state.modelAdd.tab = (tab === 'coding' || tab === 'swap' || tab === 'agents') ? tab : 'chat';
+  state.modelAdd.returnSwap = (tab === 'swap' && opts && opts.returnSwap) ? opts.returnSwap : null;
   const sel = $('#ma-source');
   if (sel) {
     const cur = sel.value;
@@ -1080,6 +1081,20 @@ function closeModelAddPopup() {
   const pop = $('#model-add-popup');
   if (pop) pop.hidden = true;
   state.modelAdd.pending = null;
+  state.modelAdd.returnSwap = null;
+}
+async function modelAddPickForAgents(label, value) {
+  try {
+    const res = await fetchJson('/api/agents');
+    state.agentModels = res.models || state.agentModels || { local: [], endpoints: [] };
+  } catch (e) { /* keep the old list */ }
+  const sel = document.getElementById('agents-model');
+  if (sel) {
+    fillAgentModelSelect(sel, value || 'auto');
+    const reasonSel = document.getElementById('agents-reasoning');
+    if (reasonSel) loadAgentReasoning('auto');
+  }
+  showToast('Model added: ' + (label || value));
 }
 async function modelAddTestConnection() {
   const note = $('#ma-note');
@@ -1155,10 +1170,13 @@ async function addLocalFromPopup(path, context, tools, unloadFirst, mmproj, name
     const res = await fetchJson('/api/model-sources/local', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const id = res.added_id || (res.model || {}).id;
     const fit = res.fit || res.model && res.model.fit || {};
+    const tab = state.modelAdd.tab;
+    const swapApp = state.modelAdd.returnSwap;
     closeModelAddPopup();
     showToast('Model added: ' + (id || path));
     await loadEndpoints();
-    const tab = state.modelAdd.tab;
+    if (swapApp) { openSwapDialog(swapApp, id ? 'local:' + id : ''); return; }
+    if (tab === 'agents') { await modelAddPickForAgents(id || path, id || 'auto'); return; }
     const sel = document.getElementById(tab === 'chat' ? 'chat-model' : 'cw-chat-model');
     if (sel && id) {
       const vals = Array.from(sel.options).map(o => o.value);
@@ -1204,11 +1222,14 @@ async function modelAddSaveEndpoint() {
   try {
     const res = await fetchJson('/api/endpoints', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const ep = res.endpoint || {};
+    const value = 'endpoint:' + ep.id + ':' + ((ep.models || [model])[0] || model);
+    const tab = state.modelAdd.tab;
+    const swapApp = state.modelAdd.returnSwap;
     closeModelAddPopup();
     showToast('Endpoint saved: ' + (ep.name || body.name));
     await loadEndpoints();
-    const value = 'endpoint:' + ep.id + ':' + ((ep.models || [model])[0] || model);
-    const tab = state.modelAdd.tab;
+    if (swapApp) { openSwapDialog(swapApp, value); return; }
+    if (tab === 'agents') { await modelAddPickForAgents(model, value); return; }
     const sel = document.getElementById(tab === 'chat' ? 'chat-model' : 'cw-chat-model');
     if (sel) {
       const vals = Array.from(sel.options).map(o => o.value);
@@ -1710,7 +1731,7 @@ function swapOptionLabel(p) {
   }
   return (p.label || p.id || p.model || '') + tools + extra;
 }
-function openSwapDialog(appId) {
+function openSwapDialog(appId, preselect) {
   const dlg = $('#swap-dialog');
   if (!dlg) return;
   state.swapAppId = appId;
@@ -1747,11 +1768,15 @@ function openSwapDialog(appId) {
   let want = 'shipped';
   if (cur.kind === 'local') want = 'local:' + cur.model;
   else if (cur.kind === 'endpoint') want = 'endpoint:' + cur.endpoint_id + ':' + cur.model;
-  sel.value = Array.from(sel.options).some(o => o.value === want) ? want : 'shipped';
+  const vals = Array.from(sel.options).map(o => o.value);
+  const pickedNew = !!(preselect && vals.includes(preselect));
+  if (pickedNew) want = preselect;
+  sel.value = vals.includes(want) ? want : 'shipped';
   const note = $('#swap-note');
   if (note) {
-    note.textContent = detail && detail.warning ? detail.warning : '';
-    note.className = 'serving-note' + (detail && detail.warning ? ' is-error' : '');
+    note.textContent = pickedNew ? 'Picked the model you just added. Press Save swap to use it.'
+      : (detail && detail.warning ? detail.warning : '');
+    note.className = 'serving-note' + (!pickedNew && detail && detail.warning ? ' is-error' : '');
   }
   const back = $('#swap-back');
   if (back) back.disabled = cur.kind === 'shipped';
@@ -1811,6 +1836,13 @@ function bindSwapDialog() {
   if (back) back.addEventListener('click', async () => { if (state.swapAppId) await swapApply(state.swapAppId, null, true); });
   const cancel = $('#swap-cancel');
   if (cancel) cancel.addEventListener('click', closeSwapDialog);
+  const addBtn = $('#swap-add');
+  if (addBtn) addBtn.addEventListener('click', () => {
+    const appId = state.swapAppId;
+    if (!appId) return;
+    closeSwapDialog();
+    openModelAddPopup('swap', { returnSwap: appId });
+  });
   dlg.addEventListener('click', (ev) => { if (ev.target === dlg) closeSwapDialog(); });
   dlg.addEventListener('close', () => { state.swapAppId = null; });
 }
@@ -1892,6 +1924,7 @@ function renderModels(swap, models, runningIds) {
     if (ctxMaxTxt) meta.append(el('span', { class: 'meta-tag ctx-max' }, ctxMaxTxt));
     if (runningSet.has(id)) meta.append(el('span', { class: 'meta-tag' }, 'running now'));
     card.append(meta);
+    card.append(el('div', { class: 'model-ctx-slot', 'data-ctx-slot': 'front:' + id }));
     if (detail) {
       if (detail.kind === 'endpoint' && detail.base_url) card.append(el('p', { class: 'model-role model-swap-source' }, detail.base_url));
       if (detail.warning) card.append(el('p', { class: 'model-swap-warning', role: 'status' }, detail.warning));
@@ -1914,6 +1947,7 @@ function renderModels(swap, models, runningIds) {
     grid.append(card);
   }
 
+  fillModelContextControls();
   const unload = $('#unload-btn');
   unload.disabled = !(swap.online && runningIds.length);
   unload.title = unload.disabled ? 'No models are loaded, so there is nothing to unload.' : 'Unload every loaded model from llama-swap';
@@ -7007,11 +7041,21 @@ function renderServingExtras(d) {
   const port = (d && d.port) || 8080;
   if (endpoint) endpoint.value = (d && d.endpoint) || `http://127.0.0.1:${port}/v1`;
   const idsBox = $('#fd-model-ids');
+  const fdCtxBox = $('#fd-context-list');
   if (idsBox) {
     idsBox.textContent = '';
     const ids = (d && Array.isArray(d.model_ids)) ? d.model_ids : [];
     if (!ids.length) idsBox.append(el('span', { class: 'fd-id-chip' }, 'no model IDs read'));
     else ids.forEach((id) => idsBox.append(el('span', { class: 'fd-id-chip' }, id)));
+    if (fdCtxBox) {
+      fdCtxBox.textContent = '';
+      for (const id of ids) {
+        fdCtxBox.append(el('div', { class: 'fd-context-row' },
+          el('strong', {}, id),
+          el('div', { class: 'model-ctx-slot', 'data-ctx-slot': 'front:' + id })));
+      }
+      fillModelContextControls();
+    }
   }
   const auth = (d && d.auth) || {};
   const enabled = !!auth.enabled;
@@ -10138,11 +10182,10 @@ function fdApplyState(st) {
     if (banner) banner.hidden = !on;
     const orch = fdById(key + '-orchestrate');
     if (orch) {
-      orch.disabled = !on;
-      orch.classList.toggle('is-on', on);
-      orch.classList.toggle('is-off', !on);
-      orch.title = on ? 'Orchestrate: orchestrates the task to agents and sub-agents, using everything possible for that task.'
-        : 'Orchestrate is greyed because FreeDive is off. FreeDive turns off on every server restart.';
+      orch.disabled = false;
+      orch.classList.add('is-on');
+      orch.classList.remove('is-off');
+      orch.title = 'Orchestrate: the project manager that directs the other agents. Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).';
     }
     const why = fdById(key + '-orchestrate-why');
     if (why) why.hidden = on;
@@ -10355,9 +10398,11 @@ function fillAgentModelSelect(sel, current) {
     for (const m of ep.models) grp.append(el('option', { value: 'endpoint:' + ep.id + ':' + m }, m));
     sel.append(grp);
   }
+  sel.append(el('option', { value: ADD_MODEL_VALUE }, 'Add Model...'));
   const vals = Array.from(sel.options).map(o => o.value);
-  if (current && !vals.includes(current)) sel.append(el('option', { value: current }, current));
-  sel.value = current || 'auto';
+  if (current && current !== ADD_MODEL_VALUE && !vals.includes(current)) sel.append(el('option', { value: current }, current));
+  sel.value = (current && current !== ADD_MODEL_VALUE) ? current : (sel.dataset.prev && sel.dataset.prev !== ADD_MODEL_VALUE ? sel.dataset.prev : 'auto');
+  sel.dataset.prev = sel.value;
 }
 
 function fillAgentPickers() {
@@ -10525,7 +10570,17 @@ function applyPresetRoleTemplate(name) {
 
 function initAgents() {
   const agentModelSel = document.getElementById('agents-model');
-  if (agentModelSel) agentModelSel.addEventListener('change', () => loadAgentReasoning('auto'));
+  if (agentModelSel) agentModelSel.addEventListener('change', () => {
+    if (agentModelSel.value === ADD_MODEL_VALUE) {
+      agentModelSel.value = agentModelSel.dataset.prev || 'auto';
+      openModelAddPopup('agents');
+      return;
+    }
+    agentModelSel.dataset.prev = agentModelSel.value;
+    loadAgentReasoning('auto');
+  });
+  const addAgentModel = document.getElementById('agents-add-model');
+  if (addAgentModel) addAgentModel.addEventListener('click', () => openModelAddPopup('agents'));
   const roleInput = document.getElementById('agents-role-input');
   if (roleInput) roleInput.addEventListener('change', () => applyPresetRoleTemplate(roleInput.value));
   const save = document.getElementById('agents-save');
@@ -11905,6 +11960,30 @@ function renderUsage(res) {
       storage.append(el('div', { class: 'usage-store' }, el('span', { class: 'usage-store-key' }, k), el('strong', {}, v)));
     }
   }
+  const modelBox = document.getElementById('usage-model-totals');
+  if (modelBox) {
+    modelBox.textContent = '';
+    const rows = Array.isArray(res.model_totals) ? res.model_totals.slice() : [];
+    if (!rows.length) modelBox.append(el('p', { class: 'usage-model-empty' }, 'No saved usage records yet.'));
+    const maxTotal = rows.reduce((m, r) => Math.max(m, Number(r.total_tokens) || 0), 0);
+    for (const r of rows) {
+      const del = el('button', { class: 'usage-model-del', type: 'button', title: 'Delete all saved records for ' + r.model, 'aria-label': 'Delete usage records for ' + r.model }, '\u2715');
+      del.addEventListener('click', async () => {
+        const ok = window.confirm('Delete all token records for "' + r.model + '"? Every other model stays.');
+        if (!ok) return;
+        try {
+          const out = await fetchJson('/api/usage/model/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: r.model }) });
+          showToast(out.note || ('Deleted the records for ' + r.model + '.'));
+          await loadUsage();
+        } catch (e) { showToast(e.message || 'Could not delete the records for this model.', true); }
+      });
+      modelBox.append(el('div', { class: 'usage-model-row', 'data-model': r.model },
+        el('span', { class: 'usage-model-name' }, r.model + (r.estimated_rows ? ' (est.)' : '')),
+        usageBar(Number(r.total_tokens) || 0, maxTotal),
+        el('strong', { class: 'usage-model-num' }, (Number(r.total_tokens) || 0).toLocaleString('en-US') + ' tokens'),
+        del));
+    }
+  }
   if (!tables) return;
   tables.textContent = '';
   for (const gname of ['WORK', 'SEPARATE']) {
@@ -11968,7 +12047,8 @@ function fillReasoningSelect(sel, data, preferred) {
   const keep = preferred || sel.value || 'auto';
   sel.textContent = '';
   for (const c of ((data && data.choices) || [{ id: 'auto', label: 'Auto', hint: '' }])) {
-    sel.append(el('option', { value: c.id }, c.label + (c.hint ? ' · ' + c.hint : '')));
+    const label = c.id === 'auto' ? 'Auto' : (c.label + (c.hint ? ' · ' + c.hint : ''));
+    sel.append(el('option', { value: c.id }, label));
   }
   const vals = Array.from(sel.options).map(o => o.value);
   sel.value = vals.includes(keep) ? keep : 'auto';
@@ -12174,9 +12254,10 @@ async function orchestrateGoal(tab) {
       if (input) input.value = '';
       appendDelegationRows(cwEl('cw-chat-messages'), res);
     }
-    showToast('FreeDive orchestrator ran ' + (res.step_count || 0) + ' step(s).');
+    showToast((res.mode === 'agents_only' ? 'Orchestrate (without FreeDive) ran ' : 'Orchestrate with FreeDive ran ')
+      + (res.step_count || 0) + ' step(s).');
   } catch (e) {
-    showToast(e.message || 'FreeDive orchestrator is unavailable.', true);
+    showToast(e.message || 'Orchestrate failed.', true);
   }
 }
 
@@ -12644,12 +12725,89 @@ async function loadContextLimits() {
     applyModeCatalogLabels(res.modes || []);
     renderContextLimits();
     renderModeModels();
+    fillModelContextControls();
   } catch (e) { /* keep the old labels */ }
 }
 function ctxSourceText(t) {
   if (!t) return '';
   if (t.max) return 'Maximum ' + Number(t.max).toLocaleString() + ' tokens · ' + (t.source_text || t.source || 'scanned');
   return 'Maximum not scanned yet. Press Scan. ' + (t.source_text || '');
+}
+/* Pass 139: one shared context control builder used by Settings > Models and 03 Models. */
+function buildContextControl(t, opts) {
+  opts = opts || {};
+  const input = el('input', { type: 'number', min: '256', step: '1', placeholder: 'Use default', 'aria-label': 'Context limit for ' + t.label });
+  if (opts.idx != null) input.id = 'ctx-limit-' + opts.idx;
+  if (opts.compact) input.title = 'Saved context limit for ' + t.label;
+  if (t.context) input.value = String(t.context);
+  const scanBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button', title: 'Scan this model file to find its real maximum context' }, t.max ? 'Scan again' : 'Scan');
+  const saveBtn = el('button', { class: 'btn btn-primary btn-xs', type: 'button', title: 'Save this limit in the same store Settings > Models uses' }, 'Save limit');
+  const clearBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button', title: 'Clear the saved limit and use the default' }, 'Use default');
+  const warn = el('span', { class: 'ctx-warn', role: 'status' });
+  const updateWarn = () => {
+    const v = parseInt(input.value, 10);
+    warn.textContent = (t.max && v > t.max) ? (v.toLocaleString() + ' is above the scanned maximum of ' + Number(t.max).toLocaleString() + '. It may fail or cut off on this machine; some setups can do more.') : '';
+  };
+  input.addEventListener('input', updateWarn);
+  updateWarn();
+  scanBtn.addEventListener('click', async () => {
+    const note = document.getElementById('model-context-note');
+    try {
+      const res = await fetchJson('/api/context-limits/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: t.key }) });
+      if (note) note.textContent = (res.source_text || 'Scan finished.') + ' Press Save limit to store a value.';
+      await loadContextLimits();
+    } catch (e) { if (note) note.textContent = e.message || 'The scan failed.'; }
+  });
+  saveBtn.addEventListener('click', async () => {
+    const note = document.getElementById('model-context-note');
+    const raw = input.value.trim();
+    const body = { key: t.key, context: raw === '' ? null : parseInt(raw, 10) };
+    if (raw !== '' && (!Number.isFinite(body.context) || body.context < 256)) { if (note) note.textContent = 'Enter a whole number of 256 or more.'; return; }
+    if (t.max) { body.max = t.max; body.source = t.source; body.source_text = t.source_text; }
+    try {
+      const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const act = res.front_door_action || {};
+      if (note) note.textContent = 'Saved ' + t.label + '.' + (res.warning ? ' ' + res.warning : '') + (act.notice ? ' ' + act.notice : '');
+      await loadContextLimits();
+      await loadStatus(true);
+    } catch (e) { if (note) note.textContent = e.message || 'The limit could not be saved.'; }
+  });
+  clearBtn.addEventListener('click', async () => {
+    const note = document.getElementById('model-context-note');
+    try {
+      const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: t.key, context: null }) });
+      const act = res.front_door_action || {};
+      if (note) note.textContent = 'Cleared the saved limit for ' + t.label + '.' + (act.notice ? ' ' + act.notice : '');
+      await loadContextLimits();
+      await loadStatus(true);
+    } catch (e) { if (note) note.textContent = e.message || 'The limit could not be cleared.'; }
+  });
+  return { input, scanBtn, saveBtn, clearBtn, warn };
+}
+function modelContextBlock(t) {
+  if (!t) return null;
+  const ctl = buildContextControl(t, { compact: true });
+  const savedTxt = t.user_set
+    ? ('saved limit ' + Number(t.context || 0).toLocaleString())
+    : ('saved default' + (t.context ? ' ' + Number(t.context).toLocaleString() : ''));
+  return el('div', { class: 'model-ctx', 'data-ctx-key': t.key },
+    el('div', { class: 'ctx-head' },
+      el('strong', {}, 'Context'),
+      el('span', { class: 'ctx-meta' }, (t.max ? 'scanned max ' + Number(t.max).toLocaleString() + ' tokens' : 'not scanned yet') + ' · ' + savedTxt),
+      ctl.scanBtn),
+    el('div', { class: 'ctx-controls' }, ctl.input, ctl.saveBtn, ctl.clearBtn),
+    el('span', { class: 'ctx-meta' }, ctxSourceText(t)),
+    ctl.warn);
+}
+function fillModelContextControls() {
+  for (const slot of document.querySelectorAll('.model-ctx-slot[data-ctx-slot]')) {
+    const key = slot.dataset.ctxSlot;
+    const t = contextTargetByKey(key);
+    slot.textContent = '';
+    if (!t) continue;
+    const block = modelContextBlock(t);
+    if (block) slot.append(block);
+  }
 }
 function renderContextLimits() {
   const box = document.getElementById('model-context-list');
@@ -12661,56 +12819,13 @@ function renderContextLimits() {
     return;
   }
   st.targets.forEach((t, idx) => {
-    const input = el('input', { id: 'ctx-limit-' + idx, type: 'number', min: '256', step: '1', placeholder: 'Use default', 'aria-label': 'Context limit for ' + t.label });
-    if (t.context) input.value = String(t.context);
-    const scanBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, t.max ? 'Scan again' : 'Scan');
-    const saveBtn = el('button', { class: 'btn btn-primary btn-xs', type: 'button' }, 'Save limit');
-    const clearBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Use default');
-    const warn = el('span', { class: 'ctx-warn', role: 'status' });
-    const updateWarn = () => {
-      const v = parseInt(input.value, 10);
-      warn.textContent = (t.max && v > t.max) ? (v.toLocaleString() + ' is above the scanned maximum of ' + Number(t.max).toLocaleString() + '. It may fail or cut off on this machine; some setups can do more.') : '';
-    };
-    input.addEventListener('input', updateWarn);
-    updateWarn();
-    scanBtn.addEventListener('click', async () => {
-      const note = document.getElementById('model-context-note');
-      try {
-        const res = await fetchJson('/api/context-limits/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: t.key }) });
-        if (note) note.textContent = (res.source_text || 'Scan finished.') + ' Press Save limit to store a value.';
-        await loadContextLimits();
-      } catch (e) { if (note) note.textContent = e.message || 'The scan failed.'; }
-    });
-    saveBtn.addEventListener('click', async () => {
-      const note = document.getElementById('model-context-note');
-      const raw = input.value.trim();
-      const body = { key: t.key, context: raw === '' ? null : parseInt(raw, 10) };
-      if (raw !== '' && (!Number.isFinite(body.context) || body.context < 256)) { if (note) note.textContent = 'Enter a whole number of 256 or more.'; return; }
-      if (t.max) { body.max = t.max; body.source = t.source; body.source_text = t.source_text; }
-      try {
-        const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        const act = res.front_door_action || {};
-        if (note) note.textContent = 'Saved ' + t.label + '.' + (res.warning ? ' ' + res.warning : '') + (act.notice ? ' ' + act.notice : '');
-        await loadContextLimits();
-        await loadStatus(true);
-      } catch (e) { if (note) note.textContent = e.message || 'The limit could not be saved.'; }
-    });
-    clearBtn.addEventListener('click', async () => {
-      const note = document.getElementById('model-context-note');
-      try {
-        const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: t.key, context: null }) });
-        const act = res.front_door_action || {};
-        if (note) note.textContent = 'Cleared the saved limit for ' + t.label + '.' + (act.notice ? ' ' + act.notice : '');
-        await loadContextLimits();
-        await loadStatus(true);
-      } catch (e) { if (note) note.textContent = e.message || 'The limit could not be cleared.'; }
-    });
+    const ctl = buildContextControl(t, { idx });
     box.append(el('div', { class: 'model-context-row', 'data-key': t.key },
       el('strong', { class: 'ctx-label' }, t.label + (t.user_set ? ' · limit set' : '')),
       el('span', { class: 'ctx-key' }, t.key),
-      input, scanBtn, saveBtn, clearBtn,
+      ctl.input, ctl.scanBtn, ctl.saveBtn, ctl.clearBtn,
       el('span', { class: 'ctx-meta' }, ctxSourceText(t)),
-      warn));
+      ctl.warn));
   });
 }
 function renderModeModels() {

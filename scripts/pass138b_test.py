@@ -183,20 +183,24 @@ def main():
            svc_src.count('not mode_info.get("off") and mode_info.get("mode") in bmodes.MODES') == 2
            and '"mode": "auto", "reasoning"' in svc_src)
 
-        # ---------- 3. Orchestrate reason line + consent action ----------
-        purpose = "orchestrates the task to agents and sub-agents, using everything possible for that task"
-        ck(checks, "orchestrate_purpose_in_label_help_html",
+        # ---------- 3. Orchestrate hover text + FreeDive note (Pass 139: works with FreeDive off) ----------
+        purpose = "the project manager that directs the other agents"
+        ck(checks, "orchestrate_enabled_with_hover_states_both_tabs",
            purpose in html and html.count(purpose) >= 2
-           and 'id="chat-orchestrate"' in html and 'id="cw-orchestrate"' in html
-           and 'id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled' in html
-           and 'id="cw-orchestrate" class="fd-toggle is-off" type="button" disabled' in html)
-        ck(checks, "orchestrate_reason_line_and_action_both_tabs",
+           and 'id="chat-orchestrate" class="fd-toggle is-on" type="button"' in html
+           and 'id="cw-orchestrate" class="fd-toggle is-on" type="button"' in html
+           and 'disabled' not in html[html.find('id="chat-orchestrate"'):html.find('>Orchestrate</button>', html.find('id="chat-orchestrate"'))]
+           and 'disabled' not in html[html.find('id="cw-orchestrate"'):html.find('>Orchestrate</button>', html.find('id="cw-orchestrate"'))]
+           and html.count("Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).") >= 2)
+        ck(checks, "orchestrate_freedive_add_note_and_action_both_tabs",
            all(x in html for x in ('id="chat-orchestrate-why"', 'id="cw-orchestrate-why"',
                                    'id="chat-freedive-on"', 'id="cw-freedive-on"'))
-           and html.count("FreeDive is off, and FreeDive turns off on every server restart.") >= 2
-           and "FreeDive turns off on every server restart." in app_js)
-        ck(checks, "orchestrate_js_updates_reason_and_uses_consent_dialog",
-           ("orch.title = on ? 'Orchestrate: orchestrates the task to agents and sub-agents" in app_js
+           and "FreeDive is off, and FreeDive turns off on every server restart." not in html
+           and html.count("With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps).") >= 2)
+        ck(checks, "orchestrate_js_enables_button_and_uses_consent_dialog",
+           ("orch.disabled = false;" in app_js
+            and "orch.classList.add('is-on');" in app_js
+            and "Without FreeDive: coding and agent work. With FreeDive: full control of the PC" in app_js
             and "why.hidden = on;" in app_js
             and "fdById(key + '-orchestrate-why')" in app_js
             and "b.addEventListener('click', () => fdOpenConsent());" in app_js
@@ -207,25 +211,42 @@ def main():
         form_at = html.find('id="cw-chat-form"')
         form_end = html.find("</form>", form_at)
         form_html = html[form_at:form_end] if form_at >= 0 else ""
-        row_at = form_html.find('class="composer-controls cw-tight-row"')
-        row_end = form_html.find("</div>", row_at) if row_at >= 0 else -1
-        row_html = form_html[row_at:row_end] if row_at >= 0 and row_end > row_at else ""
-        ck(checks, "coding_composer_one_tight_row_has_all_four_controls",
-           row_at >= 0 and all(x in row_html for x in ('id="cw-chat-model"', 'id="cw-chat-mode"',
-                                                       'id="cw-chat-thinking"', 'id="cw-chat-project"'))
-           and len(row_html) < 3200,
+        row_at = form_html.find('id="cw-main-row"')
+        row_end = form_html.find("</div>", form_html.find('id="cw-chat-send"')) if row_at >= 0 else -1
+        row_html = form_html[row_at:row_end + 6] if row_at >= 0 and row_end > row_at else ""
+        more_at = form_html.find('id="cw-more"')
+        more_html = form_html[more_at:form_html.find('</details>', more_at)] if more_at >= 0 else ""
+        ck(checks, "coding_composer_main_row_only_mode_model_reasoning_send",
+           row_at >= 0 and all(x in row_html for x in ('id="cw-chat-mode"', 'id="cw-chat-model"',
+                                                       'id="cw-chat-thinking"', 'id="cw-chat-send"'))
+           and len(row_html) < 2600
+           and not any(x in row_html for x in ('id="cw-chat-project"', 'id="cw-chat-token-limit"',
+                                               'id="cw-chat-agent"', 'id="cw-chat-tool"',
+                                               'id="cw-freedive-toggle"', 'id="cw-orchestrate"',
+                                               'id="cw-chat-acceptance"', 'id="cw-browser-btn"',
+                                               'id="cw-computer-btn"', 'id="cw-cmd-edit-toggle"'))
+           and more_at >= 0 and all(x in more_html for x in ('id="cw-chat-project"', 'id="cw-chat-token-limit"',
+                                                              'id="cw-chat-agent"', 'id="cw-chat-tool"',
+                                                              'id="cw-freedive-toggle"', 'id="cw-orchestrate"',
+                                                              'id="cw-chat-acceptance"', 'id="cw-browser-btn"',
+                                                              'id="cw-computer-btn"', 'id="cw-cmd-edit-toggle"',
+                                                              'id="cw-chat-mode-hint"'))
+           and 'id="cw-chat-reasoning-hint"' not in form_html,
            {"len": len(row_html)})
-        ck(checks, "coding_composer_css_tight_row_four_columns",
-           ".cw-chat-form .cw-tight-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));" in css
-           and ".cw-chat-form .cw-tight-row .composer-pick select { font-size: 10px; padding: 2px 4px; min-height: 24px;" in css)
-        ck(checks, "coding_composer_phone_2_columns_and_tabs_keep_6",
-           "@media (max-width: 640px) {\n  .cw-chat-form .cw-tight-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in css
+        ck(checks, "coding_composer_css_compact_main_row",
+           ".cw-chat-form .cw-main-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.95fr) auto;" in css
+           and ".cw-chat-form .cw-main-row .cw-send { min-width: 54px;" in css
+           and ".cw-more > summary { cursor: pointer;" in css
+           and ".cw-side-panel .cw-chat-messages { min-height: 140px; }" in css)
+        ck(checks, "coding_composer_phone_grid_and_tabs_keep_6",
+           ".cw-chat-form .cw-main-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto; gap: 3px; }" in css
            and "repeat(6, minmax(0, 1fr))" in css)
         # Width checks are static: no fixed pixel width on the row, controls stay in a fluid grid.
+        main_css = css[css.find(".cw-chat-form .cw-main-row"):css.find(".cw-chat-form .cw-main-row") + 1400]
         ck(checks, "coding_composer_no_fixed_width_controls_for_1920_1366_390",
-           ".cw-tight-row .composer-pick select" in css
-           and "min-width: 0" in css[css.find(".cw-chat-form .cw-tight-row"):css.find(".cw-chat-form .cw-tight-row") + 900]
-           and "width: 100%" in css[css.find(".cw-chat-form .cw-tight-row"):css.find(".cw-chat-form .cw-tight-row") + 900])
+           ".cw-chat-form .cw-main-row .composer-pick select" in css
+           and "min-width: 0" in main_css and "width: 100%" in main_css
+           and "max-width: none" in main_css)
         ck(checks, "coding_composer_other_controls_still_present",
            all(x in form_html for x in ('id="cw-chat-input"', 'id="cw-chat-agent"', 'id="cw-chat-tool"',
                                         'id="cw-freedive-toggle"', 'id="cw-orchestrate"',

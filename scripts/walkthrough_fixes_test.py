@@ -109,9 +109,10 @@ def check_composer(checks, html, css):
     hint_ok = any("white-space: normal" in b and "overflow: visible" in b for b in hint_blocks)
     phone_ok = bool(re.search(r"@media \(max-width: 640px\)\s*\{.*?\.chat-form \.composer-pick select\s*\{[^}]*width: 100%",
                               css, re.S))
+    # Pass 139: the secondary controls moved behind the closed More fold.
     markers = all(x in html for x in ('id="cw-chat-model"', 'id="cw-chat-thinking"',
                                       'id="cw-chat-agent"', 'id="cw-chat-tool"',
-                                      'id="cw-chat-reasoning-hint"', 'class="cw-chat-actions"'))
+                                      'id="cw-more"', 'class="cw-more-body"'))
     ck(checks, "composer_layout_css_grid_and_wrap",
        grid_ok and no_nowrap and no_squash and full_select and hint_ok and phone_ok and markers,
        {"grid": grid_ok, "no_nowrap": no_nowrap, "no_squash": no_squash,

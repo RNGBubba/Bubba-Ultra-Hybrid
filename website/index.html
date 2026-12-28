@@ -221,7 +221,7 @@
                 <span id="chat-model-fit" class="fit-pill" role="status" hidden></span>
                 <label class="composer-pick" for="chat-reasoning"><span>Reasoning</span>
                   <select id="chat-reasoning" aria-label="Reasoning">
-                    <option value="auto" selected>Auto · uses the model's default</option>
+                    <option value="auto" selected>Auto</option>
                   </select>
                 </label>
                 <span id="chat-reasoning-note" class="composer-hint composer-reasoning-note" role="status" hidden></span>
@@ -249,8 +249,8 @@
                   </select>
                 </label>
                 <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
-                <button id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled title="Orchestrate: orchestrates the task to agents and sub-agents, using everything possible for that task. Needs FreeDive on.">Orchestrate</button>
-                <span id="chat-orchestrate-why" class="orchestrate-why" role="status" hidden>FreeDive is off, and FreeDive turns off on every server restart. <button id="chat-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
+                <button id="chat-orchestrate" class="fd-toggle is-on" type="button" title="Orchestrate: the project manager that directs the other agents. Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).">Orchestrate</button>
+                <span id="chat-orchestrate-why" class="orchestrate-why" role="status">With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps). <button id="chat-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
                 <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
                 <button id="chat-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
                 <button id="chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
@@ -500,16 +500,7 @@
               <strong class="cw-chat-title">Coding chat</strong>
               <button id="cw-chat-new" class="btn btn-ghost btn-xs" type="button" title="Start a new coding chat">New chat</button>
             </div>
-            <div id="cw-chat-mode-badge" class="cw-chat-mode-badge" role="status">Approval: every time · Thinking: Medium</div>
-            <div class="cw-chat-pickers">
-              <label class="cw-chat-pick cw-chat-pick-wide" for="cw-chat-acceptance"><span>Approval</span>
-                <select id="cw-chat-acceptance" aria-label="Coding chat approval mode">
-                  <option value="ask" selected>User approval needed every time</option>
-                  <option value="ask_once">User approval needed once per action type</option>
-                  <option value="auto">Autonomous mode (auto approval)</option>
-                </select>
-              </label>
-            </div>
+            <div id="cw-chat-mode-badge" class="cw-chat-mode-badge" role="status">Approval: every time · Reasoning: Auto</div>
           </div>
           <div id="cw-freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
             <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop. Emergency stop stops every action at once and tells BubbaAI the stop came from you.</span>
@@ -545,60 +536,73 @@
               </div>
             </div>
             <div id="cw-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
-            <div class="composer-row">
-              <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (/ opens commands, Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
-              <div class="composer-controls cw-tight-row" role="group" aria-label="Coding mode and model">
-                <label class="composer-pick composer-mode" for="cw-chat-mode"><span>Mode</span>
-                  <select id="cw-chat-mode" aria-label="Coding chat mode">
-                    <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
-                    <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
-                    <option value="B">Mode B · Standard — Every-day chat. Uses Bubba 9B.</option>
-                    <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
-                    <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
-                    <option value="off">Off · no mode rules; your model and reasoning picks are used as they are</option>
-                  </select>
-                </label>
-                <label class="composer-pick" for="cw-chat-model"><span>Model</span>
-                  <select id="cw-chat-model" aria-label="Coding chat model"><option value="auto">Auto</option></select>
-                </label>
-                <label class="composer-pick" for="cw-chat-thinking"><span>Reasoning</span>
-                  <select id="cw-chat-thinking" aria-label="Coding chat reasoning">
-                    <option value="auto" selected>Auto · uses the model's default</option>
-                  </select>
-                </label>
-                <label class="composer-pick" for="cw-chat-project"><span>Project</span>
-                  <select id="cw-chat-project" aria-label="Coding project"><option value="">None</option></select>
-                </label>
-                <span id="cw-chat-model-fit" class="fit-pill" role="status" hidden></span>
-              </div>
-            </div>
-            <div class="cw-chat-actions">
-              <span id="cw-skills-picked" class="composer-skills" role="status" aria-label="Skills on the next message" hidden></span>
-              <label class="composer-pick composer-limit" for="cw-chat-token-limit"><span>Token limit</span><input id="cw-chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
-              <span id="cw-chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
-              <label class="composer-pick" for="cw-chat-agent"><span>Agent</span>
-                <select id="cw-chat-agent" aria-label="Coding chat agent"><option value="">None</option></select>
-              </label>
-              <label class="composer-pick" for="cw-chat-tool"><span>Tools</span>
-                <select id="cw-chat-tool" aria-label="Coding chat tools">
-                  <option value="auto" selected>Auto · what it needs</option>
-                  <option value="all">All · memory + J-Space + graph + files</option>
-                  <option value="memory">Memory + file tools</option>
-                  <option value="jspace">J-Space + file tools</option>
-                  <option value="graph">Graph + file tools</option>
-                  <option value="none">No tools · plain chat</option>
+            <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (/ opens commands, Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
+            <div id="cw-main-row" class="composer-controls cw-main-row" role="group" aria-label="Coding mode, model, reasoning and send">
+              <label class="composer-pick composer-mode" for="cw-chat-mode"><span>Mode</span>
+                <select id="cw-chat-mode" aria-label="Coding chat mode">
+                  <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
+                  <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
+                  <option value="B">Mode B · Standard — Every-day chat. Uses Bubba 9B.</option>
+                  <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
+                  <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
+                  <option value="off">Off · no mode rules; your model and reasoning picks are used as they are</option>
                 </select>
               </label>
-              <button id="cw-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
-              <button id="cw-orchestrate" class="fd-toggle is-off" type="button" disabled title="Orchestrate: orchestrates the task to agents and sub-agents, using everything possible for that task. Needs FreeDive on.">Orchestrate</button>
-              <span id="cw-orchestrate-why" class="orchestrate-why" role="status" hidden>FreeDive is off, and FreeDive turns off on every server restart. <button id="cw-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
-              <span id="cw-chat-reasoning-hint" class="composer-hint"></span>
-              <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
-              <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
-              <button id="cw-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-browser-panel" title="Browser view for this chat">Browser</button>
-              <button id="cw-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
-              <button id="cw-chat-send" class="btn btn-primary btn-xs" type="submit">Send</button>
+              <label class="composer-pick" for="cw-chat-model"><span>Model</span>
+                <select id="cw-chat-model" aria-label="Coding chat model"><option value="auto">Auto</option></select>
+              </label>
+              <label class="composer-pick" for="cw-chat-thinking"><span>Reasoning</span>
+                <select id="cw-chat-thinking" aria-label="Coding chat reasoning">
+                  <option value="auto" selected>Auto</option>
+                </select>
+              </label>
+              <button id="cw-chat-send" class="btn btn-primary btn-xs cw-send" type="submit">Send</button>
             </div>
+            <span id="cw-chat-model-fit" class="fit-pill" role="status" hidden></span>
+            <details id="cw-more" class="cw-more">
+              <summary>More</summary>
+              <div id="cw-more-body" class="cw-more-body">
+                <div class="cw-more-grid">
+                  <label class="composer-pick" for="cw-chat-project"><span>Project</span>
+                    <select id="cw-chat-project" aria-label="Coding project"><option value="">None</option></select>
+                  </label>
+                  <label class="composer-pick" for="cw-chat-acceptance"><span>Approval</span>
+                    <select id="cw-chat-acceptance" aria-label="Coding chat approval mode">
+                      <option value="ask" selected>User approval needed every time</option>
+                      <option value="ask_once">User approval needed once per action type</option>
+                      <option value="auto">Autonomous mode (auto approval)</option>
+                    </select>
+                  </label>
+                  <label class="composer-pick composer-limit" for="cw-chat-token-limit"><span>Token limit</span><input id="cw-chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
+                  <label class="composer-pick" for="cw-chat-agent"><span>Agent</span>
+                    <select id="cw-chat-agent" aria-label="Coding chat agent"><option value="">None</option></select>
+                  </label>
+                  <label class="composer-pick" for="cw-chat-tool"><span>Tools</span>
+                    <select id="cw-chat-tool" aria-label="Coding chat tools">
+                      <option value="auto" selected>Auto · what it needs</option>
+                      <option value="all">All · memory + J-Space + graph + files</option>
+                      <option value="memory">Memory + file tools</option>
+                      <option value="jspace">J-Space + file tools</option>
+                      <option value="graph">Graph + file tools</option>
+                      <option value="none">No tools · plain chat</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="cw-more-row">
+                  <button id="cw-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
+                  <button id="cw-orchestrate" class="fd-toggle is-on" type="button" title="Orchestrate: the project manager that directs the other agents. Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).">Orchestrate</button>
+                  <span id="cw-orchestrate-why" class="orchestrate-why" role="status">With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps). <button id="cw-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
+                </div>
+                <span id="cw-skills-picked" class="composer-skills" role="status" aria-label="Skills on the next message" hidden></span>
+                <span id="cw-chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
+                <div class="cw-more-row">
+                  <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
+                  <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
+                  <button id="cw-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-browser-panel" title="Browser view for this chat">Browser</button>
+                  <button id="cw-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
+                </div>
+              </div>
+            </details>
           </form>
           <p id="cw-chat-note" class="cw-chat-note" role="status"></p>
           </div>
@@ -792,6 +796,7 @@
           <div class="serving-row">
             <span class="serving-label">Model IDs <small>send one of these in the model field</small></span>
             <div id="fd-model-ids" class="fd-id-list"><span class="fd-id-chip">reading...</span></div>
+            <div id="fd-context-list" class="fd-context-list"></div>
           </div>
           <div class="serving-row key-row">
             <div class="key-head">
@@ -830,7 +835,7 @@
             <h3 id="endpoints-title">Endpoint models</h3>
           </div>
         </div>
-        <p class="front-door-plain">Add any chat-completions compatible endpoint as a model source. The base URL is the <code>/v1</code> address; the model is called at <code>/chat/completions</code>. The optional API key stays on this PC, is never shown back in full and is never logged. Endpoint models show in both Model pickers, marked by source, and can be swapped onto any front-door name with Swap on a model card below or in Settings &gt; Models.</p>
+        <p class="front-door-plain">Add any chat-completions compatible endpoint as a model source. The base URL is the <code>/v1</code> address; the model is called at <code>/chat/completions</code>. The optional API key stays on this PC, is never shown back in full and is never logged. Endpoint models show in both Model pickers, marked by source, and can be swapped onto any front-door name with Swap on a model card above or in Settings &gt; Models.</p>
         <div id="endpoints-list" class="endpoints-list"></div>
         <form id="endpoint-form" class="endpoint-form" autocomplete="off">
           <input id="ep-id" type="hidden" value="">
@@ -877,7 +882,10 @@
               <div class="agents-fields">
                 <label for="agents-role-input">Role<input id="agents-role-input" type="text" list="agents-role-list" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Pick a role or type your own" aria-label="Agent role"></label>
                 <datalist id="agents-role-list"></datalist>
-                <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
+                <div class="agents-model-field">
+                  <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
+                  <button id="agents-add-model" class="btn btn-ghost btn-xs" type="button" title="Add a local GGUF by file or folder, or an endpoint. This opens the same Add a model form the Model pickers use.">Add a model…</button>
+                </div>
                 <label for="agents-reasoning">Reasoning tier<select id="agents-reasoning" aria-label="Agent reasoning tier"></select></label>
                 <label for="agents-token-limit">Token limit<input id="agents-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this agent"></label>
                 <label for="agents-max-concurrent">Max concurrent agents<input id="agents-max-concurrent" class="limit-input" type="number" min="1" step="1" placeholder="Default" aria-label="Max concurrent agents for this agent"></label>
@@ -918,6 +926,9 @@
         <div id="settings-usage" class="ledger-card settings-usage" aria-label="Usage">
           <div class="card-head"><span class="card-no">U</span><h3>Usage</h3><span class="card-note">Token counter and storage</span></div>
           <div id="usage-storage" class="usage-storage"></div>
+          <h4 class="usage-model-head">Total tokens per model</h4>
+          <p class="footnote">All saved records, both groups. The trash button deletes only that model's records; every other model stays.</p>
+          <div id="usage-model-totals" class="usage-model-totals"></div>
           <div class="usage-controls">
             <label for="usage-window">Time window</label>
             <select id="usage-window" aria-label="Usage time window">
@@ -1880,9 +1891,10 @@
         <form id="swap-form" class="swap-form" autocomplete="off">
           <label for="swap-target">Model to use in place of the shipped one</label>
           <select id="swap-target"></select>
-          <p class="footnote">Add more choices with Add Model in the Chat or Coding model list, or with the endpoint form above.</p>
+          <p class="footnote">Use Add a model to add a local GGUF by file or folder, or an endpoint. It is saved to your models and picked here for this swap.</p>
           <p id="swap-note" class="serving-note" role="status"></p>
           <div class="swap-actions">
+            <button id="swap-add" class="btn btn-ghost btn-sm" type="button">Add a model…</button>
             <button id="swap-save" class="btn btn-primary btn-sm" type="submit">Save swap</button>
             <button id="swap-back" class="btn btn-ghost btn-sm" type="button">Swap back to shipped</button>
             <button id="swap-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>

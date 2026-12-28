@@ -829,7 +829,7 @@ def main():
             '<option value="ask" selected>User approval needed every time</option>',
             '<option value="ask_once">User approval needed once per action type</option>',
             '<option value="auto">Autonomous mode (auto approval)</option>',
-            '<option value="auto" selected>Auto · uses the model\'s default</option>',
+            '<option value="auto" selected>Auto</option>',
             'id="cw-chat-token-limit"', 'id="cw-orchestrate"',
             'id="cw-agent-run"', 'id="cw-limit-pause"')))
         ck(checks, "app_js_mode_markers", st_app2 == 200 and all(x in app_js2 for x in (
