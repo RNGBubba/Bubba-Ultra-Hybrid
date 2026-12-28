@@ -74,7 +74,7 @@ DOC_TEST_COUNTS = {
     "website_settings_test.py": (27, 27),
     "notices_test.py": (16, 16),
     "public_suites_test.py": (9, 9),
-    "walkthrough_fixes_test.py": (3, 3),
+    "walkthrough_fixes_test.py": (18, 18),
     "coding_chat_test.py": (112, 112),
     "coding_mission_test.py": (46, 46),
     "website_theme_test.py": (38, 38),

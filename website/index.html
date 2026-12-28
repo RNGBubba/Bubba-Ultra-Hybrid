@@ -32,7 +32,7 @@
       <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="true" tabindex="0"><i>01</i><span>Chat</span></a>
       <a class="tab" id="tab-coding" role="tab" href="#coding" aria-controls="coding" aria-selected="false" tabindex="-1"><i>02</i><span>Coding</span></a>
       <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>03</i><span>Models</span></a>
-      <a class="tab" id="tab-agents" role="tab" href="#agents" aria-controls="agents" aria-selected="false" tabindex="-1"><i>04</i><span>Agents</span><span id="agents-badge" class="tab-badge" title="Some agents are not customized yet" aria-label="Some agents still use their template text" hidden>!</span></a>
+      <a class="tab" id="tab-agents" role="tab" href="#agents" aria-controls="agents" aria-selected="false" tabindex="-1"><i>04</i><span>Agents</span><span id="agents-badge" class="tab-badge" title="Some agents are not customized yet" aria-label="Some agents are not customized yet" hidden>!</span></a>
       <a class="tab" id="tab-settings" role="tab" href="#settings" aria-controls="settings" aria-selected="false" tabindex="-1"><i>05</i><span>Settings</span></a>
     </div>
     <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
@@ -812,7 +812,7 @@
           <div>
             <p class="eyebrow"><span class="eyebrow-line"></span>04 / Agent Hub</p>
             <h2>A small table of specialists.</h2>
-            <p class="section-lede">Eight agents, each with its own <code>agents.md</code>, model pick and reasoning tier. Chat with one at a time, or pick an agent in 02 Chat or 03 Coding to use it as a sub-agent.</p>
+            <p class="section-lede">Eight agents, each with its own <code>agents.md</code>, model pick and reasoning tier. Chat with one at a time, or pick an agent in Chat or Coding to use it as a sub-agent.</p>
           </div>
         </div>
         <div id="agents-summary" class="summary-strip">Reading the Agent Hub...</div>
@@ -1076,7 +1076,7 @@
                 <input type="checkbox" id="ft-auto-merge" checked>
                 <span class="switch" aria-hidden="true"></span>
               </label>
-              <p class="ft-hint" id="ft-auto-merge-note">Auto-merge means: when a real training run finishes, the trainer builds the new model file, converts it and swaps it in as the one active file for this part. First it saves a copy of the old file and its config lines (called a snapshot) in <code>backups/auto-merge</code> before the merge starts. If that pre-merge snapshot fails, the export does not run. The swap only happens when the exporter returns a valid merged HF folder (config.json and a safetensors file); otherwise the active file stays as it was and the run says why. Rollback puts the old file and config lines back byte for byte when an old active file existed; when none existed, it refuses and says which file is left in place. The snapshot made by a swap is never deleted by rotation, so Rollback keeps a backup. The merged HF folder becomes the base the next run for that part trains from. A dry run, failed run or stopped run never does this.</p>
+              <p class="ft-hint" id="ft-auto-merge-note">Auto-merge saves a snapshot of the old model, then swaps in the new file only after a real run exports it cleanly. A dry run, failed run or stopped run changes nothing.</p>
             </div>
             <div class="ft-form-actions">
               <button id="ft-start" class="btn btn-primary btn-sm" type="submit">Start run</button>
@@ -1515,7 +1515,7 @@
         </details>
         <div id="settings-skills" class="ledger-card skills-card" aria-label="Skills">
           <div class="card-head"><span class="card-no">S</span><h3>Skills</h3><span class="card-note">Saved instruction packs</span></div>
-          <p class="front-door-plain">A skill is a short instruction pack the model loads when a task matches its name, description or keywords. Type <code>/</code> in 02 Chat or 03 Coding to pick an enabled skill by hand. Disabled skills never attach.</p>
+          <p class="front-door-plain">A skill is a short instruction pack the model loads when a task matches its name, description or keywords. Type <code>/</code> in Chat or Coding to pick an enabled skill by hand. Disabled skills never attach.</p>
           <div class="skills-layout">
             <aside class="skills-list-wrap" aria-label="Skill list">
               <div id="skills-list" class="skills-list" role="list"></div>
@@ -1541,7 +1541,7 @@
         </div>
         <div id="settings-mcp" class="ledger-card mcp-card" aria-label="MCP tool servers">
           <div class="card-head"><span class="card-no">M</span><h3>MCP tool servers</h3><span class="card-note">Outside tools over stdio or HTTP</span></div>
-          <p class="front-door-plain">A tool server is a small program that offers tools to the model. Add one here and its tools become available in 02 Chat, 03 Coding, missions and Agent Hub chats. Every tool call asks for your yes first unless Auto-approve is ticked for that server. A disabled server is never contacted. Tool results are data, not instructions.</p>
+          <p class="front-door-plain">A tool server is a small program that offers tools to the model. Add one here and its tools become available in Chat, Coding, missions and Agent Hub chats. Every tool call asks for your yes first unless Auto-approve is ticked for that server. A disabled server is never contacted. Tool results are data, not instructions.</p>
           <div class="mcp-layout">
             <aside class="mcp-list-wrap" aria-label="Tool server list">
               <div id="mcp-list" class="mcp-list" role="list"></div>
@@ -1582,7 +1582,7 @@
         </div>
         <div id="settings-presets" class="ledger-card settings-presets" aria-label="Add a local server">
           <div class="card-head"><span class="card-no">L</span><h3>Add a local server</h3><span class="card-note">No API key needed</span></div>
-          <p class="front-door-plain">One click adds a local server as a model source in the same endpoint store as 04 Models. Any local server then gets chat, coding, memory, graph, J-Space, tools and themes.</p>
+          <p class="front-door-plain">One click adds a local server as a model source in the same endpoint store as Models. Any local server then gets chat, coding, memory, graph, J-Space, tools and themes.</p>
           <div class="preset-row" role="group" aria-label="Local server presets">
             <button id="preset-ollama" class="btn btn-ghost btn-sm preset-btn" type="button" data-preset="ollama">Ollama · 11434</button>
             <button id="preset-lm-studio" class="btn btn-ghost btn-sm preset-btn" type="button" data-preset="lm-studio">LM Studio · 1234</button>

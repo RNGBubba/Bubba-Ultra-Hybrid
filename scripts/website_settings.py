@@ -370,7 +370,7 @@ PLAIN_HELP = {
     "flags": "Extra command line flags for this model.",
     "lora": "LoRA adapter applied to this model.",
     "ctx": "Context length for this model entry, in tokens.",
-    "mtp": "Whether multi-token prediction is on for this entry.",
+    "mtp": "Turn multi-token prediction on or off for this entry.",
     "mtp_flags": "Extra flags for multi-token prediction.",
     "mtp_head": "Multi-token prediction head used in this mode.",
     "model": "Model id or file this entry uses.",
@@ -382,28 +382,58 @@ PLAIN_HELP = {
     "tests": "Benchmark tests defined in this file.",
     "commands": "Commands for this entry.",
     "upstreams": "Local service URLs the website talks to.",
-}
-TYPE_SENTENCE = {
-    "bool": "It is on or off.", "int": "It is a whole number.", "float": "It is a number.",
-    "list": "It is a JSON list.", "object": "It is a JSON object.", "string": "It is text.",
+    "upstreams.llama_swap": "Base URL of the local model front door on this PC.",
+    "upstreams.graph": "Base URL of the local graph service that the website calls.",
+    "upstreams.jspace": "Base URL of the local J-Space service that the website calls.",
+    "upstreams.memory": "Base URL of the local memory service that the website calls.",
+    "levels": "Reasoning levels this model offers, in order.",
+    "reasoning_levels": "Reasoning levels this model offers, in order.",
+    "supports_extra": "Whether extra reasoning rounds may run on top of the top level.",
+    "top": "Top reasoning level this model offers.",
+    "pollS": "How often concurrency limits are checked, in seconds.",
+    "coding_system": "System prompt sent with coding chat messages.",
+    "missionExtraSteps": "Extra mission steps allowed after the soft cap.",
+    "embedder_recall_command": "Command the fine-tuner runs to check recall quality.",
+    "embedder_reembed_command": "Command the fine-tuner runs to rebuild memory embeddings.",
+    "local_trainer_command": "Command the fine-tuner runs to start a local training run.",
+    "memory_service_port": "Local port of the memory service that auto-merge starts.",
+    "memory_service_start_command": "Command the fine-tuner runs to start the memory service.",
+    "memory_service_start_timeout_s": "Seconds to wait for the memory service to start.",
+    "memory_service_stop_command": "Command the fine-tuner runs to stop the memory service.",
+    "memory_service_stop_timeout_s": "Seconds to wait for the memory service to stop.",
+    "models_dir": "Folder that holds the model files used or exported by the fine-tuner.",
+    "trainingPython": "Python program the fine-tuner uses for training; blank uses the bundled Python.",
+    "browserArgs": "Extra command line flags passed to the browser helper.",
+    "fetch_timeout_s": "Time limit for one page fetch, in seconds.",
+    "headless": "Run the browser helper without a visible window.",
+    "max_fetch_bytes": "Largest page fetch the browser helper accepts, in bytes.",
+    "max_sessions": "Most browser sessions kept open at once.",
+    "timeout_s": "Time limit for one browser action, in seconds.",
+    "servers": "MCP servers the coding chat may call, each with its command or URL.",
+    "max_attach": "Most skill files attached to one chat message.",
 }
 
 
 def _plain_help(file, key, label, value):
     last = _split_key(key)[-1]
     ctx = FILE_CONTEXT.get(file, "this part of the stack")
-    specific = PLAIN_HELP.get(last)
+    specific = PLAIN_HELP.get(key) or PLAIN_HELP.get(last)
+    if not specific and key.startswith("reasoningHints."):
+        specific = f"Short hint shown for the {label} reasoning level."
+    if not specific and file == "finetune.json":
+        if key.startswith("target_trainer_commands."):
+            specific = f"Command the fine-tuner runs to train the {label} target."
+        elif ".export." in key and last == "install":
+            specific = "Folder where an exported model is installed for this target."
+        elif ".export." in key and last == "tool":
+            specific = "Exporter tool that converts and installs this target model."
+    if not specific and file == "website.json" and key == "skills.dir":
+        specific = "Folder where saved skills are kept, relative to the main folder."
     if not specific and file == "paths.json":
         specific = f"Folder path for {last} files, relative to the main folder or absolute."
-    t = ("bool" if isinstance(value, bool) else "int" if _is_int(value) else
-         "float" if isinstance(value, float) else "list" if isinstance(value, list) else
-         "object" if isinstance(value, dict) else "string")
     if specific:
-        return f"{specific} ({ctx}; {TYPE_SENTENCE[t].lower().rstrip('.')})"
-    label_l = (label or _human_key(key)).lower()
-    if t == "bool":
-        return f"Whether {label_l} is on for {ctx}. It is on or off."
-    return f"{label} setting for {ctx}. {TYPE_SENTENCE[t]}"
+        return specific
+    return f"Sets {label} for {ctx}."
 
 
 def _split_key(path):
@@ -511,7 +541,12 @@ def _is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def validate_value(file, key, value, original=None):
+def _sentence_case(text):
+    s = str(text or "").strip()
+    return (s[:1].upper() + s[1:]) if s else s
+
+
+def _validate_value_raw(file, key, value, original=None):
     """Return an error sentence, or None when the value is allowed."""
     parts = _split_key(key)
     last = parts[-1]
@@ -637,6 +672,11 @@ def validate_value(file, key, value, original=None):
     if last == "max_attach" and _is_int(value) and not (1 <= value <= 20):
         return "max_attach must be a whole number between 1 and 20"
     return None
+
+
+def validate_value(file, key, value, original=None):
+    err = _validate_value_raw(file, key, value, original)
+    return _sentence_case(err) if err else None
 
 
 def _cross_check(doc, file):
@@ -848,7 +888,10 @@ class SettingsStore:
                                             and _split_key(key)[0] == "service" else None)
                 if not label:
                     label = LABELS.get(_split_key(key)[-1]) or _human_key(key)
-                help_text = HELPS.get(key) or HELPS.get(_split_key(key)[-1])
+                if key.startswith("service.") and file != "website.json":
+                    help_text = None
+                else:
+                    help_text = HELPS.get(key) or HELPS.get(_split_key(key)[-1])
                 if not help_text:
                     help_text = _plain_help(file, key, label, value)
                 rtype = ("bool" if isinstance(value, bool) else
@@ -955,7 +998,7 @@ class SettingsStore:
         _set_path(trial, key, value)
         cross = _cross_check(trial, file)
         if cross:
-            raise ValueError(cross)
+            raise ValueError(_sentence_case(cross))
         self._write_doc(file, trial)
         if self.service is not None:
             try:
@@ -990,7 +1033,7 @@ class SettingsStore:
         # a user last saved, so a whole number in a float setting can still reset.
         err = validate_value(file, key, default, default)
         if err:
-            raise ValueError("saved default is not valid: " + err)
+            raise ValueError("Saved default is not valid: " + err)
         _set_path(doc, key, default)
         self._write_doc(file, doc)
         if self.service is not None:
@@ -1039,7 +1082,7 @@ class SettingsStore:
         applied = 0
         for rid, new in incoming.items():
             if rid not in rows:
-                changes.append({"id": rid, "status": "error", "reason": "unknown setting",
+                changes.append({"id": rid, "status": "error", "reason": "Unknown setting.",
                                 "old": None, "new": new})
                 continue
             row = rows[rid]
@@ -1061,13 +1104,13 @@ class SettingsStore:
                 _set_path(trial, key, new)
             except KeyError:
                 changes.append({"id": rid, "file": row["file"], "key": key,
-                                "status": "error", "reason": "setting was not found in file",
+                                "status": "error", "reason": "Setting was not found in file.",
                                 "old": old, "new": new})
                 continue
             cross = _cross_check(trial, file)
             if cross:
                 changes.append({"id": rid, "file": row["file"], "key": key, "label": row["label"],
-                                "status": "error", "reason": cross, "old": old, "new": new})
+                                "status": "error", "reason": _sentence_case(cross), "old": old, "new": new})
                 continue
             docs[file] = trial
             changes.append({"id": rid, "file": row["file"], "key": key, "label": row["label"],
@@ -1168,17 +1211,17 @@ class SettingsStore:
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         if self.service is None:
-            raise ValueError("endpoint store is not available")
+            raise ValueError("Endpoint store is not available.")
         pid = str(body.get("preset_id") or "").strip()
         preset = PRESET_BY_ID.get(pid)
         if preset is None:
-            raise ValueError("preset must be one of: " + ", ".join(PRESET_BY_ID))
+            raise ValueError("Preset must be one of: " + ", ".join(PRESET_BY_ID))
         name = str(body.get("name") or preset["name"]).strip()
         if pid == "custom":
             base_url = str(body.get("base_url") or "").strip().rstrip("/")
             model = str(body.get("model") or "").strip()
             if not base_url or not model:
-                raise ValueError("custom entry needs a name, a base URL and a model id")
+                raise ValueError("Custom entry needs a name, a base URL and a model id.")
             models = [model]
             if isinstance(body.get("models"), list):
                 models = [str(x).strip() for x in body["models"] if str(x).strip()] or [model]
@@ -1213,7 +1256,7 @@ class SettingsStore:
                                  "Check that it is running and that the address and port are right, "
                                  "or type a model id and add it again.")
         if not models:
-            raise ValueError("the server returned no model ids; type a model id and add it again")
+            raise ValueError("The server returned no model ids; type a model id and add it again.")
         res = self.service.save_endpoint({"name": name, "base_url": base_url, "models": models})
         return {"ok": True, "preset_id": pid, "endpoint": res.get("endpoint"),
                 "endpoints": res.get("endpoints"), "models": res.get("models"),

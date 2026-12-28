@@ -917,6 +917,16 @@ function initEndpoints() {
   });
 }
 
+function sentenceCase(text) {
+  const s = String(text == null ? '' : text);
+  return s.replace(/^(\s*)([a-z])/, (m, sp, ch) => sp + ch.toUpperCase());
+}
+
+function emptySendPrompt(input) {
+  showToast('Type a message first.', true);
+  if (input && typeof input.focus === 'function') input.focus();
+}
+
 async function fetchJson(url, options = {}, timeoutMs = 0) {
   let timer = null;
   const opts = { ...options };
@@ -937,7 +947,7 @@ async function fetchJson(url, options = {}, timeoutMs = 0) {
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (!r.ok) {
-    const msg = data && data.error ? data.error : `Request failed (HTTP ${r.status})`;
+    const msg = sentenceCase(data && data.error ? data.error : `Request failed (HTTP ${r.status})`);
     const err = new Error(msg);
     err.status = r.status;
     err.data = data;
@@ -1438,9 +1448,10 @@ function renderFolders(data) {
     const f = folders[key];
     if (!f) continue;
     const input = el('input', { class: 'folder-input', type: 'text', value: f.path || '', spellcheck: false, 'aria-label': f.label + ' path' });
+    const valText = (key === 'root' && String(f.value || '') === '.') ? '. = the install folder' : (f.value || '');
     const stateLine = el('div', { class: 'folder-state' },
       el('span', { class: f.exists && f.is_dir && f.writable ? 'ok' : 'bad' }, folderStateText(f)),
-      ' · ' + (f.value || '')
+      ' · ' + valText
     );
     const row = el('div', { class: 'folder-row', dataset: { key } },
       el('div', { class: 'folder-name' }, el('strong', {}, f.label), el('small', {}, key === 'root' ? 'main folder' : 'folder')),
@@ -2615,7 +2626,7 @@ async function pickAgain() {
 async function sendChat(message, toolOverride) {
   if (state.busy) return;
   const text = String(message || '').trim();
-  if (!text) return;
+  if (!text) { emptySendPrompt($('#chat-input')); return; }
   if (handleLeadingCommand('chat', text)) return;
   cmdClose('chat');
   const model = $('#chat-model').value || 'auto';
@@ -3840,7 +3851,7 @@ function renderBenchmarksOptions(data) {
       gpuReady ? 'GPU ready' : 'tests wait for the GPU'),
     el('span', { class: 'summary-tag' }, `${(data.tests || []).length} tests listed`),
     el('span', { class: 'summary-tag' }, `${(data.full_system && data.full_system.modes ? data.full_system.modes.length : 0)} full-system choices`),
-    el('span', { class: 'summary-tag' }, `${state.bmRuns.length} run(s) on disk`),
+    el('span', { class: 'summary-tag' }, `${state.bmRuns.length} ${state.bmRuns.length === 1 ? 'run' : 'runs'} on disk`),
     el('span', { class: 'summary-tag' }, 'runs: ' + data.runs_dir)
   );
   const notice = $('#bm-gpu-notice');
@@ -4270,24 +4281,29 @@ function renderPublicPick() {
     }
     if (state.pbPick) sel.value = state.pbPick;
   }
+  const formPick = pbFormPick(state.pb || {}, state.bmProgress, pbReadRunForm());
   if (runSel) {
     const prev = runSel.value;
     runSel.textContent = '';
     const avail = benches.filter(b => b.runnable && b.data_present);
+    const suites = pbSuites().filter(x => x.runnable && x.data_present);
     runSel.append(el('option', { value: 'all' }, 'All benchmarks (one after another)'));
     for (const b of avail) runSel.append(el('option', { value: b.id }, `${b.title} (${b.items} items)`));
-    const suites = pbSuites().filter(x => x.runnable && x.data_present);
     if (suites.length) {
       const og = el('optgroup', { label: 'Public-style suites (our own, not official leaderboards)' });
       for (const b of suites) og.append(el('option', { value: b.id }, `${b.title} (${b.items} items)`));
       runSel.append(og);
     }
-    if (!avail.length) runSel.append(el('option', { value: '' }, 'No runnable dataset on disk yet'));
-    if (prev === 'all') runSel.value = 'all';
-    else if (prev && avail.some(b => b.id === prev)) runSel.value = prev;
+    if (!avail.length && !suites.length) runSel.append(el('option', { value: '' }, 'No runnable dataset on disk yet'));
+    const choices = new Set(['all', ...avail.map(b => b.id), ...suites.map(b => b.id)]);
+    if (formPick.bench && choices.has(formPick.bench)) runSel.value = formPick.bench;
+    else if (prev && choices.has(prev)) runSel.value = prev;
     else if (avail.length) runSel.value = avail[0].id;
+    else if (suites.length) runSel.value = suites[0].id;
     else runSel.value = '';
   }
+  const sizeSel = $('#pb-run-size');
+  if (sizeSel) sizeSel.value = formPick.size;
   const data = state.pb || {};
   const modelSel = $('#pb-run-model');
   if (modelSel) {
@@ -4744,6 +4760,43 @@ function pbSyncStartButton() {
       : 'Model only: the bare model through llama-swap');
 }
 
+const PB_RUN_FORM_KEY = 'bubba-public-run-form';
+function pbReadRunForm() {
+  try {
+    const raw = window.localStorage.getItem(PB_RUN_FORM_KEY);
+    const data = raw ? JSON.parse(raw) : null;
+    return data && typeof data === 'object' ? data : {};
+  } catch (e) { return {}; }
+}
+function pbSaveRunForm(fields) {
+  const next = Object.assign({}, pbReadRunForm(), fields || {});
+  try { window.localStorage.setItem(PB_RUN_FORM_KEY, JSON.stringify(next)); } catch (e) { /* optional */ }
+  return next;
+}
+function pbFormPick(data, progress, stored) {
+  const runs = (data && data.runs) || [];
+  const p = progress && progress.kind === 'public_bench' ? progress : null;
+  let active = null;
+  if (p && p.run_id && ['running', 'paused', 'stopped', 'failed'].includes(p.state)) {
+    active = runs.find(r => r && r.run_id === p.run_id) || p;
+  }
+  const saved = stored && typeof stored === 'object' ? stored : {};
+  let pick = active;
+  if (!pick) pick = (saved.bench || saved.benchmark) ? saved : (runs[0] || null);
+  const bench = String((pick && (pick.benchmark || pick.bench)) || '').trim();
+  const size = String((pick && pick.size) || saved.size || 'quick').trim() === 'full' ? 'full' : 'quick';
+  return { bench, size };
+}
+function pbItemCount(b, size) {
+  const total = Number((b && b.items) || 0);
+  const n = size === 'full' ? total : Math.min(Number((b && b.quick_n) || 100), total);
+  return { n, total };
+}
+function pbSizePickText(b, size) {
+  const c = pbItemCount(b, size);
+  return size === 'full' ? `Full set: all ${c.n} of ${c.total} items` : `Quick sample: ${c.n} of ${c.total} items`;
+}
+
 function pbRunResumeTarget(progress, data) {
   const p = progress;
   if (p && p.kind === 'public_bench' && p.run_id) {
@@ -4769,12 +4822,13 @@ function pbSyncRunControls() {
   const stopReq = Boolean(isPub && p.stop_requested);
   const paused = Boolean(isPub && p.state === 'paused');
   const target = pbRunResumeTarget(p, state.pb || {});
-  const canStop = going && !stopReq && !state.pbControlBusy;
+  const canStop = (going || paused) && !stopReq && !state.pbControlBusy;
   const canPause = going && !pauseReq && !stopReq && !state.pbControlBusy;
   const canResume = Boolean(target) && !going && !state.pbStartBusy && !state.pbControlBusy;
   if (stopBtn) {
     stopBtn.disabled = !canStop;
-    stopBtn.title = canStop ? 'Stop after the current item, unload the model and check the GPU is clear'
+    stopBtn.title = canStop ? (paused ? 'Stop this paused run, unload the model and check the GPU is clear'
+      : 'Stop after the current item, unload the model and check the GPU is clear')
       : (stopReq ? 'Stop was already pressed for this run. It will stop after the current item, unload the model and report stopped when the GPU is clear.'
         : 'No public benchmark run is going now');
   }
@@ -4801,8 +4855,9 @@ function pbSyncRunControls() {
 async function pbControlRun(action) {
   const p = state.bmProgress;
   const running = Boolean(p && p.kind === 'public_bench' && p.state === 'running');
+  const paused = Boolean(p && p.kind === 'public_bench' && p.state === 'paused');
   const status = $('#pb-run-control-status');
-  if (!running) {
+  if (!running && !(action === 'stop' && paused)) {
     let msg;
     if (action === 'pause' && p && p.kind === 'public_bench' && p.state === 'paused') {
       msg = 'This run is already paused. Press Resume to continue it.';
@@ -4826,13 +4881,14 @@ async function pbControlRun(action) {
   state.pbControlBusy = true;
   state.pbControlNote = action === 'pause'
     ? 'Asking the run to pause after the current item...'
-    : 'Asking the run to stop after the current item...';
+    : (paused ? 'Stopping the paused run, unloading the model and checking the GPU is clear...'
+      : 'Asking the run to stop after the current item...');
   pbSyncRunControls();
   try {
     const res = await fetchJson('/api/benchmarks/public/control', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, run_id: p.run_id || '' })
-    }, 30000);
+    }, 60000);
     state.pbControlNote = '';
     if (res && res.message) showToast(res.message);
   } catch (e) {
@@ -4910,10 +4966,10 @@ function updatePublicRunNote() {
     } else if (!b) {
       note.textContent = '';
     } else if (b.public_suite) {
-      const n = size === 'full' ? b.items : Math.min(Number(b.quick_n || 100), Number(b.items || 0));
       const est = size === 'full' ? b.estimate_full : b.estimate_quick;
+      const countText = pbSizePickText(b, size);
       note.textContent = `${b.title}: public-style suite (our own build of a public format, not an official leaderboard run). `
-        + (size === 'full' ? `Full set: all ${n} of ${b.items} items. ` : `Quick sample: ${n} of ${b.items} items, fixed seed 20261225. `)
+        + (size === 'full' ? `${countText}. ` : `${countText}, fixed seed 20261225. `)
         + `Time estimate before start: ${est}. Mirrors: ${b.spec_version}. `
         + `Limits: ${b.limits} `
         + `Help: ${b.help} | Data: ${b.data_note} | Source: ${b.source_label}`
@@ -4923,10 +4979,10 @@ function updatePublicRunNote() {
     } else if (!b.data_present) {
       note.textContent = `The ${b.title} dataset is not on disk yet. Run the fetch script: python -B scripts/fetch_public_benchmarks.py --only ${b.id}`;
     } else {
-      const n = size === 'full' ? b.items : Math.min(Number(b.quick_n || 100), Number(b.items || 0));
+      const c = pbItemCount(b, size);
       note.textContent = size === 'full'
-        ? `Full set: all ${b.items} items. This is the size that can be compared with the published numbers (still a guide, not an official leaderboard result).`
-        : `Quick sample: ${n} of ${b.items} items, fixed seed 20261225. Saved and shown as a sample; not leaderboard comparable.`;
+        ? `Full set: all ${c.total} items. This is the size that can be compared with the published numbers (still a guide, not an official leaderboard result).`
+        : `Quick sample: ${c.n} of ${c.total} items, fixed seed 20261225. Saved and shown as a sample; not leaderboard comparable.`;
     }
   }
   pbSyncStartButton();
@@ -5039,6 +5095,7 @@ async function startPublicRun(resumeId) {
       }
     }
   }
+  pbSaveRunForm({ bench: body.benchmark || '', size: body.size || 'quick' });
   state.pbStartBusy = true;
   state.pbControlNote = '';
   const status = $('#pb-run-status');
@@ -6526,7 +6583,10 @@ function bindEvents() {
   if (pbPick) pbPick.addEventListener('change', () => { state.pbPick = pbPick.value; renderPublicBench(); });
   for (const id of ['pb-run-bench', 'pb-run-size']) {
     const node = $('#' + id);
-    if (node) node.addEventListener('change', updatePublicRunNote);
+    if (node) node.addEventListener('change', () => {
+      pbSaveRunForm(id === 'pb-run-bench' ? { bench: node.value } : { size: node.value });
+      updatePublicRunNote();
+    });
   }
   const pbConfigSel = $('#pb-run-config');
   if (pbConfigSel) pbConfigSel.addEventListener('change', () => { pbSyncConfigFields(); renderPublicReady(); });
@@ -7447,6 +7507,7 @@ function cwAttachActive() {
     if (empty) empty.hidden = false;
     if (cmHost) cmHost.hidden = true;
     if (taWrap) taWrap.hidden = true;
+    cwRenderContextChip();
     cwUpdateToolbar();
     cwUpdateStatus();
     return;
@@ -7633,6 +7694,7 @@ function cwRemapPathList(oldPath, newPath) {
   CW.treeFocus = remap(CW.treeFocus);
   cwRenderTabs();
   cwAttachActive();
+  cwRenderContextChip();
   cwUpdateStatus();
   cwSaveStateSoon();
 }
@@ -7678,6 +7740,7 @@ function cwConfirmDelete(node) {
       await cwReloadTree(true);
       cwRenderTabs();
       if (activeGone) cwAttachActive();
+      cwRenderContextChip();
       cwUpdateStatus();
       cwSaveStateSoon();
       cwSetNote('Deleted ' + node.path);
@@ -8278,6 +8341,18 @@ function cwUpdateModeBadge() {
 }
 async function cwRefreshTabsFromChanges(changes) {
   if (!CW.current) return;
+  for (const c of (Array.isArray(changes) ? changes : [])) {
+    if (!c || c.applied === false) continue;
+    if ((c.action === 'rename' || c.action === 'move') && c.oldPath && c.path) {
+      cwRemapPathList(c.oldPath, c.path);
+    } else if (c.action === 'delete' && c.path) {
+      const gone = (p) => p === c.path || p.startsWith(c.path + '/');
+      if (gone(CW.active)) CW.active = '';
+      CW.openTabs = CW.openTabs.filter(t => !gone(t.path));
+      for (const p of Array.from(CW.expanded)) { if (gone(p)) CW.expanded.delete(p); }
+      if (gone(CW.treeFocus)) CW.treeFocus = '';
+    }
+  }
   const paths = changes ? new Set((changes || []).map(c => c.path)) : null;
   for (const tab of CW.openTabs) {
     if (paths && !paths.has(tab.path)) continue;
@@ -8292,13 +8367,14 @@ async function cwRefreshTabsFromChanges(changes) {
     } catch (e) { /* a file removed by Undo stays in its tab until the user closes it */ }
   }
   cwRenderTabs();
-  if (CW.active && !CW.diffOpen) cwAttachActive();
+  if (!CW.active || !CW.diffOpen) cwAttachActive();
+  cwRenderContextChip();
 }
 async function cwSendCodingChat() {
   if (CW.chatBusy || !CW.current) return;
   const input = cwEl('cw-chat-input');
   const text = String(input ? input.value : '').trim();
-  if (!text) return;
+  if (!text) { emptySendPrompt(input); return; }
   if (handleLeadingCommand('coding', text)) return;
   cmdClose('coding');
   const model = (cwEl('cw-chat-model') || {}).value || 'bubba-4b-coding';
@@ -9409,7 +9485,8 @@ function initAgents() {
     const a = agentById(state.agentSelected);
     const input = document.getElementById('agents-chat-input');
     const msg = String((input || {}).value || '').trim();
-    if (!a || !msg) return;
+    if (!a) return;
+    if (!msg) { emptySendPrompt(input); return; }
     const rows = state.agentChats[a.id] || (state.agentChats[a.id] = []);
     rows.push({ role: 'user', content: msg });
     input.value = '';
@@ -9585,23 +9662,30 @@ function renderThemeList() {
         themeNote(res.note || 'Theme renamed.');
       } catch (e) { themeNote(e.message || 'Rename failed', true); }
     });
-    del.addEventListener('click', async () => {
-      try {
-        const active = themeChoice() === 'theme:' + t.id;
-        const res = await fetchJson('/api/themes/delete', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: t.id })
-        });
-        state.customThemes = Array.isArray(res.themes) ? res.themes : state.customThemes;
-        if (active) {
-          try { window.localStorage.setItem(THEME_KEY, 'system'); window.localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* optional */ }
-          applyTheme('system');
+    del.addEventListener('click', () => {
+      cwOpenConfirm({
+        title: 'Delete theme ' + (t.name || t.id) + '?',
+        text: 'Delete the saved theme "' + (t.name || t.id) + '"? This cannot be undone.',
+        okLabel: 'Delete theme',
+        onOk: async () => {
+          try {
+            const active = themeChoice() === 'theme:' + t.id;
+            const res = await fetchJson('/api/themes/delete', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: t.id })
+            });
+            state.customThemes = Array.isArray(res.themes) ? res.themes : state.customThemes;
+            if (active) {
+              try { window.localStorage.setItem(THEME_KEY, 'system'); window.localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* optional */ }
+              applyTheme('system');
+            }
+            renderTopbarThemes();
+            renderThemeList();
+            themeNote(res.note || 'Theme deleted.');
+            showToast('Theme deleted.');
+          } catch (e) { themeNote(e.message || 'Delete failed', true); }
         }
-        renderTopbarThemes();
-        renderThemeList();
-        themeNote(res.note || 'Theme deleted.');
-        showToast('Theme deleted.');
-      } catch (e) { themeNote(e.message || 'Delete failed', true); }
+      });
     });
     row.append(nameInput, activate, rename, del,
       el('span', { class: 'theme-row-meta' }, (t.base || 'light') + ' base · ' + Object.keys(t.colors || {}).length + ' colour slot(s)'));
@@ -10006,19 +10090,28 @@ function initSkills() {
     } catch (e) { skillsNote(e.message || 'Could not save the skill', true); }
   });
   const delBtn = document.getElementById('skills-delete');
-  if (delBtn) delBtn.addEventListener('click', async () => {
+  if (delBtn) delBtn.addEventListener('click', () => {
     const id = state.skillSelected;
     if (!id) return;
-    try {
-      const res = await fetchJson('/api/skills/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
-      state.skills = Array.isArray(res.skills) ? res.skills : [];
-      state.skillSelected = null;
-      renderSkillsList();
-      renderSkillEditor();
-      for (const tab of ['chat', 'coding']) { if (CMD_UI[tab].open) cmdInputChanged(tab); renderPickedSkills(tab); }
-      skillsNote(res.note || 'Skill deleted.');
-      showToast('Skill deleted.');
-    } catch (e) { skillsNote(e.message || 'Could not delete the skill', true); }
+    const sk = (state.skills || []).find(s => s.id === id);
+    const label = (sk && sk.name) || id;
+    cwOpenConfirm({
+      title: 'Delete skill ' + label + '?',
+      text: 'Delete the skill "' + label + '"? This cannot be undone.',
+      okLabel: 'Delete skill',
+      onOk: async () => {
+        try {
+          const res = await fetchJson('/api/skills/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+          state.skills = Array.isArray(res.skills) ? res.skills : [];
+          state.skillSelected = null;
+          renderSkillsList();
+          renderSkillEditor();
+          for (const tab of ['chat', 'coding']) { if (CMD_UI[tab].open) cmdInputChanged(tab); renderPickedSkills(tab); }
+          skillsNote(res.note || 'Skill deleted.');
+          showToast('Skill deleted.');
+        } catch (e) { skillsNote(e.message || 'Could not delete the skill', true); }
+      }
+    });
   });
   const resetBtn = document.getElementById('skills-reset');
   if (resetBtn) resetBtn.addEventListener('click', async () => {
@@ -10223,19 +10316,28 @@ function initMcp() {
     } catch (e) { mcpNote(e.message || 'Test failed', true); }
   });
   const delBtn = document.getElementById('mcp-delete');
-  if (delBtn) delBtn.addEventListener('click', async () => {
+  if (delBtn) delBtn.addEventListener('click', () => {
     const id = state.mcpSelected;
     if (!id) return;
-    try {
-      const res = await fetchJson('/api/mcp/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
-      state.mcpServers = Array.isArray(res.servers) ? res.servers : [];
-      state.mcpSelected = null;
-      delete state.mcpTest[id];
-      renderMcpList();
-      renderMcpEditor();
-      mcpNote(res.note || 'Tool server deleted.');
-      showToast('Tool server deleted.');
-    } catch (e) { mcpNote(e.message || 'Could not delete the tool server', true); }
+    const srv = (state.mcpServers || []).find(s => s.id === id);
+    const label = (srv && srv.name) || id;
+    cwOpenConfirm({
+      title: 'Delete tool server ' + label + '?',
+      text: 'Delete the tool server "' + label + '"? Agents and chats that picked it lose its tools. This cannot be undone.',
+      okLabel: 'Delete tool server',
+      onOk: async () => {
+        try {
+          const res = await fetchJson('/api/mcp/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+          state.mcpServers = Array.isArray(res.servers) ? res.servers : [];
+          state.mcpSelected = null;
+          delete state.mcpTest[id];
+          renderMcpList();
+          renderMcpEditor();
+          mcpNote(res.note || 'Tool server deleted.');
+          showToast('Tool server deleted.');
+        } catch (e) { mcpNote(e.message || 'Could not delete the tool server', true); }
+      }
+    });
   });
 }
 
@@ -10511,6 +10613,10 @@ function fillPresetButtons(presets) {
   }
 }
 
+function presetStatusText(msg) {
+  return String(msg || '').trim().replace(/\s*Use (?:port )?\d+ instead\.?\s*$/i, '').trim();
+}
+
 async function addPreset(id, extra) {
   const note = document.getElementById('preset-note');
   if (note) note.textContent = 'Adding local server...';
@@ -10524,11 +10630,12 @@ async function addPreset(id, extra) {
     await loadEndpoints();
     if (state.activeTab === 'settings') await loadSettings(($('#settings-search') || {}).value || '');
   } catch (e) {
-    const msg = e.message || 'Could not add the server';
+    const rawMsg = e.message || 'Could not add the server';
+    const msg = presetStatusText(rawMsg) || rawMsg;
     if (note) {
       note.textContent = msg;
       note.className = 'serving-note is-error';
-      if (id === 'llamacpp' && /8093/.test(msg)) {
+      if (id === 'llamacpp' && /8093/.test(rawMsg)) {
         const alt = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Use 8093 instead');
         alt.addEventListener('click', () => addPreset('llamacpp', { use_alt: true }));
         note.append(' ', alt);
@@ -10550,7 +10657,7 @@ async function scanPresets() {
     box.textContent = '';
     for (const p of (res.presets || [])) {
       const row = el('div', { class: 'preset-line' + (p.answering ? ' is-answering' : '') });
-      const status = p.answering ? ('answering · ' + (p.models.length ? p.models.join(', ') : 'no model ids')) : (p.note || 'no answer');
+      const status = p.answering ? ('answering · ' + (p.models.length ? p.models.join(', ') : 'no model ids')) : (presetStatusText(p.note) || 'no answer');
       row.append(el('strong', {}, p.name), el('span', {}, (p.port ? 'port ' + p.port + ' · ' : '') + status));
       if (p.answering && p.models && p.models.length) {
         const add = el('button', { type: 'button', class: 'btn btn-primary btn-xs' }, 'Add');

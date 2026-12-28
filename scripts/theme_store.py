@@ -66,54 +66,54 @@ def validate_theme(data, name_override=None, known_ids=None):
         try:
             data = json.loads(data)
         except Exception as e:
-            return None, f"theme file is not valid JSON: {e}"
+            return None, "That file is not valid JSON. Check that you picked a JSON theme file."
     if not isinstance(data, dict):
-        return None, "theme file must be a JSON object with name, colors and optional styles"
+        return None, "Theme file must be a JSON object with name, colors and optional styles"
     extra = [k for k in data.keys() if k not in ALLOWED_KEYS]
     if extra:
-        return None, "theme file has unknown key(s): " + ", ".join(sorted(str(k) for k in extra))
+        return None, "Theme file has unknown key(s): " + ", ".join(sorted(str(k) for k in extra))
     name = name_override if name_override is not None else data.get("name")
     if not isinstance(name, str) or not name.strip():
-        return None, "theme name is required"
+        return None, "Theme name is required"
     name = name.strip()
     if len(name) > 40 or not NAME_RE.match(name) or _bad_text(name, BAD_NAME_WORDS):
-        return None, "theme name must be 1 to 40 plain letters, numbers, spaces, dots, dashes or underscores"
+        return None, "Theme name must be 1 to 40 plain letters, numbers, spaces, dots, dashes or underscores"
     base = data.get("base", "light")
     if base not in ("light", "dark"):
-        return None, "base must be light or dark"
+        return None, "Base must be light or dark"
     desc = data.get("description", "")
     if not isinstance(desc, str) or len(desc) > 200 or _bad_text(desc):
-        return None, "description must be short plain text with no links or scripts"
+        return None, "Description must be short plain text with no links or scripts"
     colors = data.get("colors")
     if not isinstance(colors, dict) or not colors:
-        return None, "colors must be an object with at least one named colour slot"
+        return None, "Colors must be an object with at least one named colour slot"
     clean_colors = {}
     for key, value in colors.items():
         if key not in COLOR_SLOTS:
-            return None, f"unknown colour slot: {key}. Allowed slots: " + ", ".join(sorted(COLOR_SLOTS))
+            return None, f"Unknown colour slot: {key}. Allowed slots: " + ", ".join(sorted(COLOR_SLOTS))
         if isinstance(value, str) and value.strip().lower() == "transparent":
             clean_colors[key] = value.strip().lower()
             continue
         if not isinstance(value, str) or not HEX_RE.match(value.strip()):
-            return None, f"colour slot {key} must be a plain hex colour such as #f2ecdb"
+            return None, f"Colour slot {key} must be a plain hex colour such as #f2ecdb"
         clean_colors[key] = value.strip()
     styles = data.get("styles", {})
     if styles is None:
         styles = {}
     if not isinstance(styles, dict):
-        return None, "styles must be an object with named style slots"
+        return None, "Styles must be an object with named style slots"
     clean_styles = {}
     for key, value in styles.items():
         rule = STYLE_SLOTS.get(key)
         if not rule:
-            return None, f"unknown style slot: {key}. Allowed slots: " + ", ".join(sorted(STYLE_SLOTS))
+            return None, f"Unknown style slot: {key}. Allowed slots: " + ", ".join(sorted(STYLE_SLOTS))
         if rule["kind"] == "int":
             if isinstance(value, bool) or not isinstance(value, int) or not (rule["min"] <= value <= rule["max"]):
-                return None, f"style slot {key} must be a whole number between {rule['min']} and {rule['max']}"
+                return None, f"Style slot {key} must be a whole number between {rule['min']} and {rule['max']}"
             clean_styles[key] = value
         else:
             if not isinstance(value, str) or value not in rule["choices"]:
-                return None, f"style slot {key} must be one of: " + ", ".join(rule["choices"])
+                return None, f"Style slot {key} must be one of: " + ", ".join(rule["choices"])
             clean_styles[key] = value
     out = {"name": name, "base": base, "colors": clean_colors, "styles": clean_styles}
     if desc:
@@ -173,7 +173,7 @@ class ThemeStore:
 
     def preview(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         raw = body.get("data", body.get("theme", body))
         name = body.get("name") if isinstance(body, dict) else None
         clean, err = validate_theme(raw, name_override=name.strip() if isinstance(name, str) and name.strip() else None)
@@ -183,7 +183,7 @@ class ThemeStore:
 
     def save(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         raw = body.get("data", body.get("theme", body))
         clean, err = validate_theme(raw, name_override=(str(body.get("name")).strip()
                                                         if isinstance(body.get("name"), str) and body.get("name").strip() else None))
@@ -193,9 +193,9 @@ class ThemeStore:
             items = self._read()
             base_id = body.get("id")
             if base_id in BUILTIN_IDS or base_id in ("system", "light", "dark"):
-                raise ValueError("built-in themes are safe and cannot be overwritten")
+                raise ValueError("Built-in themes are safe and cannot be overwritten")
             if clean["name"].lower() in {str(t.get("name", "")).lower() for t in items}:
-                raise ValueError(f"a theme named '{clean['name']}' already exists; pick another name")
+                raise ValueError(f"A theme named '{clean['name']}' already exists; pick another name")
             tid = self._next_id(items, clean["name"])
             clean["id"] = tid
             clean["builtin"] = False
@@ -206,38 +206,38 @@ class ThemeStore:
 
     def rename(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         tid = str(body.get("id") or "").strip()
         name = body.get("name")
         if tid in BUILTIN_IDS:
-            raise ValueError("built-in themes are safe and cannot be renamed")
+            raise ValueError("Built-in themes are safe and cannot be renamed")
         if not isinstance(name, str) or not name.strip():
-            raise ValueError("new theme name is required")
+            raise ValueError("New theme name is required")
         name = name.strip()
         if len(name) > 40 or not NAME_RE.match(name) or _bad_text(name, BAD_NAME_WORDS):
-            raise ValueError("theme name must be 1 to 40 plain letters, numbers, spaces, dots, dashes or underscores")
+            raise ValueError("Theme name must be 1 to 40 plain letters, numbers, spaces, dots, dashes or underscores")
         with self._lock:
             items = self._read()
             row = next((t for t in items if t.get("id") == tid), None)
             if not row:
-                raise ValueError(f"theme '{tid}' was not found")
+                raise ValueError(f"Theme '{tid}' was not found")
             if any(t.get("id") != tid and str(t.get("name", "")).lower() == name.lower() for t in items):
-                raise ValueError(f"a theme named '{name}' already exists; pick another name")
+                raise ValueError(f"A theme named '{name}' already exists; pick another name")
             row["name"] = name
             self._write(items)
         return {"ok": True, "theme": row, "themes": items, "note": f"Theme renamed to '{name}'."}
 
     def delete(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         tid = str(body.get("id") or "").strip()
         if tid in BUILTIN_IDS:
-            raise ValueError("built-in themes are safe and cannot be deleted")
+            raise ValueError("Built-in themes are safe and cannot be deleted")
         with self._lock:
             items = self._read()
             row = next((t for t in items if t.get("id") == tid), None)
             if not row:
-                raise ValueError(f"theme '{tid}' was not found")
+                raise ValueError(f"Theme '{tid}' was not found")
             items = [t for t in items if t.get("id") != tid]
             self._write(items)
         return {"ok": True, "deleted": tid, "themes": items, "note": f"Deleted theme '{row.get('name')}'."}

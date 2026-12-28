@@ -188,7 +188,7 @@
 - Did: opened Settings → General, row "Status cache (seconds)" (`service.status_cache_s`, shipped default `2.0`), typed `3`, pressed Save ("Saved service.status_cache_s in config/website.json."), then pressed "Reset to default".
 - Saw: note stays "Saved …", the input stays `3`, and the row shows the error "saved default is not valid: Status cache s must be a whole number" (same text from the API: `{"ok": false, "error": "saved default is not valid: Status cache s must be a whole number"}`). The setting is only restored by hand.
 - Expected: Reset puts `2.0` back and says "Reset service.status_cache_s to the shipped default."
-- Where: `scripts/website_settings.py:626-628` (validation compares the value type to the current file value; after saving `3` the original is an int, the default `2.0` is a float), `scripts/website_settings.py:985-991` (`_apply_reset`), `config/website.json:16` (`"status_cache_s": 2.0`). Same pattern can hit any float setting where the user saves a whole number.
+- Where: `scripts/website_settings.py:626-628` (validation compares the value type to the current file value; after saving `3` the original is an int, the default `2.0` is a float), `scripts/website_settings.py:1030-1036` (`_apply_reset`), `config/website.json:16` (`"status_cache_s": 2.0`). Same pattern can hit any float setting where the user saves a whole number.
 - Severity: major.
 
 ### 20. The "Add a local server" presets are vendor names and the click adds nothing without a local app (minor + part of item 1)

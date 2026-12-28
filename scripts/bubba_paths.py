@@ -48,15 +48,15 @@ def read_paths(path=None):
         if val is None or str(val).strip() == "":
             out[key] = default
     if out.get("root") not in (None, "") and is_unc_path(out["root"]):
-        raise ValueError(f"paths.json root must not be a network path (UNC): {out['root']}")
+        raise ValueError(f"The paths file root must not be a network path (UNC): {out['root']}")
     for key in ALL_KEYS:
         val = out.get(key)
         if val is None or str(val).strip() == "":
             continue
         if is_unc_path(val):
-            raise ValueError(f"paths.json {key!r} must not be a network path (UNC): {val}")
+            raise ValueError(f"The paths file {key!r} must not be a network path (UNC): {val}")
         if key != "root" and not _rel_ok(val):
-            raise ValueError(f"paths.json {key!r} must not contain '..': {val}")
+            raise ValueError(f"The paths file {key!r} must not contain '..': {val}")
     root = resolve_root(out)
     for key in DIR_KEYS:
         val = out.get(key)
@@ -64,7 +64,7 @@ def read_paths(path=None):
             continue
         cand = resolve_value(val, root)
         if is_unc_path(str(cand)) or not is_inside(cand, root):
-            raise ValueError(f"paths.json {key!r} must be inside the main folder {root}: {val}")
+            raise ValueError(f"The paths file {key!r} must be inside the main folder {root}: {val}")
     return out
 
 
@@ -73,7 +73,7 @@ def resolve_root(raw=None, path=None):
     env_root = os.environ.get("BUBBA_ROOT")
     root_val = env_root or raw.get("root") or str(INSTALL_ROOT)
     if is_unc_path(root_val):
-        raise ValueError(f"root must not be a network path (UNC): {root_val}")
+        raise ValueError(f"Root must not be a network path (UNC): {root_val}")
     root = Path(str(root_val))
     if not root.is_absolute():
         root = (INSTALL_ROOT / root).resolve()
@@ -99,9 +99,9 @@ def load_paths(path=None):
     for key in DIR_KEYS:
         cand = resolve_value(raw[key], root)
         if is_unc_path(str(raw[key])) or is_unc_path(str(cand)):
-            raise ValueError(f"paths.json {key!r} must not be a network path (UNC): {raw[key]}")
+            raise ValueError(f"The paths file {key!r} must not be a network path (UNC): {raw[key]}")
         if not is_inside(cand, root):
-            raise ValueError(f"paths.json {key!r} must be inside the main folder {root}, got {cand}")
+            raise ValueError(f"The paths file {key!r} must be inside the main folder {root}, got {cand}")
         resolved[key] = cand
     resolved["config"] = root / "config"
     return root, resolved, raw
@@ -152,14 +152,14 @@ def _rel_ok(value):
 def _check_value_for_root(key, value, root):
     """Structural check for one stored value against the root: no UNC, no '..', inside root."""
     if is_unc_path(value):
-        raise ValueError(f"network paths (UNC) are not allowed: {value}")
+        raise ValueError(f"Network paths (UNC) are not allowed: {value}")
     if not _rel_ok(value):
-        raise ValueError(f"path for {key!r} must not contain '..'")
+        raise ValueError(f"Path for {key!r} must not contain '..'")
     cand = resolve_value(value, root)
     if is_unc_path(str(cand)):
-        raise ValueError(f"network paths (UNC) are not allowed: {cand}")
+        raise ValueError(f"Network paths (UNC) are not allowed: {cand}")
     if not is_inside(cand, root):
-        raise ValueError(f"folder for {key!r} must be inside the main folder {root}: {cand}")
+        raise ValueError(f"Folder for {key!r} must be inside the main folder {root}: {cand}")
     return cand
 
 
@@ -172,43 +172,43 @@ def save_paths(updates, path=None):
     raw = read_paths(p)
     raw_clean = {k: v for k, v in raw.items() if k == "_comment" or k in ALL_KEYS}
     if not isinstance(updates, dict) or not updates:
-        raise ValueError("path updates must be a non-empty object")
+        raise ValueError("Path updates must be a non-empty object")
     ordered = list(updates.items())
     for key, _value in ordered:
         if key not in ALL_KEYS:
-            raise ValueError(f"unknown folder key {key!r}; valid keys: {', '.join(ALL_KEYS)}")
+            raise ValueError(f"Unknown folder key {key!r}; valid keys: {', '.join(ALL_KEYS)}")
     ordered.sort(key=lambda item: 0 if item[0] == "root" else 1)
     for key, value in ordered:
         if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"path for {key!r} must be a non-empty string")
+            raise ValueError(f"Path for {key!r} must be a non-empty string")
         value = value.strip()
         if is_unc_path(value):
-            raise ValueError(f"network paths (UNC) are not allowed: {value}")
+            raise ValueError(f"Network paths (UNC) are not allowed: {value}")
         if key == "root":
             cand = Path(value)
             if not cand.is_absolute():
                 cand = (INSTALL_ROOT / cand).resolve()
             info = check_dir(cand)
             if not info["exists"]:
-                raise ValueError(f"root folder does not exist: {cand}")
+                raise ValueError(f"Root folder does not exist: {cand}")
             if not info["is_dir"]:
-                raise ValueError(f"root path is not a folder: {cand}")
+                raise ValueError(f"Root path is not a folder: {cand}")
             if not info["writable"]:
-                raise ValueError(f"root folder is not writable: {cand}")
+                raise ValueError(f"Root folder is not writable: {cand}")
             if not (cand / "scripts" / "bubba_paths.py").is_file() or not (cand / "config" / "paths.json").is_file():
                 raise ValueError(
-                    f"main folder must contain scripts/bubba_paths.py and config/paths.json: {cand}")
+                    f"Main folder must contain scripts/bubba_paths.py and config/paths.json: {cand}")
             raw_clean["root"] = str(cand).replace("\\", "/")
             continue
         final_root = resolve_root(raw_clean)
         cand = _check_value_for_root(key, value, final_root)
         info = check_dir(cand)
         if not info["exists"]:
-            raise ValueError(f"folder for {key!r} does not exist: {cand}")
+            raise ValueError(f"Folder for {key!r} does not exist: {cand}")
         if not info["is_dir"]:
-            raise ValueError(f"path for {key!r} is not a folder: {cand}")
+            raise ValueError(f"Path for {key!r} is not a folder: {cand}")
         if not info["writable"]:
-            raise ValueError(f"folder for {key!r} is not writable: {cand}")
+            raise ValueError(f"Folder for {key!r} is not writable: {cand}")
         raw_clean[key] = value
     final_root = resolve_root(raw_clean)
     if "root" in updates:

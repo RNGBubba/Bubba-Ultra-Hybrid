@@ -23,7 +23,7 @@ Counts: **FAIL 3, WARN 1, PASS 2**.
 
 - **What is wrong:** the service summary that feeds card H drops `subscores`, while the page renders bars only from `r.subscores`. Every saved run shown through the API therefore has no per-job bars, even though the run record (`run.json`) has them and the reports/vault note say the page shows them.
 - **Exact files and lines:**
-  - `scripts/benchmark_service.py:4048-4084` (`_diag_run_summary`); the result fields contain no `subscores`.
+  - `scripts/benchmark_service.py:4143-4179` (`_diag_run_summary`); the result fields contain no `subscores`.
   - `website/app.js:3009-3014` (`loadDiagBench` sets `state.diag = data` from `GET /api/benchmarks/diagnostic`; line 3014 is the only assignment to `state.diag`).
   - `website/app.js:3259` (`const parts = r.subscores || [];`).
   - Docs that claim bars are shown: `vault/60 Website/Fine-tuner and Benchmarks.md:204, 220, 236, 244, 255, 266, 276`; `GamePlan/79-diagnostic-suite-s2.md:19`; `GamePlan/82-diagnostic-suite-s1.md:22`; `GamePlan/83-diagnostic-suite-s4.md:82`; `GamePlan/84-diagnostic-suite-s5.md:97`; `GamePlan/85-diagnostic-suite-s6.md:90`; `GamePlan/86-diagnostic-suite-s7.md:109`; `GamePlan/87-diagnostic-suite-s8.md:114`.
@@ -70,7 +70,7 @@ Counts: **FAIL 3, WARN 1, PASS 2**.
 ### F6 — S4–S8 note lines still say "no judge model is used" without the pass 88 qualifier (area 6)
 
 - **What is wrong:** the pass 83–87 sections state without qualification that S4, S5, S6, S7 and S8 use no judge model. Since pass 88 an optional judge pass can run on every suite S1 to S8; the code scorer still uses no judge, but the sentence as written is stale for a judged run.
-- **Exact files and lines:** `vault/60 Website/Fine-tuner and Benchmarks.md:234` (S4 "No tool, file or judge model is used by S4"), `:242` (S5 "and no judge model is used"), `:252` (S6 "No judge model is used."), `:262` (S7 "No tool, file or judge model is used."), `:273` (S8 "no judge model is used."). Code: `scripts/benchmark_service.py:4105-4160` (`_diag_judge_config` for any suite) and `_judge_saved_run_on_disk` (pass 88); page controls `website/index.html:736-771`.
+- **Exact files and lines:** `vault/60 Website/Fine-tuner and Benchmarks.md:234` (S4 "No tool, file or judge model is used by S4"), `:242` (S5 "and no judge model is used"), `:252` (S6 "No judge model is used."), `:262` (S7 "No tool, file or judge model is used."), `:273` (S8 "no judge model is used."). Code: `scripts/benchmark_service.py:4215-4271` (`_diag_judge_config` for any suite) and `_judge_saved_run_on_disk` (pass 88); page controls `website/index.html:736-771`.
 - **How proved:** read the five lines and searched the service/page; pass 88 report and tests describe the optional judge on all suites. The scorer-only lines (`:227, :235, :243, :265`) remain true because they describe the scorer, not the run.
 - **Severity:** cosmetic (stale wording; the pass 88 section at line 279 corrects the overall picture).
 - **Smallest fix:** add "by the code scorer (the optional judge pass, pass 88, is off by default and separate)" to the five lines, or "with the optional judge off (the default)".

@@ -304,30 +304,30 @@ class SkillsStore:
 
     def save_skill(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         sid_in = body.get("id")
         existing = None
         if sid_in not in (None, ""):
             sid_in = str(sid_in).strip().lower()
             if not SKILL_ID_RE.fullmatch(sid_in):
-                raise ValueError("skill id is not valid")
+                raise ValueError("Skill ID is not valid")
             existing = self.get(sid_in)
         name = body.get("name")
         if name is None and existing:
             name = existing["name"]
         if not isinstance(name, str) or not name.strip():
-            raise ValueError("skill name is required")
+            raise ValueError("Skill name is required")
         name = " ".join(name.split())
         if len(name) > 80:
-            raise ValueError("skill name must be at most 80 chars")
+            raise ValueError("Skill name must be at most 80 chars")
         desc = body.get("description")
         if desc is None and existing:
             desc = existing["description"]
         desc = " ".join(str(desc or "").split())
         if len(desc) > 240:
-            raise ValueError("skill description must be one line of at most 240 chars")
+            raise ValueError("Skill description must be one line of at most 240 chars")
         if not desc:
-            raise ValueError("skill description is required (one line)")
+            raise ValueError("Skill description is required (one line)")
         kws_in = body.get("keywords")
         if kws_in is None and existing:
             kws_in = existing["keywords"]
@@ -343,14 +343,14 @@ class SkillsStore:
             if k and k not in keywords:
                 keywords.append(k[:40])
         if len(keywords) > 30:
-            raise ValueError("too many keywords (max 30)")
+            raise ValueError("Too many keywords (max 30)")
         instructions = body.get("instructions")
         if instructions is None and existing:
             instructions = existing["instructions"]
         if not isinstance(instructions, str) or not instructions.strip():
-            raise ValueError("skill instructions are required")
+            raise ValueError("Skill instructions are required")
         if len(instructions) > 12000:
-            raise ValueError("skill instructions are too long (max 12000 chars)")
+            raise ValueError("Skill instructions are too long (max 12000 chars)")
         instructions = instructions.strip()
         enabled = body.get("enabled")
         if enabled is None:
@@ -364,9 +364,9 @@ class SkillsStore:
         else:
             sid = slugify(name)
             if not SKILL_ID_RE.fullmatch(sid):
-                raise ValueError("skill name must start with a letter and use letters, numbers, dash or underscore")
+                raise ValueError("Skill name must start with a letter and use letters, numbers, dash or underscore")
             if self.get(sid) is not None or (self.base / f"{sid}.md").is_file():
-                raise ValueError(f"a skill with the id {sid!r} already exists; edit it or pick another name")
+                raise ValueError(f"A skill with the ID {sid!r} already exists; edit it or pick another name")
             path = self.base / sid / "SKILL.md"
             builtin = False
         rec = {"name": name, "description": desc, "keywords": keywords,
@@ -383,15 +383,15 @@ class SkillsStore:
 
     def delete_skill(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         sid = str(body.get("id") or body.get("name") or "").strip().lower()
         if not SKILL_ID_RE.fullmatch(sid):
-            raise ValueError("skill id is not valid")
+            raise ValueError("Skill ID is not valid")
         if sid in BUILTINS:
-            raise ValueError("built-in skills cannot be deleted; use Reset built-in")
+            raise ValueError("Built-in skills cannot be deleted; use Reset built-in")
         paths = self._skill_paths()
         if sid not in paths:
-            raise ValueError(f"skill not found: {sid}")
+            raise ValueError(f"Skill not found: {sid}")
         path, is_dir = paths[sid]
         try:
             path.unlink()
@@ -401,16 +401,16 @@ class SkillsStore:
                 except OSError:
                     pass
         except OSError as e:
-            raise ValueError(f"could not delete skill {sid}: {e}")
+            raise ValueError(f"Could not delete skill {sid}: {e}")
         self.log(f"skill deleted id={sid}")
         return self.list_skills()
 
     def reset_skill(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         sid = str(body.get("id") or body.get("name") or "").strip().lower()
         if sid not in BUILTINS:
-            raise ValueError("only built-in skills can be reset")
+            raise ValueError("Only built-in skills can be reset")
         b = BUILTINS[sid]
         rec = {"name": b["name"], "description": b["description"],
                "keywords": list(b["keywords"]), "enabled": True,

@@ -3321,6 +3321,14 @@ class BenchmarkService:
             return {"ok": False, "refused": True, "action": action, "run_id": run_id or "",
                     "state": state, "error": message}
 
+        if action == "stop":
+            with self._active_cond:
+                active_ids = [rid for rid in sorted(self._public_controls) if rid in self._active]
+                active = [rid for rid in active_ids if rid == run_id] if run_id else active_ids
+            if not active:
+                paused_id = self._public_paused_run_id(run_id or None)
+                if paused_id:
+                    return self._public_stop_paused_run(paused_id, action)
         progs = []
         with self._active_cond:
             active_ids = [rid for rid in sorted(self._public_controls) if rid in self._active]
@@ -3360,6 +3368,57 @@ class BenchmarkService:
                        "through llama-swap, check /running is empty, then report stopped.")
             state = "stopping"
         return {"ok": True, "action": action, "run_id": hit_id, "state": state, "message": message}
+
+    def _public_stop_paused_run(self, paused_id, action="stop"):
+        """Stop a run that is paused: unload the model, check /running is empty, save stopped."""
+        run_dir = self.public_runs_dir / paused_id
+        record = read_json(run_dir / "run.json")
+        if not isinstance(record, dict) or record.get("state") != "paused":
+            return {"ok": False, "refused": True, "action": action, "run_id": paused_id,
+                    "state": "idle", "error": "No public benchmark run is paused now."}
+        unload = self._public_stop_unload()
+        done = record.get("items_done")
+        total = record.get("items_total")
+        left = public_problems_left(done, total)
+        record["stop_unload"] = unload
+        record["remaining"] = left
+        record["score"] = None
+        if unload.get("confirmed_clear"):
+            stop_msg = public_stop_message(done, total)
+            record["state"] = "stopped"
+            record["error"] = stop_msg
+            state = "stopped"
+        else:
+            stop_msg = public_stop_unload_error(unload)
+            record["state"] = "failed"
+            record["error"] = stop_msg
+            record["unload_unconfirmed"] = True
+            state = "failed"
+        record["updated"] = now_iso()
+        self._save_public_run(run_dir, record)
+        raw = read_json(run_dir / PROGRESS_FILE)
+        if isinstance(raw, dict):
+            raw["state"] = state
+            raw["error"] = stop_msg
+            raw["pause_requested"] = False
+            raw["stop_requested"] = True
+            raw["active_mode"] = ""
+            raw["updated"] = record["updated"]
+            end_mode = "stopped" if state == "stopped" else "failed"
+            for m in raw.get("modes") or []:
+                if isinstance(m, dict) and m.get("state") in ("running", "paused"):
+                    m["state"] = end_mode
+            pub = raw.get("public")
+            if isinstance(pub, dict):
+                pub["remaining"] = left
+                pub["state"] = state
+            try:
+                atomic_json(run_dir / PROGRESS_FILE, raw)
+            except Exception:
+                pass
+        return {"ok": state == "stopped", "action": action, "stopped": state == "stopped",
+                "paused": False, "run_id": paused_id, "state": state, "message": stop_msg,
+                "error": None if state == "stopped" else stop_msg, "run": record, "unload": unload}
 
     def _public_stop_unload(self, wait_s=None):
         """Stop: unload through llama-swap, then confirm /running is empty before the run is called stopped."""

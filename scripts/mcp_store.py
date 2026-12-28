@@ -57,13 +57,13 @@ def _parse_timeout(value, default=DEFAULT_TIMEOUT_S):
     if value is None or value == "":
         return default
     if isinstance(value, bool):
-        raise ValueError("timeout must be a number of seconds between 1 and 600")
+        raise ValueError("Timeout must be a number of seconds between 1 and 600")
     try:
         t = float(value)
     except (TypeError, ValueError):
-        raise ValueError("timeout must be a number of seconds between 1 and 600")
+        raise ValueError("Timeout must be a number of seconds between 1 and 600")
     if not (1 <= t <= 600):
-        raise ValueError("timeout must be between 1 and 600 seconds")
+        raise ValueError("Timeout must be between 1 and 600 seconds")
     return int(t) if float(t).is_integer() else round(t, 1)
 
 
@@ -78,7 +78,7 @@ def _check_env_file_path(value, root):
         resolved = p.resolve()
         resolved.relative_to(Path(root).resolve())
     except Exception:
-        raise ValueError("env_file must stay inside the install folder (for example private/mcp.env)")
+        raise ValueError("The env file path must stay inside the install folder (for example private/mcp.env)")
     return str(text).replace("\\", "/")
 
 
@@ -181,25 +181,25 @@ class McpStore:
 
     def save_server(self, body, dry_run=False):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         sid_in = str(body.get("id") or "").strip().lower()
         existing = None
         if sid_in:
             if not SERVER_ID_RE.fullmatch(sid_in):
-                raise ValueError("server id must start with a letter and use lowercase letters, digits or dash (max 24)")
+                raise ValueError("Server ID must start with a letter and use lowercase letters, digits or dash (max 24)")
             existing = self.get_raw(sid_in)
         name = body.get("name")
         if name is None and existing:
             name = existing.get("name")
         if not isinstance(name, str) or not name.strip():
-            raise ValueError("server name is required")
+            raise ValueError("Server name is required")
         name = " ".join(name.split())
         if len(name) > 80:
-            raise ValueError("server name must be at most 80 characters")
+            raise ValueError("Server name must be at most 80 characters")
         transport = str(body.get("transport") if body.get("transport") is not None
                         else (existing or {}).get("transport") or "stdio").strip().lower()
         if transport not in TRANSPORTS:
-            raise ValueError("transport must be stdio or http")
+            raise ValueError("Transport must be stdio or http")
         command = str(body.get("command") if body.get("command") is not None
                       else (existing or {}).get("command") or "").strip()
         args_in = body.get("args") if body.get("args") is not None else (existing or {}).get("args")
@@ -210,21 +210,21 @@ class McpStore:
         elif args_in is None:
             args = []
         else:
-            raise ValueError("args must be a list of text values")
+            raise ValueError("Args must be a list of text values")
         if any("\n" in a or "\r" in a for a in args):
-            raise ValueError("args values must be one line each")
+            raise ValueError("Args values must be one line each")
         url = str(body.get("url") if body.get("url") is not None
                   else (existing or {}).get("url") or "").strip()
         if transport == "stdio":
             if not command:
-                raise ValueError("command is required for a stdio tool server")
+                raise ValueError("Command is required for a stdio tool server")
             if "\n" in command or "\r" in command:
-                raise ValueError("command must be one line")
+                raise ValueError("Command must be one line")
             url = ""
         else:
             parts = urlsplit(url)
             if parts.scheme not in ("http", "https") or not parts.hostname:
-                raise ValueError("url must start with http:// or https:// and name a host")
+                raise ValueError("URL must start with http:// or https:// and name a host")
             command, args = "", []
         old_env = dict((existing or {}).get("env") or {})
         env_in = body.get("env")
@@ -239,21 +239,21 @@ class McpStore:
                     if not line or line.startswith("#"):
                         continue
                     if "=" not in line:
-                        raise ValueError("each env line must look like KEY=VALUE")
+                        raise ValueError("Each env line must look like KEY=VALUE")
                     k, v = line.split("=", 1)
                     pairs[k.strip()] = v.strip()
                 env_in = pairs
             if not isinstance(env_in, dict):
-                raise ValueError("env must be an object of names to values")
+                raise ValueError("Env must be an object of names to values")
             for k, v in env_in.items():
                 key = str(k).strip()
                 if not key:
                     continue
                 if not ENV_KEY_RE.fullmatch(key):
-                    raise ValueError(f"env key {key!r} must use letters, digits and underscore only")
+                    raise ValueError(f"Env key {key!r} must use letters, digits and underscore only")
                 val = "" if v is None else str(v)
                 if "\n" in val or "\r" in val:
-                    raise ValueError("env values must be one line; use file:<path> to point at a private file")
+                    raise ValueError("Env values must be one line; use file:<path> to point at a private file")
                 if val == "" and key in old_env:
                     env[key] = old_env[key]
                 elif val != "":
@@ -277,9 +277,9 @@ class McpStore:
         else:
             sid = sid_in or slugify(name)
             if not SERVER_ID_RE.fullmatch(sid):
-                raise ValueError("server name must start with a letter and use letters, digits or dash for its id")
+                raise ValueError("Server name must start with a letter and use letters, digits or dash for its id")
             if self.get_raw(sid) is not None:
-                raise ValueError(f"a tool server with the id {sid!r} already exists; edit it or pick another name")
+                raise ValueError(f"A tool server with the ID {sid!r} already exists; edit it or pick another name")
         rec = {"id": sid, "name": name, "transport": transport,
                "command": command, "args": args, "url": url,
                "env": env, "env_file": env_file,
@@ -304,15 +304,15 @@ class McpStore:
 
     def delete_server(self, body):
         if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
+            raise ValueError("Request body must be a JSON object")
         sid = str(body.get("id") or "").strip().lower()
         if not SERVER_ID_RE.fullmatch(sid):
-            raise ValueError("server id is not valid")
+            raise ValueError("Server ID is not valid")
         with self._lock:
             rows = self._read()
             keep = [r for r in rows if r.get("id") != sid]
             if len(keep) == len(rows):
-                raise ValueError(f"tool server not found: {sid}")
+                raise ValueError(f"Tool server not found: {sid}")
             self._write({"servers": keep})
         self.log(f"mcp server deleted id={sid}")
         out = self.list_servers()
