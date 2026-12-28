@@ -36,12 +36,30 @@ FREEDIVE_ON_NOTE = ("FreeDive is on: Orchestrate delegates to agents and sub-age
 NEEDS_FREEDIVE_TEXT = "FreeDive is off. This PC tool step needs FreeDive on."
 
 
-def pick_agent(text):
+def pick_agent(text, agent_choices=None):
     low = str(text or "").lower()
+    choices = [c for c in (agent_choices or []) if isinstance(c, dict) and c.get("id")]
+    if choices:
+        ids = [str(c["id"]) for c in choices]
+        # A custom agent is picked by its own name or role words first.
+        for c in choices:
+            if str(c["id"]) in AGENT_KEYWORDS_IDS:
+                continue
+            for word in (str(c.get("name") or ""), str(c.get("role") or "")):
+                w = word.strip().lower()
+                if len(w) >= 3 and w in low:
+                    return str(c["id"])
+        for aid, words in AGENT_KEYWORDS:
+            if aid in ids and any(w in low for w in words):
+                return aid
+        return "brain" if "brain" in ids else ids[0]
     for aid, words in AGENT_KEYWORDS:
         if any(w in low for w in words):
             return aid
     return "brain"
+
+
+AGENT_KEYWORDS_IDS = tuple(a[0] for a in AGENT_KEYWORDS)
 
 
 def normalize_steps(raw, goal):
@@ -65,7 +83,7 @@ def normalize_steps(raw, goal):
     return steps
 
 
-def split_goal(goal, planner=None):
+def split_goal(goal, planner=None, agent_choices=None):
     """Split a goal into ordered steps. planner is a helper callable for tests."""
     text = str(goal or "").strip()
     if not text:
@@ -94,17 +112,22 @@ def split_goal(goal, planner=None):
             row["tool"] = step_text.split(":", 1)[1].strip().split()[0] if len(step_text.split(":", 1)[1].strip()) else ""
         else:
             row["kind"] = "agent"
-            row["agent"] = pick_agent(step_text)
+            row["agent"] = pick_agent(step_text, agent_choices)
+        if row.get("kind") == "agent" and agent_choices:
+            ids = [str(c.get("id")) for c in agent_choices if isinstance(c, dict) and c.get("id")]
+            if ids and row.get("agent") not in ids:
+                row["agent"] = pick_agent(step_text, agent_choices)
         out.append(row)
     return out
 
 
 class FreediveOrchestrator:
-    def __init__(self, bridge, agent_runner=None, tool_runner=None, planner=None, log=None):
+    def __init__(self, bridge, agent_runner=None, tool_runner=None, planner=None, log=None, agent_lister=None):
         self.bridge = bridge
         self.agent_runner = agent_runner
         self.tool_runner = tool_runner
         self.planner = planner
+        self.agent_lister = agent_lister
         self.log = log or (lambda _m: None)
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -138,7 +161,19 @@ class FreediveOrchestrator:
         if not goal:
             raise ValueError("goal is required")
         planner = self.planner if callable(self.planner) else None
-        steps = split_goal(goal, planner=planner)
+        choices = None
+        try:
+            raw_choices = self.agent_lister() if callable(self.agent_lister) else None
+            if isinstance(raw_choices, list) and raw_choices:
+                choices = raw_choices
+        except Exception:
+            choices = None
+        steps = split_goal(goal, planner=planner, agent_choices=choices)
+        if choices:
+            ids_now = [str(c["id"]) for c in choices]
+            for step in steps:
+                if (step.get("kind") or "agent") == "agent" and step.get("agent") not in ids_now:
+                    step["agent"] = pick_agent(step.get("text"), choices)
         # Pass 133: config/freedive.json maxTurns caps how many steps one task may take.
         max_turns = 0
         try:
@@ -157,8 +192,13 @@ class FreediveOrchestrator:
                              "model": "", "did": "stopped before it started", "status": "stopped"})
                 continue
             kind = step.get("kind") or "agent"
+            desired_agent = step.get("agent") or ("tool" if kind == "tool" else "brain")
+            if kind != "tool" and choices:
+                ids = [str(c["id"]) for c in choices]
+                if desired_agent not in ids:
+                    desired_agent = pick_agent(step.get("text"), choices)
             row = {"n": step["n"], "text": step["text"], "kind": kind,
-                   "agent": step.get("agent") or ("tool" if kind == "tool" else "brain"),
+                   "agent": desired_agent,
                    "model": "", "did": "", "status": "done"}
             if kind == "tool" and not freedive_on:
                 row["agent"] = "FreeDive tool"

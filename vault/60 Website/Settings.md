@@ -62,3 +62,8 @@ Settings > Models now has **Context limit per model** (`#model-context-list`) an
 
 - Settings has a new **Modes** page (`#page-modes`, `data-page-section="Modes"`) with the **Bubba Modes: model and context** editor (`#mode-model-list`, `#mode-model-note`). The editor was moved out of Settings > Models, which now keeps a one-line pointer to Settings > Modes. The same editor rows also appear on 03 Models, in the serving section and in the Chat and Coding mode rows, all on one store (`website/data/model-sources/mode-models.json`); see [[Bubba Modes and Stop]].
 - The serving section's advanced block (slot rows, runtime config view, port, API key, extras) is behind one closed small fold (`#fd-advanced`, "Advanced serving settings") whose open/closed state is saved under `website/data/serving-prefs.json` via `GET/POST /api/serving/prefs`; Start/Stop, served ids and the one-line state stay visible. Details: [[Models and Endpoints]].
+
+## Pass 141: agent list and templates
+
+- Agent management lives on 04 Agents: the list is now editable (Add agent, Delete with one short confirm, last agent refused) and the create screen offers the eight code templates as starting picks. The template list lives in the app code and is always available, so a deleted template can be restored from it. Details: [[Agent Hub]].
+- 01 Chat now uses the same compact composer layout as 03 Coding (Mode, Model, Reasoning and Send in the main row; the rest behind one closed More fold). Details: [[Chat Model Choice Votes Panels]]. Report: `GamePlan/141-agents-and-compact-chat.md`.

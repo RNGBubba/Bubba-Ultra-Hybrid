@@ -10591,7 +10591,7 @@ function renderAgentsList() {
   for (const a of (state.agents || [])) {
     const btn = el('button', {
       type: 'button', class: 'agents-row' + (a.id === state.agentSelected ? ' is-active' : ''),
-      role: 'listitem', 'aria-pressed': a.id === state.agentSelected ? 'true' : 'false'
+      'aria-pressed': a.id === state.agentSelected ? 'true' : 'false'
     });
     btn.append(
       el('span', { class: 'agents-row-top' },
@@ -10605,8 +10605,106 @@ function renderAgentsList() {
       renderAgentsList();
       renderAgentEditor();
     });
-    list.append(btn);
+    const del = el('button', {
+      type: 'button', class: 'agents-row-del', title: 'Delete ' + a.name,
+      'aria-label': 'Delete agent ' + a.name, 'data-agent-id': a.id
+    }, 'Delete');
+    del.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      askDeleteAgent(a);
+    });
+    list.append(el('div', { class: 'agents-row-wrap', role: 'listitem' }, btn, del));
   }
+}
+
+function fillAgentNewSelects() {
+  fillAgentModelSelect(document.getElementById('agents-new-model'), 'auto');
+  const reasonSel = document.getElementById('agents-new-reasoning');
+  if (!reasonSel) return;
+  const cur = reasonSel.value;
+  reasonSel.textContent = '';
+  for (const r of (state.agentReasoningChoices || ['auto', 'low', 'medium', 'high', 'ultra', 'bubba'])) {
+    reasonSel.append(el('option', { value: r }, r.charAt(0).toUpperCase() + r.slice(1)));
+  }
+  reasonSel.value = Array.from(reasonSel.options).some(o => o.value === cur) ? cur : 'medium';
+}
+
+function renderAgentTemplates() {
+  const box = document.getElementById('agents-template-picks');
+  if (!box) return;
+  box.textContent = '';
+  const tpls = state.agentTemplates || [];
+  const src = document.getElementById('agents-template-source');
+  if (src) src.textContent = state.templateSource || 'Templates live in the app code and are always available, even if you delete an agent.';
+  for (const t of tpls) {
+    const b = el('button', { type: 'button', class: 'agents-template-pick', 'data-template-id': t.id, title: 'Fill the form from the ' + t.name + ' template' }, t.name);
+    b.addEventListener('click', () => applyAgentTemplate(t));
+    box.append(b);
+  }
+}
+
+function applyAgentTemplate(t) {
+  if (!t) return;
+  const set = (id, v) => { const n = document.getElementById(id); if (n) n.value = v || ''; };
+  set('agents-new-name', t.name);
+  set('agents-new-role', t.role);
+  set('agents-new-job', t.job || '');
+  set('agents-new-text', t.text || '');
+  const modelSel = document.getElementById('agents-new-model');
+  if (modelSel) { fillAgentModelSelect(modelSel, t.model || 'auto'); }
+  const reasonSel = document.getElementById('agents-new-reasoning');
+  if (reasonSel) reasonSel.value = t.reasoning || 'medium';
+  for (const id of ['agents-new-memory', 'agents-new-jspace', 'agents-new-graph']) {
+    const c = document.getElementById(id);
+    if (c) c.checked = true;
+  }
+  const note = document.getElementById('agents-new-note');
+  if (note) note.textContent = 'Filled from the ' + t.name + ' template. Press Create agent to add it back.';
+}
+
+function openAgentCreate(show) {
+  const panel = document.getElementById('agents-create');
+  if (!panel) return;
+  panel.hidden = show === false;
+  if (show !== false) {
+    fillAgentNewSelects();
+    renderAgentTemplates();
+    const n = document.getElementById('agents-new-note');
+    if (n) n.textContent = '';
+    const name = document.getElementById('agents-new-name');
+    if (name) { try { name.focus(); } catch (e) { /* optional */ } }
+  }
+}
+
+function askDeleteAgent(a) {
+  const count = (state.agents || []).length;
+  let text = 'Delete ' + a.name + ' from the agents list? Its memory store stays, and its saved chat files stay.';
+  if (count <= 1) {
+    text += ' Warning: this is the last agent. Orchestrate and delegation need at least one agent, so the list cannot be empty. Delete will be refused.';
+  } else if (count === 2) {
+    text += ' Warning: only one agent will stay, and orchestrate needs at least one agent.';
+  }
+  cwOpenConfirm({
+    title: 'Delete agent ' + a.name + '?',
+    text,
+    okLabel: 'Delete agent',
+    onOk: async () => {
+      try {
+        const res = await fetchJson('/api/agents/delete', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id })
+        });
+        state.agents = res.agents || [];
+        applyAgentListMeta(res);
+        if (state.agentSelected === a.id) state.agentSelected = state.agents.length ? state.agents[0].id : null;
+        renderAgentsList();
+        renderAgentEditor();
+        fillAgentPickers();
+        loadAgentRun();
+        agentNote(res.note || ('Deleted ' + a.name + '. Its memory store and chat files were kept.'));
+        showToast('Agent deleted. Its memory store and chat files were kept.');
+      } catch (e) { agentNote(e.message || 'Delete failed', true); }
+    }
+  });
 }
 
 function renderAgentEditor() {
@@ -10777,6 +10875,54 @@ function initAgents() {
       loadAgentRun();
     } catch (e) { agentNote(e.message || 'Save failed', true); }
   });
+  const addBtn = document.getElementById('agents-add');
+  if (addBtn) addBtn.addEventListener('click', () => openAgentCreate(true));
+  const cancelBtn = document.getElementById('agents-new-cancel');
+  if (cancelBtn) cancelBtn.addEventListener('click', () => openAgentCreate(false));
+  const newModelSel = document.getElementById('agents-new-model');
+  if (newModelSel) newModelSel.addEventListener('change', () => {
+    if (newModelSel.value === ADD_MODEL_VALUE) {
+      newModelSel.value = newModelSel.dataset.prev || 'auto';
+      openModelAddPopup('agents');
+    }
+  });
+  const createBtn = document.getElementById('agents-new-save');
+  if (createBtn) createBtn.addEventListener('click', async () => {
+    const val = (id) => String(((document.getElementById(id) || {}).value) || '').trim();
+    const body = {
+      name: val('agents-new-name'),
+      role: val('agents-new-role'),
+      job: val('agents-new-job'),
+      model: (document.getElementById('agents-new-model') || {}).value || 'auto',
+      reasoning: (document.getElementById('agents-new-reasoning') || {}).value || 'medium',
+      text: val('agents-new-text'),
+      memory: !!((document.getElementById('agents-new-memory') || {}).checked),
+      jspace: !!((document.getElementById('agents-new-jspace') || {}).checked),
+      graph: !!((document.getElementById('agents-new-graph') || {}).checked)
+    };
+    const note = document.getElementById('agents-new-note');
+    if (!body.name || !body.role) {
+      if (note) { note.textContent = 'Name and role are required.'; note.className = 'agents-note is-error'; }
+      return;
+    }
+    try {
+      const res = await fetchJson('/api/agents/add', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      state.agents = res.agents || [];
+      applyAgentListMeta(res);
+      if (res.agent && res.agent.id) state.agentSelected = res.agent.id;
+      openAgentCreate(false);
+      renderAgentsList();
+      renderAgentEditor();
+      fillAgentPickers();
+      loadAgentRun();
+      agentNote(res.note || 'Agent added.');
+      showToast('Agent added.');
+    } catch (e) {
+      if (note) { note.textContent = e.message || 'Could not add the agent'; note.className = 'agents-note is-error'; }
+    }
+  });
   const reset = document.getElementById('agents-reset');
   if (reset) reset.addEventListener('click', () => {
     const a = agentById(state.agentSelected);
@@ -10925,8 +11071,11 @@ async function loadAgents() {
     state.agentModels = res.models || { local: [], endpoints: [] };
     state.agentReasoningChoices = res.reasoning_choices || state.agentReasoningChoices;
     state.rolePresets = Array.isArray(res.role_presets) ? res.role_presets : state.rolePresets;
+    state.agentTemplates = Array.isArray(res.templates) ? res.templates : (state.agentTemplates || []);
+    state.templateSource = res.template_source || state.templateSource || '';
     state.agentConcurrency = res.concurrency || state.agentConcurrency;
     fillAgentRoleList();
+    renderAgentTemplates();
     try { const lim = await fetchJson('/api/limits'); state.agentLimits = lim.limits || {}; } catch (e) { /* optional */ }
     state.agentsLoaded = true;
     if (!state.agentSelected || !state.agents.some(a => a.id === state.agentSelected)) {
@@ -10936,6 +11085,7 @@ async function loadAgents() {
     renderAgentsList();
     fillAgentPickers();
     renderAgentEditor();
+    if (!document.getElementById('agents-create') || document.getElementById('agents-create').hidden) renderAgentTemplates();
   } catch (e) {
     const sum = document.getElementById('agents-summary');
     if (sum) sum.textContent = 'Could not read the Agent Hub: ' + (e.message || 'error');

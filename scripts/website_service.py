@@ -2168,7 +2168,8 @@ class WebsiteService:
             probe=self._resource_snapshot, log=self.log)
         self.orchestrator = fo.FreediveOrchestrator(
             self.freedive, agent_runner=self._orchestrator_agent,
-            tool_runner=self._orchestrator_tool, log=self.log)
+            tool_runner=self._orchestrator_tool, log=self.log,
+            agent_lister=self._agent_choices)
 
     def _resource_snapshot(self):
         if callable(self._resource_probe):
@@ -2312,10 +2313,20 @@ class WebsiteService:
                                tab=tab)
         return self.limit_store.save_state(tab, chat_id or ident, state)
 
+    def _agent_choices(self):
+        """The agents list itself, for orchestration and delegation picks."""
+        try:
+            rows = self.agents.list_agents().get("agents") or []
+            return [{"id": a["id"], "name": a.get("name") or a["id"], "role": a.get("role") or ""}
+                    for a in rows]
+        except Exception:
+            return []
+
     def _orchestrator_agent(self, step):
-        aid = str(step.get("agent") or "brain").strip().lower()
-        if aid not in ah.AGENT_IDS:
-            aid = "brain"
+        aid = str(step.get("agent") or "").strip().lower()
+        if not aid or not self.agents.exists(aid):
+            ids = self.agents.ids()
+            aid = "brain" if "brain" in ids else (ids[0] if ids else "brain")
         body = {"agent_id": aid, "message": step.get("text") or "",
                 "tool": "auto", "acceptance": "ask", "orchestrated": True}
         project_id = str(getattr(self, "_orchestrator_project", "") or "")
@@ -7364,12 +7375,60 @@ class WebsiteService:
         out["orchestrator"] = self.orchestrator.state_public()
         return out
 
+    def add_agent(self, body):
+        """Create a new agent from the create screen (or a template pick)."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        model = body.get("model")
+        if model is not None:
+            if not isinstance(model, str) or not model.strip():
+                raise ValueError("model pick is required")
+            self._resolve_model_choice(model.strip())
+        reasoning = body.get("reasoning")
+        if reasoning is not None:
+            if not isinstance(reasoning, str) or reasoning.strip().lower() not in ah.REASONING_CHOICES:
+                raise ValueError("reasoning must be one of: " + ", ".join(ah.REASONING_CHOICES))
+        text = body.get("text")
+        if text is not None and not isinstance(text, str):
+            raise ValueError("agents.md text must be text")
+        options = {"memory": body.get("memory", True) is not False,
+                   "jspace": body.get("jspace", True) is not False,
+                   "graph": body.get("graph", True) is not False}
+        created = self.agents.create(name=body.get("name"), role=body.get("role"), job=body.get("job"),
+                                     model=model, reasoning=reasoning, text=text, options=options)
+        self.log(f"agent added id={created.get('id')} name={created.get('name')} role={created.get('role')}")
+        out = self.list_agents()
+        out["agent"] = created
+        out["note"] = "Added " + created.get("name", created.get("id", "the agent")) + "."
+        return out
+
+    def delete_agent(self, body):
+        """Remove one agent from the list; its memory store and chat files stay."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        aid = str(body.get("id") or body.get("agent_id") or "").strip()
+        before = self.agents.get(aid) or {}
+        res = self.agents.delete(aid)
+        try:
+            cur = self.concurrency.reload()
+            per = dict(cur.get("perAgent") or {})
+            if aid in per:
+                per.pop(aid, None)
+                self.settings.save_setting({"id": "concurrency.json::perAgent", "value": per})
+        except Exception:
+            pass
+        self.log(f"agent deleted id={aid}")
+        out = self.list_agents()
+        out["deleted"] = aid
+        out["note"] = (f"Deleted {before.get('name') or aid}. Its memory store and chat files were kept.")
+        return out
+
     def save_agent(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         aid = str(body.get("id") or body.get("agent_id") or "").strip()
-        if aid not in ah.AGENT_IDS:
-            raise ValueError("agent id must be one of: " + ", ".join(ah.AGENT_IDS))
+        if not self.agents.exists(aid):
+            raise ValueError(f"unknown agent: {aid!r}")
         model = body.get("model")
         if model is not None:
             if not isinstance(model, str) or not model.strip():
@@ -7418,8 +7477,8 @@ class WebsiteService:
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         aid = str(body.get("id") or body.get("agent_id") or "").strip()
-        if aid not in ah.AGENT_IDS:
-            raise ValueError("agent id must be one of: " + ", ".join(ah.AGENT_IDS))
+        if not self.agents.exists(aid):
+            raise ValueError(f"unknown agent: {aid!r}")
         restored = self.agents.reset(aid)
         self.log(f"agent reset id={aid}")
         out = self.list_agents()
@@ -7453,8 +7512,8 @@ class WebsiteService:
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         aid = str(body.get("agent_id") or body.get("id") or "").strip()
-        if aid not in ah.AGENT_IDS:
-            raise ValueError("agent id must be one of: " + ", ".join(ah.AGENT_IDS))
+        if not ah.valid_agent_id(aid):
+            raise ValueError("agent id must be letters, numbers and underscores")
         agent = self.agents.get(aid) if self.agents.available() else None
         req = {k: v for k, v in body.items() if k not in ("agent_id",)}
         raw_cid = body.get("chat_id")
@@ -8474,6 +8533,7 @@ def make_handler(service):
                                       "/api/context-limits", "/api/context-limits/scan",
                                       "/api/context-limits/save", "/api/model-modes/save",
                                       "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
+                                      "/api/agents/add", "/api/agents/delete",
                                       "/api/themes", "/api/themes/read", "/api/themes/active", "/api/themes/save",
                                       "/api/themes/duplicate", "/api/themes/rename", "/api/themes/delete",
                                       "/api/themes/active", "/api/themes/import",
@@ -8836,6 +8896,12 @@ def make_handler(service):
                     res = service.serving_prefs_save(body)
                     code = res.pop("http_status", 200 if res.get("ok") else 400)
                     self._send_json(code, res, action=action)
+                elif path == "/api/agents/add":
+                    action = "agents_add"
+                    self._send_json(200, service.add_agent(body), action=action)
+                elif path == "/api/agents/delete":
+                    action = "agents_delete"
+                    self._send_json(200, service.delete_agent(body), action=action)
                 elif path == "/api/agents/reset":
                     action = "agents_reset"
                     self._send_json(200, service.reset_agent(body), action=action)

@@ -445,7 +445,7 @@ def main():
         models_end = html.find("</section>", models_at)
         models_html = html[models_at:models_end] if models_at >= 0 else ""
         ck(checks, "composer_row_chat_markers",
-           all(x in chat_html for x in ('id="chat-form"', 'class="composer-row"', 'id="chat-model"',
+           all(x in chat_html for x in ('id="chat-form"', 'id="chat-main-row"', 'id="chat-more"', 'id="chat-model"',
                                         'id="chat-reasoning"', 'id="chat-project"', 'id="chat-tool"',
                                         'id="chat-cmd-menu"', 'id="chat-cmd-edit"', 'id="chat-cmd-edit-toggle"',
                                         'id="chat-cmd-name"', 'id="chat-cmd-hint"', 'id="chat-cmd-instructions"',

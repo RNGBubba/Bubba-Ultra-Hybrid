@@ -199,7 +199,8 @@
               </div>
             </div>
             <div id="chat-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
-            <div class="composer-mode-row" role="group" aria-label="Mode">
+            <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
+            <div id="chat-main-row" class="composer-controls chat-main-row" role="group" aria-label="Chat mode, model, reasoning and send">
               <label class="composer-pick composer-mode" for="chat-mode"><span>Mode</span>
                 <select id="chat-mode" aria-label="Mode">
                   <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
@@ -210,64 +211,70 @@
                   <option value="off">Off · no mode rules; your model and reasoning picks are used as they are</option>
                 </select>
               </label>
-              <span id="chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
-              <details id="chat-mode-edit" class="mode-edit"><summary>Mode model and context</summary><div id="chat-mode-edit-list" class="mode-model-list"></div></details>
+              <label class="composer-pick" for="chat-model"><span>Model</span>
+                <select id="chat-model" aria-label="Model"><option value="auto" selected>Auto</option></select>
+              </label>
+              <label class="composer-pick" for="chat-reasoning"><span>Reasoning</span>
+                <select id="chat-reasoning" aria-label="Reasoning">
+                  <option value="auto" selected>Auto</option>
+                </select>
+              </label>
+              <button id="chat-send" class="btn btn-primary send-btn chat-send" type="submit">
+                <span>Send</span>
+                <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+              </button>
             </div>
-            <div class="composer-row">
-              <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
-              <div class="composer-controls" role="group" aria-label="Composer options">
-                <label class="composer-pick" for="chat-model"><span>Model</span>
-                  <select id="chat-model" aria-label="Model"><option value="auto" selected>Auto</option></select>
-                </label>
-                <span id="chat-model-fit" class="fit-pill" role="status" hidden></span>
-                <label class="composer-pick" for="chat-reasoning"><span>Reasoning</span>
-                  <select id="chat-reasoning" aria-label="Reasoning">
-                    <option value="auto" selected>Auto</option>
-                  </select>
-                </label>
+            <details id="chat-more" class="cw-more">
+              <summary>More</summary>
+              <div id="chat-more-body" class="cw-more-body">
+                <div class="cw-more-grid">
+                  <label class="composer-pick" for="chat-agent"><span>Agent</span>
+                    <select id="chat-agent" aria-label="Agent"><option value="">None</option></select>
+                  </label>
+                  <label class="composer-pick" for="chat-tool"><span>Tools</span>
+                    <select id="chat-tool" aria-label="Tools">
+                      <option value="auto" selected>Auto · what it needs</option>
+                      <option value="all">All · memory + J-Space + graph</option>
+                      <option value="memory">Memory · recall + save facts</option>
+                      <option value="jspace">J-Space · saved steps</option>
+                      <option value="graph">Graph · linked notes</option>
+                      <option value="none">No tools · plain chat</option>
+                    </select>
+                  </label>
+                  <label class="composer-pick" for="chat-project"><span>Project</span>
+                    <select id="chat-project" aria-label="Project"><option value="">None</option></select>
+                  </label>
+                  <label class="composer-pick" for="chat-acceptance"><span>Approval</span>
+                    <select id="chat-acceptance" aria-label="Project file approval mode">
+                      <option value="ask" selected>Approval needed every time</option>
+                      <option value="ask_once">Approval once per action type</option>
+                      <option value="auto">Autonomous (auto approval)</option>
+                    </select>
+                  </label>
+                  <label class="composer-pick composer-limit" for="chat-token-limit"><span>Token limit</span><input id="chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
+                </div>
+                <span id="chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
                 <span id="chat-reasoning-note" class="composer-hint composer-reasoning-note" role="status" hidden></span>
-                <label class="composer-pick" for="chat-project"><span>Project</span>
-                  <select id="chat-project" aria-label="Project"><option value="">None</option></select>
-                </label>
-                <label class="composer-pick" for="chat-acceptance"><span>Approval</span>
-                  <select id="chat-acceptance" aria-label="Project file approval mode">
-                    <option value="ask" selected>Approval needed every time</option>
-                    <option value="ask_once">Approval once per action type</option>
-                    <option value="auto">Autonomous (auto approval)</option>
-                  </select>
-                </label>
-                <label class="composer-pick" for="chat-agent"><span>Agent</span>
-                  <select id="chat-agent" aria-label="Agent"><option value="">None</option></select>
-                </label>
-                <label class="composer-pick" for="chat-tool"><span>Tools</span>
-                  <select id="chat-tool" aria-label="Tools">
-                    <option value="auto" selected>Auto · what it needs</option>
-                    <option value="all">All · memory + J-Space + graph</option>
-                    <option value="memory">Memory · recall + save facts</option>
-                    <option value="jspace">J-Space · saved steps</option>
-                    <option value="graph">Graph · linked notes</option>
-                    <option value="none">No tools · plain chat</option>
-                  </select>
-                </label>
-                <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
-                <button id="chat-orchestrate" class="fd-toggle is-on" type="button" title="Orchestrate: the project manager that directs the other agents. Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).">Orchestrate</button>
-                <span id="chat-orchestrate-why" class="orchestrate-why" role="status">With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps). <button id="chat-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
-                <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
-                <button id="chat-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
-                <button id="chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
-                <button id="chat-send" class="btn btn-primary send-btn" type="submit">
-                  <span>Send</span>
-                  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-                </button>
+                <details id="chat-mode-edit" class="mode-edit"><summary>Mode model and context</summary><div id="chat-mode-edit-list" class="mode-model-list"></div></details>
+                <span id="chat-model-fit" class="fit-pill" role="status" hidden></span>
+                <span id="chat-skills-picked" class="composer-skills" role="status" aria-label="Skills on the next message" hidden></span>
+                <div class="composer-meta-row">
+                  <p id="chat-model-note" class="composer-note">Auto picks one model for this chat, then keeps it.</p>
+                  <button id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again</button>
+                </div>
+                <div class="cw-more-row">
+                  <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
+                  <button id="chat-orchestrate" class="fd-toggle is-on" type="button" title="Orchestrate: the project manager that directs the other agents. Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).">Orchestrate</button>
+                  <span id="chat-orchestrate-why" class="orchestrate-why" role="status">With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps). <button id="chat-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
+                </div>
+                <div class="cw-more-row">
+                  <button id="chat-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="chat-cmd-edit">Edit commands</button>
+                  <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
+                  <button id="chat-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
+                  <button id="chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
+                </div>
               </div>
-            </div>
-            <div class="composer-meta-row">
-              <span id="chat-skills-picked" class="composer-skills" role="status" aria-label="Skills on the next message" hidden></span>
-              <label class="composer-pick composer-limit" for="chat-token-limit"><span>Token limit</span><input id="chat-token-limit" class="limit-input" type="number" min="1" step="1" placeholder="Off" aria-label="Token limit for this chat"></label>
-              <p id="chat-model-note" class="composer-note">Auto picks one model for this chat, then keeps it.</p>
-              <button id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again</button>
-              <button id="chat-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="chat-cmd-edit">Edit commands</button>
-            </div>
+            </details>
           </form>
         </div>
       </div>
@@ -889,10 +896,40 @@
         <div id="agents-summary" class="summary-strip">Reading the Agent Hub...</div>
         <div class="agents-layout">
           <aside class="ledger-card agents-list-card" aria-label="Agent list">
-            <div class="card-head"><span class="card-no">A</span><h3>Agents</h3><span id="agents-template-count" class="card-note"></span></div>
+            <div class="card-head"><span class="card-no">A</span><h3>Agents</h3><span id="agents-template-count" class="card-note"></span><button id="agents-add" class="btn btn-ghost btn-xs" type="button">Add agent</button></div>
             <div id="agents-list" class="agents-list" role="list"></div>
           </aside>
           <div class="agents-work">
+            <div id="agents-create" class="ledger-card agents-editor agents-create" hidden>
+              <div class="agents-editor-head">
+                <div><h3>Create an agent</h3><p class="agents-role">Start from a template or fill the form.</p></div>
+              </div>
+              <div class="agents-templates">
+                <div class="agents-templates-head"><strong>Start from a template</strong><span id="agents-template-source" class="card-note">Templates live in the app code and are always available, even if you delete an agent.</span></div>
+                <div id="agents-template-picks" class="agents-template-picks" role="group" aria-label="Template agents"></div>
+              </div>
+              <div class="agents-fields">
+                <label for="agents-new-name">Name<input id="agents-new-name" type="text" maxlength="80" spellcheck="false" autocomplete="off" placeholder="e.g. Field Helper"></label>
+                <label for="agents-new-role">Role<input id="agents-new-role" type="text" list="agents-role-list" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Pick a role or type your own"></label>
+                <label for="agents-new-job">Job<input id="agents-new-job" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="What this agent does"></label>
+                <div class="agents-model-field">
+                  <label for="agents-new-model">Default model<select id="agents-new-model" aria-label="Default model for the new agent"></select></label>
+                </div>
+                <label for="agents-new-reasoning">Default reasoning<select id="agents-new-reasoning" aria-label="Default reasoning for the new agent"></select></label>
+              </div>
+              <div class="agents-options-row" role="group" aria-label="Agent options">
+                <label><input id="agents-new-memory" type="checkbox" checked> Memory guidance</label>
+                <label><input id="agents-new-jspace" type="checkbox" checked> J-Space guidance</label>
+                <label><input id="agents-new-graph" type="checkbox" checked> Graph guidance</label>
+              </div>
+              <label class="agents-text-label" for="agents-new-text">agents.md style instructions<small>Leave empty to build the template from the role, job and options.</small></label>
+              <textarea id="agents-new-text" class="agents-text" rows="8" spellcheck="false"></textarea>
+              <div class="agents-actions">
+                <button id="agents-new-save" class="btn btn-primary btn-sm" type="button">Create agent</button>
+                <button id="agents-new-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+                <span id="agents-new-note" class="agents-note" role="status"></span>
+              </div>
+            </div>
             <div class="ledger-card agents-editor">
               <div class="agents-editor-head">
                 <div><h3 id="agents-name">Pick an agent</h3><p id="agents-role" class="agents-role"></p></div>

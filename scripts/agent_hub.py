@@ -17,6 +17,8 @@ The Agent Hub tab shows a small "!" badge while any agent is still template text
 """
 import json
 import os
+import re
+import shutil
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -396,6 +398,48 @@ def role_presets_public():
     return [{"name": n, "text": role_template(n)} for n in ROLE_PRESET_NAMES]
 
 
+ID_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+
+
+def valid_agent_id(aid):
+    """True when the id is a safe agent folder name."""
+    return bool(ID_RE.match(str(aid or "")))
+
+
+def _slug(text):
+    s = re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")
+    return s[:40] or "agent"
+
+
+def custom_text(name, role, job, options=None):
+    """agents.md text for a created agent; guidance lines follow the options."""
+    opts = options if isinstance(options, dict) else {}
+    head = f"# {name}\n\nRole: {role}\n\n## Job\n\n{(job or '').strip()}\n\n"
+    lines = []
+    for line in GENERAL_GUIDANCE.splitlines():
+        if not line.strip() or line.startswith("## "):
+            continue
+        if line.startswith("- Memory") and not opts.get("memory", True):
+            continue
+        if line.startswith("- Use J-Space") and not opts.get("jspace", True):
+            continue
+        if line.startswith("- Use the graph") and not opts.get("graph", True):
+            continue
+        lines.append(line)
+    return head + "## Working with memory, J-Space, the graph and extras\n\n" + "\n".join(lines) + "\n"
+
+
+def agent_templates():
+    """Template agents that live in code and are always available as starting picks."""
+    out = []
+    for aid, name, role, tier in AGENT_DEFS:
+        preset = ROLE_PRESETS.get(role) or {}
+        out.append({"id": aid, "name": name, "role": role, "reasoning": tier, "model": "auto",
+                    "job": preset.get("job", ""), "text": template_text(aid, role),
+                    "source": "code"})
+    return out
+
+
 def default_config():
     return {"default_reasoning": DEFAULT_REASONING, "fallback_model": "auto"}
 
@@ -422,13 +466,14 @@ class AgentHub:
         self.defaults = defaults or default_config()
         self.log = log or (lambda _msg: None)
         self._lock = threading.Lock()
+        self._marker = self.base / ".seeded"
         try:
             self.ensure()
         except Exception as e:
             self.log(f"agent hub seed error: {type(e).__name__}: {e}")
 
     def dir_for(self, aid):
-        if aid not in AGENT_IDS:
+        if not valid_agent_id(aid):
             raise ValueError(f"unknown agent: {aid!r}")
         return self.base / aid
 
@@ -438,8 +483,37 @@ class AgentHub:
     def meta_path(self, aid):
         return self.dir_for(aid) / "agents.json"
 
+    def ids(self):
+        """Agent ids on disk, in list order: shipped presets first, then added ones."""
+        if not self.base.is_dir():
+            return []
+        present = []
+        for d in self.base.iterdir():
+            if not d.is_dir() or not valid_agent_id(d.name):
+                continue
+            md = d / "agents.md"
+            if not md.is_file():
+                continue
+            try:
+                if md.read_text(encoding="utf-8").strip():
+                    present.append(d.name)
+            except Exception:
+                continue
+        return [a for a in AGENT_IDS if a in present] + sorted(a for a in present if a not in AGENT_DEFAULTS)
+
+    def exists(self, aid):
+        aid = str(aid or "").strip()
+        return aid in self.ids()
+
+    def _default_meta(self, aid):
+        if aid in AGENT_DEFAULTS:
+            return dict(AGENT_DEFAULTS[aid])
+        name = " ".join(w.capitalize() for w in aid.replace("custom_", "").split("_") if w) or "Agent"
+        return {"id": aid, "name": name, "role": name, "reasoning": self.defaults.get("default_reasoning", DEFAULT_REASONING),
+                "model": self.defaults.get("fallback_model", "auto"), "job": "", "options": {}}
+
     def _read_meta(self, aid):
-        meta = dict(AGENT_DEFAULTS[aid])
+        meta = self._default_meta(aid)
         path = self.meta_path(aid)
         if path.is_file():
             try:
@@ -448,9 +522,13 @@ class AgentHub:
                     for k in ("name", "role", "model", "reasoning"):
                         if isinstance(data.get(k), str) and data[k].strip():
                             meta[k] = data[k].strip()
+                    if isinstance(data.get("job"), str):
+                        meta["job"] = data["job"]
+                    if isinstance(data.get("options"), dict):
+                        meta["options"] = data["options"]
             except Exception:
                 pass
-        meta["role"] = normalize_role(meta.get("role"), AGENT_DEFAULTS[aid]["role"])
+        meta["role"] = normalize_role(meta.get("role"), self._default_meta(aid).get("role", ""))
         return meta
 
     def _write_meta(self, aid, meta):
@@ -460,11 +538,21 @@ class AgentHub:
         tmp.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(tmp, path)
 
+    def _template_for(self, aid, meta):
+        if aid in AGENT_DEFAULTS:
+            return template_text(aid, meta.get("role"))
+        return custom_text(meta.get("name") or aid, meta.get("role") or "Agent",
+                           meta.get("job") or "", meta.get("options"))
+
     def ensure(self):
-        """Seed all eight agents from templates when missing or empty."""
+        """Seed the eight preset agents on first run; later starts keep deletions."""
         with self._lock:
+            self.base.mkdir(parents=True, exist_ok=True)
+            first_seed = not self._marker.is_file()
             for aid in AGENT_IDS:
                 d = self.dir_for(aid)
+                if not first_seed and not d.is_dir():
+                    continue
                 d.mkdir(parents=True, exist_ok=True)
                 md = self.md_path(aid)
                 meta = self._read_meta(aid)
@@ -480,24 +568,17 @@ class AgentHub:
                 if not meta.get("model"):
                     meta["model"] = self.defaults.get("fallback_model", "auto")
                 self._write_meta(aid, meta)
+            if first_seed:
+                self._marker.write_text("seeded\n", encoding="utf-8")
         return True
 
     def available(self):
         """True when the hub holds at least one usable agent file."""
-        if not self.base.is_dir():
-            return False
-        for aid in AGENT_IDS:
-            md = self.md_path(aid)
-            if md.is_file():
-                try:
-                    if md.read_text(encoding="utf-8").strip():
-                        return True
-                except Exception:
-                    continue
-        return False
+        return bool(self.ids())
 
     def get(self, aid):
-        if aid not in AGENT_IDS:
+        aid = str(aid or "").strip()
+        if not valid_agent_id(aid):
             return None
         md = self.md_path(aid)
         if not md.is_file():
@@ -509,31 +590,34 @@ class AgentHub:
         if not text.strip():
             return None
         meta = self._read_meta(aid)
-        role = meta.get("role") or AGENT_DEFAULTS[aid]["role"]
+        defaults = self._default_meta(aid)
+        role = meta.get("role") or defaults.get("role") or ""
         job = ""
         for line in text.splitlines():
             s = line.strip()
             if s and not s.startswith("#") and not s.startswith("Role:"):
                 job = s
                 break
-        tmpl = template_text(aid, role)
+        tmpl = self._template_for(aid, meta)
         return {
             "id": aid,
-            "name": meta.get("name") or AGENT_DEFAULTS[aid]["name"],
+            "name": meta.get("name") or defaults.get("name") or aid,
             "role": role,
             "role_preset": role in ROLE_PRESETS,
             "model": meta.get("model") or "auto",
             "reasoning": meta.get("reasoning") or DEFAULT_REASONING,
-            "job": job,
+            "job": meta.get("job") or job,
             "text": text,
             "template_text": tmpl,
             "is_template": text.strip() == tmpl.strip(),
+            "custom": aid not in AGENT_DEFAULTS,
+            "options": meta.get("options") if isinstance(meta.get("options"), dict) else {},
             "md_file": str(md),
             "meta_file": str(self.meta_path(aid)),
         }
 
     def list_agents(self):
-        rows = [a for a in (self.get(aid) for aid in AGENT_IDS) if a is not None]
+        rows = [a for a in (self.get(aid) for aid in self.ids()) if a is not None]
         template_ids = [a["id"] for a in rows if a["is_template"]]
         return {
             "ok": True,
@@ -545,12 +629,76 @@ class AgentHub:
             "default_reasoning": self.defaults.get("default_reasoning", DEFAULT_REASONING),
             "role_presets": role_presets_public(),
             "role_names": list(ROLE_PRESET_NAMES),
+            "templates": agent_templates(),
+            "template_source": "Templates live in the app code and are always available, even if you delete an agent.",
         }
+
+    def create(self, name=None, role=None, job=None, model=None, reasoning=None, text=None, options=None):
+        name = str(name or "").strip()
+        role = str(role or "").strip()
+        if not name:
+            raise ValueError("name is required")
+        if len(name) > 80:
+            raise ValueError("name must be at most 80 characters")
+        if any(ch in name for ch in "<>\r\n"):
+            raise ValueError("name must be plain text on one line")
+        if not role:
+            raise ValueError("role is required")
+        if len(role) > 80:
+            raise ValueError("role must be at most 80 characters")
+        if any(ch in role for ch in "<>\r\n"):
+            raise ValueError("role must be plain text on one line")
+        m = str(model if model is not None else "auto").strip() or "auto"
+        r = str(reasoning if reasoning is not None else self.defaults.get("default_reasoning", DEFAULT_REASONING)).strip().lower()
+        if r not in REASONING_CHOICES:
+            raise ValueError("reasoning must be one of: " + ", ".join(REASONING_CHOICES))
+        opts = options if isinstance(options, dict) else {}
+        opts = {"memory": bool(opts.get("memory", True)), "jspace": bool(opts.get("jspace", True)),
+                "graph": bool(opts.get("graph", True))}
+        job_clean = str(job or "").strip()
+        text_clean = str(text or "").strip()
+        if len(text_clean) > 40000:
+            raise ValueError("agents.md text must be at most 40000 characters")
+        with self._lock:
+            base_slug = "custom_" + _slug(name)
+            taken = set(self.ids())
+            if self.base.is_dir():
+                taken |= {p.name for p in self.base.iterdir()}
+            aid = base_slug
+            n = 2
+            while aid in taken:
+                aid = f"{base_slug}_{n}"
+                n += 1
+            if not text_clean:
+                if not job_clean:
+                    job_clean = "Do the job that fits the role name above and nothing outside it."
+                text_clean = custom_text(name, role, job_clean, opts)
+            md = self.base / aid / "agents.md"
+            md.parent.mkdir(parents=True, exist_ok=True)
+            md.write_text(text_clean, encoding="utf-8")
+            meta = {"id": aid, "name": name, "role": normalize_role(role, role), "model": m,
+                    "reasoning": r, "job": job_clean, "options": opts,
+                    "created": datetime.now().astimezone().isoformat(timespec="seconds")}
+            self._write_meta(aid, meta)
+            if not self._marker.is_file():
+                self._marker.write_text("seeded\n", encoding="utf-8")
+        return self.get(aid)
+
+    def delete(self, aid):
+        aid = str(aid or "").strip()
+        with self._lock:
+            ids = self.ids()
+            if aid not in ids:
+                raise ValueError(f"unknown agent: {aid!r}")
+            if len(ids) <= 1:
+                raise ValueError("The last agent cannot be deleted. Orchestrate and delegation need at least one agent, so the list cannot be empty. Add another agent first.")
+            shutil.rmtree(self.base / aid)
+        return {"deleted": aid, "remaining": self.ids()}
 
     def save(self, aid, model=None, reasoning=None, text=None, role=None):
         aid = str(aid or "").strip()
-        if aid not in AGENT_IDS:
-            raise ValueError("agent id must be one of: " + ", ".join(AGENT_IDS))
+        if not self.exists(aid):
+            raise ValueError(f"unknown agent: {aid!r}")
         with self._lock:
             meta = self._read_meta(aid)
             if model is not None:
@@ -585,16 +733,23 @@ class AgentHub:
 
     def reset(self, aid):
         aid = str(aid or "").strip()
-        if aid not in AGENT_IDS:
-            raise ValueError("agent id must be one of: " + ", ".join(AGENT_IDS))
+        if not self.exists(aid):
+            raise ValueError(f"unknown agent: {aid!r}")
         with self._lock:
-            default_role = AGENT_DEFAULTS[aid]["role"]
-            md = self.md_path(aid)
-            md.parent.mkdir(parents=True, exist_ok=True)
-            md.write_text(template_text(aid, default_role), encoding="utf-8")
-            meta = dict(AGENT_DEFAULTS[aid])
-            meta["reasoning"] = self.defaults.get("default_reasoning", DEFAULT_REASONING)
-            meta["model"] = self.defaults.get("fallback_model", "auto")
+            meta = self._read_meta(aid)
+            if aid in AGENT_DEFAULTS:
+                default_role = AGENT_DEFAULTS[aid]["role"]
+                md = self.md_path(aid)
+                md.parent.mkdir(parents=True, exist_ok=True)
+                md.write_text(template_text(aid, default_role), encoding="utf-8")
+                meta = dict(AGENT_DEFAULTS[aid])
+                meta["reasoning"] = self.defaults.get("default_reasoning", DEFAULT_REASONING)
+                meta["model"] = self.defaults.get("fallback_model", "auto")
+            else:
+                md = self.md_path(aid)
+                md.write_text(self._template_for(aid, meta), encoding="utf-8")
+                meta["reasoning"] = self.defaults.get("default_reasoning", DEFAULT_REASONING)
+                meta["model"] = self.defaults.get("fallback_model", "auto")
             meta["updated"] = datetime.now().astimezone().isoformat(timespec="seconds")
             self._write_meta(aid, meta)
         return self.get(aid)
