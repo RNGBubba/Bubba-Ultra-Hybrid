@@ -44,3 +44,7 @@ Pass 133 makes each Settings save and reset carry a plain restart hint from the 
 - [[Token Usage Counter]]
 - [[Models and Endpoints]]
 - [[Words List]]
+
+## Pass 137: look pass Settings fixes
+
+Pass 137 fixed Settings > Config > Benchmarks Tests: list items that are objects show as `id - title` labels (for example `long_read_4k - Long-read check (4k)`) with the full JSON kept for save, instead of `[object Object]`; the note says structured items cannot be edited here, Remove deletes one when you Save, and values are edited in `config/benchmark-tests.json`. At 390 the Usage group heading now wraps the label and moves the whole count to its own line instead of splitting `0 tokens - 0` from `rows`. Screenshots: `logs/qa/final/settings-*.png`; report: `GamePlan/137-look-pass.md`.

@@ -120,3 +120,7 @@ Pass 133 adds a plain note on Settings > Appearance that the style role list in 
 - [[Trainer Website]]
 - [[Settings]]
 - [[Words List]]
+
+## Pass 137: look pass editor checks
+
+Pass 137 checked the theme editor at 1920x1080, 1366x768 and 390x844 in light and dark and fixed: the Light/Dark edit switch now syncs `aria-pressed` on load, theme change and editor load (`themeSyncModeButtons`); the contrast panel shows `Change a role to check contrast.` on load instead of staying blank; mode buttons have a hover style; full rgba values fit in 12rem role inputs; and the phone `Page` label and select stay together in one field. Editing Light shows warning-only state-colour ratios (#ad7714 on #f2ecdb 3.28:1 and on warning background 2.99:1) while saving stays allowed. All editor shots have 0 failing contrast pairs and 0 console errors. Final shots: `logs/qa/final/settings-theme-editor-*.png`; report: `GamePlan/137-look-pass.md`.
