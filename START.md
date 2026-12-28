@@ -139,6 +139,14 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 3. Press **Search** on the left strip: search file names, or switch to content search for text inside files. Press **Project memory** to edit `BUBBA.md`; **Save memory** writes the file and one memory row for `project:<project id>` (needs the memory service on 8084).
 4. Pass 111 set the top bar to five tabs: **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview stays the landing panel, and Folders, Fine-tuner and Benchmarks live inside Settings.
 
+### What the site now has (passes 138 to 141c)
+
+- **Chat and Coding:** both tabs have one compact composer row (Mode, Model, Reasoning, Send) and a closed **More** fold for the rest; Chat keeps its Stop button and linked-project Keep/Undo.
+- **03 Models and serving:** the **Serving** box folds advanced settings behind one saved **Advanced serving settings** fold; each model card and front-door row has a context **Scan** and limit picker (per-model context limit); **Swap** swaps any app model id for a local GGUF or an endpoint, and a swapped id follows the served model name with the slot name as an alias.
+- **Bubba Modes A to D as model ids:** each set mode is a pointable id `bubba-a` to `bubba-d` with its own model and context limit, edited from Settings > Modes, 03 Models, the serving section or the mode row.
+- **04 Agents:** the list is editable: **Add agent** (the eight templates stay available in the create screen) and **Delete** with one confirm; saved chat files and the memory store stay.
+- **Settings > MCP and Skills marketplaces:** the MCP Marketplace searches the Official MCP Registry and the mcpHQ list (Get/Setup opens the server page; nothing installs by itself) and the Skills Marketplace saves plain files only after a confirm screen with SHA-256.
+
 ### Try Fine-tuner and Benchmarks inside Settings
 
 Before the first Fine-tuner run, fetch the public benchmark data that the leak check uses:
