@@ -448,8 +448,12 @@ def main():
            prev["generated"] is True and ovr.get("bubba-9b", {}).get("context") == 131072
            and ovr.get("bubba-9b", {}).get("kind") == "shipped"
            and "--ctx-size 131072" in ptext
-           and ptext.count("--ctx-size 32768") == base_text.count("--ctx-size 32768") - 1
-           and ptext.count("--ctx-size 262144") == base_text.count("--ctx-size 262144")
+           # Pass 140: mode B adds one 32768 copy back, modes C/D add two 262144 copies,
+           # and modes A/B add one 8192 and one 32768 copy relative to the old preview.
+           and ptext.count("--ctx-size 32768") == base_text.count("--ctx-size 32768")
+           and ptext.count("--ctx-size 131072") == 1
+           and ptext.count("--ctx-size 262144") == base_text.count("--ctx-size 262144") + 2
+           and ptext.count("--ctx-size 8192") == 1
            and cfg_now == base_text,
            {"ovr": ovr.get("bubba-9b"), "gen": prev["generated"]})
         p1 = fdc.prepare_runtime_config_full(ROOT, auth_dir, base_cfg, fd_data)

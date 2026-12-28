@@ -1350,7 +1350,11 @@ function renderModelSourcesPage() {
       const rowEl = el('div', { class: 'map-row' }, el('strong', {}, appId), sel);
       if (det) {
         const infoTxt = det.kind === 'local' ? 'Swapped to ' + det.name + ' (local GGUF)' : 'Swapped to ' + det.name + ' (endpoint)';
-        rowEl.append(el('span', { class: 'source-meta' }, infoTxt + ' · ' + (det.tools_label || ('tools ' + (det.tools || 'unknown')))));
+        const idTxt = (det.exposed_id && det.exposed_id !== appId)
+          ? ' · served as ' + det.exposed_id + (det.alias ? ' (alias ' + det.alias + ')' : '')
+          : '';
+        rowEl.append(el('span', { class: 'source-meta' }, infoTxt + idTxt + ' · ' + (det.tools_label || ('tools ' + (det.tools || 'unknown')))));
+        if (det.id_note) rowEl.append(el('span', { class: 'map-warning', role: 'note' }, det.id_note));
         if (det.warning) rowEl.append(el('span', { class: 'map-warning', role: 'status' }, det.warning));
         if (det.tools === 'no') rowEl.append(el('span', { class: 'map-warning', role: 'note' }, det.tools_note || 'This model cannot call tools.'));
       } else {
@@ -1852,9 +1856,24 @@ function renderModels(swap, models, runningIds) {
   const summary = $('#models-summary');
   grid.textContent = '';
   summary.textContent = '';
+  const mapDetails = (state.modelSources && state.modelSources.map_details) || {};
+  // Pass 140: hide exposed target duplicates and mode ids from the generic grid;
+  // swapped slots show the exposed id plus the slot alias on their own card.
+  const exposedDup = new Set();
+  for (const [app, det] of Object.entries(mapDetails)) {
+    if (det && det.exposed_id && det.exposed_id !== app) exposedDup.add(det.exposed_id);
+  }
+  const shownModels = (models || []).filter(m => {
+    if (!m || !m.id) return false;
+    if (/^bubba-[abcd]$/.test(m.id)) return false;
+    const lm = (m.meta && m.meta.llamaswap) || {};
+    if (lm.type === 'alias') return false;
+    if (exposedDup.has(m.id)) return false;
+    return true;
+  });
   const byId = {};
-  for (const m of models) byId[m.id] = m;
-  const ids = MODEL_ORDER.filter(id => byId[id]).concat(models.map(m => m.id).filter(id => !MODEL_ORDER.includes(id)));
+  for (const m of shownModels) byId[m.id] = m;
+  const ids = MODEL_ORDER.filter(id => byId[id]).concat(shownModels.map(m => m.id).filter(id => !MODEL_ORDER.includes(id)));
   const runningSet = new Set(runningIds);
 
   if (!swap.online) {
@@ -1869,16 +1888,15 @@ function renderModels(swap, models, runningIds) {
   } else {
     summary.append(
       el('span', { class: 'summary-tag' }, el('i', { class: 'dot online' }), 'front online'),
-      el('span', { class: 'summary-tag' }, `${models.length} models`),
+      el('span', { class: 'summary-tag' }, `${shownModels.length} models`),
       el('span', { class: 'summary-tag' }, `${runningIds.length} loaded`),
       el('span', { class: 'summary-tag' }, swap.health && swap.health.http_status ? `health ${swap.health.http_status} · ${fmtMs(swap.health.elapsed_ms)}` : 'health ok')
     );
-    if (!models.length) {
+    if (!shownModels.length) {
       grid.append(el('article', { class: 'model-card' }, el('p', { class: 'model-role' }, 'llama-swap returned no models.')));
     }
   }
 
-  const mapDetails = (state.modelSources && state.modelSources.map_details) || {};
   const mappedCount = Object.keys(mapDetails).length;
   if (swap.online && mappedCount) summary.append(el('span', { class: 'summary-tag' }, `${mappedCount} swapped`));
   for (const id of ids) {
@@ -1890,10 +1908,13 @@ function renderModels(swap, models, runningIds) {
     const isLoading = statusRaw === 'loading' || statusRaw === 'starting';
     const dotCls = isReady ? 'ready' : isLoading ? 'loading' : 'idle';
     const shownName = detail ? (detail.name || info.label) : (m.name || info.label);
+    const exposedId = (detail && detail.exposed_id) ? detail.exposed_id : id;
+    const hasAlias = !!(detail && exposedId !== id);
     const card = el('article', { class: 'model-card' + (isReady ? ' ready' : isLoading ? ' loading' : '') },
       el('div', { class: 'model-top' },
         el('div', {},
-          el('div', { class: 'model-id' }, id),
+          el('div', { class: 'model-id' }, exposedId),
+          hasAlias ? el('div', { class: 'model-alias', 'data-alias': id }, 'alias: ' + id) : null,
           el('div', { class: 'model-name' }, shownName)
         ),
         el('span', { class: 'status-pill ' + (isReady ? 'ready' : isLoading ? 'loading' : '') },
@@ -1903,6 +1924,7 @@ function renderModels(swap, models, runningIds) {
     const meta = el('div', { class: 'model-meta' });
     if (detail) {
       meta.append(el('span', { class: 'meta-tag swap-tag' }, detail.kind === 'local' ? 'swapped · local GGUF' : 'swapped · endpoint'));
+      if (hasAlias) meta.append(el('span', { class: 'meta-tag swap-tag' }, 'alias ' + id));
       if (detail.kind === 'local') {
         if (detail.context) meta.append(el('span', { class: 'meta-tag' }, `ctx ${detail.context}`));
         if (detail.quant) meta.append(el('span', { class: 'meta-tag' }, String(detail.quant)));
@@ -1927,6 +1949,7 @@ function renderModels(swap, models, runningIds) {
     card.append(el('div', { class: 'model-ctx-slot', 'data-ctx-slot': 'front:' + id }));
     if (detail) {
       if (detail.kind === 'endpoint' && detail.base_url) card.append(el('p', { class: 'model-role model-swap-source' }, detail.base_url));
+      if (detail.id_note) card.append(el('p', { class: 'model-swap-warning', role: 'note' }, detail.id_note));
       if (detail.warning) card.append(el('p', { class: 'model-swap-warning', role: 'status' }, detail.warning));
       if (detail.tools === 'no') card.append(el('p', { class: 'model-tools-note', role: 'note' }, detail.tools_note || 'This model cannot call tools. Tool use is turned off for replies with this model.'));
       card.append(el('p', { class: 'model-role' }, 'Was: ' + (info.label || info.role || id) + '. Chat and coding use this swapped model on the next message.'));
@@ -1948,6 +1971,7 @@ function renderModels(swap, models, runningIds) {
   }
 
   fillModelContextControls();
+  renderModeModels();
   const unload = $('#unload-btn');
   unload.disabled = !(swap.online && runningIds.length);
   unload.title = unload.disabled ? 'No models are loaded, so there is nothing to unload.' : 'Unload every loaded model from llama-swap';
@@ -7036,25 +7060,147 @@ async function copyServingField(inputId, btnId, okText) {
   }
 }
 
+function fmtModeContext(value) {
+  return value ? Number(value).toLocaleString() : 'default';
+}
+function modeModelChoices() {
+  const st = state.contextLimits || {};
+  const list = (st.mode_choices && st.mode_choices.length ? st.mode_choices : (state.localModels || []));
+  return list.filter(x => x && x !== 'auto');
+}
+async function saveModeFromEditor(modeId, model, contextRaw, noteId) {
+  const note = noteId ? document.getElementById(noteId) : null;
+  let ctx = null;
+  if (String(contextRaw || '').trim() !== '') {
+    ctx = parseInt(String(contextRaw).trim(), 10);
+    if (!Number.isFinite(ctx) || ctx < 256) {
+      if (note) { note.textContent = 'Mode ' + modeId + ': enter a whole number of 256 or more.'; note.className = 'settings-note is-error'; }
+      else showToast('Mode ' + modeId + ': enter a whole number of 256 or more.', true);
+      return false;
+    }
+  }
+  try {
+    const res = await fetchJson('/api/model-modes/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modes: { [modeId]: { model, context: ctx } } })
+    });
+    const act = (res && res.front_door_action) || {};
+    const msg = 'Saved Mode ' + modeId + '.' + (act.notice ? ' ' + act.notice : '');
+    if (note) { note.textContent = msg; note.className = 'settings-note'; }
+    showToast('Mode ' + modeId + ' saved.');
+    await loadContextLimits();
+    await loadStatus(true);
+    return true;
+  } catch (e) {
+    if (note) { note.textContent = e.message || 'The mode model could not be saved.'; note.className = 'settings-note is-error'; }
+    else showToast(e.message || 'The mode model could not be saved.', true);
+    return false;
+  }
+}
+function buildModeEditorRow(m, opts) {
+  opts = opts || {};
+  const idText = 'bubba-' + String(m.id || '').toLowerCase();
+  const choices = modeModelChoices();
+  const sel = el('select', { 'aria-label': 'Model for Mode ' + m.id });
+  const optsList = choices.slice();
+  if (m.model && m.model !== 'off' && !optsList.includes(m.model)) optsList.unshift(m.model);
+  if (!optsList.includes('off')) optsList.push('off');
+  for (const c of optsList) sel.append(el('option', { value: c }, c === 'off' ? 'Off (not listed)' : (c + (c === m.model_default ? ' (default)' : ''))));
+  sel.value = (m.model === 'off' || optsList.includes(m.model)) ? m.model : (optsList[0] || 'off');
+  const ctxIn = el('input', { type: 'number', min: '256', step: '1', placeholder: 'Context', 'aria-label': 'Context limit for Mode ' + m.id });
+  if (m.context_limit) ctxIn.value = String(m.context_limit);
+  const btn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button', 'aria-label': 'Save Mode ' + m.id }, 'Save');
+  btn.addEventListener('click', () => saveModeFromEditor(m.id, sel.value, ctxIn.value, opts.noteId || ''));
+  return el('div', { class: 'mode-model-row', 'data-mode-id': m.id, 'data-mode-target': idText },
+    el('strong', { class: 'mode-id' }, idText),
+    el('span', { class: 'mode-model-state' }, 'Mode ' + m.id + ' · ' + (m.name || '')),
+    el('label', {}, 'Model', sel),
+    el('label', {}, 'Context', ctxIn),
+    btn,
+    el('span', { class: 'ctx-meta' }, (m.model && m.model !== 'off' ? 'Model ' + m.model + ' · ' : 'No model · ') + fmtModeContext(m.context_limit) + ' context'));
+}
+function renderModeEditorMount(boxId, noteId) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  const st = state.contextLimits;
+  box.textContent = '';
+  if (!st || !Array.isArray(st.modes) || !st.modes.length) return;
+  for (const m of st.modes) box.append(buildModeEditorRow(m, { noteId: noteId || '' }));
+}
 function renderServingExtras(d) {
   const endpoint = $('#fd-endpoint');
   const port = (d && d.port) || 8080;
   if (endpoint) endpoint.value = (d && d.endpoint) || `http://127.0.0.1:${port}/v1`;
   const idsBox = $('#fd-model-ids');
   const fdCtxBox = $('#fd-context-list');
+  const served = (d && Array.isArray(d.served_ids)) ? d.served_ids : [];
+  const stateLine = $('#fd-state-line');
+  if (stateLine) {
+    if (!d) stateLine.textContent = 'State: unknown · Model: unknown · Context: unknown';
+    else {
+      const stTxt = d.state || 'stopped';
+      const loaded = (d.running_ids && d.running_ids[0]) || '';
+      let ctx = null;
+      if (loaded) {
+        const row = served.find(s => s.id === loaded || s.alias === loaded);
+        if (row && row.context) ctx = row.context;
+      }
+      stateLine.textContent = 'State: ' + stTxt + ' · Model: ' + (loaded || 'none loaded') + ' · Context: ' + (ctx ? Number(ctx).toLocaleString() : '—');
+    }
+  }
   if (idsBox) {
     idsBox.textContent = '';
-    const ids = (d && Array.isArray(d.model_ids)) ? d.model_ids : [];
-    if (!ids.length) idsBox.append(el('span', { class: 'fd-id-chip' }, 'no model IDs read'));
-    else ids.forEach((id) => idsBox.append(el('span', { class: 'fd-id-chip' }, id)));
-    if (fdCtxBox) {
-      fdCtxBox.textContent = '';
-      for (const id of ids) {
-        fdCtxBox.append(el('div', { class: 'fd-context-row' },
-          el('strong', {}, id),
-          el('div', { class: 'model-ctx-slot', 'data-ctx-slot': 'front:' + id })));
+    const rows = served.length ? served : ((d && Array.isArray(d.model_ids)) ? d.model_ids.map(id => ({ id, kind: 'shipped' })) : []);
+    if (!rows.length) idsBox.append(el('span', { class: 'fd-id-chip' }, 'no model IDs read'));
+    else rows.forEach((row) => {
+      if (typeof row === 'string') {
+        idsBox.append(el('span', { class: 'fd-id-chip' }, row));
+        return;
       }
-      fillModelContextControls();
+      const cls = 'fd-id-chip' + (row.kind === 'mode' ? ' is-mode' : (row.alias ? ' is-swap' : ''));
+      const chip = el('span', { class: cls, title: (row.name || row.id) + (row.alias ? ' (alias ' + row.alias + ')' : '') }, row.id || '');
+      if (row.alias) chip.append(el('small', {}, 'alias: ' + row.alias));
+      else if (row.kind === 'mode') chip.append(el('small', {}, (row.model || '') + ' · ' + fmtModeContext(row.context) + ' ctx'));
+      idsBox.append(chip);
+    });
+  }
+  const modeNote = $('#fd-mode-note');
+  if (modeNote) {
+    const txt = (d && (d.mode_note || '')) || ((d && Array.isArray(d.skipped_modes)) ? d.skipped_modes.map(m => m.reason || '').filter(Boolean).join(' ') : '');
+    modeNote.textContent = txt;
+    modeNote.hidden = !txt;
+  }
+  if (fdCtxBox) {
+    fdCtxBox.textContent = '';
+    const overrides = (d && Array.isArray(d.overrides)) ? d.overrides : [];
+    const slotRows = overrides.filter(o => o && (o.kind === 'local' || o.kind === 'endpoint' || o.kind === 'shipped'));
+    let slotIds = [];
+    if (slotRows.length) {
+      for (const o of slotRows) if (o.app_id && !slotIds.includes(o.app_id)) slotIds.push(o.app_id);
+    } else {
+      slotIds = ((d && Array.isArray(d.model_ids)) ? d.model_ids : []).filter(id => !/^bubba-[abcd]$/.test(id));
+    }
+    for (const id of slotIds) {
+      const o = slotRows.find(x => x.app_id === id) || null;
+      const label = (o && o.exposed_id && o.exposed_id !== id)
+        ? (o.exposed_id + ' · alias ' + id)
+        : id;
+      fdCtxBox.append(el('div', { class: 'fd-context-row' },
+        el('strong', {}, label),
+        el('div', { class: 'model-ctx-slot', 'data-ctx-slot': 'front:' + id })));
+    }
+    fillModelContextControls();
+  }
+  renderModeModels();
+  const modeInfo = {};
+  for (const m of ((d && d.modes) || [])) modeInfo[m.id] = m;
+  for (const row of Array.from(document.querySelectorAll('#fd-modes-list .mode-model-row'))) {
+    const mid = row.dataset.modeId;
+    const info = modeInfo[mid];
+    if (info && info.listed === false) {
+      row.classList.add('is-not-listed');
+      const st = row.querySelector('.mode-model-state');
+      if (st) st.textContent = (st.textContent || '') + ' · not listed';
     }
   }
   const auth = (d && d.auth) || {};
@@ -7086,6 +7232,21 @@ function renderServingExtras(d) {
     note.hidden = !text;
     note.className = 'serving-note' + ((state.fd.noteError || (!state.fd.note && warn)) ? ' is-error' : '');
   }
+}
+
+async function initServingPrefs() {
+  const adv = document.getElementById('fd-advanced');
+  if (!adv) return;
+  try {
+    const res = await fetchJson('/api/serving/prefs');
+    adv.open = !!(res && res.advanced_open);
+  } catch (_) { adv.open = false; }
+  adv.addEventListener('toggle', () => {
+    fetchJson('/api/serving/prefs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ advanced_open: !!adv.open })
+    }).catch(() => { /* the choice still holds on this page */ });
+  });
 }
 
 function renderFrontDoor() {
@@ -12604,6 +12765,7 @@ async function init() {
   initTabs();
   bindEvents();
   initEndpoints();
+  initServingPrefs();
   initModelAddPopup();
   bindSwapDialog();
   await loadCommands();
@@ -12829,45 +12991,12 @@ function renderContextLimits() {
   });
 }
 function renderModeModels() {
-  const box = document.getElementById('mode-model-list');
-  if (!box) return;
-  const st = state.contextLimits;
-  box.textContent = '';
-  if (!st || !Array.isArray(st.modes) || !st.modes.length) return;
-  const choices = (st.mode_choices && st.mode_choices.length ? st.mode_choices : ((state.localModels || []).slice())).filter(x => x !== 'auto');
-  const rowInputs = [];
-  for (const m of st.modes) {
-    const sel = el('select', { 'aria-label': 'Model for Mode ' + m.id });
-    const opts = choices.slice();
-    if (m.model && !opts.includes(m.model)) opts.unshift(m.model);
-    for (const c of opts) sel.append(el('option', { value: c }, c + (c === m.model_default ? ' (default)' : '')));
-    sel.value = opts.includes(m.model) ? m.model : (opts[0] || '');
-    const ctxIn = el('input', { type: 'number', min: '256', step: '1', placeholder: 'Context', 'aria-label': 'Context limit for Mode ' + m.id });
-    if (m.context_limit) ctxIn.value = String(m.context_limit);
-    rowInputs.push({ id: m.id, sel, ctxIn });
-    box.append(el('div', { class: 'mode-model-row' },
-      el('strong', {}, 'Mode ' + m.id + ' · ' + (m.name || '')),
-      el('label', {}, 'Model', sel),
-      el('label', {}, 'Context', ctxIn),
-      el('span', { class: 'ctx-meta' }, m.changed ? 'Changed from the default.' : 'Default model and context.')));
+  // Pass 140: one shared mode editor mounted in Settings > Modes, 03 Models,
+  // the serving section and both chat mode rows; all read and write one store.
+  for (const pair of [['mode-model-list', 'mode-model-note'], ['models-modes-list', 'models-modes-note'],
+                      ['fd-modes-list', ''], ['chat-mode-edit-list', ''], ['cw-mode-edit-list', '']]) {
+    renderModeEditorMount(pair[0], pair[1]);
   }
-  const saveAll = el('button', { class: 'btn btn-primary btn-sm', type: 'button' }, 'Save mode models and context');
-  saveAll.addEventListener('click', async () => {
-    const note = document.getElementById('mode-model-note');
-    const modes = {};
-    for (const r of rowInputs) {
-      const raw = r.ctxIn.value.trim();
-      const ctx = raw === '' ? null : parseInt(raw, 10);
-      if (raw !== '' && (!Number.isFinite(ctx) || ctx < 256)) { if (note) note.textContent = 'Mode ' + r.id + ': enter a whole number of 256 or more.'; return; }
-      modes[r.id] = { model: r.sel.value, context: ctx };
-    }
-    try {
-      await fetchJson('/api/model-modes/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ modes }) });
-      if (note) note.textContent = 'Saved. Chat and coding use these mode models and context limits on the next message.';
-      await loadContextLimits();
-    } catch (e) { if (note) note.textContent = e.message || 'The mode models could not be saved.'; }
-  });
-  box.append(saveAll);
 }
 (function wireOrchestrateHelp() {
   for (const id of ['chat-freedive-on', 'cw-freedive-on']) {

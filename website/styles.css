@@ -3382,6 +3382,24 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
 .theme-advanced { margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 .theme-advanced > summary { cursor: pointer; font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--ink-soft); padding: 2px 0; list-style-position: inside; }
 .theme-advanced[open] > summary { margin-bottom: 6px; color: var(--ink); }
+/* Pass 140: serving section fold, served ids with alias, mode editors. */
+.serving-advanced { margin: 8px 0; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.serving-advanced > summary { cursor: pointer; font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--ink-soft); padding: 2px 0; list-style-position: inside; }
+.serving-advanced[open] > summary { margin-bottom: 6px; color: var(--ink); }
+.front-door-state-line { margin: 6px 0; padding: 7px 10px; border-left: 3px solid var(--ink); background: var(--paper); color: var(--ink); font-family: var(--mono); font-size: 12px; }
+.fd-served-wrap, .fd-modes-section { display: grid; gap: 6px; margin: 8px 0; }
+.fd-id-chip small { color: var(--muted); font-size: 10px; margin-left: 4px; }
+.fd-id-chip.is-mode { border-color: var(--ink-soft); }
+.fd-id-chip.is-swap { border-color: var(--vermilion); }
+.mode-edit { margin: 4px 0 6px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; }
+.mode-edit > summary { cursor: pointer; font-family: var(--mono); font-size: 10.5px; color: var(--ink-soft); }
+.mode-edit[open] > summary { margin-bottom: 4px; color: var(--ink); }
+.models-modes { margin: 18px 0 8px; }
+.models-modes h3 { margin: 0 0 4px; }
+.mode-model-row .mode-id { font-family: var(--mono); font-size: 11.5px; }
+.mode-model-row .mode-model-state { color: var(--muted); font-size: 11px; }
+.mode-model-row.is-not-listed { opacity: .72; }
+.model-alias { color: var(--muted); font-family: var(--mono); font-size: 11px; margin-top: 2px; }
 .orchestrate-why { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; line-height: 1.25; color: var(--ink-soft); white-space: normal; overflow: visible; }
 .orchestrate-why[hidden] { display: none; }
 .cw-chat-form .cw-tight-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; align-items: end; width: 100%; }

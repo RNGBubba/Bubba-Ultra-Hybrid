@@ -3222,15 +3222,21 @@ class WebsiteService:
         return out
 
     def save_mode_models(self, body):
-        """Save model + context for Bubba Modes A-D (pass 138b)."""
+        """Save model + context for Bubba Modes A-D (pass 138b), one store for every place.
+
+        Pass 140: mode ids are generated llama-swap entries, so a change rewrites the
+        launch config and reloads or restarts serving with the usual plain notice.
+        """
+        before = self._before_front_door()
         saved = mlim.save_mode_overrides(self.data_dir, body)
+        action = self._after_front_door(before)
         modes = bmodes.mode_list(saved)
         for m in modes:
             m["model_default"] = bmodes.MODES[m["id"]]["model"]
             m["context_default"] = bmodes.MODES[m["id"]].get("context_limit")
             m["changed"] = bool(m["model"] != m["model_default"]
                                 or m.get("context_limit") != m["context_default"])
-        return {"ok": True, "overrides": saved, "modes": modes}
+        return {"ok": True, "overrides": saved, "modes": modes, "front_door_action": action}
 
     def _register_control(self, control):
         with self._control_lock:
@@ -4163,6 +4169,18 @@ class WebsiteService:
                     "ok": bool(mid and status not in ("unreachable", "key_rejected") and app_id not in problems),
                     "warning": warning,
                 }
+        # Pass 140: the exposed id follows the target name; the slot name stays as an alias.
+        for o in (preview.get("overrides") or []):
+            app = o.get("app_id")
+            if app in out and o.get("kind") in ("local", "endpoint"):
+                d = out[app]
+                d["exposed_id"] = o.get("exposed_id") or o.get("id") or app
+                d["alias"] = o.get("alias")
+                d["id_note"] = o.get("id_note") or ""
+        for app, d in out.items():
+            d.setdefault("exposed_id", app)
+            d.setdefault("alias", None)
+            d.setdefault("id_note", "")
         return out
 
     def _before_front_door(self):
@@ -7644,7 +7662,8 @@ class WebsiteService:
                       "repaired": bool(a.get("repaired")), "error": None,
                       "file": str(sa.auth_path(adir))}
         if not st.get("endpoint"):
-            st["endpoint"] = f"http://{SWAP_LISTEN_HOST}:{st.get('port', self.swap_port)}/v1"
+            fb_port = st.get("port", getattr(self.front_door, "port", 8080))
+            st["endpoint"] = f"http://{SWAP_LISTEN_HOST}:{fb_port}/v1"
         if not st.get("model_ids"):
             st["model_ids"] = sa.model_ids_from_config(self._serving_base_config())
         if st.get("answering"):
@@ -7663,7 +7682,51 @@ class WebsiteService:
             st["running_count"] = 0
         if st.get("state") != "key_mismatch":
             st["message"] = front_door_message(st)
+        # Pass 140: exposed ids, aliases and the Bubba Mode ids for the serving section.
+        try:
+            summ = fdc.front_door_summary(self.root, adir, self._serving_base_config(), self.data_dir)
+            st["modes"] = summ.get("modes") or []
+            st["skipped_modes"] = summ.get("skipped_modes") or []
+            st["mode_note"] = summ.get("mode_note") or ""
+            st["served_ids"] = summ.get("served_ids") or []
+            st["include_aliases"] = bool(summ.get("include_aliases"))
+            if not st.get("answering") and st["served_ids"]:
+                ids = []
+                for row in st["served_ids"]:
+                    for key in ("id", "alias"):
+                        mid = row.get(key)
+                        if mid and mid not in ids:
+                            ids.append(mid)
+                st["model_ids"] = ids
+                st["model_count"] = len(ids)
+        except Exception:
+            st.setdefault("modes", [])
+            st.setdefault("skipped_modes", [])
+            st.setdefault("mode_note", "")
+            st.setdefault("served_ids", [])
+            st.setdefault("include_aliases", False)
         return st
+
+    def _serving_prefs_path(self):
+        return Path(self.data_dir) / "serving-prefs.json"
+
+    def serving_prefs_get(self):
+        """Saved serving section fold state (pass 140), default closed."""
+        doc = msrc.read_json_file(self._serving_prefs_path(), {})
+        open_ = bool(doc.get("advanced_open")) if isinstance(doc, dict) else False
+        return {"ok": True, "advanced_open": open_}
+
+    def serving_prefs_save(self, body):
+        """Save the serving section fold state so it survives reload and restart."""
+        if not isinstance(body, dict):
+            return {"ok": False, "error": "request body must be a JSON object.", "http_status": 400}
+        raw = body.get("advanced_open")
+        if not isinstance(raw, bool):
+            return {"ok": False, "error": "advanced_open must be true or false.", "http_status": 400}
+        path = self._serving_prefs_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        msrc.atomic_write(path, json.dumps({"advanced_open": raw}, indent=2) + "\n", owner_only=True)
+        return {"ok": True, "advanced_open": raw}
 
     def front_door_start(self):
         res = self.front_door.start()
@@ -8070,6 +8133,8 @@ def make_handler(service):
                     self._send_json(200, service.context_limits_state(), action="context_limits")
                 elif path == "/api/themes/editor-prefs":
                     self._send_json(200, service.themes.get_editor_prefs(), action="themes_editor_prefs")
+                elif path == "/api/serving/prefs":
+                    self._send_json(200, service.serving_prefs_get(), action="serving_prefs")
                 elif path == "/api/model-sources":
                     self._send_json(200, service.model_sources_state(), action="model_sources")
                 elif path == "/api/llama-swap/status":
@@ -8443,7 +8508,8 @@ def make_handler(service):
                                       "/api/models/unload",
                                       "/api/llama-swap/status", "/api/llama-swap/start",
                                       "/api/llama-swap/stop", "/api/llama-swap/key",
-                                      "/api/llama-swap/key/new", "/api/site/kill", "/admin/shutdown"],
+                                      "/api/llama-swap/key/new", "/api/serving/prefs",
+                                      "/api/site/kill", "/admin/shutdown"],
                         "note": "Static site and API are loopback-only. No external assets or CDNs.",
                     }, action="docs")
                 else:
@@ -8763,6 +8829,11 @@ def make_handler(service):
                 elif path == "/api/themes/editor-prefs":
                     action = "themes_editor_prefs_save"
                     res = service.themes.save_editor_prefs(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, res, action=action)
+                elif path == "/api/serving/prefs":
+                    action = "serving_prefs_save"
+                    res = service.serving_prefs_save(body)
                     code = res.pop("http_status", 200 if res.get("ok") else 400)
                     self._send_json(code, res, action=action)
                 elif path == "/api/agents/reset":

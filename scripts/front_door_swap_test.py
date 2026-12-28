@@ -524,26 +524,35 @@ def main():
         log(f"live generated config: {lrt.name} overrides={[o['app_id'] for o in lprep['overrides']]}")
         ck(checks, "generated_config_written_tracked_untouched_key_env_only",
            lrt == sa.runtime_path(lcfg) and lprep["generated"] is True
-           and len(lprep["overrides"]) == 2 and lprep["problems"] == []
+           # Pass 140: 2 user mappings plus 4 generated mode entries (bubba-a..d).
+           and len([o for o in lprep["overrides"] if o.get("kind") in ("endpoint", "local")]) == 2
+           and len([o for o in lprep["overrides"] if o.get("kind") == "mode"]) == 4
+           and lprep["problems"] == []
            and lfd_cfg.read_text(encoding="utf-8") == base_before
            and LiveUpstream.key not in ltxt
            and f'"BUBBA_ENDPOINT_KEY=${{env.{env_name}}}"' in ltxt
            and env_name in lprep["env"] and lprep["env"][env_name] == LiveUpstream.key,
            {"path": str(lrt), "overrides": lprep["overrides"], "problems": lprep["problems"]})
         ck(checks, "generated_config_endpoint_entry",
-           '"bubba-4b":' in ltxt and 'name: "Live Endpoint / remote-a"' in ltxt
+           # Pass 140: the entry uses the target id and keeps bubba-4b as an alias.
+           '\n  "remote-a":' in ltxt and '\n  "bubba-4b":' not in ltxt
+           and '    aliases:\n      - "bubba-4b"' in ltxt
+           and 'name: "Live Endpoint / remote-a"' in ltxt
            and "endpoint_bridge.py" in ltxt and f"--base \"http://127.0.0.1:{live_port}/v1\"" in ltxt
            and 'useModelName: "remote-a"' in ltxt and "checkEndpoint: /health" in ltxt
            and "proxy: http://127.0.0.1:${PORT}" in ltxt
            and "disableAuto: true" in ltxt and "tools: true" in ltxt,
-           {"has_bridge": "endpoint_bridge.py" in ltxt})
+           {"has_bridge": "endpoint_bridge.py" in ltxt, "has_alias": '- "bubba-4b"' in ltxt})
         ck(checks, "generated_config_local_entry",
-           '"bubba-9b":' in ltxt and 'name: "Live Tiny Local"' in ltxt
+           # Pass 140: the entry uses the scanned name id and keeps bubba-9b as an alias.
+           '\n  "live-tiny-local":' in ltxt and '\n  "bubba-9b":' not in ltxt
+           and '    aliases:\n      - "bubba-9b"' in ltxt
+           and 'name: "Live Tiny Local"' in ltxt
            and "--model \"" + lgg.resolve().as_posix() + "\"" in ltxt
-           and '--alias "bubba-9b"' in ltxt and "--ctx-size 8192" in ltxt
+           and '--alias "live-tiny-local"' in ltxt and "--ctx-size 8192" in ltxt
            and "tools: false" in ltxt
            and 'name: "Bubba 9B (Mode B, coding short)"' not in ltxt,
-           {"alias_ok": '--alias "bubba-9b"' in ltxt})
+           {"alias_ok": '--alias "live-tiny-local"' in ltxt, "has_slot_alias": '- "bubba-9b"' in ltxt})
         ck(checks, "generated_config_keeps_other_shipped_models",
            '"bubba-4b-coding":' in ltxt and 'name: "Bubba 4B (Mode B, coding, plain)"' in ltxt
            and '"bubba-9b-long":' in ltxt and "routing:" in ltxt
@@ -563,14 +572,18 @@ def main():
            and LiveUpstream.key not in (vr.stdout + vr.stderr),
            {"rc": vr.returncode, "rc2": vr2.returncode, "out2": (vr2.stdout + vr2.stderr)[:200]})
 
-        # No mapping and no key: tracked config is used and the runtime file is removed.
+        # No mapping and no key: pass 140 still generates the runtime file for the mode ids
+        # (bubba-a..d), and the tracked config stays untouched.
         empty_data = TEST_DIR / "live" / "empty-data"
         empty_data.mkdir(parents=True, exist_ok=True)
         lprep_empty = fdc.prepare_runtime_config_full(ROOT, lcfg, lfd_cfg, empty_data)
-        ck(checks, "no_mapping_uses_tracked_config_and_no_runtime_file",
-           Path(lprep_empty["path"]) == lfd_cfg and lprep_empty["generated"] is False
-           and not lrt.exists()
-           and fdc.launch_config_path_now(ROOT, lcfg, lfd_cfg, empty_data) == lfd_cfg,
+        empty_txt = Path(lprep_empty["path"]).read_text(encoding="utf-8")
+        ck(checks, "no_mapping_generates_runtime_for_modes_and_keeps_tracked",
+           Path(lprep_empty["path"]) == lrt and lprep_empty["generated"] is True
+           and lrt.exists() and all(o.get("kind") == "mode" for o in lprep_empty["overrides"])
+           and '\n  "bubba-a":' in empty_txt and '\n  "bubba-d":' in empty_txt
+           and lfd_cfg.read_text(encoding="utf-8") == base_before
+           and fdc.launch_config_path_now(ROOT, lcfg, lfd_cfg, empty_data) == lrt,
            {"path": str(lprep_empty["path"]), "exists": lrt.exists()})
         # Restore the mapped runtime config for the real run.
         lprep = fdc.prepare_runtime_config_full(ROOT, lcfg, lfd_cfg, ldata)
@@ -598,13 +611,22 @@ def main():
         models_body = parse_body(raw_m)
         by_id = {m.get("id"): m for m in (models_body.get("data") or [])} if isinstance(models_body, dict) else {}
         ck(checks, "real_models_list_shows_swapped_names_and_tools",
-           st_m == 200 and len(by_id) == 7
+           # Pass 140: target ids plus slot aliases plus the four mode ids.
+           st_m == 200 and len(by_id) == 13
+           and by_id.get("remote-a", {}).get("name") == "Live Endpoint / remote-a"
+           and (by_id.get("remote-a", {}).get("capabilities") or {}).get("function_calling") is True
            and by_id.get("bubba-4b", {}).get("name") == "Live Endpoint / remote-a"
+           and (by_id.get("bubba-4b", {}).get("meta") or {}).get("llamaswap", {}).get("modelID") == "remote-a"
            and (by_id.get("bubba-4b", {}).get("capabilities") or {}).get("function_calling") is True
+           and by_id.get("live-tiny-local", {}).get("name") == "Live Tiny Local"
+           and (by_id.get("live-tiny-local", {}).get("capabilities") or {}).get("function_calling") in (None, False)
            and by_id.get("bubba-9b", {}).get("name") == "Live Tiny Local"
+           and (by_id.get("bubba-9b", {}).get("meta") or {}).get("llamaswap", {}).get("modelID") == "live-tiny-local"
            and (by_id.get("bubba-9b", {}).get("capabilities") or {}).get("function_calling") in (None, False)
-           and by_id.get("bubba-4b-coding", {}).get("name") == "Bubba 4B (Mode B, coding, plain)",
-           {"ids": list(by_id), "b4": by_id.get("bubba-4b"), "b9": by_id.get("bubba-9b")})
+           and by_id.get("bubba-4b-coding", {}).get("name") == "Bubba 4B (Mode B, coding, plain)"
+           and all(m in by_id for m in ("bubba-a", "bubba-b", "bubba-c", "bubba-d")),
+           {"ids": list(by_id), "remote": by_id.get("remote-a"), "b4": by_id.get("bubba-4b"),
+            "b9": by_id.get("bubba-9b")})
 
         LiveUpstream.calls = []
         st_c, _h, raw_c = http_req("POST", sw_base + "/v1/chat/completions",
@@ -829,8 +851,9 @@ def main():
            and fake_fd.stop_calls == 0 and fake_fd.start_calls == 0
            and runtime_path.is_file() and site_fd_cfg.read_text(encoding="utf-8") == site_base_before
            and "--model \"" + gg_one.resolve().as_posix() + "\"" in rt_txt
-           and '--alias "bubba-4b"' in rt_txt
-           and 'name: "Bubba 4B (Mode A)"' not in rt_txt
+           and '--alias "tiny-swap-local"' in rt_txt
+           and '\n  "tiny-swap-local":' in rt_txt and '\n  "bubba-4b":' not in rt_txt
+           and '    aliases:\n      - "bubba-4b"' in rt_txt
            and det.get("kind") == "local" and det.get("name") == "Tiny Swap Local"
            and det.get("tools") == "no" and "cannot call tools" in (det.get("tools_note") or "").lower()
            and det.get("warning") is None,
@@ -871,7 +894,8 @@ def main():
            and fake_fd.stop_calls == 0 and fake_fd.start_calls == 0
            and "reloads" in (act_rel.get("notice") or "")
            and "--model \"" + gg_two.resolve().as_posix() + "\"" in rt_txt
-           and '--alias "bubba-9b"' in rt_txt,
+           and '--alias "tiny-swap-two"' in rt_txt
+           and '    aliases:\n      - "bubba-9b"' in rt_txt,
            {"action": act_rel})
 
         # D. Map bubba-9b to the keyed endpoint: a new endpoint key env var is needed -> restart.
@@ -936,25 +960,30 @@ def main():
            and 'name: "Bubba 9B (Mode B, coding short)"' in runtime_path.read_text(encoding="utf-8"),
            {"action": act_cl9})
 
-        # H. Clear the last mapping: runtime file removed, launch path changes -> restart with tracked config.
+        # H. Clear the last mapping: pass 140 keeps the runtime file for the mode ids and reloads it;
+        # the tracked config still stays untouched.
         st_cl4, cl4 = c.post("/api/model-sources/map/clear", {"app_id": "bubba-4b"})
         act_cl4 = cl4.get("front_door_action") or {}
-        ck(checks, "clear_last_map_removes_runtime_and_restarts_with_tracked_config",
-           st_cl4 == 200 and act_cl4.get("changed") is True and act_cl4.get("mode") == "restart"
-           and act_cl4.get("restarted") is True and fake_fd.stop_calls == 4 and fake_fd.start_calls == 4
-           and not runtime_path.exists() and fake_fd.recorded_config == str(site_fd_cfg)
+        rt_txt = runtime_path.read_text(encoding="utf-8") if runtime_path.is_file() else ""
+        ck(checks, "clear_last_map_keeps_runtime_for_modes_and_reloads",
+           st_cl4 == 200 and act_cl4.get("changed") is True and act_cl4.get("mode") == "reload"
+           and act_cl4.get("restarted") is False and act_cl4.get("reloaded") is True
+           and fake_fd.stop_calls == 3 and fake_fd.start_calls == 3
+           and runtime_path.is_file() and fake_fd.recorded_config == str(runtime_path)
            and site_fd_cfg.read_text(encoding="utf-8") == site_base_before
-           and (cl4.get("front_door") or {}).get("generated") is False
-           and fdc.launch_config_path_now(ROOT, fd_dir, site_fd_cfg, site_data) == site_fd_cfg,
-           {"action": act_cl4, "runtime": runtime_path.exists()})
+           and '\n  "bubba-4b":' in rt_txt and '"tiny-swap-local"' not in rt_txt
+           and all(o.get("kind") == "mode" for o in (act_cl4.get("overrides") or []))
+           and fdc.launch_config_path_now(ROOT, fd_dir, site_fd_cfg, site_data) == runtime_path,
+           {"action": act_cl4, "runtime": runtime_path.exists(), "stops": fake_fd.stop_calls})
 
         # 3. Missing local file: refused on save, reported on state, skipped in generated config.
         st_i, mi = c.post("/api/model-sources/map", {"app_id": "bubba-4b", "kind": "local", "model": local_one})
         act_i = mi.get("front_door_action") or {}
-        ck(checks, "remap_local_after_clear_restarts_to_runtime_file",
-           st_i == 200 and act_i.get("mode") == "restart" and fake_fd.stop_calls == 5
-           and runtime_path.is_file(),
-           {"action": act_i})
+        ck(checks, "remap_local_after_clear_reloads_runtime_file",
+           st_i == 200 and act_i.get("mode") == "reload" and act_i.get("reloaded") is True
+           and fake_fd.stop_calls == 3 and runtime_path.is_file()
+           and '\n  "tiny-swap-local":' in runtime_path.read_text(encoding="utf-8"),
+           {"action": act_i, "stops": fake_fd.stop_calls})
         gg_one.unlink()
         st_g2, g2, _hg2 = c.req("GET", "/api/model-sources")
         det_missing = (g2.get("map_details") or {}).get("bubba-4b") or {}

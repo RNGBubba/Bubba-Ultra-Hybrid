@@ -211,6 +211,7 @@
                 </select>
               </label>
               <span id="chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
+              <details id="chat-mode-edit" class="mode-edit"><summary>Mode model and context</summary><div id="chat-mode-edit-list" class="mode-model-list"></div></details>
             </div>
             <div class="composer-row">
               <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
@@ -559,6 +560,7 @@
               <button id="cw-chat-send" class="btn btn-primary btn-xs cw-send" type="submit">Send</button>
             </div>
             <span id="cw-chat-model-fit" class="fit-pill" role="status" hidden></span>
+            <details id="cw-mode-edit" class="mode-edit"><summary>Mode model and context</summary><div id="cw-mode-edit-list" class="mode-model-list"></div></details>
             <details id="cw-more" class="cw-more">
               <summary>More</summary>
               <div id="cw-more-body" class="cw-more-body">
@@ -785,40 +787,53 @@
         </div>
         <p class="front-door-plain">Serving opens the one address the site and apps talk to: <code>127.0.0.1:8080</code>. llama-swap sends each request to the right local model and loads a model only when a request asks for one. <strong>chat-completions compatible</strong> means it uses the same <code>/v1</code> address and request shape as the compatible API, so other tools can talk to it by changing only the base URL. An <strong>API key</strong> is a secret password that every request must send while the key switch is on.</p>
         <p id="fd-detail" class="front-door-detail">Reading serving state...</p>
-        <div class="serving-grid">
-          <div class="serving-row">
-            <label class="serving-label" for="fd-endpoint">Base URL <small>paste this into an chat-completions compatible tool</small></label>
-            <div class="copy-row">
-              <input id="fd-endpoint" class="serving-input" type="text" readonly value="http://127.0.0.1:8080/v1" spellcheck="false" autocomplete="off">
-              <button id="fd-endpoint-copy" class="btn btn-ghost btn-sm" type="button">Copy URL</button>
-            </div>
-          </div>
-          <div class="serving-row">
-            <span class="serving-label">Model IDs <small>send one of these in the model field</small></span>
-            <div id="fd-model-ids" class="fd-id-list"><span class="fd-id-chip">reading...</span></div>
-            <div id="fd-context-list" class="fd-context-list"></div>
-          </div>
-          <div class="serving-row key-row">
-            <div class="key-head">
-              <span class="serving-label" id="key-switch-label">API key switch</span>
-              <label class="key-switch" for="key-switch">
-                <input id="key-switch" type="checkbox" role="switch" aria-labelledby="key-switch-label">
-                <span class="key-track" aria-hidden="true"><span class="key-knob"></span></span>
-                <span id="key-state-text" class="key-state-text">Key is OFF</span>
-              </label>
-            </div>
-            <p id="key-mode-text" class="key-mode">Loading the key setting...</p>
-          </div>
-          <div class="serving-row">
-            <label class="serving-label" for="key-field">Your API key <small>made on this PC and kept out of git</small></label>
-            <div class="copy-row">
-              <input id="key-field" class="serving-input key-input" type="password" readonly value="" spellcheck="false" autocomplete="off" aria-label="Your API key, hidden">
-              <button id="key-show" class="btn btn-ghost btn-sm" type="button" aria-pressed="false" aria-label="Show API key">Show</button>
-              <button id="key-copy" class="btn btn-ghost btn-sm" type="button">Copy key</button>
-              <button id="key-new" class="btn btn-ghost btn-sm" type="button">New key</button>
-            </div>
-          </div>
+        <p id="fd-state-line" class="front-door-state-line" role="status">Reading serving state...</p>
+        <div id="fd-served-wrap" class="fd-served-wrap">
+          <span class="serving-label">Served model IDs <small>send one of these in the model field</small></span>
+          <div id="fd-model-ids" class="fd-id-list"><span class="fd-id-chip">reading...</span></div>
+          <div id="fd-served-list" class="fd-id-list" hidden></div>
         </div>
+        <div id="fd-modes-section" class="fd-modes-section">
+          <span class="serving-label">Bubba Mode IDs <small>each mode id points at its model and its own context</small></span>
+          <div id="fd-modes-list" class="mode-model-list"></div>
+          <p id="fd-mode-note" class="serving-note" role="status" hidden></p>
+        </div>
+        <details id="fd-advanced" class="serving-advanced">
+          <summary>Advanced serving settings</summary>
+          <div class="serving-grid">
+            <div class="serving-row">
+              <label class="serving-label" for="fd-endpoint">Base URL <small>paste this into an chat-completions compatible tool</small></label>
+              <div class="copy-row">
+                <input id="fd-endpoint" class="serving-input" type="text" readonly value="http://127.0.0.1:8080/v1" spellcheck="false" autocomplete="off">
+                <button id="fd-endpoint-copy" class="btn btn-ghost btn-sm" type="button">Copy URL</button>
+              </div>
+            </div>
+            <div class="serving-row">
+              <span class="serving-label">Model context limits <small>slot rows for each front-door model</small></span>
+              <div id="fd-context-list" class="fd-context-list"></div>
+            </div>
+            <div class="serving-row key-row">
+              <div class="key-head">
+                <span class="serving-label" id="key-switch-label">API key switch</span>
+                <label class="key-switch" for="key-switch">
+                  <input id="key-switch" type="checkbox" role="switch" aria-labelledby="key-switch-label">
+                  <span class="key-track" aria-hidden="true"><span class="key-knob"></span></span>
+                  <span id="key-state-text" class="key-state-text">Key is OFF</span>
+                </label>
+              </div>
+              <p id="key-mode-text" class="key-mode">Loading the key setting...</p>
+            </div>
+            <div class="serving-row">
+              <label class="serving-label" for="key-field">Your API key <small>made on this PC and kept out of git</small></label>
+              <div class="copy-row">
+                <input id="key-field" class="serving-input key-input" type="password" readonly value="" spellcheck="false" autocomplete="off" aria-label="Your API key, hidden">
+                <button id="key-show" class="btn btn-ghost btn-sm" type="button" aria-pressed="false" aria-label="Show API key">Show</button>
+                <button id="key-copy" class="btn btn-ghost btn-sm" type="button">Copy key</button>
+                <button id="key-new" class="btn btn-ghost btn-sm" type="button">New key</button>
+              </div>
+            </div>
+          </div>
+        </details>
         <p id="fd-restart-note" class="serving-note" hidden></p>
         <div class="front-door-actions">
           <button id="fd-start" class="btn btn-primary btn-sm" type="button" hidden>Start serving</button>
@@ -828,6 +843,12 @@
       <div id="models-summary" class="summary-strip">Reading llama-swap...</div>
       <p id="models-swap-note" class="serving-note" role="status" hidden></p>
       <div id="models-grid" class="models-grid"></div>
+      <div id="models-modes" class="models-modes">
+        <h3>Bubba Modes as model ids</h3>
+        <p class="section-lede">Each mode that has a model is listed on <code>127.0.0.1:8080</code> as <code>bubba-a</code> to <code>bubba-d</code>, with that mode's model and its own context limit. Edit a mode here or in Settings &gt; Modes; both read and write the same saved store.</p>
+        <div id="models-modes-list" class="mode-model-list"></div>
+        <p id="models-modes-note" class="settings-note" role="status"></p>
+      </div>
       <div id="endpoints-box" class="endpoints-box" role="region" aria-labelledby="endpoints-title">
         <div class="endpoints-head">
           <div>
@@ -1056,6 +1077,22 @@
     </section>
           </div>
         </details>
+        <details class="settings-section settings-page" id="page-modes" data-page-section="Modes" data-search="modes settings page bubba a b c d model context">
+          <summary class="settings-section-head"><strong>Modes</strong><span class="settings-count">Page</span></summary>
+          <div class="settings-section-body">
+      <section id="settings-modes" class="settings-page-body" aria-label="Modes">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span>Bubba Modes</p>
+          <h2>Pick the model and context for each mode.</h2>
+          <p class="section-lede">Each mode that has a model is listed on the front door as its own model id (<code>bubba-a</code> to <code>bubba-d</code>). The mode row in Chat and Coding, 03 Models and the serving section read and write this same saved store. A mode set to Off or with no model is not listed.</p>
+        </div>
+      </div>
+      <div id="mode-model-list" class="mode-model-list"></div>
+      <p id="mode-model-note" class="settings-note" role="status"></p>
+    </section>
+          </div>
+        </details>
         <details class="settings-section settings-page" id="page-models" data-page-section="Models" data-search="models mapping front door model sources endpoints page">
           <summary class="settings-section-head"><strong>Models</strong><span class="settings-count">Page</span></summary>
           <div class="settings-section-body">
@@ -1074,10 +1111,7 @@
       <p class="settings-note">A chosen limit sets only the raw input and output window of that model. Memory, the graph, J-Space and the multi-pass work stay on and carry work past the window.</p>
       <div id="model-context-list" class="model-context-list"></div>
       <p id="model-context-note" class="settings-note" role="status"></p>
-      <h3>Bubba Modes: model and context</h3>
-      <p class="settings-note">Each mode uses the model and context limit below. Off mode uses your own manual model and reasoning picks.</p>
-      <div id="mode-model-list" class="mode-model-list"></div>
-      <p id="mode-model-note" class="settings-note" role="status"></p>
+      <p class="settings-note">Bubba Modes: model and context are in Settings &gt; Modes.</p>
       <h3>Your local models</h3>
       <div id="model-sources-local" class="model-sources-local"></div>
       <h3>Saved endpoints</h3>

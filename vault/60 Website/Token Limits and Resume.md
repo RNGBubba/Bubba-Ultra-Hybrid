@@ -75,3 +75,7 @@ The reply carries `resumed` with that same text so the meta line names what it r
 ## Pass 138 part B note: raw model window is separate
 
 Pass 138 part B adds a per-model context limit that trims the raw message list and caps the output of one model call to fit that model's window (see [[Models and Endpoints]]). It is not the chat token-limit counter described on this note: the token-limit counter still counts prompt and completion tokens across the turn and pauses with Continue when the user's limit is reached. Memory, the graph, J-Space and multi-pass work are unchanged and still carry work past the model window.
+
+## Pass 140 note: mode ids use the same mode context limit
+
+Each set Bubba Mode is now a pointable model id (`bubba-a` to `bubba-d`) on the front door, and its entry carries that mode's context limit as `--ctx-size` from the one mode store (`website/data/model-sources/mode-models.json`). The Chat and Coding pickers still use the same saved context as the turn window when that mode runs. This window is separate from the chat token-limit counter on this note. See [[Bubba Modes and Stop]] and [[Models and Endpoints]].

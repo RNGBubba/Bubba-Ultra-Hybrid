@@ -57,3 +57,8 @@ Settings > Models now has **Context limit per model** (`#model-context-list`) an
 
 - Settings > Usage now shows **Total tokens per model** (`#usage-model-totals`) above the Time window selector, one row per model with bar, number and a delete button that removes only that model's records; see [[Token Usage Counter]].
 - Settings > Models and 03 Models use the same `buildContextControl` builder and the same `context-limits.json` store; see [[Models and Endpoints]].
+
+## Pass 140: Settings > Modes and serving fold
+
+- Settings has a new **Modes** page (`#page-modes`, `data-page-section="Modes"`) with the **Bubba Modes: model and context** editor (`#mode-model-list`, `#mode-model-note`). The editor was moved out of Settings > Models, which now keeps a one-line pointer to Settings > Modes. The same editor rows also appear on 03 Models, in the serving section and in the Chat and Coding mode rows, all on one store (`website/data/model-sources/mode-models.json`); see [[Bubba Modes and Stop]].
+- The serving section's advanced block (slot rows, runtime config view, port, API key, extras) is behind one closed small fold (`#fd-advanced`, "Advanced serving settings") whose open/closed state is saved under `website/data/serving-prefs.json` via `GET/POST /api/serving/prefs`; Start/Stop, served ids and the one-line state stay visible. Details: [[Models and Endpoints]].
