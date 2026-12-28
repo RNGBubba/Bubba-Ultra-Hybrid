@@ -7145,7 +7145,7 @@ function renderServingExtras(d) {
         const row = served.find(s => s.id === loaded || s.alias === loaded);
         if (row && row.context) ctx = row.context;
       }
-      stateLine.textContent = 'State: ' + stTxt + ' · Model: ' + (loaded || 'none loaded') + ' · Context: ' + (ctx ? Number(ctx).toLocaleString() : '—');
+      stateLine.textContent = 'State: ' + stTxt + ' · Model: ' + (loaded || 'none loaded') + ' · Context: ' + (ctx ? Number(ctx).toLocaleString() : 'not loaded');
     }
   }
   if (idsBox) {

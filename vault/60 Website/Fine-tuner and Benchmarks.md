@@ -375,3 +375,9 @@ Date: 2026-12-28. Pass 128 gaps N1 to N5 and G11 are fixed; G4 is a scope note o
 - **G11 vault check:** the new local-only helper lists the artifacts README and START declare not shipped; missing refs to them are counted with a note, and missing shipped files still fail. Repo and clone checks both PASS.
 - **G4 scope:** our files have 0 vendor words; the 52 unchanged third-party FreeDive files under `tools/` keep 851 words for their licence. The scan covers our files, not "zero everywhere".
 - **Result:** full suite passes in the repo and in a clean clone; report `GamePlan\129-release-gaps-2-fixed.md`.
+
+## Bench test clean-copy repair (pass 141f, 2026-12-28)
+
+- **What changed:** `scripts/finetune_bench_test.py` now allows the exact mcpHQ licence credit URL `https://github.com/mcpHQ/awesome-mcp-servers` and source JSON URL `https://mcphq.org/api/servers.json`; lookalike hosts and extra path text still fail. Full-system checks skip with a plain reason when local model GGUF files are absent; S7 tokenizer checks skip honestly when the real tokenizer and model files are absent. Pass 92 and pass 93 record the S7-dependent checks as skips and still run the independent checks. `ft62` and `fd67` read configured ports. Passes 67, 73, 86, 92 and 93 clean their own temp folders.
+- **Related fixes:** `website/app.js` serving state uses plain words `not loaded` instead of an em dash. `fd67_default_launcher_command` expects the runtime launch config because Bubba Modes A-D add pointable model ids. `scripts/finetune_worker.py` retries the Windows progress write if the site reads `progress.json` at the same moment.
+- **Proof:** on this PC `finetune_bench_test.py` PASS 437/437; in the shifted clean clone all 437 checks are accounted (398 pass, 39 honest skips: 15 local-only, 13 full-system missing GGUFs and 11 S7 tokenizer) with 0 fail. Report: `GamePlan/141f-bench-test-fix.md`.

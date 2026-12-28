@@ -41,7 +41,20 @@ def atomic_json(path, obj):
     path = Path(path)
     tmp = path.with_name(path.name + f".tmp{os.getpid()}")
     tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    # On Windows a reader (the website polling progress.json) can block the
+    # replace for a few milliseconds. Retry briefly instead of killing the run.
+    for attempt in range(200):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 199:
+                try:
+                    tmp.unlink()
+                except Exception:
+                    pass
+                raise
+            time.sleep(0.01 if attempt < 20 else 0.05)
 
 
 def read_json(path, default=None):
