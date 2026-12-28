@@ -1723,7 +1723,7 @@
         <div id="settings-skills" class="ledger-card skills-card" aria-label="Skills">
           <div class="card-head"><span class="card-no">S</span><h3>Skills</h3><span class="card-note">Saved instruction packs</span></div>
           <div class="market-tabs" role="tablist" aria-label="Skills sections">
-            <button id="skills-tab-computer" class="market-tab is-active" role="tab" type="button" aria-selected="true" aria-controls="skills-panel-computer">This computer</button>
+            <button id="skills-tab-computer" class="market-tab is-active" role="tab" type="button" aria-selected="true" aria-controls="skills-panel-computer">Current</button>
             <button id="skills-tab-market" class="market-tab" role="tab" type="button" aria-selected="false" aria-controls="skills-panel-market">Marketplace</button>
           </div>
           <div id="skills-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="skills-tab-computer">
@@ -1766,6 +1766,7 @@
             <div class="market-search-row">
               <label for="skills-market-search">Search skills</label>
               <input id="skills-market-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search by name, what it does or tags">
+              <button id="skills-market-clear" class="btn btn-ghost btn-sm" type="button">Clear</button>
               <button id="skills-market-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
               <button id="skills-market-web" class="btn btn-ghost btn-sm" type="button">Open a public skills directory</button>
             </div>
@@ -1777,14 +1778,15 @@
         <div id="settings-mcp" class="ledger-card mcp-card" aria-label="MCP tool servers">
           <div class="card-head"><span class="card-no">M</span><h3>MCP tool servers</h3><span class="card-note">Outside tools over stdio or HTTP</span></div>
           <div class="market-tabs" role="tablist" aria-label="MCP sections">
-            <button id="mcp-tab-market" class="market-tab is-active" role="tab" type="button" aria-selected="true" aria-controls="mcp-panel-market">Marketplace</button>
-            <button id="mcp-tab-computer" class="market-tab" role="tab" type="button" aria-selected="false" aria-controls="mcp-panel-computer">This computer</button>
+            <button id="mcp-tab-computer" class="market-tab is-active" role="tab" type="button" aria-selected="true" aria-controls="mcp-panel-computer">Current</button>
+            <button id="mcp-tab-market" class="market-tab" role="tab" type="button" aria-selected="false" aria-controls="mcp-panel-market">Marketplace</button>
           </div>
-          <div id="mcp-panel-market" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-market">
+          <div id="mcp-panel-market" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-market" hidden>
             <p class="front-door-plain">Search the Official MCP Registry and mcpHQ from this page. Get/Setup opens the server's own page in your browser so you install it yourself. BubbaAI never installs, runs or connects anything from here. You finish the install on that page.</p>
             <div class="market-search-row">
               <label for="mcp-market-search">Search MCP servers</label>
-              <input id="mcp-market-search" type="search" spellcheck="false" autocomplete="off" placeholder="Server name (at least 3 characters)">
+              <input id="mcp-market-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search by name, description or tags">
+              <button id="mcp-market-clear" class="btn btn-ghost btn-sm" type="button">Clear</button>
               <button id="mcp-market-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
               <button id="mcp-market-refresh" class="btn btn-ghost btn-sm" type="button">Refresh from registry</button>
             </div>
@@ -1793,7 +1795,7 @@
             <div class="market-more-row"><button id="mcp-market-more" class="btn btn-ghost btn-sm" type="button" hidden>Next page</button></div>
             <p id="mcp-market-credit" class="footnote">Data: Official MCP Registry (CC0 1.0) and mcpHQ awesome-mcp-servers (MIT) - <a href="https://github.com/mcpHQ/awesome-mcp-servers" target="_blank" rel="noopener noreferrer">link back to the mcpHQ repo</a>. Public list only; private servers never appear here.</p>
           </div>
-          <div id="mcp-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-computer" hidden>
+          <div id="mcp-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-computer">
           <p class="front-door-plain">A tool server is a small program that offers tools to the model. Add one here and its tools become available in Chat, Coding, missions and Agent Hub chats. Every tool call asks for your yes first unless Auto-approve is ticked for that server. A disabled server is never contacted. Tool results are data, not instructions.</p>
           <div class="mcp-layout">
             <aside class="mcp-list-wrap" aria-label="Tool server list">

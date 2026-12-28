@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -312,6 +313,109 @@ def write_catalogue(path, entries):
     }, indent=2), encoding="utf-8")
 
 
+MARKET_HARNESS_JS = r"""
+const fs = require('fs');
+const vm = require('vm');
+const marketPath = process.argv[2];
+const elements = {};
+function makeEl(id) {
+  const handlers = {};
+  const node = {
+    id: id || '', value: '', className: '', hidden: false, children: [], handlers,
+    classList: { toggle() {}, add() {}, remove() {} },
+    setAttribute() {}, getAttribute() { return 'false'; },
+    addEventListener(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
+    append() { for (const item of arguments) node.children.push(item); },
+    focus() {},
+    dispatch(type, ev) { for (const fn of (handlers[type] || [])) fn(ev || { preventDefault() {} }); }
+  };
+  Object.defineProperty(node, 'textContent', {
+    get() { return node._tc || ''; },
+    set(v) { node._tc = String(v == null ? '' : v); if (node._tc === '') node.children = []; }
+  });
+  return node;
+}
+for (const id of [
+  'mcp-tab-computer', 'mcp-tab-market', 'mcp-panel-computer', 'mcp-panel-market',
+  'mcp-market-search', 'mcp-market-clear', 'mcp-market-search-btn', 'mcp-market-refresh',
+  'mcp-market-more', 'mcp-market-status', 'mcp-market-results',
+  'skills-tab-computer', 'skills-tab-market', 'skills-panel-computer', 'skills-panel-market',
+  'skills-market-search', 'skills-market-clear', 'skills-market-search-btn', 'skills-market-web',
+  'skills-market-status', 'skills-market-results', 'skills-market-credit'
+]) elements[id] = makeEl(id);
+elements['mcp-panel-market'].hidden = true;
+elements['skills-panel-market'].hidden = true;
+const ctx = {
+  state: {},
+  window: { open() {}, addEventListener() {}, location: {} },
+  navigator: {},
+  document: {
+    getElementById(id) { return elements[id] || null; },
+    addEventListener() {}, querySelectorAll() { return []; },
+    createElement() { return makeEl(''); }
+  },
+  el(tag) { return makeEl(''); },
+  fetchJson: async function () { return {}; },
+  showToast() {}, fmtBytes() { return ''; }, cwOpenConfirm() {}
+};
+vm.runInNewContext(fs.readFileSync(marketPath, 'utf8'), ctx, { filename: 'market.js' });
+ctx.initMcpMarket();
+ctx.initSkillsMarket();
+const rows = [
+  { id: 'a', name: 'acme/weather', title: 'Weather', description: 'Forecast tool', tags: ['api'] },
+  { id: 'b', name: 'acme/notes', title: 'Notes', description: 'Weather notes inside', tags: ['docs'] },
+  { id: 'c', name: 'acme/extra', title: 'Extra', description: 'No match here', tags: ['plain'] }
+];
+ctx.state.mcpMarket = { query: '', cursor: '', nextCursor: '', all: rows, results: [], notice: '', loaded: true, busy: false, sources: [] };
+ctx.state.skillsMarket = { query: '', skills: rows, webSearch: { label: 'x', url_template: '/search?q={query}' }, downloaded: [], local: [], builtins: [], loaded: true, confirm: null };
+function snap(boxId, statusId) {
+  return { status: elements[statusId].textContent, cards: elements[boxId].children.length };
+}
+const out = {};
+out.commaCount = ctx.marketCountText(31, 1983);
+const inp = elements['mcp-market-search'];
+const box = elements['mcp-market-results'];
+ctx.renderMcpMarket();
+inp.value = 'weather'; inp.dispatch('input');
+out.mcpSingle = snap('mcp-market-results', 'mcp-market-status');
+inp.value = 'weather notes'; inp.dispatch('input');
+out.mcpTwoWords = snap('mcp-market-results', 'mcp-market-status');
+inp.value = 'zzz-no-match'; inp.dispatch('input');
+out.mcpNoMatch = snap('mcp-market-results', 'mcp-market-status');
+inp.value = 'weather'; inp.dispatch('input');
+elements['mcp-market-clear'].dispatch('click');
+out.mcpClear = Object.assign({ value: inp.value }, snap('mcp-market-results', 'mcp-market-status'));
+inp.value = 'weather'; inp.dispatch('input');
+inp.dispatch('keydown', { key: 'Escape', preventDefault() {} });
+out.mcpEscape = Object.assign({ value: inp.value }, snap('mcp-market-results', 'mcp-market-status'));
+const sinp = elements['skills-market-search'];
+ctx.renderSkillsMarket();
+sinp.value = 'weather'; sinp.dispatch('input');
+out.skillsSingle = snap('skills-market-results', 'skills-market-status');
+sinp.value = 'weather'; sinp.dispatch('input');
+elements['skills-market-clear'].dispatch('click');
+out.skillsClear = Object.assign({ value: sinp.value }, snap('skills-market-results', 'skills-market-status'));
+sinp.value = 'weather'; sinp.dispatch('input');
+sinp.dispatch('keydown', { key: 'Escape', preventDefault() {} });
+out.skillsEscape = Object.assign({ value: sinp.value }, snap('skills-market-results', 'skills-market-status'));
+elements['mcp-tab-market'].dispatch('click');
+out.mcpTabClick = { saved: (ctx.state.marketTabs || {}).mcp,
+  marketHidden: elements['mcp-panel-market'].hidden, computerHidden: elements['mcp-panel-computer'].hidden };
+elements['mcp-panel-market'].hidden = true; elements['mcp-panel-computer'].hidden = false;
+ctx.initMcpMarket();
+out.mcpTabRestored = { marketHidden: elements['mcp-panel-market'].hidden,
+  computerHidden: elements['mcp-panel-computer'].hidden };
+elements['skills-tab-market'].dispatch('click');
+out.skillsTabClick = { saved: (ctx.state.marketTabs || {}).skills,
+  marketHidden: elements['skills-panel-market'].hidden, computerHidden: elements['skills-panel-computer'].hidden };
+elements['skills-panel-market'].hidden = true; elements['skills-panel-computer'].hidden = false;
+ctx.initSkillsMarket();
+out.skillsTabRestored = { marketHidden: elements['skills-panel-market'].hidden,
+  computerHidden: elements['skills-panel-computer'].hidden };
+console.log(JSON.stringify(out));
+"""
+
+
 def expect_value_error(fn):
     try:
         fn()
@@ -414,6 +518,61 @@ def main():
            and all(x in css for x in (".market-tab", ".market-card", ".market-tag.never-upload",
                                        ".skill-confirm-warnings", ".skill-confirm-hash")),
            {"html_tabs": html.count("class=\"market-tab")})
+        # Pass 141e: Current and Marketplace tabs, keyword filter, count text, inner-scroll box.
+        ck(checks, "market_tabs_current_and_marketplace",
+           html.count('aria-controls="skills-panel-computer">Current</button>') == 1
+           and html.count('aria-controls="skills-panel-market">Marketplace</button>') == 1
+           and html.count('aria-controls="mcp-panel-computer">Current</button>') == 1
+           and html.count('aria-controls="mcp-panel-market">Marketplace</button>') == 1
+           and "This computer</button>" not in html
+           and 'id="mcp-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-computer">' in html
+           and 'id="mcp-panel-market" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-market" hidden>' in html
+           and 'id="skills-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="skills-tab-computer">' in html
+           and 'id="skills-panel-market" class="market-panel" role="tabpanel" aria-labelledby="skills-tab-market" hidden>' in html
+           and all(x in market_js for x in ("function bindMarketTabs(key, tabs)", "state.marketTabs",
+                                             "marketTabsShow(tabs, saved)", "bindMarketTabs('mcp',",
+                                             "bindMarketTabs('skills',")),
+           {"tab_buttons": html.count('class="market-tab')})
+        ck(checks, "market_filter_controls_and_inner_scroll_css",
+           all(x in html for x in ('id="mcp-market-clear"', 'id="skills-market-clear"'))
+           and all(x in market_js for x in ("function marketWords(", "function marketMatches(",
+                                             "function marketFilterList(", "function marketCountText(",
+                                             "addEventListener('input'", "ev.key === 'Escape'",
+                                             "mcpMarketClearSearch", "skillsMarketClearSearch"))
+           and ".market-tabs { position: sticky;" in css
+           and ".market-search-row { position: sticky;" in css
+           and "#skills-market-results, #mcp-market-results { max-height: 520px; max-height: min(60vh, 520px); overflow-y: auto;" in css
+           and "marketFilterList(st.all, st.query)" in market_js
+           and "marketFilterList(st.skills, st.query)" in market_js,
+           None)
+        node_exe = shutil.which("node")
+        harness = TMP / "market_filter_harness.js"
+        harness.write_text(MARKET_HARNESS_JS, encoding="utf-8")
+        node_got, node_err = {}, ""
+        if node_exe:
+            try:
+                proc = subprocess.run([node_exe, str(harness), str(ROOT / "website" / "market.js")],
+                                      capture_output=True, text=True, timeout=30)
+                node_err = (proc.stderr or "")[:400]
+                if proc.returncode == 0 and proc.stdout.strip():
+                    node_got = json.loads(proc.stdout.strip().splitlines()[-1])
+            except Exception as e:
+                node_err = f"{type(e).__name__}: {e}"
+        ck(checks, "market_filter_single_two_words_no_match_clear_escape_count",
+           node_got.get("commaCount") == "31 of 1,983 result(s)."
+           and node_got.get("mcpSingle") == {"status": "2 of 3 result(s).", "cards": 2}
+           and node_got.get("mcpTwoWords") == {"status": "1 of 3 result(s).", "cards": 1}
+           and node_got.get("mcpNoMatch") == {"status": "0 of 3 result(s).", "cards": 1}
+           and node_got.get("mcpClear") == {"value": "", "status": "3 of 3 result(s).", "cards": 3}
+           and node_got.get("mcpEscape") == {"value": "", "status": "3 of 3 result(s).", "cards": 3}
+           and node_got.get("skillsSingle") == {"status": "2 of 3 result(s).", "cards": 2}
+           and node_got.get("skillsClear") == {"value": "", "status": "3 of 3 result(s).", "cards": 3}
+           and node_got.get("skillsEscape") == {"value": "", "status": "3 of 3 result(s).", "cards": 3}
+           and node_got.get("mcpTabClick") == {"saved": "mcp-tab-market", "marketHidden": False, "computerHidden": True}
+           and node_got.get("mcpTabRestored") == {"marketHidden": False, "computerHidden": True}
+           and node_got.get("skillsTabClick") == {"saved": "skills-tab-market", "marketHidden": False, "computerHidden": True}
+           and node_got.get("skillsTabRestored") == {"marketHidden": False, "computerHidden": True},
+           {"error": node_err, "got": node_got})
         ck(checks, "directory_name_and_url_only_in_data_file",
            "skillsdirectory" not in html.lower() and "skillsdirectory" not in market_js.lower()
            and "skillsdirectory" not in css.lower()
@@ -670,6 +829,21 @@ def main():
            and "not reachable right now" in bad.get("notice", ""),
            {"notice": bad.get("notice")})
         FakeRegistry.reset(base_rows, mode="ok")
+
+        # whole public list from cache for the browser-side keyword filter (pass 141e)
+        FakeRegistry.reset(base_rows, mode="ok")
+        FakeMcphq.reset(mh_rows)
+        all_res = market.list_all()
+        all_names = [r.get("name") for r in all_res.get("results") or []]
+        all_notes = next((r for r in all_res.get("results") or [] if r.get("name") == "io.github.acme/notes"), None)
+        ck(checks, "mcp_market_list_returns_whole_public_list",
+           all_res.get("ok") is True and all_res.get("total") == len(all_res.get("results") or [])
+           and all_res.get("total") >= 4 and "io.github.acme/notes" in all_names
+           and "io.github.acme/weather" in all_names and "Extra HQ Server" in all_names
+           and "io.github.acme/gone" not in all_names
+           and all_notes is not None and "mcphq" in (all_notes.get("sources") or [])
+           and all_res.get("never_installs") is True and all_res.get("never_runs") is True,
+           {"total": all_res.get("total"), "names": all_names})
 
         # private list isolation and masking
         priv_res = market.save_private({"name": "My Local MCP", "command": "python",
@@ -1097,6 +1271,13 @@ def main():
            {"status": st, "js": st_js})
 
         st_ms, ms, _hm = c.req("GET", "/api/mcp-market/search?q=acme&limit=10")
+        st_all, all_route, _hall = c.req("GET", "/api/mcp-market/list")
+        ck(checks, "routes_mcp_full_public_list",
+           st_all == 200 and all_route.get("ok") is True
+           and all_route.get("total") == len(all_route.get("results") or [])
+           and any(r.get("name") == "io.github.acme/notes" for r in all_route.get("results") or [])
+           and any(r.get("name") == "Extra HQ Server" for r in all_route.get("results") or []),
+           {"status": st_all, "total": all_route.get("total")})
         st_tc, tc_resp, _h2 = c.req("GET", "/api/mcp-market/this-computer")
         st_srv, saved_srv2 = c.post("/api/mcp", {"name": "Route Server", "command": "python",
                                                  "args": ["x.py"], "transport": "stdio",

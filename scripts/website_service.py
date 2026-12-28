@@ -3649,6 +3649,9 @@ class WebsiteService:
     def mcp_market_search(self, query="", cursor="", limit=20, refresh=False):
         return self.mcp_market.search(query=query, cursor=cursor, limit=limit, refresh=refresh)
 
+    def mcp_market_list(self, refresh=False):
+        return self.mcp_market.list_all(refresh=refresh)
+
     def mcp_market_this_computer(self):
         return self.mcp_market.this_computer()
 
@@ -8262,6 +8265,11 @@ def make_handler(service):
                     ref = (q.get("refresh") or ["0"])[0] in ("1", "true", "yes")
                     self._send_json(200, service.mcp_market_search(wanted, cur, lim, ref),
                                     action="mcp_market_search")
+                elif path == "/api/mcp-market/list":
+                    q = parse_qs(query)
+                    ref = (q.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+                    self._send_json(200, service.mcp_market_list(ref),
+                                    action="mcp_market_list")
                 elif path == "/api/mcp-market/this-computer":
                     self._send_json(200, service.mcp_market_this_computer(),
                                     action="mcp_market_this_computer")
@@ -8521,7 +8529,8 @@ def make_handler(service):
                                       "/api/skills-market/prepare", "/api/skills-market/save",
                                       "/api/skills-market/discard", "/api/skills-market/delete",
                                       "/api/mcp", "/api/mcp/delete", "/api/mcp/test", "/api/mcp/keep", "/api/mcp/undo",
-                                      "/api/mcp-market/search", "/api/mcp-market/this-computer",
+                                      "/api/mcp-market/search", "/api/mcp-market/list",
+                                      "/api/mcp-market/this-computer",
                                       "/api/mcp-market/private", "/api/mcp-market/private/delete",
                                       "/api/browser/state", "/api/browser/shot", "/api/browser/config",
                                       "/api/browser/close", "/api/browser/stop", "/api/browser/keep",

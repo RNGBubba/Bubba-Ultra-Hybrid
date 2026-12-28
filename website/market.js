@@ -9,31 +9,87 @@ function marketSetNote(id, text, isError = false) {
   n.className = 'skills-note' + (isError ? ' is-error' : '');
 }
 
-function bindMarketTabs(tabs) {
+function marketTabState() {
+  if (!state.marketTabs) state.marketTabs = {};
+  return state.marketTabs;
+}
+
+function marketTabsShow(tabs, activeId) {
+  for (const [b, p] of tabs) {
+    const bb = document.getElementById(b);
+    const pp = document.getElementById(p);
+    const on = b === activeId;
+    if (bb) {
+      bb.classList.toggle('is-active', on);
+      bb.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    if (pp) pp.hidden = !on;
+  }
+}
+
+function bindMarketTabs(key, tabs) {
+  const saved = marketTabState()[key];
+  if (saved && tabs.some(([b]) => b === saved)) marketTabsShow(tabs, saved);
   for (const [btnId] of tabs) {
     const btn = document.getElementById(btnId);
     if (!btn) continue;
     btn.addEventListener('click', () => {
-      for (const [b, p] of tabs) {
-        const bb = document.getElementById(b);
-        const pp = document.getElementById(p);
-        const on = b === btnId;
-        if (bb) {
-          bb.classList.toggle('is-active', on);
-          bb.setAttribute('aria-selected', on ? 'true' : 'false');
-        }
-        if (pp) pp.hidden = !on;
-      }
+      marketTabState()[key] = btnId;
+      marketTabsShow(tabs, btnId);
     });
   }
+}
+
+/* Pass 141e: keyword filter shared by both marketplaces. Every word must match. */
+function marketWords(query) {
+  return String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function marketHaystack(r) {
+  const bits = [r.name, r.title, r.description];
+  const tags = Array.isArray(r.tags) ? r.tags : [];
+  for (const t of tags) bits.push(String(t));
+  return bits.join(' ').toLowerCase();
+}
+
+function marketMatches(r, words) {
+  if (!words.length) return true;
+  const hay = marketHaystack(r);
+  for (const w of words) {
+    if (hay.indexOf(w) < 0) return false;
+  }
+  return true;
+}
+
+function marketFilterList(rows, query) {
+  const words = marketWords(query);
+  const out = [];
+  for (const r of (rows || [])) {
+    if (marketMatches(r, words)) out.push(r);
+  }
+  return out;
+}
+
+function marketCountText(shown, total) {
+  const fmt = (n) => {
+    const s = String(n);
+    let out = '';
+    for (let i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 === 0) out += ',';
+      out += s[i];
+    }
+    return out;
+  };
+  return fmt(shown) + ' of ' + fmt(total) + ' result(s).';
 }
 
 /* ---------------- MCP Marketplace ---------------- */
 
 function mcpMarketState() {
   if (!state.mcpMarket) {
-    state.mcpMarket = { query: '', cursor: '', nextCursor: '', results: [], notice: '', loaded: false, busy: false, sources: [] };
+    state.mcpMarket = { query: '', cursor: '', nextCursor: '', all: [], results: [], notice: '', loaded: false, busy: false, sources: [] };
   }
+  if (!Array.isArray(state.mcpMarket.all)) state.mcpMarket.all = [];
   return state.mcpMarket;
 }
 
@@ -94,14 +150,38 @@ function renderMcpMarket() {
   const more = document.getElementById('mcp-market-more');
   if (!box) return;
   box.textContent = '';
+  const rows = marketFilterList(st.all, st.query);
+  st.results = rows;
   if (!st.loaded && !st.notice) marketSetNote('mcp-market-status', 'Search the Official MCP Registry or press Refresh from registry.');
   else if (st.notice) marketSetNote('mcp-market-status', st.notice, true);
-  else marketSetNote('mcp-market-status', st.results.length ? (st.results.length + ' result(s).') : 'No servers to show.');
-  if (!st.results.length) {
-    box.append(el('p', { class: 'skills-empty' }, st.loaded ? 'No servers to show. Try another search.' : 'Press Search or Refresh from registry to load servers.'));
+  else marketSetNote('mcp-market-status', st.all.length ? marketCountText(rows.length, st.all.length) : 'No servers to show.');
+  if (!rows.length) {
+    box.append(el('p', { class: 'skills-empty' }, st.loaded ? (st.all.length ? 'No servers match that search.' : 'No servers to show. Try another search.') : 'Press Search or Refresh from registry to load servers.'));
   }
-  for (const r of st.results) box.append(mcpMarketCard(r));
-  if (more) more.hidden = !st.nextCursor;
+  for (const r of rows) box.append(mcpMarketCard(r));
+  if (more) more.hidden = true;
+}
+
+function mcpMarketApplyFilter() {
+  const input = document.getElementById('mcp-market-search');
+  const st = mcpMarketState();
+  st.query = input ? String(input.value || '') : '';
+  renderMcpMarket();
+}
+
+function mcpMarketClearSearch() {
+  const input = document.getElementById('mcp-market-search');
+  if (input) input.value = '';
+  mcpMarketApplyFilter();
+  if (input && input.focus) input.focus();
+}
+
+async function mcpMarketSearchMore(cursor) {
+  const params = new URLSearchParams();
+  params.set('q', mcpMarketState().query);
+  params.set('limit', '100');
+  if (cursor) params.set('cursor', cursor);
+  return fetchJson('/api/mcp-market/search?' + params.toString());
 }
 
 async function mcpMarketLoad(query, opts = {}) {
@@ -109,23 +189,12 @@ async function mcpMarketLoad(query, opts = {}) {
   const q = query === undefined ? st.query : query;
   st.query = String(q || '');
   const params = new URLSearchParams();
-  params.set('q', st.query);
-  if (opts.cursor) params.set('cursor', opts.cursor);
   if (opts.refresh) params.set('refresh', '1');
-  if (opts.limit) params.set('limit', String(opts.limit));
-  if (!opts.cursor) marketSetNote('mcp-market-status', 'Reading the marketplace list...');
+  if (!st.loaded) marketSetNote('mcp-market-status', 'Reading the marketplace list...');
   try {
-    const res = await fetchJson('/api/mcp-market/search?' + params.toString());
-    const rows = Array.isArray(res.results) ? res.results : [];
-    if (opts.cursor) {
-      const seen = new Set(st.results.map(x => x.id));
-      for (const r of rows) {
-        if (!seen.has(r.id)) { st.results.push(r); seen.add(r.id); }
-      }
-    } else {
-      st.results = rows;
-    }
-    st.nextCursor = res.next_cursor || '';
+    const res = await fetchJson('/api/mcp-market/list' + (params.toString() ? '?' + params.toString() : ''));
+    st.all = Array.isArray(res.results) ? res.results : [];
+    st.nextCursor = '';
     st.notice = res.notice || '';
     st.sources = res.sources || [];
     st.loaded = true;
@@ -200,22 +269,36 @@ async function loadMcpComputer() {
 }
 
 function initMcpMarket() {
-  bindMarketTabs([
-    ['mcp-tab-market', 'mcp-panel-market'],
-    ['mcp-tab-computer', 'mcp-panel-computer']
+  bindMarketTabs('mcp', [
+    ['mcp-tab-computer', 'mcp-panel-computer'],
+    ['mcp-tab-market', 'mcp-panel-market']
   ]);
   const input = document.getElementById('mcp-market-search');
   const searchBtn = document.getElementById('mcp-market-search-btn');
+  const clearBtn = document.getElementById('mcp-market-clear');
   const refreshBtn = document.getElementById('mcp-market-refresh');
   const moreBtn = document.getElementById('mcp-market-more');
-  if (searchBtn) searchBtn.addEventListener('click', () => mcpMarketLoad(input ? input.value : '', {}));
+  if (input) input.addEventListener('input', mcpMarketApplyFilter);
+  if (searchBtn) searchBtn.addEventListener('click', mcpMarketApplyFilter);
+  if (clearBtn) clearBtn.addEventListener('click', mcpMarketClearSearch);
   if (input) input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') { ev.preventDefault(); mcpMarketLoad(input.value, {}); }
+    if (ev.key === 'Enter') { ev.preventDefault(); mcpMarketApplyFilter(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); mcpMarketClearSearch(); }
   });
   if (refreshBtn) refreshBtn.addEventListener('click', () => mcpMarketLoad(input ? input.value : '', { refresh: true }));
-  if (moreBtn) moreBtn.addEventListener('click', () => {
+  if (moreBtn) moreBtn.addEventListener('click', async () => {
     const st = mcpMarketState();
-    if (st.nextCursor) mcpMarketLoad(st.query, { cursor: st.nextCursor });
+    if (!st.nextCursor) return;
+    try {
+      const res = await mcpMarketSearchMore(st.nextCursor);
+      const rows = Array.isArray(res.results) ? res.results : [];
+      const seen = new Set(st.all.map(x => x.id));
+      for (const r of rows) {
+        if (!seen.has(r.id)) { st.all.push(r); seen.add(r.id); }
+      }
+      st.nextCursor = res.next_cursor || '';
+      renderMcpMarket();
+    } catch (e) { marketSetNote('mcp-market-status', e.message || 'Could not load the next page.', true); }
   });
   const saveBtn = document.getElementById('mcp-private-save');
   if (saveBtn) saveBtn.addEventListener('click', async () => {
@@ -265,6 +348,8 @@ function renderSkillsMarket() {
   const webBtn = document.getElementById('skills-market-web');
   if (!box) return;
   box.textContent = '';
+  const rows = marketFilterList(st.skills, st.query);
+  const total = (st.skills || []).length;
   if (webBtn) webBtn.disabled = !(st.webSearch && st.webSearch.url_template);
   if (credit) {
     credit.textContent = st.webSearch
@@ -272,12 +357,27 @@ function renderSkillsMarket() {
         'Nothing is uploaded and nothing runs during download or save.'
       : 'The curated list file could not be read. The rest of the page still works.';
   }
-  if (!st.skills.length) {
+  if (st.loaded) marketSetNote('skills-market-status', total ? marketCountText(rows.length, total) : 'No skills to show.');
+  if (!rows.length) {
     box.append(el('p', { class: 'skills-empty' }, st.loaded ? 'No skills match that search.' : 'Reading the curated list...'));
   }
-  for (const s of st.skills) box.append(skillsMarketCard(s));
+  for (const s of rows) box.append(skillsMarketCard(s));
   renderDownloadedSkills();
   renderLocalSkills();
+}
+
+function skillsMarketApplyFilter() {
+  const input = document.getElementById('skills-market-search');
+  const st = skillsMarketState();
+  st.query = input ? String(input.value || '') : '';
+  renderSkillsMarket();
+}
+
+function skillsMarketClearSearch() {
+  const input = document.getElementById('skills-market-search');
+  if (input) input.value = '';
+  skillsMarketApplyFilter();
+  if (input && input.focus) input.focus();
 }
 
 function skillsMarketCard(s) {
@@ -395,7 +495,7 @@ async function loadSkillsCatalogue(query) {
   const st = skillsMarketState();
   if (query !== undefined) st.query = String(query || '');
   try {
-    const res = await fetchJson('/api/skills-market/catalogue?q=' + encodeURIComponent(st.query));
+    const res = await fetchJson('/api/skills-market/catalogue?q=');
     applySkillsCatalogue(res);
     if (res.note) marketSetNote('skills-market-status', res.note, true);
   } catch (e) {
@@ -490,23 +590,20 @@ function skillConfirmClose() {
 }
 
 function initSkillsMarket() {
-  bindMarketTabs([
+  bindMarketTabs('skills', [
     ['skills-tab-computer', 'skills-panel-computer'],
     ['skills-tab-market', 'skills-panel-market']
   ]);
   const input = document.getElementById('skills-market-search');
   const searchBtn = document.getElementById('skills-market-search-btn');
+  const clearBtn = document.getElementById('skills-market-clear');
   const webBtn = document.getElementById('skills-market-web');
-  if (searchBtn) searchBtn.addEventListener('click', () => {
-    skillsMarketState().query = input ? input.value : '';
-    loadSkillsCatalogue(input ? input.value : '');
-  });
+  if (input) input.addEventListener('input', skillsMarketApplyFilter);
+  if (searchBtn) searchBtn.addEventListener('click', skillsMarketApplyFilter);
+  if (clearBtn) clearBtn.addEventListener('click', skillsMarketClearSearch);
   if (input) input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') {
-      ev.preventDefault();
-      skillsMarketState().query = input.value || '';
-      loadSkillsCatalogue(input.value || '');
-    }
+    if (ev.key === 'Enter') { ev.preventDefault(); skillsMarketApplyFilter(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); skillsMarketClearSearch(); }
   });
   if (webBtn) webBtn.addEventListener('click', () => {
     const url = skillsMarketWebUrl();

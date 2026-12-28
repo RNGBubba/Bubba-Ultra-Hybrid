@@ -711,6 +711,80 @@ class McpMarket:
                 "private_note": "Private servers stay on this PC and never appear in this list.",
             }
 
+    def list_all(self, refresh=False):
+        """Whole public list from the local cache (same sources, same cache format).
+
+        Pass 141e: the Marketplace tab loads this once and filters it in the browser
+        as the user types. Only the normal cache sync can touch the network.
+        """
+        now = self._clock()
+        with self._lock:
+            cache = self._load_cache()
+            notices = []
+            registry_ok = True
+            mcphq_ok = True
+            if self._registry_sync_due(cache, now, refresh):
+                try:
+                    self._sync_registry(cache, now, refresh)
+                    self._save_cache(cache)
+                except RegistryUnavailable:
+                    registry_ok = False
+            if self._mcphq_sync_due(cache, now, refresh):
+                try:
+                    self._sync_mcphq(cache, now)
+                    self._save_cache(cache)
+                except RegistryUnavailable:
+                    mcphq_ok = False
+            if not registry_ok:
+                notices.append("The MCP Registry is not reachable right now. Showing saved results. "
+                               "This computer's servers still work.")
+            if not mcphq_ok:
+                notices.append("The mcpHQ list is not reachable right now. "
+                               "Showing the other results only.")
+            combined = []
+            by_key = {}
+            cached = cache.get("registry", {}).get("records") or {}
+            for rec in sorted(cached.values(), key=lambda r: str(r.get("name") or "").lower()):
+                if rec.get("status") == "deleted":
+                    continue
+                key = _merge_key(rec)
+                if key in by_key:
+                    continue
+                by_key[key] = rec
+                combined.append(rec)
+            for rec in sorted(cache.get("mcphq", {}).get("records") or [],
+                             key=lambda r: str(r.get("name") or "").lower()):
+                key = _merge_key(rec)
+                if key in by_key:
+                    target = by_key[key]
+                    if "mcphq" not in target.get("sources", []):
+                        target.setdefault("sources", []).append("mcphq")
+                        target.setdefault("source_labels", []).append("mcpHQ")
+                        target.setdefault("extra_sources", []).append("mcpHQ")
+                    continue
+                by_key[key] = rec
+                combined.append(rec)
+            synced_at = float(cache.get("registry", {}).get("synced_at") or 0.0)
+            cache_age = max(0, int(now - synced_at)) if synced_at else None
+            return {
+                "ok": True,
+                "query": "",
+                "limit": len(combined),
+                "cursor": "",
+                "next_cursor": "",
+                "results": combined,
+                "total": len(combined),
+                "registry_ok": registry_ok,
+                "mcphq_ok": mcphq_ok,
+                "notice": " ".join(notices),
+                "cached": True,
+                "cache_age_s": cache_age,
+                "sources": self._source_list(),
+                "never_installs": True,
+                "never_runs": True,
+                "private_note": "Private servers stay on this PC and never appear in this list.",
+            }
+
     # ---------- private local servers ----------
 
     def _read_private(self):
