@@ -2,7 +2,7 @@
 """Pass 140 test: exposed model ids follow the target, serving fold, Bubba Mode ids.
 
 No model load and no GPU work. Uses fakes, temp stores, real llama-swap -validate
-and one short real llama-swap run with a fake OpenAI-compatible endpoint.
+and one short real llama-swap run with a fake chat-completions compatible endpoint.
 
 Covers:
   1. Target name to id rule (lowercase, simple characters, spaces to dash, None when unclear).
@@ -149,7 +149,7 @@ class Client:
 
 
 class FakeEndpoint(http.server.BaseHTTPRequestHandler):
-    """Fake OpenAI-compatible endpoint for live llama-swap alias + service routes."""
+    """Fake chat-completions compatible endpoint for live llama-swap alias + service routes."""
     key = "sk-pass140-fake"
     models = ["deepseek-v4", "remote-b"]
     calls = []
@@ -402,7 +402,7 @@ def main():
                                        timeout=25)
             results[mid] = (st_c, parse_body(raw_c))
         up_models = [c.get("model") for c in FakeEndpoint.calls if c.get("path") == "/v1/chat/completions"]
-        ck(checks, "both_ids_answer_same_target_fake_openai_server",
+        ck(checks, "both_ids_answer_same_target_fake_compatible_server",
            results.get("deepseek-v4", (0, {}))[0] == 200
            and results.get("bubba-4b", (0, {}))[0] == 200
            and "Fake endpoint reply for deepseek-v4" in json.dumps(results.get("deepseek-v4", (0, {}))[1])

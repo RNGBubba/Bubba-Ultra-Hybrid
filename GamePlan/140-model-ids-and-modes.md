@@ -36,7 +36,7 @@ Date: 2026-12-28. Owner: E:\Bubba (one writer), main at `fe6d675056929f8a0a5e086
 
 ## Proof and test counts
 
-All checks are real runs on 2026-12-28; no model was loaded and no GPU work was done. The only llama-swap runs were `-validate` and one short `-watch-config` run with a fake OpenAI-compatible endpoint.
+All checks are real runs on 2026-12-28; no model was loaded and no GPU work was done. The only llama-swap runs were `-validate` and one short `-watch-config` run with a fake chat-completions compatible endpoint.
 
 | Suite | Result |
 | --- | --- |
