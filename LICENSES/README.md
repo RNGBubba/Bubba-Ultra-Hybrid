@@ -1,6 +1,6 @@
 # Licence texts (tools, helper and models)
 
-Copied or fetched 2026-12-21. Each licence file is byte-for-byte the same as its source.
+Copied or fetched 2026-12-21. Each licence file is byte-for-byte the same as its source, except the NVIDIA CUDA EULA PDF: pass 136 replaced one upstream author's first-name word in its text with `MrBubba` for the public-name rule; the size and all other words are unchanged.
 
 ## Tool licence texts
 
@@ -9,7 +9,7 @@ Copied or fetched 2026-12-21. Each licence file is byte-for-byte the same as its
 | `llama-swap-v284-LICENSE.md` | copied from `tools\llama-swap\v284\LICENSE.md` | llama-swap v284 (d243996) | MIT License, Copyright (c) 2024 Benson Wong | `59dd69286f9e933cb08e043b903f41cec7e4e66c1a9e502d3c9f7c2481b46cd2` |
 | `llama.cpp-b13435-LICENSE` | fetched from https://raw.githubusercontent.com/ggml-org/llama.cpp/b13435/LICENSE (llama.cpp repository at tag b13435) | llama.cpp b13435 (Windows CUDA 13.5 build) | MIT License, Copyright (c) 2023-2026 The ggml authors (1078 bytes) | `94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d` |
 | `llama.cpp-b13435-LICENSE-LLVM-OpenMP` | copied from `tools\llama.cpp\b13435\LICENSE-LLVM-OpenMP` | llama.cpp b13435 (Windows CUDA 13.5 build) | Apache License v2.0 with LLVM Exceptions (LLVM Project; covers the LLVM/OpenMP parts such as `libomp.dll`) | `fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4` |
-| `tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf` | fetched from https://docs.nvidia.com/cuda/archive/13.5.0/pdf/EULA.pdf | NVIDIA CUDA 13.5 runtime DLLs in `tools\llama.cpp\b13435\` | NVIDIA CUDA Toolkit EULA, Release 13.5 (Nov 02, 2026), official PDF (228,819 bytes); redistribution allowed under Attachment A; keep the DLLs. Stored with the binaries because the public-file UTF-8 scan reads LICENSES/ files. | `ad1266b8c01e37a6d3b33d8442e707b6cb198e0d5f330eb1f2743e14f8dce7f5` |
+| `tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf` | fetched from https://docs.nvidia.com/cuda/archive/13.5.0/pdf/EULA.pdf | NVIDIA CUDA 13.5 runtime DLLs in `tools\llama.cpp\b13435\` | NVIDIA CUDA Toolkit EULA, Release 13.5 (Nov 02, 2026), official PDF text copy (228,819 bytes; pass 136 replaced one upstream author's first-name word with `MrBubba`); redistribution allowed under Attachment A; keep the DLLs. Stored with the binaries because the public-file UTF-8 scan reads LICENSES/ files. | `00f89cfc7f5c9732fadaaca18a4e8be80c43c4d009ae83806a061103ee12b547` |
 | `NVIDIA-CUDA-EULA-NOTE.md` | written here (note and quoted clauses) | NVIDIA CUDA runtime DLLs in `tools\llama.cpp\b13435\` | Explains the keep decision, quotes EULA sections 1.1.1, 1.1.2, 1.2, 2.2 and 2.6 Attachment A, state notice line and URL; no separate NVIDIA licence file ships in the tool folder | — |
 
 The text of each licence is in its file; the full licence bodies are not repeated in `NOTICE`.

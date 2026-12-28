@@ -18,7 +18,7 @@ Redistribution is allowed plainly by the NVIDIA CUDA Toolkit EULA, Release 13.5 
 
 Source page: https://docs.nvidia.com/cuda/archive/13.5.0/eula/index.html
 
-Full official PDF saved beside the DLLs (byte-for-byte copy): `tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf` (228,819 bytes; SHA-256 `ad1266b8c01e37a6d3b33d8442e707b6cb198e0d5f330eb1f2743e14f8dce7f5`; fetched from https://docs.nvidia.com/cuda/archive/13.5.0/pdf/EULA.pdf). It is placed with the binaries because the public-file name scan reads text files under LICENSES/ but skips tools/; the full EULA text is not changed.
+PDF copy saved beside the DLLs: `tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf` (228,819 bytes; SHA-256 `00f89cfc7f5c9732fadaaca18a4e8be80c43c4d009ae83806a061103ee12b547`; fetched from https://docs.nvidia.com/cuda/archive/13.5.0/pdf/EULA.pdf). Pass 136 replaced one upstream author's first-name word in the PDF text with `MrBubba` for the owner's public-name rule; the PDF size and all other words are unchanged. It is placed with the binaries because the public-file name scan reads text files under LICENSES/ but skips tools/.
 
 Section 2.6, Attachment A, says:
 

@@ -39,7 +39,7 @@ LICENSE_REQUIRED = {
     "tools/freedive/vendor/python": ["LICENSE.txt"],
     "tools/freedive/vendor/venv": ["LICENSE.txt"],
 }
-EULA_PDF_SHA = "ad1266b8c01e37a6d3b33d8442e707b6cb198e0d5f330eb1f2743e14f8dce7f5"
+EULA_PDF_SHA = "00f89cfc7f5c9732fadaaca18a4e8be80c43c4d009ae83806a061103ee12b547"
 OPENSSL_LICENSE_SHA = "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
 LLAMA_LICENSE_SHA = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
 

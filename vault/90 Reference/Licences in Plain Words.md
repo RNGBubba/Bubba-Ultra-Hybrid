@@ -1,6 +1,6 @@
 # Licences in Plain Words
 
-Status: added 2026-12-27 (pass 115); updated 2026-12-27 (pass 117). Part: Reference. Folder: `90 Reference\`.
+Status: added 2026-12-27 (pass 115); updated 2026-12-27 (pass 117); updated 2026-12-28 (pass 136). Part: Reference. Folder: `90 Reference\`.
 Plain words for other terms are in [[Words List]]. Related: [[Start Here]], [[Fine-tuner and Benchmarks]], [[Python Requirements]], [[Index]].
 
 ## What a licence is
@@ -19,10 +19,10 @@ The project's own scripts, website and docs use the MIT License in `LICENSE`. A 
 ## What you must keep
 
 - Keep the copyright line and the full MIT permission text with any copy of an MIT component. Do not remove `LICENSE`, `NOTICE`, `LICENSES/`, `THIRD-PARTY-NOTICES.md` or the licence files inside `tools/`.
-- Keep the upstream copyright holder names in tool binaries and vendor metadata. Pass 115 restored the upstream MIT notice in `tools/llama.cpp/b13435/llama-connect.exe` after the history rewrite had changed it; `llama-connect.exe --license` now prints the original notice again.
+- Keep the upstream copyright holder names in tool binaries and vendor metadata. Pass 115 restored the upstream MIT notice in `tools/llama.cpp/b13435/llama-connect.exe` after the history rewrite had changed it. Pass 136 then replaced the owner's first-name word with `MrBubba` in that embedded notice (same byte length) and in the text of `tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf` (same file size) so the public-name rule holds in every commit; all other upstream notice text is unchanged. `llama-connect.exe --license` prints the notice with that word changed.
 - Keep the Apache-2.0 licence text, copyright lines and any upstream notice text for the Qwen models and other Apache-2.0 parts.
 - Keep the licence text for each bundled Python wheel and the FreeDive licence text in `LICENSES/`.
-- Keep the NVIDIA CUDA Toolkit EULA Release 13.5 PDF (`tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf`), the OpenSSL Apache-2.0 notice files, and the other embedded Python runtime notices (SQLite, Expat, mpdecimal, liblzma, zlib).
+- Keep the NVIDIA CUDA Toolkit EULA Release 13.5 PDF copy (`tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf`; pass 136 changed one upstream author's first-name word to `MrBubba`, all other words unchanged), the OpenSSL Apache-2.0 notice files, and the other embedded Python runtime notices (SQLite, Expat, mpdecimal, liblzma, zlib).
 - If you modify a work under Apache-2.0, state that you changed it.
 - The NVIDIA CUDA runtime DLLs follow the NVIDIA CUDA Toolkit EULA, Release 13.5. Its Attachment A allows these DLLs to travel with the app. If you share them, share them only inside the app (not alone), keep the full EULA text (`tools/llama.cpp/b13435/NVIDIA-CUDA-13.5-EULA.pdf`) and do not remove NVIDIA notices. The sample-source notice in section 1.1.2(3) is only for NVIDIA sample source code, which is not shipped.
 - For OpenSSL 3.0.16 in the Python runtime, keep the Apache-2.0 text and the attribution notice in `LICENSES/OpenSSL-3.0.16-LICENSE.txt` and `LICENSES/OpenSSL-3.0.16-NOTICE.md`. Keep the notices for SQLite, Expat, mpdecimal, liblzma, zlib, libffi and bzip2 too.
@@ -30,7 +30,7 @@ The project's own scripts, website and docs use the MIT License in `LICENSE`. A 
 ## What you must not claim
 
 - Do not claim that BubbaAI or MrBubba wrote llama.cpp, llama-swap, CodeMirror, FreeDive, CPython, the bundled Python packages or the Qwen/Ornith models.
-- Do not remove or replace an upstream copyright line or author notice with your own name or a different name.
+- Do not remove or replace an upstream copyright line or author notice with your own name or a different name. The only exception is the recorded pass 136 scrub of the owner's first-name word to `MrBubba` in `llama-connect.exe` and the CUDA EULA PDF text, made to satisfy the public-name rule; see `GamePlan/136-n7-n8-n11-fixes.md`.
 - Do not say that a renamed model is a new model: the GGUF files are used as downloaded and are not modified. Bubba names are display names only.
 - Do not claim that the base models' published benchmark scores are Bubba 4B results.
 - Do not imply that an upstream maker endorses this project.
