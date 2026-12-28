@@ -222,18 +222,21 @@ def resolve_mode(requested_mode, available, message=None, route_reason=None, sti
 
     requested_mode: 'A'..'D' (by hand), or None/'auto' for a rule pick.
     sticky: a kept mode pin dict {mode, manual, model, reason}. A hand-picked
-            pin is never overridden by automatic routing.
+            pin stays until the user changes the picker: choosing Auto clears it,
+            while an auto-chosen pin is kept for the chat.
     Returns {mode, model, reason, requested_mode, fallback, fallback_line,
              manual, score, signals}.
     """
     avail = [str(x) for x in (available or [])]
     req = str(requested_mode or "auto").strip()
     manual_pick = req.upper() in MODES
+    sticky_used = (not manual_pick and isinstance(sticky, dict) and sticky.get("mode") in MODES
+                   and not sticky.get("manual"))
     if manual_pick:
         wanted = req.upper()
         why = "you picked this mode"
         sinfo = {"score": None, "signals": [], "reason": ""}
-    elif isinstance(sticky, dict) and sticky.get("mode") in MODES:
+    elif sticky_used:
         wanted = sticky["mode"]
         why = sticky.get("reason") or "kept for this chat"
         sinfo = {"score": sticky.get("score"), "signals": sticky.get("signals") or [],
@@ -247,9 +250,11 @@ def resolve_mode(requested_mode, available, message=None, route_reason=None, sti
     if model:
         chosen = wanted
     else:
-        for cand in FALLBACK_ORDER:
-            if cand == wanted:
-                continue
+        # Drop to a lower mode first (D > C > B > A). Only when no lower mode has a
+        # model, try the higher modes in order so chat still answers.
+        wanted_idx = MODE_ORDER.index(wanted)
+        candidates = list(reversed(MODE_ORDER[:wanted_idx])) + list(MODE_ORDER[wanted_idx + 1:])
+        for cand in candidates:
             model = pick_model(cand, avail)
             if model:
                 chosen = cand
@@ -274,7 +279,7 @@ def resolve_mode(requested_mode, available, message=None, route_reason=None, sti
         "requested_mode": wanted,
         "fallback": fallback,
         "fallback_line": fallback_line,
-        "manual": bool(manual_pick or (isinstance(sticky, dict) and sticky.get("manual"))),
+        "manual": bool(manual_pick),
         "manual_pick": manual_pick,
         "score": sinfo.get("score"),
         "signals": sinfo.get("signals") or [],
@@ -288,20 +293,61 @@ def resolve_mode(requested_mode, available, message=None, route_reason=None, sti
 
 
 def badge_text(mode_info):
-    """Small line under a reply: which mode ran, which model answered, and why."""
-    if not isinstance(mode_info, dict) or not mode_info.get("mode"):
+    """Small line under a reply: which mode ran, the model that answered, and why.
+
+    The model comes from answered_model (the id that really served the reply)
+    when the service has resolved it. When the mode rules were not applied
+    (a hand-picked model), the line says so instead of naming an unused mode.
+    """
+    if not isinstance(mode_info, dict):
         return ""
-    mid = mode_info["mode"]
+    answered = str(mode_info.get("answered_model") or mode_info.get("model") or "")
+    model_txt = answered
+    if model_info_label(answered):
+        model_txt = f"{model_info_label(answered)} ({answered})"
+    mid = mode_info.get("mode")
+    if not mid:
+        return ""
+    if mode_info.get("applied") is False:
+        return f"Model {model_txt} \u2014 you picked this model; mode rules were not used"
     name = mode_info.get("name") or MODES.get(mid, {}).get("name", "")
-    model = mode_info.get("model") or ""
     reason = mode_info.get("reason") or ""
-    model_txt = model
-    if model_info_label(model):
-        model_txt = f"{model_info_label(model)} ({model})"
     line = f"Mode {mid} \u00b7 {name} \u00b7 {model_txt}"
     if reason:
         line += f" \u2014 {reason}"
     return line
+
+
+def fallback_from(current_mode, available, exclude_models=()):
+    """Next lower mode in D > C > B > A order whose model is still available."""
+    cur = str(current_mode or "").upper()
+    if cur not in MODE_ORDER:
+        return None
+    skip = {str(m) for m in (exclude_models or ())}
+    avail = [str(x) for x in (available or []) if str(x) not in skip]
+    idx = MODE_ORDER.index(cur)
+    for cand in reversed(MODE_ORDER[:idx]):
+        m = pick_model(cand, avail)
+        if m:
+            return {"mode": cand, "model": m}
+    return None
+
+
+def apply_mode_fallback(mode_info, new_mode, new_model, line):
+    """Return a copy of mode_info switched to another mode after a missing/failed model."""
+    m = MODES[str(new_mode).upper()]
+    info = dict(mode_info or {})
+    info.update({
+        "mode": m["id"], "mode_id": m["id"], "name": m["name"], "title": m["title"],
+        "desc": m["desc"], "model": new_model, "answered_model": new_model,
+        "fallback": True, "fallback_line": line, "reason": line,
+        "rounds": m["rounds"], "reasoning": m["reasoning"], "self_check": m["self_check"],
+        "retry": m["retry"], "subagent": m["subagent"],
+    })
+    info["badge"] = badge_text(info)
+    info["badge_text"] = info["badge"]
+    info["fallback_notice"] = line
+    return info
 
 
 MODEL_LABELS = {

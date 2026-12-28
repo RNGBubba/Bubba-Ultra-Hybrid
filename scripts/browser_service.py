@@ -1257,11 +1257,18 @@ class BrowserService:
                 "last_action": sess.last_action, "last_action_at": sess.last_action_at,
                 "busy": sess.busy, "mode": sess.mode}
 
-    def run_tool(self, name, args, chat_id="", message_id="", project_id="", acceptance="ask", tab="chat"):
-        """Run one browser tool for the model. Returns (model_result, meta)."""
+    def run_tool(self, name, args, chat_id="", message_id="", project_id="", acceptance="ask", tab="chat",
+                 cancel=None):
+        """Run one browser tool for the model. Returns (model_result, meta).
+
+        cancel is an optional threading.Event-like turn token; a cancelled call
+        does not start a browser action.
+        """
         args = args if isinstance(args, dict) else {}
         meta = {"tool": name, "page_text": "", "elapsed_s": 0.0}
         t0 = time.perf_counter()
+        if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+            return {"ok": False, "stopped": True, "error": "Stopped by you before the browser action ran."}, meta
         try:
             if name == "browser_open":
                 url = str(args.get("url") or "").strip()
@@ -1310,6 +1317,8 @@ class BrowserService:
                 if sess is None or not sess.url:
                     raise BrowserError("no page is open in this chat yet; call browser_open first")
                 mode = str(acceptance or "ask").strip().lower()
+                if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+                    return {"ok": False, "stopped": True, "error": "Stopped by you before the browser action ran."}, meta
                 if mode == "auto" or (mode == "ask_once" and self._approved_before(str(chat_id or ""), name)):
                     return self._run_action(name, args, chat_id, tab, meta, t0)
                 summary = self._action_summary(name, args)

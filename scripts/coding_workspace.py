@@ -219,6 +219,18 @@ def utf8_size(text):
     return total
 
 
+class _ToolStopped(Exception):
+    """Raised inside a file tool when the user pressed Stop before the change landed."""
+
+
+def _is_cancelled(cancel):
+    return bool(cancel is not None and getattr(cancel, "is_set", lambda: False)())
+
+
+def _stopped_tool_result():
+    return {"ok": False, "stopped": True, "error": "stopped by you before the file was changed"}
+
+
 def write_text_stream(path, text):
     """Write text to path in chunks and return its UTF-8 byte size."""
     step = 1 << 20
@@ -1011,11 +1023,15 @@ class CodingWorkspace:
                             "message": (f"lines {start}-{end} of {total}" if total else "0 lines")})
             return out
 
-    def _atomic_write(self, path, data):
+    def _atomic_write(self, path, data, cancel=None):
         """Write bytes through a temp file in the same folder, then swap it in."""
         tmp = path.with_name(path.name + f".bubba-tmp-{os.getpid()}-{secrets.token_hex(4)}")
         try:
+            if _is_cancelled(cancel):
+                raise _ToolStopped()
             tmp.write_bytes(data)
+            if _is_cancelled(cancel):
+                raise _ToolStopped()
             os.replace(tmp, path)
         finally:
             try:
@@ -1024,11 +1040,23 @@ class CodingWorkspace:
             except Exception:
                 pass
 
-    def _atomic_write_text(self, path, text):
-        """Stream text through a temp file in the same folder, then swap it in. Returns byte size."""
+    def _atomic_write_text(self, path, text, cancel=None):
+        """Stream text through a temp file in the same folder, then swap it in. Returns byte size.
+
+        The temp file is written in chunks and Stop is checked between chunks and
+        before the swap, so a stopped tool leaves the old file untouched.
+        """
         tmp = path.with_name(path.name + f".bubba-tmp-{os.getpid()}-{secrets.token_hex(4)}")
         try:
-            size = write_text_stream(tmp, text)
+            step = 1 << 20
+            with open(tmp, "w", encoding="utf-8", newline="") as fh:
+                for i in range(0, len(text), step):
+                    if _is_cancelled(cancel):
+                        raise _ToolStopped()
+                    fh.write(text[i:i + step])
+            if _is_cancelled(cancel):
+                raise _ToolStopped()
+            size = os.path.getsize(str(tmp))
             os.replace(tmp, path)
             return size
         finally:
@@ -2206,12 +2234,16 @@ class CodingWorkspace:
             rec = next((r for r in self._read_changes(project["id"]) if r.get("id") == change_id), None)
             return self._public_change(rec) if rec else None
 
-    def run_file_tool(self, project_id, name, args, chat_id="", message_id="", acceptance="auto"):
+    def run_file_tool(self, project_id, name, args, chat_id="", message_id="", acceptance="auto", cancel=None):
         """Run one file tool for the model. Returns a result dict with ok true or a plain error.
 
         acceptance is the chat approval mode: ask (default in the chat), ask_once or auto.
         The low-level default here is auto so direct callers keep working; the chat passes its mode.
+        cancel is an optional threading.Event-like object. It is checked before every
+        side effect and between write chunks; a cancelled tool never changes a file.
         """
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         if name not in FILE_TOOL_NAMES:
             return {"ok": False, "error": f"unknown file tool: {name}"}
         if not isinstance(args, dict):
@@ -2220,25 +2252,27 @@ class CodingWorkspace:
             with self._lock:
                 project = self._project(project_id)
                 if name == "list_files":
-                    return self._tool_list_files(project, args)
+                    return self._tool_list_files(project, args, cancel=cancel)
                 if name == "read_file":
-                    return self._tool_read_file(project, args)
+                    return self._tool_read_file(project, args, cancel=cancel)
                 if name == "file_info":
                     return self._tool_file_info(project, args)
                 if name == "search_in_file":
-                    return self._tool_search_in_file(project, args)
+                    return self._tool_search_in_file(project, args, cancel=cancel)
                 if name == "search_files":
-                    return self._tool_search_files(project, args)
+                    return self._tool_search_files(project, args, cancel=cancel)
                 if name == "write_file":
-                    return self._tool_write_file(project, args, chat_id, message_id, acceptance)
+                    return self._tool_write_file(project, args, chat_id, message_id, acceptance, cancel=cancel)
                 if name == "edit_file":
-                    return self._tool_edit_file(project, args, chat_id, message_id, acceptance)
+                    return self._tool_edit_file(project, args, chat_id, message_id, acceptance, cancel=cancel)
                 if name == "create_folder":
-                    return self._tool_create_folder(project, args, chat_id, message_id, acceptance)
+                    return self._tool_create_folder(project, args, chat_id, message_id, acceptance, cancel=cancel)
                 if name == "rename_file":
-                    return self._tool_rename_file(project, args, chat_id, message_id, acceptance)
+                    return self._tool_rename_file(project, args, chat_id, message_id, acceptance, cancel=cancel)
                 if name == "delete_file":
-                    return self._tool_delete_file(project, args, chat_id, message_id, acceptance)
+                    return self._tool_delete_file(project, args, chat_id, message_id, acceptance, cancel=cancel)
+        except _ToolStopped:
+            return _stopped_tool_result()
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except FileNotFoundError as exc:
@@ -2247,7 +2281,7 @@ class CodingWorkspace:
             return {"ok": False, "error": f"file action failed: {exc}"}
         return {"ok": False, "error": f"unknown file tool: {name}"}
 
-    def _tool_list_files(self, project, args):
+    def _tool_list_files(self, project, args, cancel=None):
         root = self._project_root(project)
         base = args.get("path") or ""
         _lex, real, rel = self._resolve(project, base, allow_root=True)
@@ -2257,6 +2291,8 @@ class CodingWorkspace:
         truncated = False
         stack = [(rel, real)]
         while stack:
+            if _is_cancelled(cancel):
+                raise _ToolStopped()
             prefix, folder = stack.pop()
             try:
                 items = sorted(os.scandir(str(folder)), key=lambda e: (not e.is_dir(), e.name.lower()))
@@ -2295,8 +2331,10 @@ class CodingWorkspace:
             out["note"] = f"Showing the first {TOOL_LIST_MAX} entries."
         return out
 
-    def _tool_read_file(self, project, args):
+    def _tool_read_file(self, project, args, cancel=None):
         """Paged read: a window of lines by default, and a plain line-range sentence in every reply."""
+        if _is_cancelled(cancel):
+            raise _ToolStopped()
         _lexical, real, rel = self._resolve(project, args.get("path"))
         if real.is_dir():
             return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
@@ -2357,7 +2395,9 @@ class CodingWorkspace:
                 "message": (f"{rel}: {size} bytes, {lines} lines, type {file_type_label(rel)}"
                             + (", binary file" if binary else ", UTF-8 text"))}
 
-    def _tool_search_in_file(self, project, args):
+    def _tool_search_in_file(self, project, args, cancel=None):
+        if _is_cancelled(cancel):
+            raise _ToolStopped()
         _lexical, real, rel = self._resolve(project, args.get("path"))
         if real.is_dir():
             return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
@@ -2386,6 +2426,8 @@ class CodingWorkspace:
         lines = text.splitlines()
         hits = []
         for lineno, line in enumerate(lines, 1):
+            if (lineno & 1023) == 0 and _is_cancelled(cancel):
+                raise _ToolStopped()
             m = pattern.search(line)
             if not m:
                 continue
@@ -2403,7 +2445,9 @@ class CodingWorkspace:
                 "message": (f"{len(hits)} match{'es' if len(hits) != 1 else ''} in {rel} ({len(lines)} lines)" +
                             (f". Showing the first {TOOL_SEARCH_MAX_HITS}." if truncated else "."))}
 
-    def _tool_search_files(self, project, args):
+    def _tool_search_files(self, project, args, cancel=None):
+        if _is_cancelled(cancel):
+            raise _ToolStopped()
         query = args.get("query")
         if not isinstance(query, str) or not query.strip():
             return {"ok": False, "error": "search text is required"}
@@ -2428,7 +2472,9 @@ class CodingWorkspace:
                                                 f"recorded and the file was not changed")}
         return None
 
-    def _tool_write_file(self, project, args, chat_id, message_id, acceptance="auto"):
+    def _tool_write_file(self, project, args, chat_id, message_id, acceptance="auto", cancel=None):
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         path = args.get("path")
         content = args.get("content")
         if not isinstance(content, str):
@@ -2454,6 +2500,8 @@ class CodingWorkspace:
         kind = "modified" if existed else "created"
         action = "write" if existed else "create"
         gated = self._needs_approval(project, chat_id, action, acceptance)
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         if not gated:
             real.parent.mkdir(parents=True, exist_ok=True)
             if not self._inside(str(real.parent), str(self._project_root(project))):
@@ -2473,7 +2521,7 @@ class CodingWorkspace:
                     "pending_approval": True, "bytes_before": bytes_before, "bytes_after": utf8_size(content),
                     "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"],
                     "note": f"{rel} is waiting for your approval in the Change log. Nothing was written yet."}
-        written = self._atomic_write_text(real, content)
+        written = self._atomic_write_text(real, content, cancel=cancel)
         rec = self._record_change(project, chat_id, message_id, rel, kind, before, content, "write_file",
                                   {"beforeExists": existed, "action": action, "applied": True})
         self._log(f"coding tool write id={project['id']} path={rel} kind={kind} bytes={written} change={rec['id']}")
@@ -2481,7 +2529,9 @@ class CodingWorkspace:
                 "bytes_before": bytes_before, "bytes_after": written,
                 "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"]}
 
-    def _tool_edit_file(self, project, args, chat_id, message_id, acceptance="auto"):
+    def _tool_edit_file(self, project, args, chat_id, message_id, acceptance="auto", cancel=None):
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         path = args.get("path")
         old_text = args.get("old_text")
         new_text = args.get("new_text")
@@ -2521,6 +2571,8 @@ class CodingWorkspace:
         if over_limit(needed, WRITE_MAX_BYTES):
             return {"ok": False, "error": f"file is too large to write (write limit {WRITE_MAX_BYTES} bytes)"}
         bytes_before = utf8_size(before)
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         gated = self._needs_approval(project, chat_id, "write", acceptance)
         if gated:
             rec = self._record_change(project, chat_id, message_id, rel, "modified", before, after, "edit_file",
@@ -2530,7 +2582,7 @@ class CodingWorkspace:
                     "pending_approval": True, "bytes_before": bytes_before, "bytes_after": utf8_size(after),
                     "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"],
                     "note": f"{rel} is waiting for your approval in the Change log. Nothing was written yet."}
-        written = self._atomic_write_text(real, after)
+        written = self._atomic_write_text(real, after, cancel=cancel)
         rec = self._record_change(project, chat_id, message_id, rel, "modified", before, after, "edit_file",
                                   {"beforeExists": True, "action": "write", "applied": True})
         self._log(f"coding tool edit id={project['id']} path={rel} bytes={written} change={rec['id']}")
@@ -2538,7 +2590,9 @@ class CodingWorkspace:
                 "bytes_before": bytes_before, "bytes_after": written,
                 "added": rec["added"], "removed": rec["removed"], "change_id": rec["id"]}
 
-    def _tool_create_folder(self, project, args, chat_id, message_id, acceptance="auto"):
+    def _tool_create_folder(self, project, args, chat_id, message_id, acceptance="auto", cancel=None):
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         path = args.get("path")
         _lexical, real, rel = self._resolve(project, path)
         if real.is_dir():
@@ -2549,6 +2603,8 @@ class CodingWorkspace:
         if not self._inside(str(real), str(self._project_root(project))):
             return {"ok": False, "error": f"path is outside the project folder: {rel}"}
         gated = self._needs_approval(project, chat_id, "make_folder", acceptance)
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         if not gated:
             real.mkdir(parents=True, exist_ok=True)
         rec = self._record_change(project, chat_id, message_id, rel, "created", "", "", "create_folder",
@@ -2562,7 +2618,9 @@ class CodingWorkspace:
             out["note"] = f"Folder {rel} is waiting for your approval in the Change log. Nothing was made yet."
         return out
 
-    def _tool_rename_file(self, project, args, chat_id, message_id, acceptance="auto"):
+    def _tool_rename_file(self, project, args, chat_id, message_id, acceptance="auto", cancel=None):
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         old_in = args.get("path")
         new_in = args.get("new_path") or args.get("to")
         if not isinstance(new_in, str) or not new_in.strip():
@@ -2589,6 +2647,8 @@ class CodingWorkspace:
         if not self._inside(str(new_real.parent), str(self._project_root(project))):
             return {"ok": False, "error": f"path is outside the project folder: {new_rel}"}
         gated = self._needs_approval(project, chat_id, "rename", acceptance)
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         if not gated:
             new_real.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -2606,7 +2666,9 @@ class CodingWorkspace:
             out["note"] = f"Rename {old_rel} to {new_rel} is waiting for your approval in the Change log. Nothing was moved yet."
         return out
 
-    def _tool_delete_file(self, project, args, chat_id, message_id, acceptance="auto"):
+    def _tool_delete_file(self, project, args, chat_id, message_id, acceptance="auto", cancel=None):
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         path = args.get("path")
         _lex, real, rel = self._resolve(project, path)
         if real.is_dir():
@@ -2619,6 +2681,8 @@ class CodingWorkspace:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         gated = self._needs_approval(project, chat_id, "delete", acceptance)
+        if _is_cancelled(cancel):
+            return _stopped_tool_result()
         if not gated:
             try:
                 real.unlink()

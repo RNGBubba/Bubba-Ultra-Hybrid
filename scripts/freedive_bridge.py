@@ -709,8 +709,19 @@ class FreediveBridge:
         return {"ok": False, "error": err, "need_continue": True, "ask_user": True,
                 "step_limit": self.max_actions_in_row}
 
-    def dispatch(self, name, args, chat_id="", message_id="", acceptance="ask", project_id=None):
-        """Run one FreeDive tool for the model. Returns a result dict (never raises)."""
+    @staticmethod
+    def _cancelled(cancel):
+        return bool(cancel is not None and getattr(cancel, "is_set", lambda: False)())
+
+    def dispatch(self, name, args, chat_id="", message_id="", acceptance="ask", project_id=None, cancel=None):
+        """Run one FreeDive tool for the model. Returns a result dict (never raises).
+
+        cancel is an optional threading.Event-like object from the turn control.
+        When it is set the action does not start and the turn stops cleanly.
+        """
+        if self._cancelled(cancel):
+            return {"ok": False, "stopped": True, "stopped_by_user": True,
+                    "error": "Stopped by you before the computer action ran."}
         if name not in TOOL_NAMES:
             return {"ok": False, "error": f"unknown FreeDive tool {name}"}
         if not isinstance(args, dict):
@@ -802,9 +813,15 @@ class FreediveBridge:
             err = "too many FreeDive actions in this turn; send another message to continue."
             self._log_action(chat_id, name, detail, win, False, "refused", err)
             return {"ok": False, "error": err}
+        if self._cancelled(cancel):
+            return {"ok": False, "stopped": True, "stopped_by_user": True,
+                    "error": "Stopped by you before the computer action ran."}
         res = self._service_call("POST", f"/tools/{name}", args)
         if not isinstance(res, dict):
             res = {"ok": False, "error": "FreeDive is off: the FreeDive service did not answer."}
+        if self._cancelled(cancel):
+            return {"ok": False, "stopped": True, "stopped_by_user": True,
+                    "error": "Stopped by you; the computer action result was dropped."}
         ok = res.get("ok") is True
         if name == "freedive_screenshot" and ok and res.get("shot_id"):
             try:

@@ -1,7 +1,7 @@
 # Bubba Modes and Stop
 
 Part: Website. Folder: `60 Website\`.
-Pass 131b (2026-12-28) adds four Bubba Modes (A to D) to both the Chat and Coding pickers, automatic rule-based mode choice, a mid-reply model switch, and a working Chat Stop that ends the server-side turn.
+Pass 131b (2026-12-28) adds four Bubba Modes (A to D) to both the Chat and Coding pickers, automatic rule-based mode choice, a mid-reply model switch, and a working Chat Stop that ends the server-side turn. Pass 131c (2026-12-28) closes the audit findings on that work: Stop now reaches a tool while it runs, the switch order and saved history are corrected, the mode line names the model that really answered, Auto clears a hand pick, Mode D runs its self check and one sequential sub-agent, and every mode or mapping fallback has a plain line.
 
 ## The four modes
 
@@ -12,31 +12,41 @@ The Mode picker is its own row above the Model picker in Chat and Coding. Each c
 | A | Quick | `bubba-4b` (Bubba 4B) | Low | 0 to 1 | none |
 | B | Standard (default) | `bubba-9b` (Bubba 9B) | Low | 2 | none |
 | C | Deep | `bubba-9b-long` (Bubba 9B long context, or the 9B coder) | Medium to High | 4 to 5 | one self check |
-| D | Max | `bubba-9b-long` (the largest model that fits) | High | cap 6 | self check plus one retry, one sequential sub-agent |
+| D | Max | `bubba-9b-long` (the largest model that fits) | High | cap 6 | self check with one retry on a failed or empty check answer, then one sequential sub-agent call |
+
+A **self check** means the service sends the draft answer back to the model once with a short instruction to fix mistakes and return only the final answer. A **sub-agent call** means one extra model call that reads the same request and draft; it is always sequential (never a second parallel request), and the reply and `subagent` field record whether it ran. Coding chat uses the same self check, retry and sub-agent steps as Chat.
 
 ## Automatic mode choice
 
-`score_message` in `scripts\modes.py` adds integer hundredths from plain rules: code 0.30, reasoning 0.25, technical 0.25, length 0.10, simple -0.05, multi-step 0.03 and question mark 0.02. Below 0.15 is Mode A; 0.15 to 0.35 is Mode B; above 0.35 is Mode C. Mode D is picked only by hand. No model is called to choose a mode.
+`score_message` in `scripts\modes.py` adds integer hundredths from plain rules: code 0.30, reasoning 0.25, technical 0.25, length 0.10, simple -0.05, multi-step 0.03 and question mark 0.02. Below 0.15 is Mode A; 0.15 to 0.35 is Mode B; above 0.35 is Mode C. Mode D is picked by hand or by a Mode D fallback. No model is called to choose a mode.
 
-The chosen mode is sticky per chat: the server saves a `mode` record in the chat file the same way chat picks are saved. A mode the user picked by hand is never overridden by the automatic rule. If a mode's model is not available, the server falls back D, then C, then B, then A, and the reply says so in one short plain line such as: "Mode D needs a model that is not installed here, so Mode B (Standard) ran this reply."
+The chosen mode is sticky per chat: the server saves a `mode` record in the chat file the same way chat picks are saved. A mode the user picked by hand stays for that chat while the user keeps picking a mode; choosing **Auto** in the Mode picker clears the hand pick so the rules work again (the `manual` field becomes false). An automatic pick is still kept for the chat.
 
-Every reply shows a small line under it with the mode that ran, the model that answered and the reason in plain words, for example `Mode C · Deep · Bubba 9B long context (bubba-9b-long) — long code question`. Raw details stay inside a closed Details foldout.
+If a mode's model is not available, the server drops to the next lower mode in D > C > B > A order and the reply says so in one short plain line such as: "Mode D needs a model that is not installed here, so Mode B (Standard) ran this reply." Only when no lower mode has an available model does it try the higher modes in order. A mapping in Settings > Models that points to a removed local model counts as not available. If the chosen mode's model fails to load (HTTP 5xx) in the first round, the service switches to the next lower mode, records a plain line such as "Mode B needs a model that failed to load, so Mode A (Quick) ran this reply.", and retries once.
+
+Every reply shows a small line under it with the mode that ran, the model that actually answered (`answered_model`) and the reason in plain words, for example `Mode C · Deep · Bubba 9B long context (bubba-9b-long) — long code question`. When a mapped target or fallback model answered, the line names that model, not the unused mode default. When the user hand-picked a model while a mode was selected, the line says `Model <name> (<id>) — you picked this model; mode rules were not used` and the mode info marks `applied: false`. Raw details stay inside a closed Details foldout.
 
 ## Mid-reply model switch
 
 While a reply streams in Chat, the Model picker stays usable. Picking another model asks once, plainly, that the current reply stops and the new model carries on from the same prompt and the text so far.
 
-- **Yes:** the server stops the current turn cleanly, unloads the old local model through llama-swap, loads the new model, then sends the same conversation with the partial reply as the assistant prefix. The transcript gets a join marker such as "Model switched from bubba-4b to bubba-9b; the reply carried on from the same prompt and the text so far." For an endpoint model there is no unload step.
+The server runs the switch in this order: first it checks that the new model (and mode target) exists, so a stale pick returns "The new model was not found, so the old model was kept." and the running reply is never stopped; next it unloads the old local model through llama-swap `/api/models/unload` and counts only an HTTP 200 answer as success (a failed unload returns 409 with `unload_failed: true` and the running reply carries on); then it stops the old turn and waits for its end; then it loads the new model.
+
+- **Yes:** the old turn is marked `handoff`, so the stopped old turn does not also save its partial text; the new continuation saves the single assistant record (partial prefix plus new text), so history never has two partial copies of the same reply. The transcript gets a join marker such as "Model switched from bubba-4b to bubba-9b; the reply carried on from the same prompt and the text so far." For an endpoint model there is no unload step.
 - **No:** nothing changes; the picker goes back to the old model.
-- **Load fails:** the old model is kept, the reply says so in plain words and offers **Retry loading \<model\>**; raw error text stays in a closed Details foldout.
+- **Load fails:** the old model is put back, the stopped partial is saved once, and the reply says so in plain words and offers **Retry loading \<model\>**; raw error text stays in a closed Details foldout.
 
 ## Chat Stop
 
-A Stop button appears while a Chat reply streams, and Escape also stops. Both call `POST /api/chat/stop` with the active `turn_id`; the server cancels the upstream HTTP request through the shared `TurnControl`, so nothing keeps writing or billing after the click, and no half-finished tool step is kept. The partial text stays, is marked stopped with a plain line ("Stopped by you. The text so far is kept."), and the chat is usable at once.
+A Stop button appears while a Chat reply streams, and Escape also stops. Both call `POST /api/chat/stop` with the active `turn_id`; "stopped" means the server turn ended and its answer is final.
+
+Each turn has a `TurnControl` shared by the model request and every tool it starts. Its `cancel` flag is a **cancel token** (a thread-safe true/false signal). The same token is passed into every tool runner: model HTTP calls, coding file tools, FreeDive tools, browser tools, tool-server (MCP) calls and service HTTP calls. A tool checks the token before any side effect, long work is aborted in steps, and a file write checks it before each chunk and before the final swap into place, so a file tool that already started stops between chunks and leaves the old file untouched. A stopped tool returns `{"ok": false, "stopped": true, ...}`, its late result is dropped from the reply and change list, and no follow-up model call is made. The stop route waits up to 5 seconds for the turn to end and returns `ended: true` when it has ended; the page then aborts the stream read at once instead of waiting on a timer.
+
+The partial text stays, is marked stopped with a plain line ("Stopped by you. The text so far is kept."), and the chat is usable at once. A chat tool call that has not started when Stop is pressed is never run.
 
 ## Routes and files
 
-`GET /api/modes`, `POST /api/chat/stream` (NDJSON delta events plus one done or error event), `POST /api/chat/stop`, `POST /api/chat/switch-model` (HTTP 409 when the new model does not load) and `POST /api/coding/chat/stop`. Files: `scripts\modes.py`, `scripts\website_service.py` (`TurnControl`, `http_model_call`, `resolve_mode_choice`, `switch_chat_model`, stream, stop and switch routes), `website\index.html` (`chat-mode`, `cw-chat-mode`, `chat-stop`), `website\app.js`, `website\styles.css`. Proof: `scripts\modes_test.py` (26 checks, fake streaming llama-swap server, no model load).
+`GET /api/modes`, `POST /api/chat/stream` (NDJSON delta events plus one done or error event), `POST /api/chat/stop`, `POST /api/chat/switch-model` (HTTP 409 when the new model does not load or the old model cannot be unloaded) and `POST /api/coding/chat/stop`. Files: `scripts\modes.py`, `scripts\website_service.py` (`TurnControl`, `http_model_call`, `resolve_mode_choice`, `_finalize_mode_info`, `_mode_load_fallback`, `switch_chat_model`, stream, stop and switch routes), `scripts\coding_workspace.py` (cancel-aware file tools), `scripts\freedive_bridge.py`, `scripts\browser_service.py`, `website\index.html` (`chat-mode`, `cw-chat-mode`, `chat-stop`), `website\app.js`, `website\styles.css`. Proof: `scripts\modes_test.py` (37 checks), `scripts\stop_tool_cancel_test.py` (4 checks, fake tools only, no model load). Logs: `logs\pass131b-modes-test.txt`, `logs\pass131c-stop-tool-cancel-test.txt`.
 
 ## Related notes
 

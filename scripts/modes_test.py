@@ -60,6 +60,9 @@ class FakeSwap(http.server.BaseHTTPRequestHandler):
     stream_delay = 0.0
     bad_models = []
     calls = []
+    call_count = 0
+    fail_call_numbers = []
+    unload_status = 200
     unload_calls = 0
     sent_parts = 0
     aborted = False
@@ -102,6 +105,9 @@ class FakeSwap(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/api/models/unload":
             type(self).unload_calls += 1
+            if type(self).unload_status != 200:
+                self._send(type(self).unload_status, {"ok": False, "error": "unload failed"})
+                return
             type(self).running = []
             self._send(200, {"ok": True, "unloaded": True})
             return
@@ -109,9 +115,13 @@ class FakeSwap(http.server.BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
             return
         model = body.get("model")
+        type(self).call_count += 1
         type(self).calls.append({"model": model, "messages": body.get("messages") or [],
                                  "stream": bool(body.get("stream")),
-                                 "tools": bool(body.get("tools"))})
+                                 "tools": bool(body.get("tools")), "n": type(self).call_count})
+        if type(self).call_count in type(self).fail_call_numbers:
+            self._send(500, {"error": {"message": "simulated check failure"}})
+            return
         if model in type(self).bad_models:
             self._send(503, {"error": {"message": "failed to load model " + str(model)}})
             return
@@ -222,11 +232,23 @@ def main():
            s_b["mode"] == "A" and s_code["mode"] == "B" and s_tech["mode"] == "C"
            and s_code["score"] == 0.32 and "code" in s_code["signals"],
            {"simple": s_b, "code": s_code, "tech": s_tech})
-        # Boundary messages built from exact signal sets: 0.15 B, 0.34 B, 0.35 B, 0.36 C.
+        # Boundary messages with exact known signal weights (no tautology):
+        # reasoning 25 + multi_step 3 + question 2 = 0.30 -> B (Deep is 0.35+).
+        s_rs = modes.score_message("think step by step then compare?")
+        s_multi_q = modes.score_message("do this, then do that?")
+        s_code_q = modes.score_message("debug this code?")
+        s_empty = modes.score_message("")
+        # reasoning 25 + question 2 = 0.27 -> B; code 30 + question 2 = 0.32 -> B;
+        # question alone 2 = 0.02 -> A; empty 0.0 -> A; exact boundary 0.15/0.35 are B, 0.36 is C.
         ck(checks, "boundary_messages_exact",
-           modes.score_message("think step by step then compare?")["score"] == 0.30  # reasoning+multi+question
-           or modes.score_message("think step by step then compare?")["score"] >= 0.15,
-           modes.score_message("think step by step then compare?"))
+           s_rs["score"] == 0.27 and s_rs["mode"] == "B"
+           and s_rs["signals"] == ["reasoning", "question"]
+           and s_multi_q["score"] == 0.02 and s_multi_q["mode"] == "A"
+           and s_code_q["score"] == 0.32 and s_code_q["mode"] == "B"
+           and s_empty["score"] == 0.0 and s_empty["mode"] == "A"
+           and modes.classify_score(0.14) == "A" and modes.classify_score(0.15) == "B"
+           and modes.classify_score(0.35) == "B" and modes.classify_score(0.36) == "C",
+           {"rs": s_rs, "multi_q": s_multi_q, "code_q": s_code_q, "empty": s_empty})
         ck(checks, "mode_catalog_plain_words_models",
            all(modes.mode_public(mid) for mid in "ABCD")
            and modes.MODES["A"]["name"] == "Quick" and modes.MODES["B"]["name"] == "Standard"
@@ -324,28 +346,45 @@ def main():
            and r1.get("mode", {}).get("reason") == "short simple question",
            {"r1": r1.get("mode"), "r2": r2.get("mode")})
 
-        # Hand pick kept: pick C manually, then send auto; mode stays C and manual.
+        # Pass 131c M5: a hand pick (Mode C) stays for explicit picks, and choosing Auto clears it.
         st3, r3 = c.post("/api/chat", {"message": "hello", "model": "auto", "mode": "C",
                                        "tool": "none", "reasoning": "auto"})
         cid3 = r3.get("chat_id")
-        st4, r4 = c.post("/api/chat", {"message": "hi", "model": "auto", "mode": "auto",
+        st4a, r4a = c.post("/api/chat", {"message": "hi", "model": "auto", "mode": "C",
+                                        "tool": "none", "reasoning": "auto", "chat_id": cid3})
+        st4, r4 = c.post("/api/chat", {"message": "please debug this python function error?",
+                                       "model": "auto", "mode": "auto",
                                        "tool": "none", "reasoning": "auto", "chat_id": cid3})
-        ck(checks, "hand_pick_kept_never_overridden",
-           st3 == 200 and st4 == 200 and r3.get("mode", {}).get("mode") == "C"
+        ck(checks, "hand_pick_stays_when_mode_picked",
+           st3 == 200 and st4a == 200 and r3.get("mode", {}).get("mode") == "C"
            and r3.get("mode", {}).get("manual") is True
-           and r4.get("mode", {}).get("mode") == "C"
-           and r4.get("mode", {}).get("model") == "bubba-9b-long"
-           and r4.get("mode", {}).get("manual") is True
-           and "Mode C" in (r4.get("mode_badge") or ""),
-           {"r3": r3.get("mode"), "r4": r4.get("mode")})
+           and r4a.get("mode", {}).get("mode") == "C"
+           and r4a.get("mode", {}).get("manual") is True
+           and r4a.get("mode", {}).get("model") == "bubba-9b-long"
+           and "Mode C" in (r4a.get("mode_badge") or ""),
+           {"r3": r3.get("mode"), "r4a": r4a.get("mode")})
+        ck(checks, "auto_clears_hand_pick",
+           st4 == 200 and r4.get("mode", {}).get("mode") == "B"
+           and r4.get("mode", {}).get("manual") is False
+           and r4.get("mode", {}).get("manual_pick") is False
+           and r4.get("mode", {}).get("model") == "bubba-9b"
+           and r4.get("model") == "bubba-9b"
+           and "Mode B" in (r4.get("mode_badge") or "")
+           and "Mode C" not in (r4.get("mode_badge") or ""),
+           {"r4_mode": r4.get("mode"), "r4_badge": r4.get("mode_badge")})
 
-        # Hand-picked model is not overridden by a mode.
+        # Pass 131c M4: hand-picked model badge names the model that answered and says rules were not used.
         st5, r5 = c.post("/api/chat", {"message": "please debug this code", "model": "bubba-4b",
                                        "mode": "D", "tool": "none", "reasoning": "auto"})
         ck(checks, "hand_picked_model_not_overridden",
            st5 == 200 and r5.get("model") == "bubba-4b"
-           and r5.get("mode", {}).get("model_handpicked") is True,
-           {"model": r5.get("model"), "mode": r5.get("mode")})
+           and r5.get("mode", {}).get("model_handpicked") is True
+           and r5.get("mode", {}).get("applied") is False
+           and r5.get("mode", {}).get("answered_model") == "bubba-4b"
+           and "bubba-4b" in (r5.get("mode_badge") or "")
+           and "mode rules were not used" in (r5.get("mode_badge") or "")
+           and "bubba-9b-long" not in (r5.get("mode_badge") or ""),
+           {"model": r5.get("model"), "mode": r5.get("mode"), "badge": r5.get("mode_badge")})
 
         # Fallback chain through service: only bubba-4b is available.
         saved_models = list(svc.chat_models)
@@ -357,8 +396,11 @@ def main():
            and r6.get("mode", {}).get("requested_mode") == "D"
            and r6.get("mode_notice") ==
                "Mode D needs a model that is not installed here, so Mode A (Quick) ran this reply."
-           and r6.get("model") == "bubba-4b",
-           {"mode": r6.get("mode"), "notice": r6.get("mode_notice"), "error": r6.get("error")})
+           and r6.get("model") == "bubba-4b"
+           and r6.get("mode", {}).get("answered_model") == "bubba-4b"
+           and (r6.get("mode_badge") or "").startswith("Mode A") and "bubba-4b" in (r6.get("mode_badge") or ""),
+           {"mode": r6.get("mode"), "notice": r6.get("mode_notice"), "badge": r6.get("mode_badge"),
+            "error": r6.get("error")})
         svc.chat_models = saved_models
 
         # Bad chat_id is still refused (pass 97 check kept).
@@ -511,12 +553,20 @@ def main():
            and join_rec and "Model switched from bubba-4b to bubba-9b" in (join_rec.get("content") or ""),
            {"reply": cont_done.get("reply"), "partial": partial, "has_user": has_user,
             "has_prefix": has_prefix, "join": join_rec})
+        # Pass 131c M1: the stopped old turn does not also save its partial, so history has one record.
+        sw_asst = [m for m in (hist2.get("messages") or []) if m.get("role") == "assistant"]
+        ck(checks, "mid_reply_switch_history_no_duplicate_partial",
+           len(sw_asst) == 1 and sw_asst[0].get("reply") == partial + " continued to the end."
+           and sw_asst[0].get("stopped") is False
+           and not any(m.get("stopped") for m in (hist2.get("messages") or [])),
+           {"assistants": [(m.get("reply"), m.get("stopped")) for m in sw_asst],
+            "roles": [m.get("role") for m in (hist2.get("messages") or [])]})
 
         # Endpoint target: no unload step.
         ep_dir = site_data / "endpoints"
         ep_dir.mkdir(parents=True, exist_ok=True)
         ep_rec = {"id": "ep-modes", "name": "Fake Remote", "base_url": swap_base + "/v1",
-                  "models": ["bubba-9b"], "model_id": "bubba-9b", "status": "reachable"}
+                  "models": ["bubba-9b", "remote-z"], "model_id": "bubba-9b", "status": "reachable"}
         (ep_dir / "endpoints.json").write_text(json.dumps({"version": 1, "endpoints": [ep_rec]}, indent=2),
                                                encoding="utf-8")
         unload_before = FakeSwap.unload_calls
@@ -528,6 +578,21 @@ def main():
            and FakeSwap.unload_calls == unload_before,
            {"status": st_ep, "res": ep_res, "unload_before": unload_before,
             "unload_after": FakeSwap.unload_calls})
+        # Pass 131c M4: mode badge names the mapped endpoint model that really answered.
+        svc.model_sources.save_map({"app_id": "bubba-9b-long", "kind": "endpoint",
+                                    "endpoint_id": "ep-modes", "model": "remote-z"})
+        st_mp, r_mp = c.post("/api/chat", {"message": "hello", "model": "auto", "mode": "C",
+                                           "tool": "none", "reasoning": "auto"})
+        svc.model_sources.clear_map("bubba-9b-long")
+        ck(checks, "mode_badge_names_answered_model_mapped_endpoint",
+           st_mp == 200 and r_mp.get("model") == "remote-z"
+           and r_mp.get("mode", {}).get("mode") == "C"
+           and r_mp.get("mode", {}).get("answered_model") == "remote-z"
+           and "remote-z" in (r_mp.get("mode_badge") or "")
+           and "bubba-9b-long" not in (r_mp.get("mode_badge") or "")
+           and (r_mp.get("reply") or "").startswith("Fake reply from remote-z"),
+           {"model": r_mp.get("model"), "mode": r_mp.get("mode"), "badge": r_mp.get("mode_badge"),
+            "reply": r_mp.get("reply"), "error": r_mp.get("error")})
 
         # Load failure: keep old model, plain words, retry offered, raw only in details.
         FakeSwap.bad_models = ["bubba-4b-256k"]
@@ -543,6 +608,197 @@ def main():
            and "failed to load" in (fail_res.get("details") or ""),
            {"status": st_fail, "res": fail_res})
         FakeSwap.bad_models = []
+
+        # Pass 131c M3: an unload failure (not HTTP 200) keeps the running reply and loads nothing.
+        FakeSwap.calls = []
+        FakeSwap.call_count = 0
+        FakeSwap.fail_call_numbers = []
+        FakeSwap.unload_calls = 0
+        FakeSwap.unload_status = 500
+        FakeSwap.sent_parts = 0
+        FakeSwap.finished = 0
+        FakeSwap.aborted = False
+        FakeSwap.stream_pieces = ["Keep", " me", " going", " please"]
+        FakeSwap.stream_delay = 0.15
+        m3_events = []
+        m3_first = threading.Event()
+
+        def on_m3(ev):
+            m3_events.append(ev)
+            if ev.get("type") == "delta" and not m3_first.is_set():
+                m3_first.set()
+
+        def run_m3():
+            try:
+                stream_request(site_port, {"message": "Write a long story please", "model": "auto",
+                                           "mode": "A", "tool": "none", "reasoning": "auto",
+                                           "turn_id": "turn-m3"}, on_m3)
+            except Exception as e:
+                m3_events.append({"type": "client_error", "error": str(e)})
+
+        tm3 = threading.Thread(target=run_m3, daemon=True)
+        tm3.start()
+        m3_first.wait(5)
+        st_m3, m3_res = c.post("/api/chat/switch-model", {
+            "turn_id": "turn-m3", "old_model": "bubba-4b", "model": "bubba-9b",
+            "message": "Write a long story please"})
+        tm3.join(6)
+        m3_done = next((e.get("result") for e in m3_events if e.get("type") == "done"), None) or {}
+        FakeSwap.unload_status = 200
+        ck(checks, "switch_unload_failure_keeps_reply_and_does_not_load",
+           st_m3 == 409 and m3_res.get("ok") is False and m3_res.get("unload_failed") is True
+           and "could not be unloaded" in (m3_res.get("error") or "")
+           and "unload failed" in (m3_res.get("details") or "")
+           and not any(call["model"] == "bubba-9b" for call in FakeSwap.calls)
+           and m3_done.get("stopped") is False
+           and "".join(e.get("text") or "" for e in m3_events if e.get("type") == "delta") == "Keep me going please"
+           and FakeSwap.finished == 1,
+           {"status": st_m3, "res": m3_res, "done_stopped": m3_done.get("stopped"),
+            "finished": FakeSwap.finished, "aborted": FakeSwap.aborted,
+            "calls": [call["model"] for call in FakeSwap.calls]})
+
+        # Pass 131c M2: a stale target is refused before the running reply is stopped.
+        FakeSwap.calls = []
+        FakeSwap.call_count = 0
+        FakeSwap.sent_parts = 0
+        FakeSwap.finished = 0
+        FakeSwap.aborted = False
+        FakeSwap.stream_pieces = ["Stale", " switch", " must", " not", " stop", " me."]
+        FakeSwap.stream_delay = 0.18
+        m2_events = []
+        m2_first = threading.Event()
+
+        def on_m2(ev):
+            m2_events.append(ev)
+            if ev.get("type") == "delta" and not m2_first.is_set():
+                m2_first.set()
+
+        def run_m2():
+            try:
+                stream_request(site_port, {"message": "Write a long story please", "model": "auto",
+                                           "mode": "A", "tool": "none", "reasoning": "auto",
+                                           "turn_id": "turn-m2"}, on_m2)
+            except Exception as e:
+                m2_events.append({"type": "client_error", "error": str(e)})
+
+        tm2 = threading.Thread(target=run_m2, daemon=True)
+        tm2.start()
+        m2_first.wait(5)
+        st_m2, m2_res = c.post("/api/chat/switch-model", {
+            "turn_id": "turn-m2", "old_model": "bubba-4b", "model": "user-gone-00000000",
+            "message": "Write a long story please"})
+        tm2.join(8)
+        m2_done = next((e.get("result") for e in m2_events if e.get("type") == "done"), None) or {}
+        m2_text = "".join(e.get("text") or "" for e in m2_events if e.get("type") == "delta")
+        ck(checks, "stale_switch_validated_before_stopping_reply",
+           st_m2 == 409 and m2_res.get("ok") is False
+           and "old model was kept" in (m2_res.get("error") or "")
+           and m2_done.get("stopped") is False
+           and m2_text == "Stale switch must not stop me."
+           and FakeSwap.finished == 1
+           and not any(call["model"] == "user-gone-00000000" for call in FakeSwap.calls),
+           {"status": st_m2, "res": m2_res, "done_stopped": m2_done.get("stopped"),
+            "finished": FakeSwap.finished, "text": m2_text})
+
+        # Pass 131c M6/M7/M12: self check, retry, sequential sub-agent, plain errors, mode fallback.
+        FakeSwap.stream_delay = 0.0
+        FakeSwap.stream_pieces = ["Hello", " from", " the", " fake", " model."]
+        FakeSwap.calls = []
+        FakeSwap.call_count = 0
+        FakeSwap.fail_call_numbers = []
+        st_mc, r_mc = c.post("/api/chat", {"message": "hello", "model": "auto", "mode": "C",
+                                           "tool": "none", "reasoning": "auto"})
+        mc_models = [call["model"] for call in FakeSwap.calls]
+        ck(checks, "mode_c_self_check_single_call",
+           st_mc == 200 and mc_models == ["bubba-9b-long", "bubba-9b-long"]
+           and any("Self check" in str(call["messages"]) for call in FakeSwap.calls[1:])
+           and (r_mc.get("self_check") or {}).get("ran") is True
+           and (r_mc.get("self_check") or {}).get("attempt") == 1
+           and r_mc.get("subagent") is None,
+           {"models": mc_models, "self_check": r_mc.get("self_check"), "subagent": r_mc.get("subagent"),
+            "error": r_mc.get("error")})
+        FakeSwap.calls = []
+        FakeSwap.call_count = 0
+        st_md, r_md = c.post("/api/chat", {"message": "think hard and analyze this database algorithm",
+                                           "model": "auto", "mode": "D", "tool": "none", "reasoning": "auto"})
+        md_models = [call["model"] for call in FakeSwap.calls]
+        ck(checks, "mode_d_sequential_subagent_call",
+           st_md == 200 and len(md_models) == 3 and all(m == "bubba-9b-long" for m in md_models)
+           and "Self check" in str(FakeSwap.calls[1]["messages"])
+           and "Sequential sub-agent" in str(FakeSwap.calls[2]["messages"])
+           and (r_md.get("self_check") or {}).get("ran") is True
+           and (r_md.get("self_check") or {}).get("attempt") == 1
+           and (r_md.get("subagent") or {}).get("ran") is True
+           and (r_md.get("subagent") or {}).get("used") is True
+           and r_md.get("reply") == "Fake reply from bubba-9b-long",
+           {"models": md_models, "self_check": r_md.get("self_check"), "subagent": r_md.get("subagent"),
+            "reply": r_md.get("reply"), "error": r_md.get("error")})
+        FakeSwap.calls = []
+        FakeSwap.call_count = 0
+        FakeSwap.fail_call_numbers = [2]
+        st_mr, r_mr = c.post("/api/chat", {"message": "think hard and analyze this database algorithm",
+                                           "model": "auto", "mode": "D", "tool": "none", "reasoning": "auto"})
+        FakeSwap.fail_call_numbers = []
+        mr_models = [call["model"] for call in FakeSwap.calls]
+        ck(checks, "mode_d_self_check_retry_once_then_subagent",
+           st_mr == 200 and len(mr_models) == 4
+           and (r_mr.get("self_check") or {}).get("ran") is True
+           and (r_mr.get("self_check") or {}).get("attempt") == 2
+           and (r_mr.get("self_check") or {}).get("retry") is True
+           and (r_mr.get("subagent") or {}).get("ran") is True
+           and any("Self check" in str(call["messages"]) for call in FakeSwap.calls[1:3])
+           and "Sequential sub-agent" in str(FakeSwap.calls[3]["messages"]),
+           {"models": mr_models, "self_check": r_mr.get("self_check"), "subagent": r_mr.get("subagent"),
+            "error": r_mr.get("error")})
+        FakeSwap.bad_models = ["bubba-4b"]
+        st_mf, r_mf = c.post("/api/chat", {"message": "hi", "model": "bubba-4b", "tool": "none", "reasoning": "auto"})
+        FakeSwap.bad_models = []
+        ck(checks, "chat_model_failed_plain_error_with_details",
+           st_mf == 502 and r_mf.get("ok") is False and r_mf.get("error_kind") == "model_failed"
+           and "failed to load" in (r_mf.get("error") or "").lower() and bool(r_mf.get("next_step"))
+           and "failed to load model bubba-4b" in (r_mf.get("details") or ""),
+           {"status": st_mf, "res": r_mf})
+        # M12: a mapping to a removed local model drops the mode to the next lower one.
+        FakeSwap.calls = []
+        FakeSwap.call_count = 0
+        map_file = svc.model_sources.map_file
+        old_map = map_file.read_text(encoding="utf-8") if map_file.is_file() else None
+        map_file.parent.mkdir(parents=True, exist_ok=True)
+        map_file.write_text(json.dumps({"version": 1, "map": {
+            "bubba-9b": {"kind": "local", "model": "user-gone-deadbeef"}}}), encoding="utf-8")
+        st_gm, r_gm = c.post("/api/chat", {"message": "please debug this python function?",
+                                           "model": "auto", "mode": "B", "tool": "none", "reasoning": "auto"})
+        if old_map is None:
+            map_file.unlink(missing_ok=True)
+        else:
+            map_file.write_text(old_map, encoding="utf-8")
+        ck(checks, "mode_mapping_removed_falls_back_lower",
+           st_gm == 200 and r_gm.get("mode", {}).get("mode") == "A"
+           and r_gm.get("mode", {}).get("requested_mode") == "B"
+           and r_gm.get("mode_notice") ==
+               "Mode B needs a model that is not installed here, so Mode A (Quick) ran this reply."
+           and r_gm.get("model") == "bubba-4b"
+           and [call["model"] for call in FakeSwap.calls] == ["bubba-4b"],
+           {"mode": r_gm.get("mode"), "notice": r_gm.get("mode_notice"),
+            "models": [call["model"] for call in FakeSwap.calls], "error": r_gm.get("error")})
+        # M12: a 5xx load failure in round 1 switches to the next lower mode and retries.
+        FakeSwap.calls = []
+        FakeSwap.call_count = 0
+        FakeSwap.bad_models = ["bubba-9b"]
+        st_lf, r_lf = c.post("/api/chat", {"message": "please debug this python function?",
+                                           "model": "auto", "mode": "B", "tool": "none", "reasoning": "auto"})
+        FakeSwap.bad_models = []
+        ck(checks, "mode_load_failure_falls_back_lower_and_retries",
+           st_lf == 200 and r_lf.get("mode", {}).get("mode") == "A"
+           and r_lf.get("mode", {}).get("requested_mode") == "B"
+           and r_lf.get("mode_notice") ==
+               "Mode B needs a model that failed to load, so Mode A (Quick) ran this reply."
+           and r_lf.get("model") == "bubba-4b"
+           and r_lf.get("mode", {}).get("answered_model") == "bubba-4b"
+           and (r_lf.get("mode_badge") or "").startswith("Mode A")
+           and [call["model"] for call in FakeSwap.calls] == ["bubba-9b", "bubba-4b"],
+           {"mode": r_lf.get("mode"), "notice": r_lf.get("mode_notice"),
+            "models": [call["model"] for call in FakeSwap.calls], "error": r_lf.get("error")})
 
         # ---------- 6. Page markers and plain-word confirm yes/no paths ----------
         st_p, html = c.req("GET", "/")

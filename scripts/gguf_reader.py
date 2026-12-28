@@ -213,13 +213,30 @@ def read_header(path):
         "embedding_length": None, "vocab_size": None, "file_type": None,
         "file_type_name": None, "quant": None, "params": None, "tensor_count": None,
         "is_split": False, "split_base": None, "split_index": None, "split_total": None,
-        "is_mmproj": is_mmproj_name(p), "vision": False,
+        "shards": None, "is_mmproj": is_mmproj_name(p), "vision": False,
         "metadata_keys": [], "error": None,
     }
+    si = split_info(p)
     try:
-        st_info = p.stat()
-        out["size_bytes"] = int(st_info.st_size)
-        out["size_gb"] = round(st_info.st_size / (1024 ** 3), 3)
+        st_info = os.stat(long_path(p))
+        total_bytes = int(st_info.st_size)
+        if si["is_split"]:
+            shard_sum = 0
+            shard_count = 0
+            for idx in range(1, int(si["total"]) + 1):
+                shard = p.with_name(f"{si['base']}-{idx:05d}-of-{int(si['total']):05d}{p.suffix}")
+                try:
+                    shard_sum += int(os.stat(long_path(shard)).st_size)
+                    shard_count += 1
+                except Exception:
+                    shard_sum = 0
+                    shard_count = 0
+                    break
+            if shard_count:
+                total_bytes = shard_sum
+                out["shards"] = shard_count
+        out["size_bytes"] = total_bytes
+        out["size_gb"] = round(total_bytes / (1024 ** 3), 3)
     except Exception:
         pass
     lines = None
@@ -309,7 +326,6 @@ def read_header(path):
                 out["vision"] = True
             if out["is_mmproj"]:
                 out["vision"] = True
-            si = split_info(p)
             out["is_split"] = si["is_split"]
             if si["is_split"]:
                 out["split_base"] = si["base"]
@@ -394,11 +410,9 @@ def scan_folder(folder, max_models=200):
                "architecture": h.get("architecture"), "vision": True}
         res["mmproj"].append(row)
         res["skipped_mmproj"].append(short_display(mp))
-    # Pair each mmproj with a model in the same folder (or nearest parent).
+    # Pair each mmproj with a model in the same folder only (never across folders).
     def pick_mmproj(model_path):
         cands = [mp for mp in mmproj_files if os.path.normcase(str(mp.parent)) == os.path.normcase(str(model_path.parent))]
-        if not cands:
-            cands = list(mmproj_files)
         if not cands:
             return None
         # Prefer a name with a shared word with the model (e.g. Qwen3.5-4B).
@@ -423,8 +437,10 @@ def scan_folder(folder, max_models=200):
         h = read_header(p)
         if not h.get("ok") and h.get("error"):
             res["errors"].append({"path": short_display(p), "error": h["error"]})
-        if h.get("vision") and is_mmproj_name(p):
-            res["skipped_mmproj"].append(short_display(p))
+        is_projector = bool(h.get("is_mmproj")) or str(h.get("architecture") or "").lower() in VISION_ARCHS
+        if h.get("vision") and is_projector:
+            if short_display(p) not in res["skipped_mmproj"]:
+                res["skipped_mmproj"].append(short_display(p))
             continue
         mm = pick_mmproj(p)
         row = {

@@ -252,7 +252,7 @@ class FakeOpenAI(http.server.BaseHTTPRequestHandler):
             type(self)._failed_once = True
             self._send(400, {"error": {"message": "this model does not support tools", "type": "invalid_request"}})
             return
-        if body.get("stream"):
+        if body.get("stream") and type(self).mode != "no_stream":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -397,6 +397,25 @@ def main():
            and gg.first_shard_path(s2).name == s1.name,
            {"split": {k: hs.get(k) for k in ("is_split", "split_index", "split_total")},
             "first": gg.first_shard_path(s2).name})
+        # Pass 131c M10: split GGUF size is the sum of every shard, not only shard one.
+        pad_dir = TEST_DIR / "split padded"
+        q1 = make_gguf(pad_dir / "Pad-00001-of-00003.gguf", arch="llama", ctx=8192)
+        q2 = make_gguf(pad_dir / "Pad-00002-of-00003.gguf", arch="llama", ctx=8192)
+        q3 = make_gguf(pad_dir / "Pad-00003-of-00003.gguf", arch="llama", ctx=8192)
+        with open(q1, "ab") as fh:
+            fh.write(b"\0" * 1000)
+        with open(q2, "ab") as fh:
+            fh.write(b"\0" * 2000)
+        with open(q3, "ab") as fh:
+            fh.write(b"\0" * 3000)
+        hq = gg.read_header(q1)
+        shard_sizes = [q1.stat().st_size, q2.stat().st_size, q3.stat().st_size]
+        ck(checks, "gguf_split_total_size_sums_all_shards",
+           hq["ok"] is True and hq["size_bytes"] == sum(shard_sizes)
+           and hq.get("shards") == 3 and hq["size_bytes"] > shard_sizes[0]
+           and abs(hq["size_gb"] - round(sum(shard_sizes) / ms.GIB, 3)) < 1e-9,
+           {"size_bytes": hq.get("size_bytes"), "first": shard_sizes[0], "sum": sum(shard_sizes),
+            "shards": hq.get("shards")})
 
         # ---------- folder scan ----------
         scan_root = TEST_DIR / "scan folder with spaces"
@@ -428,6 +447,26 @@ def main():
         ck(checks, "folder_scan_dedupes_by_resolved_path",
            len({os.path.normcase(os.path.realpath(r["path"])) for r in sc["models"]}) == len(sc["models"])
            and "duplicates" in sc, sc.get("duplicates"))
+        # Pass 131c M11: an mmproj pairs only inside its own folder; clip/mtmd projectors are skipped.
+        vroot = TEST_DIR / "vision scan"
+        for sub in ("one", "two", "three"):
+            (vroot / sub).mkdir(parents=True, exist_ok=True)
+        make_gguf(vroot / "one" / "chat-a.gguf", arch="qwen3", ctx=8192)
+        make_gguf(vroot / "one" / "mmproj-chat-a.gguf", arch="qwen3")
+        make_gguf(vroot / "two" / "chat-b.gguf", arch="llama", ctx=8192)
+        make_gguf(vroot / "two" / "projector.gguf", arch="clip")
+        make_gguf(vroot / "three" / "mmproj-chat-b.gguf", arch="qwen3")
+        vsc = gg.scan_folder(str(vroot))
+        vnames = [Path(r["path"]).name for r in vsc["models"]]
+        va = next((r for r in vsc["models"] if r["name"] == "chat-a.gguf"), {})
+        vb = next((r for r in vsc["models"] if r["name"] == "chat-b.gguf"), {})
+        ck(checks, "folder_scan_mmproj_same_folder_only_and_clip_skipped",
+           "projector.gguf" not in vnames and "chat-a.gguf" in vnames and "chat-b.gguf" in vnames
+           and va.get("mmproj") and "mmproj-chat-a" in str(va.get("mmproj"))
+           and vb.get("mmproj") is None and vb.get("vision") is False
+           and any("projector.gguf" in x for x in (vsc.get("skipped_mmproj") or [])),
+           {"names": vnames, "a": va.get("mmproj"), "b": vb.get("mmproj"),
+            "b_vision": vb.get("vision"), "skipped": vsc.get("skipped_mmproj")})
 
         # ---------- fake servers ----------
         swap_port = pick_port()
@@ -519,6 +558,106 @@ def main():
            FakeLlamaSwap.unload_calls == 1 and row_u["unloaded_first"] is True
            and FakeLlamaSwap.running == [], {"unloads": FakeLlamaSwap.unload_calls})
 
+        # Pass 131c B3: YAML quoting and hostile names/paths.
+        hdir = TEST_DIR / "hostile"
+        h_cfg = hdir / "config"
+        h_data = hdir / "data"
+        (h_cfg / "user-models").mkdir(parents=True, exist_ok=True)
+        h_data.mkdir(parents=True, exist_ok=True)
+        hsrc = ms.ModelSources(ROOT, h_cfg, h_data, swap_base=swap_base, free_gpu_mib=8192)
+        hfile = hdir / "normal.gguf"
+        hfile2 = hdir / "second.gguf"
+        make_gguf(hfile, arch="qwen3", ctx=8192)
+        make_gguf(hfile2, arch="qwen3", ctx=8192)
+        hostile_name = 'Evil "quote" \\ slash\n    cmd: "echo pwned"\nmodels:\n  x:'
+        hrow = hsrc.add_local({"path": str(hfile), "name": hostile_name})
+        hfrag = (h_cfg / "user-models" / f"{hrow['id']}.yaml").read_text(encoding="utf-8")
+        hlines = hfrag.splitlines()
+        hname_line = next(l for l in hlines if l.strip().startswith("name:"))
+        try:
+            parsed_hname = json.loads(hname_line.split("name:", 1)[1].strip())
+        except Exception:
+            parsed_hname = None
+        hkey_line = next(l for l in hlines if l.startswith("  \"user-"))
+        try:
+            parsed_hkey = json.loads(hkey_line.strip()[:-1])
+        except Exception:
+            parsed_hkey = None
+        ck(checks, "yaml_hostile_name_quotes_backslash_newlines_cmd_injection",
+           parsed_hname == ms.yaml_name(hostile_name) and parsed_hkey == hrow["id"]
+           and sum(1 for l in hlines if l.strip().startswith("cmd:")) == 1
+           and sum(1 for l in hlines if l.strip() == "models:") == 1
+           and not any(l.startswith("  x:") or l.startswith("    cmd: \"echo pwned\"") for l in hlines),
+           {"name_line": hname_line, "parsed": parsed_hname, "key": parsed_hkey})
+        ck(checks, "yaml_emitter_escapes_quotes_backslash_controls",
+           json.loads(ms.yaml_quote('a"b\\c\td')) == 'a"b\\c\td'
+           and ms.yaml_quote("x\x01y") == '"x\\x01y"'
+           and ms.cmd_arg("C:/models/a\\b.gguf") == '"C:/models/a\\\\b.gguf"'
+           and ms.cmd_arg('a"b') == '"a\\"b"'
+           and ms.yaml_name("one\ntwo\r\nthree") == "one two three",
+           {"q": ms.yaml_quote('a"b\\c\td'), "cmd": ms.cmd_arg("C:/models/a\\b.gguf")})
+        old_yaml_path = ms.yaml_path
+        ms.yaml_path = lambda p: str(p)  # simulate a POSIX path with a literal backslash on Windows
+        try:
+            frag_bs = ms.fragment_text({"id": "m-bs", "name": "n", "path": "/opt/a\\b.gguf",
+                                        "context": 2048, "tools": True}, Path("/opt/llama-server"))
+        finally:
+            ms.yaml_path = old_yaml_path
+        ck(checks, "yaml_fragment_backslash_path_is_escaped_in_cmd",
+           '      --model "/opt/a\\\\b.gguf"' in frag_bs and "\\b" not in frag_bs.replace("\\\\b", ""),
+           {"frag": frag_bs})
+        hb_before = sorted(p.name for p in (h_cfg / "user-models").glob("*.yaml"))
+        bad_inputs = {}
+        for label, payload in (
+                ("newline_path", {"path": str(hfile2) + "\n    cmd: pwn"}),
+                ("newline_mmproj", {"path": str(hfile2), "context": 4096, "mmproj": str(hfile2) + "\r\nmodels:"}),
+                ("nul_name", {"path": str(hfile2), "context": 4096, "name": "bad\x00name"})):
+            try:
+                hsrc.add_local(payload)
+                bad_inputs[label] = "NO ERROR"
+            except ValueError as e:
+                bad_inputs[label] = str(e)
+        hb_after = sorted(p.name for p in (h_cfg / "user-models").glob("*.yaml"))
+        ck(checks, "yaml_rejects_newline_nul_paths_mmproj_and_name",
+           all(v != "NO ERROR" for v in bad_inputs.values())
+           and "newline" in bad_inputs["newline_path"].lower()
+           and "newline" in bad_inputs["newline_mmproj"].lower()
+           and "null" in bad_inputs["nul_name"].lower()
+           and hb_before == hb_after,
+           {"errors": bad_inputs, "before": hb_before, "after": hb_after})
+        # Pass 131c M9: /running 401, timeout and odd shape fail safe (no add, ReloadUnsafe).
+        class HttpStub:
+            def __init__(self, res):
+                self.res = res
+
+            def __call__(self, method, url, body=None, timeout=5, headers=None):
+                return self.res
+
+        probed = {}
+        for label, stub_res in (
+                ("401", {"status": 401, "body": {"error": "no auth"}, "error": None, "elapsed_ms": 1}),
+                ("timeout", {"status": None, "body": None, "error": "timed out", "elapsed_ms": 1500}),
+                ("wrong_shape", {"status": 200, "body": {"running": "nope"}, "error": None, "elapsed_ms": 1})):
+            old_http = hsrc.http
+            hsrc.http = HttpStub(stub_res)
+            state = hsrc.running_models()
+            raised = False
+            why = ""
+            before_n = len(list((h_cfg / "user-models").glob("*.yaml")))
+            try:
+                hsrc.add_local({"path": str(hfile2), "context": 4096})
+            except ms.ReloadUnsafe as e:
+                raised = True
+                why = str(e)
+            after_n = len(list((h_cfg / "user-models").glob("*.yaml")))
+            hsrc.http = old_http
+            probed[label] = {"confirmed": state.get("confirmed"), "online": state.get("online"),
+                             "raised": raised, "why": why, "before": before_n, "after": after_n}
+        ck(checks, "reload_running_401_timeout_shape_fail_safe",
+           all(v["confirmed"] is False and v["online"] is False and v["raised"] is True
+               and v["before"] == v["after"] for v in probed.values()),
+           probed)
+
         # Fit pill thresholds.
         hdr = {"block_count": 32, "head_count": 32, "head_count_kv": 8, "embedding_length": 4096}
         f_fits = ms.fit_estimate(int(1.0 * ms.GIB), hdr, 8192, free_mib=8192)
@@ -551,8 +690,29 @@ def main():
         ck(checks, "endpoint_key_owner_only_file_not_in_records",
            "sk-secret-1234" in keys_text and "sk-secret-1234" not in ep_text
            and rows_loaded[0]["key"] == "sk-secret-1234"
+           and ms.owner_only_ok(ep_dir / "endpoint-keys.json") is True,
+           {"records_has_key": "sk-secret-1234" in ep_text,
+            "owner_only_ok": ms.owner_only_ok(ep_dir / "endpoint-keys.json")})
+        # Pass 131c B2: real permissions are asserted on this OS, never skipped.
+        ck(checks, "endpoint_key_real_owner_only_on_windows_or_posix",
+           ms.owner_only_ok(ep_dir / "endpoint-keys.json") is True
+           and ms.owner_only_ok(ep_dir / "endpoints.json") is False
            and (os.name == "nt" or (os.stat(ep_dir / "endpoint-keys.json").st_mode & 0o077) == 0),
-           {"records_has_key": "sk-secret-1234" in ep_text})
+           {"os": os.name, "keys_ok": ms.owner_only_ok(ep_dir / "endpoint-keys.json"),
+            "records_ok": ms.owner_only_ok(ep_dir / "endpoints.json")})
+        # A forced owner-only write raises instead of swallowing an ACL error.
+        b2_raised = ""
+        old_apply = ms.apply_owner_only
+        ms.apply_owner_only = lambda p: (_ for _ in ()).throw(RuntimeError("simulated ACL failure"))
+        try:
+            ms.atomic_write(ep_dir / "b2-forced.json", "{}", owner_only=True)
+        except RuntimeError as e:
+            b2_raised = str(e)
+        finally:
+            ms.apply_owner_only = old_apply
+        ck(checks, "owner_only_write_never_swallows_acl_error",
+           "simulated ACL failure" in b2_raised and not (ep_dir / "b2-forced.json").exists(),
+           {"raised": b2_raised})
         ck(checks, "endpoint_key_masked_never_shown",
            pub["has_key"] is True and pub["key_hint"] == "...1234" and "key" not in pub
            and "sk-secret-1234" not in json.dumps(pub),
@@ -873,6 +1033,55 @@ def main():
            st_mm == 400 and "not found" in (rep_mm.get("error") or "").lower()
            and bool(rep_mm.get("next_step")),
            {"status": st_mm, "error": rep_mm.get("error")})
+
+        # Pass 131c M9 route: ReloadUnsafe fails safe with a plain message and adds nothing.
+        unsafe_file = TEST_DIR / "unsafe add.gguf"
+        make_gguf(unsafe_file, arch="qwen3", ctx=8192)
+        real_http = svc.model_sources.http
+        svc.model_sources.http = HttpStub({"status": 401, "body": {"error": "no auth"},
+                                           "error": None, "elapsed_ms": 1})
+        svc.upstreams["llama_swap"] = swap_base
+        st_us, us_res = c.post("/api/model-sources/local", {"path": str(unsafe_file)})
+        svc.model_sources.http = real_http
+        ck(checks, "api_local_add_reload_unsafe_fails_safe_plain",
+           st_us == 503 and us_res.get("ok") is False and us_res.get("check_failed") is True
+           and us_res.get("error_kind") == "stack_down"
+           and "nothing was added" in (us_res.get("error") or "")
+           and bool(us_res.get("next_step")) and bool(us_res.get("details"))
+           and not any((svc.config_path.parent / "user-models").glob("*unsafe-add*")),
+           {"status": st_us, "res": us_res})
+        # Pass 131c M7: port in use plain error from the front door, raw text in details.
+        busy_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        busy_sock.bind(("127.0.0.1", 0))
+        busy_sock.listen(1)
+        busy_port = busy_sock.getsockname()[1]
+        try:
+            fd = web.FrontDoor(ROOT, port=busy_port, config_path=TEST_DIR / "fd" / "llama-swap.yaml",
+                               pid_file=TEST_DIR / "fd-pids.json", log_path=TEST_DIR / "fd.log")
+            fd_res = fd.start()
+        finally:
+            busy_sock.close()
+        ck(checks, "front_door_port_in_use_plain_error_with_details",
+           fd_res.get("ok") is False and fd_res.get("error_kind") == "port_in_use"
+           and "already in use" in (fd_res.get("error") or "")
+           and bool(fd_res.get("next_step")) and "already in use" in (fd_res.get("details") or "")
+           and bool(fd_res.get("details")),
+           {"fd": fd_res})
+        # Pass 131c M8: endpoint ignores stream=true and answers one JSON body; chat keeps it.
+        web_payload = {"model": "remote-a", "messages": [{"role": "user", "content": "Hi"}], "stream": True}
+        FakeOpenAI.mode = "no_stream"
+        ns_res = web.http_model_call(oa_base + "/chat/completions", web_payload, timeout=5,
+                                     headers={"Authorization": "Bearer " + FakeOpenAI.key}, stream=True)
+        FakeOpenAI.calls = []
+        st_ns, rep_ns = c.post("/api/chat", {"message": "Hi stream ignored.", "model": f"endpoint:{eid}:remote-a",
+                                            "tool": "none", "reasoning": "low"})
+        FakeOpenAI.mode = "ok"
+        ck(checks, "endpoint_200_json_when_stream_requested_not_empty",
+           ns_res.get("status") == 200 and isinstance(ns_res.get("body"), dict)
+           and "Remote hello" in json.dumps(ns_res.get("body"))
+           and st_ns == 200 and "Remote hello" in (rep_ns.get("reply") or "")
+           and "" != (rep_ns.get("reply") or "").strip(),
+           {"http": ns_res.get("status"), "chat": rep_ns.get("reply"), "error": rep_ns.get("error")})
 
         # Key never in logs (site log and request log).
         logs_text = "\n".join(p.read_text(encoding="utf-8", errors="replace")

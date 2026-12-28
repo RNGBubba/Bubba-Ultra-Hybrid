@@ -507,8 +507,43 @@ def ram_status():
             "used_gb": out["used_gb"], "error": out.get("error")}
 
 
-def http_json(method, url, body=None, timeout=30, headers=None):
-    """Return dict: status (None on connection error), body, elapsed_ms, error."""
+def http_json(method, url, body=None, timeout=30, headers=None, cancel=None):
+    """Return dict: status (None on connection error), body, elapsed_ms, error.
+
+    When cancel is a threading.Event-like object, the call runs in a worker
+    thread and returns at once with cancelled=True once Stop is pressed.
+    """
+    if cancel is not None:
+        if cancel.is_set():
+            return {"status": None, "body": None, "elapsed_ms": 0.0,
+                    "error": "stopped by you", "cancelled": True}
+        box = {}
+        done = threading.Event()
+
+        def _worker():
+            try:
+                box["res"] = _http_json_call(method, url, body, timeout, headers)
+            except Exception as e:  # noqa: BLE001 - returned to the caller below
+                box["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                done.set()
+
+        threading.Thread(target=_worker, daemon=True).start()
+        while not done.wait(0.05):
+            if cancel.is_set():
+                return {"status": None, "body": None, "elapsed_ms": 0.0,
+                        "error": "stopped by you", "cancelled": True}
+        if cancel.is_set():
+            return {"status": None, "body": None, "elapsed_ms": 0.0,
+                    "error": "stopped by you", "cancelled": True}
+        if "res" in box:
+            return box["res"]
+        return {"status": None, "body": None, "elapsed_ms": 0.0,
+                "error": box.get("error") or "no result"}
+    return _http_json_call(method, url, body, timeout, headers)
+
+
+def _http_json_call(method, url, body=None, timeout=30, headers=None):
     data = None
     hdrs = dict(headers or {})
     if body is not None:
@@ -556,9 +591,12 @@ class TurnControl:
         self.tab = tab
         self.turn_id = turn_id or ""
         self.cancel = threading.Event()
+        self.ended = threading.Event()
         self.partial = ""
         self.conn = None
         self.lock = threading.Lock()
+        self.model = ""
+        self.handoff = False
 
     def attach(self, conn):
         with self.lock:
@@ -626,26 +664,38 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
         resp = conn.getresponse()
         status = resp.status
         ctype = str(resp.getheader("Content-Type") or "").lower()
-        if status != 200 or not (stream and ("event-stream" in ctype or body_obj.get("stream"))):
+        is_sse = "event-stream" in ctype
+        raw_lines = None
+        if status != 200 or not is_sse:
             raw = resp.read()
             elapsed = round((time.perf_counter() - t0) * 1000, 2)
-            try:
-                parsed = json.loads(raw.decode("utf-8", errors="replace"))
-            except Exception:
-                parsed = raw.decode("utf-8", errors="replace")
-            return {"status": status, "body": parsed, "elapsed_ms": elapsed, "error": None}
+            text_raw = raw.decode("utf-8", errors="replace")
+            # Some endpoints answer a stream request with one plain JSON body, and some
+            # answer SSE with the wrong content type: accept SSE text from the buffer too.
+            if status == 200 and text_raw.lstrip().startswith("data:"):
+                raw_lines = text_raw.splitlines()
+            else:
+                try:
+                    parsed = json.loads(text_raw)
+                except Exception:
+                    parsed = text_raw
+                return {"status": status, "body": parsed, "elapsed_ms": elapsed, "error": None}
         content_parts = []
         reasoning_parts = []
         tool_calls = {}
         finish = None
         usage = {}
+        if raw_lines is not None:
+            line_iter = iter(raw_lines)
+        else:
+            line_iter = iter(lambda: resp.readline(), b"")
         while True:
             if control is not None and control.cancel.is_set():
                 raise TurnStopped()
-            line = resp.readline()
+            line = next(line_iter, None)
             if not line:
                 break
-            text = line.decode("utf-8", errors="replace").strip()
+            text = (line if isinstance(line, str) else line.decode("utf-8", errors="replace")).strip()
             if not text or not text.startswith("data:"):
                 continue
             chunk = text[5:].strip()
@@ -1039,9 +1089,13 @@ class FrontDoor:
                 return {"ok": False, "http_status": 409,
                         "error": (f"llama-swap (pid {rec_pid}) is already starting on 127.0.0.1:{port} and does not "
                                   f"answer healthy yet. Wait a moment, then press Refresh.")}
+            err = msrc.plain_error("port_in_use",
+                                   f"Port {port} on 127.0.0.1 is already in use by pid {owner or 'unknown'} (not llama-swap).")
             return {"ok": False, "http_status": 409,
                     "error": (f"Port {port} on 127.0.0.1 is already in use by pid {owner or 'unknown'} "
-                              f"(not llama-swap). Stop that program first; llama-swap was not started.")}
+                              f"(not llama-swap). Stop that program first; llama-swap was not started. "
+                              + err["next_step"]),
+                    "error_kind": "port_in_use", "next_step": err["next_step"], "details": err["details"]}
         if rec_owned:
             return {"ok": False, "http_status": 409,
                     "error": (f"llama-swap (pid {rec_pid}) is already running but port {port} is not open yet. "
@@ -2781,11 +2835,24 @@ class WebsiteService:
     def _coding_mode_pin(self, pid, chat_id):
         return self._mode_pin_from_records(self._read_coding_chat_records(pid, chat_id), chat_id)
 
+    def _mode_available_models(self):
+        """chat_models ids whose mapping resolves to a real local model or saved endpoint."""
+        out = []
+        for mid in self.chat_models:
+            try:
+                self._resolve_model_choice(mid)
+            except Exception:
+                continue
+            out.append(mid)
+        return out
+
     def resolve_mode_choice(self, body, message, sticky=None, model_handpicked=False):
         """Resolve mode A-D for one turn. No model call, rules only.
 
         Returns None when the request has no 'mode' field (old callers keep their
-        exact old behaviour). A hand-picked mode is never overridden by auto rules.
+        exact old behaviour). A hand-picked mode is never overridden by auto rules;
+        choosing Auto clears a hand-picked mode pin. The fallback chain only uses
+        chat_models ids whose mapping really resolves.
         """
         if not isinstance(body, dict) or "mode" not in body:
             return None
@@ -2795,17 +2862,60 @@ class WebsiteService:
             raise ValueError("mode must be auto, A, B, C or D")
         manual_pick = low in ("a", "b", "c", "d")
         use_sticky = None if manual_pick else sticky
-        info = bmodes.resolve_mode(raw if manual_pick else "auto", self.chat_models,
+        info = bmodes.resolve_mode(raw if manual_pick else "auto", self._mode_available_models(),
                                    message=message, sticky=use_sticky)
         info["model_handpicked"] = bool(model_handpicked)
+        info["applied"] = not bool(model_handpicked)
         info["badge"] = bmodes.badge_text(info)
         info["badge_text"] = info["badge"]
         info["fallback_notice"] = info.get("fallback_line") or ""
         return info
 
+    def _finalize_mode_info(self, mode_info, answered_model, applied):
+        """Put the model that really answered into the mode info and rebuild the badge."""
+        if not mode_info:
+            return mode_info
+        info = dict(mode_info)
+        info["applied"] = bool(applied)
+        info["answered_model"] = answered_model
+        info["badge"] = bmodes.badge_text(info)
+        info["badge_text"] = info["badge"]
+        info["fallback_notice"] = info.get("fallback_line") or ""
+        return info
+
+    def _plain_model_failed(self, raw):
+        """Raise the plain-word model-failed error with raw server text in details."""
+        err = msrc.plain_error("model_failed", raw)
+        e = UpstreamError(err["error"] + " " + err["next_step"])
+        e.error_kind = "model_failed"
+        e.next_step = err["next_step"]
+        e.details = err["details"]
+        return e
+
+    def _mode_load_fallback(self, mode_info, failed_app_id):
+        """Next lower mode after a mode model fails to load, or None."""
+        if not mode_info:
+            return None
+        avail = self._mode_available_models()
+        cand = bmodes.fallback_from(mode_info.get("mode"), avail, exclude_models=[failed_app_id])
+        if not cand:
+            return None
+        try:
+            new_choice = self._resolve_model_choice(cand["model"])
+        except ValueError:
+            return None
+        old = mode_info.get("mode")
+        line = (f"Mode {old} needs a model that failed to load, so Mode {cand['mode']} "
+                f"({bmodes.MODES[cand['mode']]['name']}) ran this reply.")
+        info = bmodes.apply_mode_fallback(mode_info, cand["mode"], cand["model"], line)
+        info["model_handpicked"] = False
+        return info, new_choice, cand["model"]
+
     def _mode_record(self, info):
         return {"type": "mode", "created": iso_now(), "mode": info.get("mode"),
                 "manual": bool(info.get("manual")), "model": info.get("model"),
+                "answered_model": info.get("answered_model"),
+                "applied": bool(info.get("applied", True)),
                 "reason": info.get("reason") or "", "score": info.get("score"),
                 "signals": info.get("signals") or [],
                 "requested_mode": info.get("requested_mode"),
@@ -2841,17 +2951,24 @@ class WebsiteService:
                         return ctl
         return None
 
-    def stop_turn(self, body, tab="chat"):
-        """Stop the server-side turn now. Keeps partial text; returns a plain result."""
+    def stop_turn(self, body, tab="chat", wait_s=5.0):
+        """Stop the server-side turn now. Keeps partial text; returns a plain result.
+
+        Waits up to wait_s for the turn worker to leave its tool and save the
+        stopped record, so the page does not start a second turn on the same chat
+        while the first is still writing (m12).
+        """
         ctl = self._find_control(body, tab)
         if ctl is None:
-            return {"ok": True, "stopped": False, "already_stopped": True,
+            return {"ok": True, "stopped": False, "already_stopped": True, "ended": True,
                     "message": "No reply was running. Nothing changed."}
         ctl.stop()
-        self.log(f"turn stop requested tab={tab} chat={ctl.chat_id} turn={ctl.turn_id}")
-        return {"ok": True, "stopped": True, "already_stopped": False,
+        ended = bool(ctl.ended.wait(wait_s))
+        self.log(f"turn stop requested tab={tab} chat={ctl.chat_id} turn={ctl.turn_id} ended={ended}")
+        return {"ok": True, "stopped": True, "already_stopped": False, "ended": ended,
                 "chat_id": ctl.chat_id, "turn_id": ctl.turn_id, "partial_chars": len(ctl.partial),
-                "message": "Stopped. The text so far is kept."}
+                "message": "Stopped. The text so far is kept." if ended else
+                           "Stop requested. The turn is still winding down."}
 
     def stop_chat_turn(self, body):
         return self.stop_turn(body, "chat")
@@ -2859,10 +2976,26 @@ class WebsiteService:
     def stop_coding_turn(self, body):
         return self.stop_turn(body, "coding")
 
-    def switch_chat_model(self, body):
-        """Mid-reply model switch: stop the turn, unload the old local model, load the new one.
+    def _save_stopped_partial(self, chat_id, ctl, model_id):
+        """Save the partial old reply when a switch failed after the turn stopped."""
+        if not chat_id or ctl is None:
+            return
+        try:
+            mid = f"m-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+            self._append_chat_record(chat_id, {
+                "type": "message", "role": "assistant", "message_id": mid,
+                "created": iso_now(), "reply": ctl.partial or "", "model": model_id or "",
+                "stopped": True, "stopped_marker": "Stopped by you. The text so far is kept."})
+        except Exception as e:
+            self.log(f"switch stopped partial save error: {type(e).__name__}: {e}")
 
-        On a load failure the old model stays and the answer offers a retry.
+    def switch_chat_model(self, body):
+        """Mid-reply model switch: validate the new target first, then stop, unload, load.
+
+        Order (pass 131c): validate the new model and mode first so a stale pick
+        never stops the running reply (M2); unload the old local model and trust
+        only an HTTP 200 (M3); then stop the old turn and load the new model. On a
+        load failure the old model is put back and the answer offers a retry.
         """
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
@@ -2871,20 +3004,18 @@ class WebsiteService:
             raise ValueError("mode or model is required to switch")
         old_model = str(body.get("old_model") or "").strip()
         ctl = self._find_control(body, "chat")
-        if ctl is not None:
-            ctl.stop()
         chat_id = (ctl.chat_id if ctl is not None else "") or str(body.get("chat_id") or "").strip()
         if (not old_model or old_model == "auto") and ctl is not None and getattr(ctl, "model", ""):
             old_model = ctl.model
-        mode_in = str(body.get("mode") or "auto").strip()
         model_requested = new_model
         mode_info = None
         if "mode" in body:
             sticky = self.chat_mode_pin(chat_id) if chat_id else None
             mode_info = self.resolve_mode_choice(body, body.get("message") or "", sticky=sticky,
-                                                 model_handpicked=(model_requested != "auto"))
+                                                 model_handpicked=(new_model != "auto"))
             if model_requested == "auto" and mode_info:
                 model_requested = mode_info["model"]
+        # 1. Validate the new target BEFORE stopping the running reply.
         try:
             new_choice = self._resolve_model_choice(model_requested)
         except ValueError as e:
@@ -2900,14 +3031,25 @@ class WebsiteService:
         target = new_choice["model"]
         unloaded = False
         if new_choice.get("kind") != "endpoint":
-            if old_choice and old_choice.get("kind") != "endpoint":
-                hd = self.swap_headers()
-                try:
-                    http_json("POST", self.upstreams["llama_swap"] + "/api/models/unload", None,
-                              timeout=15, headers=hd)
-                    unloaded = True
-                except Exception as e:
-                    self.log(f"switch unload error: {type(e).__name__}: {e}")
+            # 2. Unload any loaded local model first; only an HTTP 200 counts.
+            hd = self.swap_headers()
+            un = http_json("POST", self.upstreams["llama_swap"] + "/api/models/unload", None,
+                           timeout=15, headers=hd)
+            if un.get("status") != 200:
+                raw = str(un.get("body") if un.get("body") is not None else un.get("error") or "")
+                self.log(f"switch unload failed status={un.get('status')} old={old_model or '-'}")
+                return {"ok": False, "kept_model": old_model or "the old model", "chat_id": chat_id,
+                        "error": "The old model could not be unloaded, so the switch did not run.",
+                        "next_step": "Check that llama-swap is running, then press Retry to load the new model.",
+                        "details": clip(raw, 800), "can_retry": True, "failed_model": target,
+                        "unload_failed": True}
+            unloaded = True
+        # 3. Stop the old reply only after the switch can really go ahead.
+        if ctl is not None:
+            ctl.handoff = True
+            ctl.stop()
+            ctl.ended.wait(5.0)
+        if new_choice.get("kind") != "endpoint":
             probe = {"model": target, "messages": [{"role": "user", "content": "hi"}],
                      "max_tokens": 1, "temperature": 0, "stream": False}
             pres = self._model_post(new_choice, probe, min(60.0, self.chat_timeout_s), swap_hd=self.swap_headers())
@@ -2923,6 +3065,7 @@ class WebsiteService:
                                          min(60.0, self.chat_timeout_s), swap_hd=self.swap_headers())
                     except Exception:
                         pass
+                self._save_stopped_partial(chat_id, ctl, old_model)
                 self.log(f"switch load failed new={target} status={pres.get('status')}")
                 return {"ok": False, "kept_model": old_model or "the old model", "chat_id": chat_id,
                         "error": f"The new model {target} did not load, so the old model was kept.",
@@ -2931,6 +3074,8 @@ class WebsiteService:
         else:
             # Endpoint: no unload step; the next request carries the same prompt and prefix.
             unloaded = False
+        mode_applied = bool(mode_info and new_model == "auto")
+        mode_info = self._finalize_mode_info(mode_info, target, mode_applied)
         out = {"ok": True, "switched": True, "model": target, "unloaded": unloaded,
                "old_model": old_model, "chat_id": chat_id,
                "model_source": "endpoint" if new_choice.get("kind") == "endpoint" else "local",
@@ -3252,8 +3397,10 @@ class WebsiteService:
         return {"ok": False, "server": out.get("server"), "tool": out.get("tool"),
                 "error": out.get("error") or "tool server call failed"}
 
-    def _mcp_request(self, entry, args, chat_id="", message_id="", project_id=""):
+    def _mcp_request(self, entry, args, chat_id="", message_id="", project_id="", cancel=None):
         """Approval gate: ask first by default; run at once only on auto_approve servers."""
+        if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+            return {"ok": False, "stopped": True, "error": "Stopped by you before the tool server call ran."}
         srv = entry.get("server") or {}
         fresh = self.mcp.get_raw(srv.get("id"))
         if fresh is None or fresh.get("enabled", True) is False:
@@ -3261,7 +3408,10 @@ class WebsiteService:
             return {"ok": False, "server": srv.get("id"), "tool": entry.get("tool"),
                     "error": f"tool server {name} is disabled or removed; the tool did not run"}
         if fresh.get("auto_approve"):
-            return self._mcp_execute(entry, args)
+            out = self._mcp_execute(entry, args)
+            if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+                return {"ok": False, "stopped": True, "error": "Stopped by you; the tool server result was dropped."}
+            return out
         rec = self.mcp_pending.add({
             "server": fresh.get("id"), "server_name": fresh.get("name") or fresh.get("id"),
             "tool": entry.get("tool"), "namespace": entry.get("namespace") or "",
@@ -3626,6 +3776,13 @@ class WebsiteService:
             pass
         try:
             row = self.model_sources.add_local(body)
+        except msrc.ReloadUnsafe as e:
+            err = msrc.plain_error("stack_down", f"Could not check whether a model is running: {e.reason}")
+            msg = ("The site could not check whether a model is running, so nothing was added. "
+                   "Open the 03 Models tab and check that llama-swap is running, then try again.")
+            return {"ok": False, "http_status": 503, "check_failed": True, "error_kind": "stack_down",
+                    "error": msg, "message": msg, "next_step": err["next_step"],
+                    "details": str(e.reason)}
         except msrc.ReloadNeeded as e:
             names = ", ".join(e.running)
             msg = (f"A model is loaded right now ({names}). Adding a model reloads llama-swap, "
@@ -4694,6 +4851,7 @@ class WebsiteService:
         finally:
             if control is not None:
                 self._unregister_control(control)
+                control.ended.set()
             if key:
                 self._end_turn(key)
 
@@ -4721,8 +4879,6 @@ class WebsiteService:
             body, message, sticky=self.chat_mode_pin(chat_id),
             model_handpicked=(model_requested != "auto"))
         mode_applied = bool(mode_info and model_requested == "auto")
-        if mode_info and not mode_info.get("model_handpicked"):
-            self._append_chat_record(chat_id, self._mode_record(mode_info))
         if mode_applied:
             model_requested = mode_info["model"]
         if control is not None:
@@ -4849,6 +5005,12 @@ class WebsiteService:
         if model_requested == "auto" and model_choice.get("kind") == "local" and model_choice.get("model") == "auto":
             model_choice, model = self._mapped_auto_model(auto_base_choice, model)
             route_model = model
+        if model_requested != "auto" and model_choice.get("kind") == "local" and model_choice.get("mapped"):
+            model = model_choice["model"]
+            route_model = model
+        mode_info = self._finalize_mode_info(mode_info, route_model, mode_applied)
+        if mode_info and not mode_info.get("model_handpicked"):
+            self._append_chat_record(chat_id, self._mode_record(mode_info))
 
         keys = list(sel.get("keys") or [])
         raw_tool_in = str(body.get("tool") or "auto").strip().lower().replace("-", "").replace("_", "")
@@ -5015,6 +5177,23 @@ class WebsiteService:
                     stopped = True
                     final_content = control.partial if control else ""
                     break
+            if (mode_applied and r == 1 and not tool_events and res["status"] is not None
+                    and res["status"] >= 500):
+                mfb = self._mode_load_fallback(mode_info, mode_info.get("model"))
+                if mfb:
+                    mode_info, model_choice, fb_app = mfb
+                    model = model_choice["model"]
+                    route_model = model
+                    hd = self.swap_headers() if model_choice["kind"] == "local" else {}
+                    payload["model"] = model
+                    mode_info = self._finalize_mode_info(mode_info, route_model, True)
+                    self._append_chat_record(chat_id, self._mode_record(mode_info))
+                    self.log(f"chat mode fallback app={fb_app} resolved={route_model}")
+                    res = _post(payload)
+                    if res.get("stopped"):
+                        stopped = True
+                        final_content = control.partial if control else ""
+                        break
             if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
                     and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
                 old_role, old_model = route_role, route_model
@@ -5048,7 +5227,7 @@ class WebsiteService:
                 raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
                                    + sa.KEY_NEXT_STEP)
             if res["status"] != 200 or not isinstance(res["body"], dict):
-                raise UpstreamError(self._model_http_message(model_choice, res))
+                raise self._plain_model_failed(self._model_http_message(model_choice, res))
             resp = res["body"]
             choice = (resp.get("choices") or [{}])[0]
             msg = choice.get("message") or {}
@@ -5114,8 +5293,9 @@ class WebsiteService:
                 call_id = tc.get("id") or f"call_{r}_{i}"
                 browser_page_text = ""
                 if name in file_tool_names:
-                    tool_result = self.coding.run_file_tool(linked_id, name, args, chat_id,
-                                                            assistant_message_id, project_acceptance)
+                    tool_result = self.coding.run_file_tool(
+                        linked_id, name, args, chat_id, assistant_message_id, project_acceptance,
+                        cancel=(control.cancel if control is not None else None))
                     if not isinstance(tool_result, dict):
                         tool_result = {"ok": False, "error": "tool returned no result"}
                     ok = tool_result.get("ok") is True
@@ -5133,7 +5313,8 @@ class WebsiteService:
                                 if body.get("acceptance") not in (None, "") else (project_acceptance or "ask"))
                     tool_result = self.freedive.dispatch(name, args, chat_id=chat_id,
                                                         message_id=assistant_message_id,
-                                                        acceptance=chat_acc, project_id=linked_id or None)
+                                                        acceptance=chat_acc, project_id=linked_id or None,
+                                                        cancel=(control.cancel if control is not None else None))
                     ok = isinstance(tool_result, dict) and tool_result.get("ok") is True
                     ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
                           "elapsed_s": 0.0, "ok": ok,
@@ -5145,7 +5326,8 @@ class WebsiteService:
                     elif tool_result.get("change_id") and linked_id and tool_result["change_id"] not in change_ids:
                         change_ids.append(tool_result["change_id"])
                 elif name in mcp_map:
-                    raw_res = self._mcp_request(mcp_map[name], args, chat_id, assistant_message_id, linked_id or "")
+                    raw_res = self._mcp_request(mcp_map[name], args, chat_id, assistant_message_id, linked_id or "",
+                                                cancel=(control.cancel if control is not None else None))
                     ok = isinstance(raw_res, dict) and raw_res.get("ok") is True
                     ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
                           "elapsed_s": 0.0, "ok": ok, "mcp_server": mcp_map[name]["server"].get("id"),
@@ -5161,7 +5343,8 @@ class WebsiteService:
                              if body.get("acceptance") not in (None, "") else (project_acceptance or "ask"))
                     raw_res, bmeta = self.browser_svc.run_tool(
                         name, args, chat_id=chat_id, message_id=assistant_message_id,
-                        project_id=linked_id or "", acceptance=b_acc, tab="chat")
+                        project_id=linked_id or "", acceptance=b_acc, tab="chat",
+                        cancel=(control.cancel if control is not None else None))
                     ok = isinstance(raw_res, dict) and raw_res.get("ok") is True
                     ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
                           "elapsed_s": bmeta.get("elapsed_s") or 0.0, "ok": ok,
@@ -5191,7 +5374,8 @@ class WebsiteService:
                         else:
                             call_args.setdefault("session", self._chat_memory_session(chat_id))
                     tr = http_json("POST", tool_paths[name], call_args,
-                                   timeout=180 if name.startswith("memory_") else 60)
+                                   timeout=180 if name.startswith("memory_") else 60,
+                                   cancel=(control.cancel if control is not None else None))
                     if tr["status"] is None:
                         tool_result = {"ok": False, "error": f"tool service did not answer: {tr['error']}"}
                     else:
@@ -5200,10 +5384,11 @@ class WebsiteService:
                           "elapsed_s": round(tr["elapsed_ms"] / 1000, 3),
                           "ok": tool_result.get("ok") if isinstance(tool_result, dict) else None,
                           "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
-                if control is not None and control.cancel.is_set():
-                    # Stop during a tool call: drop the half-finished tool step.
+                if (control is not None and control.cancel.is_set()) or (
+                        isinstance(tool_result, dict) and tool_result.get("stopped") is True):
+                    # Stop during a tool call: the tool runner saw the cancel and the step is dropped.
                     stopped = True
-                    final_content = control.partial or ""
+                    final_content = control.partial if control is not None else ""
                     break
                 tool_events.append(ev)
                 self._record_tool_usage(ev, usage_agent, browser_page_text)
@@ -5223,12 +5408,19 @@ class WebsiteService:
             if not final_content:
                 final_content = "I stopped after the maximum number of tool rounds without a final answer."
 
-        # Pass 131b: Mode C gets one self check; Mode D gets a self check and one retry.
+        # Pass 131b/131c: Mode C gets one self check. Mode D gets a self check with one retry on a
+        # failed or empty check call, then one sequential sub-agent call (never parallel).
         mode_check_info = None
+        subagent_info = None
         if (mode_applied and mode_info.get("self_check") and not stopped and not paused_info
                 and final_content):
             tries = 2 if mode_info.get("retry") else 1
+            mode_check_info = {"ran": False, "attempt": 0, "kind": "self_check", "retry": False}
             for attempt in range(1, tries + 1):
+                if control is not None and control.cancel.is_set():
+                    stopped = True
+                    final_content = control.partial or final_content or ""
+                    break
                 check_payload = {
                     "model": model, "messages": messages + [
                         {"role": "assistant", "content": final_content or ""},
@@ -5247,16 +5439,45 @@ class WebsiteService:
                     final_content = control.partial if control else (final_content or "")
                     break
                 ok_check = cres.get("status") == 200 and isinstance(cres.get("body"), dict)
-                mode_check_info = {"ran": bool(ok_check), "attempt": attempt,
-                                   "kind": "self_check", "retry": attempt > 1}
+                ctext = ""
                 if ok_check:
                     cmsg = ((cres["body"].get("choices") or [{}])[0].get("message") or {})
                     ctext = (cmsg.get("content") or "").strip()
-                    if ctext:
-                        final_content = ctext
+                mode_check_info = {"ran": bool(ok_check), "attempt": attempt,
+                                   "kind": "self_check", "retry": attempt > 1}
+                if ctext:
+                    final_content = ctext
                     break
-            if mode_check_info is None:
-                mode_check_info = {"ran": False, "attempt": 0, "kind": "self_check", "retry": False}
+                if attempt >= tries:
+                    break
+        if (mode_applied and mode_info.get("subagent") and not stopped and not paused_info
+                and final_content):
+            sub_payload = {
+                "model": model, "messages": messages + [
+                    {"role": "assistant", "content": final_content or ""},
+                    {"role": "user", "content":
+                     "Sequential sub-agent step: read the request and the draft answer above. "
+                     "Fix mistakes or missing parts, then write the final answer only."}],
+                "temperature": 0, "seed": 42, "max_tokens": min(max_tokens, 512),
+                "cache_prompt": self.cache_prompt,
+                "chat_template_kwargs": {"enable_thinking": bool(thinking)},
+            }
+            try:
+                sres = self._model_post(model_choice, sub_payload, self.chat_timeout_s, hd,
+                                        control=control)
+                ok_sub = sres.get("status") == 200 and isinstance(sres.get("body"), dict)
+                stext = ""
+                if ok_sub:
+                    smsg = ((sres["body"].get("choices") or [{}])[0].get("message") or {})
+                    stext = (smsg.get("content") or "").strip()
+                if stext:
+                    final_content = stext
+                subagent_info = {"ran": bool(ok_sub), "attempts": 1, "kind": "subagent",
+                                 "used": bool(stext)}
+            except TurnStopped:
+                stopped = True
+                final_content = control.partial if control else (final_content or "")
+                subagent_info = {"ran": False, "attempts": 1, "kind": "subagent", "stopped": True}
 
         if continuation and assistant_prefix:
             final_content = assistant_prefix + (final_content or "")
@@ -5296,6 +5517,7 @@ class WebsiteService:
             "stopped": bool(stopped),
             "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
             "self_check": mode_check_info,
+            "subagent": subagent_info,
             "project_id": linked_id,
             "tool_requested": sel["requested"], "tool_service": tool_service_out,
             "tool_note": sel["note"], "auto_reason": sel["auto_reason"],
@@ -5318,7 +5540,9 @@ class WebsiteService:
             "started": started_at, "finished": now_str(),
             "sampling": sampling, "reply_details": reply_details,
         }
-        self._append_chat_record(chat_id, {
+        handoff = bool(stopped and control is not None and getattr(control, "handoff", False))
+        if not handoff:
+            self._append_chat_record(chat_id, {
             "type": "message", "role": "assistant", "message_id": assistant_message_id,
             "created": now_str(), "reply": out["reply"], "model": route_model,
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
@@ -5560,6 +5784,7 @@ class WebsiteService:
         finally:
             if control is not None:
                 self._unregister_control(control)
+                control.ended.set()
             if key:
                 self._end_turn(key)
 
@@ -5612,11 +5837,6 @@ class WebsiteService:
             body, message, sticky=self._coding_mode_pin(pid, chat_id),
             model_handpicked=(model_requested != "auto"))
         mode_applied = bool(mode_info and model_requested == "auto")
-        if mode_info and not mode_info.get("model_handpicked"):
-            rec_mode = self._mode_record(mode_info)
-            rec_mode["chat_id"] = chat_id
-            rec_mode["project_id"] = pid
-            self._append_coding_chat_record(pid, rec_mode)
         if mode_applied:
             model_requested = mode_info["model"]
         if control is not None:
@@ -5708,6 +5928,15 @@ class WebsiteService:
         if model_requested == "auto" and model_choice.get("kind") == "local" and model_choice.get("model") == "auto":
             model_choice, model = self._mapped_auto_model(auto_base_choice, model)
             route_model = model
+        if model_requested != "auto" and model_choice.get("kind") == "local" and model_choice.get("mapped"):
+            model = model_choice["model"]
+            route_model = model
+        mode_info = self._finalize_mode_info(mode_info, route_model, mode_applied)
+        if mode_info and not mode_info.get("model_handpicked"):
+            rec_mode = self._mode_record(mode_info)
+            rec_mode["chat_id"] = chat_id
+            rec_mode["project_id"] = pid
+            self._append_coding_chat_record(pid, rec_mode)
 
         service_keys = [] if (tools_off or read_only) else list(sel.get("keys") or [])
         tool_note = sel["note"]
@@ -5865,6 +6094,26 @@ class WebsiteService:
                     call_timeout = 0.2
                 else:
                     call_timeout = min(call_timeout, deadline_ts - time.time())
+            if (mode_applied and r == 1 and not tool_events and res["status"] is not None
+                    and res["status"] >= 500):
+                mfb = self._mode_load_fallback(mode_info, mode_info.get("model"))
+                if mfb:
+                    mode_info, model_choice, fb_app = mfb
+                    model = model_choice["model"]
+                    route_model = model
+                    hd = self.swap_headers() if model_choice["kind"] == "local" else {}
+                    payload["model"] = model
+                    mode_info = self._finalize_mode_info(mode_info, route_model, True)
+                    rec_fb = self._mode_record(mode_info)
+                    rec_fb["chat_id"] = chat_id
+                    rec_fb["project_id"] = pid
+                    self._append_coding_chat_record(pid, rec_fb)
+                    self.log(f"coding chat mode fallback app={fb_app} resolved={route_model}")
+                    res = _cpost(payload, call_timeout)
+                    if res.get("stopped"):
+                        stopped = True
+                        final_content = control.partial if control else ""
+                        break
             if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
                     and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
                 old_role, old_model = route_role, route_model
@@ -5898,7 +6147,7 @@ class WebsiteService:
                 raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
                                    + sa.KEY_NEXT_STEP)
             if res["status"] != 200 or not isinstance(res["body"], dict):
-                raise UpstreamError(self._model_http_message(model_choice, res))
+                raise self._plain_model_failed(self._model_http_message(model_choice, res))
             resp = res["body"]
             choice = (resp.get("choices") or [{}])[0]
             msg = choice.get("message") or {}
@@ -5971,8 +6220,9 @@ class WebsiteService:
                           "response_preview": json.dumps(tool_result), "error": err}
                     notices.append(f"{name}: {err}")
                 elif name in file_tool_names:
-                    tool_result = self.coding.run_file_tool(pid, name, args, chat_id, assistant_message_id,
-                                                            acceptance)
+                    tool_result = self.coding.run_file_tool(
+                        pid, name, args, chat_id, assistant_message_id, acceptance,
+                        cancel=(control.cancel if control is not None else None))
                     if not isinstance(tool_result, dict):
                         tool_result = {"ok": False, "error": "tool returned no result"}
                     ok = tool_result.get("ok") is True
@@ -5994,7 +6244,8 @@ class WebsiteService:
                 elif name in fb.TOOL_NAMES:
                     tool_result = self.freedive.dispatch(name, args, chat_id=chat_id,
                                                         message_id=assistant_message_id,
-                                                        acceptance=acceptance, project_id=pid)
+                                                        acceptance=acceptance, project_id=pid,
+                                                        cancel=(control.cancel if control is not None else None))
                     ok = isinstance(tool_result, dict) and tool_result.get("ok") is True
                     ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
                           "elapsed_s": 0.0, "ok": ok,
@@ -6007,7 +6258,8 @@ class WebsiteService:
                         change_ids.append(tool_result["change_id"])
                     self.log(f"coding freedive chat={chat_id} message={assistant_message_id} tool={name} ok={ok}")
                 elif name in mcp_map:
-                    raw_res = self._mcp_request(mcp_map[name], args, chat_id, assistant_message_id, pid)
+                    raw_res = self._mcp_request(mcp_map[name], args, chat_id, assistant_message_id, pid,
+                                                cancel=(control.cancel if control is not None else None))
                     ok = isinstance(raw_res, dict) and raw_res.get("ok") is True
                     ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
                           "elapsed_s": round(time.perf_counter() - t_tool, 3), "ok": ok,
@@ -6022,7 +6274,8 @@ class WebsiteService:
                 elif name in brs.BROWSER_TOOLS:
                     raw_res, bmeta = self.browser_svc.run_tool(
                         name, args, chat_id=chat_id, message_id=assistant_message_id,
-                        project_id=pid, acceptance=acceptance, tab="coding")
+                        project_id=pid, acceptance=acceptance, tab="coding",
+                        cancel=(control.cancel if control is not None else None))
                     ok = isinstance(raw_res, dict) and raw_res.get("ok") is True
                     ev = {"round": r, "name": name, "arguments": args, "http_status": 200 if ok else 400,
                           "elapsed_s": bmeta.get("elapsed_s") or 0.0, "ok": ok,
@@ -6048,7 +6301,8 @@ class WebsiteService:
                         call_args.setdefault("k", int(tier["graphWidth"]))
                         call_args.setdefault("hops", int(tier["graphHops"]))
                     tr = http_json("POST", service_paths[name], call_args,
-                                   timeout=180 if name.startswith("memory_") else 60)
+                                   timeout=180 if name.startswith("memory_") else 60,
+                                   cancel=(control.cancel if control is not None else None))
                     if tr["status"] is None:
                         tool_result = {"ok": False, "error": f"tool service did not answer: {tr['error']}"}
                     else:
@@ -6074,9 +6328,10 @@ class WebsiteService:
                           "elapsed_s": round(time.perf_counter() - t_tool, 3), "ok": False,
                           "response_preview": json.dumps(tool_result), "error": err}
                     notices.append(f"{name}: {err}")
-                if control is not None and control.cancel.is_set():
+                if (control is not None and control.cancel.is_set()) or (
+                        isinstance(tool_result, dict) and tool_result.get("stopped") is True):
                     stopped = True
-                    final_content = control.partial or ""
+                    final_content = control.partial if control is not None else ""
                     break
                 tool_events.append(ev)
                 self._record_tool_usage(ev, usage_agent, browser_page_text)
@@ -6151,6 +6406,73 @@ class WebsiteService:
                 if ctext:
                     final_content = ctext
 
+        # Pass 131c: coding Mode C/D gets the same self check (one retry for D) and one sub-agent.
+        mode_self_check = None
+        mode_subagent_info = None
+        if (mode_applied and mode_info.get("self_check") and not stopped and not paused_info
+                and final_content):
+            tries = 2 if mode_info.get("retry") else 1
+            mode_self_check = {"ran": False, "attempt": 0, "kind": "self_check", "retry": False}
+            for attempt in range(1, tries + 1):
+                if control is not None and control.cancel.is_set():
+                    stopped = True
+                    final_content = control.partial or final_content or ""
+                    break
+                check_payload = {
+                    "model": model, "messages": messages + [
+                        {"role": "assistant", "content": final_content or ""},
+                        {"role": "user", "content":
+                         "Self check: read the request and your draft answer above. Fix mistakes or "
+                         "missing parts, then write the final answer only."}],
+                    "temperature": 0, "seed": 42, "max_tokens": min(int(tier["maxTokens"]), 512),
+                    "cache_prompt": self.cache_prompt,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                }
+                cres_m = _cpost(check_payload, call_timeout)
+                if cres_m.get("stopped"):
+                    stopped = True
+                    final_content = control.partial if control else (final_content or "")
+                    break
+                ok_check = cres_m.get("status") == 200 and isinstance(cres_m.get("body"), dict)
+                ctext = ""
+                if ok_check:
+                    cmsg = ((cres_m["body"].get("choices") or [{}])[0].get("message") or {})
+                    ctext = (cmsg.get("content") or "").strip()
+                mode_self_check = {"ran": bool(ok_check), "attempt": attempt,
+                                   "kind": "self_check", "retry": attempt > 1}
+                if ctext:
+                    final_content = ctext
+                    break
+                if attempt >= tries:
+                    break
+        if (mode_applied and mode_info.get("subagent") and not stopped and not paused_info
+                and final_content):
+            sub_payload = {
+                "model": model, "messages": messages + [
+                    {"role": "assistant", "content": final_content or ""},
+                    {"role": "user", "content":
+                     "Sequential sub-agent step: read the request and the draft answer above. "
+                     "Fix mistakes or missing parts, then write the final answer only."}],
+                "temperature": 0, "seed": 42, "max_tokens": min(int(tier["maxTokens"]), 512),
+                "cache_prompt": self.cache_prompt,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            sres_m = _cpost(sub_payload, call_timeout)
+            if sres_m.get("stopped"):
+                stopped = True
+                final_content = control.partial if control else (final_content or "")
+                mode_subagent_info = {"ran": False, "attempts": 1, "kind": "subagent", "stopped": True}
+            else:
+                ok_sub = sres_m.get("status") == 200 and isinstance(sres_m.get("body"), dict)
+                stext = ""
+                if ok_sub:
+                    smsg = ((sres_m["body"].get("choices") or [{}])[0].get("message") or {})
+                    stext = (smsg.get("content") or "").strip()
+                if stext:
+                    final_content = stext
+                mode_subagent_info = {"ran": bool(ok_sub), "attempts": 1, "kind": "subagent",
+                                      "used": bool(stext)}
+
         elapsed = round(time.perf_counter() - t0, 3)
         for note in mcp_notes:
             if note not in notices:
@@ -6198,7 +6520,8 @@ class WebsiteService:
             "acceptance": acceptance, "thinking_mode": thinking_mode,
             "thinking_requested": thinking_requested, "thinking_fallback": thinking_fallback,
             "thinking_note": thinking_note, "thinking_budget": thinking_budget,
-            "self_check": check_info, "review_pass": bool(tier.get("reviewPass")),
+            "self_check": check_info, "mode_self_check": mode_self_check,
+            "subagent": mode_subagent_info, "review_pass": bool(tier.get("reviewPass")),
             "max_tokens": int(tier["maxTokens"]), "max_tool_rounds": int(tier["rounds"]),
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": now_str(), "sampling": {"temperature": 0, "seed": 42},
@@ -6228,7 +6551,8 @@ class WebsiteService:
             "acceptance": acceptance, "thinking_mode": thinking_mode,
             "thinking_requested": thinking_requested, "thinking_fallback": thinking_fallback,
             "thinking_note": thinking_note, "thinking_budget": thinking_budget,
-            "self_check": check_info, "review_pass": bool(tier.get("reviewPass")),
+            "self_check": check_info, "mode_self_check": mode_self_check,
+            "subagent": mode_subagent_info, "review_pass": bool(tier.get("reviewPass")),
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": out["finished"], "sampling": {"temperature": 0, "seed": 42},
             "reply_details": reply_details,

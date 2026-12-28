@@ -17,11 +17,13 @@ What lives here:
     endpoint + model id, re-read on every resolve;
   - tool support flags and plain-word errors with raw text kept in details.
 """
+import getpass
 import hashlib
 import json
 import os
 import re
 import secrets
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -46,17 +48,97 @@ def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def apply_owner_only(path):
+    """Make one file readable and writable by the current user alone.
+
+    POSIX: mode 0600. Windows: a real ACL through icacls (inheritance removed,
+    one grant for the current user). Any failure raises; it is never swallowed.
+    """
+    path = Path(path)
+    if os.name == "nt":
+        user = os.environ.get("USERNAME") or ""
+        if not user:
+            try:
+                user = getpass.getuser()
+            except Exception:
+                user = ""
+        if not user:
+            raise RuntimeError("could not find the current Windows user name for the key file ACL")
+        proc = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            msg = (proc.stderr or proc.stdout or "").strip()
+            raise RuntimeError(f"icacls could not set owner-only permissions on {path.name}: {msg}")
+        return
+    os.chmod(path, OWNER_ONLY_MODE)
+    mode = os.stat(path).st_mode & 0o777
+    if mode & 0o077:
+        raise RuntimeError(f"{path.name} permissions are {oct(mode)}, not owner-only (0600)")
+
+
+def owner_only_ok(path):
+    """True only when the file exists and the current user alone can read it."""
+    path = Path(path)
+    if not path.is_file():
+        return False
+    if os.name == "nt":
+        try:
+            proc = subprocess.run(["icacls", str(path)], capture_output=True, text=True)
+        except Exception:
+            return False
+        if proc.returncode != 0:
+            return False
+        out = (proc.stdout or "").lower()
+        user = (os.environ.get("USERNAME") or "").lower()
+        if not user:
+            try:
+                user = getpass.getuser().lower()
+            except Exception:
+                user = ""
+        if not user or user not in out:
+            return False
+        # Any of these means another account (or inherited rights) can still read it.
+        bad = ("everyone", "builtin\\users", "authenticated users", "nt authority\\", "(i)")
+        if any(b in out for b in bad):
+            return False
+        return True
+    return (os.stat(path).st_mode & 0o077) == 0
+
+
 def atomic_write(path, text, owner_only=False):
+    """Write text through a temp file, then swap it in.
+
+    When owner_only is true the temp file gets owner-only permissions before the
+    secret text is written, and the result is checked. Errors raise.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp{os.getpid()}-{secrets.token_hex(4)}")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
-    if owner_only:
+    raw = text.encode("utf-8")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, OWNER_ONLY_MODE if owner_only else 0o666)
+    try:
+        if owner_only:
+            apply_owner_only(tmp)
+        with os.fdopen(fd, "wb") as fh:
+            fd = None
+            fh.write(raw)
+        if owner_only and not owner_only_ok(tmp):
+            raise RuntimeError(f"owner-only permissions could not be verified on the temp key file {tmp.name}")
+        os.replace(str(tmp), str(path))
+        if owner_only and not owner_only_ok(path):
+            raise RuntimeError(f"owner-only permissions could not be verified on the key file {path.name}")
+    except Exception:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
         try:
-            os.chmod(path, OWNER_ONLY_MODE)
+            if tmp.exists():
+                tmp.unlink()
         except Exception:
             pass
+        raise
 
 
 def read_json_file(path, default):
@@ -214,13 +296,47 @@ def yaml_path(value):
     return p.resolve().as_posix()
 
 
+def check_yaml_text(kind, value):
+    """Reject text that cannot sit safely in a one-line YAML/command value."""
+    s = str(value)
+    if any(ch in s for ch in ("\x00", "\n", "\r")):
+        raise ValueError(f"{kind} must not contain a newline or null character")
+    return s
+
+
 def yaml_quote(value):
-    return '"' + str(value).replace('"', '\\"') + '"'
+    """Emit one YAML double-quoted scalar with every special character escaped."""
+    s = str(value)
+    out = ['"']
+    for ch in s:
+        o = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif o < 0x20 or o == 0x7f:
+            out.append("\\x%02x" % o)
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
 
 
 def yaml_name(value):
-    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
+    """One-line model name: newlines become spaces, then YAML quoting handles the rest."""
+    return " ".join(str(value).replace("\r", " ").replace("\n", " ").split())
 
+
+def cmd_arg(value):
+    """Quote one command-line argument for the llama-swap cmd block (no newlines)."""
+    s = check_yaml_text("command argument", value)
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 def fragment_text(entry, llama_server):
     """Build the llama-swap YAML fragment for one user model.
@@ -230,6 +346,7 @@ def fragment_text(entry, llama_server):
         -fa on -ctk q8_0 -ctv q8_0 [--mmproj "<path>"] [--jinja]
     """
     mid = entry["id"]
+    alias = cmd_arg(mid)
     lines = [
         "# BubbaAI user model fragment. One model per file. Written by the 03 Models page.",
         "# Not tracked in git; the key is never stored here.",
@@ -237,11 +354,11 @@ def fragment_text(entry, llama_server):
         f"  {yaml_quote(mid)}:",
         f"    name: {yaml_quote(yaml_name(entry.get('name') or mid))}",
         "    cmd: |",
-        f"      {yaml_quote(yaml_path(llama_server))}",
+        f"      {cmd_arg(yaml_path(llama_server))}",
         "      --host 127.0.0.1",
         "      --port ${PORT}",
-        f"      --model {yaml_quote(yaml_path(entry['path']))}",
-        f"      --alias {yaml_quote(mid)}",
+        f"      --model {cmd_arg(yaml_path(entry['path']))}",
+        f"      --alias {alias}",
         f"      --ctx-size {int(entry['context'])}",
         "      --n-gpu-layers 99",
         "      -fa on",
@@ -251,7 +368,7 @@ def fragment_text(entry, llama_server):
     if entry.get("tools", True):
         lines.append("      --jinja")
     if entry.get("mmproj"):
-        lines.append(f"      --mmproj {yaml_quote(yaml_path(entry['mmproj']))}")
+        lines.append(f"      --mmproj {cmd_arg(yaml_path(entry['mmproj']))}")
     lines.append("    proxy: http://127.0.0.1:${PORT}")
     return "\n".join(lines) + "\n"
 
@@ -496,6 +613,14 @@ class ReloadNeeded(Exception):
         self.running = list(running)
 
 
+class ReloadUnsafe(Exception):
+    """Raised when the site could not confirm the running state, so it will not write."""
+
+    def __init__(self, reason):
+        super().__init__("could not confirm whether a model is running: " + str(reason))
+        self.reason = str(reason or "no answer")
+
+
 class ModelSources:
     def __init__(self, root, config_dir, data_dir, llama_server=None,
                  swap_base="http://127.0.0.1:8080", http=None, free_gpu_mib=None,
@@ -561,7 +686,11 @@ class ModelSources:
     # ----- llama-swap running state and reload -----
 
     def running_models(self):
-        """Ask llama-swap GET /running. Returns {online, running, error}."""
+        """Ask llama-swap GET /running. Returns {online, confirmed, running, error}.
+
+        confirmed is True only for a 200 answer with a running list. Any error,
+        timeout or odd shape gives confirmed False, so callers fail safe.
+        """
         res = self.http("GET", self.swap_base + "/running", None, 1.5, self.swap_headers())
         status = res.get("status")
         body = res.get("body")
@@ -574,10 +703,12 @@ class ModelSources:
                         ids.append(str(mid))
                 elif isinstance(row, str):
                     ids.append(row)
-            return {"online": True, "running": ids, "error": None}
+            return {"online": True, "confirmed": True, "running": ids, "error": None}
         if status is None:
-            return {"online": False, "running": [], "error": str(res.get("error") or "no answer")}
-        return {"online": False, "running": [], "error": f"HTTP {status}"}
+            err = str(res.get("error") or "no answer")
+            return {"online": False, "confirmed": False, "running": [], "error": err}
+        return {"online": False, "confirmed": False, "running": [],
+                "error": f"unexpected /running answer (HTTP {status})"}
 
     def unload_all(self):
         hd = self.swap_headers()
@@ -612,6 +743,7 @@ class ModelSources:
         raw_path = str(body.get("path") or "").strip().strip('"')
         if not raw_path:
             raise ValueError("a model file path is required")
+        check_yaml_text("the model file path", raw_path)
         path = Path(raw_path)
         if not path.is_file():
             err = plain_error("model_missing", f"file not found: {raw_path}")
@@ -647,11 +779,14 @@ class ModelSources:
         mmproj = None
         mm_raw = body.get("mmproj")
         if isinstance(mm_raw, str) and mm_raw.strip():
+            check_yaml_text("the vision projector path", mm_raw.strip().strip('"'))
             mp = Path(mm_raw.strip().strip('"'))
             if not mp.is_file():
                 raise ValueError(f"vision projector file not found: {mm_raw}")
             mmproj = str(mp.resolve())
-        name = str(body.get("name") or "").strip() or path.stem
+        name = yaml_name(str(body.get("name") or "").strip() or path.stem)
+        if "\x00" in name:
+            raise ValueError("model name must not contain a null character")
         if len(name) > 120:
             raise ValueError("model name must be at most 120 characters")
         slug = slugify(body.get("slug") or path.stem)
@@ -667,8 +802,11 @@ class ModelSources:
                 row["fit"] = fit_estimate(header.get("size_bytes"), header, context, self.free_gpu_mib())
                 row["fit_pill"] = row["fit"]["pill"]
                 return row
-        # Reload safety: ask the running state first. Never drop a running model silently.
+        # Reload safety: ask the running state first. Never drop a running model silently,
+        # and fail safe (refuse to write) when the running state cannot be confirmed.
         state = self.running_models()
+        if not state.get("confirmed"):
+            raise ReloadUnsafe(state.get("error") or "no answer from llama-swap /running")
         if state["running"] and not bool(body.get("unload_first")):
             raise ReloadNeeded(state["running"])
         if state["running"] and bool(body.get("unload_first")):

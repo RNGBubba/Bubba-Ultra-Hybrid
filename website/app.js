@@ -3134,7 +3134,15 @@ async function stopChatTurn() {
   const stopBtn = $('#chat-stop');
   if (stopBtn) { stopBtn.disabled = true; stopBtn.textContent = 'Stopping...'; }
   setChatStatus('Stopping...', 'loading');
-  try { await postChatStop(s.turnId, state.chatId || ''); } catch (e) { /* the server turn may still end */ }
+  let ended = false;
+  try {
+    const stopRes = await postChatStop(s.turnId, state.chatId || '');
+    ended = !!(stopRes && stopRes.ended);
+  } catch (e) { /* the server turn may still end */ }
+  if (ended) {
+    if (state.chatStream === s) { try { s.ctrl.abort(); } catch (e) { /* already ended */ } }
+    return;
+  }
   setTimeout(() => {
     if (state.chatStream === s) { try { s.ctrl.abort(); } catch (e) { /* already ended */ } }
   }, 8000);
@@ -3239,6 +3247,7 @@ async function runChatStream(payload, opts = {}) {
           stopped_marker: 'Stopped by you. The text so far is kept.' });
         state.history.push({ role: 'assistant', content: s.partial || '' });
         setChatStatus('Stopped. The text so far is kept.', '');
+        loadChatHist(false);
       } else {
         setChatStatus('The page wait ended and the stream was closed.', 'offline');
       }
