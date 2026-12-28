@@ -8,7 +8,7 @@ Date: 2026-12-27. Start HEAD: `9aaa3500d9f9b3be4149e04531df41e33e34d7b0` (pass 1
 
 - First run `python -B scripts/backup.py --label pass127` exited 1 with `PermissionError: [WinError 5]` while clearing the oldest slot: `backups/slot1/2026-12-27/history-rewrite/git-dir/objects/...` was read-only. The write flag was cleared on the old slot files and the backup was run again.
 - Second run: `RESULT: PASS`, log `logs/backup-20261227-201722.txt`, destination `backups/slot1/2026-12-27` (505 files, 22,893,120 bytes), backups total after 246,766,347 bytes (cap 400 GB), nothing on `C:`. This is the usual one main backup plus rotating slots.
-- The tool rotated out the oldest slot (the old `slot1/2026-12-27` content, which held the pass 110 to 125 pre-edit copies) as its 5-slot rule requires. The 28 report lines that cited those rotated paths in 15 old GamePlan reports now say `(backup rotated out in pass 127)` so the vault check's backup-path check matches reality. Two old line refs to `stop_bubba.py` (`GamePlan/13-fix-pass4-a-code-tests.md:26`, `GamePlan/15-fix-pass5.md:33`) were re-pointed after the stop-script edit.
+- The tool rotated out the oldest slot (the old `slot1/2026-12-27` content, which held the pass 110 to 125 pre-edit copies) as its 5-slot rule requires. The 28 report lines that cited those rotated paths in 18 old GamePlan reports now say `(backup rotated out in pass 127)` so the vault check's backup-path check matches reality. Two old line refs to `stop_bubba.py` (`GamePlan/13-fix-pass4-a-code-tests.md:26`, `GamePlan/15-fix-pass5.md:33`) were re-pointed after the stop-script edit.
 
 ## Gap 1 (tracked-but-should-not-ship: logs/, BaseResearch/)
 
