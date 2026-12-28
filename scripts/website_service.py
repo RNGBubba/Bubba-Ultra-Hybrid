@@ -74,6 +74,7 @@ import atexit
 import concurrent.futures
 import ctypes
 import hashlib
+import http.client
 import json
 import mimetypes
 import re
@@ -109,6 +110,7 @@ import serving_auth as sa  # noqa: E402
 import model_reasoning as mr  # noqa: E402
 import gguf_reader as gg  # noqa: E402
 import model_sources as msrc  # noqa: E402
+import modes as bmodes  # noqa: E402
 import token_limits as tl  # noqa: E402
 import agent_concurrency as ac  # noqa: E402
 import skills_store as skl  # noqa: E402
@@ -539,6 +541,177 @@ def http_json(method, url, body=None, timeout=30, headers=None):
     except Exception:
         parsed = raw.decode("utf-8", errors="replace")
     return {"status": status, "body": parsed, "elapsed_ms": elapsed, "error": None}
+
+
+class TurnStopped(Exception):
+    """Raised when the user pressed Stop (or switched model) during a turn."""
+
+
+class TurnControl:
+    """One active turn: cancel flag, partial text and the open model connection."""
+
+    def __init__(self, key, chat_id="", tab="chat", turn_id=""):
+        self.key = key
+        self.chat_id = chat_id or ""
+        self.tab = tab
+        self.turn_id = turn_id or ""
+        self.cancel = threading.Event()
+        self.partial = ""
+        self.conn = None
+        self.lock = threading.Lock()
+
+    def attach(self, conn):
+        with self.lock:
+            self.conn = conn
+            if self.cancel.is_set():
+                self._close_locked()
+
+    def detach(self, conn):
+        with self.lock:
+            if self.conn is conn:
+                self.conn = None
+
+    def _close_locked(self):
+        conn = self.conn
+        if conn is None:
+            return
+        try:
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(2)
+                except Exception:
+                    pass
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            conn.close()
+        except Exception:
+            pass
+
+    def stop(self):
+        """Ask the turn to stop now and close the model socket so it stops at once."""
+        self.cancel.set()
+        with self.lock:
+            self._close_locked()
+
+
+def http_model_call(url, payload, timeout, headers=None, control=None, stream=False, on_delta=None):
+    """POST one OpenAI-compatible chat call with an optional cancel flag and SSE stream.
+
+    Returns the same {status, body, elapsed_ms, error} shape as http_json. Raises
+    TurnStopped when control is cancelled, so the caller can keep partial text.
+    """
+    s = urlsplit(url)
+    host = s.hostname or "127.0.0.1"
+    port = s.port or (443 if s.scheme == "https" else 80)
+    path = (s.path or "/") + (("?" + s.query) if s.query else "")
+    hdrs = dict(headers or {})
+    hdrs["Content-Type"] = "application/json"
+    body_obj = dict(payload or {})
+    if stream:
+        body_obj["stream"] = True
+    data = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
+    conn = None
+    t0 = time.perf_counter()
+    try:
+        conn = (http.client.HTTPSConnection(host, port, timeout=timeout) if s.scheme == "https"
+                else http.client.HTTPConnection(host, port, timeout=timeout))
+        if control is not None:
+            control.attach(conn)
+            if control.cancel.is_set():
+                raise TurnStopped()
+        conn.request("POST", path, body=data, headers=hdrs)
+        resp = conn.getresponse()
+        status = resp.status
+        ctype = str(resp.getheader("Content-Type") or "").lower()
+        if status != 200 or not (stream and ("event-stream" in ctype or body_obj.get("stream"))):
+            raw = resp.read()
+            elapsed = round((time.perf_counter() - t0) * 1000, 2)
+            try:
+                parsed = json.loads(raw.decode("utf-8", errors="replace"))
+            except Exception:
+                parsed = raw.decode("utf-8", errors="replace")
+            return {"status": status, "body": parsed, "elapsed_ms": elapsed, "error": None}
+        content_parts = []
+        reasoning_parts = []
+        tool_calls = {}
+        finish = None
+        usage = {}
+        while True:
+            if control is not None and control.cancel.is_set():
+                raise TurnStopped()
+            line = resp.readline()
+            if not line:
+                break
+            text = line.decode("utf-8", errors="replace").strip()
+            if not text or not text.startswith("data:"):
+                continue
+            chunk = text[5:].strip()
+            if chunk == "[DONE]":
+                break
+            try:
+                obj = json.loads(chunk)
+            except Exception:
+                continue
+            if isinstance(obj.get("usage"), dict):
+                usage = obj["usage"]
+            for ch in obj.get("choices") or []:
+                delta = ch.get("delta") or {}
+                piece = delta.get("content") or ""
+                if piece:
+                    content_parts.append(piece)
+                    if control is not None:
+                        control.partial += piece
+                    if on_delta is not None:
+                        try:
+                            on_delta(piece)
+                        except Exception:
+                            pass
+                rpiece = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                if rpiece:
+                    reasoning_parts.append(rpiece)
+                for tcd in delta.get("tool_calls") or []:
+                    idx = int(tcd.get("index") or 0)
+                    slot = tool_calls.setdefault(idx, {
+                        "id": "", "type": "function",
+                        "function": {"name": "", "arguments": ""}})
+                    if tcd.get("id"):
+                        slot["id"] = tcd["id"]
+                    fn = tcd.get("function") or {}
+                    if fn.get("name") and not slot["function"]["name"]:
+                        slot["function"]["name"] = fn["name"]
+                    if fn.get("arguments"):
+                        slot["function"]["arguments"] += fn["arguments"]
+                if ch.get("finish_reason"):
+                    finish = ch["finish_reason"]
+        msg = {"role": "assistant", "content": "".join(content_parts),
+               "reasoning_content": "".join(reasoning_parts)}
+        if tool_calls:
+            msg["tool_calls"] = [tool_calls[k] for k in sorted(tool_calls)]
+        built = {"id": "stream-1", "object": "chat.completion",
+                 "choices": [{"index": 0, "message": msg,
+                              "finish_reason": finish or ("tool_calls" if tool_calls else "stop")}],
+                 "usage": usage}
+        return {"status": 200, "body": built,
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2), "error": None}
+    except TurnStopped:
+        raise
+    except Exception as e:
+        if control is not None and control.cancel.is_set():
+            raise TurnStopped()
+        return {"status": None, "body": None,
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+                "error": f"{type(e).__name__}: {e}"}
+    finally:
+        if control is not None and conn is not None:
+            control.detach(conn)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def run_with_timeout(fn, timeout=2.0):
@@ -1722,6 +1895,9 @@ class WebsiteService:
         self.coding_chat_defaults_file = self.data_dir / "coding" / "chat_defaults.json"
         self._active_turns = {}
         self._active_lock = threading.Lock()
+        # Pass 131b: active turn controls for Stop and mid-reply model switch.
+        self._turn_controls = {}
+        self._control_lock = threading.Lock()
         # Pass 103a: slash commands saved as markdown files and OpenAI-compatible endpoints.
         self.commands_dir = self.data_dir / "commands"
         self.endpoints_dir = self.data_dir / "endpoints"
@@ -2584,6 +2760,184 @@ class WebsiteService:
         if not schemas:
             raise UpstreamError(f"{SERVICE_LABEL[key]} /tools returned no tool schemas")
         return schemas
+
+    # ---------- Pass 131b: modes, Stop and mid-reply model switch ----------
+
+    def _mode_pin_from_records(self, recs, chat_id=None):
+        pin = None
+        for rec in recs:
+            if rec.get("type") != "mode":
+                continue
+            if chat_id is not None and rec.get("chat_id") != chat_id:
+                continue
+            pin = {"mode": rec.get("mode"), "manual": bool(rec.get("manual")),
+                   "model": rec.get("model"), "reason": rec.get("reason") or "",
+                   "score": rec.get("score"), "signals": rec.get("signals") or []}
+        return pin
+
+    def chat_mode_pin(self, chat_id):
+        return self._mode_pin_from_records(self._read_chat_records(chat_id))
+
+    def _coding_mode_pin(self, pid, chat_id):
+        return self._mode_pin_from_records(self._read_coding_chat_records(pid, chat_id), chat_id)
+
+    def resolve_mode_choice(self, body, message, sticky=None, model_handpicked=False):
+        """Resolve mode A-D for one turn. No model call, rules only.
+
+        Returns None when the request has no 'mode' field (old callers keep their
+        exact old behaviour). A hand-picked mode is never overridden by auto rules.
+        """
+        if not isinstance(body, dict) or "mode" not in body:
+            return None
+        raw = str(body.get("mode") or "auto").strip()
+        low = raw.lower()
+        if low not in ("auto", "a", "b", "c", "d"):
+            raise ValueError("mode must be auto, A, B, C or D")
+        manual_pick = low in ("a", "b", "c", "d")
+        use_sticky = None if manual_pick else sticky
+        info = bmodes.resolve_mode(raw if manual_pick else "auto", self.chat_models,
+                                   message=message, sticky=use_sticky)
+        info["model_handpicked"] = bool(model_handpicked)
+        info["badge"] = bmodes.badge_text(info)
+        info["badge_text"] = info["badge"]
+        info["fallback_notice"] = info.get("fallback_line") or ""
+        return info
+
+    def _mode_record(self, info):
+        return {"type": "mode", "created": iso_now(), "mode": info.get("mode"),
+                "manual": bool(info.get("manual")), "model": info.get("model"),
+                "reason": info.get("reason") or "", "score": info.get("score"),
+                "signals": info.get("signals") or [],
+                "requested_mode": info.get("requested_mode"),
+                "fallback": bool(info.get("fallback"))}
+
+    def _register_control(self, control):
+        with self._control_lock:
+            if control.chat_id:
+                self._turn_controls[f"{control.tab}:{control.chat_id}"] = control
+            if control.turn_id:
+                self._turn_controls[f"turn:{control.turn_id}"] = control
+
+    def _unregister_control(self, control):
+        with self._control_lock:
+            for k, v in list(self._turn_controls.items()):
+                if v is control:
+                    self._turn_controls.pop(k, None)
+
+    def _find_control(self, body, tab):
+        if not isinstance(body, dict):
+            body = {}
+        tid = str(body.get("turn_id") or "").strip()
+        cid = str(body.get("chat_id") or "").strip()
+        pid = str(body.get("project_id") or "").strip()
+        with self._control_lock:
+            if tid and f"turn:{tid}" in self._turn_controls:
+                return self._turn_controls[f"turn:{tid}"]
+            if cid and f"{tab}:{cid}" in self._turn_controls:
+                return self._turn_controls[f"{tab}:{cid}"]
+            if tab == "coding" and pid:
+                for key, ctl in self._turn_controls.items():
+                    if ctl.tab == "coding" and ctl.key == f"coding:{pid}:{cid}":
+                        return ctl
+        return None
+
+    def stop_turn(self, body, tab="chat"):
+        """Stop the server-side turn now. Keeps partial text; returns a plain result."""
+        ctl = self._find_control(body, tab)
+        if ctl is None:
+            return {"ok": True, "stopped": False, "already_stopped": True,
+                    "message": "No reply was running. Nothing changed."}
+        ctl.stop()
+        self.log(f"turn stop requested tab={tab} chat={ctl.chat_id} turn={ctl.turn_id}")
+        return {"ok": True, "stopped": True, "already_stopped": False,
+                "chat_id": ctl.chat_id, "turn_id": ctl.turn_id, "partial_chars": len(ctl.partial),
+                "message": "Stopped. The text so far is kept."}
+
+    def stop_chat_turn(self, body):
+        return self.stop_turn(body, "chat")
+
+    def stop_coding_turn(self, body):
+        return self.stop_turn(body, "coding")
+
+    def switch_chat_model(self, body):
+        """Mid-reply model switch: stop the turn, unload the old local model, load the new one.
+
+        On a load failure the old model stays and the answer offers a retry.
+        """
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        new_model = str(body.get("model") or "").strip()
+        if not new_model:
+            raise ValueError("mode or model is required to switch")
+        old_model = str(body.get("old_model") or "").strip()
+        ctl = self._find_control(body, "chat")
+        if ctl is not None:
+            ctl.stop()
+        chat_id = (ctl.chat_id if ctl is not None else "") or str(body.get("chat_id") or "").strip()
+        if (not old_model or old_model == "auto") and ctl is not None and getattr(ctl, "model", ""):
+            old_model = ctl.model
+        mode_in = str(body.get("mode") or "auto").strip()
+        model_requested = new_model
+        mode_info = None
+        if "mode" in body:
+            sticky = self.chat_mode_pin(chat_id) if chat_id else None
+            mode_info = self.resolve_mode_choice(body, body.get("message") or "", sticky=sticky,
+                                                 model_handpicked=(model_requested != "auto"))
+            if model_requested == "auto" and mode_info:
+                model_requested = mode_info["model"]
+        try:
+            new_choice = self._resolve_model_choice(model_requested)
+        except ValueError as e:
+            return {"ok": False, "kept_model": old_model or "the old model", "chat_id": chat_id,
+                    "error": "The new model was not found, so the old model was kept.",
+                    "next_step": str(e), "details": str(e), "can_retry": True}
+        old_choice = None
+        if old_model:
+            try:
+                old_choice = self._resolve_model_choice(old_model)
+            except ValueError:
+                old_choice = None
+        target = new_choice["model"]
+        unloaded = False
+        if new_choice.get("kind") != "endpoint":
+            if old_choice and old_choice.get("kind") != "endpoint":
+                hd = self.swap_headers()
+                try:
+                    http_json("POST", self.upstreams["llama_swap"] + "/api/models/unload", None,
+                              timeout=15, headers=hd)
+                    unloaded = True
+                except Exception as e:
+                    self.log(f"switch unload error: {type(e).__name__}: {e}")
+            probe = {"model": target, "messages": [{"role": "user", "content": "hi"}],
+                     "max_tokens": 1, "temperature": 0, "stream": False}
+            pres = self._model_post(new_choice, probe, min(60.0, self.chat_timeout_s), swap_hd=self.swap_headers())
+            if pres.get("status") is None or pres.get("status") != 200:
+                raw = str(pres.get("body") if pres.get("body") is not None else pres.get("error") or "")
+                # Try to put the old model back so the chat stays on it.
+                if old_model:
+                    try:
+                        self._model_post(old_choice or {"kind": "local", "model": old_model},
+                                         {"model": old_model,
+                                          "messages": [{"role": "user", "content": "hi"}],
+                                          "max_tokens": 1, "temperature": 0},
+                                         min(60.0, self.chat_timeout_s), swap_hd=self.swap_headers())
+                    except Exception:
+                        pass
+                self.log(f"switch load failed new={target} status={pres.get('status')}")
+                return {"ok": False, "kept_model": old_model or "the old model", "chat_id": chat_id,
+                        "error": f"The new model {target} did not load, so the old model was kept.",
+                        "next_step": "Press Retry to load it again, or stay on the old model.",
+                        "details": raw[:800], "can_retry": True, "failed_model": target}
+        else:
+            # Endpoint: no unload step; the next request carries the same prompt and prefix.
+            unloaded = False
+        out = {"ok": True, "switched": True, "model": target, "unloaded": unloaded,
+               "old_model": old_model, "chat_id": chat_id,
+               "model_source": "endpoint" if new_choice.get("kind") == "endpoint" else "local",
+               "endpoint_name": new_choice.get("endpoint_name"),
+               "mode": mode_info}
+        self.log(f"mid-reply switch stopped={bool(ctl)} old={old_model or '-'} new={target} unloaded={unloaded}")
+        return out
 
     # ---------- Auto model choice (pass 97) ----------
 
@@ -3465,12 +3819,22 @@ class WebsiteService:
         return (parts.scheme == "http" and (parts.hostname or "") in ("127.0.0.1", "localhost")
                 and port in self.own_stack_ports)
 
-    def _model_post(self, choice, payload, timeout, swap_hd=None):
+    def _model_post(self, choice, payload, timeout, swap_hd=None, control=None,
+                    stream=False, on_delta=None):
+        if control is None and not stream and on_delta is None:
+            if choice.get("kind") == "endpoint":
+                return http_json("POST", self._endpoint_url(choice["endpoint"]), payload, timeout=timeout,
+                                 headers=self._endpoint_headers(choice["endpoint"]))
+            return http_json("POST", self.upstreams["llama_swap"] + "/v1/chat/completions", payload,
+                             timeout=timeout, headers=swap_hd if swap_hd is not None else self.swap_headers())
         if choice.get("kind") == "endpoint":
-            return http_json("POST", self._endpoint_url(choice["endpoint"]), payload, timeout=timeout,
-                             headers=self._endpoint_headers(choice["endpoint"]))
-        return http_json("POST", self.upstreams["llama_swap"] + "/v1/chat/completions", payload, timeout=timeout,
-                         headers=swap_hd if swap_hd is not None else self.swap_headers())
+            url = self._endpoint_url(choice["endpoint"])
+            headers = self._endpoint_headers(choice["endpoint"])
+        else:
+            url = self.upstreams["llama_swap"] + "/v1/chat/completions"
+            headers = swap_hd if swap_hd is not None else self.swap_headers()
+        return http_model_call(url, payload, timeout, headers=headers, control=control,
+                               stream=stream, on_delta=on_delta)
 
     @staticmethod
     def _model_down_message(choice, res):
@@ -3620,7 +3984,7 @@ class WebsiteService:
                 continue
             if chat_id is not None and rec.get("chat_id") != chat_id:
                 continue
-            for k in ("model", "reasoning", "tool", "project_id", "acceptance"):
+            for k in ("model", "mode", "reasoning", "tool", "project_id", "acceptance"):
                 if k in rec and isinstance(rec.get(k), str):
                     out[k] = rec.get(k)
         return out
@@ -3668,6 +4032,11 @@ class WebsiteService:
             if not isinstance(m, str) or not m.strip() or len(m.strip()) > 160:
                 raise ValueError("model must be a short string")
             out["model"] = m.strip()
+        if "mode" in body:
+            md = str(body.get("mode") or "auto").strip()
+            if md.lower() not in ("auto", "a", "b", "c", "d"):
+                raise ValueError("mode must be auto, A, B, C or D")
+            out["mode"] = "auto" if md.lower() == "auto" else md.upper()
         if "reasoning" in body:
             r = body.get("reasoning")
             if not isinstance(r, str) or r.strip().lower() not in ("auto",) + tuple(cw.THINKING_TIERS.keys()):
@@ -4085,6 +4454,12 @@ class WebsiteService:
                                                    "comment": row.get("comment") or "", "vote_id": row.get("vote_id")}
         messages = []
         for rec in recs:
+            if rec.get("type") == "join":
+                messages.append({"role": "join", "content": rec.get("content") or "Model switched.",
+                                 "from_model": rec.get("from_model") or "",
+                                 "to_model": rec.get("to_model") or "",
+                                 "created": rec.get("created")})
+                continue
             if rec.get("type") != "message":
                 continue
             if rec.get("role") == "user":
@@ -4106,6 +4481,7 @@ class WebsiteService:
         meta = self._chat_meta_from(recs)
         return {"ok": True, "chat_id": cid, "title": title or "New chat", "messages": messages,
                 "auto_pin": self._chat_pin_from(recs), "votes": active,
+                "mode_pin": self._mode_pin_from_records(recs),
                 "project_id": self._chat_project_from(recs), "prefs": self._chat_prefs_from(recs),
                 "pinned": meta["pinned"], "archived": meta["archived"],
                 "defaults": self._read_defaults("chat")}
@@ -4295,23 +4671,33 @@ class WebsiteService:
         with self._active_lock:
             return any(k.endswith(suffix) and n > 0 for k, n in self._active_turns.items())
 
-    def chat(self, body, usage_source=None, usage_agent=""):
+    def chat(self, body, usage_source=None, usage_agent="", on_event=None):
         cid = None
         if isinstance(body, dict):
-            try:
-                cid = self._check_chat_id(body.get("chat_id"), required=False)
-            except Exception:
-                cid = None
+            raw_cid = body.get("chat_id")
+            if raw_cid in (None, ""):
+                cid = self._new_chat_id()
+                body = dict(body)
+                body["chat_id"] = cid
+            else:
+                cid = self._check_chat_id(raw_cid, required=False)
         key = self._turn_key("chat", None, cid) if cid else None
+        control = TurnControl(key or "chat", chat_id=cid or "", tab="chat",
+                              turn_id=str((body or {}).get("turn_id") or "")) if isinstance(body, dict) else None
+        if control is not None:
+            self._register_control(control)
         if key:
             self._begin_turn(key)
         try:
-            return self._chat_impl(body, usage_source=usage_source, usage_agent=usage_agent)
+            return self._chat_impl(body, usage_source=usage_source, usage_agent=usage_agent,
+                                   control=control, on_event=on_event)
         finally:
+            if control is not None:
+                self._unregister_control(control)
             if key:
                 self._end_turn(key)
 
-    def _chat_impl(self, body, usage_source=None, usage_agent=""):
+    def _chat_impl(self, body, usage_source=None, usage_agent="", control=None, on_event=None):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         message = body.get("message")
@@ -4330,6 +4716,17 @@ class WebsiteService:
         chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
         model_in = subagent["model"] if subagent else body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else self.chat_models[0]
+        ui_model_requested = model_requested
+        mode_info = self.resolve_mode_choice(
+            body, message, sticky=self.chat_mode_pin(chat_id),
+            model_handpicked=(model_requested != "auto"))
+        mode_applied = bool(mode_info and model_requested == "auto")
+        if mode_info and not mode_info.get("model_handpicked"):
+            self._append_chat_record(chat_id, self._mode_record(mode_info))
+        if mode_applied:
+            model_requested = mode_info["model"]
+        if control is not None:
+            control.model = model_requested
         model_choice = self._resolve_model_choice(model_requested)
         thinking = norm_bool(body.get("thinking"), False)
         reasoning_in = (subagent["reasoning"] if (subagent and subagent["reasoning"] != "auto")
@@ -4340,6 +4737,8 @@ class WebsiteService:
         reasoning_extras = []
         reasoning_requested = "auto"
         tier_name = None
+        if mode_applied and (reasoning_in in (None, "") or str(reasoning_in).strip().lower() == "auto"):
+            reasoning_in = mode_info.get("reasoning") or "low"
         if reasoning_in not in (None, ""):
             if not isinstance(reasoning_in, str) or len(reasoning_in.strip()) > 32:
                 raise ValueError("reasoning must be a short level name, or auto")
@@ -4396,6 +4795,7 @@ class WebsiteService:
         linked_id = project_id or None
         chat_prefs = {
             "model": str(body.get("model") or "auto").strip() or "auto",
+            "mode": str(body.get("mode") or "auto").strip() or "auto",
             "reasoning": str(body.get("reasoning") or "auto").strip().lower() or "auto",
             "tool": str(body.get("tool") or "auto").strip().lower() or "auto",
             "project_id": linked_id or "",
@@ -4519,14 +4919,26 @@ class WebsiteService:
                 tools_blocked_by_capability = True
                 tools_banner = msrc.tools_unsupported_banner(model_choice)
 
+        continuation = bool(body.get("continuation"))
+        assistant_prefix = body.get("assistant_prefix") if isinstance(body.get("assistant_prefix"), str) else ""
+        join_from_model = str(body.get("join_from_model") or "").strip()
         messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
+        if assistant_prefix:
+            messages.append({"role": "assistant", "content": assistant_prefix})
         user_message_id = f"u-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
         assistant_message_id = f"m-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
-        self._append_chat_record(chat_id, {"type": "message", "role": "user", "message_id": user_message_id,
-                                           "created": iso_now(), "content": message,
-                                           "model_requested": model_requested, "tool_requested": sel["requested"],
-                                           "project_id": linked_id, "thinking": bool(thinking),
-                                           "skills": [a["id"] for a in skill_attached]})
+        if continuation:
+            self._append_chat_record(chat_id, {
+                "type": "join", "role": "join", "message_id": assistant_message_id,
+                "created": iso_now(), "from_model": join_from_model, "to_model": model_requested,
+                "content": (f"Model switched from {join_from_model or 'the old model'} to "
+                            f"{model_requested}. Continued from the text above.")})
+        else:
+            self._append_chat_record(chat_id, {"type": "message", "role": "user", "message_id": user_message_id,
+                                               "created": iso_now(), "content": message,
+                                               "model_requested": ui_model_requested, "tool_requested": sel["requested"],
+                                               "project_id": linked_id, "thinking": bool(thinking),
+                                               "skills": [a["id"] for a in skill_attached]})
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []
@@ -4539,6 +4951,9 @@ class WebsiteService:
         max_rounds_reached = False
         session = str(body.get("session") or f"web-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
         round_cap = int(tier["rounds"]) if tier else self.max_tool_rounds
+        if mode_applied:
+            round_cap = int(mode_info.get("rounds") or round_cap)
+        stopped = False
         paused_info = None
         resume_info = None
         if message.strip().lower() in ("continue", "resume"):
@@ -4547,7 +4962,21 @@ class WebsiteService:
                 resume_info = tl.describe_resume(saved_state)
                 messages.insert(1, {"role": "system", "content": resume_info})
 
+        def _post(payload, timeout=None):
+            try:
+                return self._model_post(
+                    model_choice, payload, timeout or self.chat_timeout_s, hd, control=control,
+                    stream=bool(on_event),
+                    on_delta=(lambda piece: on_event({"type": "delta", "text": piece})) if on_event else None)
+            except TurnStopped:
+                return {"stopped": True, "status": None, "body": None, "elapsed_ms": 0,
+                        "error": "stopped"}
+
         for r in range(1, round_cap + 1):
+            if control is not None and control.cancel.is_set():
+                stopped = True
+                final_content = control.partial or ""
+                break
             call_max_tokens = max_tokens
             if limit is not None:
                 remaining = int(limit) - int(usage_total["total_tokens"])
@@ -4570,14 +4999,22 @@ class WebsiteService:
             if tools and not tools_blocked_by_capability:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
-            res = self._model_post(model_choice, payload, self.chat_timeout_s, hd)
+            res = _post(payload)
+            if res.get("stopped"):
+                stopped = True
+                final_content = control.partial if control else ""
+                break
             if (tools and not tools_blocked_by_capability and not tools_retried
                     and msrc.is_tools_400(res.get("status"), res.get("body"))):
                 tools_retried = True
                 tools_banner = msrc.tools_unsupported_banner(model_choice)
                 payload.pop("tools", None)
                 payload.pop("tool_choice", None)
-                res = self._model_post(model_choice, payload, self.chat_timeout_s, hd)
+                res = _post(payload)
+                if res.get("stopped"):
+                    stopped = True
+                    final_content = control.partial if control else ""
+                    break
             if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
                     and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
                 old_role, old_model = route_role, route_model
@@ -4598,7 +5035,11 @@ class WebsiteService:
                     route_model = m2
                 payload["model"] = model
                 self.log(f"chat auto fallback old={old_model} new={model} chat={chat_id}")
-                res = self._model_post(model_choice, payload, self.chat_timeout_s, hd)
+                res = _post(payload)
+                if res.get("stopped"):
+                    stopped = True
+                    final_content = control.partial if control else ""
+                    break
             if res["status"] is None:
                 raise self._model_down_exc(model_choice, res)
             if res["status"] == 401:
@@ -4657,6 +5098,10 @@ class WebsiteService:
                 break
             messages.append({"role": "assistant", "content": content, "tool_calls": tcs})
             for i, tc in enumerate(tcs):
+                if control is not None and control.cancel.is_set():
+                    stopped = True
+                    final_content = control.partial or ""
+                    break
                 fn = tc.get("function") or {}
                 name = fn.get("name")
                 args_raw = fn.get("arguments")
@@ -4755,6 +5200,11 @@ class WebsiteService:
                           "elapsed_s": round(tr["elapsed_ms"] / 1000, 3),
                           "ok": tool_result.get("ok") if isinstance(tool_result, dict) else None,
                           "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
+                if control is not None and control.cancel.is_set():
+                    # Stop during a tool call: drop the half-finished tool step.
+                    stopped = True
+                    final_content = control.partial or ""
+                    break
                 tool_events.append(ev)
                 self._record_tool_usage(ev, usage_agent, browser_page_text)
                 if isinstance(tool_result, dict) and tool_result.get("ok") is True:
@@ -4764,6 +5214,8 @@ class WebsiteService:
                         self.log(f"chat reply_details error tool={name}: {type(e).__name__}: {e}")
                 messages.append({"role": "tool", "tool_call_id": call_id,
                                  "content": clip(json.dumps(tool_result, ensure_ascii=False), 8000)})
+            if stopped:
+                break
             rounds.append(rd)
         else:
             max_rounds_reached = True
@@ -4771,6 +5223,43 @@ class WebsiteService:
             if not final_content:
                 final_content = "I stopped after the maximum number of tool rounds without a final answer."
 
+        # Pass 131b: Mode C gets one self check; Mode D gets a self check and one retry.
+        mode_check_info = None
+        if (mode_applied and mode_info.get("self_check") and not stopped and not paused_info
+                and final_content):
+            tries = 2 if mode_info.get("retry") else 1
+            for attempt in range(1, tries + 1):
+                check_payload = {
+                    "model": model, "messages": messages + [
+                        {"role": "assistant", "content": final_content or ""},
+                        {"role": "user", "content":
+                         "Self check: read the request and your draft answer above. Fix mistakes or "
+                         "missing parts, then write the final answer only."}],
+                    "temperature": 0, "seed": 42, "max_tokens": min(max_tokens, 512),
+                    "cache_prompt": self.cache_prompt,
+                    "chat_template_kwargs": {"enable_thinking": bool(thinking)},
+                }
+                try:
+                    cres = self._model_post(model_choice, check_payload, self.chat_timeout_s, hd,
+                                            control=control)
+                except TurnStopped:
+                    stopped = True
+                    final_content = control.partial if control else (final_content or "")
+                    break
+                ok_check = cres.get("status") == 200 and isinstance(cres.get("body"), dict)
+                mode_check_info = {"ran": bool(ok_check), "attempt": attempt,
+                                   "kind": "self_check", "retry": attempt > 1}
+                if ok_check:
+                    cmsg = ((cres["body"].get("choices") or [{}])[0].get("message") or {})
+                    ctext = (cmsg.get("content") or "").strip()
+                    if ctext:
+                        final_content = ctext
+                    break
+            if mode_check_info is None:
+                mode_check_info = {"ran": False, "attempt": 0, "kind": "self_check", "retry": False}
+
+        if continuation and assistant_prefix:
+            final_content = assistant_prefix + (final_content or "")
         elapsed = round(time.perf_counter() - t0, 3)
         attached = [t["function"]["name"] for t in tools]
         if "memory_update" in attached and "memory_delete" in attached:
@@ -4797,9 +5286,16 @@ class WebsiteService:
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
             "tools_banner": tools_banner, "tools_retry": tools_retried,
             "chat_id": chat_id, "user_message_id": user_message_id, "message_id": assistant_message_id,
-            "model_requested": model_requested, "route_model": route_model,
+            "model_requested": ui_model_requested, "route_model": route_model,
             "route_reason": route_reason, "route_role": route_role, "route_pinned": route_pinned,
             "auto_fallback": auto_fallback, "auto_pin": self.chat_pin(chat_id),
+            "mode": mode_info, "mode_badge": (mode_info or {}).get("badge") or "",
+            "mode_notice": (mode_info or {}).get("fallback_line") or "",
+            "mode_pin": self.chat_mode_pin(chat_id),
+            "joined_from": join_from_model or None,
+            "stopped": bool(stopped),
+            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
+            "self_check": mode_check_info,
             "project_id": linked_id,
             "tool_requested": sel["requested"], "tool_service": tool_service_out,
             "tool_note": sel["note"], "auto_reason": sel["auto_reason"],
@@ -4826,8 +5322,13 @@ class WebsiteService:
             "type": "message", "role": "assistant", "message_id": assistant_message_id,
             "created": now_str(), "reply": out["reply"], "model": route_model,
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
-            "model_requested": model_requested, "route_reason": route_reason, "route_role": route_role,
+            "model_requested": ui_model_requested, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback, "project_id": linked_id,
+            "mode": mode_info, "mode_badge": (mode_info or {}).get("badge") or "",
+            "mode_notice": (mode_info or {}).get("fallback_line") or "",
+            "joined_from": join_from_model or None,
+            "stopped": bool(stopped),
+            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
             "reasoning": reasoning_mode or "auto", "reasoning_note": reasoning_note,
             "reasoning_requested": reasoning_requested, "reasoning_true_top": reasoning_true_top,
             "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
@@ -4841,7 +5342,7 @@ class WebsiteService:
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": out["finished"], "sampling": sampling, "reply_details": reply_details,
         })
-        self.log(f"chat chat={chat_id} model={route_model} requested={model_requested} "
+        self.log(f"chat chat={chat_id} model={route_model} requested={ui_model_requested} "
                  f"source={model_source} tool={tool_service_out or 'none'} "
                  f"tools_called={[e['name'] for e in tool_events]} rounds={len(rounds)} elapsed_s={elapsed}"
                  + (f" route={route_reason}" if route_reason else ""))
@@ -4980,6 +5481,7 @@ class WebsiteService:
         cmeta = self._chat_meta_from(recs, cid) if cid else {"pinned": False, "archived": False}
         return {"ok": True, "project_id": pid, "chat_id": cid, "messages": messages,
                 "auto_pin": self._coding_pin_from(recs, cid) if cid else None, "votes": active,
+                "mode_pin": self._mode_pin_from_records(recs, cid) if cid else None,
                 "prefs": self._chat_prefs_from(recs, cid) if cid else {},
                 "pinned": cmeta["pinned"], "archived": cmeta["archived"],
                 "defaults_picks": self._read_defaults("coding"),
@@ -5039,20 +5541,29 @@ class WebsiteService:
         pid = body.get("project_id") if isinstance(body, dict) else None
         cid = None
         if isinstance(body, dict):
-            try:
-                cid = self._check_chat_id(body.get("chat_id"), required=False)
-            except Exception:
-                cid = None
+            raw_cid = body.get("chat_id")
+            if raw_cid in (None, ""):
+                cid = self._new_chat_id()
+                body = dict(body)
+                body["chat_id"] = cid
+            else:
+                cid = self._check_chat_id(raw_cid, required=False)
         key = self._turn_key("coding", pid if isinstance(pid, str) else None, cid) if cid else None
+        control = TurnControl(key or "coding", chat_id=cid or "", tab="coding",
+                              turn_id=str((body or {}).get("turn_id") or "")) if isinstance(body, dict) else None
+        if control is not None:
+            self._register_control(control)
         if key:
             self._begin_turn(key)
         try:
-            return self._coding_chat_impl(body, timeout_override=timeout_override)
+            return self._coding_chat_impl(body, timeout_override=timeout_override, control=control)
         finally:
+            if control is not None:
+                self._unregister_control(control)
             if key:
                 self._end_turn(key)
 
-    def _coding_chat_impl(self, body, timeout_override=None):
+    def _coding_chat_impl(self, body, timeout_override=None, control=None):
         """Coding chat: the model talks about the open project and changes files through file tools.
 
         Pass 100b: timeout_override sets the per-model-call timeout (missions use 10 minutes) and
@@ -5096,7 +5607,23 @@ class WebsiteService:
             raise ValueError("thinking must be a short level name, or auto")
         model_in = subagent["model"] if subagent else body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else "auto"
+        ui_model_requested = model_requested
+        mode_info = self.resolve_mode_choice(
+            body, message, sticky=self._coding_mode_pin(pid, chat_id),
+            model_handpicked=(model_requested != "auto"))
+        mode_applied = bool(mode_info and model_requested == "auto")
+        if mode_info and not mode_info.get("model_handpicked"):
+            rec_mode = self._mode_record(mode_info)
+            rec_mode["chat_id"] = chat_id
+            rec_mode["project_id"] = pid
+            self._append_coding_chat_record(pid, rec_mode)
+        if mode_applied:
+            model_requested = mode_info["model"]
+        if control is not None:
+            control.model = model_requested
         model_choice = self._resolve_model_choice(model_requested)
+        if mode_applied and str(raw_thinking or "").strip().lower() in ("", "auto"):
+            raw_thinking = mode_info.get("reasoning") or "low"
         rres = self._resolve_reasoning(model_choice, raw_thinking, model_requested)
         thinking_requested = rres["requested"]
         thinking_mode = rres["effective"]
@@ -5130,7 +5657,8 @@ class WebsiteService:
             raw_tool = "auto"
         tools_off = isinstance(raw_tool, str) and raw_tool.strip().lower().replace("-", "").replace("_", "") \
             in ("", "none", "off", "no", "disabled")
-        coding_prefs = {"model": model_requested, "reasoning": thinking_requested,
+        coding_prefs = {"model": ui_model_requested, "mode": str(body.get("mode") or "auto").strip() or "auto",
+                        "reasoning": thinking_requested,
                         "tool": str(raw_tool or "auto").strip().lower() or "auto",
                         "acceptance": acceptance, "project_id": pid}
         rec_prefs = {"type": "prefs", "created": iso_now(), "chat_id": chat_id, "project_id": pid}
@@ -5269,13 +5797,26 @@ class WebsiteService:
         usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         final_content = None
         max_rounds_reached = False
+        stopped = False
+        round_cap_coding = int(mode_info["rounds"]) if mode_applied else int(tier["rounds"])
         session = f"coding-{pid}-{ts_tag}"
         if message.strip().lower() in ("continue", "resume"):
             saved_state = self.limit_store.pop_state("coding", chat_id)
             if saved_state:
                 resume_info = tl.describe_resume(saved_state)
                 messages.insert(1, {"role": "system", "content": resume_info})
-        for r in range(1, int(tier["rounds"]) + 1):
+        def _cpost(payload, timeout):
+            try:
+                return self._model_post(model_choice, payload, timeout, hd, control=control)
+            except TurnStopped:
+                return {"stopped": True, "status": None, "body": None, "elapsed_ms": 0,
+                        "error": "stopped"}
+
+        for r in range(1, round_cap_coding + 1):
+            if control is not None and control.cancel.is_set():
+                stopped = True
+                final_content = control.partial or ""
+                break
             call_max_tokens = int(tier["maxTokens"])
             if limit is not None:
                 remaining = int(limit) - int(usage_total["total_tokens"])
@@ -5303,14 +5844,22 @@ class WebsiteService:
                 if left <= 0.5:
                     raise UpstreamDown("Time budget reached during the model call.")
                 call_timeout = min(call_timeout, left)
-            res = self._model_post(model_choice, payload, call_timeout, hd)
+            res = _cpost(payload, call_timeout)
+            if res.get("stopped"):
+                stopped = True
+                final_content = control.partial if control else ""
+                break
             if (tools and not tools_blocked_by_capability and not tools_retried
                     and msrc.is_tools_400(res.get("status"), res.get("body"))):
                 tools_retried = True
                 tools_banner = msrc.tools_unsupported_banner(model_choice)
                 payload.pop("tools", None)
                 payload.pop("tool_choice", None)
-                res = self._model_post(model_choice, payload, call_timeout, hd)
+                res = _cpost(payload, call_timeout)
+                if res.get("stopped"):
+                    stopped = True
+                    final_content = control.partial if control else ""
+                    break
             if deadline_ts is not None:
                 if deadline_ts - time.time() <= 0.5:
                     call_timeout = 0.2
@@ -5336,7 +5885,11 @@ class WebsiteService:
                     route_model = m2
                 payload["model"] = model
                 self.log(f"coding chat auto fallback old={old_model} new={model} chat={chat_id}")
-                res = self._model_post(model_choice, payload, call_timeout, hd)
+                res = _cpost(payload, call_timeout)
+                if res.get("stopped"):
+                    stopped = True
+                    final_content = control.partial if control else ""
+                    break
             if res["status"] is None:
                 raise self._model_down_exc(model_choice, res)
             if res["status"] == 401:
@@ -5394,6 +5947,10 @@ class WebsiteService:
                 break
             messages.append({"role": "assistant", "content": content, "tool_calls": tcs})
             for i, tc in enumerate(tcs):
+                if control is not None and control.cancel.is_set():
+                    stopped = True
+                    final_content = control.partial or ""
+                    break
                 fn = tc.get("function") or {}
                 name = fn.get("name")
                 args_raw = fn.get("arguments")
@@ -5517,10 +6074,16 @@ class WebsiteService:
                           "elapsed_s": round(time.perf_counter() - t_tool, 3), "ok": False,
                           "response_preview": json.dumps(tool_result), "error": err}
                     notices.append(f"{name}: {err}")
+                if control is not None and control.cancel.is_set():
+                    stopped = True
+                    final_content = control.partial or ""
+                    break
                 tool_events.append(ev)
                 self._record_tool_usage(ev, usage_agent, browser_page_text)
                 messages.append({"role": "tool", "tool_call_id": call_id,
                                  "content": clip(json.dumps(tool_result, ensure_ascii=False), 8000)})
+            if stopped:
+                break
             rounds.append(rd)
         else:
             max_rounds_reached = True
@@ -5530,7 +6093,7 @@ class WebsiteService:
 
         # Pass 100a: Ultra gets one short self check; Bubba gets a review pass checked against the request.
         check_info = None
-        if not paused_info and (tier.get("reviewPass") or tier.get("selfCheck")):
+        if not stopped and not paused_info and (tier.get("reviewPass") or tier.get("selfCheck")):
             check_kind = "review_pass" if tier.get("reviewPass") else "self_check"
             if check_kind == "review_pass":
                 check_prompt = ("Review pass: check your work against the user's request and the project. "
@@ -5554,35 +6117,39 @@ class WebsiteService:
                 if left <= 0.5:
                     raise UpstreamDown("Time budget reached during the model call.")
                 call_timeout = min(call_timeout, left)
-            cres = self._model_post(model_choice, check_payload, call_timeout, hd)
-            if cres["status"] is None:
-                raise self._model_down_exc(model_choice, cres)
-            if cres["status"] == 401:
-                if model_choice["kind"] == "endpoint":
-                    raise UpstreamError("the endpoint refused the API key (HTTP 401); check the key on the Models tab")
-                raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
-                                   + sa.KEY_NEXT_STEP)
-            if cres["status"] != 200 or not isinstance(cres["body"], dict):
-                raise UpstreamError(self._model_http_message(model_choice, cres))
-            cchoice = (cres["body"].get("choices") or [{}])[0]
-            cmsg = cchoice.get("message") or {}
-            ctext = (cmsg.get("content") or "").strip()
-            cusage = cres["body"].get("usage") or {}
-            for k in usage_total:
-                if isinstance(cusage.get(k), (int, float)):
-                    usage_total[k] += int(cusage[k])
-            try:
-                self.usage_counter.report_model(usage_source, route_model, usage_agent, cusage,
-                                                self._usage_prompt_text(messages), ctext,
-                                                float(cres.get("elapsed_ms") or 0) / 1000.0,
-                                                skills=skill_names, skill_source=skill_source)
-            except Exception as e:
-                self.log(f"usage check report error: {type(e).__name__}: {e}")
-            check_info = {"ran": True, "kind": check_kind, "used": bool(ctext), "chars": len(ctext),
-                          "elapsed_s": round(time.perf_counter() - t_check, 3),
-                          "finish_reason": cchoice.get("finish_reason"), "usage": cusage}
-            if ctext:
-                final_content = ctext
+            cres = _cpost(check_payload, call_timeout)
+            if cres.get("stopped"):
+                stopped = True
+                final_content = control.partial if control else (final_content or "")
+            else:
+                if cres["status"] is None:
+                    raise self._model_down_exc(model_choice, cres)
+                if cres["status"] == 401:
+                    if model_choice["kind"] == "endpoint":
+                        raise UpstreamError("the endpoint refused the API key (HTTP 401); check the key on the Models tab")
+                    raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
+                                       + sa.KEY_NEXT_STEP)
+                if cres["status"] != 200 or not isinstance(cres["body"], dict):
+                    raise UpstreamError(self._model_http_message(model_choice, cres))
+                cchoice = (cres["body"].get("choices") or [{}])[0]
+                cmsg = cchoice.get("message") or {}
+                ctext = (cmsg.get("content") or "").strip()
+                cusage = cres["body"].get("usage") or {}
+                for k in usage_total:
+                    if isinstance(cusage.get(k), (int, float)):
+                        usage_total[k] += int(cusage[k])
+                try:
+                    self.usage_counter.report_model(usage_source, route_model, usage_agent, cusage,
+                                                    self._usage_prompt_text(messages), ctext,
+                                                    float(cres.get("elapsed_ms") or 0) / 1000.0,
+                                                    skills=skill_names, skill_source=skill_source)
+                except Exception as e:
+                    self.log(f"usage check report error: {type(e).__name__}: {e}")
+                check_info = {"ran": True, "kind": check_kind, "used": bool(ctext), "chars": len(ctext),
+                              "elapsed_s": round(time.perf_counter() - t_check, 3),
+                              "finish_reason": cchoice.get("finish_reason"), "usage": cusage}
+                if ctext:
+                    final_content = ctext
 
         elapsed = round(time.perf_counter() - t0, 3)
         for note in mcp_notes:
@@ -5607,9 +6174,13 @@ class WebsiteService:
             "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
             "limit_pause": paused_info, "token_limit": limit, "resumed": resume_info,
             "project_id": pid, "chat_id": chat_id, "user_message_id": user_message_id,
-            "message_id": assistant_message_id, "model_requested": model_requested,
+            "message_id": assistant_message_id, "model_requested": ui_model_requested,
             "route_model": route_model, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback,
+            "mode": mode_info, "mode_badge": (mode_info or {}).get("badge") or "",
+            "mode_notice": (mode_info or {}).get("fallback_line") or "",
+            "stopped": bool(stopped),
+            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
             "tools_banner": tools_banner, "tools_retry": tools_retried,
             "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid, chat_id), chat_id),
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
@@ -5641,8 +6212,12 @@ class WebsiteService:
             "reasoning_requested": thinking_requested, "reasoning_true_top": reasoning_true_top,
             "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
             "limit_pause": paused_info, "token_limit": limit, "resumed": resume_info,
-            "model_requested": model_requested, "route_reason": route_reason,
+            "model_requested": ui_model_requested, "route_reason": route_reason,
             "route_role": route_role, "route_pinned": route_pinned, "auto_fallback": auto_fallback,
+            "mode": mode_info, "mode_badge": (mode_info or {}).get("badge") or "",
+            "mode_notice": (mode_info or {}).get("fallback_line") or "",
+            "stopped": bool(stopped),
+            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
             "skills_attached": skill_attached, "skills_note": skl.attach_summary(skill_attached),
@@ -5658,7 +6233,7 @@ class WebsiteService:
             "finished": out["finished"], "sampling": {"temperature": 0, "seed": 42},
             "reply_details": reply_details,
         })
-        self.log(f"coding chat project={pid} chat={chat_id} model={route_model} requested={model_requested} "
+        self.log(f"coding chat project={pid} chat={chat_id} model={route_model} requested={ui_model_requested} "
                  f"acceptance={acceptance} thinking={thinking_mode}" + (" (fallback from bubba)" if thinking_fallback else "")
                  + f" tool={tool_service_out or ('file-only' if not tools_off else 'none')} "
                  f"tools_called={[e['name'] for e in tool_events]} changes={len(changes)} rounds={len(rounds)} "
@@ -6316,6 +6891,20 @@ def make_handler(service):
                     or (status == 400 and getattr(self, "_body_incomplete", False))):
                 sg.close_after_reply(self)
 
+        def _stream_start(self, ctype="application/x-ndjson; charset=utf-8"):
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+        def _stream_line(self, obj):
+            raw = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+            self.wfile.write(raw)
+            self.wfile.flush()
+
         def _send_bytes(self, ctype, raw, cache="no-store"):
             self.send_response(200)
             self._headers(ctype, len(raw), cache=cache)
@@ -6374,6 +6963,10 @@ def make_handler(service):
                 elif path == "/api/models":
                     swap = service.get_llama_swap_state()
                     self._send_json(200, {"ok": True, "time": now_str(), "llama_swap": swap}, action="models")
+                elif path == "/api/modes":
+                    self._send_json(200, {"ok": True, "modes": bmodes.mode_list(),
+                                          "default": bmodes.DEFAULT_MODE,
+                                          "weights": bmodes.WEIGHTS}, action="modes")
                 elif path == "/api/model-sources":
                     self._send_json(200, service.model_sources_state(), action="model_sources")
                 elif path == "/api/llama-swap/status":
@@ -6621,7 +7214,9 @@ def make_handler(service):
                                       "/api/chat/votes/summary", "/api/chat/vote", "/api/chat/pick-again",
                                       "/api/chat/memory/edit", "/api/chat/rename", "/api/chat/project",
                                       "/api/chat/action", "/api/chat/prefs", "/api/chat/search",
-                                      "/api/chat/delete-info", "/api/chat/delete", "/api/coding/chats",
+                                      "/api/chat/delete-info", "/api/chat/delete", "/api/chat/stream",
+                                      "/api/chat/stop", "/api/chat/switch-model", "/api/modes",
+                                      "/api/coding/chat/stop", "/api/coding/chats",
                                       "/api/commands", "/api/commands/delete",
                                       "/api/skills", "/api/skills/delete", "/api/skills/reset",
                                       "/api/mcp", "/api/mcp/delete", "/api/mcp/test", "/api/mcp/keep", "/api/mcp/undo",
@@ -6718,7 +7313,63 @@ def make_handler(service):
                 else:
                     body = self._body()
                 service.request_count += 1
-                if path == "/api/chat":
+                if path == "/api/chat/stream":
+                    action = "chat_stream"
+                    self._stream_start()
+                    try:
+                        res = service.chat(body, on_event=lambda ev: self._stream_line(ev))
+                        self._stream_line({"type": "done", "result": res})
+                    except ValueError as e:
+                        payload = {"ok": False, "error": str(e)}
+                        if getattr(e, "error_kind", None):
+                            payload.update({"error_kind": e.error_kind,
+                                            "next_step": getattr(e, "next_step", ""),
+                                            "details": getattr(e, "details", "")})
+                        try:
+                            self._stream_line({"type": "error", **payload})
+                        except Exception:
+                            pass
+                    except UpstreamDown as e:
+                        payload = {"ok": False, "error": str(e)}
+                        if getattr(e, "error_kind", None):
+                            payload.update({"error_kind": e.error_kind,
+                                            "next_step": getattr(e, "next_step", ""),
+                                            "details": getattr(e, "details", "")})
+                        try:
+                            self._stream_line({"type": "error", **payload})
+                        except Exception:
+                            pass
+                    except UpstreamError as e:
+                        payload = {"ok": False, "error": str(e)}
+                        if getattr(e, "error_kind", None):
+                            payload.update({"error_kind": e.error_kind,
+                                            "next_step": getattr(e, "next_step", ""),
+                                            "details": getattr(e, "details", "")})
+                        try:
+                            self._stream_line({"type": "error", **payload})
+                        except Exception:
+                            pass
+                    except BrokenPipeError:
+                        pass
+                    except Exception as e:
+                        service.log(f"chat stream error: {type(e).__name__}: {e}")
+                        try:
+                            self._stream_line({"type": "error", "ok": False,
+                                               "error": f"{type(e).__name__}: {e}"})
+                        except Exception:
+                            pass
+                    self._elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+                    service.session_log({"ts": iso_now(), "method": self.command, "path": self.path,
+                                         "action": action, "status": 200,
+                                         "elapsed_ms": self._elapsed_ms})
+                elif path == "/api/chat/stop":
+                    action = "chat_stop"
+                    self._send_json(200, service.stop_chat_turn(body), action=action)
+                elif path == "/api/chat/switch-model":
+                    action = "chat_switch_model"
+                    res = service.switch_chat_model(body)
+                    self._send_json(200 if res.get("ok") else 409, res, action=action)
+                elif path == "/api/chat":
                     action = "chat"
                     res = service.chat(body)
                     extra = {"tool_service": res.get("tool_service"),
@@ -6927,6 +7578,9 @@ def make_handler(service):
                     res = service.coding.save_memory(body)
                     self._send_json(200, res, action=action,
                                     extra={"memory_saved": (res.get("memory") or {}).get("saved")})
+                elif path == "/api/coding/chat/stop":
+                    action = "coding_chat_stop"
+                    self._send_json(200, service.stop_coding_turn(body), action=action)
                 elif path == "/api/coding/chat":
                     action = "coding_chat"
                     res = service.coding_chat(body)

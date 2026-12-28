@@ -196,6 +196,18 @@
               </div>
             </div>
             <div id="chat-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
+            <div class="composer-mode-row" role="group" aria-label="Mode">
+              <label class="composer-pick composer-mode" for="chat-mode"><span>Mode</span>
+                <select id="chat-mode" aria-label="Mode">
+                  <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
+                  <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
+                  <option value="B">Mode B · Standard (default) — Every-day chat. Good default. Uses Bubba 9B.</option>
+                  <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
+                  <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
+                </select>
+              </label>
+              <span id="chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat.</span>
+            </div>
             <div class="composer-row">
               <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
               <div class="composer-controls" role="group" aria-label="Composer options">
@@ -228,6 +240,7 @@
                 <button id="chat-orchestrate" class="fd-toggle is-off" type="button" disabled title="FreeDive orchestrator is unavailable while FreeDive is off.">Orchestrate</button>
                 <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
                 <button id="chat-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
+                <button id="chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
                 <button id="chat-send" class="btn btn-primary send-btn" type="submit">
                   <span>Send</span>
                   <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -519,6 +532,18 @@
               </div>
             </div>
             <div id="cw-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
+            <div class="composer-mode-row" role="group" aria-label="Coding mode">
+              <label class="composer-pick composer-mode" for="cw-chat-mode"><span>Mode</span>
+                <select id="cw-chat-mode" aria-label="Coding chat mode">
+                  <option value="auto" selected>Auto · picks a mode for this chat, then keeps it</option>
+                  <option value="A">Mode A · Quick — Short, simple answers. Uses Bubba 4B.</option>
+                  <option value="B">Mode B · Standard (default) — Every-day chat. Good default. Uses Bubba 9B.</option>
+                  <option value="C">Mode C · Deep — Coding, analysis, multi-step work. Uses Bubba 9B long context.</option>
+                  <option value="D">Mode D · Max — Hardest jobs. Slowest. Uses the largest model that fits.</option>
+                </select>
+              </label>
+              <span id="cw-chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat.</span>
+            </div>
             <div class="composer-row">
               <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (/ opens commands, Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
               <div class="composer-controls" role="group" aria-label="Coding composer options">

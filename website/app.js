@@ -195,6 +195,8 @@ const state = {
   chatPin: null,
   chatVotes: {},
   chatChats: [],
+  chatStream: null,
+  chatHandoff: false,
   busy: false,
   unloadArmed: false,
   unloadTimer: null,
@@ -2318,10 +2320,43 @@ function appendAssistantMessage(res, opts = {}) {
       meta.append(' ', el('span', { class: 'route-badge' + (res.route_role ? ' role-' + res.route_role : ''), title: res.route_reason }, res.route_reason));
     }
     msg.append(meta);
+    appendModeFooter(msg, res);
+  } else if (res.mode_notice) {
+    msg.append(el('div', { class: 'msg-mode-notice', role: 'status' }, res.mode_notice));
   }
   box.append(msg);
   scrollBox(box);
   return msg;
+}
+
+function appendJoinMarker(text) {
+  const box = $('#chat-messages');
+  hideEmptyIn(box);
+  const row = el('div', { class: 'msg-join', role: 'status' }, text || 'Model switched. Continued from the text above.');
+  box.append(row);
+  scrollBox(box);
+  return row;
+}
+
+function appendModeFooter(msg, res) {
+  const badge = res.mode_badge || (res.mode && (res.mode.badge || res.mode.badge_text)) || '';
+  if (badge) {
+    const line = el('div', { class: 'msg-mode-line' }, badge);
+    const mode = res.mode && typeof res.mode === 'object' ? res.mode : {};
+    line.append(' ', el('details', { class: 'msg-details msg-mode-details' },
+      el('summary', {}, 'Details'),
+      el('pre', {}, JSON.stringify({
+        mode: mode.mode, name: mode.name, model: mode.model, reason: mode.reason,
+        score: mode.score, signals: mode.signals, requested_mode: mode.requested_mode,
+        fallback: mode.fallback, rounds: mode.rounds, reasoning: mode.reasoning
+      }, null, 2))));
+    msg.append(line);
+  }
+  if (res.mode_notice) msg.append(el('div', { class: 'msg-mode-notice', role: 'status' }, res.mode_notice));
+  if (res.stopped) {
+    msg.append(el('div', { class: 'msg-stopped', role: 'status' },
+      res.stopped_marker || 'Stopped by you. The text so far is kept.'));
+  }
 }
 
 function appendTyping(opts = {}) {
@@ -2381,8 +2416,9 @@ function startNewChat() {
   state.chatVotes = {};
   state.history = [];
   resetChatBox();
-  const defs = state.chatDefaults || { model: 'auto', reasoning: 'auto', tool: 'auto', project_id: '' };
+  const defs = state.chatDefaults || { model: 'auto', mode: 'auto', reasoning: 'auto', tool: 'auto', project_id: '' };
   histApplySelect('chat-model', defs.model || 'auto', 'auto');
+  histApplySelect('chat-mode', defs.mode || 'auto', 'auto');
   histApplySelect('chat-reasoning', defs.reasoning || 'auto', 'auto');
   histApplySelect('chat-tool', defs.tool || 'auto', 'auto');
   const projSel = $('#chat-project');
@@ -2439,6 +2475,8 @@ async function loadChatHistory(chatId) {
         appendUserMessage(m.content || '', { messageId: m.message_id });
         state.history.push({ role: 'user', content: m.content || '' });
         if (m.model_requested) lastModelReq = m.model_requested;
+      } else if (m.role === 'join') {
+        appendJoinMarker(m.content || 'Model switched. Continued from the text above.');
       } else if (m.role === 'assistant') {
         appendAssistantMessage(m, { vote: m.vote || state.chatVotes[m.message_id] || null });
         state.history.push({ role: 'assistant', content: m.reply || m.content || '' });
@@ -2451,6 +2489,9 @@ async function loadChatHistory(chatId) {
       const wantModel = prefs.model || lastModelReq || 'auto';
       sel.value = opts.includes(wantModel) ? wantModel : 'auto';
     }
+    const modePin = data.mode_pin && typeof data.mode_pin === 'object' ? data.mode_pin : null;
+    const wantMode = prefs.mode || (modePin && modePin.manual ? modePin.mode : 'auto');
+    histApplySelect('chat-mode', wantMode || 'auto', 'auto');
     histApplySelect('chat-reasoning', prefs.reasoning || 'auto', 'auto');
     histApplySelect('chat-tool', prefs.tool || 'auto', 'auto');
     const recent = $('#chat-recent');
@@ -2801,12 +2842,14 @@ async function savePrefs(tab) {
   const body = { tab };
   if (tab === 'chat') {
     body.model = ($('#chat-model') || {}).value || 'auto';
+    body.mode = ($('#chat-mode') || {}).value || 'auto';
     body.reasoning = ($('#chat-reasoning') || {}).value || 'auto';
     body.tool = ($('#chat-tool') || {}).value || 'auto';
     body.project_id = ($('#chat-project') || {}).value || '';
     if (state.chatId) body.chat_id = state.chatId;
   } else {
     body.model = (cwEl('cw-chat-model') || {}).value || 'auto';
+    body.mode = (cwEl('cw-chat-mode') || {}).value || 'auto';
     body.reasoning = (cwEl('cw-chat-thinking') || {}).value || 'medium';
     body.tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
     body.acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
@@ -3019,6 +3062,252 @@ async function pickAgain() {
   showToast('Pinned model cleared. The next Auto message picks again.');
 }
 
+function newTurnId() {
+  return 'turn-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+function appendStreamingMessage(prefix) {
+  const box = $('#chat-messages');
+  hideEmptyIn(box);
+  const bubble = el('div', { class: 'msg-bubble' }, prefix || '');
+  const msg = el('div', { class: 'msg assistant streaming' },
+    el('div', { class: 'msg-role' }, 'Bubba'),
+    bubble,
+    el('div', { class: 'msg-stream-note', role: 'status' }, 'Streaming... Press Stop or Esc to stop.'));
+  box.append(msg);
+  scrollBox(box);
+  return msg;
+}
+
+async function readNdjson(resp, onEvent) {
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const step = await reader.read();
+    if (step.done) break;
+    buf += dec.decode(step.value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      try { onEvent(JSON.parse(line)); } catch (e) { /* skip a bad line */ }
+    }
+  }
+  const tail = (buf + dec.decode()).trim();
+  if (tail) { try { onEvent(JSON.parse(tail)); } catch (e) { /* skip a bad line */ } }
+}
+
+async function postChatStop(turnId, chatId) {
+  return fetchJson('/api/chat/stop', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ turn_id: turnId, chat_id: chatId || '' })
+  }, 8000);
+}
+
+async function stopChatTurn() {
+  const s = state.chatStream;
+  if (!s || s.stopping) return;
+  s.stopping = true;
+  const stopBtn = $('#chat-stop');
+  if (stopBtn) { stopBtn.disabled = true; stopBtn.textContent = 'Stopping...'; }
+  setChatStatus('Stopping...', 'loading');
+  try { await postChatStop(s.turnId, state.chatId || ''); } catch (e) { /* the server turn may still end */ }
+  setTimeout(() => {
+    if (state.chatStream === s) { try { s.ctrl.abort(); } catch (e) { /* already ended */ } }
+  }, 8000);
+}
+
+function finishChatTurn() {
+  state.chatHandoff = false;
+  state.chatStream = null;
+  state.busy = false;
+  const send = $('#chat-send'); if (send) send.disabled = false;
+  const stopBtn = $('#chat-stop');
+  if (stopBtn) { stopBtn.hidden = true; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
+  const inp = $('#chat-input');
+  if (inp) { try { inp.focus(); } catch (e) { /* focus is optional */ } }
+}
+
+function finalizeChatResult(res, s) {
+  if (res.chat_id) state.chatId = res.chat_id;
+  if (res.auto_pin !== undefined) state.chatPin = res.auto_pin;
+  clearPickedSkills('chat');
+  appendAssistantMessage(res);
+  if (res.paused) showLimitPause('chat', res); else clearLimitPause('chat');
+  loadAgentRun();
+  state.history.push({ role: 'assistant', content: res.reply || '' });
+  const used = res.tool_calls && res.tool_calls.length ? `${res.tool_calls.length} tool call${res.tool_calls.length === 1 ? '' : 's'}` : 'no tool calls';
+  const route = res.route_reason ? ` · ${res.route_reason}` : '';
+  const projSel2 = $('#chat-project');
+  if (projSel2) projSel2.value = res.project_id || '';
+  const modeTxt = res.mode_badge ? ` · ${res.mode_badge}` : '';
+  setChatStatus(`Done in ${res.elapsed_s} s · ${used} · ${res.model || ''}${route}${modeTxt}`, 'online');
+  updateChatModelNote();
+  loadChatHist(false);
+  loadChatList();
+  loadVoteSummary();
+  loadStatus(true);
+}
+
+async function runChatStream(payload, opts = {}) {
+  const s = {
+    turnId: payload.turn_id, model: payload.model, mode: payload.mode,
+    userText: payload.message, priorHistory: opts.priorHistory || payload.history || [],
+    partial: opts.displayPrefix || '', stopping: false, switching: false,
+    ctrl: new AbortController(), payload: payload
+  };
+  let resolveDone;
+  s.donePromise = new Promise((resolve) => { resolveDone = resolve; });
+  state.chatStream = s;
+  if (opts.appendUser) {
+    appendUserMessage(payload.message);
+    state.history.push({ role: 'user', content: payload.message });
+  }
+  const msg = appendStreamingMessage(opts.displayPrefix || '');
+  s.msg = msg;
+  const bubble = msg.querySelector('.msg-bubble');
+  const stopBtn = $('#chat-stop');
+  if (stopBtn) { stopBtn.hidden = false; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
+  const rounds = { auto: 8, low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 }[payload.reasoning] || 8;
+  const waitMs = (rounds + 2) * 300000 + 15000;
+  const timer = setTimeout(() => { try { s.ctrl.abort(); } catch (e) { /* already ended */ } }, waitMs);
+  let result = null;
+  let streamErr = null;
+  try {
+    const res = await fetch('/api/chat/stream', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: s.ctrl.signal
+    });
+    if (!res.ok || !res.body) {
+      let txt = '';
+      try { txt = (await res.text()).slice(0, 300); } catch (e) { /* no body */ }
+      throw new Error('The site did not answer the streaming reply (HTTP ' + res.status + '). ' + txt);
+    }
+    await readNdjson(res, (ev) => {
+      if (!ev || !ev.type) return;
+      if (ev.type === 'delta') {
+        s.partial += (ev.text || '');
+        bubble.textContent = s.partial;
+        scrollBox($('#chat-messages'));
+      } else if (ev.type === 'done') {
+        result = ev.result;
+      } else if (ev.type === 'error') {
+        streamErr = ev;
+      }
+    });
+    if (s.switching) return { switching: true };
+    clearTimeout(timer);
+    msg.remove();
+    if (streamErr) {
+      const err = new Error(streamErr.error || 'The reply failed.');
+      err.nextStep = streamErr.next_step || '';
+      err.details = streamErr.details || '';
+      throw err;
+    }
+    if (!result) throw new Error('The reply ended without a result. Press Send to try again.');
+    finalizeChatResult(result, s);
+  } catch (e) {
+    if (s.switching) return { switching: true };
+    clearTimeout(timer);
+    msg.remove();
+    if (e && e.name === 'AbortError') {
+      if (s.stopping) {
+        appendAssistantMessage({ reply: s.partial || '', stopped: true,
+          stopped_marker: 'Stopped by you. The text so far is kept.' });
+        state.history.push({ role: 'assistant', content: s.partial || '' });
+        setChatStatus('Stopped. The text so far is kept.', '');
+      } else {
+        setChatStatus('The page wait ended and the stream was closed.', 'offline');
+      }
+    } else {
+      const errRes = { error: (e && e.message) || 'Request failed',
+        next_step: (e && e.nextStep) || '', details: (e && e.details) || '' };
+      appendAssistantMessage(errRes);
+      state.history.push({ role: 'assistant', content: `Error: ${errRes.error}` });
+      setChatStatus('Request failed: ' + errRes.error, 'offline');
+      showToast(errRes.error, true);
+    }
+  } finally {
+    clearTimeout(timer);
+    if (resolveDone) resolveDone();
+  }
+}
+
+async function performModelSwitch(newVal, snap, sel) {
+  let sw;
+  try {
+    sw = await fetchJson('/api/chat/switch-model', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: snap.chatId, turn_id: snap.turnId, old_model: snap.oldModel,
+        model: newVal, mode: snap.mode, message: snap.promptText })
+    }, 180000);
+  } catch (e) {
+    sw = { ok: false, error: 'The model switch could not reach the site. The old model was kept.',
+      next_step: 'Press Retry to try again, or keep using the old model.', details: e.message || '' };
+  }
+  if (sw && sw.chat_id) { snap.chatId = sw.chat_id; state.chatId = sw.chat_id; }
+  const oldLabel = (sw && sw.old_model) || snap.oldModel;
+  if (!sw || sw.ok !== true) {
+    if (sel) { sel.value = snap.oldModel; sel.dataset.prev = snap.oldModel; }
+    appendAssistantMessage({ reply: snap.partial || '', stopped: true,
+      stopped_marker: 'Stopped by you. The text so far is kept.' });
+    state.history.push({ role: 'assistant', content: snap.partial || '' });
+    const res = { error: (sw && sw.error) || 'The new model did not load, so the old model was kept.',
+      next_step: (sw && sw.next_step) || 'Press Retry to load it again, or stay on the old model.',
+      details: (sw && sw.details) || '' };
+    const row = appendAssistantMessage(res);
+    const retryName = (sw && sw.failed_model) || (newVal === 'auto' ? 'Auto' : newVal);
+    const retryBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Retry loading ' + retryName);
+    retryBtn.addEventListener('click', async () => {
+      retryBtn.disabled = true;
+      await performModelSwitch(newVal, snap, sel);
+    });
+    row.append(el('div', { class: 'msg-next-step' }, retryBtn));
+    finishChatTurn();
+    return;
+  }
+  if (sel) sel.dataset.prev = newVal;
+  updateChatModelNote();
+  appendJoinMarker(`Model switched from ${oldLabel} to ${sw.model}. Continued from the text above.`);
+  const payload = Object.assign({}, snap.payload, {
+    message: snap.promptText, history: snap.priorHistory, assistant_prefix: snap.partial,
+    continuation: true, join_from_model: oldLabel, model: newVal, mode: snap.mode,
+    turn_id: newTurnId()
+  });
+  if (snap.chatId) payload.chat_id = snap.chatId;
+  setChatStatus(`Bubba is working · ${sw.model} (continued reply)`, 'loading');
+  const stopBtn = $('#chat-stop');
+  if (stopBtn) { stopBtn.hidden = false; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
+  try {
+    await runChatStream(payload, { appendUser: false, priorHistory: snap.priorHistory, displayPrefix: snap.partial });
+  } finally {
+    finishChatTurn();
+  }
+}
+
+async function handleChatModelChange(newVal, sel) {
+  const s = state.chatStream;
+  if (!s || s.stopping || s.switching) { if (s) sel.value = s.model; return; }
+  if (newVal === s.model) return;
+  const label = newVal === 'auto' ? 'Auto' : modelPlainName(newVal);
+  const ask = `Stop the current reply and let ${label} carry on from the same prompt and the text so far?`;
+  if (!window.confirm(ask)) { sel.value = s.model; return; }
+  const snap = { oldModel: s.model, partial: s.partial || '', promptText: s.userText || '',
+    priorHistory: s.priorHistory || [], mode: s.mode || 'auto', payload: s.payload,
+    chatId: state.chatId || '', turnId: s.turnId };
+  state.chatHandoff = true;
+  s.switching = true;
+  s.stopping = true;
+  try { await postChatStop(s.turnId, state.chatId || ''); } catch (e) { /* stop anyway */ }
+  try { s.ctrl.abort(); } catch (e) { /* already ended */ }
+  try { await s.donePromise; } catch (e) { /* already ended */ }
+  state.chatStream = null;
+  try { s.msg.remove(); } catch (e) { /* already gone */ }
+  await performModelSwitch(newVal, snap, sel);
+}
+
 async function sendChat(message, toolOverride) {
   if (state.busy) return;
   const text = String(message || '').trim();
@@ -3026,62 +3315,29 @@ async function sendChat(message, toolOverride) {
   if (handleLeadingCommand('chat', text)) return;
   cmdClose('chat');
   const model = $('#chat-model').value || 'auto';
+  const mode = ($('#chat-mode') || {}).value || 'auto';
   const toolSel = toolOverride || $('#chat-tool').value;
   const reasoning = ($('#chat-reasoning') || {}).value || 'auto';
   const projectId = ($('#chat-project') || {}).value || '';
   const prior = state.history.slice(-8);
-  const rounds = { auto: 8, low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 }[reasoning] || 8;
-  const waitMs = (rounds + 2) * 300000 + 15000;
-
   state.busy = true;
+  state.chatHandoff = false;
   $('#chat-send').disabled = true;
   $('#chat-input').value = '';
-  appendUserMessage(text);
-  state.history.push({ role: 'user', content: text });
-  const typing = appendTyping();
   const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : (toolSel === 'all' ? 'all tools' : `${toolSel} tools`);
   const modelLabel = model === 'auto' ? 'Auto' : model;
   setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${reasoning !== 'auto' ? ' · reasoning ' + reasoning : ''}`, 'loading');
-
+  const payload = { message: text, model, mode, tool: toolSel, reasoning, project_id: projectId,
+    history: prior, acceptance: 'ask', subagent: ($('#chat-agent') || {}).value || '',
+    skills: pickedSkills('chat').slice(), turn_id: newTurnId() };
+  const limEl = $('#chat-token-limit');
+  if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
+  if (state.chatId) payload.chat_id = state.chatId;
+  state.chatLastText = text;
   try {
-    const payload = { message: text, model, tool: toolSel, reasoning, project_id: projectId, history: prior, acceptance: 'ask', subagent: ($('#chat-agent') || {}).value || '', skills: pickedSkills('chat').slice() };
-    const limEl = $('#chat-token-limit');
-    if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
-    if (state.chatId) payload.chat_id = state.chatId;
-    state.chatLastText = text;
-    const res = await fetchJson('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    }, waitMs);
-    typing.remove();
-    if (res.chat_id) state.chatId = res.chat_id;
-    if (res.auto_pin !== undefined) state.chatPin = res.auto_pin;
-    clearPickedSkills('chat');
-    appendAssistantMessage(res);
-    if (res.paused) showLimitPause('chat', res); else clearLimitPause('chat');
-    loadAgentRun();
-    state.history.push({ role: 'assistant', content: res.reply || '' });
-    const used = res.tool_calls && res.tool_calls.length ? `${res.tool_calls.length} tool call${res.tool_calls.length === 1 ? '' : 's'}` : 'no tool calls';
-    const route = res.route_reason ? ` · ${res.route_reason}` : '';
-    const projSel2 = $('#chat-project');
-    if (projSel2) projSel2.value = res.project_id || '';
-    setChatStatus(`Done in ${res.elapsed_s} s · ${used} · ${res.model || ''}${route}`, 'online');
-    updateChatModelNote();
-    loadChatHist(false);
-    loadChatList();
-    loadVoteSummary();
-    loadStatus(true);
-  } catch (e) {
-    typing.remove();
-    appendAssistantMessage({ error: e.message || 'Request failed', next_step: e.nextStep || '', details: e.details || '' });
-    state.history.push({ role: 'assistant', content: `Error: ${e.message || 'Request failed'}` });
-    setChatStatus('Request failed: ' + (e.message || 'unknown error'), 'offline');
-    showToast(e.message || 'Chat request failed', true);
+    await runChatStream(payload, { appendUser: true, priorHistory: prior, displayPrefix: '' });
   } finally {
-    state.busy = false;
-    $('#chat-send').disabled = false;
-    $('#chat-input').focus();
+    if (!state.chatHandoff && !(state.chatStream && state.chatStream.switching)) finishChatTurn();
   }
 }
 
@@ -3092,6 +3348,7 @@ function clearChatKeepPicks() {
   if (state.busy) return;
   const picks = {
     model: ($('#chat-model') || {}).value || 'auto',
+    mode: ($('#chat-mode') || {}).value || 'auto',
     reasoning: ($('#chat-reasoning') || {}).value || 'auto',
     tool: ($('#chat-tool') || {}).value || 'auto',
     project_id: ($('#chat-project') || {}).value || ''
@@ -3103,6 +3360,7 @@ function clearChatKeepPicks() {
   state.history = next.history;
   resetChatBox();
   histApplySelect('chat-model', next.picks.model, next.picks.model);
+  histApplySelect('chat-mode', next.picks.mode || 'auto', 'auto');
   histApplySelect('chat-reasoning', next.picks.reasoning, next.picks.reasoning);
   histApplySelect('chat-tool', next.picks.tool, next.picks.tool);
   const projSel = $('#chat-project');
@@ -6886,11 +7144,33 @@ function bindEvents() {
   });
   const chatPickBtn = $('#chat-pick-again');
   if (chatPickBtn) chatPickBtn.addEventListener('click', pickAgain);
+  const chatStopBtn = $('#chat-stop');
+  if (chatStopBtn) chatStopBtn.addEventListener('click', stopChatTurn);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && state.chatStream && !state.chatStream.stopping && !state.chatStream.switching) {
+      ev.preventDefault();
+      stopChatTurn();
+    }
+  });
+  const chatModeSel = $('#chat-mode');
+  if (chatModeSel) chatModeSel.addEventListener('change', () => {
+    savePrefsSoon('chat');
+    const hint = $('#chat-mode-hint');
+    if (hint) {
+      hint.textContent = chatModeSel.value === 'auto'
+        ? 'Auto picks Mode A, B, C or D from your message, then keeps it for this chat.'
+        : 'This chat stays on Mode ' + chatModeSel.value + ' until you change it.';
+    }
+  });
   const chatModelSel = $('#chat-model');
   if (chatModelSel) chatModelSel.addEventListener('change', () => {
     if (chatModelSel.value === ADD_MODEL_VALUE) {
       chatModelSel.value = chatModelSel.dataset.prev || 'auto';
       openModelAddPopup('chat');
+      return;
+    }
+    if (state.chatStream) {
+      handleChatModelChange(chatModelSel.value, chatModelSel);
       return;
     }
     chatModelSel.dataset.prev = chatModelSel.value;
@@ -7108,6 +7388,7 @@ const CW = {
   chatHistory: [],
   chatBusy: false,
   chatAbort: null,
+  chatTurnId: null,
   chatLastContext: null,
   chatContextDismissed: false,
   chatCtxSig: '',
@@ -8651,6 +8932,9 @@ async function cwLoadCodingChat(chatId) {
       const opts = Array.from(sel.options).map(o => o.value);
       if (opts.includes(wantModel)) sel.value = wantModel; else sel.value = 'auto';
     }
+    const modePin = data.mode_pin && typeof data.mode_pin === 'object' ? data.mode_pin : null;
+    const wantMode = prefs.mode || (modePin && modePin.manual ? modePin.mode : 'auto');
+    cwSetSelectValue('cw-chat-mode', wantMode || 'auto');
     const picks = data.defaults_picks || {};
     cwSetSelectValue('cw-chat-tool', prefs.tool || picks.tool || 'auto');
     CW.chatDefaults = data.defaults || CW.chatDefaults || null;
@@ -8687,6 +8971,7 @@ function cwNewCodingChat() {
     const want = defs.model || 'auto';
     sel.value = opts.includes(want) ? want : 'auto';
   }
+  cwSetSelectValue('cw-chat-mode', defs.mode || 'auto');
   cwSetSelectValue('cw-chat-tool', defs.tool || 'auto');
   cwSetSelectValue('cw-chat-acceptance', defs.acceptance || (CW.chatDefaults || {}).acceptance || 'ask');
   cwSetSelectValue('cw-chat-thinking', defs.reasoning || (CW.chatDefaults || {}).thinking || 'medium');
@@ -8700,6 +8985,7 @@ function cwClearCodingChat() {
   if (CW.chatBusy) return;
   const picks = {
     model: (cwEl('cw-chat-model') || {}).value || 'auto',
+    mode: (cwEl('cw-chat-mode') || {}).value || 'auto',
     reasoning: (cwEl('cw-chat-thinking') || {}).value || 'medium',
     tool: (cwEl('cw-chat-tool') || {}).value || 'auto',
     acceptance: (cwEl('cw-chat-acceptance') || {}).value || 'ask',
@@ -8714,6 +9000,7 @@ function cwClearCodingChat() {
   cwResetCodingChatBox();
   cwRenderContextDetails();
   cwSetSelectValue('cw-chat-model', next.picks.model);
+  cwSetSelectValue('cw-chat-mode', next.picks.mode || 'auto');
   cwSetSelectValue('cw-chat-tool', next.picks.tool);
   cwSetSelectValue('cw-chat-acceptance', next.picks.acceptance);
   cwSetSelectValue('cw-chat-thinking', next.picks.reasoning);
@@ -8824,9 +9111,12 @@ async function cwSendCodingChat() {
   const abortMs = waitRounds * 300000 + 15000;
   const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* already stopped */ } }, abortMs);
   try {
-    const payload = { project_id: CW.current.id, message: text, model, tool, acceptance, thinking,
+    const mode = (cwEl('cw-chat-mode') || {}).value || 'auto';
+    const turnId = newTurnId();
+    CW.chatTurnId = turnId;
+    const payload = { project_id: CW.current.id, message: text, model, mode, tool, acceptance, thinking,
                       history: prior, open_file: openFile, selection, subagent: (cwEl('cw-chat-agent') || {}).value || '',
-                      skills: pickedSkills('coding').slice() };
+                      skills: pickedSkills('coding').slice(), turn_id: turnId };
     const cwLimEl = cwEl('cw-chat-token-limit');
     if (cwLimEl) payload.token_limit = String(cwLimEl.value || '').trim() === '' ? '' : Number(String(cwLimEl.value).trim());
     if (CW.chatId) payload.chat_id = CW.chatId;
@@ -8865,7 +9155,7 @@ async function cwSendCodingChat() {
     clearTimeout(timer);
     typing.remove();
     if (ctrl.signal.aborted) {
-      if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped. The reply was cancelled in the page.'; }
+      if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped by you. The text so far is kept.'; }
     } else {
       appendAssistantMessage({ error: e.message || 'Request failed', next_step: e.nextStep || '', details: e.details || '' }, { box });
       CW.chatHistory.push({ role: 'assistant', content: 'Error: ' + (e.message || 'Request failed') });
@@ -9333,7 +9623,16 @@ function initCoding() {
   cwEl('cw-tool-changes').addEventListener('click', () => cwSetSideTool('changes'));
   cwEl('cw-changes-reload').addEventListener('click', cwLoadChanges);
   cwEl('cw-chat-new').addEventListener('click', cwNewCodingChat);
-  cwEl('cw-chat-stop').addEventListener('click', () => { if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } } });
+  cwEl('cw-chat-stop').addEventListener('click', async () => {
+    try {
+      await fetchJson('/api/coding/chat/stop', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ turn_id: CW.chatTurnId || '', chat_id: CW.chatId || '',
+          project_id: CW.current ? CW.current.id : '' })
+      }, 8000);
+    } catch (e) { /* stop in the page still runs */ }
+    if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } }
+  });
   cwEl('cw-chat-form').addEventListener('submit', (ev) => { ev.preventDefault(); cwSendCodingChat(); });
   cwEl('cw-chat-input').addEventListener('keydown', (ev) => {
     if (cmdKeyDown('coding', ev)) return;
@@ -9344,6 +9643,16 @@ function initCoding() {
   cwEl('cw-chat-chip-drop').addEventListener('click', () => { CW.chatContextDismissed = true; cwRenderContextChip(); });
   cwEl('cw-chat-acceptance').addEventListener('change', () => { cwUpdateModeBadge(); savePrefsSoon('coding'); });
   cwEl('cw-chat-thinking').addEventListener('change', () => { cwUpdateModeBadge(); cwUpdateReasoningHint(); savePrefsSoon('coding'); });
+  const cwModeSel = cwEl('cw-chat-mode');
+  if (cwModeSel) cwModeSel.addEventListener('change', () => {
+    const hint = cwEl('cw-chat-mode-hint');
+    if (hint) {
+      hint.textContent = cwModeSel.value === 'auto'
+        ? 'Auto picks Mode A, B, C or D from your message, then keeps it for this chat.'
+        : 'This chat stays on Mode ' + cwModeSel.value + ' until you change it.';
+    }
+    savePrefsSoon('coding');
+  });
   const cwModelSel = cwEl('cw-chat-model');
   if (cwModelSel) cwModelSel.addEventListener('change', () => {
     if (cwModelSel.value === ADD_MODEL_VALUE) {

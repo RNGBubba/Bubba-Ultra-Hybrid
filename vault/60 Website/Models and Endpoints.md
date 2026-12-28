@@ -50,8 +50,13 @@ Four plain-word errors each say the cause and the next step, with the raw text i
 
 `GET /api/model-sources`, `POST /api/model-sources/scan`, `POST /api/model-sources/local`, `POST /api/model-sources/local/remove`, `POST /api/model-sources/map`, `POST /api/model-sources/map/clear`, `POST /api/endpoints/test` (plus the existing `/api/endpoints` save/list/delete). Files: `website\data\model-sources\registry.json`, `website\data\model-sources\model-map.json`, `website\data\endpoints\endpoint-keys.json`, `config\user-models\*.yaml`. Proof: `scripts\model_sources_test.py` (fake OpenAI-compatible server + fake llama-swap, no model load).
 
+## Modes, mid-reply switch and Stop (pass 131b)
+
+Both pickers now have a Mode row above the Model row: Auto plus Modes A Quick, B Standard, C Deep and D Max, with a one-line description and the model each uses. The server picks the mode from the message by rule (no model call), keeps it sticky per chat, never overrides a hand pick, and falls back D then C then B then A with a short plain line when a mode model is missing. While a Chat reply streams, picking another model asks once to stop the old reply and carry on with the new model from the same prompt and partial text; Chat has a Stop button and Escape that end the server-side turn. Details and routes: [[Bubba Modes and Stop]].
+
 ## Related notes
 
+- [[Bubba Modes and Stop]]
 - [[Settings]]
 - [[Server and Ports]]
 - [[Coding Workspace]]

@@ -3273,3 +3273,16 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
 .msg-next-step { margin-top: 6px; font-size: 12px; }
 .msg-details { margin-top: 6px; font-size: 12px; }
 .msg-details pre { white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow-y: auto; }
+
+/* Pass 131b: Bubba Modes A-D, streaming Stop and mid-reply model switch */
+.composer-mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px 0; }
+.composer-mode { flex: 1 1 320px; }
+.composer-mode select { min-width: 280px; }
+.composer-mode-row .composer-hint { color: var(--ink-soft); font-size: 12px; }
+.chat-stop { border-color: var(--vermilion); color: var(--vermilion-deep); }
+.msg-stream-note { margin-top: 4px; font-size: 12px; color: var(--ink-soft); }
+.msg-mode-line { margin-top: 4px; font-size: 12px; color: var(--ink-soft); }
+.msg-mode-details { margin-top: 2px; font-size: 11px; }
+.msg-mode-notice { margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--mustard); background: var(--field); font-size: 12px; color: var(--ink); }
+.msg-stopped { margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--vermilion); background: var(--field); font-size: 12px; color: var(--ink); }
+.msg-join { margin: 10px 0; padding: 4px 10px; border-left: 3px solid var(--pine); background: var(--field); font-size: 12px; color: var(--ink-soft); }

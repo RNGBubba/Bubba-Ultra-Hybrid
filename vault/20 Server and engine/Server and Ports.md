@@ -376,3 +376,5 @@ A closed loopback port costs the full timeout of `service_guard.port_open` on Wi
 - **Details:** [[Coding Workspace]], `GamePlan\99b-no-caps-paged-reads.md`.
 
 **Pass 131a update (2026-12-28):** llama-swap now starts with `-config-dir config\user-models -watch-config` so the owner can add local GGUF models as one YAML fragment per model (see [[Models and Endpoints]]); the website adds `GET /api/model-sources`, `POST /api/model-sources/scan|local|local/remove|map|map/clear` and `POST /api/endpoints/test` on the same 8089 port. No new port and no new model entry in the generated `config\llama-swap.yaml`.
+
+**Pass 131b update (2026-12-28):** the website on 8089 adds `GET /api/modes`, `POST /api/chat/stream` (NDJSON), `POST /api/chat/stop`, `POST /api/chat/switch-model` and `POST /api/coding/chat/stop`. Stop and mid-reply switch cancel the upstream model HTTP request on the server side; a local model switch unloads the old model through llama-swap before loading the new one, and an endpoint target skips the unload. See [[Bubba Modes and Stop]].

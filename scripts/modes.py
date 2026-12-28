@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Pass 131b: Bubba Modes A-D (Quick, Standard, Deep, Max).
+
+Rules first, no model call. The score uses plain keyword and shape signals:
+  code 0.30, reasoning 0.25, technical 0.25, length 0.10,
+  simple -0.05, multi-step 0.03, question mark 0.02.
+Below 0.15 is A Quick, 0.15 to 0.35 is B Standard, above 0.35 is C Deep.
+Mode D Max is picked by hand (or when a mode's model is missing, the fallback
+chain tries D, then C, then B, then A).
+"""
+import re
+
+WEIGHTS = {
+    "code": 30,
+    "reasoning": 25,
+    "technical": 25,
+    "length": 10,
+    "simple": -5,
+    "multi_step": 3,
+    "question": 2,
+}
+
+MODE_ORDER = ("A", "B", "C", "D")
+DEFAULT_MODE = "B"
+FALLBACK_ORDER = ("D", "C", "B", "A")
+
+MODES = {
+    "A": {
+        "id": "A", "name": "Quick", "default": False,
+        "title": "Bubba Mode A - Quick",
+        "desc": "Short, simple answers.",
+        "model": "bubba-4b",
+        "models": ["bubba-4b"],
+        "reasoning": "low",
+        "rounds": 1,
+        "self_check": 0,
+        "retry": False,
+        "subagent": 0,
+        "context": "8k",
+        "wait": "2-8 s",
+    },
+    "B": {
+        "id": "B", "name": "Standard", "default": True,
+        "title": "Bubba Mode B - Standard (default)",
+        "desc": "Every-day chat. Good default.",
+        "model": "bubba-9b",
+        "models": ["bubba-9b", "bubba-4b"],
+        "reasoning": "low",
+        "rounds": 2,
+        "self_check": 0,
+        "retry": False,
+        "subagent": 0,
+        "context": "16k",
+        "wait": "5-20 s",
+    },
+    "C": {
+        "id": "C", "name": "Deep", "default": False,
+        "title": "Bubba Mode C - Deep",
+        "desc": "Coding, analysis, multi-step work.",
+        "model": "bubba-9b-long",
+        "models": ["bubba-9b-long", "bubba-9b"],
+        "reasoning": "medium",
+        "rounds": 5,
+        "self_check": 1,
+        "retry": False,
+        "subagent": 0,
+        "context": "16-32k",
+        "wait": "20-90 s",
+    },
+    "D": {
+        "id": "D", "name": "Max", "default": False,
+        "title": "Bubba Mode D - Max",
+        "desc": "Hardest jobs. Slowest.",
+        "model": "bubba-9b-long",
+        "models": ["bubba-9b-long", "bubba-9b", "bubba-4b-256k", "bubba-4b-coding", "bubba-4b"],
+        "reasoning": "high",
+        "rounds": 6,
+        "self_check": 1,
+        "retry": True,
+        "subagent": 1,
+        "context": "32k",
+        "wait": "1-5 min",
+    },
+}
+
+CODE_WORDS = (
+    "code", "coding", "python", "javascript", "typescript", "function", "bug", "debug",
+    "refactor", "compile", "error", "traceback", "stack trace", "unit test", "api call",
+    "regex", "sql", "git", "commit", "class ", "def ", "import ", "```",
+)
+REASONING_WORDS = (
+    "think harder", "think carefully", "be thorough", "take your time", "reason",
+    "reasoning", "prove", "proof", "analyze", "analyse", "compare", "evaluate",
+    "step by step", "trade-off", "tradeoff", "why does", "why is", "explain why",
+    "plan", "design", "strategy", "derive", "logic",
+)
+TECHNICAL_WORDS = (
+    "algorithm", "database", "protocol", "security", "encryption", "network",
+    "architecture", "configuration", "config", "server", "latency", "throughput",
+    "api", "sql", "gpu", "memory", "cache", "concurrency", "deployment",
+)
+SIMPLE_WORDS = (
+    "hi", "hello", "hey", "thanks", "thank you", "quick", "short answer", "rewrite",
+    "what is", "who is", "when is", "where is", "define",
+)
+MULTI_STEP_RE = re.compile(
+    r"(^|\n)\s*(1[.)]\s*.*\n\s*2[.)]|first\b.*\bthen\b|step 1\b|\bthen\b.*\bnext\b|"
+    r"\bafter that\b|\bfinally\b)", re.IGNORECASE)
+PATH_RE = re.compile(r"[\w.-]+/[\\/][\w./\\-]+|\b[\w-]+\.(py|js|ts|json|md|c|cpp|h|java|go|rs)\b", re.IGNORECASE)
+
+
+def _has_word(text, word):
+    if word.startswith("```"):
+        return "```" in text
+    if word.endswith(" ") and word == "class ":
+        return re.search(r"\bclass\s+\w+", text, re.IGNORECASE) is not None
+    if word == "def ":
+        return re.search(r"\bdef\s+\w+\s*\(", text) is not None
+    if word == "import ":
+        return re.search(r"(^|\n)\s*(import|from)\s+\w+", text) is not None
+    if word == "step 1" or " " in word and not word.startswith("```"):
+        return re.search(r"\b" + re.escape(word.strip()) + r"\b", text, re.IGNORECASE) is not None
+    return re.search(r"\b" + re.escape(word.strip()) + r"\b", text, re.IGNORECASE) is not None
+
+
+def signals(message):
+    """Return the fired signal names for one message (set order is stable)."""
+    text = str(message or "")
+    low = text.lower()
+    words = low.split()
+    fired = []
+    if "```" in text or PATH_RE.search(text) or any(_has_word(low, w.strip().lower()) for w in CODE_WORDS):
+        fired.append("code")
+    if any(_has_word(low, w.strip().lower()) for w in REASONING_WORDS):
+        fired.append("reasoning")
+    if any(_has_word(low, w.strip().lower()) for w in TECHNICAL_WORDS):
+        fired.append("technical")
+    if len(words) >= 40 or len(text) >= 1600:
+        fired.append("length")
+    if words and any(low.strip() == w or _has_word(low, w) for w in SIMPLE_WORDS):
+        fired.append("simple")
+    if MULTI_STEP_RE.search(text):
+        fired.append("multi_step")
+    if "?" in text:
+        fired.append("question")
+    return fired
+
+
+def score_message(message):
+    """Return {score, signals, mode, reason} for one message (no model call)."""
+    fired = signals(message)
+    total = sum(WEIGHTS[s] for s in fired)
+    score = round(total / 100.0, 2)
+    return {"score": score, "signals": fired, "mode": classify_score(score),
+            "reason": reason_text(fired)}
+
+
+def classify_score(score):
+    """Below 0.15 is A, 0.15 to 0.35 is B, above 0.35 is C."""
+    s = round(float(score), 2)
+    if s < 0.15:
+        return "A"
+    if s <= 0.35:
+        return "B"
+    return "C"
+
+
+def reason_text(fired):
+    """One plain phrase for the mode badge, for example 'long code question'."""
+    fs = set(fired)
+    parts = []
+    if "length" in fs:
+        parts.append("long")
+    if "multi_step" in fs:
+        parts.append("multi-step")
+    if "code" in fs:
+        parts.append("code")
+    elif "reasoning" in fs:
+        parts.append("reasoning")
+    elif "technical" in fs:
+        parts.append("technical")
+    if "simple" in fs and not parts:
+        return "short simple question"
+    if not parts:
+        if "question" in fs:
+            return "simple question"
+        return "plain message"
+    if "question" in fs or "simple" in fs:
+        parts.append("question")
+    else:
+        parts.append("message")
+    return " ".join(parts)
+
+
+def mode_public(mode_id):
+    m = MODES.get(str(mode_id or "").upper())
+    if not m:
+        return None
+    return {k: (list(v) if isinstance(v, list) else v) for k, v in m.items()}
+
+
+def mode_list():
+    return [mode_public(mid) for mid in MODE_ORDER]
+
+
+def mode_title(mode_id):
+    m = MODES.get(str(mode_id or "").upper())
+    return m["title"] if m else ""
+
+
+def pick_model(mode_id, available):
+    """First model preference of one mode that is in the available list, or None."""
+    m = MODES.get(str(mode_id or "").upper())
+    if not m:
+        return None
+    avail = set(str(x) for x in (available or []))
+    return m["model"] if m["model"] in avail else None
+
+
+def resolve_mode(requested_mode, available, message=None, route_reason=None, sticky=None):
+    """Resolve one mode and model, with the D > C > B > A fallback chain.
+
+    requested_mode: 'A'..'D' (by hand), or None/'auto' for a rule pick.
+    sticky: a kept mode pin dict {mode, manual, model, reason}. A hand-picked
+            pin is never overridden by automatic routing.
+    Returns {mode, model, reason, requested_mode, fallback, fallback_line,
+             manual, score, signals}.
+    """
+    avail = [str(x) for x in (available or [])]
+    req = str(requested_mode or "auto").strip()
+    manual_pick = req.upper() in MODES
+    if manual_pick:
+        wanted = req.upper()
+        why = "you picked this mode"
+        sinfo = {"score": None, "signals": [], "reason": ""}
+    elif isinstance(sticky, dict) and sticky.get("mode") in MODES:
+        wanted = sticky["mode"]
+        why = sticky.get("reason") or "kept for this chat"
+        sinfo = {"score": sticky.get("score"), "signals": sticky.get("signals") or [],
+                 "reason": why}
+    else:
+        sinfo = score_message(message or "")
+        wanted = sinfo["mode"]
+        why = sinfo["reason"]
+    chosen = None
+    model = pick_model(wanted, avail)
+    if model:
+        chosen = wanted
+    else:
+        for cand in FALLBACK_ORDER:
+            if cand == wanted:
+                continue
+            model = pick_model(cand, avail)
+            if model:
+                chosen = cand
+                break
+    if chosen is None:
+        # No listed mode model is available: use the first offered model under A.
+        model = avail[0] if avail else MODES[wanted]["model"]
+        chosen = "A"
+    fallback = chosen != wanted
+    fallback_line = ""
+    if fallback:
+        fallback_line = (f"Mode {wanted} needs a model that is not installed here, "
+                         f"so Mode {chosen} ({MODES[chosen]['name']}) ran this reply.")
+    info = {
+        "mode": chosen,
+        "mode_id": chosen,
+        "name": MODES[chosen]["name"],
+        "title": MODES[chosen]["title"],
+        "desc": MODES[chosen]["desc"],
+        "model": model,
+        "reason": why if not fallback else f"{MODES[chosen]['name']} fallback: {why}",
+        "requested_mode": wanted,
+        "fallback": fallback,
+        "fallback_line": fallback_line,
+        "manual": bool(manual_pick or (isinstance(sticky, dict) and sticky.get("manual"))),
+        "manual_pick": manual_pick,
+        "score": sinfo.get("score"),
+        "signals": sinfo.get("signals") or [],
+        "rounds": MODES[chosen]["rounds"],
+        "reasoning": MODES[chosen]["reasoning"],
+        "self_check": MODES[chosen]["self_check"],
+        "retry": MODES[chosen]["retry"],
+        "subagent": MODES[chosen]["subagent"],
+    }
+    return info
+
+
+def badge_text(mode_info):
+    """Small line under a reply: which mode ran, which model answered, and why."""
+    if not isinstance(mode_info, dict) or not mode_info.get("mode"):
+        return ""
+    mid = mode_info["mode"]
+    name = mode_info.get("name") or MODES.get(mid, {}).get("name", "")
+    model = mode_info.get("model") or ""
+    reason = mode_info.get("reason") or ""
+    model_txt = model
+    if model_info_label(model):
+        model_txt = f"{model_info_label(model)} ({model})"
+    line = f"Mode {mid} \u00b7 {name} \u00b7 {model_txt}"
+    if reason:
+        line += f" \u2014 {reason}"
+    return line
+
+
+MODEL_LABELS = {
+    "bubba-4b": "Bubba 4B",
+    "bubba-4b-256k": "Bubba 4B long context",
+    "bubba-4b-coding": "Bubba 4B coding",
+    "bubba-9b": "Bubba 9B",
+    "bubba-9b-long": "Bubba 9B long context",
+}
+
+
+def model_info_label(model_id):
+    return MODEL_LABELS.get(str(model_id or ""), "")

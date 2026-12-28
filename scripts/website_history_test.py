@@ -303,13 +303,18 @@ function iso(d) {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
 }
 const now = new Date();
-const ago = (days, mins) => new Date(now.getTime() - days * 86400000 - mins * 60000);
+// Clock-safe at any hour: same local calendar day, never a wall-clock subtraction that can cross midnight.
+const dayAt = (daysBack, hour) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack, hour, 0, 0);
+const today = new Date(now.getTime());
+const yesterday = dayAt(1, 12);
+const week = dayAt(3, 12);
+const older = dayAt(30, 12);
 const chats = [
-  {chat_id:'pinned-old', pinned:true, updated: iso(ago(30, 0))},
-  {chat_id:'today', pinned:false, updated: iso(ago(0, 5))},
-  {chat_id:'yesterday', pinned:false, updated: iso(ago(1, 60))},
-  {chat_id:'week', pinned:false, updated: iso(ago(3, 0))},
-  {chat_id:'older', pinned:false, updated: iso(ago(30, 0))}
+  {chat_id:'pinned-old', pinned:true, updated: iso(older)},
+  {chat_id:'today', pinned:false, updated: iso(today)},
+  {chat_id:'yesterday', pinned:false, updated: iso(yesterday)},
+  {chat_id:'week', pinned:false, updated: iso(week)},
+  {chat_id:'older', pinned:false, updated: iso(older)}
 ];
 const buckets = ctx.histGroupChats(chats);
 const keys = Object.keys(buckets);
