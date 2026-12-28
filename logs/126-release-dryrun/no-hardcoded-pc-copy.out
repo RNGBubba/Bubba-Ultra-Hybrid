@@ -1,0 +1,5 @@
+[PASS] 1 shipped config has no drive paths; deny list ships empty :: no_drive=True py_token=True rel_scripts=True cand_clean=True scope_empty=True deny_file=True
+[PASS] 2 public tree has no drive-block rule or private folder name :: rule_hits=[] name_hits=[] live_doc_hits=[]
+[PASS] 3 fresh install fake root: deny list empty, nothing blocked, no redirect :: empty=True paths_under_root=True not_redirected=True nothing_blocked=True scope_loaded=False service_under_root=True service_nothing_blocked=True
+[PASS] 4 owner private list still blocks its drives and folders :: no private list on this install (fresh install): skipped
+no_hardcoded_pc_test: 4/4 checks passed in 3.9 s

@@ -1,0 +1,34 @@
+Target folder: /e/bubba-release-dryrun/models
+Free space: 1622877917184 bytes
+Space needed: 12707151680 bytes
+Dry run: no files will be downloaded.
+[Qwen3.5-4B-Q4_K_M.gguf] existing file has wrong size; needs download again
+[Qwen3.5-4B-Q4_K_M.gguf] dry run: would download 3032091584 bytes from https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
+[mtp-Qwen3.5-4B-Q4_0.gguf] existing file has wrong size; needs download again
+[mtp-Qwen3.5-4B-Q4_0.gguf] dry run: would download 436417984 bytes from https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/mtp-Qwen3.5-4B-Q4_0.gguf
+[Qwen3.5-0.8B-Q4_K_M.gguf] existing file has wrong size; needs download again
+[Qwen3.5-0.8B-Q4_K_M.gguf] dry run: would download 532517120 bytes from https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
+[Qwen3.5-2B-Q4_K_M.gguf] existing file has wrong size; needs download again
+[Qwen3.5-2B-Q4_K_M.gguf] dry run: would download 1280835840 bytes from https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+[Ornith-1.5-9B-Q4_K_M.gguf] existing file has wrong size; needs download again
+[Ornith-1.5-9B-Q4_K_M.gguf] dry run: would download 5780090816 bytes from https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf
+[Qwen3-Embedding-0.6B-Q8_0.gguf] existing file has wrong size; needs download again
+[Qwen3-Embedding-0.6B-Q8_0.gguf] dry run: would download 639150592 bytes from https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf
+[qwen3-reranker-0.6b-q8_0.gguf] existing file has wrong size; needs download again
+[qwen3-reranker-0.6b-q8_0.gguf] dry run: would download 639153184 bytes from https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
+[mmproj-Qwen3.5-4B-Q8_0.gguf] existing file has wrong size; needs download again
+[mmproj-Qwen3.5-4B-Q8_0.gguf] dry run: would download 366894560 bytes from https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/mmproj-Qwen3.5-4B-Q8_0.gguf
+
+  FILE                                 STATUS   BYTES
+  Qwen3.5-4B-Q4_K_M.gguf               PENDING  3032091584
+  mtp-Qwen3.5-4B-Q4_0.gguf             PENDING  436417984
+  Qwen3.5-0.8B-Q4_K_M.gguf             PENDING  532517120
+  Qwen3.5-2B-Q4_K_M.gguf               PENDING  1280835840
+  Ornith-1.5-9B-Q4_K_M.gguf            PENDING  5780090816
+  Qwen3-Embedding-0.6B-Q8_0.gguf       PENDING  639150592
+  qwen3-reranker-0.6b-q8_0.gguf        PENDING  639153184
+  mmproj-Qwen3.5-4B-Q8_0.gguf          PENDING  366894560
+
+Total bytes: 12707151680
+Verified bytes (OK + SKIPPED): 0
+RESULT: PASS

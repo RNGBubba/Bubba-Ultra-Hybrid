@@ -1,0 +1,6 @@
+[ok] website shutdown HTTP 200
+[ok] graph shutdown HTTP 200
+[ok] jspace shutdown HTTP 200
+[ok] memory shutdown HTTP 200
+[stop] llama-swap pid 5324 and its child tree stopped
+Stop verified: ports 8080, 8084, 8085, 8086, 8087, 8088, 8089 are closed.

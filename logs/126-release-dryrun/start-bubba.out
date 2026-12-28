@@ -1,0 +1,8 @@
+[ok]   memory on 127.0.0.1:18084 (pid 3984)
+[ok]   jspace on 127.0.0.1:18087 (pid 13156)
+[ok]   graph on 127.0.0.1:18088 (pid 12960)
+[ok]   website on 127.0.0.1:18089 (pid 3520)
+[ok]   freedive on 127.0.0.1:18090 (pid 2972)
+[ok]   llama-swap on 127.0.0.1:18080 (pid 4072)
+Open the website: http://127.0.0.1:18089
+Stop everything with: Stop-Bubba.cmd
