@@ -57,7 +57,7 @@ TEST_PAGES = TEST_DIR / "pages"
 PROJECTS = TEST_DIR / "projects"
 FAKE_BROWSER = ROOT / "scripts" / "browser_fake_cdp.py"
 REAL_DATA = ROOT / "website" / "data"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 

@@ -49,7 +49,7 @@ OUT_JSON = LOGS / "pass105-website-settings-test.json"
 TEST_DIR = bp.TEMP / f"_website_settings_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
 TEST_CONFIG = TEST_DIR / "config"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 SECTIONS = ["General", "Models", "Endpoints", "Chat", "Coding", "Agents", "Tools", "Memory",
             "Missions", "Benchmarks", "Fine-Tune", "Backups", "Advanced"]

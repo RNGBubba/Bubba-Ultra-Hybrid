@@ -1,23 +1,19 @@
-/* BubbaAI theme boot: sets the theme before first paint. No external calls. */
+/* BubbaAI theme boot: sets the theme before first paint. No external calls.
+   The server renders the active theme id and mode on <html> and on the head
+   stylesheet link, so a fresh browser uses the saved mode. The legacy
+   bubba-theme-custom key is cleared and never read. */
 (function () {
   'use strict';
   var KEY = 'bubba-theme';
   var CUSTOM_KEY = 'bubba-theme-custom';
-  var COLOR_VARS = {
-    paper: '--paper', sheet: '--sheet', field: '--field', ink: '--ink', inkSurface: '--ink-surface',
-    onInk: '--on-ink', muted: '--muted', dim: '--dim', accent: '--vermilion',
-    accentStrong: '--vermilion-deep', onAccent: '--on-accent', pine: '--pine', danger: '--danger',
-    line: '--line', lineStrong: '--line-strong', topbar: '--topbar-bg', assistant: '--assistant-bg',
-    codeBg: '--cm-bg', codeFg: '--cm-fg'
-  };
   function readChoice() {
     try {
       var v = window.localStorage.getItem(KEY);
       if (v === 'light' || v === 'dark' || v === 'system') return v;
       if (typeof v === 'string' && v.indexOf('theme:') === 0) return v;
-      return 'system';
+      return null;
     } catch (e) {
-      return 'system';
+      return null;
     }
   }
   function resolve(choice) {
@@ -28,46 +24,47 @@
       return 'light';
     }
   }
-  function custom(choice) {
-    try {
-      var raw = window.localStorage.getItem(CUSTOM_KEY);
-      var theme = raw ? JSON.parse(raw) : null;
-      if (!theme || theme.id !== choice.slice(6)) return null;
-      return theme;
-    } catch (e) {
-      return null;
-    }
-  }
-  function applyVars(theme) {
+  function activeInfo() {
     var root = document.documentElement;
-    if (!root || !root.style) return;
-    var colors = theme.colors || {};
-    Object.keys(colors).forEach(function (slot) {
-      var name = COLOR_VARS[slot];
-      var val = String(colors[slot] || '');
-      if (name && /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(val)) root.style.setProperty(name, val);
-    });
-    var styles = theme.styles || {};
-    if (Number.isInteger(styles.radius)) root.style.setProperty('--theme-radius', String(styles.radius) + 'px');
-    if (Number.isInteger(styles.borderWidth)) root.style.setProperty('--theme-border', String(styles.borderWidth) + 'px');
-    var fonts = { serif: 'var(--serif)', sans: 'var(--sans)', mono: 'var(--mono)' };
-    if (styles.headingFont && fonts[styles.headingFont]) root.style.setProperty('--theme-heading', fonts[styles.headingFont]);
+    var id = '';
+    var mode = '';
+    try {
+      if (root && typeof root.getAttribute === 'function') {
+        id = String(root.getAttribute('data-theme-active') || '');
+        mode = String(root.getAttribute('data-theme-mode') || '');
+      }
+    } catch (e) { id = ''; mode = ''; }
+    try {
+      if ((!id || !mode) && typeof document.querySelector === 'function') {
+        var link = document.querySelector('link[data-theme-active]');
+        if (link) {
+          if (!id) id = String(link.getAttribute('data-theme-active') || '');
+          if (!mode) mode = String(link.getAttribute('data-theme-mode') || '');
+        }
+      }
+    } catch (e) { /* link is optional */ }
+    return { id: id, mode: (mode === 'light' || mode === 'dark') ? mode : '' };
   }
   function apply() {
+    try { window.localStorage.removeItem(CUSTOM_KEY); } catch (e) { /* storage is optional */ }
     var choice = readChoice();
+    var info = activeInfo();
     var root = document.documentElement;
-    if (choice.indexOf('theme:') === 0) {
-      var theme = custom(choice);
-      if (theme) {
-        applyVars(theme);
-        root.setAttribute('data-theme', theme.base === 'dark' ? 'dark' : 'light');
-      } else {
-        root.setAttribute('data-theme', resolve('system'));
-      }
+    var resolved;
+    var shown;
+    if (choice === 'light' || choice === 'dark' || choice === 'system') {
+      resolved = resolve(choice);
+      shown = choice;
+    } else if (choice && choice.indexOf('theme:') === 0) {
+      resolved = info.mode || resolve('system');
+      shown = choice;
     } else {
-      root.setAttribute('data-theme', resolve(choice));
+      resolved = info.mode || resolve('system');
+      shown = (info.id && info.id !== 'system' && info.id !== 'light' && info.id !== 'dark')
+        ? ('theme:' + info.id) : 'system';
     }
-    root.setAttribute('data-theme-choice', choice);
+    root.setAttribute('data-theme', resolved);
+    root.setAttribute('data-theme-choice', shown);
     var page = 'overview';
     try {
       var hash = (typeof window !== 'undefined' && window.location && window.location.hash) ? String(window.location.hash) : '';
@@ -81,11 +78,11 @@
   apply();
   try {
     var mq = window.matchMedia('(prefers-color-scheme: dark)');
-    var onChange = function () { if (readChoice() === 'system') apply(); };
+    var onChange = function () { if (readChoice() === 'system' || readChoice() === null) apply(); };
     if (mq.addEventListener) mq.addEventListener('change', onChange);
     else if (mq.addListener) mq.addListener(onChange);
   } catch (e) { /* matchMedia is optional */ }
   window.addEventListener('storage', function (ev) {
-    if (ev.key === KEY || ev.key === CUSTOM_KEY) apply();
+    if (ev.key === KEY) apply();
   });
 })();

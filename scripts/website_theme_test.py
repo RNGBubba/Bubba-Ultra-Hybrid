@@ -43,7 +43,7 @@ OUT_JSON = LOGS / "pass101-website-theme-test.json"
 TEST_DIR = bp.TEMP / f"_website_theme_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
 SITE = ROOT / "website"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 

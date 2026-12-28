@@ -44,7 +44,7 @@ OUT_TXT = LOGS / "pass105-website-agents-test.txt"
 OUT_JSON = LOGS / "pass105-website-agents-test.json"
 TEST_DIR = bp.TEMP / f"_website_agents_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 AGENTS8 = ["brain", "code", "reviewer", "qa", "critic", "user_tester", "security", "vulnerability_checker"]
 

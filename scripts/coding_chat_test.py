@@ -56,7 +56,7 @@ TEST_DATA = TEST_DIR / "data"
 OUTSIDE_DIR = TEST_DIR / "outside"
 TEST_PROJECTS = TEST_DIR / "test-projects"
 PARENT = TEST_PROJECTS / RUN_ID
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 

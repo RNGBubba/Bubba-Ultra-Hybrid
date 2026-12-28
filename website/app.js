@@ -91,48 +91,20 @@ function clearCustomThemeVars() {
   Object.values(THEME_STYLE_VARS).forEach((s) => root.style.removeProperty(s.var));
 }
 
-function applyCustomThemeVars(theme) {
-  const root = document.documentElement;
-  if (!root || !root.style || !theme) return;
-  clearCustomThemeVars();
-  const colors = theme.colors || {};
-  for (const slot of Object.keys(colors)) {
-    const cssVar = THEME_COLOR_VARS[slot];
-    const val = String(colors[slot] || '');
-    if (cssVar && /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(val)) root.style.setProperty(cssVar, val);
-  }
-  const styles = theme.styles || {};
-  for (const slot of Object.keys(styles)) {
-    const rule = THEME_STYLE_VARS[slot];
-    if (!rule) continue;
-    if (rule.map) { if (rule.map[styles[slot]]) root.style.setProperty(rule.var, rule.map[styles[slot]]); }
-    else if (Number.isInteger(styles[slot])) root.style.setProperty(rule.var, String(styles[slot]) + (rule.unit || ''));
-  }
-}
-
-function readCustomThemeCache() {
+function themeActiveModeFromPage() {
   try {
-    const raw = window.localStorage.getItem(THEME_CUSTOM_KEY);
-    const data = raw ? JSON.parse(raw) : null;
-    return data && typeof data === 'object' ? data : null;
-  } catch (e) {
-    return null;
-  }
+    const root = document.documentElement;
+    const m = root ? String(root.getAttribute('data-theme-mode') || '') : '';
+    return (m === 'light' || m === 'dark') ? m : '';
+  } catch (e) { return ''; }
 }
 
 function applyTheme(choice) {
   const picked = (THEME_CHOICES.includes(choice) || themeCustomChoice(choice)) ? choice : 'system';
   let resolved;
   if (themeCustomChoice(picked)) {
-    const tid = picked.slice('theme:'.length);
-    const cached = readCustomThemeCache();
-    if (cached && cached.id === tid) {
-      applyCustomThemeVars(cached);
-      resolved = cached.base === 'dark' ? 'dark' : 'light';
-    } else {
-      clearCustomThemeVars();
-      resolved = themeResolved('system');
-    }
+    clearCustomThemeVars();
+    resolved = themeActiveModeFromPage() || themeResolved('system');
   } else {
     clearCustomThemeVars();
     resolved = themeResolved(picked);
@@ -159,22 +131,40 @@ function applyThemePage() {
   try { document.documentElement.setAttribute('data-page', themePageName()); } catch (e) { /* optional */ }
 }
 
-function themeSwapHeadCss(href, id) {
+function themeSwapHeadCss(href, id, mode) {
   if (!/^\/theme-css\/[0-9a-f]{64}\.css$/.test(String(href || ''))) return;
+  const m = (mode === 'light' || mode === 'dark') ? mode : 'light';
+  try {
+    const root = document.documentElement;
+    if (root) { root.setAttribute('data-theme-active', id); root.setAttribute('data-theme-mode', m); }
+  } catch (e) { /* optional */ }
   const old = document.querySelector('head link[data-theme-active]');
-  if (old) { old.href = href; old.setAttribute('data-theme-active', id); return; }
+  if (old) {
+    old.href = href;
+    old.setAttribute('data-theme-active', id);
+    old.setAttribute('data-theme-mode', m);
+    return;
+  }
   const link = document.createElement('link');
   link.rel = 'stylesheet'; link.href = href; link.setAttribute('data-theme-active', id);
+  link.setAttribute('data-theme-mode', m);
   document.head.append(link);
 }
 
-function themeApplyActive(id, cssHint) {
+function themeApplyActive(id, cssHint, mode) {
+  let wantMode = mode;
+  if (!wantMode) {
+    if (id === 'light' || id === 'dark') wantMode = id;
+    else if (id === 'system') wantMode = 'system';
+    else wantMode = themeActiveModeFromPage() || 'light';
+  }
   return fetchJson('/api/themes/active', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: id })
+    body: JSON.stringify({ id: id, mode: wantMode })
   }).then((res) => {
     const href = (res && res.css) || cssHint || '';
-    if (href) themeSwapHeadCss(href, id);
+    const savedMode = (res && res.mode) || wantMode;
+    if (href) themeSwapHeadCss(href, id, savedMode);
     const choice = (id === 'system' || id === 'light' || id === 'dark') ? id : ('theme:' + id);
     try { window.localStorage.setItem(THEME_KEY, choice); window.localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* storage is optional */ }
     applyTheme(choice);

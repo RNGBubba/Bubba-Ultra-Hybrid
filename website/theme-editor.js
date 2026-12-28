@@ -416,6 +416,49 @@ function themePageCfg() {
   return cfg;
 }
 
+function themeCleanPage(page) {
+  if (!page || !state.themeDraft || !state.themeDraft.pages) return;
+  const cfg = state.themeDraft.pages[page];
+  if (!cfg) return;
+  const lightEmpty = !cfg.light || typeof cfg.light !== 'object' || Object.keys(cfg.light).length === 0;
+  const darkEmpty = !cfg.dark || typeof cfg.dark !== 'object' || Object.keys(cfg.dark).length === 0;
+  const wallEmpty = !cfg.wallpaper;
+  if (lightEmpty && darkEmpty && wallEmpty) delete state.themeDraft.pages[page];
+}
+
+function renderPageWallpaperOptions() {
+  const sel = document.getElementById('theme-page-wallpaper');
+  const label = document.getElementById('theme-page-wallpaper-label');
+  if (!sel) return;
+  const show = !!state.themePage && !!state.themeDraft;
+  if (label) label.hidden = !show;
+  sel.hidden = !show;
+  if (!show) return;
+  const keep = sel.value;
+  sel.textContent = '';
+  sel.append(el('option', { value: '' }, 'None'));
+  const assets = state.themeDraft.assets || {};
+  for (const aid of Object.keys(assets)) {
+    if (assets[aid] && assets[aid].kind === 'image') {
+      sel.append(el('option', { value: aid }, 'Uploaded image (' + aid + ')'));
+    }
+  }
+  const cur = state.themeDraft.pages && state.themeDraft.pages[state.themePage]
+    ? String(state.themeDraft.pages[state.themePage].wallpaper || '') : '';
+  if (cur && !assets[cur]) sel.append(el('option', { value: cur }, String(cur)));
+  sel.value = cur || (keep && assets[keep] ? keep : '');
+  sel.disabled = !!state.themeDraft.builtin;
+}
+
+function themeSetPageWallpaper(aid) {
+  if (!state.themeDraft || themeIsBuiltin() || !state.themePage) return;
+  themePushHistory();
+  const cfg = themePageCfg();
+  cfg.wallpaper = aid || '';
+  themeCleanPage(state.themePage);
+  themeAfterDraftChange();
+}
+
 function themePushHistory() {
   if (!state.themeDraft) return;
   state.themeHistory = state.themeHistory || [];
@@ -458,6 +501,7 @@ function themeResetRole(roleName) {
   if (state.themePage) {
     const pcfg = state.themeDraft.pages ? state.themeDraft.pages[state.themePage] : null;
     if (pcfg && pcfg[state.themeMode]) delete pcfg[state.themeMode][roleName];
+    themeCleanPage(state.themePage);
   } else if (state.themeBasedOn && state.themeBasedOn.modes) {
     state.themeDraft.modes[state.themeMode][roleName] = themeClone(state.themeBasedOn.modes[state.themeMode][roleName]);
   }
@@ -670,6 +714,7 @@ function renderEditorState() {
 function themeAfterDraftChange() {
   renderRoleList();
   renderEditorState();
+  renderPageWallpaperOptions();
   renderThemePreview(state.themeDraft);
   themeSchedulePreview();
 }
@@ -730,6 +775,7 @@ async function loadThemeIntoEditor(id) {
     renderImageRoleOptions();
     renderRoleList();
     renderEditorState();
+    renderPageWallpaperOptions();
     renderThemePreview(state.themeDraft);
     renderThemeList();
     themeNote('');
@@ -820,7 +866,7 @@ async function themeSave() {
     state.themeHistory = [];
     state.themeFuture = [];
     await themeLoadList();
-    await themeApplyActive(saved.id, res.css);
+    await themeApplyActive(saved.id, res.css, state.themeMode);
     renderThemeSelect();
     renderRoleList();
     renderEditorState();
@@ -843,6 +889,7 @@ function themeRevert() {
   themeClearPreview();
   renderRoleList();
   renderEditorState();
+  renderPageWallpaperOptions();
   renderThemePreview(state.themeDraft);
   themeNote('Reverted to the last saved version of this theme.');
   themeRunValidate();
@@ -890,22 +937,36 @@ async function themeUploadAsset(kind, file) {
   try {
     const b64 = await themeFileB64(file);
     const res = await themeApi('/api/themes/upload-asset', { id: state.themeDraft.id, kind: kind, name: name, data_b64: b64 });
-    themePushHistory();
-    if (res.theme && res.theme.assets) {
-      state.themeDraft.assets = themeClone(res.theme.assets);
-      state.themeSaved.assets = themeClone(res.theme.assets);
+    // The server saves the uploaded file into the theme at once. Keep the saved
+    // baseline equal to the server state, and apply the chosen role to the draft
+    // only so Undo and Revert stay true to the server copy. History is pushed
+    // after the server accepts the file, so an undo never drops the asset.
+    if (res.theme) {
+      state.themeSaved = themeClone(res.theme);
+      state.themeDraft.assets = themeClone(res.theme.assets || {});
     }
-    if (kind === 'image') {
-      const sel = document.getElementById('theme-image-role');
-      const roleName = sel && sel.value ? sel.value : '';
-      if (roleName) state.themeDraft.modes[state.themeMode][roleName] = res.asset.id;
+    let note = '';
+    const assetId = res.asset && res.asset.id ? res.asset.id : '';
+    if (kind === 'image' && state.themePage) {
+      note = 'Uploaded image ' + name + '. Image roles apply to all pages, so no page role was changed. Pick it under Page wallpaper for this page, or switch to All pages.';
+    } else {
+      if (kind === 'image' && assetId) {
+        const sel = document.getElementById('theme-image-role');
+        const roleName = sel && sel.value ? sel.value : '';
+        if (roleName) {
+          themePushHistory();
+          state.themeDraft.modes[state.themeMode][roleName] = assetId;
+        }
+      }
+      note = kind === 'image'
+        ? ('Uploaded image ' + name + ' and set it on the chosen image role. The file is saved to the theme at once; press Save to keep the role change.')
+        : ('Uploaded font ' + name + '. The file is saved to the theme at once. Pick it in the Interface font or Code font role, then press Save.');
     }
     if (Array.isArray(res.themes)) state.customThemes = res.themes;
     themeAfterDraftChange();
     renderThemeList();
-    themeUploadNote(kind === 'image'
-      ? ('Uploaded image ' + name + ' and set it on the chosen image role. Press Save to keep it.')
-      : ('Uploaded font ' + name + '. Pick it in the Interface font or Code font role, then press Save.'));
+    renderPageWallpaperOptions();
+    themeUploadNote(note);
     themeNote(res.note || 'Uploaded.');
   } catch (e) {
     themeUploadNote(e.message || 'The file was refused.', true);
@@ -1025,8 +1086,12 @@ function initThemes() {
     state.themePage = (v && pages.indexOf(v) >= 0) ? v : '';
     renderRoleList();
     renderEditorState();
+    renderPageWallpaperOptions();
     renderThemePreview(state.themeDraft);
     themeRunValidate();
+  });
+  on('theme-page-wallpaper', 'change', (ev) => {
+    themeSetPageWallpaper(String(ev.target.value || ''));
   });
   on('theme-role-search', 'input', () => { renderRoleList(); });
   on('theme-export', 'click', () => { themeExport(); });

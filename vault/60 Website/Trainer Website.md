@@ -373,9 +373,15 @@ The **02 Chat** tab can turn on the optional computer-use helper: see [[FreeDive
 - **Usage area:** every computer action writes a usage row under source Tools with kind `computer_use`; `TokenCounter.summary` adds `computer_actions` and the Usage card lists Computer actions beside RAM, disk free and backups.
 - **Routes and cleanup:** `GET /api/computer/state`, `POST /api/computer/readonly`, `POST /api/computer/continue`, `POST /api/computer/log/save`, `POST /api/computer/emergency-stop`. Chat delete removes that chat's screenshots; service stop clears every screenshot and the shot index. Report: `GamePlan/110-computer-use-extras.md`.
 
+## Pass 132c: theme audit fixes
+
+- **Folder import safety:** `POST /api/themes/import` with a folder path only accepts a relative folder inside `website/data/themes`; absolute paths, `..`, symbolic links and junctions, outside paths and files outside that folder are refused. The browser folder picker still uses the picked-file map.
+- **Quota, contrast, cache, mode:** duplicate counts copied assets against the 96 MB quota; contrast pairs cover the top bar and selected rows; CSS cache files are pruned on save and delete; the active theme mode is saved in `active.json` and rendered into `<html>` and the head link so `theme-boot.js` shows the saved light or dark set on a fresh browser.
+- **Editor uploads:** an image upload with a page selected leaves all-pages roles alone and points to the new Page wallpaper picker; accepted uploads are saved at once and the editor baseline matches the server, so Undo and Revert stay true; clearing the last override removes the empty page entry. Full note: [[Themes]]. Report: `GamePlan\132c-theme-fixes.md`.
+
 ## Pass 132b: theme editor
 
-- **Editor screen:** Settings > Appearance builds every control from `GET /api/themes`: 80 roles in 11 groups with plain labels, colour pickers for colours, number boxes with sliders for lengths, weights, radii, spacing, shadows and layers, and dropdowns for font, shadow, image and image-position choices. The page script holds no hard-coded role list.
+- **Editor screen:** Settings > Appearance builds every control from `GET /api/themes`: 80 roles in 11 groups with plain labels, colour pickers for colours, number boxes (with a unit dropdown for lengths) for numbers, weights, radii, spacing, shadows and layers, and dropdowns for font, shadow, image and image-position choices. The page script holds no hard-coded role list.
 - **Editing tools:** Light/Dark switch, Copy from other mode, contrast panel with plain labels and both colours (text 4.5:1, interface 3:1, state warns only), undo/redo, per-role reset to the `basedOn` built-in, and Save/Revert for the live preview on the current page.
 - **Uploads:** a WOFF2 font and a PNG/JPEG/WebP image (page background, header, chat wallpaper, logo) go through the browser to `POST /api/themes/upload-asset`; refused files show a plain sentence and leave no file. Preview uses schema-checked values through the CSS object model; strict CSP and no-flash load are kept.
 - **Pages, packs and list:** per-page overrides for the six allowlisted pages mark roles that differ from all pages; import a zip or folder pack, export the current theme as a zip, delete after a warning, duplicate a built-in, rename a user theme, and reset everything to System.

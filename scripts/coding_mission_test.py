@@ -47,7 +47,7 @@ OUT_TXT = LOGS / "pass100b-coding-mission-test.txt"
 OUT_JSON = LOGS / "pass100b-coding-mission-test.json"
 TEST_DIR = bp.TEMP / f"_coding_mission_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 

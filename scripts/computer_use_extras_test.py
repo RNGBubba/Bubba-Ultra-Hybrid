@@ -53,7 +53,7 @@ FD_DIR = DATA_DIR / "freedive"
 DENY_FILE = TEST_DIR / "deny.json"
 CONFIG_FILE = TEST_DIR / "freedive.json"
 WINDOW_FILE = TEST_DIR / "window.txt"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 

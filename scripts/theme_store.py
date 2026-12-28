@@ -52,7 +52,6 @@ SHADOW_VALUES = {
     "medium": "0 2px 6px rgba(0, 0, 0, 0.16)",
     "strong": "0 4px 14px rgba(0, 0, 0, 0.24)",
 }
-COLOR_CHOICES = None
 MEDIA_TYPES = {
     "woff2": "font/woff2",
     "png": "image/png",
@@ -169,9 +168,15 @@ TEXT_PAIRS = [
     ("text.primary", "bg.canvas", 4.5, "text"), ("text.primary", "bg.surface", 4.5, "text"),
     ("text.primary", "bg.surfaceAlt", 4.5, "text"), ("text.primary", "bg.sidebar", 4.5, "text"),
     ("text.primary", "bg.input", 4.5, "text"), ("text.primary", "bg.hover", 4.5, "text"),
+    ("text.primary", "bg.topbar", 4.5, "text"), ("text.primary", "bg.selected", 4.5, "text"),
     ("text.secondary", "bg.canvas", 4.5, "text"), ("text.secondary", "bg.surface", 4.5, "text"),
+    ("text.secondary", "bg.surfaceAlt", 4.5, "text"), ("text.secondary", "bg.sidebar", 4.5, "text"),
+    ("text.secondary", "bg.input", 4.5, "text"), ("text.secondary", "bg.hover", 4.5, "text"),
+    ("text.secondary", "bg.topbar", 4.5, "text"), ("text.secondary", "bg.selected", 4.5, "text"),
     ("text.muted", "bg.canvas", 4.5, "text"), ("text.muted", "bg.surface", 4.5, "text"),
-    ("text.muted", "bg.input", 4.5, "text"),
+    ("text.muted", "bg.surfaceAlt", 4.5, "text"), ("text.muted", "bg.sidebar", 4.5, "text"),
+    ("text.muted", "bg.input", 4.5, "text"), ("text.muted", "bg.hover", 4.5, "text"),
+    ("text.muted", "bg.topbar", 4.5, "text"), ("text.muted", "bg.selected", 4.5, "text"),
     ("text.link", "bg.canvas", 4.5, "text"), ("text.link", "bg.surface", 4.5, "text"),
     ("accent.base", "bg.canvas", 4.5, "text"), ("accent.base", "bg.surface", 4.5, "text"),
     ("accent.fg", "accent.base", 4.5, "text"), ("accent.fg", "accent.hover", 4.5, "text"),
@@ -965,7 +970,7 @@ class ThemeStore:
         except Exception:
             return None
 
-    def _load(self, tid, include_errors=False):
+    def _load(self, tid):
         td = self.theme_dir(tid)
         if td is None:
             return None, _err("bad_id", "Theme id is not allowed.")
@@ -992,6 +997,23 @@ class ThemeStore:
                     theme, err = self._load(tid)
                     if theme:
                         return tid
+        except Exception:
+            pass
+        return "system"
+
+    def get_active_mode(self):
+        """The mode saved with the active theme: light, dark or system."""
+        try:
+            if self.active_file.is_file():
+                doc = json.loads(self.active_file.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    m = doc.get("mode")
+                    if m in ("light", "dark", "system"):
+                        return m
+                    if doc.get("id") == "dark":
+                        return "dark"
+                    if doc.get("id") == "light":
+                        return "light"
         except Exception:
             pass
         return "system"
@@ -1110,8 +1132,14 @@ class ThemeStore:
                     aerr = validate_pack_assets(theme["assets"], self._read_asset_dir(td, theme["assets"]))
                     if aerr:
                         return {"ok": False, "http_status": 400, "errors": aerr}
-                size = len(json.dumps(theme, ensure_ascii=False).encode("utf-8"))
-                if self._quota_used(exclude=tid) + size > QUOTA_MAX:
+                size = len((json.dumps(theme, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+                old_manifest = 0
+                old_tf = td / "theme.json"
+                try:
+                    old_manifest = old_tf.stat().st_size if old_tf.is_file() else 0
+                except Exception:
+                    old_manifest = 0
+                if self._quota_used() - old_manifest + size > QUOTA_MAX:
                     return {"ok": False, "http_status": 413,
                             "errors": [_err("quota", "The themes folder is full. Delete a theme before saving another.")]}
                 td.mkdir(parents=True, exist_ok=True)
@@ -1120,6 +1148,7 @@ class ThemeStore:
                 _chmod(td / "assets", 0o700)
                 self._atomic_write(td / "theme.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
                 css_hash, _css = self._css_for_theme(theme)
+                self._prune_cache()
             return {"ok": True, "theme": theme, "themes": self._user_list(),
                     "css": "/theme-css/%s.css" % css_hash, "warnings": res.get("warnings", []),
                     "note": "Saved theme '%s'." % theme["name"]}
@@ -1165,8 +1194,6 @@ class ThemeStore:
                 if not _plain_name(name):
                     base = src["name"][:50].strip()
                     name = base + " Copy"
-                if self.theme_dir(sid).joinpath("assets").is_dir() and src.get("assets"):
-                    pass
                 tid = self._next_id(name)
                 theme = json.loads(json.dumps(src))
                 theme["id"] = tid
@@ -1174,30 +1201,47 @@ class ThemeStore:
                 theme["builtin"] = False
                 theme["basedOn"] = sid if sid in BUILTIN_IDS else (src.get("basedOn") or "light")
                 td = self.theme_dir(tid)
-                td.mkdir(parents=True, exist_ok=True)
-                _chmod(td, 0o700)
+                asset_items = []
+                asset_total = 0
                 if src.get("assets"):
                     sdir = self.theme_dir(sid)
-                    adir = td / "assets"
-                    adir.mkdir(exist_ok=True)
-                    _chmod(adir, 0o700)
                     for aid, meta in theme["assets"].items():
                         sp = (sdir / meta["file"]).resolve()
                         try:
-                            sp.relative_to(sdir.resolve())
+                            sp.relative_to((sdir / "assets").resolve())
                         except Exception:
                             return {"ok": False, "http_status": 400, "errors": [_err("bad_asset_path", "Asset path is not safe.")]}
                         if not sp.is_file():
                             return {"ok": False, "http_status": 400, "errors": [_err("missing_asset", "Asset file is missing.")]}
-                        data = sp.read_bytes()
-                        dest = td / meta["file"]
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        self._atomic_write(dest, data)
+                        asset_total += sp.stat().st_size
+                        asset_items.append((sp, td / meta["file"]))
                 res = validate_theme(theme)
                 if not res.get("ok"):
                     return dict(res, http_status=400)
-                self._atomic_write(td / "theme.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
+                manifest_bytes = json.dumps(theme, indent=2, ensure_ascii=False).encode("utf-8") + b"\n"
+                if self._quota_used() + asset_total + len(manifest_bytes) > QUOTA_MAX:
+                    return {"ok": False, "http_status": 413,
+                            "errors": [_err("quota", "The themes folder is full. Delete a theme before duplicating.")]}
+                created = False
+                try:
+                    td.mkdir(parents=True, exist_ok=True)
+                    created = True
+                    _chmod(td, 0o700)
+                    if asset_items:
+                        adir = td / "assets"
+                        adir.mkdir(exist_ok=True)
+                        _chmod(adir, 0o700)
+                        for sp, dest in asset_items:
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            self._atomic_write(dest, sp.read_bytes())
+                    self._atomic_write(td / "theme.json", manifest_bytes)
+                except Exception:
+                    if created:
+                        shutil.rmtree(td, ignore_errors=True)
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("duplicate_error", "The theme could not be duplicated.")]}
                 css_hash, _ = self._css_for_theme(theme)
+                self._prune_cache()
             return {"ok": True, "theme": theme, "themes": self._user_list(),
                     "css": "/theme-css/%s.css" % css_hash, "note": "Duplicated '%s' as '%s'." % (src["name"], theme["name"])}
         except Exception as e:
@@ -1220,8 +1264,9 @@ class ThemeStore:
                     return {"ok": False, "http_status": 404, "errors": [_err("not_found", "Theme '%s' was not found." % tid)]}
                 theme, _err0 = self._load(tid)
                 shutil.rmtree(td)
+                self._prune_cache()
                 if self.get_active() == tid:
-                    self._atomic_write(self.active_file, json.dumps({"id": "system"}, indent=2) + "\n")
+                    self._atomic_write(self.active_file, json.dumps({"id": "system", "mode": "system"}, indent=2) + "\n")
             return {"ok": True, "deleted": tid, "themes": self._user_list(),
                     "note": "Deleted theme '%s'." % ((theme or {}).get("name", tid))}
         except Exception as e:
@@ -1255,6 +1300,7 @@ class ThemeStore:
                     return dict(res, http_status=400)
                 self._atomic_write(self.theme_dir(tid) / "theme.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
                 css_hash, _ = self._css_for_theme(theme)
+                self._prune_cache()
             return {"ok": True, "theme": theme, "themes": self._user_list(),
                     "css": "/theme-css/%s.css" % css_hash, "note": "Theme renamed to '%s'." % theme["name"]}
         except Exception as e:
@@ -1266,15 +1312,22 @@ class ThemeStore:
             if not isinstance(body, dict):
                 return {"ok": False, "http_status": 400, "errors": [_err("bad_request", "Request body must be a JSON object.")]}
             tid = body.get("id")
+            mode = body.get("mode")
             if not isinstance(tid, str) or not ID_RE.match(tid):
                 return {"ok": False, "http_status": 400, "errors": [_err("bad_id", "Theme id is not allowed.")]}
+            if mode is not None and mode not in ("light", "dark", "system"):
+                return {"ok": False, "http_status": 400,
+                        "errors": [_err("bad_mode", "Mode must be light, dark or system.")]}
             theme, err = self._load(tid)
             if err:
                 return {"ok": False, "http_status": 404 if err["code"] == "not_found" else 400, "errors": [err]}
             with self._lock:
-                self._atomic_write(self.active_file, json.dumps({"id": tid, "set": datetime.now().astimezone().isoformat(timespec="seconds")}, indent=2) + "\n")
+                if mode is None:
+                    mode = self.get_active_mode()
+                self._atomic_write(self.active_file, json.dumps({"id": tid, "mode": mode,
+                    "set": datetime.now().astimezone().isoformat(timespec="seconds")}, indent=2) + "\n")
                 css_hash, _ = self._css_for_theme(theme)
-            return {"ok": True, "active": tid, "css": "/theme-css/%s.css" % css_hash,
+            return {"ok": True, "active": tid, "mode": mode, "css": "/theme-css/%s.css" % css_hash,
                     "note": "Active theme is now '%s'." % theme["name"]}
         except Exception as e:
             self.log("theme active error: %s: %s" % (type(e).__name__, e))
@@ -1312,6 +1365,7 @@ class ThemeStore:
                 td = self.theme_dir(tid)
                 self._atomic_write(td / "theme.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
                 css_hash, _ = self._css_for_theme(theme)
+                self._prune_cache()
             return {"ok": True, "theme": theme, "role": role, "mode": mode,
                     "from": base_id, "css": "/theme-css/%s.css" % css_hash,
                     "warnings": res.get("warnings", []),
@@ -1392,7 +1446,7 @@ class ThemeStore:
                 folder = body.get("folder")
                 if not isinstance(folder, str) or not folder.strip():
                     return {"ok": False, "http_status": 400, "errors": [_err("bad_folder", "Folder path is required.")]}
-                got = self._read_pack_folder(Path(folder))
+                got = self._read_pack_folder(folder)
                 if isinstance(got, dict):
                     return got
                 theme_text, assets_bytes = got
@@ -1449,6 +1503,7 @@ class ThemeStore:
                     if tmp.exists():
                         shutil.rmtree(tmp, ignore_errors=True)
                 css_hash, _ = self._css_for_theme(theme)
+                self._prune_cache()
             return {"ok": True, "theme": theme, "themes": self._user_list(),
                     "css": "/theme-css/%s.css" % css_hash, "warnings": res.get("warnings", []),
                     "note": "Imported theme '%s'." % theme["name"]}
@@ -1525,9 +1580,6 @@ class ThemeStore:
                 theme_text = out["theme.json"].decode("utf-8")
             except Exception:
                 return {"ok": False, "http_status": 400, "errors": [_err("bad_json", "theme.json must be UTF-8 JSON.")]}
-            if (len(theme_text.split('"format"')) > 2 or theme_text.count("bubba.theme") > 1):
-                return {"ok": False, "http_status": 400,
-                        "errors": [_err("two_themes", "The zip pack holds more than one theme.")]}
             assets = {k: v for k, v in out.items() if k != "theme.json"}
             return theme_text, assets
         finally:
@@ -1583,8 +1635,6 @@ class ThemeStore:
         if theme_text is None:
             return {"ok": False, "http_status": 400,
                     "errors": [_err("bad_pack", "The folder must hold theme.json at its top level.")]}
-        if theme_text.count("bubba.theme") > 1:
-            return {"ok": False, "http_status": 400, "errors": [_err("two_themes", "The pack holds more than one theme.")]}
         return theme_text, assets
 
     def upload_asset(self, body):
@@ -1681,6 +1731,7 @@ class ThemeStore:
                     return dict(res, http_status=400)
                 self._atomic_write(td / "theme.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
                 css_hash, _ = self._css_for_theme(theme)
+                self._prune_cache()
             return {"ok": True, "theme": theme,
                     "asset": {"id": aid, "kind": kind, "meta": meta,
                               "url": "/theme-assets/%s/%s" % (tid, aid)},
@@ -1693,20 +1744,67 @@ class ThemeStore:
                     "errors": [_err("upload_error", "The file could not be uploaded.")]}
 
     def _read_pack_folder(self, folder):
+        """Read a pack from a folder inside the themes folder only.
+
+        The path must be relative, must not climb with '..', must not hold a
+        symbolic link or junction, must resolve inside the themes folder, and
+        every file must stay inside the same folder. Browser folder import uses
+        the `files` map instead so a user can pick a folder on disk.
+        """
         try:
-            root = folder.resolve()
+            raw_path = str(folder)
         except Exception:
             return {"ok": False, "http_status": 400, "errors": [_err("bad_folder", "The folder path is not valid.")]}
+        if "\\" in raw_path or raw_path.startswith("/") or re.match(r"^[A-Za-z]:", raw_path):
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("bad_folder", "Folder import only accepts a relative folder path inside the themes folder. Pick the folder in the browser instead.")]}
+        parts = [seg for seg in raw_path.replace("\\", "/").split("/") if seg != ""]
+        if not parts or any(seg == ".." for seg in parts):
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("bad_folder", "Folder path must not climb out of the themes folder.")]}
+        try:
+            base_res = self.base.resolve()
+        except Exception:
+            return {"ok": False, "http_status": 400, "errors": [_err("bad_folder", "The themes folder is not valid.")]}
+        cur = base_res
+        for seg in parts:
+            cur = cur / seg
+            try:
+                if cur.is_symlink() or (hasattr(cur, "is_junction") and cur.is_junction()):
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("bad_pack", "A folder import cannot follow a symbolic link.")]}
+            except Exception:
+                return {"ok": False, "http_status": 400, "errors": [_err("bad_folder", "The folder path is not valid.")]}
+        try:
+            root = (base_res / Path(*parts)).resolve()
+            root.relative_to(base_res)
+        except Exception:
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("bad_folder", "That folder is outside the themes folder.")]}
+        if root == base_res:
+            return {"ok": False, "http_status": 400,
+                    "errors": [_err("bad_folder", "Pick a pack folder inside the themes folder.")]}
         if not root.is_dir():
             return {"ok": False, "http_status": 400, "errors": [_err("bad_folder", "The theme folder was not found.")]}
         files = []
         try:
             for p in sorted(root.rglob("*")):
-                if p.is_symlink():
+                if p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction()):
                     return {"ok": False, "http_status": 400, "errors": [_err("bad_pack", "A pack cannot hold symbolic links.")]}
+                try:
+                    rp = p.resolve()
+                    rp.relative_to(root)
+                except Exception:
+                    return {"ok": False, "http_status": 400,
+                            "errors": [_err("bad_folder", "A file in the pack is outside the pack folder.")]}
+                q = p.parent
+                while q != root and q != q.parent:
+                    if q.is_symlink() or (hasattr(q, "is_junction") and q.is_junction()):
+                        return {"ok": False, "http_status": 400, "errors": [_err("bad_pack", "A pack cannot hold symbolic links.")]}
+                    q = q.parent
                 if p.is_dir():
                     continue
-                rel = p.relative_to(root).as_posix()
+                rel = rp.relative_to(root).as_posix()
                 files.append((rel, p))
         except Exception:
             return {"ok": False, "http_status": 400, "errors": [_err("bad_folder", "The theme folder could not be read.")]}
@@ -1753,6 +1851,34 @@ class ThemeStore:
         return theme_text, assets
 
     # ----- CSS cache and assets -----
+    def _prune_cache(self):
+        """Delete cached CSS files that no theme references any more."""
+        keep = set()
+        ids = set(BUILTIN_IDS)
+        try:
+            ids |= {p.name for p in self.base.iterdir()
+                    if p.is_dir() and p.name != "cache" and ID_RE.match(p.name)}
+        except Exception:
+            pass
+        for tid in ids:
+            theme, err = self._load(tid)
+            if err or not theme:
+                continue
+            try:
+                css = build_css(theme).encode("utf-8")
+                keep.add(hashlib.sha256(css).hexdigest() + ".css")
+            except Exception:
+                pass
+        try:
+            for p in sorted(self.cache.iterdir()):
+                if p.is_file() and re.match(r"^[0-9a-f]{64}\.css$", p.name) and p.name not in keep:
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     def _css_for_theme(self, theme):
         css = build_css(theme).encode("utf-8")
         digest = hashlib.sha256(css).hexdigest()
@@ -1841,10 +1967,11 @@ class ThemeStore:
     def head_link(self):
         try:
             info = self.active_css()
-            return {'href': info["href"], 'id': info["id"], 'hash': info["hash"]}
+            return {'href': info["href"], 'id': info["id"], 'hash': info["hash"],
+                    'mode': self.get_active_mode()}
         except Exception:
             try:
                 info = self.css_for("system")
-                return {'href': info["href"], 'id': "system", 'hash': info["hash"]}
+                return {'href': info["href"], 'id': "system", 'hash': info["hash"], 'mode': "system"}
             except Exception:
                 return None

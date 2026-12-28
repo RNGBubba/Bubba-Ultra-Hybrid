@@ -52,7 +52,7 @@ TEST_CONFIG = TEST_DIR / "config"
 PROJECTS = TEST_DIR / "projects"
 REAL_DATA = ROOT / "website" / "data"
 FAKE_SERVER = ROOT / "scripts" / "mcp_fake_server.py"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 

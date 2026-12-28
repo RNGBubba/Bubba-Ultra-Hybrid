@@ -7186,7 +7186,7 @@ SAFE_CONTENT_TYPES = {
     ".ico": "image/x-icon",
     ".txt": "text/plain; charset=utf-8",
 }
-CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
        "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 # Pass 99b: coding write routes get the big streamed JSON body limit and a longer timeout.
 CODING_BIG_BODY_ROUTES = ("/api/coding/write", "/api/coding/memory")
@@ -7299,11 +7299,17 @@ def make_handler(service):
         def _send_index(self, path):
             raw = path.read_bytes().decode("utf-8")
             link = service.themes.head_link()
-            if link and "</head>" in raw:
-                tag = ('  <link rel="stylesheet" href="%s" data-theme-active="%s" data-theme-hash="%s">\n'
-                       % (link["href"], link["id"], link["hash"]))
-                if link["href"] not in raw:
-                    raw = raw.replace("</head>", tag + "</head>", 1)
+            if link:
+                # Server-rendered theme id and mode on <html> so the boot script
+                # can read them before the stylesheet link at the end of <head>.
+                raw = raw.replace('<html lang="en">',
+                                  '<html lang="en" data-theme-active="%s" data-theme-mode="%s">'
+                                  % (link["id"], link.get("mode", "system")), 1)
+                if "</head>" in raw:
+                    tag = ('  <link rel="stylesheet" href="%s" data-theme-active="%s" data-theme-mode="%s" data-theme-hash="%s">\n'
+                           % (link["href"], link["id"], link.get("mode", "system"), link["hash"]))
+                    if link["href"] not in raw:
+                        raw = raw.replace("</head>", tag + "</head>", 1)
             data = raw.encode("utf-8")
             self.send_response(200)
             self._headers("text/html; charset=utf-8", len(data), cache="no-cache")
@@ -7445,7 +7451,9 @@ def make_handler(service):
                     self._send_json(200, service.themes.list_themes(), action="themes")
                 elif path == "/api/themes/active":
                     info = service.themes.active_css()
-                    self._send_json(200, {"ok": True, "active": info["id"], "css": info["href"]},
+                    self._send_json(200, {"ok": True, "active": info["id"],
+                                           "mode": service.themes.get_active_mode(),
+                                           "css": info["href"]},
                                     action="themes_active")
                 elif path == "/api/themes/read":
                     q = parse_qs(query)

@@ -51,7 +51,7 @@ OUT_JSON = LOGS / "pass111-website-settings-v2-test.json"
 TEST_DIR = bp.TEMP / f"_website_settings_v2_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
 TEST_CONFIG = TEST_DIR / "config"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 ROLE_NAMES = ["Brain", "Code", "Reviewer", "QA", "Critic", "User Tester", "Security",
               "Vulnerability Checker", "Researcher", "Planner", "Docs Writer", "Data Analyst",
@@ -223,8 +223,25 @@ def main():
            and all(x in html for x in ("Undo", "Redo", "Upload WOFF2 font", "Import zip pack",
                                        "Import folder pack", "Export current theme as zip")))
         ck(checks, "theme_boot_handles_uploaded_theme",
-           "theme:" in boot_js and "bubba-theme-custom" in boot_js and "setProperty" in boot_js
+           "theme:" in boot_js and "data-theme-mode" in boot_js and "data-theme-active" in boot_js
+           and "getItem(CUSTOM_KEY)" not in boot_js and "theme.colors" not in boot_js
+           and "setProperty" not in boot_js
            and "load" not in boot_js and "DOMContentLoaded" not in boot_js)
+        ck(checks, "appearance_editor_page_image_upload_and_undo_safe",
+           all(x in editor_js for x in ("Image roles apply to all pages", "state.themeSaved = themeClone(res.theme)",
+                                        "themePushHistory();", "themeCleanPage", "theme-page-wallpaper",
+                                        "themeSetPageWallpaper", "if (kind === 'image' && state.themePage)"))
+           and "state.themeSaved.assets = themeClone(res.theme.assets)" not in editor_js
+           and "state.themeDraft.modes[state.themeMode][roleName] = res.asset.id" not in editor_js
+           and all(x in html for x in ('id="theme-page-wallpaper"', 'id="theme-page-wallpaper-label"')),
+           {"saved_assign": "state.themeSaved.assets = themeClone" in editor_js,
+            "old_role_line": "state.themeDraft.modes[state.themeMode][roleName] = res.asset.id" in editor_js,
+            "wallpaper_picker": "theme-page-wallpaper" in html})
+        ck(checks, "appearance_docs_do_not_claim_sliders",
+           "number box with a slider" not in (ROOT / "vault" / "60 Website" / "Themes.md").read_text(encoding="utf-8")
+           and "number box with a slider" not in (ROOT / "vault" / "60 Website" / "Trainer Website.md").read_text(encoding="utf-8")
+           and "number box plus slider" not in (ROOT / "GamePlan" / "132b-theme-editor.md").read_text(encoding="utf-8")
+           and "number boxes with sliders" not in (ROOT / "vault" / "60 Website" / "Trainer Website.md").read_text(encoding="utf-8"))
 
         # ---------- page model covers every config key ----------
         rows_by_id = {}
@@ -413,6 +430,23 @@ def main():
            st_dl == 200 and not any(t.get("id") == tid for t in (tl2.get("themes") or []))
            and not (TEST_DATA / "themes" / tid).exists(),
            {"status": st_dl, "left": tl2.get("themes")})
+
+        # Pass 132c: folder import escape refused and active theme mode saved with the theme
+        st_fesc, r_fesc = c.post("/api/themes/import", {"folder": str(TEST_DIR)})
+        st_fesc2, r_fesc2 = c.post("/api/themes/import", {"folder": "../escape"})
+        st_msv, r_msv = c.post("/api/themes/save", {"theme": GOOD_THEME})
+        st_mact, r_mact = c.post("/api/themes/active", {"id": "warm-desk", "mode": "dark"})
+        st_mh, mh, _h_mh = c.req("GET", "/")
+        mh = mh.decode("utf-8") if isinstance(mh, bytes) else mh
+        ck(checks, "folder_import_escape_refused_and_mode_head",
+           st_fesc == 400 and r_fesc.get("ok") is False
+           and st_fesc2 == 400 and r_fesc2.get("ok") is False
+           and st_msv == 200 and st_mact == 200 and r_mact.get("mode") == "dark"
+           and '<html lang="en" data-theme-active="warm-desk" data-theme-mode="dark">' in mh,
+           {"abs": [st_fesc, r_fesc.get("errors") if isinstance(r_fesc, dict) else None],
+            "dotdot": st_fesc2, "active": [st_mact, r_mact.get("mode")]})
+        c.post("/api/themes/active", {"id": "system", "mode": "system"})
+        c.post("/api/themes/delete", {"id": "warm-desk"})
 
         # ---------- agent roles and templates ----------
         st_g, agents_res, _ = c.req("GET", "/api/agents")

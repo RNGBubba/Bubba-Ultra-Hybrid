@@ -51,7 +51,7 @@ OUT_TXT = LOGS / "pass132a-website-theme-v2-test.txt"
 OUT_JSON = LOGS / "pass132a-website-theme-v2-test.json"
 TEST_DIR = bp.TEMP / f"_website_theme_v2_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=")
@@ -454,17 +454,91 @@ def main():
            and imp_theme.get("name") == exported_theme.get("name")
            and imp_theme.get("id") == dup_id and imp_theme.get("builtin") is False,
            {"export": st_ex, "delete": st_del1, "import": st_imp, "import_error": imp.get("errors")})
-        # folder import
-        pack_dir = TEST_DIR / "pack_folder"
+        # folder import: only a relative folder inside the themes folder is allowed
+        pack_dir = TEST_DATA / "themes" / ".importsrc" / "pack"
         (pack_dir / "assets").mkdir(parents=True, exist_ok=True)
         (pack_dir / "theme.json").write_text(json.dumps(exported_theme), encoding="utf-8")
         st_del2, _ = c.post("/api/themes/delete", {"id": dup_id})
-        st_impf, impf = c.post("/api/themes/import", {"folder": str(pack_dir)})
+        st_impf, impf = c.post("/api/themes/import", {"folder": ".importsrc/pack"})
         ck(checks, "import_from_folder_validates_same",
            st_del2 == 200 and st_impf == 200 and impf.get("ok")
            and impf.get("theme", {}).get("id") == dup_id
            and impf["theme"]["modes"] == exported_theme["modes"],
            {"status": st_impf, "errors": impf.get("errors")})
+
+        # ---------- Pass 132c blocker: folder import cannot read outside themes ----------
+        outside_dir = TEST_DIR / "outside_pack"
+        (outside_dir / "assets").mkdir(parents=True, exist_ok=True)
+        outside_theme = base_theme("outsidepack", "Outside Pack")
+        (outside_dir / "theme.json").write_text(json.dumps(outside_theme), encoding="utf-8")
+        escape = {}
+        st_ea, r_ea = c.post("/api/themes/import", {"folder": str(outside_dir)})
+        escape["absolute"] = {"status": st_ea, "ok": r_ea.get("ok") if isinstance(r_ea, dict) else None,
+                             "code": ((r_ea.get("errors") or [{}])[0].get("code") if isinstance(r_ea, dict) else None)}
+        st_ed, r_ed = c.post("/api/themes/import", {"folder": "../outside_pack"})
+        escape["dotdot"] = {"status": st_ed, "ok": r_ed.get("ok") if isinstance(r_ed, dict) else None}
+        st_ed2, r_ed2 = c.post("/api/themes/import", {"folder": ".importsrc/../../outside_pack"})
+        escape["inner_dotdot"] = {"status": st_ed2, "ok": r_ed2.get("ok") if isinstance(r_ed2, dict) else None}
+        st_eb, r_eb = c.post("/api/themes/import", {"folder": str(TEST_DATA / "themes" / ".importsrc" / "pack")})
+        escape["absolute_inside"] = {"status": st_eb, "ok": r_eb.get("ok") if isinstance(r_eb, dict) else None}
+        # symlink / junction that points outside the themes folder
+        link_dir = TEST_DATA / "themes" / ".linkpack"
+        junction_made = False
+        try:
+            if os.name == "nt":
+                rr = __import__("subprocess").run(
+                    ["cmd", "/c", "mklink", "/J", str(link_dir), str(outside_dir)],
+                    capture_output=True, text=True, timeout=20)
+                junction_made = rr.returncode == 0 and link_dir.exists()
+            else:
+                os.symlink(str(outside_dir), str(link_dir), target_is_directory=True)
+                junction_made = True
+        except Exception:
+            junction_made = False
+        if junction_made:
+            st_es, r_es = c.post("/api/themes/import", {"folder": ".linkpack"})
+            escape["symlink_folder"] = {"status": st_es, "ok": r_es.get("ok") if isinstance(r_es, dict) else None,
+                                       "code": ((r_es.get("errors") or [{}])[0].get("code") if isinstance(r_es, dict) else None)}
+            try:
+                os.rmdir(str(link_dir))
+            except Exception:
+                pass
+        # symlink / junction inside a pack folder
+        sympack = TEST_DATA / "themes" / ".sympack"
+        (sympack / "assets").mkdir(parents=True, exist_ok=True)
+        (sympack / "theme.json").write_text(json.dumps(base_theme("sympack", "Sym Pack")), encoding="utf-8")
+        inner_link = sympack / "assets" / "linked"
+        inner_made = False
+        try:
+            if os.name == "nt":
+                rr2 = __import__("subprocess").run(
+                    ["cmd", "/c", "mklink", "/J", str(inner_link), str(outside_dir)],
+                    capture_output=True, text=True, timeout=20)
+                inner_made = rr2.returncode == 0 and inner_link.exists()
+            else:
+                os.symlink(str(outside_dir), str(inner_link), target_is_directory=True)
+                inner_made = True
+        except Exception:
+            inner_made = False
+        if inner_made:
+            st_ei, r_ei = c.post("/api/themes/import", {"folder": ".sympack"})
+            escape["symlink_inside"] = {"status": st_ei, "ok": r_ei.get("ok") if isinstance(r_ei, dict) else None,
+                                       "code": ((r_ei.get("errors") or [{}])[0].get("code") if isinstance(r_ei, dict) else None)}
+            try:
+                os.rmdir(str(inner_link))
+            except Exception:
+                pass
+        ck(checks, "folder_import_refuses_escape_and_symlinks",
+           escape.get("absolute", {}).get("status") == 400
+           and escape.get("dotdot", {}).get("status") == 400
+           and escape.get("inner_dotdot", {}).get("status") == 400
+           and escape.get("absolute_inside", {}).get("status") == 400
+           and junction_made and inner_made
+           and escape.get("symlink_folder", {}).get("status") == 400
+           and escape.get("symlink_inside", {}).get("status") == 400
+           and (TEST_DATA / "themes" / "outsidepack").exists() is False
+           and not (TEST_DATA / "themes" / "sympack").exists(),
+           {"escape": escape, "junction_made": junction_made, "inner_made": inner_made})
 
         # delete removes assets
         asset_theme = base_theme("withasset", "With Asset")
@@ -654,6 +728,123 @@ def main():
             fm_hostile[label] = {"status": st_x, "ok": r_x.get("ok") if isinstance(r_x, dict) else None}
         ck(checks, "import_files_map_hostile_typed_4xx",
            all(v["status"] == 400 and v["ok"] is False for v in fm_hostile.values()), fm_hostile)
+
+        # ---------- Pass 132c majors: contrast, quota, two-theme text, cache, seed, active mode ----------
+        builtin_pair_bad = {}
+        for bid in ts.BUILTIN_IDS:
+            btheme = store.read(bid)["theme"]
+            bres = ts.validate_theme(btheme)
+            if not bres.get("ok"):
+                builtin_pair_bad[bid] = [e.get("message") for e in bres.get("errors", [])][:3]
+        topbar_bad = base_theme("topbarbad", "Topbar Bad")
+        topbar_bad["modes"]["light"]["bg.topbar"] = "#111111"
+        st_tb, r_tb = c.post("/api/themes/validate", {"theme": topbar_bad})
+        tb_errs = r_tb.get("errors") or []
+        topbar_pair = any(e.get("role") == "text.primary" and e.get("on") == "bg.topbar"
+                          and e.get("code") == "contrast" for e in tb_errs)
+        sel_bad = base_theme("selbad", "Selected Bad")
+        sel_bad["modes"]["light"]["bg.selected"] = "#111111"
+        st_sb, r_sb = c.post("/api/themes/validate", {"theme": sel_bad})
+        sb_errs = r_sb.get("errors") or []
+        sel_pair = any(e.get("role") == "text.primary" and e.get("on") == "bg.selected"
+                       and e.get("code") == "contrast" for e in sb_errs)
+        ck(checks, "contrast_covers_topbar_and_selected_rows",
+           not builtin_pair_bad and st_tb == 400 and topbar_pair and st_sb == 400 and sel_pair,
+           {"builtins": builtin_pair_bad, "topbar_errors": tb_errs[:3], "selected_errors": sb_errs[:3]})
+
+        # duplicate counts copied assets against the quota and leaves no partial folder
+        qsrc = base_theme("quotasrc", "Quota Src")
+        qsrc["assets"] = {"pic": asset_meta("pic", "image", PNG_1X1)}
+        qsrc["modes"]["light"]["image.logoAsset"] = "pic"
+        qsrc["modes"]["dark"]["image.logoAsset"] = "pic"
+        z_q = make_zip([("theme.json", json.dumps(qsrc)), ("assets/pic.png", PNG_1X1)])
+        st_qi, r_qi = c.post("/api/themes/import", {"zip_b64": b64(z_q)})
+        before_folders = {p.name for p in (TEST_DATA / "themes").iterdir() if p.is_dir()}
+        orig_cap = ts.QUOTA_MAX
+        try:
+            ts.QUOTA_MAX = store._quota_used()
+            st_dq, r_dq = c.post("/api/themes/duplicate", {"id": "quotasrc", "name": "Quota Copy"})
+            st_sq, r_sq = c.post("/api/themes/save", {"id": "quotasrc", "theme": dict(qsrc, name="Quota Src 2")})
+            st_uq, r_uq = c.post("/api/themes/upload-asset", {"id": "quotasrc", "kind": "image",
+                                                              "name": "more.png", "data_b64": b64(PNG_1X1)})
+            z_q2 = make_zip([("theme.json", json.dumps(base_theme("quotaimport", "Quota Import")))])
+            st_iq, r_iq = c.post("/api/themes/import", {"zip_b64": b64(z_q2)})
+        finally:
+            ts.QUOTA_MAX = orig_cap
+        after_folders = {p.name for p in (TEST_DATA / "themes").iterdir() if p.is_dir()}
+        dup_src_assets = sorted(p.name for p in (TEST_DATA / "themes" / "quotasrc" / "assets").iterdir())
+        ck(checks, "quota_refuses_duplicate_save_upload_import",
+           st_qi == 200 and st_dq == 413 and r_dq.get("ok") is False
+           and any(e.get("code") == "quota" for e in r_dq.get("errors", []))
+           and "before duplicating" in ((r_dq.get("errors") or [{}])[0].get("message", ""))
+           and after_folders == before_folders
+           and st_sq == 413 and any(e.get("code") == "quota" for e in r_sq.get("errors", []))
+           and st_uq == 413 and any(e.get("code") == "quota" for e in r_uq.get("errors", []))
+           and dup_src_assets == ["pic.png"]
+           and st_iq == 413 and any(e.get("code") == "quota" for e in r_iq.get("errors", [])),
+           {"import": st_qi, "duplicate": [st_dq, r_dq.get("errors")], "save": st_sq,
+            "upload": st_uq, "import_quota": st_iq,
+            "new_folders": sorted(after_folders - before_folders), "assets": dup_src_assets})
+
+        # a description that mentions the format name is not a second theme
+        desc_theme = base_theme("desccheck", "Desc Check")
+        desc_theme["description"] = "Notes about the bubba.theme format for my desk."
+        st_dc, r_dc = c.post("/api/themes/import", {"files": {
+            "theme.json": b64(json.dumps(desc_theme).encode("utf-8"))}})
+        ck(checks, "two_theme_check_ignores_description_text",
+           st_dc == 200 and r_dc.get("ok") is True
+           and (r_dc.get("theme") or {}).get("description", "").startswith("Notes about the bubba.theme"),
+           {"status": st_dc, "errors": r_dc.get("errors") if isinstance(r_dc, dict) else r_dc})
+
+        # cache files are pruned on save and delete
+        ct = base_theme("cachetest", "Cache Test")
+        ct["modes"]["light"]["text.primary"] = "#15140f"
+        ct["modes"]["dark"]["text.primary"] = "#f1ebdd"
+        st_c1, r_c1 = c.post("/api/themes/save", {"theme": ct})
+        h1 = str((r_c1.get("css") or "")).rsplit("/", 1)[-1].replace(".css", "")
+        ct["modes"]["light"]["text.primary"] = "#111111"
+        st_c2, r_c2 = c.post("/api/themes/save", {"theme": ct})
+        h2 = str((r_c2.get("css") or "")).rsplit("/", 1)[-1].replace(".css", "")
+        cache_dir = TEST_DATA / "themes" / "cache"
+        old_after_save = (cache_dir / (h1 + ".css")).is_file() if h1 else True
+        new_after_save = (cache_dir / (h2 + ".css")).is_file() if h2 else False
+        st_cd, _ = c.post("/api/themes/delete", {"id": "cachetest"})
+        new_after_delete = (cache_dir / (h2 + ".css")).is_file() if h2 else True
+        ck(checks, "css_cache_pruned_on_save_and_delete",
+           st_c1 == 200 and st_c2 == 200 and st_cd == 200 and h1 and h2 and h1 != h2
+           and not old_after_save and new_after_save and not new_after_delete,
+           {"h1": h1, "h2": h2, "old_after_save": old_after_save,
+            "new_after_save": new_after_save, "new_after_delete": new_after_delete})
+
+        # startup seed leaves an existing user theme untouched
+        upload_json = TEST_DATA / "themes" / "uploadtest" / "theme.json"
+        upload_before = upload_json.read_bytes() if upload_json.is_file() else b""
+        store2 = ts.ThemeStore(TEST_DATA, log=log)
+        upload_after = upload_json.read_bytes() if upload_json.is_file() else b""
+        st_list2, list2, _ = c.req("GET", "/api/themes")
+        ck(checks, "startup_seed_preserves_existing_user_theme",
+           bool(upload_before) and upload_before == upload_after
+           and store2.read("uploadtest").get("ok") is True
+           and st_list2 == 200 and any(t.get("id") == "uploadtest" for t in (list2.get("themes") or [])),
+           {"before_len": len(upload_before), "after_len": len(upload_after)})
+
+        # active theme mode is saved and rendered into the page head for a fresh browser
+        st_m, r_m = c.post("/api/themes/active", {"id": "uploadtest", "mode": "dark"})
+        st_ma, ma, _ = c.req("GET", "/api/themes/active")
+        st_mh, mh, _ = c.req("GET", "/")
+        mh = mh.decode("utf-8") if isinstance(mh, bytes) else mh
+        st_mbad, r_mbad = c.post("/api/themes/active", {"id": "uploadtest", "mode": "purple"})
+        html_attr = '<html lang="en" data-theme-active="uploadtest" data-theme-mode="dark">' in mh
+        link_attr = re.search(r'<link rel="stylesheet" href="/theme-css/[0-9a-f]{64}\.css" data-theme-active="uploadtest" data-theme-mode="dark"', mh) is not None
+        st_m2, r_m2 = c.post("/api/themes/active", {"id": "system", "mode": "system"})
+        ck(checks, "active_theme_mode_saved_and_in_page_head",
+           st_m == 200 and r_m.get("mode") == "dark"
+           and st_ma == 200 and ma.get("mode") == "dark"
+           and html_attr and link_attr
+           and st_mbad == 400 and r_mbad.get("ok") is False
+           and st_m2 == 200 and r_m2.get("ok") is True,
+           {"active": st_m, "mode": r_m.get("mode"), "html_attr": html_attr,
+            "link_attr": link_attr, "bad": st_mbad})
 
         res["pass"] = bool(checks) and all(v is True for v in checks.values())
         log("checks: " + json.dumps(checks))

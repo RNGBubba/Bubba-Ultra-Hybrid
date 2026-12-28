@@ -49,7 +49,7 @@ TEST_DIR = bp.TEMP / f"_website_usage_test_{os.getpid()}"
 TEST_DATA = TEST_DIR / "data"
 TEST_PROJECTS = TEST_DIR / "projects"
 PARENT = TEST_PROJECTS / f"usage-{os.getpid()}"
-CSP_EXPECTED = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
                 "script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
