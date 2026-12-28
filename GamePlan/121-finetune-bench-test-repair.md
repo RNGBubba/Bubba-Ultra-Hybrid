@@ -85,7 +85,7 @@ The 15 failing checks and why:
 
 - `phase2_vault_check.py`: PASS after the history wording fix (0 unresolved wikilinks, 0 missing log refs).
 - Matching vault notes: `vault/60 Website/Fine-tuner and Benchmarks.md` and `vault/70 Tests and benchmarks/Benchmarks.md` have the pass 121 section.
-- Commit: `COMMIT_HASH_PENDING` (`121: repair finetune bench test`), local only, not pushed.
+- Commit: `e308dc6a138e01985be10ee399b265d5b6f913b1` (`121: repair finetune bench test`), local only, not pushed.
 
 ## Limits
 
