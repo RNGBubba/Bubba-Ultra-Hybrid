@@ -1,8 +1,8 @@
 """Agent CLIs signed in on this computer ("Signed in on this Mac").
 
 Runs each CLI's own status command, all at once, each with its own
-deadline: `codex login status`, `claude auth status`, `agy login --status`.
-Same boundary as the Cloud plan A provider (providers/chatgpt.py):
+deadline: `planacli login status`, `planb auth status`, `agy login --status`.
+Same boundary as the Cloud plan A provider (providers/plana.py):
 
 - The CLI is found in the usual install folders, then absolute PATH folders
   (never empty, relative or current-folder entries), and run only if
@@ -12,7 +12,7 @@ Same boundary as the Cloud plan A provider (providers/chatgpt.py):
   tokens; the CLI keeps its own state. The output is reduced to a category and
   dropped (it can hold an email address or a masked key).
 
-Only a Cloud plan A sign-in can be used as a model today (`chatgpt:`). the model vendor's
+Only a Cloud plan A sign-in can be used as a model today (`plana:`). the model vendor's
 terms do not let other apps route requests through a Cloud plan B Free, Pro, Max or
 Ultra plan, so a signed-in Cloud plan B CLI leads to an the model vendor API key instead.
 There is no Antigravity route yet. Kept in step with
@@ -20,6 +20,8 @@ app/Sources/FreeDiveCore/AgentAccounts.swift.
 """
 
 from __future__ import annotations
+
+from ._neutral import PLAN_A_BIN, PLAN_A_TAG, PLAN_B_BIN, PLAN_B_ENV_CONFIG
 
 from freedive._proc import HIDDEN
 import json
@@ -31,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .providers import chatgpt
+from .providers import plana
 
 TIMEOUT = 5.0  # seconds per status command
 LIMIT = 64 * 1024  # bytes of output read, at most
@@ -46,18 +48,18 @@ SIGNED_IN, API_KEY_ONLY, SIGNED_OUT, UNKNOWN, TIMED_OUT, MISSING = (
 )
 
 
-def _classify_codex(code: int, text: str) -> str:
+def _classify_planacli(code: int, text: str) -> str:
     t = text.lower()
     if code != 0 or "not logged in" in t:
         return SIGNED_OUT
-    if "chatgpt" in t:
+    if PLAN_A_TAG in t:
         return SIGNED_IN
     if "api key" in t:
         return API_KEY_ONLY
     return UNKNOWN
 
 
-def _classify_claude(code: int, text: str) -> str:
+def _classify_planb(code: int, text: str) -> str:
     if code != 0:
         return SIGNED_OUT
     start, end = text.find("{"), text.rfind("}")
@@ -86,14 +88,14 @@ class AgentCLI:
 
 
 CLIS = (
-    AgentCLI("codex", "codex", ("login", "status"), "Cloud plan A", "provider chatgpt: (no API key)", _classify_codex),
+    AgentCLI("planacli", PLAN_A_BIN, ("login", "status"), "Cloud plan A", "provider plana: (no API key)", _classify_planacli),
     AgentCLI(
-        "claude",
-        "claude",
+        "planb",
+        PLAN_B_BIN,
         ("auth", "status"),
         "Cloud plan B",
-        "provider claude-code: (your own Cloud plan B CLI; check the model vendor's terms for your plan)",
-        _classify_claude,
+        "provider planb-code: (your own Cloud plan B CLI; check the model vendor's terms for your plan)",
+        _classify_planb,
     ),
     AgentCLI(
         "antigravity",
@@ -105,26 +107,26 @@ CLIS = (
     ),
 )
 
-_CONFIG_VARS = ("CLAUDE_CONFIG_DIR",)  # where a CLI keeps its own settings; never a key
+_CONFIG_VARS = (PLAN_B_ENV_CONFIG,)  # where a CLI keeps its own settings; never a key
 
 
 def find(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
     """Absolute path to a trusted `cli.binary`, or None. Looks only; never installs."""
-    if chatgpt.ownership_issue():
+    if plana.ownership_issue():
         return None
     env = os.environ if env is None else env
-    if cli.id == "codex":
-        return chatgpt.find_codex(None, env=env, home=home)
-    if cli.id == "claude":
-        from .providers.claude_code import find_claude
+    if cli.id == "planacli":
+        return plana.find_planacli(None, env=env, home=home)
+    if cli.id == "planb":
+        from .providers.planb_code import find_planb
 
-        return find_claude(env=env, home=home)
+        return find_planb(env=env, home=home)
     seen: set[str] = set()
-    for folder in [*chatgpt._candidate_dirs(home or Path.home()), *chatgpt._path_dirs(env)]:
-        if folder in seen or not chatgpt._safe_owner(Path(folder)):
+    for folder in [*plana._candidate_dirs(home or Path.home()), *plana._path_dirs(env)]:
+        if folder in seen or not plana._safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = chatgpt.trusted_executable(os.path.join(folder, chatgpt.exe_name(cli.binary)))
+        found = plana.trusted_executable(os.path.join(folder, plana.exe_name(cli.binary)))
         if found:
             return found
     return None
@@ -172,7 +174,7 @@ def check(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = 
     exe = find(cli, env, home)
     if not exe:
         return MISSING
-    child = chatgpt.child_env(exe, env, home)
+    child = plana.child_env(exe, env, home)
     child.update({k: env[k] for k in _CONFIG_VARS if k in env})
     r = run_status([exe, *cli.args], child, str(home), timeout)
     if r is None:

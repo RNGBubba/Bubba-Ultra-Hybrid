@@ -28,7 +28,7 @@ foreach ($lnk in (Join-Path ([Environment]::GetFolderPath("Programs")) "FreeDive
 }
 
 if (-not $KeepKeys) {
-  foreach ($k in "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY") {
+  foreach ($k in "OPENROUTER_API_KEY", "CLOUDA_API_KEY", "CLOUDB_API_KEY", "GEMINI_API_KEY") {
     cmdkey /delete:"FreeDive/$k" 2>$null | Out-Null
   }
   Write-Host "chaves do FreeDive apagadas do Gerenciador de Credenciais"

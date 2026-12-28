@@ -45,7 +45,7 @@ def ensure_dpi_aware() -> None:
 
 
 # ---------------------------------------------------------------- file trust
-# The Windows half of providers/chatgpt.py's `_safe_owner`: a file or folder
+# The Windows half of providers/plana.py's `_safe_owner`: a file or folder
 # is trusted when it is owned by this user, Administrators, SYSTEM or
 # TrustedInstaller, and no one else may change it (no allow ACE with a write,
 # delete, permission or owner right for any other SID). A missing or null DACL

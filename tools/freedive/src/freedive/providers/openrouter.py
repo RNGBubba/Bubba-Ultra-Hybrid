@@ -6,10 +6,10 @@ from __future__ import annotations
 from typing import Sequence
 
 from .base import Frame, Message, ProviderError
-from .openai_compatible import OpenAICompatibleProvider
+from .clouda_compatible import CloudACompatibleProvider
 
 
-class OpenRouterProvider(OpenAICompatibleProvider):
+class OpenRouterProvider(CloudACompatibleProvider):
     vendor = "openrouter"
 
     def headers(self) -> dict[str, str]:

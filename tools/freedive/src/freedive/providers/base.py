@@ -70,7 +70,7 @@ class StreamTiming:
 
 @runtime_checkable
 class Provider(Protocol):
-    name: str  # "openai:gpt-6.1-terra"
+    name: str  # "clouda:gpt-6.1-terra"
     supports_images: bool
     supports_audio_in: bool
 

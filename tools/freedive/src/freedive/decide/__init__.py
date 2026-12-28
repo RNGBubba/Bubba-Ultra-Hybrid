@@ -2,7 +2,7 @@
 
 Specs:
   local                          offline heuristics (default, no network)
-  openai:gpt-6-luna              the cloud API vendor Decisions API
+  clouda:gpt-6-luna              the cloud API vendor Decisions API
   structured:<provider spec>     JSON answers from any provider, e.g.
                                  structured:openrouter:google/gemini-2.5-flash
   jev[:<model>]                  TypeSafe Jev (optional)
@@ -27,9 +27,9 @@ DECIDERS: dict[str, str] = {
     "heuristic": "local",
     "none": "local",
     "fake": "fake",
-    "openai": "openai_decisions",
-    "openai-decisions": "openai_decisions",
-    "decisions": "openai_decisions",
+    "clouda": "clouda_decisions",
+    "clouda-decisions": "clouda_decisions",
+    "decisions": "clouda_decisions",
     "structured": "structured",
     "jev": "jev",
     "typesafe": "jev",

@@ -25,12 +25,12 @@ from __future__ import annotations
 import base64
 
 from ..types import Frame
-from .openai import OpenAIRealtimeBackend
+from .clouda import CloudARealtimeBackend
 
 DEFAULT_BASE_URL = "https://dashscope-intl.aliyuncs.com/api-ws/v1"
 
 
-class QwenOmniBackend(OpenAIRealtimeBackend):
+class QwenOmniBackend(CloudARealtimeBackend):
     max_fps = 1.0
     audio_rate = 16_000
     prefers_crops = False

@@ -1,17 +1,17 @@
-"""Cloud plan B CLI provider: plans through the user's own signed-in `claude` CLI.
+"""Cloud plan B CLI provider: plans through the user's own signed-in `planb` CLI.
 
-`claude-code:` (or `claude-code:sonnet`, `claude-code:haiku`, a full model
+`planb-code:` (or `planb-code:sonnet`, `planb-code:haiku`, a full model
 id) runs the Cloud plan B CLI the user installed and signed in with, in
 headless print mode, once per planner turn. The user's own CLI, account and
 plan; FreeDive never reads, copies or forwards its credentials.
 
-Boundary, as for the Cloud plan A CLI provider (providers/chatgpt.py):
+Boundary, as for the Cloud plan A CLI provider (providers/plana.py):
 
-- `claude` is found in the usual install folders, then absolute PATH folders,
-  and only run when `chatgpt.trusted_executable` passes (POSIX modes, or the
+- `planb` is found in the usual install folders, then absolute PATH folders,
+  and only run when `plana.trusted_executable` passes (POSIX modes, or the
   owner and ACL check in freedive._win32 on Windows). An explicit
-  FREEDIVE_CLAUDE_BIN must be an absolute path to a trusted executable.
-- It runs with a trimmed environment (`chatgpt.child_env`: no API keys, so the
+  FREEDIVE_PLANB_BIN must be an absolute path to a trusted executable.
+- It runs with a trimmed environment (`plana.child_env`: no API keys, so the
   CLI's own sign-in is used) and an empty working folder.
 - Locked down: no built-in tools (`--tools ""`), no MCP servers
   (`--strict-mcp-config` with none given), no user or project settings and so
@@ -25,6 +25,8 @@ Whether a plan may be used this way is between the user and the model vendor's t
 
 from __future__ import annotations
 
+from .._neutral import PLAN_B_BIN, PLAN_B_ENV_CONFIG
+
 from freedive._proc import HIDDEN
 import asyncio
 import atexit
@@ -36,35 +38,35 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Sequence
 
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
-from . import chatgpt
+from . import plana
 
-SIGN_IN_HINT = "Run `claude` in a terminal and sign in (or `claude auth login`)."
+SIGN_IN_HINT = f"Run `{PLAN_B_BIN}` in a terminal and sign in (or `{PLAN_B_BIN} auth login`)."
 INSTALL_HINT = (
     "FreeDive could not find a trusted Cloud plan B CLI. Install it yourself (see the provider download page), "
-    "sign in, or set FREEDIVE_CLAUDE_BIN to its absolute path."
+    "sign in, or set FREEDIVE_PLANB_BIN to its absolute path."
 )
-_CONFIG_VARS = ("CLAUDE_CONFIG_DIR",)  # where the CLI keeps its own settings; never a key
+_CONFIG_VARS = (PLAN_B_ENV_CONFIG,)  # where the CLI keeps its own settings; never a key
 # A CLI started ahead of the next turn, waiting on stdin: about 0.7 s less per
 # turn (the CLI's own start). Used only for the same prompt, loop and settings,
 # and while fresh; it ends by itself when its stdin closes.
 SPARE_MAX_AGE_S = 300.0
 
 
-def find_claude(env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
-    """Absolute path to a trusted `claude`, or None. Looks only; never installs."""
-    if chatgpt.ownership_issue():
+def find_planb(env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
+    """Absolute path to a trusted `planb`, or None. Looks only; never installs."""
+    if plana.ownership_issue():
         return None
     env = os.environ if env is None else env
-    explicit = (env.get("FREEDIVE_CLAUDE_BIN") or "").strip()
+    explicit = (env.get("FREEDIVE_PLANB_BIN") or "").strip()
     if explicit:
         p = os.path.expanduser(explicit)
-        return chatgpt.trusted_executable(p) if os.path.isabs(p) else None
+        return plana.trusted_executable(p) if os.path.isabs(p) else None
     seen: set[str] = set()
-    for folder in [*chatgpt._candidate_dirs(home or Path.home()), *chatgpt._path_dirs(env)]:
-        if folder in seen or not chatgpt._safe_owner(Path(folder)):
+    for folder in [*plana._candidate_dirs(home or Path.home()), *plana._path_dirs(env)]:
+        if folder in seen or not plana._safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = chatgpt.trusted_executable(os.path.join(folder, chatgpt.exe_name("claude")))
+        found = plana.trusted_executable(os.path.join(folder, plana.exe_name(PLAN_B_BIN)))
         if found:
             return found
     return None
@@ -73,10 +75,10 @@ def find_claude(env: dict[str, str] | None = None, home: Path | None = None) -> 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
-def argv(claude: str, model: str, system_file: str, effort: str = "") -> list[str]:
+def argv(planb: str, model: str, system_file: str, effort: str = "") -> list[str]:
     """The locked-down headless command line."""
     out = [
-        claude, "-p",
+        planb, "-p",
         "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages",
         "--tools", "",
@@ -113,12 +115,12 @@ class CloudPlanBCodeProvider:
     supports_audio_in = False
     coordinate_space = "pixels"
 
-    def __init__(self, model: str = "", *, claude_bin: str | None = None, workdir: str | None = None,
+    def __init__(self, model: str = "", *, planb_bin: str | None = None, workdir: str | None = None,
                  turn_timeout_s: float = 90.0, effort: str = "", prewarm: bool = True, thinking: bool = True):
         self.model = "" if model in ("", "default") else model
-        self.name = f"claude-code:{self.model or 'default'}"
-        self.claude_bin = claude_bin
-        self.workdir = workdir or tempfile.mkdtemp(prefix="freedive-claude-")
+        self.name = f"planb-code:{self.model or 'default'}"
+        self.planb_bin = planb_bin
+        self.workdir = workdir or tempfile.mkdtemp(prefix="freedive-planb-")
         self.turn_timeout_s = turn_timeout_s
         self.effort = effort if effort in EFFORTS else ""
         self.timing = StreamTiming()
@@ -128,20 +130,20 @@ class CloudPlanBCodeProvider:
         self.thinking = thinking
 
     def _key(self, system: str) -> tuple:
-        return (self.claude_bin, self.model, self.effort, self.thinking, self.workdir, system)
+        return (self.planb_bin, self.model, self.effort, self.thinking, self.workdir, system)
 
     async def _spawn(self, system: str):
         Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
         fd, system_file = tempfile.mkstemp(prefix="system-", suffix=".txt", dir=self.workdir)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(system)
-        env = chatgpt.child_env(self.claude_bin)
+        env = plana.child_env(self.planb_bin)
         env.update({k: os.environ[k] for k in _CONFIG_VARS if k in os.environ})
         if not self.thinking:
             env["MAX_THINKING_TOKENS"] = "0"
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv(self.claude_bin, self.model, system_file, self.effort),
+                *argv(self.planb_bin, self.model, system_file, self.effort),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 cwd=self.workdir, env=env, limit=8 << 20, **HIDDEN,
             )
@@ -198,8 +200,8 @@ class CloudPlanBCodeProvider:
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
         self.timing = StreamTiming()
-        if not self.claude_bin:
-            raise ProviderError(chatgpt.ownership_issue() or INSTALL_HINT)
+        if not self.planb_bin:
+            raise ProviderError(plana.ownership_issue() or INSTALL_HINT)
         system, msg = user_message(messages, images)
         taken = self._take_spare(system)
         proc, system_file = taken if taken else await self._spawn(system)
@@ -335,9 +337,9 @@ async def _reap(proc) -> None:
 
 def create(model: str, config: Any) -> CloudPlanBCodeProvider:
     data_dir = Path(getattr(config, "data_dir", "") or Path.home() / ".freedive").expanduser()
-    # Effort per planner turn: FREEDIVE_CLAUDE_EFFORT (low, medium, high, xhigh, max); unset = the CLI's default.
-    effort = (os.environ.get("FREEDIVE_CLAUDE_EFFORT") or "").strip().lower()
-    # FREEDIVE_CLAUDE_THINKING=off: no hidden extended thinking before each turn's commands.
-    thinking = (os.environ.get("FREEDIVE_CLAUDE_THINKING") or "on").strip().lower() != "off"
-    return CloudPlanBCodeProvider(model, claude_bin=find_claude(), workdir=str(data_dir / "claude-code-workdir"), effort=effort,
+    # Effort per planner turn: FREEDIVE_PLANB_EFFORT (low, medium, high, xhigh, max); unset = the CLI's default.
+    effort = (os.environ.get("FREEDIVE_PLANB_EFFORT") or "").strip().lower()
+    # FREEDIVE_PLANB_THINKING=off: no hidden extended thinking before each turn's commands.
+    thinking = (os.environ.get("FREEDIVE_PLANB_THINKING") or "on").strip().lower() != "off"
+    return CloudPlanBCodeProvider(model, planb_bin=find_planb(), workdir=str(data_dir / "planb-code-workdir"), effort=effort,
                               thinking=thinking)

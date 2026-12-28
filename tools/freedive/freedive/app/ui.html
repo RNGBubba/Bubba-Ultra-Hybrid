@@ -406,7 +406,7 @@ footer .model{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellip
  // First use: three steps that tick themselves off; gone after the first request (the empty screen goes).
  const startHTML = () => {
   const acc = id => ((S.providers || []).find(p => p.id === id) || {}).account || '';
-  const gpt = acc('chatgpt'), cl = acc('claude-code');
+  const gpt = acc('plana'), cl = acc('planb-code');
   const plan = gpt === L('conectado') || cl === L('conectado');
   const voice = S.voice && S.voice.ready;
   const step = (ok, n, title, text, btn) => `<li class="${ok ? 'ok' : ''}"><span class="n">${ok ? '✓' : n}</span><b>${title}</b><small>${text}${btn ? `<br>${btn}` : ''}</small></li>`;

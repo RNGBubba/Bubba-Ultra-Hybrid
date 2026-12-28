@@ -9,6 +9,8 @@ small and delete old image items so the 128K context does not fill up.
 
 from __future__ import annotations
 
+from .._neutral import CLOUD_A_URL
+
 import asyncio
 import base64
 import json
@@ -43,19 +45,19 @@ def usage_from(u: dict[str, Any]) -> Usage:
     return out
 
 
-class OpenAIRealtimeBackend:
+class CloudARealtimeBackend:
     max_fps = 0.5  # every image is a separate item billed on each reply
     audio_rate = 24_000
     prefers_crops = True
     keep_images = 2
-    vendor = "openai"
+    vendor = "clouda"
 
     def __init__(
         self,
         model: str = "gpt-realtime-2.1",
         *,
         api_key: str | None,
-        base_url: str = "https://api.openai.com/v1",
+        base_url: str = CLOUD_A_URL,
         silence_ms: int = 300,
         speak: bool = False,
         transcribe: str | None = "gpt-4o-mini-transcribe",
@@ -231,10 +233,10 @@ class OpenAIRealtimeBackend:
                 pass
 
 
-def create(model: str, config, **kw) -> OpenAIRealtimeBackend:
-    return OpenAIRealtimeBackend(
+def create(model: str, config, **kw) -> CloudARealtimeBackend:
+    return CloudARealtimeBackend(
         model or "gpt-realtime-2.1",
-        api_key=config.api_key("openai"),
-        base_url=config.base_url("openai") or "https://api.openai.com/v1",
+        api_key=config.api_key("clouda"),
+        base_url=config.base_url("clouda") or CLOUD_A_URL,
         **kw,
     )

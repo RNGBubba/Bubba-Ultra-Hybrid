@@ -1,21 +1,21 @@
 """Cloud plan A provider: plans through the user's own Cloud plan A CLI.
 
-`chatgpt:` runs the Cloud plan A CLI the user already installed and signed in with
-(`codex login`), in app-server mode over stdio (JSON-RPC, one JSON object per
+`plana:` runs the Cloud plan A CLI the user already installed and signed in with
+(`planacli login`), in app-server mode over stdio (JSON-RPC, one JSON object per
 line). People with a Cloud plan A can then run FreeDive without an API key.
 
 What FreeDive does and does not do here:
 
-- It finds `codex` in the usual install folders, then absolute PATH folders
+- It finds `planacli` in the usual install folders, then absolute PATH folders
   (never empty, relative or current-folder entries), or takes an absolute
-  `codex_bin` / FREEDIVE_CODEX_BIN. The file and its folder must be owned by
+  `planacli_bin` / FREEDIVE_PLANACLI_BIN. The file and its folder must be owned by
   root or the user and not writable by others. It never installs or downloads
   it, and every Cloud plan A CLI command runs with that one path, a trimmed environment
   (no API keys) and the home or an empty folder as working folder.
 - It never reads, copies or forwards the user's Cloud plan A CLI credentials. It only
   runs the CLI, which signs in by itself; sign-in state comes from the
   protocol's `account/read` (account type and plan, no token) or from
-  `codex login status`, whose output is classified and never printed.
+  `planacli login status`, whose output is classified and never printed.
 - Cloud plan A CLI runs locked down: the shell, apps, plugins, browser, computer use,
   image tools, sub-agents and web search are off, every configured MCP server
   is disabled for this process (the list must be read in full, and the running
@@ -34,6 +34,8 @@ One app-server process is shared per event loop and binary.
 """
 
 from __future__ import annotations
+
+from .._neutral import (PLAN_A_BIN, PLAN_A_CMD, PLAN_A_DOC, PLAN_A_EXE, PLAN_A_HOME_ENV, PLAN_A_PACKAGE_ARM, PLAN_A_PACKAGE_NODE_ARM, PLAN_A_PACKAGE_NODE_WIN, PLAN_A_PACKAGE_WIN, PLAN_A_TAG)
 
 from freedive._proc import HIDDEN
 import asyncio
@@ -120,10 +122,10 @@ _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 _V1_APPROVALS = {"execCommandApproval", "applyPatchApproval"}
 _V2_APPROVALS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
 
-SIGN_IN_HINT = "Run `codex login` in Terminal and choose Sign in with Cloud plan A."
+SIGN_IN_HINT = f"Run `{PLAN_A_BIN} login` in Terminal and choose Sign in with Cloud plan A."
 INSTALL_HINT = (
-    "FreeDive could not find a trusted Cloud plan A CLI. Install it yourself (see developers.openai.com/codex), "
-    "run `codex login`, or set codex_bin / FREEDIVE_CODEX_BIN to its absolute path."
+    f"FreeDive could not find a trusted Cloud plan A CLI. Install it yourself (see {PLAN_A_DOC}), "
+    f"run `{PLAN_A_BIN} login`, or set planacli_bin / FREEDIVE_PLANACLI_BIN to its absolute path."
 )
 
 
@@ -137,30 +139,30 @@ if WINDOWS:
     _SYSTEM_PATH = [os.path.join(_ROOT, "System32"), _ROOT, os.path.join(_ROOT, "System32", "Wbem")]
 else:
     _SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-# npm installs a codex.cmd shim; the native binary it starts lives in a
+# npm installs a planacli.cmd shim; the native binary it starts lives in a
 # per-platform package. Searched under every folder that holds a shim.
 _NPM_NATIVE = [
-    ("@openai/codex/node_modules/@openai/codex-win32-x64", "x86_64-pc-windows-msvc"),
-    ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc"),
-    ("@openai/codex/node_modules/@openai/codex-win32-arm64", "aarch64-pc-windows-msvc"),
-    ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc"),
+    (PLAN_A_PACKAGE_NODE_WIN, "x86_64-pc-windows-msvc"),
+    (PLAN_A_PACKAGE_WIN, "x86_64-pc-windows-msvc"),
+    (PLAN_A_PACKAGE_NODE_ARM, "aarch64-pc-windows-msvc"),
+    (PLAN_A_PACKAGE_ARM, "aarch64-pc-windows-msvc"),
 ]
 
 
 def exe_name(name: str) -> str:
-    """`codex` -> `codex.exe` on Windows."""
+    """`planacli` -> `planacli.exe` on Windows."""
     return f"{name}.exe" if WINDOWS else name
 
 
 def _candidate_dirs(home: Path) -> list[str]:
-    """Where `codex` usually lives. Searched before PATH, so an earlier PATH
+    """Where `planacli` usually lives. Searched before PATH, so an earlier PATH
     folder cannot shadow a normal install."""
     if WINDOWS:
         local = os.environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")
         return [
             str(home / ".local" / "bin"),
             os.path.join(local, "Microsoft", "WinGet", "Links"),
-            os.path.join(local, "Programs", "codex"),
+            os.path.join(local, "Programs", PLAN_A_BIN),
             str(home / ".cargo" / "bin"),
         ]
     dirs = [
@@ -238,10 +240,10 @@ def _path_dirs(env: dict[str, str]) -> list[str]:
     return out
 
 
-def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
+def find_planacli(config: Any = None, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
     """Absolute path to the user's Cloud plan A CLI, or None. Looks only; never installs.
 
-    An explicit `codex_bin` / FREEDIVE_CODEX_BIN must be an absolute path to
+    An explicit `planacli_bin` / FREEDIVE_PLANACLI_BIN must be an absolute path to
     a trusted executable, and nothing else is tried. Otherwise the usual install
     folders come first, then absolute PATH folders (empty, relative and
     current-folder entries are skipped). Every candidate must pass
@@ -250,7 +252,7 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
     if ownership_issue():
         return None
     env = os.environ if env is None else env
-    explicit = (getattr(config, "codex_bin", "") or env.get("FREEDIVE_CODEX_BIN") or "").strip()
+    explicit = (getattr(config, "planacli_bin", "") or env.get("FREEDIVE_PLANACLI_BIN") or "").strip()
     if explicit:
         p = os.path.expanduser(explicit)
         return trusted_executable(p) if os.path.isabs(p) else None
@@ -259,12 +261,12 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, exe_name("codex")))
+        found = trusted_executable(os.path.join(folder, exe_name(PLAN_A_BIN)))
         if found:
             return found
-        if WINDOWS and os.path.isfile(os.path.join(folder, "codex.cmd")):
+        if WINDOWS and os.path.isfile(os.path.join(folder, PLAN_A_CMD)):
             for package, triple in _NPM_NATIVE:
-                native = os.path.join(folder, "node_modules", *package.split("/"), "vendor", triple, "bin", "codex.exe")
+                native = os.path.join(folder, "node_modules", *package.split("/"), "vendor", triple, "bin", PLAN_A_EXE)
                 if all(_safe_owner(Path(p)) for p in _parents_to(native, folder)):
                     if found := trusted_executable(native):
                         return found
@@ -285,7 +287,7 @@ def _parents_to(path: str, top: str) -> list[str]:
 
 
 # Environment the Cloud plan A CLI gets: what it needs to run and reach the network,
-# never the brain's API keys (OPENAI_API_KEY and friends) or anything else.
+# never the brain's API keys (CLOUDA_API_KEY and friends) or anything else.
 _ENV_KEEP = {
     "HOME",
     "USER",
@@ -294,7 +296,7 @@ _ENV_KEEP = {
     "TMPDIR",
     "LANG",
     "TERM",
-    "CODEX_HOME",
+    PLAN_A_HOME_ENV,
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "HTTPS_PROXY",
@@ -334,16 +336,16 @@ _ENV_KEEP_WINDOWS = {
 }
 
 
-def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
+def child_env(planacli: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
     """A trimmed environment for Cloud plan A CLI. PATH holds only trusted folders: where
-    `codex` was found, where it really lives (an npm install runs
+    `planacli` was found, where it really lives (an npm install runs
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
     keep = _ENV_KEEP | {k.upper() for k in _ENV_KEEP} | _ENV_KEEP_WINDOWS if WINDOWS else _ENV_KEEP
     out = {k: v for k, v in env.items() if (k.upper() if WINDOWS else k) in keep or k.startswith("LC_")}
     folders = [
-        os.path.dirname(codex),
-        os.path.dirname(os.path.realpath(codex)),
+        os.path.dirname(planacli),
+        os.path.dirname(os.path.realpath(planacli)),
         *_candidate_dirs(home or Path.home()),
         *_SYSTEM_PATH,
     ]
@@ -373,24 +375,24 @@ def _run(argv: list[str], timeout: float = 15) -> subprocess.CompletedProcess | 
         return None
 
 
-def login_status(codex: str, run: Callable[..., Any] = _run) -> str:
-    """ "chatgpt", "api-key", "signed-out" or "unknown". Runs `codex login status`
+def login_status(planacli: str, run: Callable[..., Any] = _run) -> str:
+    """ "plana", "api-key", "signed-out" or "unknown". Runs `planacli login status`
     and classifies its words; the output itself is never returned or printed."""
-    r = run([codex, "login", "status"])
+    r = run([planacli, "login", "status"])
     if r is None:
         return "unknown"
     text = f"{r.stdout or ''}\n{r.stderr or ''}".lower()
     if r.returncode != 0 or "not logged in" in text:
         return "signed-out"
-    if "chatgpt" in text:
-        return "chatgpt"
+    if PLAN_A_TAG in text:
+        return "plana"
     if "api key" in text:
         return "api-key"
     return "unknown"
 
 
-def available_features(codex: str, run: Callable[..., Any] = _run) -> set[str]:
-    r = run([codex, "features", "list"])
+def available_features(planacli: str, run: Callable[..., Any] = _run) -> set[str]:
+    r = run([planacli, "features", "list"])
     if r is None or r.returncode != 0:
         return set()
     return {line.split()[0] for line in r.stdout.splitlines() if line.strip()}
@@ -399,12 +401,12 @@ def available_features(codex: str, run: Callable[..., Any] = _run) -> set[str]:
 MCP_LIST_FAILED = "could not list Cloud plan A CLI MCP servers, so FreeDive cannot turn them off"
 
 
-def mcp_server_names(codex: str, run: Callable[..., Any] = _run, flags: Sequence[str] = ()) -> list[str] | None:
+def mcp_server_names(planacli: str, run: Callable[..., Any] = _run, flags: Sequence[str] = ()) -> list[str] | None:
     """Names of every MCP server in the user's Cloud plan A CLI config (only the names are
     kept), or None when the list cannot be read completely. `flags` are the
     app-server's `--disable` flags: with plugins off, plugin servers are gone,
     and an override for a server Cloud plan A CLI does not have makes it refuse to start."""
-    r = run([codex, *flags, "mcp", "list", "--json"])
+    r = run([planacli, *flags, "mcp", "list", "--json"])
     if r is None or r.returncode != 0:
         return None
     try:
@@ -421,26 +423,26 @@ def mcp_server_names(codex: str, run: Callable[..., Any] = _run, flags: Sequence
     return names
 
 
-def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
-    """The locked-down `codex app-server` command line. Raises ProviderError when
+def launch_argv(planacli: str, run: Callable[..., Any] = _run) -> list[str]:
+    """The locked-down `planacli app-server` command line. Raises ProviderError when
     this Cloud plan A CLI cannot be locked down (fail closed)."""
-    features = available_features(codex, run)
+    features = available_features(planacli, run)
     missing = [f for f in REQUIRED_DISABLED if f not in features]
     if missing:
         raise ProviderError(
             f"this Cloud plan A CLI cannot turn off {', '.join(missing)}, so FreeDive will not run it. "
-            "Update Cloud plan A CLI (`codex --version`) and try again."
+            "Update Cloud plan A CLI (`planacli --version`) and try again."
         )
     flags = [x for f in DISABLE_FEATURES if f in features for x in ("--disable", f)]
-    names = mcp_server_names(codex, run, flags)
+    names = mcp_server_names(planacli, run, flags)
     if names is None:
         raise ProviderError(MCP_LIST_FAILED)
-    argv = [codex, "app-server", *flags, "-c", 'web_search="disabled"']
+    argv = [planacli, "app-server", *flags, "-c", 'web_search="disabled"']
     for name in names:  # every server, also those already off: the override is what we can prove
         if not _BARE_KEY.match(name):
             raise ProviderError(
                 f"cannot turn off the Cloud plan A CLI MCP server {name!r} for FreeDive; rename or disable "
-                "it in ~/.codex/config.toml"
+                "it in ~/.planacli/config.toml"
             )
         argv += ["-c", f"mcp_servers.{name}.enabled=false"]
     return argv
@@ -478,7 +480,7 @@ async def verify_no_mcp(client: "CloudPlanACliClient", disabled: set[str]) -> No
             if name not in disabled or server.get("tools"):
                 raise ProviderError(
                     f"the Cloud plan A CLI MCP server {name!r} is still on, so FreeDive will not use this Cloud plan A CLI. "
-                    "Disable it in ~/.codex/config.toml"
+                    "Disable it in ~/.planacli/config.toml"
                 )
         cursor = page.get("nextCursor")
         if not cursor:
@@ -598,7 +600,7 @@ class ProcessTransport(Transport):
 
 # ------------------------------------------------------------------ JSON-RPC client
 class CloudPlanACliClient:
-    """JSON-RPC client for `codex app-server`. Routes server requests and
+    """JSON-RPC client for `planacli app-server`. Routes server requests and
     notifications to the thread they belong to."""
 
     def __init__(self, transport: Transport):
@@ -785,7 +787,7 @@ class CloudPlanAProvider:
         self,
         model: str = "",
         *,
-        codex_bin: str | None = None,
+        planacli_bin: str | None = None,
         workdir: str | None = None,
         effort: str = "low",
         argv: list[str] | None = None,
@@ -793,8 +795,8 @@ class CloudPlanAProvider:
         turn_timeout_s: float = 90.0,
     ):
         self.model = "" if model in ("", "default") else model
-        self.name = f"chatgpt:{self.model or 'default'}"
-        self.codex_bin = codex_bin
+        self.name = f"plana:{self.model or 'default'}"
+        self.planacli_bin = planacli_bin
         self.workdir = workdir
         self.effort = effort
         self._argv = argv
@@ -804,9 +806,9 @@ class CloudPlanAProvider:
 
     def _launch(self) -> list[str]:
         if self._argv is None:
-            if not self.codex_bin:
+            if not self.planacli_bin:
                 raise ProviderError(ownership_issue() or INSTALL_HINT)
-            self._argv = launch_argv(self.codex_bin)
+            self._argv = launch_argv(self.planacli_bin)
         return self._argv
 
     async def _client(self) -> CloudPlanACliClient:
@@ -966,7 +968,7 @@ def create(model: str, config: Any) -> CloudPlanAProvider:
     data_dir = Path(getattr(config, "data_dir", "") or Path.home() / ".freedive").expanduser()
     return CloudPlanAProvider(
         model,
-        codex_bin=find_codex(config),
-        workdir=str(data_dir / "chatgpt-workdir"),
-        effort=getattr(config, "codex_effort", "low"),
+        planacli_bin=find_planacli(config),
+        workdir=str(data_dir / "plana-workdir"),
+        effort=getattr(config, "planacli_effort", "low"),
     )

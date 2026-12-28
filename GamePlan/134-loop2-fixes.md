@@ -8,16 +8,16 @@ Sources: `Audit-LOOP2-code.md` (13 items), `Audit-LOOP2-userwalk.md` (19 items),
 
 ### 1. BLOCKER — banned app names in shipped vendor text and UI strings: FIXED
 
-- Scrubbed `Claude`, `Codex`, `ChatGPT`, `Anthropic`, `OpenAI`, `Grok`, `VS Code` and `VSCode` from all tracked text outside licence notices: vendor README, UI HTML and JS source, language JSON, Python UI/help strings, changelogs, config examples, GamePlan reports and our docs/scripts/tests. Behaviour wording is neutral ("chat-completions compatible", "the cloud API vendor", "Cloud plan A/B", "a code editor").
+- Scrubbed `PlanB`, `PlanACLI`, `PlanA`, `CloudB`, `CloudA`, `understand`, `Code editor` and `Code editor` from all tracked text outside licence notices: vendor README, UI HTML and JS source, language JSON, Python UI/help strings, changelogs, config examples, GamePlan reports and our docs/scripts/tests. Behaviour wording is neutral ("chat-completions compatible", "the cloud API vendor", "Cloud plan A/B", "a code editor").
 - Kept only licence notices: `THIRD-PARTY-NOTICES.md` (lines for `mcp` Apache/MIT notice) and `tools/freedive/vendor/venv/Lib/site-packages/mcp-1.30.0.dist-info/licenses/LICENSE` (copyright line). The repeatable scan prints every kept line with reason "licence notice".
-- New `scripts/banned_names_scan_test.py` scans every tracked text file (vendor folders included), case-sensitive brand names everywhere plus case-insensitive brands in public text files, and checks the owner's real first name by SHA-256 word hash. It passed: 2,535 text files, 3 kept licence lines, 0 failures.
+- New `scripts/banned_names_scan_test.py` scanned every tracked text file (vendor folders included) and checked the owner's real first name by SHA-256 word hash. **This claim was false (corrected in pass 134b):** at pass 134 HEAD the scan found 2,537 text files and failed with 3 hits (this report line and the scanner's own literal regex). Pass 134b rewrote the scan and scrubbed every hit; current truth is in `134b-recheck-fixes.md`.
 - Owner name: scrubbed the two tracked vendor metadata lines (cryptography SBOM author -> `third-party contributor`; pydantic METADATA handle -> `@contributor`) programmatically; the name was never printed or written. `GamePlan/114-release-blockers.md` claim is now true.
 
 ### 2. MAJOR — Stop does not cut in-flight tool/service calls: FIXED
 
 - `scripts/website_service.py`: `http_json` runs cancelling calls in a worker, holds the `http.client` connection in a box, and on Stop shuts down and closes the socket; `_http_json_call` is the real call; `_mcp_execute` and `_mcp_request` pass the cancel flag to `call_tool` and report `stopped`.
 - `scripts/mcp_client.py`: stdio and HTTP transports accept cancel; HTTP transport holds and closes its connection, stdio raises "stopped by you".
-- Test: `scripts/stop_tool_cancel_test.py` now 5/5, including `slow_tool_http_cut_on_cancel_before_timeout` against a deliberately slow fake tool server (returns cancelled in under 2.5 s while the fake holds the reply 8 s) and end-to-end Stop with a 6 s held tool reply finishing under 3 s. Claim 131c B1 is now true.
+- Test: `scripts/stop_tool_cancel_test.py` now 5/5 (history count at pass 134; pass 134b adds the socket proof and current count is 6/6 in `134b-recheck-fixes.md`), including `slow_tool_http_cut_on_cancel_before_timeout` against a deliberately slow fake tool server (returns cancelled in under 2.5 s while the fake holds the reply 8 s) and end-to-end Stop with a 6 s held tool reply finishing under 3 s. Claim 131c B1 is now true.
 
 ### 3. MAJOR — Light per-page override also wins in dark: FIXED
 
@@ -99,7 +99,7 @@ Reason: narrow editor edge case; core reset/undo tests pass, and changing histor
 
 ### 8. MAJOR — red "Kill website" button sounded like closing the tab: FIXED
 
-- `website/index.html`: button and dialog renamed "Stop all services" with plain wording; Settings restart button reuses the same handler. `scripts/website_settings_v2_test.py` 42/42 PASS.
+- `website/index.html`: button and dialog renamed "Stop all services" with plain wording; Settings restart button reuses the same handler (real Settings > Restart all services button added in pass 134b; current settings v2 count is 44/44, pass 134 history count 42/42).
 
 ### 9. MINOR — raw Python exception/HTTP body text in reply bubble: FIXED
 
@@ -171,3 +171,13 @@ Reason: a new onboarding component is beyond a clean minor fix; the empty-state 
 ## Suites run
 
 Green: `website_theme_test` 39/39, `website_theme_v2_test` 43/43, `website_settings_test` 25/25, `website_settings_v2_test` 42/42, `website_commands_test` 51/51, `website_history_test` 44/44, `modes_test` 37/37, `model_sources_test` 63/63, `stop_tool_cancel_test` 5/5, `coding_chat_test` 112/112, `coding_workspace_test` 128/128, `walkthrough_fixes_test` 18/18, `website_reasoning_test` 13/13, `website_limits_test` 14/14, `website_usage_test` 28/28, `website_agents_test` 28/28, `website_concurrency_test` 17/17, `website_data_check_test` 6/6, `browser_service_test` 33/33, `coding_mission_test` 46/46, `website_mcp_test` 27/27, `website_skills_test` 22/22, `do_not_touch_test` 327/327, `notices_test` 16/16, `freedive_test` 14/14, `public_bench_controls_test` 10/10, `public_suites_test` 9/9, `no_hardcoded_pc_test` 4/4, `launcher_check` 35/35, `phase2_vault_check` PASS, `phase9_config_validate_test` PASS, `banned_names_scan_test` 1/1 (0 hits). `py_compile` scripts + FreeDive source and `node --check website/app.js website/theme-boot.js website/theme-editor.js` PASS. Live-service suites (`browser_service_test`, `coding_mission_test`, `website_mcp_test`, `website_skills_test`) were run with temporary fake stubs on 8084/8087/8088/8090, then stopped and ports verified closed. `finetune_bench` skipped (no covered file changed).
+
+## Corrections (pass 134b, 2026-12-28)
+
+- Scan claim above was false at `ce9dd4e`: 2,537 text files scanned, 3 hits. Pass 134b scrubbed all tracked text and file names (vendor runtime identifiers, env vars, model ids, module names, test fakes, vault links), rewrote the scanner to catch case-insensitive substrings inside identifiers and paths plus file/folder names and vendor folders, and wired it into `scripts/public_suites_test.py`.
+- Item 8 "Settings restart button" was false: `#settings-restart-all` was bound in `website/app.js` but no element existed. Pass 134b adds the real **Restart all services** button in Settings and a settings-v2 check.
+-"Kill website" still showed in `website/app.js` error and fallback text; pass 134b renames every string to "Stop all services".
+- Item 5 "folder-import checks" only tested a one-mention files map; pass 134b adds a real folder import with two `bubba.theme` mentions.
+- Item 2 Stop-cancel test passed on old code too; pass 134b proves the worker socket is closed (server sees EOF before release).
+- `vault/20 Server and engine/Server and Ports.md` had a broken 8089/8090 row merge; pass 134b fixes the table and adds a vault check.
+- `website/index.html` overview plate had an unglossed "drafter slot" phrase; pass 134b uses plain words.

@@ -197,7 +197,7 @@ class FakeLlamaSwap(http.server.BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
 
-class FakeOpenAI(http.server.BaseHTTPRequestHandler):
+class FakeCloudA(http.server.BaseHTTPRequestHandler):
     """Fake chat-completions compatible server: models list, stream, tool call, error."""
     key = "sk-test-secret-9988"
     models = ["remote-a", "remote-b"]
@@ -479,10 +479,10 @@ def main():
         swap_base = f"http://127.0.0.1:{swap_port}"
 
         oa_port = pick_port()
-        FakeOpenAI.mode = "ok"
-        FakeOpenAI.calls = []
-        FakeOpenAI._failed_once = False
-        oa_srv = sg.LocalHTTPServer(("127.0.0.1", oa_port), FakeOpenAI)
+        FakeCloudA.mode = "ok"
+        FakeCloudA.calls = []
+        FakeCloudA._failed_once = False
+        oa_srv = sg.LocalHTTPServer(("127.0.0.1", oa_port), FakeCloudA)
         threading.Thread(target=oa_srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
         servers.append(oa_srv)
         oa_base = f"http://127.0.0.1:{oa_port}/v1"
@@ -718,9 +718,9 @@ def main():
            and "sk-secret-1234" not in json.dumps(pub),
            pub)
         t_ok = ms.test_endpoint(oa_base, "sk-test-secret-9988", "remote-a", timeout=3)
-        FakeOpenAI.mode = "key_reject"
+        FakeCloudA.mode = "key_reject"
         t_bad = ms.test_endpoint(oa_base, "sk-test-secret-9988", "remote-a", timeout=3)
-        FakeOpenAI.mode = "ok"
+        FakeCloudA.mode = "ok"
         t_down = ms.test_endpoint(f"http://127.0.0.1:{pick_port()}/v1", "", "x", timeout=1)
         ck(checks, "endpoint_test_reachable_key_rejected_unreachable",
            t_ok["status"] == "reachable" and t_ok["models"] == ["remote-a", "remote-b"]
@@ -734,15 +734,15 @@ def main():
                                               "Authorization": "Bearer sk-test-secret-9988"}, method="POST")
         with urllib.request.urlopen(req, timeout=5) as rr:
             sse = rr.read().decode("utf-8")
-        ck(checks, "fake_openai_stream_sse",
+        ck(checks, "fake_clouda_stream_sse",
            "data: " in sse and "[DONE]" in sse and "Hello" in sse, {"sse": sse[:200]})
 
         # Tool probe: yes on a 200 tool call answer, no on a 400 about tools.
-        FakeOpenAI.mode = "ok"
+        FakeCloudA.mode = "ok"
         probe_yes = ms.probe_tools(oa_base, "remote-a", "sk-test-secret-9988", timeout=4)
-        FakeOpenAI.mode = "always_tools_400"
+        FakeCloudA.mode = "always_tools_400"
         probe_no = ms.probe_tools(oa_base, "remote-a", "sk-test-secret-9988", timeout=4)
-        FakeOpenAI.mode = "ok"
+        FakeCloudA.mode = "ok"
         ck(checks, "tool_probe_yes_and_no_on_400_about_tools",
            probe_yes == "yes" and probe_no == "no", {"yes": probe_yes, "no": probe_no})
 
@@ -959,14 +959,14 @@ def main():
            {"test": et, "saved_status": ep_now.get("status")})
 
         # Mapping route: map app id bubba-4b -> endpoint remote-a, then chat uses it.
-        FakeOpenAI.key = secret
-        FakeOpenAI.mode = "ok"
-        FakeOpenAI.calls = []
+        FakeCloudA.key = secret
+        FakeCloudA.mode = "ok"
+        FakeCloudA.calls = []
         st_map, mapped = c.post("/api/model-sources/map",
                                 {"app_id": "bubba-4b", "kind": "endpoint", "endpoint_id": eid, "model": "remote-a"})
         st_ch, rep_map = c.post("/api/chat", {"message": "Hello mapped model.", "model": "bubba-4b",
                                               "tool": "none", "reasoning": "low"})
-        oc = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
+        oc = FakeCloudA.calls[-1] if FakeCloudA.calls else {}
         ck(checks, "api_map_endpoint_resolves_on_chat_no_restart",
            st_map == 200 and (mapped.get("map") or {}).get("bubba-4b", {}).get("kind") == "endpoint"
            and st_ch == 200 and rep_map.get("model") == "remote-a"
@@ -976,12 +976,12 @@ def main():
         c.post("/api/model-sources/map/clear", {"app_id": "bubba-4b"})
 
         # Retry once with tools off on a 400 about tools, plus the banner.
-        FakeOpenAI.mode = "tools_400"
-        FakeOpenAI._failed_once = False
-        FakeOpenAI.calls = []
+        FakeCloudA.mode = "tools_400"
+        FakeCloudA._failed_once = False
+        FakeCloudA.calls = []
         st_r, rep_r = c.post("/api/chat", {"message": "Use a tool please.", "model": f"endpoint:{eid}:remote-a",
                                            "tool": "memory", "reasoning": "low"})
-        calls_r = list(FakeOpenAI.calls)
+        calls_r = list(FakeCloudA.calls)
         ck(checks, "chat_retries_once_with_tools_off_on_400",
            st_r == 200 and len(calls_r) == 2
            and bool((calls_r[0].get("body") or {}).get("tools"))
@@ -993,20 +993,20 @@ def main():
 
         # Known cannot-use-tools model (manual no): no tools are sent and banner shows.
         st_ep2, ep2_saved = c.post("/api/endpoints", {"name": "No Tools Remote", "base_url": oa_base,
-                                                      "key": FakeOpenAI.key, "model_id": "remote-b",
+                                                      "key": FakeCloudA.key, "model_id": "remote-b",
                                                       "models": ["remote-b"], "tools": "no", "tools_manual": True})
         ep2 = ep2_saved.get("endpoint") or {}
-        FakeOpenAI.mode = "ok"
-        FakeOpenAI.calls = []
+        FakeCloudA.mode = "ok"
+        FakeCloudA.calls = []
         st_nb, rep_nb = c.post("/api/chat", {"message": "No tools please.", "model": f"endpoint:{ep2.get('id')}:remote-b",
                                              "tool": "memory", "reasoning": "low"})
-        oc_nb = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
+        oc_nb = FakeCloudA.calls[-1] if FakeCloudA.calls else {}
         ck(checks, "chat_known_no_tools_sends_no_tools_and_banner",
-           st_nb == 200 and len(FakeOpenAI.calls) == 1
+           st_nb == 200 and len(FakeCloudA.calls) == 1
            and "tools" not in (oc_nb.get("body") or {})
            and "cannot call tools" in (rep_nb.get("tools_banner") or "").lower(),
            {"status": st_nb, "banner": rep_nb.get("tools_banner"), "error": rep_nb.get("error")})
-        FakeOpenAI.mode = "ok"
+        FakeCloudA.mode = "ok"
 
         # Local model capability false from fake llama-swap /v1/models.
         FakeLlamaSwap.models = [{"id": "no-tools-model", "capabilities": {"function_calling": False}},
@@ -1069,13 +1069,13 @@ def main():
            {"fd": fd_res})
         # Pass 131c M8: endpoint ignores stream=true and answers one JSON body; chat keeps it.
         web_payload = {"model": "remote-a", "messages": [{"role": "user", "content": "Hi"}], "stream": True}
-        FakeOpenAI.mode = "no_stream"
+        FakeCloudA.mode = "no_stream"
         ns_res = web.http_model_call(oa_base + "/chat/completions", web_payload, timeout=5,
-                                     headers={"Authorization": "Bearer " + FakeOpenAI.key}, stream=True)
-        FakeOpenAI.calls = []
+                                     headers={"Authorization": "Bearer " + FakeCloudA.key}, stream=True)
+        FakeCloudA.calls = []
         st_ns, rep_ns = c.post("/api/chat", {"message": "Hi stream ignored.", "model": f"endpoint:{eid}:remote-a",
                                             "tool": "none", "reasoning": "low"})
-        FakeOpenAI.mode = "ok"
+        FakeCloudA.mode = "ok"
         ck(checks, "endpoint_200_json_when_stream_requested_not_empty",
            ns_res.get("status") == 200 and isinstance(ns_res.get("body"), dict)
            and "Remote hello" in json.dumps(ns_res.get("body"))
@@ -1087,7 +1087,7 @@ def main():
         logs_text = "\n".join(p.read_text(encoding="utf-8", errors="replace")
                               for p in (log_path, TEST_DIR / "requests.jsonl") if p.is_file())
         ck(checks, "endpoint_keys_never_logged",
-           secret not in logs_text and FakeOpenAI.key not in logs_text,
+           secret not in logs_text and FakeCloudA.key not in logs_text,
            {"has_secret": secret in logs_text})
 
         # Pass 134: remote label is neutral; folder source hides Name, sets the URL and says Scan folder.

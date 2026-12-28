@@ -30,9 +30,9 @@ DEFAULT_LIVE = "gemini-live:gemini-4-live"
 LIVE_VENDORS = {
     "gemini-live": "gemini",
     "gemini": "gemini",
-    "openai-realtime": "openai",
-    "realtime": "openai",
-    "openai": "openai",
+    "clouda-realtime": "clouda",
+    "realtime": "clouda",
+    "clouda": "clouda",
     "qwen": "qwen",
     "qwen-omni": "qwen",
     "dashscope": "qwen",

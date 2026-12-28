@@ -194,7 +194,7 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
         self._send(200, out)
 
 
-class FakeOpenAI(http.server.BaseHTTPRequestHandler):
+class FakeCloudA(http.server.BaseHTTPRequestHandler):
     key = "sk-usage-secret-4321"
     calls = []
 
@@ -274,7 +274,7 @@ def main():
         threading.Thread(target=srv_model.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
         servers.append(srv_model)
         oai_port = pick_port()
-        srv_oai = sg.LocalHTTPServer(("127.0.0.1", oai_port), FakeOpenAI)
+        srv_oai = sg.LocalHTTPServer(("127.0.0.1", oai_port), FakeCloudA)
         threading.Thread(target=srv_oai.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
         servers.append(srv_oai)
 
@@ -502,14 +502,14 @@ def main():
 
         # ---------- keys never written to a log ----------
         epi = svc.save_endpoint({"name": "Key Box", "base_url": f"http://127.0.0.1:{oai_port}/v1",
-                                 "key": FakeOpenAI.key, "models": ["remote-a"]})
+                                 "key": FakeCloudA.key, "models": ["remote-a"]})
         ep_id = (epi.get("endpoint") or {}).get("id")
         st_ec, ec = c.post("/api/chat", {"message": "Endpoint hello", "model": f"endpoint:{ep_id}:remote-a",
                                          "reasoning": "low", "tool": "none"})
         ep_rows = [r for r in svc.usage_counter.rows() if r["model"] == "remote-a"]
         leaked = []
         for p in (svc.usage_counter.file, TEST_DIR / "website.log", TEST_DIR / "requests.jsonl"):
-            if p.is_file() and FakeOpenAI.key in p.read_text(encoding="utf-8", errors="replace"):
+            if p.is_file() and FakeCloudA.key in p.read_text(encoding="utf-8", errors="replace"):
                 leaked.append(str(p))
         ck(checks, "endpoint_call_recorded_and_key_not_logged",
            st_ec == 200 and ec.get("ok") is True and len(ep_rows) == 1 and not leaked,

@@ -70,10 +70,10 @@ DOC_TEST_COUNTS = {
     "freedive_test.py": (14, 14),
     "computer_use_extras_test.py": (18, 18),
     "coding_workspace_test.py": (128, 128),
-    "website_settings_v2_test.py": (42, 42),
+    "website_settings_v2_test.py": (44, 44),
     "website_settings_test.py": (25, 25),
     "notices_test.py": (16, 16),
-    "public_suites_test.py": (9, 9),
+    "public_suites_test.py": (10, 10),
     "walkthrough_fixes_test.py": (18, 18),
     "coding_chat_test.py": (112, 112),
     "coding_mission_test.py": (46, 46),
@@ -93,7 +93,7 @@ DOC_TEST_COUNTS = {
     "public_bench_controls_test.py": (10, 10),
     "finetune_bench_test.py": (437, 437),
     "model_sources_test.py": (63, 63),
-    "stop_tool_cancel_test.py": (5, 5),
+    "stop_tool_cancel_test.py": (6, 6),
     "launcher_check.py": (35, 35),
     "banned_names_scan_test.py": (1, 1),
 }
@@ -187,3 +187,22 @@ def doc_test_counts_check(ROOT, VAULT):
               "issue_count": len(issues), "issues": issues[:100],
               "latest_report": latest}
     return len(issues) == 0 and checked > 0, detail
+
+
+def server_ports_table_check(VAULT):
+    """The 8089 website row and the 8090 FreeDive row each have 3 cells and match code."""
+    p = VAULT / "20 Server and engine" / "Server and Ports.md"
+    lines = p.read_text(encoding="utf-8").splitlines()
+    row89 = next((x for x in lines if x.startswith("| 8089 |")), "")
+    row90 = next((x for x in lines if x.startswith("| 8090 |")), "")
+    cells89 = [c.strip() for c in row89.strip().strip("|").split("|")]
+    cells90 = [c.strip() for c in row90.strip().strip("|").split("|")]
+    ok = (len(cells89) == 3 and len(cells90) == 3
+          and "website service" in cells89[1] and "scripts\\website_service.py" in cells89[2]
+          and "bubba-website" in cells89[2]
+          and "FreeDive computer-use helper" in cells90[1]
+          and "scripts\\freedive_service.py" in cells90[2] and "bubba-freedive" in cells90[2]
+          and "bubba-website" not in cells90[2])
+    detail = {"row_8089_cells": len(cells89), "row_8090_cells": len(cells90),
+              "row_8089": cells89[:2], "row_8090": cells90[:2]}
+    return ok, detail

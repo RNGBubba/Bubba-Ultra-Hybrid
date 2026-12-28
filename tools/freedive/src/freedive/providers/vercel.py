@@ -21,7 +21,7 @@ from ..commands import quote
 from ..redact import redact
 from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
-from .openai_compatible import OpenAICompatibleProvider
+from .clouda_compatible import CloudACompatibleProvider
 
 BASE_URL = "https://ai-gateway.vercel.sh/v1"
 KEY_ENV = "AI_GATEWAY_API_KEY"
@@ -59,7 +59,7 @@ def tool_call_line(name: str, arguments: str, tools: Sequence[ToolSpec] = ()) ->
     return " ".join(parts)
 
 
-class VercelProvider(OpenAICompatibleProvider):
+class VercelProvider(CloudACompatibleProvider):
     vendor = "vercel"
 
     def headers(self) -> dict[str, str]:

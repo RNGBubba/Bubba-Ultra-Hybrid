@@ -1,3 +1,4 @@
+from .._neutral import CLOUD_A_URL
 """Stream text commands from the the cloud API vendor Responses SSE endpoint."""
 
 import base64
@@ -27,13 +28,13 @@ def inputs(messages, images):
     return items
 
 
-class OpenAIResponses:
+class CloudAResponses:
     supports_images = True
     supports_audio_in = False
 
-    def __init__(self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1"):
+    def __init__(self, model="gpt-6-luna", *, api_key=None, base_url=CLOUD_A_URL):
         self.model = model
-        self.name = f"openai:{model}"
+        self.name = f"clouda:{model}"
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
 
@@ -48,9 +49,9 @@ class OpenAIResponses:
         }
         if tools:
             body["tools"] = [{"type": "function", **asdict(t)} for t in tools]
-        key = self.api_key or os.environ.get("OPENAI_API_KEY")
+        key = self.api_key or os.environ.get("CLOUDA_API_KEY")
         if not key:
-            raise ProviderError("no compatible API key (set OPENAI_API_KEY)")
+            raise ProviderError("no compatible API key (set CLOUDA_API_KEY)")
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream(
                 "POST",
@@ -114,8 +115,8 @@ def _event_reason(event: dict) -> str:
 
 
 def create(model, config):
-    return OpenAIResponses(
+    return CloudAResponses(
         model,
-        api_key=config.api_key("openai"),
-        base_url=config.base_url("openai") or "https://api.openai.com/v1",
+        api_key=config.api_key("clouda"),
+        base_url=config.base_url("clouda") or CLOUD_A_URL,
     )

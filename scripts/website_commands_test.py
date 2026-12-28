@@ -208,7 +208,7 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
         })
 
 
-class FakeOpenAI(http.server.BaseHTTPRequestHandler):
+class FakeCloudA(http.server.BaseHTTPRequestHandler):
     key = "sk-test-secret-9988"
     calls = []
     models = ["remote-a", "remote-b"]
@@ -388,12 +388,12 @@ def main():
         model_srv = sg.LocalHTTPServer(("127.0.0.1", model_port), FakeModel)
         threading.Thread(target=model_srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
         servers.append(model_srv)
-        openai_port = pick_port()
-        FakeOpenAI.calls = []
-        FakeOpenAI.key = "sk-test-secret-9988"
-        openai_srv = sg.LocalHTTPServer(("127.0.0.1", openai_port), FakeOpenAI)
-        threading.Thread(target=openai_srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
-        servers.append(openai_srv)
+        clouda_port = pick_port()
+        FakeCloudA.calls = []
+        FakeCloudA.key = "sk-test-secret-9988"
+        clouda_srv = sg.LocalHTTPServer(("127.0.0.1", clouda_port), FakeCloudA)
+        threading.Thread(target=clouda_srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        servers.append(clouda_srv)
 
         port = pick_port()
         cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
@@ -415,7 +415,7 @@ def main():
         servers.append(server)
         time.sleep(0.1)
         c = Client(port)
-        log(f"temp site port {port}, fake model {model_port}, fake endpoint {openai_port}")
+        log(f"temp site port {port}, fake model {model_port}, fake endpoint {clouda_port}")
 
         # ---------- page, styles and script markers ----------
         st_html, html, h_html = c.req("GET", "/")
@@ -737,9 +737,9 @@ def main():
         ck(checks, "project_link_bad_project_refused", st_bp == 400, badp)
 
         # ---------- Endpoint model source ----------
-        base_v1 = f"http://127.0.0.1:{openai_port}/v1"
+        base_v1 = f"http://127.0.0.1:{clouda_port}/v1"
         secret = "sk-test-secret-9988"
-        FakeOpenAI.calls = []
+        FakeCloudA.calls = []
         st_fm, fetched = c.post("/api/endpoints/models", {"base_url": base_v1, "key": secret})
         ck(checks, "endpoint_models_fetched",
            st_fm == 200 and fetched.get("models") == ["remote-a", "remote-b"]
@@ -774,12 +774,12 @@ def main():
            and secret not in json.dumps(hist3) and secret not in html and secret not in app_js)
 
         # Fake chat-completions compatible call from 02 Chat with Low reasoning.
-        FakeOpenAI.calls = []
+        FakeCloudA.calls = []
         tier_low = cw.thinking_tier("low")
         st_ec, rep_ep = c.post("/api/chat", {"message": "Hello remote endpoint.", "tool": "none",
                                              "reasoning": "low", "model": f"endpoint:{eid}:remote-a"})
-        oc = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
-        ck(checks, "endpoint_chat_call_fake_openai",
+        oc = FakeCloudA.calls[-1] if FakeCloudA.calls else {}
+        ck(checks, "endpoint_chat_call_fake_clouda",
            st_ec == 200 and rep_ep.get("reply") == "Remote hello from the endpoint."
            and rep_ep.get("model") == "remote-a" and rep_ep.get("model_source") == "endpoint"
            and rep_ep.get("endpoint_name") == "Remote One"
@@ -796,11 +796,11 @@ def main():
            {"reasoning": rep_ep.get("reasoning"), "max_tokens": rep_ep.get("max_tokens"),
             "sent": (oc.get("body") or {}).get("max_tokens")})
         # Endpoint call from coding chat goes through the same client.
-        FakeOpenAI.calls = []
+        FakeCloudA.calls = []
         st_cc, rep_cep = c.post("/api/coding/chat", {"project_id": pid, "message": "Say hi from coding chat.",
                                                      "tool": "none", "model": f"endpoint:{eid}:remote-a",
                                                      "acceptance": "ask"})
-        oc2 = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
+        oc2 = FakeCloudA.calls[-1] if FakeCloudA.calls else {}
         ck(checks, "endpoint_coding_chat_call",
            st_cc == 200 and rep_cep.get("model_source") == "endpoint"
            and rep_cep.get("endpoint_name") == "Remote One" and rep_cep.get("model") == "remote-a"
@@ -808,7 +808,7 @@ def main():
            and (oc2.get("body") or {}).get("model") == "remote-a", rep_cep)
 
         # Edit endpoint: keep saved key when the key field is empty; change model list.
-        FakeOpenAI.calls = []
+        FakeCloudA.calls = []
         st_eu, ep_upd = c.post("/api/endpoints", {"id": eid, "name": "Remote Two", "base_url": base_v1,
                                                   "key": "", "models": ["remote-b"]})
         ep2 = ep_upd.get("endpoint") or {}
@@ -818,11 +818,11 @@ def main():
            and ep2.get("models") == ["remote-b"] and secret not in json.dumps(ep_upd),
            ep2)
         # Bubba on a non-stack endpoint falls back to Ultra with the plain note.
-        FakeOpenAI.calls = []
+        FakeCloudA.calls = []
         tier_ultra = cw.thinking_tier("ultra")
         st_bb, rep_bb = c.post("/api/chat", {"message": "Deep answer please.", "tool": "none",
                                              "reasoning": "bubba", "model": f"endpoint:{eid}:remote-b"})
-        oc3 = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
+        oc3 = FakeCloudA.calls[-1] if FakeCloudA.calls else {}
         ck(checks, "endpoint_bubba_falls_back_to_ultra",
            st_bb == 200 and rep_bb.get("reasoning") == "ultra"
            and "Bubba extras cannot run on this source" in (rep_bb.get("reasoning_note") or "")
@@ -839,12 +839,12 @@ def main():
         own_id = own.get("id") or ""
         orig_ports = svc.own_stack_ports
         try:
-            svc.own_stack_ports = frozenset({8080, openai_port})
-            FakeOpenAI.calls = []
+            svc.own_stack_ports = frozenset({8080, clouda_port})
+            FakeCloudA.calls = []
             tier_bubba = cw.thinking_tier("bubba")
             st_ob, rep_ob = c.post("/api/chat", {"message": "Bubba tier on our front door.", "tool": "none",
                                                  "reasoning": "bubba", "model": f"endpoint:{own_id}:remote-a"})
-            oc4 = FakeOpenAI.calls[-1] if FakeOpenAI.calls else {}
+            oc4 = FakeCloudA.calls[-1] if FakeCloudA.calls else {}
             ck(checks, "endpoint_own_stack_bubba_no_fallback",
                st_ob == 200 and rep_ob.get("reasoning") == "ultra"
                and "Model true top reasoning level: ultra" in (rep_ob.get("reasoning_note") or "")

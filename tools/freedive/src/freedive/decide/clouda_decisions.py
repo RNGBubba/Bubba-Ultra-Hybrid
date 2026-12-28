@@ -1,3 +1,4 @@
+from .._neutral import CLOUD_A_URL
 """One Decisions request per shared observation."""
 
 import os
@@ -6,7 +7,7 @@ from time import perf_counter
 import httpx
 
 from ..providers._http import client
-from ..providers.openai_responses import image_part
+from ..providers.clouda_responses import image_part
 from .structured import answers, levels, validate
 
 
@@ -19,10 +20,10 @@ def question(q):
     return item
 
 
-class OpenAIDecisions:
-    name = "openai:gpt-6-luna"
+class CloudADecisions:
+    name = "clouda:gpt-6-luna"
 
-    def __init__(self, *, api_key=None, base_url="https://api.openai.com/v1"):
+    def __init__(self, *, api_key=None, base_url=CLOUD_A_URL):
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
 
@@ -40,7 +41,7 @@ class OpenAIDecisions:
             "input": [{"role": "user", "content": parts}],
             "questions": [question(q) for q in questions],
         }
-        key = self.api_key or os.environ["OPENAI_API_KEY"]
+        key = self.api_key or os.environ["CLOUDA_API_KEY"]
         # Pooled per base URL: risk, step_done and replan questions reuse one
         # warm TLS connection instead of a fresh handshake per call.
         response = await client(self.base_url).post(
@@ -56,7 +57,7 @@ class OpenAIDecisions:
 def create(model, config):
     if model and model != "gpt-6-luna":
         raise ValueError("Decisions requires gpt-6-luna")
-    return OpenAIDecisions(
-        api_key=config.api_key("openai"),
-        base_url=config.base_url("openai") or "https://api.openai.com/v1",
+    return CloudADecisions(
+        api_key=config.api_key("clouda"),
+        base_url=config.base_url("clouda") or CLOUD_A_URL,
     )

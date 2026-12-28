@@ -1,3 +1,4 @@
+from .._neutral import CLOUD_A_URL
 """One explicit turn per WebSocket. Audio chunks are raw mono PCM16LE at 24 kHz."""
 
 import asyncio
@@ -13,10 +14,10 @@ from websockets.asyncio.client import connect
 
 from ..config import ws_proxy
 from .base import ProviderError, StreamTiming
-from .openai_responses import image_part
+from .clouda_responses import image_part
 
 
-class OpenAIRealtime:
+class CloudARealtime:
     supports_images = True
     supports_audio_in = True
 
@@ -25,17 +26,17 @@ class OpenAIRealtime:
         model="gpt-realtime-2.1",
         *,
         api_key=None,
-        base_url="https://api.openai.com/v1",
+        base_url=CLOUD_A_URL,
     ):
         self.model = model
-        self.name = f"openai-realtime:{model}"
+        self.name = f"clouda-realtime:{model}"
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
 
     async def stream(self, messages, *, images=(), tools=(), max_tokens=800, audio=None):
         """Supply a finite async iterable of PCM chunks via audio to stream an utterance."""
         self.timing = StreamTiming()
-        key = self.api_key or os.environ["OPENAI_API_KEY"]
+        key = self.api_key or os.environ["CLOUDA_API_KEY"]
         url = self.base_url.replace("https://", "wss://", 1) + "/realtime?" + urlencode({"model": self.model})
         async with connect(
             url,
@@ -114,8 +115,8 @@ class OpenAIRealtime:
 
 
 def create(model, config):
-    return OpenAIRealtime(
+    return CloudARealtime(
         model,
-        api_key=config.api_key("openai"),
-        base_url=config.base_url("openai") or "https://api.openai.com/v1",
+        api_key=config.api_key("clouda"),
+        base_url=config.base_url("clouda") or CLOUD_A_URL,
     )

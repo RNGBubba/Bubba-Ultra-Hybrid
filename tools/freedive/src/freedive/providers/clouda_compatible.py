@@ -40,10 +40,10 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
     }
 
 
-class OpenAICompatibleProvider:
+class CloudACompatibleProvider:
     supports_images = True
     supports_audio_in = False
-    vendor = "openai-compatible"
+    vendor = "clouda-compatible"
 
     def __init__(
         self,
@@ -128,11 +128,11 @@ def is_ollama(vendor: str, base_url: str) -> bool:
         return False
 
 
-def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompatibleProvider:
-    key_vendor = vendor if vendor in config.key_envs else "openai-compatible"
+def create(model: str, config, vendor: str = "clouda-compatible") -> CloudACompatibleProvider:
+    key_vendor = vendor if vendor in config.key_envs else "clouda-compatible"
     base_url = config.base_url(vendor)
     think_off = is_ollama(vendor, base_url) and not config.ollama_think(model)
-    return OpenAICompatibleProvider(
+    return CloudACompatibleProvider(
         model,
         config.api_key(key_vendor),
         base_url,

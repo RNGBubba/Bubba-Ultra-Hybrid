@@ -15,10 +15,10 @@ import freedive_core as core  # noqa: E402
 
 
 def test_model_spec_defaults_and_prefixes():
-    s = core.Settings(provider="anthropic")
-    assert s.model_spec() == "anthropic:claude-haiku-5-5"
-    s.model = "claude-sonnet-5-5"
-    assert s.model_spec() == "anthropic:claude-sonnet-5-5"
+    s = core.Settings(provider="cloudb")
+    assert s.model_spec() == "cloudb:planb-haiku-5-5"
+    s.model = "planb-sonnet-5-5"
+    assert s.model_spec() == "cloudb:planb-sonnet-5-5"
     s.model = "openrouter:x/y"  # a full spec is kept as typed
     assert s.model_spec() == "openrouter:x/y"
     assert core.Settings(provider="demo").model_spec() == "fake:demo"
@@ -26,7 +26,7 @@ def test_model_spec_defaults_and_prefixes():
 
 def test_settings_round_trip_and_bad_files(tmp_path):
     p = tmp_path / "s.json"
-    s = core.Settings(provider="openai", mode="guide", seconds=90)
+    s = core.Settings(provider="clouda", mode="guide", seconds=90)
     s.remember("abre o bloco de notas")
     core.save_settings(p, s)
     assert core.load_settings(p) == s
@@ -54,13 +54,13 @@ def test_missing_key_and_decider():
     assert core.missing_key(s, {"OPENROUTER_API_KEY": "k"}) is None
     assert core.missing_key(core.Settings(provider="ollama"), {}) is None
     assert core.decider_for({}) == "local"
-    assert core.decider_for({"OPENAI_API_KEY": "k"}) == "openai:gpt-6-luna"
+    assert core.decider_for({"CLOUDA_API_KEY": "k"}) == "clouda:gpt-6-luna"
     # A model on the PC, or the Demo: the safety check stays offline even with the cloud API vendor's key saved.
     for local in ("ollama", "demo"):
-        assert core.decider_for({"OPENAI_API_KEY": "k"}, local) == "local"
-        cmd = core.brain_command("py", core.Settings(provider=local), {"OPENAI_API_KEY": "k"}, 1, "runs")
+        assert core.decider_for({"CLOUDA_API_KEY": "k"}, local) == "local"
+        cmd = core.brain_command("py", core.Settings(provider=local), {"CLOUDA_API_KEY": "k"}, 1, "runs")
         assert cmd[cmd.index("--decider") + 1] == "local"
-    assert core.decider_for({"OPENAI_API_KEY": "k"}, "claude-code") == "openai:gpt-6-luna"
+    assert core.decider_for({"CLOUDA_API_KEY": "k"}, "planb-code") == "clouda:gpt-6-luna"
 
 
 def test_brain_listens_on_loopback_with_the_chosen_model():
@@ -79,10 +79,10 @@ def test_brain_listens_on_loopback_with_the_chosen_model():
 
 
 def test_brain_env_uses_only_saved_keys():
-    base = {"PATH": "x", "OPENAI_API_KEY": "stale", "openrouter_api_key": "stale2", "HOME": "h"}
-    env = core.brain_env(base, {"ANTHROPIC_API_KEY": "saved", "GEMINI_API_KEY": ""})
-    assert env["ANTHROPIC_API_KEY"] == "saved"
-    assert "OPENAI_API_KEY" not in env and "openrouter_api_key" not in env
+    base = {"PATH": "x", "CLOUDA_API_KEY": "stale", "openrouter_api_key": "stale2", "HOME": "h"}
+    env = core.brain_env(base, {"CLOUDB_API_KEY": "saved", "GEMINI_API_KEY": ""})
+    assert env["CLOUDB_API_KEY"] == "saved"
+    assert "CLOUDA_API_KEY" not in env and "openrouter_api_key" not in env
     assert "GEMINI_API_KEY" not in env
     assert env["PATH"] == "x" and env["PYTHONUTF8"] == "1"
 
@@ -180,23 +180,23 @@ def test_read_new_events_keeps_partial_lines(tmp_path):
     assert core.read_new_events(tmp_path / "none", 0) == ([], 0)
 
 
-def test_chatgpt_sign_in_provider():
-    s = core.Settings(provider="chatgpt")
-    assert s.model_spec() == "chatgpt:" and core.missing_key(s, {}) is None
+def test_plana_sign_in_provider():
+    s = core.Settings(provider="plana")
+    assert s.model_spec() == "plana:" and core.missing_key(s, {}) is None
     assert core.model_label(s) == "Cloud plan A · CLI · modelo padrão"
     s.model = "gpt-6.1-terra"
-    assert s.model_spec() == "chatgpt:gpt-6.1-terra"
-    assert core.account_problem("chatgpt", {"codex": "signed-in"}) is None
-    assert "não está logado" in core.account_problem("chatgpt", {"codex": "signed-out"})
-    assert core.account_problem("claude-code", {"claude": "signed-in"}) is None
-    assert "Cloud plan B CLI não foi encontrado" in core.account_problem("claude-code", {"codex": "signed-in"})
-    assert core.Settings(provider="claude-code").model_spec() == "claude-code:sonnet"
-    assert core.default_provider({"claude": "signed-in"}, {}) == "claude-code"
-    assert "não foi encontrado" in core.account_problem("chatgpt", {})
-    assert core.account_problem("openai", {}) is None
-    assert core.default_provider({"codex": "signed-in"}, {}) == "chatgpt"
-    assert core.default_provider({}, {"ANTHROPIC_API_KEY": "k"}) == "anthropic"
-    assert core.default_provider({"codex": "signed-out"}, {}) == "demo"
+    assert s.model_spec() == "plana:gpt-6.1-terra"
+    assert core.account_problem("plana", {"planacli": "signed-in"}) is None
+    assert "não está logado" in core.account_problem("plana", {"planacli": "signed-out"})
+    assert core.account_problem("planb-code", {"planb": "signed-in"}) is None
+    assert "Cloud plan B CLI não foi encontrado" in core.account_problem("planb-code", {"planacli": "signed-in"})
+    assert core.Settings(provider="planb-code").model_spec() == "planb-code:sonnet"
+    assert core.default_provider({"planb": "signed-in"}, {}) == "planb-code"
+    assert "não foi encontrado" in core.account_problem("plana", {})
+    assert core.account_problem("clouda", {}) is None
+    assert core.default_provider({"planacli": "signed-in"}, {}) == "plana"
+    assert core.default_provider({}, {"CLOUDB_API_KEY": "k"}) == "cloudb"
+    assert core.default_provider({"planacli": "signed-out"}, {}) == "demo"
 
 
 def test_theme_setting(tmp_path):
@@ -211,24 +211,24 @@ def test_theme_setting(tmp_path):
 def test_every_provider_is_in_one_family():
     for k in core.PROVIDERS:
         assert sum(k in (f.cli, f.api) for f in core.FAMILIES) == 1, k
-    assert core.family_of("claude-code").api == "anthropic"
-    assert core.family_of("openai").cli == "chatgpt"
+    assert core.family_of("planb-code").api == "cloudb"
+    assert core.family_of("clouda").cli == "plana"
 
 
 def test_effort_goes_only_to_the_chosen_cli():
-    s = core.Settings(provider="claude-code", effort="high")
-    env = core.brain_env({"FREEDIVE_CODEX_EFFORT": "max"}, {}, s)
-    assert env["FREEDIVE_CLAUDE_EFFORT"] == "high" and "FREEDIVE_CODEX_EFFORT" not in env
-    env = core.brain_env({}, {"OPENAI_API_KEY": "k"}, core.Settings(provider="openai", effort="high"))
-    assert "FREEDIVE_CLAUDE_EFFORT" not in env and "FREEDIVE_CODEX_EFFORT" not in env
-    assert core.brain_env({}, {}, core.Settings(provider="chatgpt"))["FREEDIVE_CODEX_EFFORT"] == "low"
+    s = core.Settings(provider="planb-code", effort="high")
+    env = core.brain_env({"FREEDIVE_PLANACLI_EFFORT": "max"}, {}, s)
+    assert env["FREEDIVE_PLANB_EFFORT"] == "high" and "FREEDIVE_PLANACLI_EFFORT" not in env
+    env = core.brain_env({}, {"CLOUDA_API_KEY": "k"}, core.Settings(provider="clouda", effort="high"))
+    assert "FREEDIVE_PLANB_EFFORT" not in env and "FREEDIVE_PLANACLI_EFFORT" not in env
+    assert core.brain_env({}, {}, core.Settings(provider="plana"))["FREEDIVE_PLANACLI_EFFORT"] == "low"
 
 
 def test_effort_setting_is_checked(tmp_path):
     p = tmp_path / "s.json"
     p.write_text('{"effort": "ludicrous"}', encoding="utf-8")
     assert core.load_settings(p).effort == "low"
-    assert "sonnet" in core.PROVIDERS["claude-code"].models
+    assert "sonnet" in core.PROVIDERS["planb-code"].models
 
 
 def test_denied_confirmations_are_shown():
@@ -265,8 +265,8 @@ def test_live_mode_core():
     s.live_provider = "gemini-live:gemini-4-live"
     assert "GEMINI_API_KEY" in core.live_problem(s, {})
     assert core.live_problem(s, {"GEMINI_API_KEY": "k"}) is None
-    s.live_provider = "openai-realtime:gpt-realtime-2.1"
-    assert "OPENAI_API_KEY" in core.live_problem(s, {"GEMINI_API_KEY": "k"})
+    s.live_provider = "clouda-realtime:gpt-realtime-2.1"
+    assert "CLOUDA_API_KEY" in core.live_problem(s, {"GEMINI_API_KEY": "k"})
     cmd = core.live_command("fd.exe", 9, "gemini-live:gemini-4-live", "background", "Notepad")
     assert cmd[cmd.index("--live") + 1] == "gemini-live:gemini-4-live" and "--text" not in cmd
     assert "--ask-confirm" in cmd and cmd[cmd.index("--private") + 1] == "Notepad"
@@ -548,15 +548,15 @@ def test_pointer_outline_points_up_left_from_its_tip():
     assert c.PCX > c.TIP + 5 and c.PCY > c.TIP + 5, "its middle is down-right of the tip"
 
 
-def test_fast_steps_put_haiku_under_the_claude_plan_only():
-    assert core.fast_planner_spec(core.Settings(provider="claude-code")) is None, "off by default (benchmark)"
-    s = core.Settings(provider="claude-code", fast_steps=True)
-    assert core.fast_planner_spec(s) == "claude-code:haiku"
-    assert core.brain_env({}, {}, s)[core.FAST_PROVIDER_ENV] == "claude-code:haiku"
-    assert core.fast_planner_spec(core.Settings(provider="claude-code", model="haiku", fast_steps=True)) is None, "already Haiku"
-    assert core.fast_planner_spec(core.Settings(provider="claude-code", fast_steps=False)) is None
-    assert core.fast_planner_spec(core.Settings(provider="chatgpt", fast_steps=True)) is None
-    assert core.FAST_PROVIDER_ENV not in core.brain_env({core.FAST_PROVIDER_ENV: "x"}, {}, core.Settings(provider="chatgpt"))
+def test_fast_steps_put_haiku_under_the_planb_plan_only():
+    assert core.fast_planner_spec(core.Settings(provider="planb-code")) is None, "off by default (benchmark)"
+    s = core.Settings(provider="planb-code", fast_steps=True)
+    assert core.fast_planner_spec(s) == "planb-code:haiku"
+    assert core.brain_env({}, {}, s)[core.FAST_PROVIDER_ENV] == "planb-code:haiku"
+    assert core.fast_planner_spec(core.Settings(provider="planb-code", model="haiku", fast_steps=True)) is None, "already Haiku"
+    assert core.fast_planner_spec(core.Settings(provider="planb-code", fast_steps=False)) is None
+    assert core.fast_planner_spec(core.Settings(provider="plana", fast_steps=True)) is None
+    assert core.FAST_PROVIDER_ENV not in core.brain_env({core.FAST_PROVIDER_ENV: "x"}, {}, core.Settings(provider="plana"))
 
 
 def test_short_requests_end_sooner_and_are_transcribed_during_the_pause():
@@ -583,18 +583,18 @@ def test_long_requests_still_wait_for_a_longer_pause():
 
 
 def test_the_other_plan_only_when_it_is_signed_in():
-    s = core.Settings(provider="claude-code")
-    assert core.fallback_spec(s, {"codex": "signed-in"}) == core.PROVIDERS["chatgpt"].default_model
-    assert core.fallback_spec(s, {"codex": "signed-out"}) is None
-    assert core.fallback_spec(core.Settings(provider="chatgpt"), {"claude": "signed-in"}) == "claude-code:sonnet"
-    assert core.fallback_spec(core.Settings(provider="claude-code", plan_fallback=False), {"codex": "signed-in"}) is None
-    assert core.fallback_spec(core.Settings(provider="openai"), {"codex": "signed-in"}) is None
-    env = core.brain_env({}, {}, s, {"codex": "signed-in"})
-    assert env[core.FALLBACK_ENV] == core.PROVIDERS["chatgpt"].default_model and env[core.SHIELD_ENV] == "1"
+    s = core.Settings(provider="planb-code")
+    assert core.fallback_spec(s, {"planacli": "signed-in"}) == core.PROVIDERS["plana"].default_model
+    assert core.fallback_spec(s, {"planacli": "signed-out"}) is None
+    assert core.fallback_spec(core.Settings(provider="plana"), {"planb": "signed-in"}) == "planb-code:sonnet"
+    assert core.fallback_spec(core.Settings(provider="planb-code", plan_fallback=False), {"planacli": "signed-in"}) is None
+    assert core.fallback_spec(core.Settings(provider="clouda"), {"planacli": "signed-in"}) is None
+    env = core.brain_env({}, {}, s, {"planacli": "signed-in"})
+    assert env[core.FALLBACK_ENV] == core.PROVIDERS["plana"].default_model and env[core.SHIELD_ENV] == "1"
 
 
 def test_fallback_and_shield_show_as_steps():
-    steps = core.steps_from_events([{"type": "fallback", "was": "claude-code:sonnet", "now": "chatgpt:"},
+    steps = core.steps_from_events([{"type": "fallback", "was": "planb-code:sonnet", "now": "plana:"},
                                     {"type": "shield", "covered": {"cpf": 1, "card": 1}}])
     assert steps[0] == ("act", "O limite do Cloud plan B acabou: continuei pelo Cloud plan A")
     assert steps[1][0] == "look" and "CPF" in steps[1][1] and "cartão" in steps[1][1]
@@ -645,10 +645,10 @@ def test_the_screenshot_width_and_thinking_reach_the_client_and_brain():
     env = core.client_env({"FREEDIVE_FRAME_WIDTH": "999"}, "drive", "instant", 1280)
     assert env[core.FRAME_WIDTH_ENV] == "1280"
     assert core.FRAME_WIDTH_ENV not in core.client_env({"FREEDIVE_FRAME_WIDTH": "999"}, "drive", "instant"), "full width: unset"
-    on = core.brain_env({}, {}, core.Settings(provider="claude-code"))
-    off = core.brain_env({}, {}, core.Settings(provider="claude-code", think_first=False))
+    on = core.brain_env({}, {}, core.Settings(provider="planb-code"))
+    off = core.brain_env({}, {}, core.Settings(provider="planb-code", think_first=False))
     assert core.THINKING_ENV not in on and off[core.THINKING_ENV] == "off"
-    assert core.THINKING_ENV not in core.brain_env({}, {}, core.Settings(provider="chatgpt", think_first=False))
+    assert core.THINKING_ENV not in core.brain_env({}, {}, core.Settings(provider="plana", think_first=False))
 
 
 def test_a_click_with_no_name_is_always_a_question():

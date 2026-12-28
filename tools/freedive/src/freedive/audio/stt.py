@@ -1,11 +1,11 @@
 """Pluggable speech-to-text. Specs:
 
-  openai:<model>          the cloud API vendor /v1/audio/transcriptions (e.g. gpt-4o-mini-transcribe)
+  clouda:<model>          the cloud API vendor /v1/audio/transcriptions (e.g. gpt-4o-mini-transcribe)
   groq:<model>            any chat-completions compatible transcription endpoint via base_urls
   gemini:<model>          Google Gemini generateContent with inline WAV audio
   whisper-local[:<model>] a Whisper server on this Mac (whisper.cpp or faster-whisper),
                           loopback only: the audio never leaves the machine (README: Voice that stays on your Mac)
-  openai-compatible:<model> a local or self-hosted server; the key is optional
+  clouda-compatible:<model> a local or self-hosted server; the key is optional
   deepseek:asr            DeepSeek /v1/tools/asr (one model, up to 120 s per request;
                           only when DeepSeek is the model, see cli.serve_notes)
   parakeet:v3, canary:180m-flash, whisper:small, whisper:turbo
@@ -79,7 +79,7 @@ def language_name(code: str | None) -> str:
     return LANGUAGES.get(base, base)
 
 
-VENDOR_LABELS = {"openai": "the cloud API vendor", "groq": "Groq", "deepseek": "DeepSeek", "gemini": "Gemini"}
+VENDOR_LABELS = {"clouda": "the cloud API vendor", "groq": "Groq", "deepseek": "DeepSeek", "gemini": "Gemini"}
 
 
 class MissingSTTKey(RuntimeError):
@@ -116,12 +116,12 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
 
 
 # Local chat-completions compatible servers (LiteLLM, vLLM, faster-whisper-server, ...)
-# often run without a key, like the openai-compatible planner provider.
-KEYLESS_VENDORS = {"openai-compatible"}
+# often run without a key, like the clouda-compatible planner provider.
+KEYLESS_VENDORS = {"clouda-compatible"}
 
 
-class OpenAITranscription:
-    def __init__(self, model: str, api_key: str | None, base_url: str, vendor: str = "openai", language: str = ""):
+class CloudATranscription:
+    def __init__(self, model: str, api_key: str | None, base_url: str, vendor: str = "clouda", language: str = ""):
         self.model = model
         self.vendor = vendor
         self.name = f"{vendor}:{model}"
@@ -243,7 +243,7 @@ def loopback_url(url: str) -> str:
     return str(u).rstrip("/")
 
 
-class LocalWhisper(OpenAITranscription):
+class LocalWhisper(CloudATranscription):
     """chat-completions compatible transcription on a Whisper server bound to loopback.
 
     Audio stays on this Mac: the URL must be 127.0.0.1 or ::1, redirects are
@@ -390,8 +390,8 @@ def make_stt(spec: str, config: Config) -> STT:
         return FakeSTT(model)
     if vendor == LOCAL_VENDOR:
         return LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language)
-    if vendor in {"openai", "groq", "openai-compatible"}:
-        return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language)
+    if vendor in {"clouda", "groq", "clouda-compatible"}:
+        return CloudATranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language)
     if vendor == "deepseek":
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
     if is_local(spec):

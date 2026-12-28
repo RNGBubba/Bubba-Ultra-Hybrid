@@ -14,6 +14,7 @@ import http.server
 import json
 import os
 import shutil
+import select
 import socket
 import sys
 import threading
@@ -135,6 +136,7 @@ class FakeSwap(http.server.BaseHTTPRequestHandler):
 class FakeTool(http.server.BaseHTTPRequestHandler):
     started = threading.Event()
     release = threading.Event()
+    client_closed = threading.Event()
     hits = []
 
     def log_message(self, *args):
@@ -168,7 +170,20 @@ class FakeTool(http.server.BaseHTTPRequestHandler):
             body = {}
         type(self).hits.append({"path": self.path, "body": body})
         type(self).started.set()
-        type(self).release.wait(8)
+        # Watch the peer socket while the reply is held. A real Stop shuts down
+        # and closes the client connection, so the server sees EOF at once. The
+        # old code returned early and left this socket open until the timeout.
+        deadline = time.time() + 8
+        while time.time() < deadline and not type(self).release.is_set():
+            try:
+                ready, _, _ = select.select([self.connection], [], [], 0.05)
+                if ready:
+                    if self.connection.recv(1, socket.MSG_PEEK) == b"":
+                        type(self).client_closed.set()
+                        break
+            except Exception:
+                type(self).client_closed.set()
+                break
         self._send(200, {"ok": True, "results": [{"text": "late result"}]})
 
 
@@ -272,9 +287,11 @@ def main():
         time.sleep(0.1)
         c = Client(site_port)
 
-        # Pass 134: a direct slow tool-server call is cut at once when cancel is set.
+        # Pass 134/134b: a direct slow tool-server call is cut at once when cancel is set,
+        # and the worker connection is really closed (the server sees EOF before release).
         FakeTool.started.clear()
         FakeTool.release.clear()
+        FakeTool.client_closed.clear()
         cancel_ev = threading.Event()
         direct_box = {}
 
@@ -290,6 +307,7 @@ def main():
         time.sleep(0.15)
         cancel_ev.set()
         tdirect.join(3)
+        socket_closed = FakeTool.client_closed.wait(1.5)
         FakeTool.release.set()
         ck(checks, "slow_tool_http_cut_on_cancel_before_timeout",
            direct_started is True and not tdirect.is_alive()
@@ -297,6 +315,10 @@ def main():
            and direct_box.get("elapsed", 99) < 2.5,
            {"started": direct_started, "alive": tdirect.is_alive(), "res": direct_box.get("res"),
             "elapsed": direct_box.get("elapsed")})
+        ck(checks, "slow_tool_http_worker_socket_closed_on_cancel",
+           direct_started is True and socket_closed is True,
+           {"started": direct_started, "socket_closed": socket_closed,
+            "worker_alive": tdirect.is_alive()})
         time.sleep(0.1)
         FakeTool.started.clear()
         FakeTool.release.clear()

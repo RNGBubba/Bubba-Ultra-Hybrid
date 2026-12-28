@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from freedive._neutral import CLOUD_A_URL
+
 import asyncio
 import concurrent.futures
 import queue
@@ -46,8 +48,8 @@ class Voice:
         ls = self._local()
         runtime = bool(ls and ls.runtime_available())
         installed = bool(runtime and ls.installed(settings.voice_model))
-        if settings.voice_engine == "openai":
-            ready, why = bool(keys.get("OPENAI_API_KEY")), tr("Falta a chave da the cloud API vendor (Configurações, Cloud plan A com o CLI desligado).")
+        if settings.voice_engine == "clouda":
+            ready, why = bool(keys.get("CLOUDA_API_KEY")), tr("Falta a chave da the cloud API vendor (Configurações, Cloud plan A com o CLI desligado).")
         elif not runtime:
             ready, why = False, tr("A voz local não está instalada. Rode o instalador do FreeDive de novo.")
         elif not installed:
@@ -103,13 +105,13 @@ class Voice:
         if why := core.check_pcm(pcm):
             raise core.RequestError(why)
         language = core.stt_language(settings.language)
-        if settings.voice_engine == "openai":
-            key = keys.get("OPENAI_API_KEY")
+        if settings.voice_engine == "clouda":
+            key = keys.get("CLOUDA_API_KEY")
             if not key:
                 raise core.RequestError(tr("Falta a chave da the cloud API vendor para a voz."))
-            from freedive.audio.stt import OpenAITranscription
+            from freedive.audio.stt import CloudATranscription
 
-            stt = OpenAITranscription(core.OPENAI_STT_MODEL, key, "https://api.openai.com/v1", "openai", language)
+            stt = CloudATranscription(core.CLOUDA_STT_MODEL, key, CLOUD_A_URL, "clouda", language)
             return asyncio.run(stt.transcribe(pcm, core.PCM_RATE))
         ls = self._local()
         if not ls:

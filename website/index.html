@@ -94,7 +94,7 @@
               <span class="plate-sub" id="hero-mode-sub">No models loaded</span>
             </div>
             <div class="plate-scale">
-              <div class="plate-row" data-mode="A"><b>A</b><span>4B + drafter slot</span><i>32k</i></div>
+              <div class="plate-row" data-mode="A"><b>A</b><span>4B + small helper that drafts</span><i>32k</i></div>
               <div class="plate-row" data-mode="B"><b>B</b><span>9B Standard</span><i>32k</i></div>
               <div class="plate-row" data-mode="C"><b>C</b><span>9B Deep, long context</span><i>256k</i></div>
               <div class="plate-row" data-mode="D"><b>D</b><span>9B Max, longest</span><i>256k</i></div>
@@ -1062,6 +1062,7 @@
           <button id="settings-export" class="btn btn-ghost btn-sm" type="button">Export settings</button>
           <label class="btn btn-ghost btn-sm" for="settings-import-file">Import settings</label>
           <input id="settings-import-file" type="file" accept="application/json,.json" hidden>
+          <button id="settings-restart-all" class="btn btn-ghost btn-sm" type="button" title="Stop the website, llama-swap and every local helper">Restart all services</button>
           <span id="settings-note" class="settings-note" role="status"></span>
         </div>
         <div id="settings-import-preview" class="settings-import-preview" hidden></div>

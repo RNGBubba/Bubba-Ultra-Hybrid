@@ -18,8 +18,8 @@ from . import __version__
 from .config import Config, ConfigError, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
-    "openai": "openai:gpt-6-luna",
-    "anthropic": "anthropic:claude-haiku-5-5",
+    "clouda": "clouda:gpt-6-luna",
+    "cloudb": "cloudb:planb-haiku-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
     "deepseek": "deepseek:deepseek-flash",
@@ -72,11 +72,11 @@ def _key_vendor(spec: str) -> str | None:
         "ollama",
         "lmstudio",
         "vllm",
-        "openai-compatible",
+        "clouda-compatible",
         "whisper-local",
-        "chatgpt",
-        "codex",
-        "claude-code",
+        "plana",
+        "planacli",
+        "planb-code",
         "parakeet",
         "canary",
         "whisper",
@@ -87,16 +87,16 @@ def _key_vendor(spec: str) -> str | None:
     if vendor in {"jev", "typesafe"} and rest.startswith("openrouter:"):
         return "openrouter"
     return {
-        "openai-decisions": "openai",
-        "decisions": "openai",
+        "clouda-decisions": "clouda",
+        "decisions": "clouda",
         "jev": "typesafe",
-        "claude": "anthropic",
+        "planb": "cloudb",
         "google": "gemini",
         "gemini-live": "gemini",
         "gemini-computer-use": "gemini",
-        "openai-responses": "openai",
-        "openai-realtime": "openai",
-        "realtime": "openai",
+        "clouda-responses": "clouda",
+        "clouda-realtime": "clouda",
+        "realtime": "clouda",
         "qwen": "dashscope",
         "qwen-omni": "dashscope",
     }.get(vendor, vendor)
@@ -270,8 +270,8 @@ def _local_up(local: list[tuple[str, str]]) -> set[str]:
 
 
 KEY_ENV_FOR = {
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
+    "clouda": "CLOUDA_API_KEY",
+    "cloudb": "CLOUDB_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
@@ -284,8 +284,8 @@ KEY_ENV_FOR = {
 APP_ID = "ai.freedive.app"
 APP_PROVIDERS = {
     "openrouter": "openrouter",
-    "openai": "openai",
-    "anthropic": "anthropic",
+    "clouda": "clouda",
+    "cloudb": "cloudb",
     "gemini": "gemini",
     "deepseek": "deepseek",
     "vercel": "vercel",
@@ -384,7 +384,7 @@ def _host_app() -> str:
     return {
         "Apple_Terminal": "Terminal",
         "iTerm.app": "iTerm",
-        "vscode": "Visual Studio Code (or Cursor)",
+        "code editor": "Code editor (or Cursor)",
         "WezTerm": "WezTerm",
         "ghostty": "Ghostty",
         "WarpTerminal": "Warp",
@@ -432,13 +432,13 @@ def doctor_fixes(
         fixes.append(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
             "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
-            "use your Cloud plan A: install the Cloud plan A CLI, sign in, then --provider chatgpt:. "
+            "use your Cloud plan A: install the Cloud plan A CLI, sign in, then --provider plana:. "
             "Using the app instead? Paste the key in FreeDive.app > Settings > Models; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
             "freedive run --provider fake:demo --text hi"
         )
     elif not _vendor_has_key(cfg, cfg.provider):
-        # The key's vendor, not the spec's: claude:... and openai-responses:...
+        # The key's vendor, not the spec's: planb:... and clouda-responses:...
         # need the the model vendor and the cloud API vendor keys the app's providers use.
         key_vendor = _key_vendor(cfg.provider) or vendor
         env = KEY_ENV_FOR.get(key_vendor, f"the {key_vendor} key")
@@ -481,7 +481,7 @@ def doctor_notes(cfg: Config) -> list[str]:
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(
             f"The safety checker {cfg.decider} has no key, so FreeDive uses the offline 'local' checker. "
-            "That works; set OPENAI_API_KEY for a smarter one."
+            "That works; set CLOUDA_API_KEY for a smarter one."
         )
     return notes
 
@@ -559,39 +559,39 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
     )
 
 
-def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | None]:
+def plana_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | None]:
     """(status line, fix or None) for "Use my Cloud plan A". Runs only
-    `codex login status` and reports its category: never a token, never the
+    `planacli login status` and reports its category: never a token, never the
     CLI's own output, and Cloud plan A CLI's credential files are never opened."""
-    from .providers import chatgpt
+    from .providers import plana
 
-    codex = (find or chatgpt.find_codex)(cfg)
-    selected = split_spec(cfg.provider)[0] in ("chatgpt", "codex")
-    if not codex:
-        if chatgpt.ownership_issue():
+    planacli = (find or plana.find_planacli)(cfg)
+    selected = split_spec(cfg.provider)[0] in ("plana", "planacli")
+    if not planacli:
+        if plana.ownership_issue():
             line = "Cloud plan A CLI lookup skipped (file ownership checks unavailable on this platform)"
             fix = "FreeDive cannot verify Cloud plan A CLI file ownership. Choose another provider."
             return line, fix if selected else None
         return (
-            "Cloud plan A CLI not found (optional: lets FreeDive use your Cloud plan A, provider chatgpt:)",
-            chatgpt.INSTALL_HINT if selected else None,
+            "Cloud plan A CLI not found (optional: lets FreeDive use your Cloud plan A, provider plana:)",
+            plana.INSTALL_HINT if selected else None,
         )
-    state = (status or chatgpt.login_status)(codex)
+    state = (status or plana.login_status)(planacli)
     words = {
-        "chatgpt": "signed in with Cloud plan A",
+        "plana": "signed in with Cloud plan A",
         "api-key": "signed in with an API key (not a Cloud plan A)",
         "signed-out": "not signed in",
         "unknown": "sign-in state unknown",
     }[state]
-    line = f"Cloud plan A CLI at {codex}, {words}" + ("; selected" if selected else "; use it with --provider chatgpt:")
+    line = f"Cloud plan A CLI at {planacli}, {words}" + ("; selected" if selected else "; use it with --provider plana:")
     fix = None
     if selected and state in ("signed-out", "unknown"):
-        fix = f"The Cloud plan A is selected but the Cloud plan A CLI is {words}. {chatgpt.SIGN_IN_HINT}"
+        fix = f"The Cloud plan A is selected but the Cloud plan A CLI is {words}. {plana.SIGN_IN_HINT}"
     return line, fix
 
 
 def agent_accounts_check(detect=None) -> list[str]:
-    """`codex login status`, `claude auth status` and `agy login --status`, at
+    """`planacli login status`, `planb auth status` and `agy login --status`, at
     once, each with a deadline; categories only, no credential file opened."""
     from . import accounts
 
@@ -629,13 +629,13 @@ def cmd_doctor(args) -> int:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
     for vendor in (
-        "openai",
-        "anthropic",
+        "clouda",
+        "cloudb",
         "gemini",
         "openrouter",
         "deepseek",
         "vercel",
-        "openai-compatible",
+        "clouda-compatible",
         "typesafe",
         "deepgram",
     ):
@@ -669,7 +669,7 @@ def cmd_doctor(args) -> int:
     print(f"Pointer lane: {point_line}")
     voice_line, voice_fix = voice_check(cfg)
     print(f"Voice (speech-to-text): {voice_line}")
-    plan_line, plan_fix = chatgpt_plan_check(cfg)
+    plan_line, plan_fix = plana_plan_check(cfg)
     print(f"Cloud plan A: {plan_line}")
     print("Agent CLIs signed in on this Mac (their own status command only):")
     for line in agent_accounts_check():
@@ -677,7 +677,7 @@ def cmd_doctor(args) -> int:
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     up = _local_up(local)
     if "signed in with Cloud plan A" in plan_line:
-        up.add("chatgpt")  # the user's Cloud plan A is a usable model with no key
+        up.add("plana")  # the user's Cloud plan A is a usable model with no key
     fixes = doctor_fixes(perms, keys, up, cfg, _host_app(), selection)
     if failed_pings:
         fixes.append(f"Check the ping results above for {', '.join(failed_pings)}. Verify the model name and access.")
@@ -1231,7 +1231,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--key-env",
             action="append",
             metavar="VENDOR=ENV",
-            help="read VENDOR's key from env var ENV (e.g. anthropic=MY_CLAUDE_KEY)",
+            help="read VENDOR's key from env var ENV (e.g. cloudb=MY_PLANB_KEY)",
         )
         sp.add_argument("--display", type=int, help="0 = display under cursor (default), N = Nth display")
         sp.add_argument(
@@ -1242,13 +1242,13 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
     r.add_argument("--provider", help="vendor:model, e.g. openrouter:google/gemini-3.1-flash-lite")
-    r.add_argument("--decider", help="local | openai:gpt-6-luna | structured:<provider> | jev | nemotron")
+    r.add_argument("--decider", help="local | clouda:gpt-6-luna | structured:<provider> | jev | nemotron")
     r.add_argument("--text", help="task text")
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
     r.add_argument(
         "--stt",
-        help="speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe, deepseek:asr, or parakeet:v3 or "
+        help="speech-to-text spec, e.g. clouda:gpt-4o-mini-transcribe, deepseek:asr, or parakeet:v3 or "
         "whisper-local to keep the audio on this Mac (setup: the README section Voice that stays on your Mac)",
     )
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)

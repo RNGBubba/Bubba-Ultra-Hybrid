@@ -518,6 +518,26 @@ def main():
            st_rs == 200 and rsa.get("role") == "Code" and rsa.get("is_template") is True
            and GENERAL_HEAD in (rsa.get("text") or ""), {"status": st_rs, "role": rsa.get("role")})
 
+        ck(checks, "settings_restart_all_button_exists_and_bound",
+           st_h == 200 and 'id="settings-restart-all"' in html
+           and '>Restart all services</button>' in html
+           and html.find('id="settings"') < html.find('id="settings-restart-all"')
+           and "const restartAllBtn = $('#settings-restart-all');" in app_js
+           and "restartAllBtn.addEventListener('click', handleKillWebsite);" in app_js,
+           {"has_button": 'id="settings-restart-all"' in html,
+            "bound": "$('#settings-restart-all')" in app_js})
+        ck(checks, "stop_all_services_wording_and_plain_plate",
+           st_a == 200 and "Kill website" not in html and "Kill website" not in app_js
+           and "Stop all services refused" in app_js
+           and "Stop all services did not finish" in app_js
+           and "refused: [{ name: 'Stop all services'" in app_js
+           and "This stops all services: the website, the front door and every local service. Continue?" in app_js
+           and ">Stop all services</button>" in html
+           and "4B + small helper that drafts" in html
+           and "4B + drafter slot" not in html,
+           {"old_in_app": "Kill website" in app_js, "old_in_html": "Kill website" in html,
+            "plain_plate": "4B + small helper that drafts" in html})
+
         # ---------- no test leaked into real data or real config ----------
         ck(checks, "real_website_data_unchanged", snapshot(ROOT / "website" / "data") == real_before)
         ck(checks, "real_config_unchanged",

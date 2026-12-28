@@ -53,12 +53,12 @@ def shield_available() -> bool:
 def fast_planner(main_spec: str, cfg):
     """The smaller model for plain steps (Brain.fast_provider), or None.
     FREEDIVE_FAST_PROVIDER, set by the desktop app, names it; only the same
-    local CLI family as the plan's model is taken (claude-code:haiku under
-    claude-code:sonnet), so it never sends the screen anywhere new."""
+    local CLI family as the plan's model is taken (planb-code:haiku under
+    planb-code:sonnet), so it never sends the screen anywhere new."""
     spec = (os.environ.get("FREEDIVE_FAST_PROVIDER") or "").strip()
     if not spec or not main_spec or spec == main_spec:
         return None
-    if split_spec(spec)[0] != "claude-code" or split_spec(main_spec)[0] != "claude-code":
+    if split_spec(spec)[0] != "planb-code" or split_spec(main_spec)[0] != "planb-code":
         return None
     try:
         fast = get_provider(spec, cfg)
@@ -71,7 +71,7 @@ def fast_planner(main_spec: str, cfg):
 
 
 
-PLAN_FAMILIES = ("chatgpt", "claude-code")  # the user's own signed-in CLIs
+PLAN_FAMILIES = ("plana", "planb-code")  # the user's own signed-in CLIs
 
 
 def fallback_planner(main_spec: str, cfg):
@@ -96,7 +96,7 @@ MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Cloud plan A CLI's
 # app-server). HTTP providers already reuse one pooled connection.
-WARM_VENDORS = {"chatgpt", "codex"}
+WARM_VENDORS = {"plana", "planacli"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000

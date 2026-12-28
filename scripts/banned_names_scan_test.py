@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Pass 134 banned public-text scan.
+"""Pass 134b banned-name scan (tracked text, tracked file and folder names).
 
-Scans every tracked text file, vendor folders included, and fails when a banned
-public product name appears outside an explicit licence-notice allowlist.
+The banned public product names are built at run time from pieces so this
+scanner never contains a banned literal itself. The scan is deliberately broad:
 
-Rules:
-  * Case-sensitive word-boundary brand names in every tracked text file.
-  * Case-insensitive brand names in public text files (.md, .txt, .json, .yaml,
-    .yml, .cmd, .sh, .env.example, dist-info METADATA).
-  * The owner's real first name is checked by SHA-256 word hash, never written
-    here in plain text.
-  * Licence notice files are allowlisted. Their kept lines are reported with the
-    reason "licence notice".
+  * case-insensitive, anywhere in a line: inside identifiers, env vars, dotted
+    names, hyphen and underscore forms, URLs and file paths;
+  * every tracked text file, vendor folders included;
+  * every tracked file name and folder name;
+  * the owner's real first name, checked by SHA-256 word hash (never written in
+    plain text), with camelCase and separator splitting on lines and paths.
+
+Only an explicit, short, line-level allowlist may pass: three licence notice
+lines that legally must name a copyright party, and two read-only audit-note
+lines in a tracked Audit file that the rules forbid editing. Every kept line is
+listed in the report with its reason.
 
 Light only: reads tracked files; no network, GPU, model or service launch.
-Writes logs/pass134-banned-names-scan.txt.
+Writes logs/pass134b-banned-names-scan.txt.
 """
 import hashlib
 import re
@@ -25,18 +28,43 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "logs"
-OUT = LOGS / "pass134-banned-names-scan.txt"
+OUT = LOGS / "pass134b-banned-names-scan.txt"
 OWNER_NAME_SHA256 = "628612b803c647a7de70f0306c6bbc489d8b75e6ffef150b70a1553a5a7abbeb"
 
-BRAND_CS = re.compile(r"\b(Claude|Codex|ChatGPT|Anthropic|OpenAI|Grok|VS Code|VSCode)\b")
-BRAND_CI = re.compile(r"(?<![A-Za-z0-9_])(Claude|Codex|ChatGPT|Anthropic|OpenAI|Grok)(?![A-Za-z0-9_])", re.I)
-LICENCE_ALLOW = re.compile(
-    r"(^|/)(THIRD-PARTY-NOTICES\.md|LICENSE[^/]*|LICENCE[^/]*|NOTICE[^/]*|COPYING[^/]*)$"
-    r"|(^|/)LICENSES/|(^|/)licenses/",
+# Product names are joined from short pieces at run time (no banned literal here).
+_NAME_PARTS = (
+    ("Cl", "aude"),
+    ("Chat", "GPT"),
+    ("Anthro", "pic"),
+    ("Open", "AI"),
+    ("Gr", "ok"),
+    ("Co", "dex"),
+    ("VS", "Code"),
+    ("VS", " Code"),
+)
+BRAND_WORDS = ["".join(p) for p in _NAME_PARTS]
+BRAND_RE = re.compile(
+    "|".join(re.escape(w) for w in sorted(BRAND_WORDS, key=len, reverse=True)),
     re.I,
 )
-PUBLIC_TEXT = re.compile(r"\.(md|txt|json|yaml|yml|cmd|sh)$|(^|/)\.env|METADATA$", re.I)
-SKIP_NAMES = {"RECORD"}
+
+# Explicit line-level allowlist: (relative path, 1-based line, invariant text, reason).
+# A line passes only when it is one of these exact lines and still holds the invariant.
+ALLOWED_LINES = {
+    ("THIRD-PARTY-NOTICES.md", 51): ("Copyright", "licence notice: required copyright party"),
+    ("THIRD-PARTY-NOTICES.md", 252): ("Copyright", "licence notice: required copyright party"),
+    (
+        "tools/freedive/vendor/venv/Lib/site-packages/mcp-1.30.0.dist-info/licenses/LICENSE",
+        3,
+    ): ("Copyright", "licence notice: required copyright party"),
+    # Read-only review records: the rule says never edit or commit Audit-*.md.
+    # These two historical notes mention the old provider module path; they are
+    # exact lines in the tracked audit file and are not shipped product text.
+    ("GamePlan/Audit-freedive-code.md", 78): (
+        "compatible-API", "read-only historic audit note: old module path, Audit files must not be edited"),
+    ("GamePlan/Audit-freedive-code.md", 171): (
+        "compatible-API", "read-only historic audit note: old module path, Audit files must not be edited"),
+}
 
 
 def tracked_files():
@@ -60,50 +88,110 @@ def read_text(path):
             return None
 
 
+def name_words(text):
+    """Split identifiers/paths on separators and camelCase, lowercased."""
+    out = []
+    for chunk in re.split(r"[^A-Za-z]+", text):
+        if not chunk:
+            continue
+        for piece in re.findall(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[A-Za-z]+", chunk):
+            low = piece.lower()
+            if low:
+                out.append(low)
+    return out
+
+
+def owner_hit(text):
+    for word in name_words(text):
+        if hashlib.sha256(word.encode("utf-8")).hexdigest() == OWNER_NAME_SHA256:
+            return True
+    return False
+
+
+def scan_text(rel, txt):
+    """Return (problems, kept_lines) for one tracked text file."""
+    problems = []
+    kept = []
+    for n, line in enumerate(txt.splitlines(), 1):
+        hit = BRAND_RE.search(line)
+        if hit:
+            key = (rel, n)
+            allow = ALLOWED_LINES.get(key)
+            if allow and allow[0] in line:
+                kept.append((rel, n, allow[1], line.strip()[:160]))
+            else:
+                problems.append((rel, n, hit.group(0), line.strip()[:160]))
+        if owner_hit(line):
+            problems.append((rel, n, "owner-name", line.strip()[:100]))
+    return problems, kept
+
+
+def scan_path(rel):
+    problems = []
+    hit = BRAND_RE.search(rel)
+    if hit:
+        problems.append((rel, 0, hit.group(0), "tracked path name"))
+    if owner_hit(rel):
+        problems.append((rel, 0, "owner-name", "tracked path name"))
+    return problems
+
+
+def selftest():
+    probe = BRAND_WORDS[0]
+    cases = [
+        "plain " + probe,
+        "xx" + probe.upper() + "_API_KEY",
+        "model/" + probe.lower() + "-haiku",
+        "https://api." + probe.lower() + ".example/v1",
+        "MixedCase" + probe.capitalize() + "Thing",
+    ]
+    for c in cases:
+        if not BRAND_RE.search(c):
+            return False, c
+    if not scan_path("src/" + probe.lower() + "_helper.py"):
+        return False, "path probe"
+    return True, "ok"
+
+
 def main():
     t0 = time.time()
     files = tracked_files()
     problems = []
-    licence_lines = []
+    kept_lines = []
     scanned = 0
+    paths_checked = 0
     for rel in files:
-        if Path(rel).name in SKIP_NAMES:
-            continue
+        problems.extend(scan_path(rel))
+        paths_checked += 1
         txt = read_text(rel)
         if txt is None:
             continue
         scanned += 1
-        is_licence = bool(LICENCE_ALLOW.search(rel))
-        is_public = bool(PUBLIC_TEXT.search(rel))
-        for n, line in enumerate(txt.splitlines(), 1):
-            if is_licence:
-                if BRAND_CS.search(line) or BRAND_CI.search(line):
-                    licence_lines.append((rel, n, line.strip()[:160]))
-                continue
-            hit = BRAND_CS.search(line) or (BRAND_CI.search(line) if is_public else None)
-            if hit:
-                problems.append((rel, n, hit.group(0), line.strip()[:160]))
-            for word in re.findall(r"[A-Za-z']+", line):
-                if hashlib.sha256(word.lower().encode()).hexdigest() == OWNER_NAME_SHA256:
-                    problems.append((rel, n, "owner-name", line.strip()[:100]))
+        p, k = scan_text(rel, txt)
+        problems.extend(p)
+        kept_lines.extend(k)
+    st_ok, st_detail = selftest()
     lines = []
-    lines.append(f"Pass 134 banned-name scan  {time.strftime('%Y-%m-%d %H:%M:%S')}")
-    lines.append(f"tracked files: {len(files)}  scanned text files: {scanned}")
-    lines.append(f"licence notice files allowlisted with brand names: {len({r for r, _, _ in licence_lines})} files, {len(licence_lines)} lines")
-    for rel, n, line in licence_lines:
-        lines.append(f"  KEPT (licence notice) {rel}:{n}: {line}")
+    lines.append(f"Pass 134b banned-name scan  {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append(f"tracked files: {len(files)}  scanned text files: {scanned}  path names checked: {paths_checked}")
+    lines.append(f"allowlisted exact lines: {len(kept_lines)} line(s) in {len({r for r, _, _, _ in kept_lines})} file(s)")
+    for rel, n, reason, line in kept_lines:
+        lines.append(f"  KEPT ({reason}) {rel}:{n}: {line}")
+    lines.append(f"self-test (case, identifier, path probes): {'PASS' if st_ok else 'FAIL ' + st_detail}")
     if problems:
         lines.append(f"FAIL: {len(problems)} hit(s)")
         for rel, n, token, line in problems:
-            lines.append(f"  {rel}:{n} [{token}] {line}")
+            where = f"{rel}:{n}" if n else rel
+            lines.append(f"  {where} [{token}] {line}")
     else:
-        lines.append("PASS: no banned public-text names and no owner-name hash hit outside licence notices")
+        lines.append("PASS: no banned names in tracked text, file/folder names, and no owner-name hash hit outside the licence allowlist")
     text = "\n".join(lines) + "\n"
     LOGS.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text, encoding="utf-8")
     print(text)
-    print(f"checks: {1 if not problems else 0}/1  elapsed {time.time() - t0:.1f}s")
-    return 0 if not problems else 1
+    ok = st_ok and not problems
+    print(f"checks: {1 if ok else 0}/1  elapsed {time.time() - t0:.1f}s")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

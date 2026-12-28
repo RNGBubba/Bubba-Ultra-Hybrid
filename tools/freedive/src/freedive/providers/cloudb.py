@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .._neutral import CLOUD_B_HEADER_VERSION
+
 from typing import AsyncIterator, Sequence
 
 from ._http import sse_json
@@ -31,13 +33,13 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
     return payload
 
 
-class AnthropicProvider:
+class CloudBProvider:
     supports_images = True
     supports_audio_in = False
 
     def __init__(self, model: str, api_key: str | None, base_url: str):
         self.model = model
-        self.name = f"anthropic:{model}"
+        self.name = f"cloudb:{model}"
         self._key = api_key
         self.base_url = base_url
         self.timing = StreamTiming()
@@ -51,9 +53,9 @@ class AnthropicProvider:
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
         if not self._key:
-            raise ProviderError("no the model vendor API key (set ANTHROPIC_API_KEY)")
+            raise ProviderError("no the model vendor API key (set CLOUDB_API_KEY)")
         self.timing = StreamTiming()
-        headers = {"x-api-key": self._key, "anthropic-version": API_VERSION, "content-type": "application/json"}
+        headers = {"x-api-key": self._key, CLOUD_B_HEADER_VERSION: API_VERSION, "content-type": "application/json"}
         payload = build_payload(self.model, messages, images, max_tokens)
         async for ev in sse_json(
             f"{self.base_url}/messages", headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
@@ -84,5 +86,5 @@ class AnthropicProvider:
         raise ProviderError("the model vendor stream ended before message_stop")
 
 
-def create(model: str, config) -> AnthropicProvider:
-    return AnthropicProvider(model, config.api_key("anthropic"), config.base_url("anthropic"))
+def create(model: str, config) -> CloudBProvider:
+    return CloudBProvider(model, config.api_key("cloudb"), config.base_url("cloudb"))

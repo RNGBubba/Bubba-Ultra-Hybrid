@@ -9,10 +9,10 @@ from typing import Sequence
 
 from ..commands import NORM1000
 from .base import Frame, Message, ProviderError
-from .openai_compatible import OpenAICompatibleProvider
+from .clouda_compatible import CloudACompatibleProvider
 
 
-class DeepSeekProvider(OpenAICompatibleProvider):
+class DeepSeekProvider(CloudACompatibleProvider):
     vendor = "deepseek"
 
     def __init__(self, model: str, api_key: str | None, base_url: str):

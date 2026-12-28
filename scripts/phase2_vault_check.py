@@ -353,9 +353,9 @@ def main(argv=None):
         vault_stmt_ok, vault_stmt_detail = vault_current_statements_check()
         details["vault_current_statements"] = vault_stmt_detail
         checks["vault_current_statement_lines"] = vault_stmt_ok
-        refs_ok, refs_detail = report_line_refs_check(); import doc_truth_checks as dtc; past_ok, past_detail = dtc.report_line_refs_past_end_check(ROOT, REF_LINE_BT_RE, REF_LINE_RE, REF_URL_RE, _resolve_ref_path, _parse_ref_ranges); counts_ok, counts_detail = dtc.doc_test_counts_check(ROOT, VAULT)
+        refs_ok, refs_detail = report_line_refs_check(); import doc_truth_checks as dtc; past_ok, past_detail = dtc.report_line_refs_past_end_check(ROOT, REF_LINE_BT_RE, REF_LINE_RE, REF_URL_RE, _resolve_ref_path, _parse_ref_ranges); counts_ok, counts_detail = dtc.doc_test_counts_check(ROOT, VAULT); ports_ok, ports_detail = dtc.server_ports_table_check(VAULT)
         details["report_line_refs"] = refs_detail
-        checks["report_line_refs"] = refs_ok; details["report_line_refs_past_end"] = past_detail; checks["report_line_refs_past_end"] = past_ok; details["doc_test_counts"] = counts_detail; checks["doc_test_counts"] = counts_ok
+        checks["report_line_refs"] = refs_ok; details["report_line_refs_past_end"] = past_detail; checks["report_line_refs_past_end"] = past_ok; details["doc_test_counts"] = counts_detail; checks["doc_test_counts"] = counts_ok; details["server_ports_table"] = ports_detail; checks["server_ports_table"] = ports_ok
         backup_ok, backup_detail = report_backup_paths_check()
         details["report_backup_paths"] = backup_detail
         checks["report_backup_paths"] = backup_ok

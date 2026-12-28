@@ -12,6 +12,8 @@ works without the key touching disk.
 
 from __future__ import annotations
 
+from ._neutral import CLOUD_A_URL, CLOUD_B_URL
+
 import ipaddress
 import os
 import sys
@@ -23,13 +25,13 @@ from urllib.parse import urlsplit
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
-    "openai": ["OPENAI_API_KEY"],
-    "anthropic": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
+    "clouda": ["CLOUDA_API_KEY"],
+    "cloudb": ["CLOUDB_API_KEY", "PLANB_API_KEY"],
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openrouter": ["OPENROUTER_API_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY"],
     "vercel": ["AI_GATEWAY_API_KEY"],
-    "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
+    "clouda-compatible": ["CLOUDA_COMPATIBLE_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
@@ -38,8 +40,8 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
 }
 
 DEFAULT_BASE_URLS: dict[str, str] = {
-    "openai": "https://api.openai.com/v1",
-    "anthropic": "https://api.anthropic.com/v1",
+    "clouda": CLOUD_A_URL,
+    "cloudb": CLOUD_B_URL,
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
     "openrouter": "https://openrouter.ai/api/v1",
     "deepseek": "https://api.deepseek.com",
@@ -47,7 +49,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "ollama": "http://localhost:11434/v1",
     "lmstudio": "http://localhost:1234/v1",
     "vllm": "http://localhost:8000/v1",
-    "openai-compatible": "http://localhost:8000/v1",
+    "clouda-compatible": "http://localhost:8000/v1",
     # Local Whisper server for speech-to-text (README: Voice that stays on your Mac). Loopback only:
     # audio/stt.py refuses any other host.
     "whisper-local": "http://127.0.0.1:8178/v1",
@@ -68,7 +70,7 @@ CONFIG_PATHS = [
 # A config file in the working directory can ride along with a cloned repo.
 # It may not reroute API traffic, screen frames or voice (provider, stt,
 # live_provider, grounder, decider), pick which env vars are
-# read as keys, weaken the safety check, or choose a program to run (codex_bin).
+# read as keys, weaken the safety check, or choose a program to run (planacli_bin).
 # The user config and an explicit --config path keep full trust; environment
 # variables still apply.
 CWD_CONFIG_UNTRUSTED = frozenset(
@@ -85,7 +87,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "pointer",
         "dexter_url",
         "dexter_allow_cleartext",
-        "codex_bin",
+        "planacli_bin",
         # Where the screen and the voice go: a cloned repo must not pick
         # another company than the one the user chose.
         "provider",
@@ -171,7 +173,7 @@ DRIVE_MAX_TURNS = 10
 @dataclass
 class Config:
     provider: str = "openrouter:google/gemini-3.1-flash-lite"
-    decider: str = "openai:gpt-6-luna"
+    decider: str = "clouda:gpt-6-luna"
     dry_run: bool = True
 
     # capture
@@ -225,7 +227,7 @@ class Config:
     dexter_allow_cleartext: bool = False
 
     # voice
-    stt: str = "openai:gpt-4o-mini-transcribe"  # "whisper-local" keeps the audio on this Mac
+    stt: str = "clouda:gpt-4o-mini-transcribe"  # "whisper-local" keeps the audio on this Mac
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""
@@ -236,18 +238,18 @@ class Config:
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
 
-    # Cloud plan A (provider "chatgpt:"): runs the user's own Cloud plan A CLI. Off
-    # unless that provider is picked. "" = find a trusted `codex` in the usual
+    # Cloud plan A (provider "plana:"): runs the user's own Cloud plan A CLI. Off
+    # unless that provider is picked. "" = find a trusted `planacli` in the usual
     # install folders, then absolute PATH folders; else an absolute path. Never
     # installed or downloaded by FreeDive, and never set by ./freedive.toml.
-    codex_bin: str = ""
-    codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
+    planacli_bin: str = ""
+    planacli_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
     # every model; think = ["qwen3-vl:8b"] keeps it on for those models only.
     ollama: dict[str, Any] = field(default_factory=dict)
-    # chat-completions compatible servers (openai-compatible, lmstudio, vllm, and
+    # chat-completions compatible servers (clouda-compatible, lmstudio, vllm, and
     # ollama with thinking kept on): sent as `reasoning_effort` when set, e.g.
     # "none" to turn thinking off on a server that thinks by default. "" =
     # not sent. OpenRouter, DeepSeek and Vercel never send it.

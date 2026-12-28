@@ -7118,7 +7118,7 @@ async function refreshAll(show = false) {
   if (show) showToast('State refreshed.');
 }
 
-/* ---------------- Kill website ---------------- */
+/* ---------------- Stop all services ---------------- */
 
 function renderKillResult(res, opts = {}) {
   const box = $('#kill-result');
@@ -7143,7 +7143,7 @@ function renderKillResult(res, opts = {}) {
     body.append(el('p', { class: 'kill-step has-refused' }, res.message));
   }
   const title = $('#kill-result-title');
-  if (title) title.textContent = opts.refused ? 'Kill website refused' : 'Website closed';
+  if (title) title.textContent = opts.refused ? 'Stop all services refused' : 'Website closed';
   const restart = $('#kill-restart');
   if (restart) restart.hidden = !!opts.refused;
   const logNote = $('#kill-log-note');
@@ -7182,7 +7182,7 @@ async function confirmKillWebsite() {
     }
     if (e && e.data && e.data.message) {
       state.siteClosing = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Kill website'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Stop all services'; }
       renderKillResult(e.data, { refused: true });
       showToast(e.data.message, true);
       return;
@@ -7197,10 +7197,10 @@ async function confirmKillWebsite() {
     }
     if (alive) {
       state.siteClosing = false;
-      if (btn) { btn.disabled = false; btn.textContent = 'Kill website'; }
-      const msg = 'Kill website did not finish: the site gave no answer (' +
+      if (btn) { btn.disabled = false; btn.textContent = 'Stop all services'; }
+      const msg = 'Stop all services did not finish: the site gave no answer (' +
         (e && e.message ? e.message : 'network error') + '). The site is still running. Details are in logs/site-kill.log';
-      renderKillResult({ steps: [], refused: [{ name: 'Kill website', why: msg }],
+      renderKillResult({ steps: [], refused: [{ name: 'Stop all services', why: msg }],
         message: msg }, { refused: true });
       showToast(msg, true);
       return;
@@ -7217,7 +7217,7 @@ function handleKillWebsite() {
     if (!dlg.open) dlg.showModal();
     return;
   }
-  if (window.confirm('This closes the website, the front door and every local service. Continue?')) {
+  if (window.confirm('This stops all services: the website, the front door and every local service. Continue?')) {
     confirmKillWebsite();
   }
 }

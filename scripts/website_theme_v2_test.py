@@ -849,6 +849,23 @@ def main():
            {"active": st_m, "mode": r_m.get("mode"), "html_attr": html_attr,
             "link_attr": link_attr, "bad": st_mbad})
 
+
+        # Pass 134b: a real folder import with two bubba.theme mentions in its text
+        two_dir = TEST_DATA / "themes" / ".twomentions"
+        two_theme = base_theme("twomention", "Two Mention Pack")
+        two_theme["description"] = ("This pack explains the bubba.theme format and how a bubba.theme "
+                                    "file is checked before import.")
+        two_dir.mkdir(parents=True, exist_ok=True)
+        (two_dir / "theme.json").write_text(json.dumps(two_theme), encoding="utf-8")
+        st_tm, r_tm = c.post("/api/themes/import", {"folder": ".twomentions"})
+        ck(checks, "folder_import_two_theme_mentions_ok",
+           st_tm == 200 and r_tm.get("ok") is True
+           and (r_tm.get("theme") or {}).get("id") == "twomention"
+           and (TEST_DATA / "themes" / "twomention" / "theme.json").is_file()
+           and two_theme["description"].lower().count("bubba.theme") == 2,
+           {"status": st_tm, "errors": r_tm.get("errors") if isinstance(r_tm, dict) else r_tm})
+
+
         res["pass"] = bool(checks) and all(v is True for v in checks.values())
         log("checks: " + json.dumps(checks))
         log(f"THEME V2 RESULT: {'PASS' if res['pass'] else 'FAIL'}")

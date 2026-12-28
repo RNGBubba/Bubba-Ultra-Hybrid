@@ -31,20 +31,20 @@ class Provider:
 
 
 PROVIDERS: dict[str, Provider] = {
-    "chatgpt": Provider("Cloud plan A · CLI", "chatgpt:", None, "Pela sua conta, com o Cloud plan A CLI logado neste PC.",
-                        ("gpt-6.1-terra", "gpt-6-luna"), "FREEDIVE_CODEX_EFFORT"),
-    "claude-code": Provider("Cloud plan B · CLI", "claude-code:sonnet", None, "Pela sua conta, com o Cloud plan B CLI logado neste PC.",
-                            ("sonnet", "opus", "haiku", "fable"), "FREEDIVE_CLAUDE_EFFORT"),
+    "plana": Provider("Cloud plan A · CLI", "plana:", None, "Pela sua conta, com o Cloud plan A CLI logado neste PC.",
+                        ("gpt-6.1-terra", "gpt-6-luna"), "FREEDIVE_PLANACLI_EFFORT"),
+    "planb-code": Provider("Cloud plan B · CLI", "planb-code:sonnet", None, "Pela sua conta, com o Cloud plan B CLI logado neste PC.",
+                            ("sonnet", "opus", "haiku", "fable"), "FREEDIVE_PLANB_EFFORT"),
     "openrouter": Provider(
         "OpenRouter", "openrouter:google/gemini-3.1-flash-lite", "OPENROUTER_API_KEY", "Uma chave dá acesso a vários modelos.",
-        ("google/gemini-3.1-flash-lite", "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-terra"),
+        ("google/gemini-3.1-flash-lite", "cloudb/planb-haiku-5.5", "cloudb/planb-sonnet-5.5", "clouda/gpt-6.1-terra"),
     ),
-    "openai": Provider("Cloud API A", "openai:gpt-6.1-terra", "OPENAI_API_KEY", "Com chave de API de the provider platform page.",
+    "clouda": Provider("Cloud API A", "clouda:gpt-6.1-terra", "CLOUDA_API_KEY", "Com chave de API de the provider platform page.",
                        ("gpt-6.1-terra", "gpt-6-luna")),
-    "anthropic": Provider(
-        "Cloud API B", "anthropic:claude-haiku-5-5", "ANTHROPIC_API_KEY",
+    "cloudb": Provider(
+        "Cloud API B", "cloudb:planb-haiku-5-5", "CLOUDB_API_KEY",
         "Com chave de API de the provider console.",
-        ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"),
+        ("planb-haiku-5-5", "planb-sonnet-5-5", "planb-opus-5-5", "planb-fable-5-2"),
     ),
     "gemini": Provider("Google Gemini", "gemini:gemini-3.1-flash-lite", "GEMINI_API_KEY", "Chave do Google AI Studio.",
                        ("gemini-3.1-flash-lite",)),
@@ -66,8 +66,8 @@ class Family:
 
 
 FAMILIES: tuple[Family, ...] = (
-    Family("chatgpt", "Cloud plan A", "chatgpt", "openai"),
-    Family("claude", "Cloud plan B", "claude-code", "anthropic"),
+    Family("plana", "Cloud plan A", "plana", "clouda"),
+    Family("planb", "Cloud plan B", "planb-code", "cloudb"),
     Family("openrouter", "OpenRouter", None, "openrouter"),
     Family("gemini", "Google Gemini", None, "gemini"),
     Family("ollama", "Ollama (no seu PC)", None, "ollama"),
@@ -90,13 +90,13 @@ EFFORTS = ("low", "medium", "high")
 # Speech to text. Local runs the brain's on-device models (freedive.audio.local_speech).
 VOICE_ENGINES = {
     "local": "No PC (nada sai do computador)",
-    "openai": "the cloud API vendor (precisa da chave; o áudio vai para a the cloud API vendor)",
+    "clouda": "the cloud API vendor (precisa da chave; o áudio vai para a the cloud API vendor)",
 }
 VOICE_MODELS = {  # spec: (label, approximate download in MB)
     "parakeet:v3": ("Parakeet v3, multilíngue, o mais preciso", 670),
     "whisper:small": ("Whisper small, mais leve", 250),
 }
-OPENAI_STT_MODEL = "gpt-4o-mini-transcribe"
+CLOUDA_STT_MODEL = "gpt-4o-mini-transcribe"
 
 # Live mode: one realtime model hears the microphone and watches the screen all
 # the time, and acts through the same commands, modes and safety gate. Only
@@ -107,7 +107,7 @@ LIVE_PROVIDERS = {  # spec: (label, key it needs)
     # each one goes to the chosen model as a request (the user's own plan).
     LOCAL_LIVE: ("Pela sua assinatura (sem chave)", ""),
     "gemini-live:gemini-4-live": ("Gemini Live (Google)", "GEMINI_API_KEY"),
-    "openai-realtime:gpt-realtime-2.1": ("realtime voice", "OPENAI_API_KEY"),
+    "clouda-realtime:gpt-realtime-2.1": ("realtime voice", "CLOUDA_API_KEY"),
 }
 LIVE_RATE = 24_000  # Live audio: 24 kHz, mono, 16-bit
 LIVE_SECONDS = 3600  # one Live session at most
@@ -511,7 +511,7 @@ class Settings:
     theme: str = "system"  # system (follows Windows), light or dark
     effort: str = "low"  # low, medium or high: for providers that take it (the CLIs)
     drive_terms: bool = False  # the user accepted the Tela toda terms (asked until they do)
-    voice_engine: str = "local"  # local (on this PC) or openai (needs OPENAI_API_KEY)
+    voice_engine: str = "local"  # local (on this PC) or clouda (needs CLOUDA_API_KEY)
     voice_model: str = "parakeet:v3"  # the local speech model
     speak_replies: bool = False  # read replies aloud with a Windows voice
     barge_in: bool = False  # interrupt the spoken reply by talking (with headphones: no echo to tell apart)
@@ -624,7 +624,7 @@ def decider_for(keys: dict[str, str], provider: str = "") -> str:
     keys are saved; otherwise the cloud API vendor's when its key is saved, else offline."""
     if provider in LOCAL_PROVIDERS:
         return "local"
-    return "openai:gpt-6-luna" if keys.get("OPENAI_API_KEY") else "local"
+    return "clouda:gpt-6-luna" if keys.get("CLOUDA_API_KEY") else "local"
 
 
 def missing_key(s: Settings, keys: dict[str, str]) -> str | None:
@@ -664,9 +664,9 @@ def brain_env(base: dict[str, str], keys: dict[str, str], settings: "Settings | 
     settings are the only source.
     """
     from_vendors = {
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "CLAUDE_API_KEY",
+        "CLOUDA_API_KEY",
+        "CLOUDB_API_KEY",
+        "PLANB_API_KEY",
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "OPENROUTER_API_KEY",
@@ -686,7 +686,7 @@ def brain_env(base: dict[str, str], keys: dict[str, str], settings: "Settings | 
     if settings is not None and settings.shield:
         env[SHIELD_ENV] = "1"
     env.pop(THINKING_ENV, None)
-    if settings is not None and not settings.think_first and settings.provider == "claude-code":
+    if settings is not None and not settings.think_first and settings.provider == "planb-code":
         env[THINKING_ENV] = "off"
     if settings is not None and (fast := fast_planner_spec(settings)):
         env[FAST_PROVIDER_ENV] = fast
@@ -696,10 +696,10 @@ def brain_env(base: dict[str, str], keys: dict[str, str], settings: "Settings | 
 
 
 FAST_PROVIDER_ENV = "FREEDIVE_FAST_PROVIDER"
-THINKING_ENV = "FREEDIVE_CLAUDE_THINKING"
+THINKING_ENV = "FREEDIVE_PLANB_THINKING"
 SHIELD_ENV = "FREEDIVE_SHIELD"
 FALLBACK_ENV = "FREEDIVE_FALLBACK_PROVIDER"
-_OTHER_PLAN = {"chatgpt": "claude-code", "claude-code": "chatgpt"}
+_OTHER_PLAN = {"plana": "planb-code", "planb-code": "plana"}
 
 
 def fallback_spec(s: "Settings", accounts: dict[str, str]) -> str | None:
@@ -709,16 +709,16 @@ def fallback_spec(s: "Settings", accounts: dict[str, str]) -> str | None:
         return None
     cli = account_of(other)
     return PROVIDERS[other].default_model if cli and accounts.get(cli) == "signed-in" else None
-FAST_CLAUDE = "claude-code:haiku"
+FAST_PLANB = "planb-code:haiku"
 
 
 def fast_planner_spec(s: "Settings") -> str | None:
     """The faster model for plain steps (the brain's fast planner), or None:
     Cloud plan B Haiku under the Cloud plan B, unless the plan already is Haiku."""
-    if not s.fast_steps or s.provider != "claude-code":
+    if not s.fast_steps or s.provider != "planb-code":
         return None
     main = s.model_spec()
-    return None if main == FAST_CLAUDE or "haiku" in main.lower() else FAST_CLAUDE
+    return None if main == FAST_PLANB or "haiku" in main.lower() else FAST_PLANB
 
 
 RELEASES_API = "https://api.github.com/repos/lucaslessapacheco/freedive/releases/latest"
@@ -977,11 +977,11 @@ def friendly(err: str) -> str:
 
 
 # Signed-in agent CLIs this PC has (freedive.accounts ids) -> the provider each one enables.
-ACCOUNT_PROVIDERS = {"codex": "chatgpt", "claude": "claude-code"}
+ACCOUNT_PROVIDERS = {"planacli": "plana", "planb": "planb-code"}
 _ACCOUNT_OF = {v: k for k, v in ACCOUNT_PROVIDERS.items()}
 _HOWTO = {
-    "codex": ("O Cloud plan A CLI", "npm install -g @openai/codex", "codex login, e escolha Sign in with Cloud plan A"),
-    "claude": ("O Cloud plan B CLI", "o instalador de the provider download page", "claude, e entre com a sua conta"),
+    "planacli": ("O Cloud plan A CLI", "npm install -g @clouda/planacli", "planacli login, e escolha Sign in with Cloud plan A"),
+    "planb": ("O Cloud plan B CLI", "o instalador de the provider download page", "planb, e entre com a sua conta"),
 }
 
 
@@ -1181,8 +1181,8 @@ def steps_from_events(events: list[dict]) -> list[tuple[str, str]]:
             if (d := describe_command(e["command"])) is not None:
                 out.append(d)
         elif e.get("type") == "fallback":
-            now = "Cloud plan B" if "claude" in str(e.get("now", "")) else "Cloud plan A"
-            was = "Cloud plan B" if "claude" in str(e.get("was", "")) else "Cloud plan A"
+            now = "Cloud plan B" if "planb" in str(e.get("now", "")) else "Cloud plan A"
+            was = "Cloud plan B" if "planb" in str(e.get("was", "")) else "Cloud plan A"
             out.append(("act", tr("O limite do {was} acabou: continuei pelo {now}", was=was, now=now)))
         elif e.get("type") == "shield" and isinstance(e.get("covered"), dict):
             what = {"cpf": "CPF", "cnpj": "CNPJ", "card": tr("cartão"), "cvv": tr("código de segurança"), "balance": tr("saldo")}

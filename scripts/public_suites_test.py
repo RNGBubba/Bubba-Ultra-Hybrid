@@ -12,6 +12,7 @@ import json
 import pickle
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -467,6 +468,14 @@ def main():
         ck("ps116_refusals_plain",
            "one mode at a time" in err and "public-style suite" in err.lower(),
            {"err": err})
+
+        # Pass 134b: the banned-name scan is wired into this suite run, so a
+        # tracker file with a banned name fails the run.
+        scan = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "banned_names_scan_test.py")],
+                              cwd=str(ROOT), capture_output=True, text=True, timeout=180)
+        ck("banned_names_scan_passes",
+           scan.returncode == 0 and "PASS: no banned names" in scan.stdout,
+           {"returncode": scan.returncode, "tail": (scan.stdout or "")[-400:]})
     finally:
         if server is not None:
             try:

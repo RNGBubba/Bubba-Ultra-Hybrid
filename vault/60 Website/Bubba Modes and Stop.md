@@ -55,3 +55,7 @@ The partial text stays, is marked stopped with a plain line ("Stopped by you. Th
 - [[Chat Model Choice Votes Panels]]
 - [[Coding Workspace]]
 - [[Trainer Website]]
+
+## Pass 134b note: Stop all services wording and socket proof
+
+The red button and dialog are **Stop all services**, and pass 134b renames the last error and fallback strings to match (no old "Kill website" wording is left). Settings has a real **Restart all services** button that opens the same confirm dialog. The Stop-cancel test now proves the worker socket is really closed: the fake tool server sees end-of-file before it releases its held reply, which the old early-return code did not do. See [[Trainer Website]] and `GamePlan/134b-recheck-fixes.md`.
