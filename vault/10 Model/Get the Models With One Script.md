@@ -80,3 +80,8 @@ One real bug was caught and fixed by the test: in the Windows `.cmd`, `shift` in
 - [[Words List]]
 - [[Phase 9 - Log]]
 - [[Index]]
+
+## Pass 133: the window stays open
+
+When `download-bubba.cmd` is double-clicked from Explorer, it now pauses before it exits so `RESULT: PASS` or a `FAILED` line stays readable. A run from a terminal or another script does not pause. `download-bubba.sh` tells the user to run it from a terminal so the final table stays visible. A **Git LFS pointer** is a small text file that stands in for a real binary when Git LFS (Git Large File Storage) was not installed; the launcher now treats such a file as missing and says to run `git lfs install` and clone again or use the release archives. See [[Fresh Project - Stack]].
+

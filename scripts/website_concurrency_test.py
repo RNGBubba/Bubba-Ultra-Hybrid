@@ -393,6 +393,26 @@ def main():
            and all(r.get("status") == "done" for r in rows),
            {"status": st_or, "rows": rows})
 
+        # Pass 133: maxTurns in config/freedive.json caps the steps of one task.
+        _b133 = svc.orchestrator.bridge
+        _cfg133 = dict(getattr(_b133, "config", {}) or {})
+        _had_cfg133 = hasattr(_b133, "config")
+        try:
+            _b133.config = dict(_cfg133, maxTurns=2)
+            st_ot, ot = c.post("/api/freedive/orchestrate", {"goal": "Plan one. Write two. Check three."})
+        finally:
+            if _had_cfg133:
+                _b133.config = _cfg133
+            else:
+                try:
+                    del _b133.config
+                except Exception:
+                    pass
+        ck(checks, "orchestrator_max_turns_caps_steps",
+           st_ot == 200 and ot.get("ok") is True and ot.get("step_count") == 2
+           and len(ot.get("rows") or ot.get("delegation_rows") or []) == 2,
+           {"status": st_ot, "step_count": ot.get("step_count"), "rows": ot.get("rows")})
+
         # Stop during a hit: the running delegation stops cleanly and rows are marked.
         stop_calls = []
 

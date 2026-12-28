@@ -225,7 +225,7 @@ def main():
                                       "website.json::auto.context_soft_limit", "coding.json::missionPollS",
                                       "coding.json::missionSoftCapSteps", "agents.json::default_reasoning",
                                       "paths.json::backups", "website.json::tool_precedence",
-                                      "website.json::upstreams.memory", "freedive.json::enabledDefault",
+                                      "website.json::upstreams.memory", "freedive.json::maxActionsInARow",
                                       "memory.json::service.port", "graph.json::service.port")),
            {"missing": [x for x in ("website.json::service.max_tokens", "coding.json::missionPollS",
                                     "paths.json::backups") if x not in row_ids]})

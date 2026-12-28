@@ -293,6 +293,8 @@ const state = {
   themePending: null,
   agentSelected: null,
   agentChats: {},
+  agentAbort: null,
+  agentTurnId: '',
   agentsLoaded: false,
   settings: null,
   usage: null,
@@ -1361,17 +1363,28 @@ function emptySendPrompt(input) {
 
 async function fetchJson(url, options = {}, timeoutMs = 0) {
   let timer = null;
+  let ctrl = null;
   const opts = { ...options };
   if (timeoutMs > 0 && !opts.signal) {
-    const ctrl = new AbortController();
+    ctrl = new AbortController();
     opts.signal = ctrl.signal;
-    timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    timer = setTimeout(() => { ctrl.timedOut = true; ctrl.abort(); }, timeoutMs);
+  } else if (timeoutMs > 0 && opts.signal) {
+    const ext = opts.signal;
+    ctrl = new AbortController();
+    opts.signal = ctrl.signal;
+    if (ext.aborted) ctrl.abort();
+    else ext.addEventListener('abort', () => ctrl.abort(), { once: true });
+    timer = setTimeout(() => { ctrl.timedOut = true; ctrl.abort(); }, timeoutMs);
   }
   let r;
   try {
     r = await fetch(url, opts);
   } catch (e) {
-    if (e && e.name === 'AbortError') throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} s`);
+    if (e && e.name === 'AbortError') {
+      if (ctrl && ctrl.timedOut) throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} s`);
+      throw e;
+    }
     throw e;
   } finally {
     if (timer) clearTimeout(timer);
@@ -2328,6 +2341,7 @@ function appendAssistantMessage(res, opts = {}) {
   if (!res.error) appendFreediveExtras(msg, res);
   if (!res.error) appendMcpExtras(msg, res);
   if (!res.error) appendBrowserExtras(msg, res);
+  if (!res.error) appendChatChanges(msg, res);
   if (!res.error) {
     const bits = [];
     if (res.model) bits.push(res.model_source === 'endpoint' ? `${res.endpoint_name || 'endpoint'} / ${res.model}` : res.model);
@@ -2380,6 +2394,37 @@ function appendJoinMarker(text) {
   box.append(row);
   scrollBox(box);
   return row;
+}
+
+function appendChatChanges(msg, res) {
+  if (res.tab === 'coding') return;
+  const changes = (Array.isArray(res.changes) ? res.changes : []).filter(c => c && !c.isUndo && c.state === 'pending');
+  if (!changes.length || !res.project_id) return;
+  const wrap = el('div', { class: 'msg-changes', role: 'group', 'aria-label': 'Project changes waiting for approval' });
+  wrap.append(el('p', { class: 'msg-changes-note' },
+    changes.length + ' project change' + (changes.length === 1 ? '' : 's') + ' waiting in the Change log.'));
+  for (const ch of changes) {
+    const status = el('span', { class: 'cw-change-state st-pending' }, 'pending approval');
+    const row = el('div', { class: 'msg-change-row', dataset: { changeId: ch.id } },
+      el('span', { class: 'msg-change-path' }, ch.path || ch.id || 'change'), status);
+    const act = async (action) => {
+      try {
+        await fetchJson('/api/coding/changes/' + action, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: res.project_id, change_id: ch.id })
+        });
+        status.textContent = action === 'keep' ? 'kept' : 'undone';
+        row.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        showToast(action === 'keep' ? 'Change kept.' : 'Change undone.');
+      } catch (e) { showToast(e.message || 'That change action failed', true); }
+    };
+    row.append(
+      el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => { act('keep'); } }, 'Keep'),
+      el('button', { class: 'btn btn-ghost btn-xs', type: 'button', onclick: () => { act('undo'); } }, 'Undo'));
+    wrap.append(row);
+  }
+  wrap.append(el('a', { class: 'msg-changes-link', href: '#coding' }, 'Open Coding > Changes'));
+  msg.append(wrap);
 }
 
 function appendModeFooter(msg, res) {
@@ -2442,7 +2487,7 @@ function resetChatBox() {
   box.append(el('div', { class: 'chat-empty', id: 'chat-empty' },
     el('div', { class: 'chat-empty-mark' }, 'B'),
     el('h3', {}, 'Start a local conversation'),
-    el('p', {}, 'Type / for commands, or just ask. The model answers on this PC when you pick a local model, or through an endpoint you add on the Models tab.')
+    el('p', {}, 'Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Chat is text-only; use Coding for file context.')
   ));
 }
 
@@ -2460,11 +2505,12 @@ function startNewChat() {
   state.chatVotes = {};
   state.history = [];
   resetChatBox();
-  const defs = state.chatDefaults || { model: 'auto', mode: 'auto', reasoning: 'auto', tool: 'auto', project_id: '' };
+  const defs = state.chatDefaults || { model: 'auto', mode: 'auto', reasoning: 'auto', tool: 'auto', project_id: '', acceptance: 'ask' };
   histApplySelect('chat-model', defs.model || 'auto', 'auto');
   histApplySelect('chat-mode', defs.mode || 'auto', 'auto');
   histApplySelect('chat-reasoning', defs.reasoning || 'auto', 'auto');
   histApplySelect('chat-tool', defs.tool || 'auto', 'auto');
+  histApplySelect('chat-acceptance', defs.acceptance || 'ask', 'ask');
   const projSel = $('#chat-project');
   if (projSel) {
     const vals = Array.from(projSel.options).map(o => o.value);
@@ -2538,6 +2584,7 @@ async function loadChatHistory(chatId) {
     histApplySelect('chat-mode', wantMode || 'auto', 'auto');
     histApplySelect('chat-reasoning', prefs.reasoning || 'auto', 'auto');
     histApplySelect('chat-tool', prefs.tool || 'auto', 'auto');
+    histApplySelect('chat-acceptance', prefs.acceptance || 'ask', 'ask');
     const recent = $('#chat-recent');
     if (recent) recent.value = state.chatId;
     const projSel = $('#chat-project');
@@ -2890,6 +2937,7 @@ async function savePrefs(tab) {
     body.reasoning = ($('#chat-reasoning') || {}).value || 'auto';
     body.tool = ($('#chat-tool') || {}).value || 'auto';
     body.project_id = ($('#chat-project') || {}).value || '';
+    body.acceptance = ($('#chat-acceptance') || {}).value || 'ask';
     if (state.chatId) body.chat_id = state.chatId;
   } else {
     body.model = (cwEl('cw-chat-model') || {}).value || 'auto';
@@ -3380,8 +3428,9 @@ async function sendChat(message, toolOverride) {
   const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : (toolSel === 'all' ? 'all tools' : `${toolSel} tools`);
   const modelLabel = model === 'auto' ? 'Auto' : model;
   setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${reasoning !== 'auto' ? ' · reasoning ' + reasoning : ''}`, 'loading');
+  const acceptance = ($('#chat-acceptance') || {}).value || 'ask';
   const payload = { message: text, model, mode, tool: toolSel, reasoning, project_id: projectId,
-    history: prior, acceptance: 'ask', subagent: ($('#chat-agent') || {}).value || '',
+    history: prior, acceptance, subagent: ($('#chat-agent') || {}).value || '',
     skills: pickedSkills('chat').slice(), turn_id: newTurnId() };
   const limEl = $('#chat-token-limit');
   if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
@@ -3404,7 +3453,8 @@ function clearChatKeepPicks() {
     mode: ($('#chat-mode') || {}).value || 'auto',
     reasoning: ($('#chat-reasoning') || {}).value || 'auto',
     tool: ($('#chat-tool') || {}).value || 'auto',
-    project_id: ($('#chat-project') || {}).value || ''
+    project_id: ($('#chat-project') || {}).value || '',
+    acceptance: ($('#chat-acceptance') || {}).value || 'ask'
   };
   const next = cmdAfterClear(picks);
   state.chatId = next.chatId;
@@ -3416,12 +3466,13 @@ function clearChatKeepPicks() {
   histApplySelect('chat-mode', next.picks.mode || 'auto', 'auto');
   histApplySelect('chat-reasoning', next.picks.reasoning, next.picks.reasoning);
   histApplySelect('chat-tool', next.picks.tool, next.picks.tool);
+  histApplySelect('chat-acceptance', next.picks.acceptance || 'ask', 'ask');
   const projSel = $('#chat-project');
   if (projSel) projSel.value = next.picks.project_id;
   const recent = $('#chat-recent');
   if (recent) recent.value = '';
   renderChatHist();
-  setChatStatus('Ready. Chat cleared. Picks kept.', '');
+  setChatStatus('Ready. New chat. The old chat stays in History.', '');
   updateChatModelNote();
 }
 
@@ -4533,6 +4584,10 @@ function syncBmKind() {
   }
   const fullBox = $('#bm-full-fields');
   if (fullBox) fullBox.hidden = !full;
+  const partCmp = $('#bm-part-compare-block');
+  if (partCmp) partCmp.hidden = full;
+  const fullCmp = $('#bm-full-compare-block');
+  if (fullCmp) fullCmp.hidden = !full;
   const variantGrid = $('#bm-variant') ? $('#bm-variant').closest('.ft-grid-2') : null;
   if (variantGrid) variantGrid.classList.toggle('bm-grid-single', full);
   if (full && state.bmOptions) renderBmFullSystem(state.bmOptions);
@@ -7234,6 +7289,8 @@ function bindEvents() {
   if (chatReasonSel) chatReasonSel.addEventListener('change', () => savePrefsSoon('chat'));
   const chatToolSel = $('#chat-tool');
   if (chatToolSel) chatToolSel.addEventListener('change', () => savePrefsSoon('chat'));
+  const chatAccSel = $('#chat-acceptance');
+  if (chatAccSel) chatAccSel.addEventListener('change', () => savePrefsSoon('chat'));
   const chatProjSel = $('#chat-project');
   if (chatProjSel) chatProjSel.addEventListener('change', async () => {
     savePrefsSoon('chat');
@@ -8230,6 +8287,11 @@ async function cwOpenFile(path, opts = {}) {
     cursor: { line: 1, col: 1 }, size: res.size, type: res.type || cwTypeLabel(path)
   };
   CW.openTabs.push(tab);
+  if (Number(res.size) > 2 * 1024 * 1024) {
+    const noteTxt = 'This file is large (' + fmtBytes(res.size) + '). The editor opened the whole file; very large files can be slow.';
+    cwSetNote(noteTxt);
+    showToast(noteTxt);
+  }
   cwExpandParents(tab.path);
   if (!opts.silent) {
     CW.active = tab.path;
@@ -9127,7 +9189,12 @@ async function cwRefreshTabsFromChanges(changes) {
   cwRenderContextChip();
 }
 async function cwSendCodingChat() {
-  if (CW.chatBusy || !CW.current) return;
+  if (CW.chatBusy) return;
+  if (!CW.current) {
+    cwSetNote('Press New project or Open folder first.');
+    showToast('Press New project or Open folder first.', true);
+    return;
+  }
   const input = cwEl('cw-chat-input');
   const text = String(input ? input.value : '').trim();
   if (!text) { emptySendPrompt(input); return; }
@@ -9208,7 +9275,7 @@ async function cwSendCodingChat() {
     clearTimeout(timer);
     typing.remove();
     if (ctrl.signal.aborted) {
-      if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped by you. The text so far is kept.'; }
+      if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped by you. The server turn ended and the text so far is kept in History.'; }
     } else {
       appendAssistantMessage({ error: e.message || 'Request failed', next_step: e.nextStep || '', details: e.details || '' }, { box });
       CW.chatHistory.push({ role: 'assistant', content: 'Error: ' + (e.message || 'Request failed') });
@@ -9677,14 +9744,22 @@ function initCoding() {
   cwEl('cw-changes-reload').addEventListener('click', cwLoadChanges);
   cwEl('cw-chat-new').addEventListener('click', cwNewCodingChat);
   cwEl('cw-chat-stop').addEventListener('click', async () => {
+    let ended = false;
     try {
-      await fetchJson('/api/coding/chat/stop', {
+      const stopRes = await fetchJson('/api/coding/chat/stop', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ turn_id: CW.chatTurnId || '', chat_id: CW.chatId || '',
           project_id: CW.current ? CW.current.id : '' })
       }, 8000);
+      ended = !!(stopRes && stopRes.ended);
     } catch (e) { /* stop in the page still runs */ }
-    if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } }
+    if (ended) {
+      if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } }
+      return;
+    }
+    setTimeout(() => {
+      if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } }
+    }, 8000);
   });
   cwEl('cw-chat-form').addEventListener('submit', (ev) => { ev.preventDefault(); cwSendCodingChat(); });
   cwEl('cw-chat-input').addEventListener('keydown', (ev) => {
@@ -10085,7 +10160,7 @@ function renderAgentsList() {
     btn.append(
       el('span', { class: 'agents-row-top' },
         el('strong', {}, a.name),
-        a.is_template ? el('span', { class: 'agents-bang', title: 'Not customized yet — edit this text and press Save to make it yours' }, '!') : null),
+        a.is_template ? el('span', { class: 'agents-tag', title: 'This agent uses the shipped template. Edit the text and press Save to make it yours.' }, 'Template') : null),
       el('span', { class: 'agents-row-role' }, a.role),
       el('span', { class: 'agents-row-meta' }, (a.model || 'auto') + ' · ' + (a.reasoning || 'medium'))
     );
@@ -10149,7 +10224,27 @@ function renderAgentEditor() {
     mcEl.value = mc ? String(mc) : '';
   }
   if (chatName) chatName.textContent = a.name;
-  renderAgentChat();
+  if (state.agentChats[a.id] === undefined) {
+    loadAgentChat(a.id).then(() => { if (state.agentSelected === a.id) renderAgentChat(); });
+  } else {
+    renderAgentChat();
+  }
+}
+
+async function loadAgentChat(aid) {
+  const a = agentById(aid);
+  if (!a) return;
+  try {
+    const res = await fetchJson('/api/chat/history?chat_id=' + encodeURIComponent('agent-' + aid));
+    const msgs = Array.isArray(res.messages) ? res.messages : [];
+    state.agentChats[aid] = msgs.map(m => ({
+      role: m.role === 'user' ? 'user' : 'assistant',
+      name: m.role === 'user' ? undefined : a.name,
+      content: String(m.content || m.reply || '')
+    }));
+  } catch (e) {
+    state.agentChats[aid] = [];
+  }
 }
 
 function renderAgentChat() {
@@ -10261,13 +10356,45 @@ function initAgents() {
   });
   const clear = document.getElementById('agents-chat-clear');
   if (clear) clear.addEventListener('click', () => {
-    if (!state.agentSelected) return;
-    state.agentChats[state.agentSelected] = [];
-    renderAgentChat();
+    const a = agentById(state.agentSelected);
+    if (!a) return;
+    cwOpenConfirm({
+      title: 'Clear ' + a.name + ' chat?',
+      text: 'This deletes the saved chat for ' + a.name + ' on this PC. This cannot be undone.',
+      okLabel: 'Clear chat',
+      onOk: async () => {
+        try {
+          await fetchJson('/api/chat/delete', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tab: 'chat', chat_id: 'agent-' + a.id, confirm: 'DELETE' })
+          });
+        } catch (e) { showToast(e.message || 'Could not clear the chat', true); return; }
+        state.agentChats[a.id] = [];
+        renderAgentChat();
+        agentNote('Cleared the saved chat for ' + a.name + '.');
+      }
+    });
+  });
+  const stopBtn = document.getElementById('agents-chat-stop');
+  if (stopBtn) stopBtn.addEventListener('click', async () => {
+    const a = agentById(state.agentSelected);
+    if (!a || !state.agentAbort) return;
+    stopBtn.disabled = true;
+    try {
+      await fetchJson('/api/chat/stop', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: 'agent-' + a.id, turn_id: state.agentTurnId || '' })
+      }, 8000);
+    } catch (e) { /* stop in the page still runs */ }
+    setTimeout(() => {
+      if (state.agentAbort) { try { state.agentAbort.abort(); } catch (e) { /* already stopped */ } }
+      stopBtn.disabled = false;
+    }, 8000);
   });
   const form = document.getElementById('agents-chat-form');
   if (form) form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (state.agentAbort) return;
     const a = agentById(state.agentSelected);
     const input = document.getElementById('agents-chat-input');
     const msg = String((input || {}).value || '').trim();
@@ -10281,10 +10408,19 @@ function initAgents() {
     if (metaEl) metaEl.textContent = a.name + ' is thinking...';
     const history = rows.slice(-8).filter(r => r.role === 'user' || r.role === 'assistant').slice(0, -1)
       .map(r => ({ role: r.role, content: r.content }));
+    const stopBtnEl = document.getElementById('agents-chat-stop');
+    const sendBtnEl = document.getElementById('agents-chat-send');
+    const ctrl = new AbortController();
+    const turnId = 'agent-' + a.id + '-' + Date.now();
+    state.agentAbort = ctrl;
+    state.agentTurnId = turnId;
+    if (stopBtnEl) { stopBtnEl.hidden = false; stopBtnEl.disabled = false; }
+    if (sendBtnEl) sendBtnEl.disabled = true;
     try {
       const res = await fetchJson('/api/agents/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agent_id: a.id, message: msg, history })
+        body: JSON.stringify({ agent_id: a.id, chat_id: 'agent-' + a.id, turn_id: turnId, message: msg, history }),
+        signal: ctrl.signal
       }, 600000);
       const bits = [];
       if (res.model) bits.push(res.model_source === 'endpoint' ? ((res.endpoint_name || 'endpoint') + ' / ' + res.model) : res.model);
@@ -10305,23 +10441,34 @@ function initAgents() {
       if (res.fallback) showToast('Agent Hub fallback used.', true);
       loadUsage();
     } catch (e) {
-      const msg = e.message || 'Agent chat failed';
-      rows.push({ role: 'assistant', name: a.name, content: msg, meta: 'not sent · error' });
-      if (metaEl) metaEl.textContent = 'Not sent: ' + msg;
-      renderAgentChat();
-      showToast('Agent chat failed: ' + msg, true);
+      if (ctrl.signal.aborted) {
+        rows.push({ role: 'assistant', name: a.name, content: 'Stopped by you. The server turn ended and the text so far is kept in History.', meta: 'stopped' });
+        if (metaEl) metaEl.textContent = 'Stopped by you.';
+        renderAgentChat();
+      } else {
+        const errMsg = e.message || 'Agent chat failed';
+        rows.push({ role: 'assistant', name: a.name, content: errMsg, meta: 'not sent · error' });
+        if (metaEl) metaEl.textContent = 'Not sent: ' + errMsg;
+        renderAgentChat();
+        showToast('Agent chat failed: ' + errMsg, true);
+      }
+    } finally {
+      state.agentAbort = null;
+      state.agentTurnId = '';
+      if (stopBtnEl) { stopBtnEl.hidden = true; stopBtnEl.disabled = false; }
+      if (sendBtnEl) sendBtnEl.disabled = false;
     }
   });
 }
 
 function applyAgentListMeta(res) {
   const badge = document.getElementById('agents-badge');
-  if (badge) badge.hidden = !res.badge;
+  if (badge) { badge.hidden = true; badge.textContent = ''; }
   const cnt = document.getElementById('agents-template-count');
-  if (cnt) cnt.textContent = res.template_count ? res.template_count + ' not customized yet' : 'All customized';
+  if (cnt) cnt.textContent = res.template_count ? res.template_count + ' on template' : 'All edited';
   const sum = document.getElementById('agents-summary');
   if (sum) sum.textContent = (res.available ? (res.agents || []).length + ' agents ready · ' : 'No agents · ') +
-    ((res.template_count || 0) + ' not customized yet');
+    ((res.template_count || 0) ? (res.template_count || 0) + ' on template' : 'all edited');
 }
 
 async function loadAgents() {
@@ -10691,12 +10838,13 @@ function renderSettings(data) {
             fillSettingInput(row, input, row.value);
           }
           const note = document.getElementById('settings-note');
-          if (note) note.textContent = 'Saved ' + row.key + ' in ' + row.file + '.';
+          if (note) note.textContent = 'Saved ' + row.key + ' in ' + row.file + '. ' + (res.restart_note || '');
           showToast('Setting saved.');
           loadUsage();
         } catch (e) { setErr(e.message || 'Value refused'); }
       });
       reset.addEventListener('click', async () => {
+        if (!window.confirm('Reset ' + row.key + ' to the shipped default?')) return;
         try {
           const res = await fetchJson('/api/settings/reset', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id })
@@ -10708,7 +10856,7 @@ function renderSettings(data) {
             fillSettingInput(row, input, row.value);
           }
           const note = document.getElementById('settings-note');
-          if (note) note.textContent = 'Reset ' + row.key + ' to the shipped default.';
+          if (note) note.textContent = 'Reset ' + row.key + ' to the shipped default. ' + (res.restart_note || '');
           showToast('Setting reset.');
         } catch (e) { setErr(e.message || 'Reset failed'); }
       });
@@ -11569,6 +11717,8 @@ function fillReasoningSelect(sel, data, preferred) {
 async function refreshReasoning(selId, model, preferred) {
   const sel = document.getElementById(selId);
   if (!sel) return null;
+  const noteEl = selId === 'chat-reasoning' ? document.getElementById('chat-reasoning-note') : null;
+  if (noteEl) { noteEl.hidden = true; noteEl.textContent = ''; }
   try {
     const data = await fetchJson('/api/reasoning?model=' + encodeURIComponent(model || 'auto'));
     fillReasoningSelect(sel, data, preferred);
@@ -11577,8 +11727,10 @@ async function refreshReasoning(selId, model, preferred) {
       : (data.note || 'Plain list: this source did not say which levels it has.');
     return data;
   } catch (e) {
+    const why = e.message || 'Reasoning list failed to load';
     fillReasoningSelect(sel, { choices: [{ id: 'auto', label: 'Auto', hint: 'reasoning list did not load' }] }, 'auto');
-    sel.title = e.message || 'Reasoning list failed to load';
+    sel.title = why;
+    if (noteEl) { noteEl.textContent = 'Reasoning list did not load: ' + why; noteEl.hidden = false; }
     return null;
   }
 }

@@ -805,6 +805,19 @@ PRESETS = (
 PRESET_BY_ID = {p["id"]: p for p in PRESETS}
 
 
+RESTART_HINTS = {
+    "memory.json": "Restart the memory service to apply it.",
+    "jspace.json": "Restart the J-Space service to apply it.",
+    "graph.json": "Restart the graph service to apply it.",
+    "freedive.json": "Restart the FreeDive service to apply it.",
+    "paths.json": "Restart every service to apply folder changes.",
+}
+
+
+def restart_note(file):
+    return RESTART_HINTS.get(file, "Restart the related service if it reads the file only at start.")
+
+
 class SettingsStore:
     def __init__(self, root, config_dir, data_dir, service=None):
         self.root = Path(root)
@@ -1007,7 +1020,7 @@ class SettingsStore:
                 pass
         rows = [r for r in self.catalog() if r["id"] == rid]
         return {"ok": True, "id": rid, "setting": rows[0] if rows else None,
-                "note": "Saved to config/" + file + "."}
+                "note": "Saved to config/" + file + ".", "restart_note": restart_note(file)}
 
     def reset_setting(self, body):
         if not isinstance(body, dict):
@@ -1043,7 +1056,7 @@ class SettingsStore:
                 pass
         rows = [r for r in self.catalog() if r["id"] == rid]
         return {"ok": True, "id": rid, "setting": rows[0] if rows else None,
-                "note": "Reset to the shipped default."}
+                "note": "Reset to the shipped default.", "restart_note": restart_note(file)}
 
     # ---------- export and import ----------
 

@@ -25,7 +25,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 
 ## 3. Install
 - Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
-- Copy or clone this folder to any local drive or folder; set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
+- For any fresh copy, clone or moved folder on any local drive or folder: set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
 - `tools/` holds 2,306 tracked files: the llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284 programs (150 files) plus FreeDive's vendored runtime; the 54 DLLs use Git LFS (install it first: `git lfs install`); versions and SHA-256 in `START.md`.
 - A GitHub-style ZIP download gives small LFS pointer files, not the real DLLs. Get the real files with `git clone` after `git lfs install` (or use the release archives in `START.md`).
 - The 6 public-style sample and manifest files under `benchmarks/data/` ship, so the Quick sample suites work offline.

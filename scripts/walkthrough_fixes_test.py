@@ -462,8 +462,10 @@ def check_f13_errors(checks, c, js):
 def check_c1_badge(checks, html):
     m = re.search(r'<span id="agents-badge"[^>]*>', html)
     tag = m.group(0) if m else ""
-    ok = ('title="Some agents are not customized yet"' in tag
-          and 'aria-label="Some agents are not customized yet"' in tag
+    # Pass 133: neutral template wording; the old alarm badge is hidden and empty.
+    ok = ('title="Some agents use the shipped template"' in tag
+          and 'aria-label="Some agents use the shipped template"' in tag
+          and "hidden" in tag and ">!</span>" not in html
           and "template text" not in tag.lower())
     ck(checks, "agents_badge_label_matches_tooltip", ok, {"tag": tag})
 

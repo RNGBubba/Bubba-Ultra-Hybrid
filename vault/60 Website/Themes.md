@@ -103,6 +103,10 @@ Settings > Appearance holds the editor. It reads `GET /api/themes` and builds ev
 
 Real-browser proof: 17/17 checks in `logs/pass132b-browser-qa.json`, screenshots in `logs/qa/pass132b-*.png` (light, dark, page override, bad upload, phone). Report: `GamePlan/132b-theme-editor.md`.
 
+## Pass 133: one example pack and the slot list on the page
+
+Pass 133 adds a plain note on Settings > Appearance that the style role list in the editor **is** the slot list (every slot with a plain label), and a **Download example theme** button beside the export button. The button downloads the built-in Sepia theme as a valid zip pack; a user can edit `theme.json` inside it and import it again. A **zip pack** is one compressed file that holds a theme folder and its files. See [[Settings]] and `GamePlan/133-qa-swarm-fixes.md`.
+
 ## Related notes
 
 - [[Trainer Website]]

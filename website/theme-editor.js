@@ -949,6 +949,27 @@ async function themeImportFolder(files) {
   } catch (e) { themeNote(e.message || 'The folder pack was refused.', true); }
 }
 
+async function themeDownloadExample() {
+  try {
+    const resp = await fetch('/api/themes/export?id=sepia');
+    if (!resp.ok) {
+      let msg = 'The example theme did not download.';
+      try { const d = await resp.json(); msg = d.error || msg; } catch (e) { /* keep plain text */ }
+      throw new Error(msg);
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'bubba-example-theme.zip';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    themeNote('Downloaded the Sepia theme as a valid example zip pack. Edit theme.json in it, then import the pack.');
+  } catch (e) { themeNote(e.message || 'The example theme did not download.', true); }
+}
+
 async function themeExport() {
   const id = state.themeEditingId;
   if (!id) return;
@@ -1009,6 +1030,7 @@ function initThemes() {
   });
   on('theme-role-search', 'input', () => { renderRoleList(); });
   on('theme-export', 'click', () => { themeExport(); });
+  on('theme-example', 'click', () => { themeDownloadExample(); });
   on('theme-upload-font', 'change', (ev) => {
     const f = ev.target.files && ev.target.files[0];
     ev.target.value = '';

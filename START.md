@@ -8,7 +8,7 @@ Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.
 - **Windows:** Windows 10 or Windows 11, 64-bit. (Built and tested on the author's test PC: Windows 10 Home 64-bit, 2026-12-17; test-PC record in `vault/70 Tests and benchmarks/Benchmarks.md`.)
 - **Python:** Python 3.12 or newer. Check with `python --version` in a terminal. On Windows, tick **Add python.exe to PATH** during install. (Tested with Python 3.15.2; checked live on 2026-12-21 with `python --version`.) No extra Python packages are needed to run the site; the small services use only the Python standard library. The local trainer, export scripts and public-benchmark tools use the pinned packages in `requirements.txt` (see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md) for the CUDA and CPU-only install ways).
 - **GPU:** an NVIDIA GPU with enough VRAM and a CUDA-capable driver. (Author's test PC, 2026-12-17: RTX 3060 12 GB, 12288 MiB; source line in `vault/70 Tests and benchmarks/Benchmarks.md`.)
-- **NVIDIA driver and CUDA:** a current NVIDIA driver with CUDA 13.5 support. (Test PC record, 2026-12-17: NVIDIA-SMI 621.40, CUDA driver version 13.5, recorded in `vault/80 Work on the project/Logs/Phase 9 - Log.md` section 15; no raw nvidia-smi line is saved in `logs/`; TODO (owner): save one if a public raw log is wanted. The engine loads the CUDA 13 runtime DLLs `cublas64_13` and `cudart64_13`.)
+- **NVIDIA driver and CUDA:** a current NVIDIA driver with CUDA 13.5 support. (Test PC record, 2026-12-17: NVIDIA-SMI 621.40, CUDA driver version 13.5, recorded in `vault/80 Work on the project/Logs/Phase 9 - Log.md` section 15. The engine loads the CUDA 13 runtime DLLs `cublas64_13` and `cudart64_13`.)
 - **RAM:** 32 GB. (Test PC, 2026-12-17: 32 GB total, `logs/phase2-benchmarks.txt` reads `total_gb: 31.94`; tests limited to 60% = 19.2 GB per `config/memory.json`.)
 - **Free disk:** about 15 GB for the model files (8 files, about 12.71 GB total) plus space for the logs, data and backups.
 - **Tools:** included in this project folder (`tools\`). The llama.cpp b13435 build is a Windows CUDA 13.5 build; see section 3.
@@ -95,9 +95,9 @@ The launcher tells you if a required file is missing.
 
 You can edit `config/paths.json` by hand, or open the website after the first run and open **Settings > Folders**: type or browse a path, check that it exists and is writable, then save. The section never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder.
 
-### One-time step before the first run (fresh clone or moved folder)
+### One-time step before the first run (any fresh copy, clone or moved folder)
 
-The 8 model files must be in `models\` first (section 4). After you clone the repo or move the project folder, set `root` in `config/paths.json` to that folder (the default `.` means "this folder"), then run this once before `Start-Bubba.cmd`:
+The 8 model files must be in `models\` first (section 4). For any fresh copy, clone or moved folder, set `root` in `config/paths.json` to that folder (the default `.` means "this folder"), then run this once before the first `Start-Bubba.cmd`:
 
 ```
 python -B scripts/phase3_slot_config.py
@@ -107,7 +107,7 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
 
 ## 6. First run
 
-1. If you cloned the repo or moved the folder, run the one-time step in section 5 first (it needs the 8 model files from section 4 in `models\`). Then double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
+1. For any fresh copy, clone or moved folder, run the one-time step in section 5 first (it needs the 8 model files from section 4 in `models\`). Then double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
    It reads `config/paths.json` and starts the services in this order:
    - memory on `127.0.0.1:8084`
    - J-Space on `127.0.0.1:8087`
@@ -124,7 +124,7 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 
 1. Start the stack with `Start-Bubba.cmd`; wait for `[ok]` for memory, J-Space, graph, website, FreeDive and llama-swap. The site opens at `http://127.0.0.1:8089`.
 2. Open `http://127.0.0.1:8080/health` in a browser (or run `curl.exe http://127.0.0.1:8080/health`); llama-swap v284 returns plain text `OK` (the site accepts plain `OK` or JSON `{"status":"ok"}`).
-3. Load Bubba 4B: open `http://127.0.0.1:8089`, go to the **Chat** tab and choose model `bubba-4b` (or send a request with `"model": "bubba-4b"` to `http://127.0.0.1:8080/v1/chat/completions`). llama-swap loads the model on demand; the first load takes a few seconds.
+3. Load Bubba 4B: open `http://127.0.0.1:8089`, go to the **Chat** tab and choose model `bubba-4b`. Auto is fine; leave it or pick bubba-4b by hand. (Or send a request with `"model": "bubba-4b"` to `http://127.0.0.1:8080/v1/chat/completions`.) llama-swap loads the model on demand; the first load takes a few seconds.
 4. Ask one chat question (for example "Reply with OK.") and check that a reply appears.
 5. Run one memory recall check: save a fact, then search for it.
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_save -H "Content-Type: application/json" -d "{\"text\":\"The launch code is cedar-42.\",\"facts\":[\"The launch code is cedar-42.\"]}"`

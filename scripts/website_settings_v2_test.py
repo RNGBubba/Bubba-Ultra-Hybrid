@@ -298,6 +298,24 @@ def main():
            st_set == 200 and st_rst == 200 and (rst.get("setting") or {}).get("value") == 1024
            and (rst.get("setting") or {}).get("default") == 1024 and disk["service"]["max_tokens"] == 1024,
            {"status": st_rst, "error": rst.get("error"), "disk": disk["service"]["max_tokens"]})
+        # Pass 133: every save and reset carries a plain restart hint, and the
+        # page shows it plus asks before a reset. No-op FreeDive keys are gone.
+        st_rn, saved_rn = c.post("/api/settings/save", {"id": "memory.json::service.port", "value": 8084})
+        _fd_rows = [r["id"] for s in (c.req("GET", "/api/settings")[1].get("sections") or [])
+                    for r in s["settings"] if str(r.get("id") or "").startswith("freedive.json::")]
+        _fd_cfg = json.loads((TEST_CONFIG / "freedive.json").read_text(encoding="utf-8"))
+        ck(checks, "settings_restart_note_and_noop_keys",
+           st_rn == 200 and "memory service" in (saved_rn.get("restart_note") or "")
+           and "restart" in (saved_rn.get("restart_note") or "").lower()
+           and "restart" in (rst.get("restart_note") or "").lower()
+           and "enabledDefault" not in _fd_cfg and "orchestratorHook" not in _fd_cfg
+           and "enabledDefault" not in _fd_rows and "orchestratorHook" not in _fd_rows
+           and "maxTurns" in _fd_cfg and "freedive.json::maxTurns" in _fd_rows
+           and "restart_note" in app_js and "window.confirm('Reset '" in app_js
+           and "Download example theme" in html and "theme-example" in html
+           and "the slot list" in html,
+           {"save_note": saved_rn.get("restart_note"), "reset_note": rst.get("restart_note"),
+            "freedive_keys": sorted(_fd_cfg.keys())[:8]})
 
         # ---------- themes: list, validate, bad files, save, update, delete ----------
         st_t, tl, _h_t = c.req("GET", "/api/themes")

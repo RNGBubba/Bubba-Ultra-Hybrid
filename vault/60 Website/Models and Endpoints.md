@@ -68,6 +68,10 @@ Four plain-word errors each say the cause and the next step, with the raw text i
 
 Both pickers now have a Mode row above the Model row: Auto plus Modes A Quick, B Standard, C Deep and D Max, with a one-line description and the model each uses. The server picks the mode from the message by rule (no model call), keeps an auto pick sticky per chat, keeps a hand pick until the user chooses Auto (which clears it), drops to a lower mode with a short plain line when a mode model is missing or fails to load, and names the model that really answered in the line under each reply. While a Chat reply streams, picking another model asks once and then validates the new model, unloads the old local model on an HTTP 200, stops the old reply and loads the new one, carrying on from the same prompt and partial text; Chat has a Stop button and Escape that cancel the model call and every running tool. Pass 131c details and routes: [[Bubba Modes and Stop]].
 
+## Pass 133: plain next steps
+
+When llama-swap is not reachable, the Chat reply now says to start the stack with `Start-Bubba.cmd` and send again; an unreachable endpoint says to check the address and key on the Models tab. A model load failure gives the plain **The model failed to load.** message with a next step that names the models folder (`download-bubba.cmd`) and `python -B scripts/phase3_slot_config.py`, while the raw server text stays in `details`. The Models heading now reads **Local models, one front door.** instead of a fixed count. See [[Models and Endpoints]] and [[Words List]].
+
 ## Related notes
 
 - [[Bubba Modes and Stop]]

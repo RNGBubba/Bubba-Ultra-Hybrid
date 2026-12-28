@@ -162,8 +162,9 @@ PLAIN_ERRORS = {
     ),
     "model_failed": (
         "The model failed to load.",
-        "Check that the model file is readable and fits in GPU memory, then try again. "
-        "Details has the raw message from the model server.",
+        "Check that the model file is in the models folder (run download-bubba.cmd), that the "
+        "llama-swap slots are current (run python -B scripts/phase3_slot_config.py), and that "
+        "it fits in GPU memory, then try again. Details has the raw message from the model server.",
     ),
     "port_in_use": (
         "The port on 127.0.0.1 is already in use by another program.",

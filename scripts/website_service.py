@@ -3997,8 +3997,10 @@ class WebsiteService:
     def _model_down_message(choice, res):
         if choice.get("kind") == "endpoint":
             return (f"endpoint {choice.get('endpoint_name') or choice.get('endpoint_id')} is not reachable "
-                    f"at {choice['endpoint'].get('base_url')} ({res.get('error')})")
-        return f"llama-swap is not reachable at {choice.get('swap_url') or 'the local front door'} ({res.get('error')})"
+                    f"at {choice['endpoint'].get('base_url')} ({res.get('error')}). "
+                    "Check the endpoint address and key on the Models tab, then send again.")
+        return (f"llama-swap is not reachable at {choice.get('swap_url') or 'the local front door'} "
+                f"({res.get('error')}). Start the stack with Start-Bubba.cmd, then send again.")
 
     @staticmethod
     def _model_http_message(choice, res):
@@ -4150,7 +4152,8 @@ class WebsiteService:
         path = self.coding_chat_defaults_file if tab == "coding" else self.chat_defaults_file
         base = ({"model": "auto", "reasoning": cw.DEFAULT_THINKING_MODE, "tool": "auto",
                  "acceptance": cw.DEFAULT_ACCEPTANCE_MODE} if tab == "coding"
-                else {"model": "auto", "reasoning": "auto", "tool": "auto", "project_id": ""})
+                else {"model": "auto", "reasoning": "auto", "tool": "auto", "project_id": "",
+                      "acceptance": "ask"})
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
@@ -4213,7 +4216,7 @@ class WebsiteService:
             else:
                 self.coding.project_record(p.strip())
                 out["project_id"] = p.strip()
-        if tab == "coding" and "acceptance" in body:
+        if "acceptance" in body:
             out["acceptance"] = self._normalize_acceptance(body.get("acceptance"))
         return out
 
@@ -4281,6 +4284,9 @@ class WebsiteService:
             for path in self.chat_dir.glob("*.jsonl"):
                 cid = path.stem
                 if not CHAT_ID_RE.fullmatch(cid):
+                    continue
+                # Agent Hub chats have their own fixed ids and stay out of Chat history.
+                if cid.startswith("agent-"):
                     continue
                 try:
                     recs = self._read_chat_records(cid)
@@ -4552,6 +4558,9 @@ class WebsiteService:
             for path in sorted(self.chat_dir.glob("*.jsonl")):
                 cid = path.stem
                 if not CHAT_ID_RE.fullmatch(cid):
+                    continue
+                # Agent Hub chats stay out of the Chat tab search and history.
+                if cid.startswith("agent-"):
                     continue
                 try:
                     recs = self._read_chat_records(cid)
@@ -4959,7 +4968,9 @@ class WebsiteService:
         rec_prefs = {"type": "prefs", "created": iso_now()}
         rec_prefs.update(chat_prefs)
         self._append_chat_record(chat_id, rec_prefs)
-        self._write_defaults("chat", chat_prefs)
+        # An Agent Hub chat keeps its own picks; it never changes the Chat defaults.
+        if usage_source != "Agents":
+            self._write_defaults("chat", chat_prefs)
         hd = self.swap_headers() if model_choice["kind"] == "local" else {}
         if model_choice["kind"] == "local":
             swap_health = http_json("GET", self.upstreams["llama_swap"] + "/health", timeout=0.8, headers=hd)
@@ -5072,6 +5083,9 @@ class WebsiteService:
         skill_source = skills_usage.get("skill_source") or ""
         if skill_block:
             system_prompt += "\n\n" + skill_block
+        agent_prefix = self._agent_prompt_prefix(subagent)
+        if agent_prefix:
+            system_prompt = agent_prefix + system_prompt
         tools_banner = ""
         tools_retried = False
         tools_blocked_by_capability = False
@@ -6007,6 +6021,9 @@ class WebsiteService:
         skill_source = skills_usage.get("skill_source") or ""
         if skill_block:
             system_prompt += "\n\n" + skill_block
+        agent_prefix = self._agent_prompt_prefix(subagent)
+        if agent_prefix:
+            system_prompt = agent_prefix + system_prompt
         messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
         ts_tag = datetime.now().strftime("%Y%m%d-%H%M%S")
         user_message_id = f"cu-{ts_tag}-{secrets.token_hex(2)}"
@@ -6701,6 +6718,17 @@ class WebsiteService:
         out["note"] = "Reset " + aid + " to its template."
         return out
 
+    @staticmethod
+    def _agent_prompt_prefix(subagent):
+        """The picked Agent Hub agent's agents.md text, ready to prepend to the system prompt."""
+        if not isinstance(subagent, dict):
+            return ""
+        text = str(subagent.get("text") or "").strip()
+        if not text:
+            return ""
+        name = str(subagent.get("name") or subagent.get("id") or "Agent").strip()
+        return f"Agent instructions ({name}):\n{text}\n\n"
+
     def _pick_subagent(self, requested):
         if requested in (None, ""):
             return None, ""
@@ -6720,6 +6748,9 @@ class WebsiteService:
             raise ValueError("agent id must be one of: " + ", ".join(ah.AGENT_IDS))
         agent = self.agents.get(aid) if self.agents.available() else None
         req = {k: v for k, v in body.items() if k not in ("agent_id",)}
+        raw_cid = body.get("chat_id")
+        req["chat_id"] = (self._check_chat_id(raw_cid, required=False)
+                          if raw_cid not in (None, "") else f"agent-{aid}")
         if agent is None:
             req["model"] = body.get("model") or "auto"
             req["reasoning"] = body.get("reasoning") or "auto"
@@ -6731,6 +6762,8 @@ class WebsiteService:
             return res
         req["model"] = agent["model"]
         req["reasoning"] = agent["reasoning"]
+        # Pass 133: the agent's own agents.md text must reach the model.
+        req["subagent"] = aid
         req["limit_scope"] = {"scope": "agent", "id": aid}
         if "token_limit" in body:
             req["token_limit"] = body.get("token_limit")

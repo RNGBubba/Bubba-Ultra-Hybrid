@@ -25,14 +25,14 @@
       </span>
       <span class="brand-text">
         <strong>BubbaAI</strong>
-        <small>Local model room</small>
+        <small>Overview · Local model room</small>
       </span>
     </a>
     <div class="tabs" role="tablist" aria-label="Website sections" aria-orientation="horizontal">
       <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="true" tabindex="0"><i>01</i><span>Chat</span></a>
       <a class="tab" id="tab-coding" role="tab" href="#coding" aria-controls="coding" aria-selected="false" tabindex="-1"><i>02</i><span>Coding</span></a>
       <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>03</i><span>Models</span></a>
-      <a class="tab" id="tab-agents" role="tab" href="#agents" aria-controls="agents" aria-selected="false" tabindex="-1"><i>04</i><span>Agents</span><span id="agents-badge" class="tab-badge" title="Some agents are not customized yet" aria-label="Some agents are not customized yet" hidden>!</span></a>
+      <a class="tab" id="tab-agents" role="tab" href="#agents" aria-controls="agents" aria-selected="false" tabindex="-1"><i>04</i><span>Agents</span><span id="agents-badge" class="tab-badge" title="Some agents use the shipped template" aria-label="Some agents use the shipped template" hidden></span></a>
       <a class="tab" id="tab-settings" role="tab" href="#settings" aria-controls="settings" aria-selected="false" tabindex="-1"><i>05</i><span>Settings</span></a>
     </div>
     <div class="theme-pick" id="theme-pick" role="group" aria-label="Theme">
@@ -71,7 +71,7 @@
               <span>Open chat</span>
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </a>
-            <a class="btn btn-ghost" href="#graph">See the two-hop path</a>
+            <a class="btn btn-ghost" href="#graph">Open the graph (Settings &gt; Graph)</a>
           </div>
           <div class="hero-chips">
             <span class="chip-live"><i class="dot" id="hero-swap-dot"></i><span id="hero-swap-state">llama-swap: checking...</span></span>
@@ -171,7 +171,7 @@
               <span id="chat-vote-summary" class="chat-vote-summary" role="status">Votes: 0 Good · 0 Bad · 0 total</span>
               <button id="chat-new" class="btn btn-ghost btn-xs" type="button" hidden>New chat</button>
               <select id="chat-recent" class="chat-recent" aria-label="Recent chats"><option value="">Recent chats</option></select>
-              <button id="chat-clear" class="btn btn-ghost btn-xs" type="button">Clear chat</button>
+              <button id="chat-clear" class="btn btn-ghost btn-xs" type="button" title="Start a new chat. The old chat stays in History.">New chat</button>
             </div>
           </div>
           <div id="chat-limit-pause" class="limit-pause" role="alert" hidden></div>
@@ -179,7 +179,7 @@
             <div id="chat-empty" class="chat-empty">
               <div class="chat-empty-mark" aria-hidden="true">B</div>
               <h3>Start a local conversation</h3>
-              <p>Type / for commands, or just ask. The model answers on this PC when you pick a local model, or through an endpoint you add on the Models tab.</p>
+              <p>Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Chat is text-only; use Coding for file context.</p>
             </div>
           </div>
           <form id="chat-form" class="chat-form composer-form" autocomplete="off">
@@ -220,8 +220,16 @@
                     <option value="auto" selected>Auto · uses the model's default</option>
                   </select>
                 </label>
+                <span id="chat-reasoning-note" class="composer-hint composer-reasoning-note" role="status" hidden></span>
                 <label class="composer-pick" for="chat-project"><span>Project</span>
                   <select id="chat-project" aria-label="Project"><option value="">None</option></select>
+                </label>
+                <label class="composer-pick" for="chat-acceptance"><span>Approval</span>
+                  <select id="chat-acceptance" aria-label="Project file approval mode">
+                    <option value="ask" selected>Approval needed every time</option>
+                    <option value="ask_once">Approval once per action type</option>
+                    <option value="auto">Autonomous (auto approval)</option>
+                  </select>
                 </label>
                 <label class="composer-pick" for="chat-agent"><span>Agent</span>
                   <select id="chat-agent" aria-label="Agent"><option value="">None</option></select>
@@ -420,7 +428,7 @@
               <strong>Change log</strong>
               <button id="cw-changes-reload" class="cw-mini-btn" type="button" title="Reload the change log">Refresh</button>
             </div>
-            <p id="cw-changes-note" class="cw-note">Changes the model makes in this project, newest first. Click a change to see its diff. Keep saves it; Undo puts the old text back.</p>
+            <p id="cw-changes-note" class="cw-note">Changes the model makes in this project, newest first. Click a change to see its diff. Keep applies a pending change; Undo rejects it or puts the old text back.</p>
             <div id="cw-changes-list" class="cw-changes-list" aria-label="Change log"></div>
           </div>
         </aside>
@@ -507,7 +515,7 @@
             <div id="cw-chat-empty" class="cw-chat-empty">
               <div class="cw-chat-empty-mark" aria-hidden="true">B</div>
               <h3>Ask about this project</h3>
-              <p>Bubba can read and change files in the open project through tools. Every change shows in the Change log with Keep and Undo.</p>
+              <p>Bubba can read and change files in the open project through tools. Every change shows in the Change log with Keep and Undo. Press New project or Open folder first if you have none.</p>
             </div>
           </div>
           <div class="cw-chat-context">
@@ -739,7 +747,7 @@
         </div>
       </dialog>
 
-      <p class="footnote">Files stay inside the project folder: every path is resolved inside it and a link that points out is refused. Files are UTF-8 text only, a write is refused only when the drive is nearly full, and big files are read in pages.</p>
+      <p class="footnote">Files stay inside the project folder: every path is resolved inside it and a link that points out is refused. Files are UTF-8 text only, a write is refused only when the drive is nearly full. The model's read_file tool reads big files in pages; the editor opens a whole file, and a large file shows a plain size note.</p>
       <details class="footnote-more"><summary>More details</summary><p class="footnote">Read and write handle a file of any size; the tree lists every entry; content search returns every match and loads results 2,000 at a time. Sizes, counts and timeouts live in <code>config/coding.json</code>. Project records and tab state live under <code>website/data/coding</code> and are never served as static files. Content search uses <code>ripgrep</code> when it is on PATH and a plain Python scan otherwise. Saving the memory file writes one memory row under <code>project:&lt;id&gt;</code> through the memory service.</p></details>
     </section>
 
@@ -747,8 +755,8 @@
       <div class="section-head">
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>03 / Model state</p>
-          <h2>Seven models, one front door.</h2>
-          <p class="section-lede">Seven local model IDs across four groups. llama-swap starts, swaps and unloads them on demand through one front door on port 8080.</p>
+          <h2>Local models, one front door.</h2>
+          <p class="section-lede">Local model IDs across four groups. llama-swap starts, swaps and unloads them on demand through one front door on port 8080.</p>
         </div>
         <div class="section-actions">
           <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
@@ -901,7 +909,7 @@
             <div class="ledger-card agents-editor">
               <div class="agents-editor-head">
                 <div><h3 id="agents-name">Pick an agent</h3><p id="agents-role" class="agents-role"></p></div>
-                <span id="agents-template-tag" class="agents-tag" title="Edit this text and press Save to make it yours" hidden>Not customized yet</span>
+                <span id="agents-template-tag" class="agents-tag" title="This agent uses the shipped template. Edit the text and press Save to make it yours." hidden>Template</span>
               </div>
               <p id="agents-job" class="agents-job"></p>
               <p id="agents-template-hint" class="agents-hint" hidden>This is the shipped text. Edit it and press Save to make it yours.</p>
@@ -924,11 +932,12 @@
             <div class="ledger-card agents-chat">
               <div class="agents-chat-head">
                 <h3>Chat with <span id="agents-chat-name">an agent</span></h3>
-                <button id="agents-chat-clear" class="btn btn-ghost btn-xs" type="button">Clear</button>
+                <button id="agents-chat-clear" class="btn btn-ghost btn-xs" type="button" title="Delete this agent chat and its saved history">Clear</button>
               </div>
               <div id="agents-chat-messages" class="agents-chat-messages" aria-live="polite"></div>
               <form id="agents-chat-form" class="agents-chat-form" autocomplete="off">
                 <textarea id="agents-chat-input" rows="2" maxlength="8000" aria-label="Message to this agent" placeholder="Ask this agent..."></textarea>
+                <button id="agents-chat-stop" class="btn btn-ghost btn-sm" type="button" hidden title="Stop the reply now">Stop</button>
                 <button id="agents-chat-send" class="btn btn-primary btn-sm" type="submit">Send</button>
               </form>
               <p id="agents-chat-meta" class="agents-meta" role="status"></p>
@@ -965,6 +974,7 @@
         <div id="settings-appearance" class="ledger-card settings-appearance" aria-label="Appearance and themes">
           <div class="card-head"><span class="card-no">T</span><h3>Appearance and themes</h3><span class="card-note">Theme editor</span></div>
           <p class="front-door-plain">Pick a theme to edit. Built-in themes are safe: press Duplicate to make your own copy. Every style role comes from the server schema with a plain label and a fitting control. Changes show on this page before you save. The contrast panel checks text at 4.5:1 and interface parts at 3:1; state colours warn only.</p>
+          <p class="front-door-plain">The style role list in the editor is the slot list: every colour, type, spacing and size slot is shown there with its plain label. Use Download example theme for a valid zip pack to edit, or Export current theme as zip to share your own.</p>
           <div class="theme-toolbar">
             <label for="theme-select">Edit theme</label>
             <select id="theme-select" aria-label="Theme to edit"></select>
@@ -980,6 +990,7 @@
             <label class="btn btn-ghost btn-sm" for="theme-import-folder">Import folder pack</label>
             <input id="theme-import-folder" type="file" accept=".json,.woff2,.png,.jpg,.jpeg,.webp" webkitdirectory multiple hidden>
             <button id="theme-export" class="btn btn-ghost btn-sm" type="button">Export current theme as zip</button>
+            <button id="theme-example" class="btn btn-ghost btn-sm" type="button">Download example theme</button>
           </div>
           <div id="theme-preview" class="theme-preview" hidden></div>
           <div class="theme-editor" id="theme-editor">
@@ -1058,7 +1069,7 @@
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>05 / Tool services</p>
           <h2>Memory, J-Space, and a small graph.</h2>
-          <p class="section-lede">Three light Python services on loopback. They add zero model weights and keep their data in the folders set on the Folders tab.</p>
+          <p class="section-lede">Three light Python services on loopback. They add zero model weights and keep their data in the folders set in Settings &gt; Folders.</p>
         </div>
       </div>
       <div id="services-grid" class="services-grid"></div>
@@ -1519,7 +1530,7 @@
       <div class="bm-block">
         <div class="bm-block-head"><h3>Diagnostic benchmarks</h3><p class="ft-hint">Card H &middot; our own hard tests, kept separate from public scores</p></div>
       <div class="ledger-card pb-run-card dg-card" id="dg-card">
-        <div class="card-head"><span class="card-no">H</span><h3>Diagnostic benchmarks (what to work on)</h3><span class="card-note">Our own hard tests &middot; not public scores</span></div>
+        <div class="card-head"><span class="card-no">H</span><h3>Diagnostic benchmarks (what to work on)</h3><span class="card-note">Our own hard tests &middot; not public scores</span><button id="dg-refresh" class="btn btn-ghost btn-xs" type="button">Refresh</button></div>
         <p class="ft-hint">Diagnostic suites are our own hard tests of this stack. Each item has a deterministic gold answer, every failed item names the component that broke with its item id, and the results are kept completely separate from the public benchmark chart. A full stack run sends each item through the same chat path the chat box uses (mode model, system prompt, tool picker, tools and memory recall); a model only run sends each item to the bare model with no tools.</p>
         <div class="dg-layout">
           <div class="dg-main">

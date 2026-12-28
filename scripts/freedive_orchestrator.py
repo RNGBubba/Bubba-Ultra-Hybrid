@@ -132,6 +132,14 @@ class FreediveOrchestrator:
             raise ValueError("goal is required")
         planner = self.planner if callable(self.planner) else None
         steps = split_goal(goal, planner=planner)
+        # Pass 133: config/freedive.json maxTurns caps how many steps one task may take.
+        max_turns = 0
+        try:
+            max_turns = int((getattr(self.bridge, "config", {}) or {}).get("maxTurns", 0) or 0)
+        except Exception:
+            max_turns = 0
+        if max_turns > 0 and len(steps) > max_turns:
+            steps = steps[:max_turns]
         self.reset_stop()
         rows = []
         stopped = False

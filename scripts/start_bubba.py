@@ -152,13 +152,48 @@ def record_skipped(pids, name, script_path, port, log_path):
     return False
 
 
+LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+
+
+def is_lfs_pointer(path):
+    """True when the file is a Git LFS pointer stub, not the real file."""
+    try:
+        p = Path(path)
+        if not p.is_file() or p.stat().st_size > 1024:
+            return False
+        with open(p, "rb") as f:
+            return f.read(len(LFS_POINTER_PREFIX)) == LFS_POINTER_PREFIX
+    except Exception:
+        return False
+
+
+def file_problem(path):
+    """Return "" for a real file, else "missing" or "lfs" (a Git LFS pointer)."""
+    p = Path(path)
+    if not p.is_file():
+        return "missing"
+    if is_lfs_pointer(p):
+        return "lfs"
+    return ""
+
+
+def _missing_entry(label, p):
+    prob = file_problem(p)
+    if not prob:
+        return None
+    if prob == "lfs":
+        return f"{label}: {p} (Git LFS pointer file, not the real file)"
+    return f"{label}: {p}"
+
+
 def missing_files():
     """Check the tool files and every model file named in the config files."""
     missing = []
     for label, p in (("llama-server.exe", DIRS["tools"] / "llama.cpp/b13435/llama-server.exe"),
                      ("llama-swap.exe", DIRS["tools"] / "llama-swap/v284/llama-swap.exe")):
-        if not p.is_file():
-            missing.append(f"{label}: {p}")
+        entry = _missing_entry(label, p)
+        if entry:
+            missing.append(entry)
     try:
         drafter = json.loads((bp.CONFIG / "drafter.json").read_text(encoding="utf-8"))
         key = (drafter.get("drafter") or {}).get("model")
@@ -170,8 +205,9 @@ def missing_files():
         for raw in paths:
             if raw:
                 p = bp.resolve_value(raw, ROOT)
-                if not p.is_file():
-                    missing.append(f"drafter model ({key}): {p}")
+                entry = _missing_entry(f"drafter model ({key})", p)
+                if entry:
+                    missing.append(entry)
     except Exception as e:
         missing.append(f"config/drafter.json could not be read: {e}")
     try:
@@ -179,8 +215,9 @@ def missing_files():
         for raw in (ornith.get("model"), str(MODEL_4B)):
             if raw:
                 p = bp.resolve_value(raw, ROOT) if "/" in str(raw) or "\\" in str(raw) else DIRS["models"] / str(raw)
-                if not p.is_file():
-                    missing.append(f"model: {p}")
+                entry = _missing_entry("model", p)
+                if entry:
+                    missing.append(entry)
     except Exception as e:
         missing.append(f"config/ornith.json could not be read: {e}")
     try:
@@ -189,8 +226,9 @@ def missing_files():
             raw = (m or {}).get("path")
             if raw:
                 p = bp.resolve_value(raw, ROOT)
-                if not p.is_file():
-                    missing.append(f"memory model ({mkey}): {p}")
+                entry = _missing_entry(f"memory model ({mkey})", p)
+                if entry:
+                    missing.append(entry)
     except Exception as e:
         missing.append(f"config/memory.json could not be read: {e}")
     return missing
@@ -203,9 +241,18 @@ def main(argv=None):
     args = ap.parse_args(argv)
     missing = missing_files()
     if missing:
-        print("[FAIL] required files are missing. Put the model files in the models folder (see START.md):")
+        lfs_any = any("Git LFS pointer file" in item for item in missing)
+        if lfs_any:
+            print("[FAIL] some required files are Git LFS pointer files, not the real files. "
+                  "Run `git lfs install` and clone again, or use the release archives in START.md.")
+        else:
+            print("[FAIL] required files are missing. Put the model files in the models folder (see START.md):")
         for item in missing:
             print("  - " + item)
+        return 1
+    if not CONFIG.is_file():
+        print(f"[FAIL] llama-swap config not found: {CONFIG}. Run once before the first start: "
+              "python -B scripts/phase3_slot_config.py")
         return 1
     pids = load_pids()
     failed = False
@@ -226,6 +273,7 @@ def main(argv=None):
             owner = sg.port_owner(port)
             print(f"[FAIL] port 127.0.0.1:{port} is already in use by pid {owner or 'unknown'} "
                   f"and is not the {name} service; refusing to start {name}")
+            print("  Close the program using this port (or run Stop-Bubba.cmd), then run Start-Bubba.cmd again.")
             failed = True
             continue
         logf = open(log_path, "w", encoding="utf-8", errors="replace")
@@ -284,6 +332,7 @@ def main(argv=None):
         owner = sg.port_owner(SWAP_PORT)
         print(f"[FAIL] port 127.0.0.1:{SWAP_PORT} is already in use by pid {owner or 'unknown'} "
               f"and is not llama-swap; refusing to start llama-swap")
+        print("  Close the program using this port (or run Stop-Bubba.cmd), then run Start-Bubba.cmd again.")
         failed = True
     else:
         if not SWAP_BIN.is_file():

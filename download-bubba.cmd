@@ -65,10 +65,12 @@ if /i "%ARG%"=="--help" goto :usage
 if /i "%ARG%"=="-h" goto :usage
 if "%ARG:~0,1%"=="-" (
   echo ERROR: unknown option "%ARG%". Use --help for usage.
+  call :maybe_pause
   exit /b 2
 )
 if defined TARGET (
   echo ERROR: too many folders given. Give one target folder only.
+  call :maybe_pause
   exit /b 2
 )
 set "TARGET=%ARG%"
@@ -80,23 +82,27 @@ if not defined TARGET set "TARGET=%SCRIPT_DIR%models"
 for %%I in ("%TARGET%") do set "TARGET=%%~fI"
 if "!TARGET:~0,2!"=="\\" (
   echo ERROR: network UNC target folders are not supported: !TARGET!
+  call :maybe_pause
   exit /b 1
 )
 
 where curl.exe >nul 2>nul
 if errorlevel 1 (
   echo ERROR: curl.exe was not found. It comes with Windows 10 version 1803 or later and Windows 11.
+  call :maybe_pause
   exit /b 1
 )
 where certutil >nul 2>nul
 if errorlevel 1 (
   echo ERROR: certutil was not found. It comes with Windows.
+  call :maybe_pause
   exit /b 1
 )
 
 if not exist "!TARGET!\." mkdir "!TARGET!" >nul 2>nul
 if not exist "!TARGET!\." (
   echo ERROR: target folder does not exist and could not be created: !TARGET!
+  call :maybe_pause
   exit /b 1
 )
 
@@ -112,6 +118,7 @@ call :big_ge "!FREE_BYTES!" "!NEED_BYTES!"
 if /i not "!GE_RESULT!"=="True" (
   echo ERROR: not enough free disk space in !TARGET!: need !NEED_BYTES! bytes, free !FREE_BYTES! bytes.
   echo Free some space or choose another target folder, then run this script again.
+  call :maybe_pause
   exit /b 1
 )
 if "!DRYRUN!"=="1" echo Dry run: no files will be downloaded.
@@ -133,14 +140,23 @@ echo Total bytes: !TOTAL_BYTES!
 echo Verified bytes (OK + SKIPPED): !VERIFIED_BYTES!
 if "!FAIL_FLAG!"=="1" (
   echo RESULT: FAIL
+  call :maybe_pause
   exit /b 1
 )
 echo RESULT: PASS
+call :maybe_pause
 exit /b 0
 
 rem ============================================================================
 rem Subroutines
 rem ============================================================================
+
+:maybe_pause
+rem Pause only when double-clicked from Explorer so the result stays readable.
+rem Explorer starts scripts as: cmd.exe /c ""path\script.cmd" "". A terminal run has no /c "".
+set "CL=!cmdcmdline!"
+if not "!CL:/c ""=!"=="!CL!" pause
+exit /b 0
 
 :usage
 echo Usage: download-bubba.cmd [TARGET_FOLDER] [--dry-run]

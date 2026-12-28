@@ -509,6 +509,81 @@ def main():
            {"a0": _a0_73["key"][:6], "ids": _ids73, "repaired_enabled": _a2_73["enabled"],
             "rt_on": str(_rt_on73[0])})
 
+        # Pass 133: install traps from the QA swarm audits.
+        _lfp133 = TEST_DIR / "lfs-pointer.bin"
+        _real133 = TEST_DIR / "real.bin"
+        _lfp133.write_text("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 123\n", encoding="utf-8")
+        _real133.write_bytes(b"MZ" + b"0" * 2048)
+        _miss133 = TEST_DIR / "gone.bin"
+        _sb133 = (ROOT / "scripts" / "start_bubba.py").read_text(encoding="utf-8")
+        _dlcmd133 = (ROOT / "download-bubba.cmd").read_text(encoding="utf-8", errors="replace")
+        _dlsh133 = (ROOT / "download-bubba.sh").read_text(encoding="utf-8", errors="replace")
+        _startmd133 = (ROOT / "START.md").read_text(encoding="utf-8")
+        _readme133 = (ROOT / "README.md").read_text(encoding="utf-8")
+        _startcmd133 = (ROOT / "Start-Bubba.cmd").read_text(encoding="utf-8", errors="replace")
+        ck("lfs_pointer_detected_as_not_real_file",
+           sb.is_lfs_pointer(_lfp133) is True and sb.is_lfs_pointer(_real133) is False
+           and sb.is_lfs_pointer(_miss133) is False
+           and sb.file_problem(_lfp133) == "lfs" and sb.file_problem(_miss133) == "missing"
+           and sb.file_problem(_real133) == ""
+           and "(Git LFS pointer file, not the real file)" in sb._missing_entry("tool", _lfp133),
+           {"lfs": sb.file_problem(_lfp133), "real": sb.file_problem(_real133),
+            "missing": sb.file_problem(_miss133)})
+        ck("start_bubba_lfs_and_config_guidance",
+           "git lfs install" in _sb133 and "Git LFS pointer files" in _sb133
+           and "release archives" in _sb133 and "maxTurns" not in _sb133
+           and "llama-swap config not found" in _sb133
+           and "python -B scripts/phase3_slot_config.py" in _sb133
+           and _sb133.count("Close the program using this port (or run Stop-Bubba.cmd)") >= 2,
+           {"port_lines": _sb133.count("Close the program using this port")})
+        ck("download_scripts_keep_result_readable",
+           ":maybe_pause" in _dlcmd133 and "call :maybe_pause" in _dlcmd133
+           and "cmdcmdline" in _dlcmd133 and _dlcmd133.count("call :maybe_pause") >= 6
+           and "stay visible" in _dlsh133,
+           {"pause_calls": _dlcmd133.count("call :maybe_pause")})
+        ck("install_docs_are_consistent",
+           "Python 3.12 or newer" in _startcmd133
+           and "any fresh copy, clone or moved folder" in _startmd133
+           and "any fresh copy, clone or moved folder" in _readme133
+           and "Auto is fine; leave it or pick bubba-4b by hand" in _startmd133
+           and "TODO (owner)" not in _startmd133
+           and "once before the first start" in _readme133,
+           {"py312": "Python 3.12 or newer" in _startcmd133})
+        _html133 = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+        _app133 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+        _css133 = (ROOT / "website" / "styles.css").read_text(encoding="utf-8")
+        _te133 = (ROOT / "website" / "theme-editor.js").read_text(encoding="utf-8")
+        _down133 = web.WebsiteService._model_down_message({"kind": "local", "swap_url": "http://127.0.0.1:8080"}, {"error": "refused"})
+        _down_ep133 = web.WebsiteService._model_down_message({"kind": "endpoint", "endpoint_name": "E1", "endpoint_id": "e1", "endpoint": {"base_url": "http://x"}}, {"error": "refused"})
+        import model_sources as msrc133
+        _mf133 = msrc133.plain_error("model_failed", "HTTP 500")
+        ck("model_down_messages_give_next_step",
+           "Start-Bubba.cmd" in _down133 and "send again" in _down133
+           and "Models tab" in _down_ep133 and "send again" in _down_ep133
+           and "download-bubba.cmd" in _mf133["next_step"]
+           and "python -B scripts/phase3_slot_config.py" in _mf133["next_step"]
+           and "models folder" in _mf133["next_step"]
+           and "failed to load" in _mf133["error"].lower()
+           and _mf133.get("details") == "HTTP 500",
+           {"local": _down133, "endpoint": _down_ep133, "model_failed": _mf133})
+        ck("pass133_ui_markers_present",
+           all(x in _html133 for x in (                                       "Overview · Local model room", "New chat", "old chat stays in History",
+                                       "id=\"chat-acceptance\"", "id=\"chat-reasoning-note\"", "Chat is text-only",
+                                       "Keep applies a pending change", "opens a whole file", "Settings &gt; Folders",
+                                       "Open the graph (Settings &gt; Graph)", "Local models, one front door.",
+                                       "id=\"dg-refresh\"", "id=\"theme-example\"", "Download example theme",
+                                       "the slot list", "id=\"agents-chat-stop\"", ">Template</span>"))
+           and all(x in _app133 for x in ("appendChatChanges", "/api/coding/changes/", "chat-acceptance",
+                                           "chat-reasoning-note", "Press New project or Open folder first.",
+                                           "large (", "res.restart_note", "agent-", "agents-chat-stop",
+                                           "/api/chat/delete", "Stopped by you. The server turn ended",
+                                           "on template", "All edited"))
+           and "repeat(5, minmax(0, 1fr))" in _css133
+           and "themeDownloadExample" in _te133 and "/api/themes/export?id=sepia" in _te133
+           and "'Not customized yet'" not in _app133
+           and "not customized yet" not in _app133,
+           {"html_hits": sum(1 for x in ("New chat", "chat-acceptance", "Download example theme") if x in _html133)})
+
         live_data_after = _live_snapshot()
         ck("live_website_data_untouched", live_data_after == live_data_before,
            {"before": len(live_data_before), "after": len(live_data_after)})

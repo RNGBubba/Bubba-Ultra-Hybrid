@@ -32,6 +32,10 @@ Saving writes the same file the code already reads (`config/<file>.json`); a bad
 
 `GET /api/settings`, `GET /api/settings/export`, `POST /api/settings/save`, `POST /api/settings/reset`, `POST /api/settings/import`, `POST /api/settings/scan`, `POST /api/settings/presets/add`.
 
+## Pass 133: restart hints, no dead controls, confirmation
+
+Pass 133 makes each Settings save and reset carry a plain restart hint from the server (`restart_note`), and the page shows it under the notice line. A **restart hint** is one short sentence that says which service reads that config file only at start (for example, the memory service). The settings page also asks once before **Reset to default** puts a value back. FreeDive rows that did nothing are gone: `enabledDefault` and `orchestratorHook` were removed from `config/freedive.json`; `maxTurns` is now read by the FreeDive orchestrator as the step cap for one task. See [[FreeDive Computer Use]] and [[Chat Model Choice Votes Panels]].
+
 ## Related notes
 
 - [[Trainer Website]]

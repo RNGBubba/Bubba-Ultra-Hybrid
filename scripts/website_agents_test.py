@@ -229,7 +229,15 @@ def main():
         ck(checks, "app_js_agents_markers",
            all(x in app_js for x in ("/api/agents", "/api/agents/save", "/api/agents/reset",
                                      "/api/agents/chat", "loadAgents", "renderAgentEditor",
-                                     "agents-badge", "fillAgentPickers")))
+                                     "agents-badge", "fillAgentPickers", "loadAgentChat",
+                                     "agents-chat-stop", "/api/chat/stop", "/api/chat/delete",
+                                     "on template", "All edited")))
+        # Pass 133: neutral template wording, no alarm bang, Stop button present.
+        ck(checks, "neutral_template_ui_markers",
+           '>Template</span>' in html and 'id="agents-chat-stop"' in html
+           and "Not customized yet" not in app_js and "not customized yet" not in app_js
+           and "agents-bang" not in app_js,
+           {"has_stop": 'id="agents-chat-stop"' in html})
         ck(checks, "no_inline_script_or_handlers",
            not re.search(r"\son[a-z]+\s*=", html) and "javascript:" not in html.lower()
            and not re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html))
@@ -297,8 +305,11 @@ def main():
            and reset.get("badge") is True, {"agent": {k: ra.get(k) for k in ("model", "reasoning", "is_template")}})
 
         # ---------- agent chat uses its own model and tier ----------
-        st_c, saved2 = c.post("/api/agents/save", {"id": "code", "model": "bubba-4b-coding", "reasoning": "high"})
+        st_c, saved2 = c.post("/api/agents/save", {
+            "id": "code", "model": "bubba-4b-coding", "reasoning": "high",
+            "text": "# Code\n\nCustom agent rule text for code.\n"})
         ck(checks, "code_agent_saved", st_c == 200 and (saved2.get("agent") or {}).get("model") == "bubba-4b-coding")
+        _defaults_before = svc._read_defaults("chat")
         FakeModel.calls = []
         st_ac, ares = c.post("/api/agents/chat", {"agent_id": "code", "message": "Write a small function."})
         calls = FakeModel.calls
@@ -313,6 +324,43 @@ def main():
            and call_body.get("max_tokens") == 1536,
            {"model": call_body.get("model"), "max_tokens": call_body.get("max_tokens"),
             "kwargs": call_body.get("chat_template_kwargs")})
+
+        # Pass 133: the agent's own agents.md text must reach the model.
+        _sys133 = ""
+        try:
+            _sys133 = ((call_body.get("messages") or [{}])[0].get("content") or "")
+        except Exception:
+            _sys133 = ""
+        ck(checks, "agent_chat_prompt_includes_agent_text",
+           _sys133.startswith("Agent instructions (Code):") and "Custom agent rule text for code." in _sys133,
+           {"head": _sys133[:80]})
+        # Pass 133: stable agent-<id> chat id, hidden from Chat history, saved, can stop and clear.
+        st_ah, hist_a, _h = c.req("GET", "/api/chat/history?chat_id=agent-code")
+        st_al, list_a, _h = c.req("GET", "/api/chat/list")
+        _list_ids = [x.get("id") or x.get("chat_id") for x in (list_a.get("chats") or [])]
+        _defaults_after = svc._read_defaults("chat")
+        ck(checks, "agent_chat_stable_id_history_and_defaults",
+           st_ah == 200 and len(hist_a.get("messages") or []) >= 2
+           and any((m.get("role") == "assistant") for m in (hist_a.get("messages") or []))
+           and "agent-code" not in _list_ids and _defaults_after == _defaults_before
+           and (TEST_DATA / "chat" / "agent-code.jsonl").is_file(),
+           {"history": len(hist_a.get("messages") or []), "in_list": "agent-code" in _list_ids})
+        st_as, stop_a, _h = c.req("POST", "/api/chat/stop", {"chat_id": "agent-code", "turn_id": ""})
+        ck(checks, "agent_chat_stop_route_ok", st_as == 200 and stop_a.get("ok") is True,
+           {"status": st_as, "stop": stop_a})
+        st_ad, del_a, _h = c.req("POST", "/api/chat/delete",
+                                 {"tab": "chat", "chat_id": "agent-code", "confirm": "DELETE"})
+        st_ah2, hist_a2, _h = c.req("GET", "/api/chat/history?chat_id=agent-code")
+        ck(checks, "agent_chat_clear_deletes_history",
+           st_ad == 200 and len(hist_a2.get("messages") or []) == 0
+           and not (TEST_DATA / "chat" / "agent-code.jsonl").is_file(),
+           {"status": st_ad, "delete": del_a, "left": len(hist_a2.get("messages") or [])})
+        # Pass 133: Chat approval picker value is accepted and saved in chat prefs.
+        ck(checks, "chat_acceptance_pref_accepted",
+           svc._normalize_prefs("chat", {"acceptance": "auto", "model": "auto"}).get("acceptance") == "auto"
+           and "acceptance" in svc._read_defaults("chat")
+           and 'id="chat-acceptance"' in html and "appendChatChanges" in app_js,
+           {"pref": svc._normalize_prefs("chat", {"acceptance": "auto"})})
 
         # ---------- sub-agent in 02 Chat comes from the hub ----------
         FakeModel.calls = []

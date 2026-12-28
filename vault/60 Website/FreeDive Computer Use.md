@@ -78,4 +78,8 @@ FreeDive's own `data\` folder holds its settings and history (20 requests), `.fr
 
 ## Links
 
+## Pass 133: honest settings
+
+`enabledDefault` and `orchestratorHook` were no-op keys: nothing read them, so they were removed from `config/freedive.json` and from the Settings rows. `maxTurns` (most steps one FreeDive task may take) is now read by `scripts/freedive_orchestrator.py`, which cuts a task's step list to that number. FreeDive still never starts on across a restart by design; the toggle needs consent each time. See [[Settings]].
+
 [[Trainer Website]] · [[Coding Workspace]] · [[Computer Use Scope and Stop]] · [[Words List]] · [[Index]] · [[Start Here]]

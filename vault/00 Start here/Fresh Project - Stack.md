@@ -91,3 +91,7 @@ Every technical word in this note has a plain meaning in [[Words List]] (in `90 
 - [[Memory Overview]]
 - [[J-Space]]
 - [[Graph and Graph RAG]]
+
+## Pass 133: install checks a first-time user can act on
+
+The launcher now treats a **Git LFS pointer** (a small text file that stands in for a real DLL or model file) as missing and prints `git lfs install` plus the release-archive rule. It also fails early with a plain line when the generated `config/llama-swap.yaml` is absent and names `python -B scripts/phase3_slot_config.py`. Both port-in-use messages add the next step: close the program using the port (or run `Stop-Bubba.cmd`), then run `Start-Bubba.cmd` again. `Start-Bubba.cmd`, `START.md` and `README.md` now agree on **Python 3.12 or newer** and on the one-time generator rule for any fresh copy, clone or moved folder. See [[Settings]] and [[Get the Models With One Script]].
