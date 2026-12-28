@@ -1191,6 +1191,11 @@ The Benchmarks tab used to say "llama-swap is not running at http://127.0.0.1:80
 
 - **History rewrite:** `GamePlan\93b-history-rewrite.md`: all 189 commits were processed and 185 commit hashes changed so the owner's first name is in 0 blobs and 0 commits; old HEAD `1382f07` to new HEAD `1fba00a2`; backup `backups\slot1\2026-12-26`; map in the report; no push. Links: [[Fine-tuner and Benchmarks]], [[Phase 9 - Tests and Benchmarks]].
 
+## Pass 136: N7 history rewrite and clean-clone test fixes (2026-12-28)
+
+- **History:** `GamePlan/136-n7-n8-n11-fixes.md`: 264 commits processed; 54 hashes changed and 210 stayed byte-identical; old HEAD `7e31070` to new HEAD `cb72ba0`; `scripts/history_name_check.py` passes 5 of 5; old-to-new table in the report. The EXE embedded notice and CUDA EULA PDF text have the owner's first-name word replaced by `MrBubba` (EXE and PDF size unchanged) so raw-byte and textconv scans return 0 hits.
+- **Clean-clone suites:** `launcher_check.py` passes 35 of 35 and `finetune_bench_test.py` passes 251 of 251 with no services running (tool stubs start on dry-run ports 18080–18090; the leak guard still refuses without official benchmark data).
+
 ## Pass 94: Benchmarks page cleanup (2026-12-26)
 
 - **No new measured rows.** No GPU, no model load, no training and no real benchmark run. No browser page was viewed this pass; the page layout was checked in the HTML, CSS and script files and by syntax check only.
