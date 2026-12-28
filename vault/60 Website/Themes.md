@@ -2,36 +2,95 @@
 
 Part: Website. Folder: `60 Website\`.
 
-Pass 111 (2026-12-27) adds uploadable themes beside the built-in System, Light and Dark themes from pass 101. The theme list sits in the top bar next to the tabs and applies to every page.
+Pass 132a (2026-12-28) turns themes into typed data behind the full theme editor (pass 132b adds the editor screen). A theme is never code. The server checks every value, checks contrast, builds one same-origin CSS file and links it in the page head before the body paints. The strict page CSP is not loosened.
 
 ## Built-in themes
 
-System follows the operating system, Light and Dark use the site colour variables. Built-in themes are safe: they cannot be overwritten, renamed or deleted. The choice is saved in browser storage under `bubba-theme`, and `website/theme-boot.js` applies it before first paint so the page never flashes the wrong theme.
+Six built-in themes are stored in the schema v2 format under `website/data/themes/<id>/theme.json`:
 
-## Uploaded theme file
+| Id | Name | Notes |
+| --- | --- | --- |
+| `system` | System | Follows the operating system light or dark set. |
+| `light` | Light | The warm paper light theme. |
+| `dark` | Dark | The warm charcoal dark theme. |
+| `sepia` | Sepia | Warmer paper and coffee tones. |
+| `midnight` | Midnight | Cool blue night tones. |
+| `contrast` | High Contrast | Black and white with strong borders and bright accents. |
 
-A theme is a small JSON file:
+Built-in themes cannot be deleted, renamed or overwritten. Duplicate one to make a user theme. The original `light` and `dark` sets emit the same values as the pass 101 `website/styles.css` variables, so a user who touches nothing sees the same look as before.
 
-```json
-{
-  "name": "Warm Desk",
-  "base": "dark",
-  "colors": { "paper": "#1c1b15", "ink": "#f7f1e1", "accent": "#e06a3f" },
-  "styles": { "radius": 6, "headingFont": "sans" }
-}
-```
+## Schema version 2
 
-- `colors` uses named slots (`paper`, `sheet`, `field`, `ink`, `inkSurface`, `onInk`, `muted`, `dim`, `accent`, `accentStrong`, `onAccent`, `pine`, `danger`, `line`, `lineStrong`, `topbar`, `assistant`, `codeBg`, `codeFg`). Values are plain hex colours only.
-- `styles` uses named slots: `radius` (0 to 24), `borderWidth` (0 to 4) and `headingFont` (`serif`, `sans` or `mono`).
-- A theme file may never carry scripts, links, remote fonts or images. Validation refuses bad JSON, unknown keys or slots, non-hex colours, HTML in the name and link or script text with a clear reason.
+Each theme is a JSON object with `format` `bubba.theme`, `version` 2, `id`, `name`, `description`, `builtin`, `basedOn`, `assets`, `modes` and `pages`. Unknown keys are refused. `modes` has a complete `light` set and a complete `dark` set, each with all 80 named style roles. A missing role or an unknown role is refused. Values are typed:
 
-## Using a theme
+- **Colours:** `#RRGGBB`, `#RRGGBBAA`, `rgb(r, g, b)` or `rgba(r, g, b, a)`.
+- **Lengths:** a number with `px` or `rem` and a sane limit (for example corners 0 to 64 px, gaps 0 to 128 px, border width 0 to 8 px).
+- **Numbers, weights, layers:** line height 1.0 to 3.0, text weight 100 to 900 in steps of 100, layer 0 to 10000.
+- **Enums:** font choice (`sans`, `serif`, `mono` or a font asset id), shadow (`none`, `subtle`, `medium`, `strong`), image position (`center`, `top`, `bottom`, `left`, `right`).
+- **Images:** empty or an image asset id. Fonts and images live in `assets/<id>.<ext>` in the theme folder.
 
-Open **Settings > Appearance**, choose the file and check the preview on the page. Nothing is saved until **Save theme** is pressed. A saved theme appears in the list with Activate, Rename and Delete, and in the top bar theme list beside the built-ins. Activating stores a local copy in browser storage so `theme-boot.js` can apply the colours and style slots before the first paint. The styles apply through `--theme-radius`, `--theme-border` and `--theme-heading` in `website/styles.css`. The page keeps the strict content security policy (`script-src 'self'`); theme values are rendered as text and set as CSS custom properties.
+Forbidden text (`<`, `>`, `;`, `{`, `}`, `url(`, `javascript:`, `data:`, `http://`, `https://`, `@import`, backslash, quotes in colours) is refused. CSS is built by the server from the role table; theme text is never pasted into CSS.
 
-## Store and routes
+## The 80 roles
 
-Uploaded themes live in `website/data/themes/themes.json`, never in git or the release. Routes: `GET /api/themes`, `POST /api/themes/preview`, `POST /api/themes/save`, `POST /api/themes/rename`, `POST /api/themes/delete`.
+Each role has a plain-word label and a group so the editor can build itself from `GET /api/themes`.
+
+### Surfaces (9)
+`bg.canvas` page background, `bg.surface` card and panel background, `bg.surfaceAlt` second panel background, `bg.sidebar` side panel background, `bg.topbar` top bar background, `bg.input` input box background, `bg.hover` hover background, `bg.selected` selected row background, `bg.overlay` popup dim overlay.
+
+### Text (5)
+`text.primary` main text, `text.secondary` second text, `text.muted` muted text, `text.link` link text, `text.inverse` text on dark fills.
+
+### Accent (5)
+`accent.base` accent, `accent.hover` accent on hover, `accent.active` accent while pressed, `accent.subtle` soft accent fill, `accent.fg` text on accent.
+
+### Borders (4)
+`border.base` normal border, `border.strong` strong border, `border.focus` focus ring, `border.input` input border.
+
+### State (8)
+`success` success colour, `successBg` success background, `warning` warning colour, `warningBg` warning background, `danger` danger colour, `dangerBg` danger background, `info` info colour, `infoBg` info background. State contrast problems warn only.
+
+### Code (7)
+`code.bg` code background, `code.text` code text, `code.addBg` added line background, `code.addFg` added line text, `code.delBg` removed line background, `code.delFg` removed line text, `code.gutter` code gutter.
+
+### Charts (10)
+`chart.bg` chart background, `chart.1` to `chart.8` chart series 1 to 8, `chart.label` chart label text.
+
+### Type (7)
+`font.ui` interface font, `font.code` code font, `size.base` base text size, `size.small` small text size, `line.height` line height, `weight.normal` normal text weight, `weight.bold` bold text weight.
+
+### Shape (14)
+`radius.sm`, `radius.md`, `radius.lg`, `radius.pill`, `space.1` to `space.6`, `border.width`, `shadow.sm`, `shadow.md`, `shadow.lg`.
+
+### Layering (5)
+`z.dropdown`, `z.sticky`, `z.modal`, `z.toast`, `z.tooltip`.
+
+### Images (6)
+`image.scrim` image text scrim, `image.pageAsset` page image, `image.headerAsset` header image, `image.wallpaperAsset` chat wallpaper, `image.logoAsset` logo image, `image.position` image position.
+
+## Pages and overrides
+
+Allowlisted page names: `overview`, `chat`, `coding`, `models`, `agents`, `settings`. A theme's `pages` object can hold per-page light and dark colour overrides plus a wallpaper asset id. The CSS builder writes the base `:root` set as the all-pages fallback, then `:root[data-page="<name>"]` and dark page blocks for the override. `website/theme-boot.js` and `website/app.js` set `data-page` from the tab hash. A theme page override may only use colour roles the schema allows; unknown pages and other roles are refused.
+
+## Contrast on save
+
+Contrast is checked in both modes. Text pairs need 4.5:1; interface parts (input border, focus ring, chart series) need 3:1. A failure returns a typed error naming the role labels, both colours, the ratio and the needed ratio, for example: `Muted text #8A8F98 on Page background #FFFFFF is 3.21:1 in light mode; needs 4.5:1.` State colour contrast is a warning only and does not block saving.
+
+## Storage, packs and routes
+
+- One folder per theme under `website/data/themes/<id>/` with `theme.json` and `assets/`. Files are owner-only, writes are atomic (temp file then rename), ids are lowercase letters, digits and dashes only, and the whole themes folder has a size quota (96 MB).
+- Delete removes the whole theme folder, assets included. Built-ins cannot be deleted.
+- A pack is `theme.json` plus `assets/<id>.<ext>`. Import reads a zip (`zip_b64`) or a folder path; export writes a zip. Both ways run the same validation. Only `theme.json` and `assets/<id>.woff2|png|jpg|jpeg|webp` are allowed; zip paths that climb out, symlinks, encrypted entries, duplicate names, two themes, SVG files, unknown types and oversized files are refused. Fonts must be WOFF2 (`wOF2` magic, 2 MB cap); images must be PNG, JPEG or WebP (5 MB cap, no animated WebP).
+- The CSS builder caches one file per content hash under `website/data/themes/cache/<sha256>.css` and serves it at `/theme-css/<sha256>.css` as `text/css` with `nosniff` and the same strict CSP. Theme assets are served at `/theme-assets/<theme-id>/<asset-id>` with a fixed type.
+- Routes: `GET /api/themes` (list), `GET /api/themes/read?id=...&page=...`, `GET /api/themes/export?id=...` (zip), `GET /api/themes/active`, `POST /api/themes/save`, `POST /api/themes/duplicate`, `POST /api/themes/rename`, `POST /api/themes/delete`, `POST /api/themes/active` (set active), `POST /api/themes/import`, `POST /api/themes/export` (zip as base64), `POST /api/themes/validate` (validate only), `POST /api/themes/reset-role`. Bad input returns a typed 4xx result with plain words, never a 500.
+
+## Reset one role and active theme
+
+`POST /api/themes/reset-role` with `id`, `role` and `mode` (`light`, `dark` or `both`) copies that one role back from the built-in named in the theme's `basedOn`. The active theme id is stored in `website/data/themes/active.json` (default `system`). Every page request injects `<link rel="stylesheet" href="/theme-css/<hash>.css" data-theme-active="<id>">` before `</head>`, after `styles.css`, so the active theme applies on every page before the body paints. A corrupt `theme.json` is reported in the list and never stops the server; the active page falls back to the built-in `system` theme.
+
+## What is left for pass 132b
+
+The editor screen (live preview, token list, colour picker, contrast panel, undo/redo), browser file uploads for packs and assets, live preview while editing, and screenshots. Pass 132a is complete and testable on its own with the built-in themes and the API.
 
 ## Related notes
 

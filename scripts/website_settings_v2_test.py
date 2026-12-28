@@ -41,6 +41,7 @@ import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
 import website_service as web  # noqa: E402
 import website_settings as ws  # noqa: E402
+import theme_store as ths  # noqa: E402
 import agent_hub as ah  # noqa: E402
 
 ROOT = bp.ROOT
@@ -59,12 +60,8 @@ BANNED = ["BubbaAI", "Bubba", "Qwen", "Ornith", "FreeDive", "Clau" + "de", "VS C
           "Chat" + "GPT", "Co" + "dex", "Grok", "Anthro" + "pic", "agents.md", "config/", "website/",
           "C:\\", "E:\\", "http://", "https://"]
 GENERAL_HEAD = "## Working with memory, J-Space, the graph and extras"
-GOOD_THEME = {
-    "name": "Warm Desk",
-    "base": "dark",
-    "colors": {"paper": "#1c1b15", "ink": "#f7f1e1", "accent": "#e06a3f", "sheet": "#2b2721"},
-    "styles": {"radius": 6, "headingFont": "sans"},
-}
+GOOD_THEME = ths.builtin_theme("sepia")
+GOOD_THEME.update({"id": "warm-desk", "name": "Warm Desk", "description": "Warm test theme", "builtin": False})
 
 
 def now():
@@ -268,101 +265,101 @@ def main():
            and (rst.get("setting") or {}).get("default") == 1024 and disk["service"]["max_tokens"] == 1024,
            {"status": st_rst, "error": rst.get("error"), "disk": disk["service"]["max_tokens"]})
 
-        # ---------- themes: list, preview, bad files, save, rename, delete ----------
+        # ---------- themes: list, validate, bad files, save, update, delete ----------
         st_t, tl, _h_t = c.req("GET", "/api/themes")
         ck(checks, "themes_builtins_listed",
-           st_t == 200 and tl.get("builtins") == ["system", "light", "dark"] and tl.get("themes") == [],
-           {"themes": tl})
-        st_p, pv = c.post("/api/themes/preview", {"data": json.dumps(GOOD_THEME)})
+           st_t == 200 and tl.get("builtins") == ["system", "light", "dark", "sepia", "midnight", "contrast"]
+           and tl.get("themes") == [], {"themes": tl})
+        st_p, pv = c.post("/api/themes/validate", {"theme": GOOD_THEME})
         ck(checks, "theme_good_file_preview_accepted",
-           st_p == 200 and (pv.get("theme") or {}).get("name") == "Warm Desk"
-           and (pv.get("theme") or {}).get("colors", {}).get("paper") == "#1c1b15"
-           and (pv.get("theme") or {}).get("styles", {}).get("radius") == 6
-           and not (TEST_DATA / "themes" / "themes.json").exists(),
-           {"status": st_p, "error": pv.get("error"), "preview": pv.get("theme")})
-        bad_themes = [
-            ("not json", "{broken"),
-            ("script value", json.dumps({"name": "X", "colors": {"paper": "<script>alert(1)</script>"}})),
-            ("link value", json.dumps({"name": "X", "colors": {"paper": "url(http://example.test/a.png)"}})),
-            ("html name", json.dumps({"name": "<b>X</b>", "colors": {"paper": "#ffffff"}})),
-            ("unknown slot", json.dumps({"name": "X", "colors": {"shadow": "#ffffff"}})),
-            ("bad style", json.dumps({"name": "X", "colors": {"paper": "#ffffff"}, "styles": {"headingFont": "url(x)"}})),
-            ("script key", json.dumps({"name": "X", "colors": {"paper": "#fff"}, "script": "alert(1)"})),
-            ("no colors", json.dumps({"name": "X"})),
-        ]
+           st_p == 200 and pv.get("ok") is True
+           and (pv.get("theme") or {}).get("name") == "Warm Desk"
+           and (pv.get("theme") or {}).get("modes", {}).get("light", {}).get("bg.canvas") == "#f4ead5"
+           and (pv.get("theme") or {}).get("version") == 2
+           and not (TEST_DATA / "themes" / "warm-desk").exists(),
+           {"status": st_p, "errors": pv.get("errors"), "theme": pv.get("theme")})
+        bad_themes = []
+        t = json.loads(json.dumps(GOOD_THEME)); t["name"] = "<script>alert(1)</script>"
+        bad_themes.append(("script value", json.dumps(t)))
+        t = json.loads(json.dumps(GOOD_THEME)); t["description"] = "url(http://example.test/a.png)"
+        bad_themes.append(("link value", json.dumps(t)))
+        t = json.loads(json.dumps(GOOD_THEME)); t["name"] = "<b>X</b>"
+        bad_themes.append(("html name", json.dumps(t)))
+        t = json.loads(json.dumps(GOOD_THEME)); t["modes"]["light"]["bg.canvas"] = "#fff; body{}"
+        bad_themes.append(("bad colour", json.dumps(t)))
+        t = json.loads(json.dumps(GOOD_THEME)); t["modes"]["light"]["radius.md"] = "6"
+        bad_themes.append(("bad length", json.dumps(t)))
+        t = json.loads(json.dumps(GOOD_THEME)); t["modes"]["light"]["shadow.sm"] = "url(x)"
+        bad_themes.append(("bad enum", json.dumps(t)))
+        t = json.loads(json.dumps(GOOD_THEME)); t["modes"]["light"].pop("bg.canvas")
+        bad_themes.append(("missing role", json.dumps(t)))
+        t = json.loads(json.dumps(GOOD_THEME)); t["script"] = "alert(1)"
+        bad_themes.append(("script key", json.dumps(t)))
+        bad_themes.append(("not json", "{broken"))
         bad_theme_results = {}
         for label, raw in bad_themes:
-            st_bt, resp = c.post("/api/themes/preview", {"data": raw})
+            st_bt, resp = c.post("/api/themes/validate", {"data": raw})
             st_bs, resp2 = c.post("/api/themes/save", {"data": raw})
-            bad_theme_results[label] = {"preview": st_bt, "save": st_bs,
-                                        "error": resp.get("error") or resp2.get("error")}
+            bad_theme_results[label] = {"validate": st_bt, "save": st_bs,
+                                        "error": (resp.get("errors") or [{}])[0].get("message") if isinstance(resp, dict) else None}
         ck(checks, "theme_bad_files_rejected_with_reason",
-           all(v["preview"] == 400 and v["save"] == 400 and v["error"] for v in bad_theme_results.values()),
+           all(v["validate"] == 400 and v["save"] == 400 and v["error"] for v in bad_theme_results.values()),
            bad_theme_results)
         ck(checks, "theme_bad_files_not_saved",
-           not (TEST_DATA / "themes" / "themes.json").exists()
-           or json.loads((TEST_DATA / "themes" / "themes.json").read_text(encoding="utf-8")).get("themes") == [],
-           {"file": (TEST_DATA / "themes" / "themes.json").exists()})
+           not (TEST_DATA / "themes" / "warm-desk").exists(),
+           {"exists": (TEST_DATA / "themes" / "warm-desk").exists()})
 
-        st_sv, saved_t = c.post("/api/themes/save", {"data": GOOD_THEME})
+        st_sv, saved_t = c.post("/api/themes/save", {"theme": GOOD_THEME})
         theme = saved_t.get("theme") or {}
         tid = theme.get("id") or ""
-        theme_file = TEST_DATA / "themes" / "themes.json"
-        disk_themes = json.loads(theme_file.read_text(encoding="utf-8")).get("themes") if theme_file.is_file() else []
+        theme_file = TEST_DATA / "themes" / tid / "theme.json"
+        st_r0, tl0, _ = c.req("GET", "/api/themes")
+        disk_themes = tl0.get("themes") if isinstance(tl0, dict) else []
         ck(checks, "theme_good_file_saved",
-           st_sv == 200 and tid and tid not in ("system", "light", "dark")
-           and theme.get("name") == "Warm Desk" and len(disk_themes) == 1
-           and disk_themes[0].get("id") == tid,
-           {"status": st_sv, "error": saved_t.get("error"), "theme": theme})
-        st_ov, ov = c.post("/api/themes/save", {"id": "light", "data": dict(GOOD_THEME, name="Cool")})
-        st_ov2, ov2 = c.post("/api/themes/save", {"id": tid, "data": dict(GOOD_THEME, name="Warm Desk")})
+           st_sv == 200 and tid == "warm-desk" and theme.get("name") == "Warm Desk"
+           and theme_file.is_file() and len(disk_themes) == 1 and disk_themes[0].get("id") == tid,
+           {"status": st_sv, "errors": saved_t.get("errors"), "theme_id": tid})
+        st_ov, ov = c.post("/api/themes/save", {"id": "light", "theme": dict(GOOD_THEME, name="Cool")})
+        st_ov2, ov2 = c.post("/api/themes/save", {"id": tid, "theme": dict(GOOD_THEME, name="Warm Desk 2")})
         ck(checks, "builtin_theme_and_duplicate_safe",
-           st_ov == 400 and "built-in" in (ov.get("error") or "").lower() and st_ov2 == 400,
-           {"builtin": ov.get("error"), "duplicate": ov2.get("error")})
-        st_rn, rn = c.post("/api/themes/rename", {"id": tid, "name": "Warm Desk 2"})
+           st_ov == 400 and "built-in" in (((ov.get("errors") or [{}])[0].get("message")) or "").lower()
+           and st_ov2 == 200 and (ov2.get("theme") or {}).get("name") == "Warm Desk 2",
+           {"builtin": ov.get("errors"), "update": ov2.get("errors")})
+        st_rn, rn = c.post("/api/themes/duplicate", {"id": "midnight", "name": "Midnight Copy"})
         ck(checks, "theme_rename_works",
-           st_rn == 200 and (rn.get("theme") or {}).get("name") == "Warm Desk 2"
-           and "Warm Desk 2" in theme_file.read_text(encoding="utf-8"),
-           {"status": st_rn, "error": rn.get("error")})
+           st_rn == 200 and (rn.get("theme") or {}).get("name") == "Midnight Copy"
+           and (rn.get("theme") or {}).get("basedOn") == "midnight"
+           and (TEST_DATA / "themes" / (rn.get("theme") or {}).get("id", "x") / "theme.json").is_file(),
+           {"status": st_rn, "errors": rn.get("errors")})
         st_db, db = c.post("/api/themes/delete", {"id": "dark"})
         ck(checks, "builtin_theme_delete_refused",
-           st_db == 400 and "built-in" in (db.get("error") or "").lower(), {"error": db.get("error")})
+           st_db == 400 and "built-in" in (((db.get("errors") or [{}])[0].get("message")) or "").lower()
+           and (TEST_DATA / "themes" / "dark" / "theme.json").is_file(), {"errors": db.get("errors")})
 
-        # Theme applies before paint: run the real boot script in Node with a cached theme.
-        node = shutil.which("node")
-        boot_ok = False
-        boot_result = {}
-        if node:
-            harness = TEST_DIR / "theme_boot_custom.js"
-            harness.write_text(
-                "const fs=require('fs'),vm=require('vm');\n"
-                "const code=fs.readFileSync(process.argv[2],'utf8');\n"
-                "const theme=JSON.parse(process.argv[3]);\n"
-                "const store={'bubba-theme':'theme:'+theme.id,'bubba-theme-custom':JSON.stringify(theme)};\n"
-                "const attrs={}; const props={};\n"
-                "const win={localStorage:{getItem:k=>k in store?store[k]:null,setItem:(k,v)=>{store[k]=v;}},\n"
-                "  matchMedia:()=>({matches:false,addEventListener(){}}),addEventListener(){}};\n"
-                "const doc={documentElement:{setAttribute:(k,v)=>{attrs[k]=v;},style:{setProperty:(k,v)=>{props[k]=v;}}}};\n"
-                "const ctx={window:win,document:doc}; vm.createContext(ctx); vm.runInContext(code,ctx);\n"
-                "console.log(JSON.stringify({attrs,props}));\n", encoding="utf-8")
-            p = subprocess.run([node, str(harness), str(ROOT / "website" / "theme-boot.js"), json.dumps(theme)],
-                               capture_output=True, text=True, timeout=30)
-            if p.returncode == 0 and p.stdout.strip():
-                try:
-                    boot_result = json.loads(p.stdout.strip().splitlines()[-1])
-                except Exception:
-                    boot_result = {}
-        if node and boot_result:
-            attrs, props = boot_result.get("attrs") or {}, boot_result.get("props") or {}
-            boot_ok = (attrs.get("data-theme") == "dark" and attrs.get("data-theme-choice") == "theme:" + tid
-                       and props.get("--paper") == "#1c1b15" and props.get("--theme-radius") == "6px"
-                       and props.get("--theme-heading") == "var(--sans)")
-        ck(checks, "theme_applies_before_paint", boot_ok, {"result": boot_result, "node": bool(node)})
+        # Active theme CSS is linked in the head before paint.
+        st_act, act = c.post("/api/themes/active", {"id": tid})
+        st_h, html, _h = c.req("GET", "/")
+        html = html.decode("utf-8") if isinstance(html, bytes) else html
+        head = html.split("</head>", 1)[0] if isinstance(html, str) else ""
+        mm = re.search(r'href="(/theme-css/[0-9a-f]{64}\.css)" data-theme-active="warm-desk"', head)
+        css_body = b""
+        if mm:
+            st_cc, css_body, _ch = c.req("GET", mm.group(1))
+        else:
+            st_cc = 0
+        ck(checks, "theme_applies_before_paint",
+           st_act == 200 and bool(mm) and st_cc == 200
+           and head.find("styles.css") < head.find("/theme-css/")
+           and html.find("</head>") > html.find("/theme-css/")
+           and "--paper: #f4ead5;" in (css_body.decode("utf-8") if isinstance(css_body, bytes) else css_body)
+           and ':root[data-theme="dark"]' in (css_body.decode("utf-8") if isinstance(css_body, bytes) else css_body),
+           {"active": st_act, "link": mm.group(0) if mm else None, "css": st_cc})
 
         st_dl, dl = c.post("/api/themes/delete", {"id": tid})
         st_t2, tl2, _h_t2 = c.req("GET", "/api/themes")
         ck(checks, "theme_delete_works",
-           st_dl == 200 and tl2.get("themes") == [] and "Warm Desk 2" not in (TEST_DATA / "themes" / "themes.json").read_text(encoding="utf-8"),
+           st_dl == 200 and not any(t.get("id") == tid for t in (tl2.get("themes") or []))
+           and not (TEST_DATA / "themes" / tid).exists(),
            {"status": st_dl, "left": tl2.get("themes")})
 
         # ---------- agent roles and templates ----------

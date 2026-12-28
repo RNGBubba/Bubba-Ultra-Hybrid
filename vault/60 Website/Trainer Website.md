@@ -373,6 +373,10 @@ The **02 Chat** tab can turn on the optional computer-use helper: see [[FreeDive
 - **Usage area:** every computer action writes a usage row under source Tools with kind `computer_use`; `TokenCounter.summary` adds `computer_actions` and the Usage card lists Computer actions beside RAM, disk free and backups.
 - **Routes and cleanup:** `GET /api/computer/state`, `POST /api/computer/readonly`, `POST /api/computer/continue`, `POST /api/computer/log/save`, `POST /api/computer/emergency-stop`. Chat delete removes that chat's screenshots; service stop clears every screenshot and the shot index. Report: `GamePlan/110-computer-use-extras.md`.
 
+## Pass 132a: theme engine v2
+
+- **Typed theme engine:** schema version 2 with 80 style roles (plain label and group), six built-in themes stored as `website/data/themes/<id>/theme.json`, owner-only atomic storage, zip and folder packs with one validation path, contrast checks with plain words (state colours warn only), reset one role from its built-in, duplicate and hard delete, and a server-built hashed same-origin CSS file linked in `<head>` before paint on every page. Per-page overrides use `data-page` with the all-pages `:root` fallback. Editor screen is pass 132b. Full note: [[Themes]]. Report: `GamePlan\132a-theme-engine.md`.
+
 ## Pass 111: Settings home, uploadable themes and agent roles
 
 - **Settings home:** top bar keeps Chat, Coding, Models, Agents and Settings; Folders, Fine-tuner and Benchmarks moved into Settings as sections in that order with all controls and routes kept; old hashes open the section.

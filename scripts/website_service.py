@@ -6929,13 +6929,41 @@ def make_handler(service):
         def _body(self):
             return sg.read_json_object(self)
 
+        def _theme_payload(self, res):
+            if isinstance(res, dict) and not res.get("ok") and not res.get("error"):
+                errs = res.get("errors") or []
+                if errs:
+                    res["error"] = errs[0].get("message", "")
+            return res
+
+        def _send_index(self, path):
+            raw = path.read_bytes().decode("utf-8")
+            link = service.themes.head_link()
+            if link and "</head>" in raw:
+                tag = ('  <link rel="stylesheet" href="%s" data-theme-active="%s" data-theme-hash="%s">\n'
+                       % (link["href"], link["id"], link["hash"]))
+                if link["href"] not in raw:
+                    raw = raw.replace("</head>", tag + "</head>", 1)
+            data = raw.encode("utf-8")
+            self.send_response(200)
+            self._headers("text/html; charset=utf-8", len(data), cache="no-cache")
+            self.end_headers()
+            self.wfile.write(data)
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            service.session_log({"ts": iso_now(), "method": self.command, "path": self.path,
+                                 "action": "static", "status": 200,
+                                 "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
+
         def _static_target(self, path):
             rel = path.lstrip("/") or "index.html"
             first = rel.split("/", 1)[0].lower()
             if first in ("api", "admin", "data") or rel in ("health", "docs"):
                 return None
-            cand = (service.static_dir / rel).resolve()
-            root = service.static_dir.resolve()
+            cand = (Path(service.static_dir) / rel).resolve()
+            root = Path(service.static_dir).resolve()
             try:
                 cand.relative_to(root)
             except Exception:
@@ -7055,6 +7083,49 @@ def make_handler(service):
                     self._send_json(200, service.list_agents(), action="agents")
                 elif path == "/api/themes":
                     self._send_json(200, service.themes.list_themes(), action="themes")
+                elif path == "/api/themes/active":
+                    info = service.themes.active_css()
+                    self._send_json(200, {"ok": True, "active": info["id"], "css": info["href"]},
+                                    action="themes_active")
+                elif path == "/api/themes/read":
+                    q = parse_qs(query)
+                    res = service.themes.read((q.get("id") or [""])[0], (q.get("page") or [None])[0])
+                    code = res.get("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action="themes_read")
+                elif path == "/api/themes/export":
+                    q = parse_qs(query)
+                    zraw, meta = service.themes.export_pack((q.get("id") or [""])[0])
+                    if zraw is None:
+                        code = meta.pop("http_status", 400)
+                        self._send_json(code, self._theme_payload(meta), action="themes_export")
+                    else:
+                        self._send_bytes("application/zip", zraw, cache="no-store")
+                        service.session_log({"ts": iso_now(), "method": "GET", "path": self.path,
+                                             "action": "themes_export", "status": 200,
+                                             "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
+                elif path == "/theme-css/" or path.startswith("/theme-css/"):
+                    name = path[len("/theme-css/"):]
+                    raw_css = service.themes.read_css_cache(name)
+                    if raw_css is None:
+                        self._send_json(404, {"ok": False, "error": "theme stylesheet not found"}, action="theme_css")
+                    else:
+                        self._send_bytes("text/css; charset=utf-8", raw_css, cache="public, max-age=3600")
+                        service.session_log({"ts": iso_now(), "method": "GET", "path": self.path,
+                                             "action": "theme_css", "status": 200,
+                                             "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
+                elif path.startswith("/theme-assets/"):
+                    parts = path[len("/theme-assets/"):].split("/")
+                    if len(parts) != 2:
+                        self._send_json(404, {"ok": False, "error": "theme asset not found"}, action="theme_asset")
+                    else:
+                        apath, ctype = service.themes.asset_file(parts[0], parts[1])
+                        if apath is None:
+                            self._send_json(404, {"ok": False, "error": "theme asset not found"}, action="theme_asset")
+                        else:
+                            self._send_bytes(ctype, apath.read_bytes(), cache="public, max-age=3600")
+                            service.session_log({"ts": iso_now(), "method": "GET", "path": self.path,
+                                                 "action": "theme_asset", "status": 200,
+                                                 "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
                 elif path == "/api/reasoning":
                     q = parse_qs(query)
                     wanted = (q.get("model") or ["auto"])[0] or "auto"
@@ -7228,8 +7299,12 @@ def make_handler(service):
                                       "/api/model-sources/local", "/api/model-sources/local/remove",
                                       "/api/model-sources/map", "/api/model-sources/map/clear",
                                       "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
-                                      "/api/themes", "/api/themes/preview", "/api/themes/save",
-                                      "/api/themes/rename", "/api/themes/delete",
+                                      "/api/themes", "/api/themes/read", "/api/themes/active", "/api/themes/save",
+                                      "/api/themes/duplicate", "/api/themes/rename", "/api/themes/delete",
+                                      "/api/themes/active", "/api/themes/import",
+                                      "/api/themes/export", "/api/themes/validate",
+                                      "/api/themes/reset-role", "/theme-css/<hash>.css",
+                                      "/theme-assets/<id>/<asset>", "/api/themes/preview",
                                       "/api/reasoning", "/api/limits", "/api/limits/action",
                                       "/api/concurrency", "/api/concurrency/stop",
                                       "/api/freedive/orchestrator", "/api/freedive/orchestrate",
@@ -7262,7 +7337,10 @@ def make_handler(service):
                 else:
                     target = self._static_target(path)
                     if target is not None:
-                        self._send_file(target)
+                        if target.name == "index.html":
+                            self._send_index(target)
+                        else:
+                            self._send_file(target)
                     else:
                         self._send_json(404, {"ok": False, "error": "not found"})
             except BrokenPipeError:
@@ -7477,18 +7555,56 @@ def make_handler(service):
                 elif path == "/api/agents/save":
                     action = "agents_save"
                     self._send_json(200, service.save_agent(body), action=action)
-                elif path == "/api/themes/preview":
-                    action = "themes_preview"
-                    self._send_json(200, service.themes.preview(body), action=action)
+                elif path in ("/api/themes/preview", "/api/themes/validate"):
+                    action = "themes_validate"
+                    res = self._theme_payload(service.themes.validate_only(body))
+                    self._send_json(200 if res.get("ok") else 400, res, action=action)
                 elif path == "/api/themes/save":
                     action = "themes_save"
-                    self._send_json(200, service.themes.save(body), action=action)
+                    res = service.themes.save(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
+                elif path == "/api/themes/duplicate":
+                    action = "themes_duplicate"
+                    res = service.themes.duplicate(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
                 elif path == "/api/themes/rename":
                     action = "themes_rename"
-                    self._send_json(200, service.themes.rename(body), action=action)
+                    res = service.themes.rename(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
                 elif path == "/api/themes/delete":
                     action = "themes_delete"
-                    self._send_json(200, service.themes.delete(body), action=action)
+                    res = service.themes.delete(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
+                elif path == "/api/themes/active":
+                    action = "themes_active"
+                    res = service.themes.set_active(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
+                elif path == "/api/themes/import":
+                    action = "themes_import"
+                    res = service.themes.import_pack(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
+                elif path == "/api/themes/export":
+                    action = "themes_export"
+                    zraw, meta = service.themes.export_pack(body.get("id") if isinstance(body, dict) else "")
+                    if zraw is None:
+                        code = meta.pop("http_status", 400)
+                        self._send_json(code, self._theme_payload(meta), action=action)
+                    else:
+                        import base64 as _b64
+                        meta["zip_b64"] = _b64.b64encode(zraw).decode("ascii")
+                        meta["ok"] = True
+                        self._send_json(200, meta, action=action)
+                elif path == "/api/themes/reset-role":
+                    action = "themes_reset_role"
+                    res = service.themes.reset_role(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, self._theme_payload(res), action=action)
                 elif path == "/api/agents/reset":
                     action = "agents_reset"
                     self._send_json(200, service.reset_agent(body), action=action)

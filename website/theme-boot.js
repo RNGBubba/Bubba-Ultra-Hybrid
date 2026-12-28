@@ -68,6 +68,15 @@
       root.setAttribute('data-theme', resolve(choice));
     }
     root.setAttribute('data-theme-choice', choice);
+    var page = 'overview';
+    try {
+      var hash = (typeof window !== 'undefined' && window.location && window.location.hash) ? String(window.location.hash) : '';
+      hash = hash.replace(/^#/, '').split(/[/?]/)[0];
+      var legacy = { folders: 'settings', finetune: 'settings', benchmarks: 'settings', services: 'settings', graph: 'settings' };
+      if (hash) page = legacy[hash] || hash;
+      if (['overview', 'chat', 'coding', 'models', 'agents', 'settings'].indexOf(page) < 0) page = 'overview';
+    } catch (e) { page = 'overview'; }
+    root.setAttribute('data-page', page);
   }
   apply();
   try {

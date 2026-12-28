@@ -146,6 +146,19 @@ function applyTheme(choice) {
   });
 }
 
+function themePageName() {
+  try {
+    let hash = String(window.location.hash || '').replace(/^#/, '').split(/[/?]/)[0];
+    const legacy = { folders: 'settings', finetune: 'settings', benchmarks: 'settings', services: 'settings', graph: 'settings' };
+    if (hash) hash = legacy[hash] || hash;
+    return ['overview', 'chat', 'coding', 'models', 'agents', 'settings'].includes(hash) ? hash : 'overview';
+  } catch (e) { return 'overview'; }
+}
+
+function applyThemePage() {
+  try { document.documentElement.setAttribute('data-page', themePageName()); } catch (e) { /* optional */ }
+}
+
 function activateUploadedTheme(theme) {
   if (!theme || !theme.id) return;
   const choice = 'theme:' + theme.id;
@@ -154,10 +167,18 @@ function activateUploadedTheme(theme) {
     window.localStorage.setItem(THEME_CUSTOM_KEY, JSON.stringify(theme));
   } catch (e) { /* storage is optional */ }
   applyTheme(choice);
+  try {
+    fetchJson('/api/themes/active', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: theme.id })
+    }).catch(() => {});
+  } catch (e) { /* optional */ }
 }
 
 function initTheme() {
   applyTheme(themeChoice());
+  applyThemePage();
+  window.addEventListener('hashchange', applyThemePage);
   const pick = $('#theme-pick');
   if (pick) {
     pick.addEventListener('click', (ev) => {
