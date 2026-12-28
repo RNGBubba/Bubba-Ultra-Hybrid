@@ -216,18 +216,18 @@ def service_shutdown_allowed(entry, port):
 def request_service_shutdown(name, port, entry, log=print):
     """POST /admin/shutdown only for a verified recorded service; refuse otherwise."""
     if not isinstance(entry, dict) or not entry.get("pid"):
-        if port_open(port):
-            log(f"[refuse] {name} on 127.0.0.1:{port} has no recorded pid; not stopped")
+        if port_open(port): log(f"[refuse] {name} on 127.0.0.1:{port} has no recorded pid; not stopped")
+        else: log(f"[skip] {name} on 127.0.0.1:{port} is not running (no recorded pid); skipped")
         return None
     ok, why = service_shutdown_allowed(entry, port)
     if not ok:
-        if port_open(port):
-            log(f"[refuse] {name} on 127.0.0.1:{port}: {why}; not stopped")
+        if port_open(port): log(f"[refuse] {name} on 127.0.0.1:{port}: {why}; not stopped")
+        else: log(f"[skip] {name} on 127.0.0.1:{port} already stopped ({why}); skipped")
         return None
     if not port_open(port):
         # Fix pass 13 (round-12 N6): a closed port after the ownership check is
-        # logged, not skipped silently.
-        log(f"[note] {name} on 127.0.0.1:{port} closed before the shutdown POST; skipped")
+        # logged, not skipped silently (pass 129: [skip <reason>] for FreeDive too).
+        log(f"[skip] {name} on 127.0.0.1:{port} closed before the shutdown POST; skipped")
         return None
     headers = None
     if name == "freedive":
@@ -237,7 +237,7 @@ def request_service_shutdown(name, port, entry, log=print):
         except Exception:
             headers = None
     status = post_shutdown(port, headers=headers) if headers else post_shutdown(port)
-    log(f"[{'ok' if status == 200 else 'note'}] {name} shutdown HTTP {status}")
+    log(f"[ok] {name} shutdown HTTP 200" if status == 200 else f"[fail] {name} shutdown HTTP {status if status is not None else 'failed'}")
     return status
 
 
@@ -432,7 +432,8 @@ def main():
         PID_FILE.unlink()
     except Exception:
         pass
-    print("Stop verified: ports 8080, 8084, 8085, 8086, 8087, 8088, 8089, 8090 are closed.")
+    ports_used = ", ".join(str(p) for p in sorted(set(ALL_PORTS)))
+    print(f"Stop verified: ports {ports_used} are closed.")
     return 0
 
 

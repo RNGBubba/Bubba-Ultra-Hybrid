@@ -543,7 +543,7 @@ class FinetuneService:
 
     def options(self):
         sysinfo = {"gpu": gpu_status(), "ram": ram_status()}
-        local_ok = bool(self.local_command)
+        local_ok = bool(self.local_command); import trainer_data as _td
         return {
             "targets": self.list_targets(),
             "default_target": self.default_target if self.targets_cfg else "main_4b",
@@ -552,7 +552,7 @@ class FinetuneService:
             "platform": {"os": os.name, "sys_platform": sys.platform, "drives": browse_drives()},
             "models": self.list_models(), "models_dir": str(self.models_dir),
             "datasets": self.list_datasets(), "datasets_dir": str(self.datasets_dir),
-            "runs_dir": str(self.runs_dir),
+            "runs_dir": str(self.runs_dir), "leak_guard": _td.benchmark_data_status(_td.benchmark_data_dir(self.root)),
             "engines": [
                 {"id": "dry_run", "name": "Dry run", "available": True, "uses_ram": False,
                  "note": "Loads no model. Writes progress and text checkpoints so you can check the whole flow."},
@@ -677,7 +677,7 @@ class FinetuneService:
     def _benchmark_guard_for_datasets(self):
         """Build the public benchmark guard for website datasets. Fails closed with a plain ValueError."""
         import trainer_data as td
-        bench = self.root / "benchmarks" / "data"
+        bench = td.benchmark_data_dir(self.root)
         try:
             return td, td.build_benchmark_guard(bench)
         except ValueError as e:

@@ -2941,6 +2941,17 @@ function renderFinetuneOptions(data) {
   if ($('#ft-runs-dir')) {
     $('#ft-runs-dir').textContent = 'Runs are saved under ' + data.runs_dir + '. Each run folder holds run.json, progress.json and checkpoints.';
   }
+  const guard = data.leak_guard || {};
+  const guardNote = $('#ft-guard-note');
+  if (guardNote) {
+    if (guard.ready) {
+      guardNote.hidden = true;
+      guardNote.textContent = '';
+    } else {
+      guardNote.hidden = false;
+      guardNote.textContent = guard.message || 'Fine-tuner leak-check data is not downloaded yet. Run this command in a terminal, then press Start run again: python -B scripts/fetch_public_benchmarks.py --only gpqa_diamond,mmlu_pro,mmlu_redux,supergpqa,ifeval,hmmt';
+    }
+  }
   updateFtEngineNote();
   renderFtTargetInfo();
   refreshFtSuggest(true);

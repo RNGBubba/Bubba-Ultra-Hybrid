@@ -143,7 +143,7 @@ def _load_benchmark_entries(bench_dir):
     d = Path(bench_dir)
     if not d.is_dir():
         raise ValueError(f"benchmark leakage guard cannot start: benchmark folder not found: {d}. "
-                         "Rows were not let through. Point --benchmarks-dir at the benchmark data folder, "
+                         + GUARD_NOT_DOWNLOADED_MESSAGE + " Rows were not let through. Point --benchmarks-dir at the benchmark data folder, "
                          "or use --no-benchmark-filter only in tests.")
     out, errors, sources = [], [], []
 
@@ -190,7 +190,7 @@ def _load_benchmark_entries(bench_dir):
     if not sources:
         raise ValueError(f"benchmark leakage guard cannot start: no public benchmark files found under {d} "
                          "(gpqa_diamond, mmlu_pro, mmlu_redux, supergpqa, ifeval, hmmt_feb_2025, hmmt_nov_2025). "
-                         "Rows were not let through.")
+                         + GUARD_NOT_DOWNLOADED_MESSAGE + " Rows were not let through.")
     if errors:
         raise ValueError("benchmark leakage guard cannot read the public benchmark files under "
                          f"{d}: " + "; ".join(errors[:3]) + ". Rows were not let through.")
@@ -199,7 +199,7 @@ def _load_benchmark_entries(bench_dir):
 
 def build_benchmark_guard(bench_dir=None):
     """Normalized benchmark prompt and answer index for exact, near and containment checks."""
-    base = Path(bench_dir) if bench_dir else (ROOT / "benchmarks" / "data")
+    base = Path(bench_dir) if bench_dir else benchmark_data_dir()
     key = str(base.resolve()) if base.exists() else str(base)
     if key in _BENCH_GUARD_CACHE:
         return _BENCH_GUARD_CACHE[key]
@@ -844,13 +844,15 @@ def main(argv=None):
     ap.add_argument("--fixed", default=str(ROOT / "config" / "router-fixed-prompts.json"))
     ap.add_argument("--max-examples", type=int, default=2000)
     ap.add_argument("--max-chars", type=int, default=12000, help="skip commit-edit rows longer than this")
-    ap.add_argument("--benchmarks-dir", default=str(ROOT / "benchmarks" / "data"),
+    ap.add_argument("--benchmarks-dir", default=None,
                     help="public benchmark data folder for the leakage guard")
     ap.add_argument("--no-benchmark-filter", action="store_true",
                     help="turn off the public benchmark leakage guard (tests only; the guard fails closed without it)")
     ap.add_argument("--holdout-text", action="append", default=[], help="text to keep out of training")
     ap.add_argument("--datasets-dir", default=str(ROOT / "website" / "data" / "finetune" / "datasets"))
     args = ap.parse_args(argv)
+    if not args.benchmarks_dir:
+        args.benchmarks_dir = str(benchmark_data_dir())
 
     out = Path(args.out)
     if not out.is_absolute():
@@ -939,6 +941,61 @@ def main(argv=None):
     atomic_write(out, "\n".join(lines) + "\n")
     print(json.dumps({"ok": True, "out": str(out), "count": len(lines), "note": note}, indent=2))
     return 0
+
+
+# Pass 129 N1: plain leak-check data status and fetch command in one place.
+import os
+
+GUARD_DATA_SOURCES = (
+    ("gpqa_diamond", "gpqa_diamond/gpqa_diamond.csv"),
+    ("mmlu_pro", "mmlu_pro/test.jsonl"),
+    ("mmlu_redux", "mmlu_redux/test.jsonl"),
+    ("supergpqa", "supergpqa/SuperGPQA-all.jsonl"),
+    ("ifeval", "ifeval/ifeval_input_data.jsonl"),
+    ("hmmt_feb_2025", "hmmt_feb_2025/problems.json"),
+    ("hmmt_nov_2025", "hmmt_nov_2025/problems.json"),
+)
+GUARD_ONLY_COMMAND = ("python -B scripts/fetch_public_benchmarks.py --only "
+                      "gpqa_diamond,mmlu_pro,mmlu_redux,supergpqa,ifeval,hmmt")
+GUARD_NOT_DOWNLOADED_MESSAGE = (
+    "The Fine-tuner leak-check data is not downloaded yet: the public benchmark "
+    "prompts and answers used to check a dataset for leakage are not in this copy. "
+    "Run this command in a terminal: " + GUARD_ONLY_COMMAND +
+    " (or run python -B scripts/fetch_public_benchmarks.py with no --only to get all "
+    "public benchmark data), then press Start run again. No dataset is saved and no "
+    "run starts until that data is on disk."
+)
+
+
+def benchmark_data_dir(root=None):
+    """Official public benchmark data folder.
+
+    Tests may point BUBBA_BENCHMARK_DATA_DIR at a temp folder for the project
+    root; a service with its own temp root keeps that root's benchmarks/data.
+    """
+    raw = os.environ.get("BUBBA_BENCHMARK_DATA_DIR", "").strip()
+    base_root = Path(root) if root is not None else ROOT
+    if raw and base_root.resolve() == ROOT.resolve():
+        return Path(raw)
+    return base_root / "benchmarks" / "data"
+
+
+def benchmark_data_status(bench_dir=None):
+    """Plain status for the Fine-tuner page: is the leak-check data on disk yet?"""
+    base = Path(bench_dir) if bench_dir else benchmark_data_dir()
+    present = [name for name, rel in GUARD_DATA_SOURCES if (base / rel).is_file()]
+    missing = [name for name, _rel in GUARD_DATA_SOURCES if name not in present]
+    ready = bool(present)
+    return {
+        "ready": ready,
+        "data_dir": str(base),
+        "present": present,
+        "missing": missing,
+        "command": "python -B scripts/fetch_public_benchmarks.py",
+        "only_command": GUARD_ONLY_COMMAND,
+        "message": ("Public benchmark leak-check data is on disk and ready for the Fine-tuner." if ready
+                    else GUARD_NOT_DOWNLOADED_MESSAGE),
+    }
 
 
 if __name__ == "__main__":

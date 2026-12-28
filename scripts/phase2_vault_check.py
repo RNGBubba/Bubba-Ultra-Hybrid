@@ -53,7 +53,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
-import service_guard as sg  # noqa: E402
+import service_guard as sg; import vault_local_only as _vlo  # noqa: E402
 
 ROOT = bp.ROOT
 VAULT = bp.VAULT
@@ -246,15 +246,15 @@ def main(argv=None):
         # Keep the assignment at line 335: phase2_vault_check.py:335 is cited.
 
         missing_logs = []
-        refs_total = 0
+        refs_total = 0; local_only_logs = 0
         for p in notes:
             text = open(p, encoding="utf-8", errors="replace").read()
             for m in re.finditer(r"logs[/\\][A-Za-z0-9_.*\-/\\]+", text):
                 ref = m.group(0).replace("\\", "/").rstrip(".,);`'\"")
                 refs_total += 1
                 full = os.path.join(str(ROOT), ref.replace("/", os.sep))
-                if not glob.glob(full):
-                    missing_logs.append([os.path.relpath(p, VAULT).replace("\\", "/"), ref])
+                if not glob.glob(full) and _vlo.is_local_only_ref(ref): local_only_logs += 1; continue
+                if not glob.glob(full): missing_logs.append([os.path.relpath(p, VAULT).replace("\\", "/"), ref])
 
         vault_bytes = sum(os.path.getsize(p) for p in notes)
         backup_bytes = 0
@@ -314,7 +314,7 @@ def main(argv=None):
         details.update({
             "vault_notes": len(notes), "vault_bytes": vault_bytes, "backup_bytes": backup_bytes,
             "unresolved_wikilinks": unresolved, "log_refs_checked": refs_total,
-            "missing_logs": missing_logs, "public_files_scanned": scanned,
+            "local_only_log_refs": local_only_logs, "missing_logs": missing_logs, "public_files_scanned": scanned,
             "control_char_hit_count": len(control_hits), "control_char_hits": control_hits[:50],
             "forbidden_name_hit_count": len(forbidden_hits), "forbidden_name_hits": forbidden_hits,
             "c_ban_hit_count": len(c_ban_hits), "c_ban_hits": c_ban_hits,
@@ -476,10 +476,10 @@ def main(argv=None):
     print("unresolved wikilinks:", len(details.get("unresolved_wikilinks", [])))
     for u in details.get("unresolved_wikilinks", []):
         print("  UNRESOLVED", u)
-    print("log refs checked:", details.get("log_refs_checked"),
-          "missing:", len(details.get("missing_logs", [])))
-    for u in details.get("missing_logs", []):
-        print("  MISSING", u)
+    print("log refs checked:", details.get("log_refs_checked"), "missing:", len(details.get("missing_logs", [])), "local-only expected:", details.get("local_only_log_refs", 0))
+    if details.get("local_only_log_refs"): print("  NOTE local-only refs are declared not shipped; absent in a clean clone is expected.")
+    for u in details.get("missing_logs", []): print("  MISSING", u)
+    print("local-only expected: line refs", details.get("report_line_refs", {}).get("local_only_refs", 0), "backup paths", details.get("report_backup_paths", {}).get("local_only_backups", 0))
     print("forbidden personal name hits:", details.get("forbidden_name_hit_count"))
     for h in details.get("forbidden_name_hits", []):
         print("  FORBIDDEN NAME", h)
@@ -941,14 +941,14 @@ def report_line_refs_check():
     gp = ROOT / "GamePlan"
     docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name and not p.name.lower().startswith("audit")]
     docs += sorted(VAULT.rglob("*.md"))
-    checked = unpaired = 0
+    checked = unpaired = 0; _vlo.reset_local_only()
     misses = []
 
     def overlap(s, e, spans):
         return any(s < x1 and x0 < e for x0, x1 in spans)
 
     def miss(rel_f, i, ref, **kw):
-        misses.append(dict({"file": rel_f, "line": i, "ref": ref}, **kw))
+        if not _vlo.note_local_only_miss(ref, kw): misses.append(dict({"file": rel_f, "line": i, "ref": ref}, **kw))
 
     def port_or_ratio_context(line, start, end, spec):
         nums = [int(x) for x in re.findall(r"\d+", spec)]
@@ -1086,7 +1086,7 @@ def report_line_refs_check():
                             miss(rel_f, i, f"{rel}:{ln}", claimed=near[:4],
                                  reason="claimed text not at line")
     detail = {"docs_checked": [os.path.relpath(str(d), str(ROOT)).replace("\\", "/") for d in docs],
-              "refs_checked": checked, "unpaired_checked": unpaired,
+              "refs_checked": checked, "unpaired_checked": unpaired, "local_only_refs": _vlo.local_only_count(),
               "misses": misses[:200], "miss_count": len(misses)}
     return len(misses) == 0 and checked > 0, detail
 
@@ -1107,7 +1107,7 @@ def report_backup_paths_check():
     """
     gp = ROOT / "GamePlan"
     docs = [p for p in sorted(gp.glob("*.md")) if "swarm" not in p.name and not p.name.lower().startswith("audit")]
-    checked = 0
+    checked = 0; local_only_backups = 0
     missing = []
     for f in docs:
         rel_f = os.path.relpath(str(f), str(ROOT)).replace("\\", "/")
@@ -1127,12 +1127,12 @@ def report_backup_paths_check():
                     continue
                 if BACKUP_HISTORY_RE.search(line):
                     continue
+                if _vlo.is_local_only_ref(path): local_only_backups += 1; continue
                 missing.append({"file": rel_f, "line": i, "path": raw})
     detail = {"docs_checked": [os.path.relpath(str(d), str(ROOT)).replace("\\", "/") for d in docs],
-              "backup_paths_checked": checked, "missing": missing[:50],
+              "backup_paths_checked": checked, "local_only_backups": local_only_backups, "missing": missing[:50],
               "missing_count": len(missing)}
     return len(missing) == 0 and checked > 0, detail
-
 
 if __name__ == "__main__":
     sys.exit(sg.run_guarded(main, OUT_JSON))

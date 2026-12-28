@@ -20,6 +20,7 @@ Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.
 - **Tool programs:** included in this project folder: `llama-server.exe` and its DLLs (llama.cpp b13435, Windows CUDA 13.5 build) and `llama-swap.exe` (llama-swap v284). See section 3 and `LICENSES\`.
 - **Folders left out of the public set:** `BaseResearch/` (research reports), `backups/`, `logs/`, `tmp/` and `private/`.
 - **Public-style benchmark samples:** the 6 sample and manifest files under `benchmarks/data/` (`livecodebench_style`, `bfcl_style`, `longctx_style`) ship, so the Quick sample suites work offline.
+- **Official public benchmark data for the Fine-tuner leak check:** not shipped. Fetch it once into `benchmarks\data\` with the command under Settings > Fine-tuner in section 7; the 6 sample files are not enough for the leak check.
 - **Old archive:** the old project archive is not part of this build and is not used.
 
 ## 3. Tool programs (included in this repo)
@@ -39,7 +40,7 @@ The tool programs are included in `tools\` in this project package. The llama.cp
   - The release archive was unpacked into that folder; `llama-swap.exe` and `LICENSE.md` are there.
 - Licence texts: `LICENSES\README.md` lists every source. llama-swap v284 ships MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 is MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repository at tag b13435; copy in `tools\llama.cpp\b13435\LICENSE`) and ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs stay in the build and the full NVIDIA CUDA Toolkit EULA, Release 13.5, is saved as `tools\llama.cpp\b13435\NVIDIA-CUDA-13.5-EULA.pdf`, with quoted terms in `LICENSES\NVIDIA-CUDA-EULA-NOTE.md`.
 - Check a file in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above for a re-downloaded archive.
-- Size and storage (2026-12-27): `tools\` tool programs hold 150 files and 894,023,950 bytes. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (54 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
+- Size and storage (2026-12-27): `tools\` holds 2,306 tracked files in all: the llama.cpp and llama-swap programs hold 150 files and 894,023,950 bytes, and FreeDive's vendored runtime makes up the rest. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (54 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
 
 ## 4. Model files (download these)
 
@@ -139,6 +140,14 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 4. Pass 111 set the top bar to five tabs: **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview stays the landing panel, and Folders, Fine-tuner and Benchmarks live inside Settings.
 
 ### Try Fine-tuner and Benchmarks inside Settings
+
+Before the first Fine-tuner run, fetch the public benchmark data that the leak check uses:
+
+```
+python -B scripts/fetch_public_benchmarks.py --only gpqa_diamond,mmlu_pro,mmlu_redux,supergpqa,ifeval,hmmt
+```
+
+This writes the files under `benchmarks\data\`. The Fine-tuner page says plainly that the leak-check data is not downloaded yet and shows this command until the data is on disk; the Start run error names the same command. Run it in a terminal, then press **Start run** again. With no `--only`, the script fetches all public benchmark data, including LiveCodeBench. The 6 public-style sample files are not enough for the leak check.
 
 1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `website\data\finetune\runs\`.
 2. Open **Settings > Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.

@@ -1,2 +1,14 @@
 tools/**/*.dll filter=lfs diff=lfs merge=lfs -text
 LICENSES/** -text
+# Licence and notice files are kept byte for byte on every checkout, including
+# the copies under tools/ (for example tools/llama.cpp/b13435/LICENSE).
+**/LICENSE* -text
+**/LICENCE* -text
+**/COPYING* -text
+**/NOTICE* -text
+LICENSE* -text
+LICENCE* -text
+COPYING* -text
+NOTICE* -text
+MODEL-LICENCES.md -text
+THIRD-PARTY-NOTICES.md -text

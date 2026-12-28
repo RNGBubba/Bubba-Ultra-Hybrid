@@ -31,6 +31,16 @@ The dry run needs no model and no GPU. Real training and export need files in `t
 - **Vision sample:** the 2-image sample under `training\data\vision-sample` is also not shipped; make your own folder with images and `captions.txt` (one line per image: file name, caption) and pick it in the Fine-tuner.
 - **Config note:** `config/finetune.json` now says plainly that the converters must be copied into `training/llama.cpp` and are not in place. The six text datasets under `training\data\` (built in pass 66) are local data too and do not ship; [[Fine-tuning Datasets]] lists their sources, licences and row counts.
 
+## Leak-check data: fetch once before the first Fine-tuner run (pass 129)
+
+The Fine-tuner compares every dataset row with public benchmark prompts and answers before a run starts. The official files for GPQA Diamond, MMLU-Pro, MMLU-Redux, SuperGPQA, IFEval and HMMT February/November do not ship; the 6 public-style sample files under `benchmarks/data/` are not enough. The leak-check data is not downloaded yet in a clean copy. The Fine-tuner page says so in plain words and shows the command, and the Start run error names the same command:
+
+```
+python -B scripts/fetch_public_benchmarks.py --only gpqa_diamond,mmlu_pro,mmlu_redux,supergpqa,ifeval,hmmt
+```
+
+Run it in a terminal, then press **Start run** again. With no `--only`, the script fetches all public benchmark data, including LiveCodeBench. The data goes under `benchmarks/data/`; no dataset is saved and no run starts until the guard can run, so the refusal is never silent.
+
 ## What the Fine-tuner tab does
 
 Fine-tuner (now **Settings > Fine-tuner**; tab 07 in the pass 98 to 110 layout) is the website front for training runs. The flow is:
@@ -353,3 +363,15 @@ The first real browser look at both tabs ran on a temp port with sample dry-run 
 - **Pass 72 invariants:** benchmark count, dropdown lines, no URL or em dash in public JS, and card F remain covered by the passing `pb72_*` and page checks.
 - **Commit:** `e308dc6a138e01985be10ee399b265d5b6f913b1` (local only, not pushed).
 - **Result:** `scripts/finetune_bench_test.py` PASS 437/437 (`logs/pass121-after8.txt`); all required regressions pass; `phase2_vault_check.py` PASS. No model was loaded and no GPU work was done. Links: [[Benchmarks]], [[Phase 9 - Tests and Benchmarks]], [[Trainer Website]].
+
+## Pass 129: release gaps 2 fixed
+
+Date: 2026-12-28. Pass 128 gaps N1 to N5 and G11 are fixed; G4 is a scope note only.
+
+- **N1 leak-check data:** the guard and the page now say in plain words that the official benchmark prompts and answers for the leakage check are not downloaded yet, show `python -B scripts/fetch_public_benchmarks.py --only gpqa_diamond,mmlu_pro,mmlu_redux,supergpqa,ifeval,hmmt`, and say to press Start run again after the fetch. The fetch step is in `START.md` section 7 and in the section at the top of this note. `scripts/trainer_data.py` holds the message and status helper; `scripts/finetune_service.py` returns `leak_guard`; the website shows the note and command. The trainer CLI uses the same data-folder default.
+- **N2 line endings:** `.gitattributes` marks every licence and notice file `-text`; a clone with `core.autocrlf=true` keeps them byte for byte and notices passes 16/16.
+- **N3 clean copy test:** `scripts/finetune_bench_test.py` fabricates tiny valid fixtures in its temp folder and skips local-only checks with a clear reason; the repo run passes 437/437 and the clean clone run passes with 18 local-only checks skipped.
+- **N5 wording:** `tools/freedive/vendor/install-offline.cmd`, the 2,306 tracked files under `tools/` (150 tool program files) and the design note script name are corrected.
+- **G11 vault check:** the new local-only helper lists the artifacts README and START declare not shipped; missing refs to them are counted with a note, and missing shipped files still fail. Repo and clone checks both PASS.
+- **G4 scope:** our files have 0 vendor words; the 52 unchanged third-party FreeDive files under `tools/` keep 851 words for their licence. The scan covers our files, not "zero everywhere".
+- **Result:** full suite passes in the repo and in a clean clone; report `GamePlan\129-release-gaps-2-fixed.md`.

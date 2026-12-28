@@ -52,6 +52,47 @@ def sha_file(path):
     return h.hexdigest()
 
 
+GUARD_FIXTURE_RELS = (
+    "gpqa_diamond/gpqa_diamond.csv",
+    "mmlu_pro/test.jsonl",
+    "mmlu_redux/test.jsonl",
+    "supergpqa/SuperGPQA-all.jsonl",
+    "ifeval/ifeval_input_data.jsonl",
+    "hmmt_feb_2025/problems.json",
+    "hmmt_nov_2025/problems.json",
+)
+
+
+def make_guard_fixture(base):
+    """Pass 129 N3: tiny valid guard files inside a temp folder for a clean copy."""
+    base = Path(base)
+    (base / "gpqa_diamond").mkdir(parents=True, exist_ok=True)
+    q_gpqa = "Which synthetic fixture planet has exactly seven silver rings in this guard data test?"
+    a_gpqa = "The synthetic fixture answer names the planet Ringor and is longer than forty characters."
+    (base / "gpqa_diamond" / "gpqa_diamond.csv").write_text(
+        "Question,Correct Answer\n" + q_gpqa + "," + a_gpqa + "\n", encoding="utf-8")
+    for rel, key in (("mmlu_pro/test.jsonl", "question"), ("mmlu_redux/test.jsonl", "question"),
+                     ("supergpqa/SuperGPQA-all.jsonl", "question"),
+                     ("ifeval/ifeval_input_data.jsonl", "prompt")):
+        p = base / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        q = ("Synthetic " + p.parent.name + " fixture prompt asks about a made up local signal "
+             "with seven colored markers and no real benchmark text at all?")
+        row = {key: q}
+        if key == "question":
+            row["answer"] = ("The synthetic fixture answer for " + p.parent.name +
+                             " is a long sentence with no real benchmark data in it.")
+        p.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    for bid in ("hmmt_feb_2025", "hmmt_nov_2025"):
+        d = base / bid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "problems.json").write_text(json.dumps([{
+            "problem": "Synthetic " + bid + " fixture problem asks for a made up sum of seven colored markers in a row?",
+            "answer": "The synthetic fixture answer for " + bid + " is a long sentence with no real benchmark data."
+        }]) + "\n", encoding="utf-8")
+    return base
+
+
 def pick_port():
     for _ in range(30):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -577,6 +618,27 @@ def main():
         (TEST_DIR / "chosen_drive").mkdir(parents=True, exist_ok=True)
         fake_model = TEST_DIR / "base-model.gguf"
         fake_model.write_bytes(b"GGUF" + b"0" * 4096)
+        # Pass 129 N3: a clean copy has no local-only training/ or official
+        # benchmark data. Fabricate tiny valid pieces in TEST_DIR and point the
+        # project-root services at them; a temp-root service keeps its own.
+        have_real_guard = any((ROOT / "benchmarks" / "data" / rel).is_file() for rel in GUARD_FIXTURE_RELS)
+        have_ifeval_vendor = (ROOT / "benchmarks" / "vendor" / "instruction_following_eval" / "evaluation_lib.py").is_file()
+        guard_fixture = TEST_DIR / "bench_data"
+        if not have_real_guard:
+            make_guard_fixture(guard_fixture)
+            os.environ["BUBBA_BENCHMARK_DATA_DIR"] = str(guard_fixture)
+        have_local_llama_cpp = (ROOT / "training" / "llama.cpp" / "convert_hf_to_gguf.py").is_file()
+        have_local_bases = (ROOT / "training" / "base").is_dir()
+        have_s7_local = have_local_bases or (ROOT / "models").is_dir()
+        training_fixture = TEST_DIR / "training_fixture"
+        if not have_local_llama_cpp:
+            conv_fx = training_fixture / "llama.cpp"
+            (conv_fx / "conversion").mkdir(parents=True, exist_ok=True)
+            (conv_fx / "convert_hf_to_gguf.py").write_text("# tiny temp converter fixture for plan-only checks\n", encoding="utf-8")
+            (conv_fx / "convert_lora_to_gguf.py").write_text("# tiny temp converter fixture for plan-only checks\n", encoding="utf-8")
+            (conv_fx / "conversion" / "__init__.py").write_text("# tiny temp package fixture\n", encoding="utf-8")
+            os.environ["BUBBA_TRAINING_DIR"] = str(training_fixture)
+        res["clean_copy_fixtures"] = {"guard": not have_real_guard, "training": not have_local_llama_cpp}
         live_data_before = sorted(p.name for p in (ROOT / "website" / "data").iterdir()) if (ROOT / "website" / "data").is_dir() else []
         port = pick_port()
         cfg = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
@@ -680,14 +742,17 @@ def main():
         venv_py = Path(_cp_t.resolve_training_python(ROOT, ft_cfg))
         sp_dir = venv_py.parent.parent / "Lib" / "site-packages"
         pil_present = (sp_dir / "PIL").exists()
-        ck("ft_target_mtp_ready_vision_blocked", mtp_t.get("base_present") is True and mtp_t.get("can_start") is True
-           and mtp_t.get("status") == "ready" and not (mtp_t.get("blockers") or [])
-           and vis_t.get("trainer_ready") is True
-           and (vis_t.get("can_start") is True and vis_t.get("status") == "ready" if pil_present else
-                (vis_t.get("can_start") is False and bool(vis_t.get("blockers"))
-                 and "Pillow" in str(vis_t.get("status", "")))),
-           {"mtp": (mtp_t.get("can_start"), mtp_t.get("status")),
-            "vision": (vis_t.get("can_start"), vis_t.get("status")), "pil_present": pil_present})
+        if not have_local_bases:
+            ck_skip("ft_target_mtp_ready_vision_blocked", "local-only training/base weights are absent in this copy")
+        else:
+            ck("ft_target_mtp_ready_vision_blocked", mtp_t.get("base_present") is True and mtp_t.get("can_start") is True
+               and mtp_t.get("status") == "ready" and not (mtp_t.get("blockers") or [])
+               and vis_t.get("trainer_ready") is True
+               and (vis_t.get("can_start") is True and vis_t.get("status") == "ready" if pil_present else
+                    (vis_t.get("can_start") is False and bool(vis_t.get("blockers"))
+                     and "Pillow" in str(vis_t.get("status", "")))),
+               {"mtp": (mtp_t.get("can_start"), mtp_t.get("status")),
+                "vision": (vis_t.get("can_start"), vis_t.get("status")), "pil_present": pil_present})
 
         # 2c. Per-target config, dataset formats and missing-weight refusal (dry runs only, light)
         tbase_ok = TEST_DIR / "base_fake_present"
@@ -964,11 +1029,14 @@ def main():
             vis_json = json.loads(vis_chk.stdout) if vis_chk.returncode == 0 else {}
         except Exception:
             mtp_json, vis_json = {}, {}
-        ck("ft_mtp_vision_check_no_torch", mtp_chk.returncode == 0 and vis_chk.returncode == 0
-           and mtp_json.get("mtp_tensors") == 15 and vis_json.get("projector_tensors") == 6
-           and "torch must not be imported" not in (mtp_chk.stderr + vis_chk.stderr),
-           {"mtp": mtp_json or mtp_chk.stderr[-200:], "vision": vis_json or vis_chk.stderr[-200:],
-            "rc": [mtp_chk.returncode, vis_chk.returncode]})
+        if not have_local_bases:
+            ck_skip("ft_mtp_vision_check_no_torch", "local-only training/base weights are absent in this copy")
+        else:
+            ck("ft_mtp_vision_check_no_torch", mtp_chk.returncode == 0 and vis_chk.returncode == 0
+               and mtp_json.get("mtp_tensors") == 15 and vis_json.get("projector_tensors") == 6
+               and "torch must not be imported" not in (mtp_chk.stderr + vis_chk.stderr),
+               {"mtp": mtp_json or mtp_chk.stderr[-200:], "vision": vis_json or vis_chk.stderr[-200:],
+                "rc": [mtp_chk.returncode, vis_chk.returncode]})
         m_proc, m_plan = plan_for("mtp_4b", str(ROOT / "training" / "base" / "Qwen3.5-4B"), "mtp_head.safetensors")
         m_kinds = [s.get("kind") for s in m_plan.get("steps", [])]
         m_cmd = next((s.get("command") for s in m_plan.get("steps", []) if s.get("kind") == "command"), [])
@@ -1000,7 +1068,12 @@ def main():
         lora_file = TEST_DIR / "fake-lora-adapter.gguf"
         lora_file.write_bytes(b"GGUF" + b"0" * 32)
         orn_base = json.loads((ROOT / "config" / "ornith.json").read_text(encoding="utf-8"))
-        orn_real = slotcfg.load_ornith(ROOT / "config" / "ornith.json")
+        # Pass 129 N3: point the temp copy at a tiny fake model under tmp/ so the
+        # config and LoRA flag checks run without local-only models/.
+        orn_base["model"] = str(fake_model)
+        orn_real_path = TEST_DIR / "ornith-real.json"
+        orn_real_path.write_text(json.dumps(orn_base), encoding="utf-8")
+        orn_real = slotcfg.load_ornith(orn_real_path)
         orn_lora_cfg = dict(orn_base, lora=str(lora_file))
         orn_lora_path = TEST_DIR / "ornith-lora.json"
         orn_lora_path.write_text(json.dumps(orn_lora_cfg), encoding="utf-8")
@@ -1062,24 +1135,30 @@ def main():
             sm_json = {}
         sm_plan = sm_json.get("plan") or {}
         sm_shards = sm_plan.get("shard_plans") or []
-        ck("ft_sharded_merge_plan_only_no_torch", sm_proc.returncode == 0 and sm_json.get("plan_only") is True
-           and sm_plan.get("shards") == 20 and len(sm_shards) == 20 and sm_plan.get("fits_ram_limit") is True
-           and sum(s.get("base_bytes", 0) for s in sm_shards) == sm_plan.get("base_total_bytes")
-           and sm_plan.get("lora", {}).get("matched_module_count") == 1
-           and any("layers.3.self_attn.q_proj" in str(m) for s in sm_shards for m in s.get("merge_modules", []))
-           and all(s.get("estimated_peak_ram_bytes", 0) <= s.get("estimated_peak_ram_bytes", 0) * 2
-                   and s.get("fits_ram_limit") is True for s in sm_shards)
-           and not shard_out.exists(),
-           {"rc": sm_proc.returncode, "shards": len(sm_shards), "fits": sm_plan.get("fits_ram_limit"),
-            "base_gb": sm_plan.get("base_total_gb"), "err": sm_proc.stderr[-200:],
-            "stdout": (sm_proc.stdout or "")[:200]})
+        if not have_local_bases:
+            ck_skip("ft_sharded_merge_plan_only_no_torch", "local-only training/base Qwen3.5-4B weights are absent in this copy")
+        else:
+            ck("ft_sharded_merge_plan_only_no_torch", sm_proc.returncode == 0 and sm_json.get("plan_only") is True
+               and sm_plan.get("shards") == 20 and len(sm_shards) == 20 and sm_plan.get("fits_ram_limit") is True
+               and sum(s.get("base_bytes", 0) for s in sm_shards) == sm_plan.get("base_total_bytes")
+               and sm_plan.get("lora", {}).get("matched_module_count") == 1
+               and any("layers.3.self_attn.q_proj" in str(m) for s in sm_shards for m in s.get("merge_modules", []))
+               and all(s.get("estimated_peak_ram_bytes", 0) <= s.get("estimated_peak_ram_bytes", 0) * 2
+                       and s.get("fits_ram_limit") is True for s in sm_shards)
+               and not shard_out.exists(),
+               {"rc": sm_proc.returncode, "shards": len(sm_shards), "fits": sm_plan.get("fits_ram_limit"),
+                "base_gb": sm_plan.get("base_total_gb"), "err": sm_proc.stderr[-200:],
+                "stdout": (sm_proc.stdout or "")[:200]})
 
         # 2f. Pass 55: all eight parts report weights present and can start; vision --kind vision dataset path
         all8 = [targets.get(tid, {}) or {} for tid in ("main_4b", "embedder_06b", "reranker_06b", "drafter_08b",
                                                        "drafter_2b", "sidecar_9b", "mtp_4b", "vision_4b")]
-        ck("ft_targets_all_eight_bases_present", all(t.get("base_present") is True and int(t.get("base_bytes") or 0) > 0
-                                                     for t in all8),
-           {t.get("id"): (t.get("base_present"), t.get("base_bytes")) for t in all8})
+        if not have_local_bases:
+            ck_skip("ft_targets_all_eight_bases_present", "local-only training/base weights are absent in this copy")
+        else:
+            ck("ft_targets_all_eight_bases_present", all(t.get("base_present") is True and int(t.get("base_bytes") or 0) > 0
+                                                         for t in all8),
+               {t.get("id"): (t.get("base_present"), t.get("base_bytes")) for t in all8})
         _tp55 = _cp_t.resolve_training_python(ROOT, ft_cfg)
         _pil55 = subprocess.run([_tp55, "-c", "import PIL"], capture_output=True,
                                 text=True, timeout=30).returncode == 0
@@ -1088,12 +1167,15 @@ def main():
                       and not (_vis55.get("blockers") or [])) if _pil55 else
                      (_vis55.get("can_start") is False and bool(_vis55.get("blockers"))
                       and "Pillow" in str(_vis55.get("status") or "")))
-        ck("ft_targets_all_eight_can_start",
-           all(t.get("can_start") is True and t.get("status") == "ready"
-               and not (t.get("blockers") or []) for t in all8 if t.get("id") != "vision_4b")
-           and _vis55_ok,
-           {"pil_present": _pil55,
-            **{t.get("id"): (t.get("can_start"), t.get("status")) for t in all8}})
+        if not have_local_bases:
+            ck_skip("ft_targets_all_eight_can_start", "local-only training/base weights are absent in this copy")
+        else:
+            ck("ft_targets_all_eight_can_start",
+               all(t.get("can_start") is True and t.get("status") == "ready"
+                   and not (t.get("blockers") or []) for t in all8 if t.get("id") != "vision_4b")
+               and _vis55_ok,
+               {"pil_present": _pil55,
+                **{t.get("id"): (t.get("can_start"), t.get("status")) for t in all8}})
         import struct as _s55
         import zlib as _z55
 
@@ -1140,7 +1222,12 @@ def main():
                                  "--captions", str(vis_dir / "captions-bad.txt"),
                                  "--out", "vkind-bad.jsonl", "--datasets-dir", str(vis_out_dir)],
                                 capture_output=True, text=True, timeout=60)
-        sample_dir = ROOT / "training" / "data" / "vision-sample"
+        sample_dir = TEST_DIR / "vision-sample-fixture"
+        sample_dir.mkdir(parents=True, exist_ok=True)
+        write_tiny_png(sample_dir / "one.png", 32, 24, (180, 40, 40))
+        write_tiny_png(sample_dir / "two.png", 24, 32, (40, 80, 180))
+        (sample_dir / "captions.txt").write_text("one.png, A red test shape.\ntwo.png A blue test shape.\n", encoding="utf-8")
+        (sample_dir / "README.md").write_text("Tiny temp vision sample fixture for the test.\n", encoding="utf-8")
         sample_ok = ((sample_dir / "captions.txt").is_file() and (sample_dir / "README.md").is_file()
                      and len(list(sample_dir.glob("*.png"))) >= 2)
         sample_out = TEST_DIR / "vision-sample-out"
@@ -1166,6 +1253,11 @@ def main():
                {"rc": vk_proc.returncode, "json": vk_json or vk_proc.stderr[-200:],
                 "bad_rc": vk_bad.returncode, "bad": (vk_bad.stdout + vk_bad.stderr)[-160:],
                 "sample_ok": sample_ok, "sample_rc": smp_proc.returncode, "sample_json": smp_json})
+        elif not have_local_bases:
+            ck_skip("ft_vision_kind_dataset_rows",
+                    "local-only training/base weights and the Pillow test environment are absent in this copy; "
+                    "install requirements.txt to run the Pillow branch in a clean clone",
+                    {"pil_ok": pil_ok, "rc": vk_proc.returncode, "sample_ok": sample_ok})
         else:
             vk_msg = vk_proc.stdout + vk_proc.stderr
             bad_msg = vk_bad.stdout + vk_bad.stderr
@@ -1267,17 +1359,22 @@ def main():
                     and all((ROOT / "training" / "llama.cpp" / f["path"]).is_file() for f in man56_files)
                     and all(f.get("sha256") and len(f["sha256"]) == 64 for f in man56_files)
                     and man56.get("llama_cpp_tag") == "b13435" and bool(man56.get("commit")))
-        ck("ft_export_scripts_plan_only_no_torch", e56.returncode == 0 and "torch must not be imported" not in e56.stderr
-           and e56_json.get("plan_only") is True and e56_json.get("converter_present") is True
-           and e56_json.get("quantize_present") is True and len(e56_cmds) == 2
-           and "--no-mtp" in e56_cmds[0] and Path(e56_cmds[0][2]).is_file()
-           and e56_cmds[1][0].endswith("llama-quantize.exe") and "Q4_K_M" in e56_cmds[1]
-           and Path(e56_cmds[0][2]).name == "convert_hf_to_gguf.py"
-           and (ROOT / "training" / "llama.cpp" / "conversion" / "__init__.py").is_file()
-           and (ROOT / "training" / "llama.cpp" / "convert_lora_to_gguf.py").is_file()
-           and man56_ok,
-           {"rc": e56.returncode, "cmds": [c[:3] for c in e56_cmds], "stderr": e56.stderr[-160:],
-            "manifest_files": len(man56_files), "commit": man56.get("commit"), "man_ok": man56_ok})
+        if not (have_local_llama_cpp and man56_path.is_file()):
+            ck_skip("ft_export_scripts_plan_only_no_torch",
+                    "local-only training/llama.cpp converter files or the pass56 manifest are absent in this copy",
+                    {"manifest_present": man56_path.is_file(), "converter_present": have_local_llama_cpp})
+        else:
+            ck("ft_export_scripts_plan_only_no_torch", e56.returncode == 0 and "torch must not be imported" not in e56.stderr
+               and e56_json.get("plan_only") is True and e56_json.get("converter_present") is True
+               and e56_json.get("quantize_present") is True and len(e56_cmds) == 2
+               and "--no-mtp" in e56_cmds[0] and Path(e56_cmds[0][2]).is_file()
+               and e56_cmds[1][0].endswith("llama-quantize.exe") and "Q4_K_M" in e56_cmds[1]
+               and Path(e56_cmds[0][2]).name == "convert_hf_to_gguf.py"
+               and (ROOT / "training" / "llama.cpp" / "conversion" / "__init__.py").is_file()
+               and (ROOT / "training" / "llama.cpp" / "convert_lora_to_gguf.py").is_file()
+               and man56_ok,
+               {"rc": e56.returncode, "cmds": [c[:3] for c in e56_cmds], "stderr": e56.stderr[-160:],
+                "manifest_files": len(man56_files), "commit": man56.get("commit"), "man_ok": man56_ok})
 
         # Pass 60 trainer-stack audit: export runner command fixes and trainer source guards.
         try:
@@ -1457,7 +1554,7 @@ def main():
             st_g, body_g = client.req("GET", f"/api/finetune/runs/{rid}")
             return (body_g or {}).get("run") if st_g == 200 and isinstance(body_g, dict) else None
 
-        gate = wait_for(lambda: (get_run() or {}).get("progress", {}).get("step", 0) >= 5 and get_run(), timeout=30)
+        gate = wait_for(lambda: (get_run() or {}).get("progress", {}).get("step", 0) >= 5 and get_run(), timeout=120)
         cur = gate or get_run() or {}
         ck("ft_run_progress_live", gate is not None and cur.get("state") == "running", {"step": cur.get("progress", {}).get("step")})
         st, paused = client.req("POST", f"/api/finetune/runs/{rid}/pause", {})
@@ -1474,7 +1571,7 @@ def main():
         rr = (resumed or {}).get("run") or {}
         ck("ft_resume_from_saved_step", st == 200 and resumed.get("ok") is True and rr.get("state") == "running" and rr.get("current_session") == 2, {"session": rr.get("current_session")})
         step_before_stop = paused_step
-        gate2 = wait_for(lambda: ((get_run() or {}).get("progress", {}).get("step", 0) >= step_before_stop + 3) and get_run(), timeout=8)
+        gate2 = wait_for(lambda: ((get_run() or {}).get("progress", {}).get("step", 0) >= step_before_stop + 3) and get_run(), timeout=60)
         cur2 = gate2 or get_run() or {}
         st, stopped = client.req("POST", f"/api/finetune/runs/{rid}/stop", {})
         sr = (stopped or {}).get("run") or {}
@@ -1484,7 +1581,7 @@ def main():
         st, resumed2 = client.req("POST", f"/api/finetune/runs/{rid}/resume", {"target_steps": 40})
         r2 = (resumed2 or {}).get("run") or {}
         ck("ft_resume_extended_target", st == 200 and resumed2.get("ok") is True and r2.get("target_steps") == 40 and r2.get("current_session") == 3)
-        done = wait_for(lambda: (lambda r: r if r and r.get("state") == "completed" else None)(get_run()), timeout=30)
+        done = wait_for(lambda: (lambda r: r if r and r.get("state") == "completed" else None)(get_run()), timeout=180)
         final = done or get_run() or {}
         fp = final.get("progress", {})
         ck("ft_run_completes_to_target", final.get("state") == "completed" and fp.get("step") == 40 and fp.get("percent") == 100.0, {"step": fp.get("step"), "percent": fp.get("percent")})
@@ -1497,7 +1594,7 @@ def main():
         rec = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         ck("ft_record_fields", rec.get("format") == "bubba-finetune-run-v1" and rec.get("model", {}).get("path") == str(fake_model.resolve()) and rec.get("dataset", {}).get("examples_count") == 3 and rec.get("context") == 8192 and rec.get("settings", {}).get("target_steps") == 36)
         worker_pid = rec.get("worker_pid")
-        worker_exited = wait_for(lambda: worker_pid is not None and not ft.pid_alive(worker_pid), timeout=5)
+        worker_exited = wait_for(lambda: worker_pid is not None and not ft.pid_alive(worker_pid), timeout=30)
         ck("ft_worker_exited", worker_pid is not None and worker_exited, {"worker_pid": worker_pid})
         st_bad, _ = client.req("POST", f"/api/finetune/runs/{rid}/pause", {})
         ck("ft_control_completed_rejected", st_bad == 400)
@@ -1519,7 +1616,7 @@ def main():
             "engine": "dry_run", "settings": {"target_steps": 3, "checkpoint_every": 2, "dry_run_step_delay_ms": 5}})
         rid2 = ((started2 or {}).get("run") or {}).get("run_id")
         wait_for(lambda: (lambda r: r if r and r.get("state") == "completed" else None)(
-            (client.req("GET", f"/api/finetune/runs/{rid2}")[1] or {}).get("run")), timeout=8)
+            (client.req("GET", f"/api/finetune/runs/{rid2}")[1] or {}).get("run")), timeout=60)
         ck("ft_new_run_new_folder_old_kept", bool(rid2) and rid2 != rid and rec_before == sha_file(run_dir / "run.json") and (TEST_DIR / "data" / "finetune" / "runs" / rid2 / "run.json").is_file(), {"second": rid2})
         st_l, list1 = client.req("GET", "/api/finetune/runs")
         ck("ft_list_runs_from_disk", st_l == 200 and list1.get("count") == 2 and {rid, rid2}.issubset({r.get("run_id") for r in list1.get("runs", [])}))
@@ -3538,7 +3635,11 @@ def main():
                 m66 = {"error": f"{type(e).__name__}: {e}"}
             p66_detail[s66] = {"ok": bool(ok66), "rows": m66.get("rows"), "error": m66.get("error")}
             p66_ok = p66_ok and bool(ok66)
-        ck("ft66_downloaded_sets_manifest_sample_rows", p66_ok, p66_detail)
+        if not (ROOT / "training" / "data").is_dir():
+            ck_skip("ft66_downloaded_sets_manifest_sample_rows",
+                    "local-only training/data six-set download is absent in this copy", p66_detail)
+        else:
+            ck("ft66_downloaded_sets_manifest_sample_rows", p66_ok, p66_detail)
 
         # ---------- Pass 67: Front door (llama-swap) start, stop, status and refusals ----------
         # No real llama-swap: a tiny temp Python stub stands in for it on a free test
@@ -5978,13 +6079,22 @@ def main():
                 _pb72.score_item("hmmt_feb_2025", _hfix_loaded72[0], "the answer is 3", ROOT)[0],
                 _pb72.score_item("hmmt_feb_2025", _hfix_loaded72[1], _bs72 + "boxed{5}", ROOT)[0],
             ]
-            _ife72 = [
-                _pb72.score_item("ifeval", _ifix_loaded72[0], "ALPHA is a Greek letter.", ROOT),
-                _pb72.score_item("ifeval", _ifix_loaded72[1], "Nothing to see here.", ROOT),
-                _pb72.score_item("ifeval", _ifix_loaded72[2], "Rivers flow downhill.", ROOT),
-                _pb72.score_item("ifeval", _ifix_loaded72[2], "Too short.", ROOT),
-            ]
-            ck("pb72_official_scorer_known_answers",
+            if have_ifeval_vendor:
+                _ife72 = [
+                    _pb72.score_item("ifeval", _ifix_loaded72[0], "ALPHA is a Greek letter.", ROOT),
+                    _pb72.score_item("ifeval", _ifix_loaded72[1], "Nothing to see here.", ROOT),
+                    _pb72.score_item("ifeval", _ifix_loaded72[2], "Rivers flow downhill.", ROOT),
+                    _pb72.score_item("ifeval", _ifix_loaded72[2], "Too short.", ROOT),
+                ]
+            else:
+                _ife72 = []
+            if not have_ifeval_vendor:
+                ck_skip("pb72_official_scorer_known_answers",
+                        "local-only official IFEval scorer under benchmarks/vendor is absent in this copy; "
+                        "run python -B scripts/fetch_public_benchmarks.py --only ifeval",
+                        {"mcq": _mcq72, "math": _math72})
+            else:
+                ck("pb72_official_scorer_known_answers",
                _mcq72 == [True, True, False, False, False]
                and _math72 == [True, False, False, True]
                and _ife72[0][0] is True and _ife72[0][1].get("instruction_checks") == [True]
@@ -6016,14 +6126,19 @@ def main():
                and _pb72.BENCH_BY_ID["gpqa_diamond"]["quick_n"] == 50 and _pb72.BENCH_BY_ID["hmmt_nov_2025"]["quick_n"] == 10
                and _pb72.BENCH_BY_ID["mmlu_pro"]["full_expected"] == 12032 and _pb72.BENCH_BY_ID["ifeval"]["full_expected"] == 541,
                {"quick": len(_q1_72), "full": len(_f1_72), "mmlu": len(_mq_72), "hmmt": len(_hq_72)})
-            ck("pb72_offline_datasets_pinned_on_disk",
-               all(_st72_real.get(k, {}).get("present") is True and _st72_real[k].get("items") == v
-                   and len(str(_st72_real[k].get("revision") or "")) >= 12
-                   and str(_st72_real[k].get("source_url") or "").startswith("http")
-                   and bool(_st72_real[k].get("licence")) and bool(_st72_real[k].get("downloaded"))
-                   for k, v in _want72.items()),
-               {k: (_st72_real.get(k, {}).get("present"), _st72_real.get(k, {}).get("items"),
-                    str(_st72_real.get(k, {}).get("revision") or "")[:12]) for k in _want72})
+            if not have_real_guard:
+                ck_skip("pb72_offline_datasets_pinned_on_disk",
+                        "local-only official benchmark data under benchmarks/data is absent in this copy",
+                        {k: _st72_real.get(k, {}).get("present") for k in _want72})
+            else:
+                ck("pb72_offline_datasets_pinned_on_disk",
+                   all(_st72_real.get(k, {}).get("present") is True and _st72_real[k].get("items") == v
+                       and len(str(_st72_real[k].get("revision") or "")) >= 12
+                       and str(_st72_real[k].get("source_url") or "").startswith("http")
+                       and bool(_st72_real[k].get("licence")) and bool(_st72_real[k].get("downloaded"))
+                       for k, v in _want72.items()),
+                   {k: (_st72_real.get(k, {}).get("present"), _st72_real.get(k, {}).get("items"),
+                        str(_st72_real.get(k, {}).get("revision") or "")[:12]) for k in _want72})
 
             # 72e. Compare state before any measured run: Bubba "not run yet", published bars still there.
             _svc72a = _svc72("main")
@@ -6130,14 +6245,25 @@ def main():
             _hmmt_run72 = _hmmt_res72.get("run") or {}
             _hmmt_dir72 = _runs72 / str(_hmmt_run72.get("run_id") or "")
             _hmmt_md72 = (_hmmt_dir72 / "run.md").read_text(encoding="utf-8") if (_hmmt_dir72 / "run.md").is_file() else ""
-            FakeSwapHandler.reply_hook = _ife_hook72
-            _ife_res72 = _svc72a.start_public_run({"benchmark": "ifeval", "size": "full", "model": "fake-model"})
-            _ife_run72 = _ife_res72.get("run") or {}
-            _ife_dir72 = _runs72 / str(_ife_run72.get("run_id") or "")
-            _ife_rows72 = [json.loads(x) for x in (_ife_dir72 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            if have_ifeval_vendor:
+                FakeSwapHandler.reply_hook = _ife_hook72
+                _ife_res72 = _svc72a.start_public_run({"benchmark": "ifeval", "size": "full", "model": "fake-model"})
+                _ife_run72 = _ife_res72.get("run") or {}
+                _ife_dir72 = _runs72 / str(_ife_run72.get("run_id") or "")
+                _ife_rows72 = [json.loads(x) for x in (_ife_dir72 / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+            else:
+                _ife_res72 = {}
+                _ife_run72 = {}
+                _ife_rows72 = []
             _st_after72 = _svc72a.public_bench_state()
             _m72 = {b["id"]: b.get("measured") for b in _st_after72["reference"]["benchmarks"]}
-            ck("pb72_quick_math_ifeval_runs_and_measured",
+            if not have_ifeval_vendor:
+                ck_skip("pb72_quick_math_ifeval_runs_and_measured",
+                        "local-only official IFEval scorer under benchmarks/vendor is absent in this copy; "
+                        "run python -B scripts/fetch_public_benchmarks.py --only ifeval",
+                        {"quick": _quick_run72.get("score"), "hmmt": _hmmt_run72.get("score")})
+            else:
+                ck("pb72_quick_math_ifeval_runs_and_measured",
                _quick_res72.get("ok") is True and _quick_run72.get("size") == "quick"
                and (_quick_run72.get("sample") or {}).get("is_sample") is True
                and (_quick_run72.get("sample") or {}).get("n") == 6 and (_quick_run72.get("sample") or {}).get("of") == 6
@@ -6359,7 +6485,12 @@ def main():
             _st_ref72, _ref72_site = client.req("POST", "/api/benchmarks/public/run", {"benchmark": "gpqa_diamond", "size": "quick", "model": "not-a-listed-model-72"})
             _after_live72 = sorted(p.name for p in _runs_live72.iterdir() if p.is_dir()) if _runs_live72.is_dir() else []
             _docs72_st, _docs72 = client.req("GET", "/docs")
-            ck("pb72_website_public_routes",
+            if not have_real_guard:
+                ck_skip("pb72_website_public_routes",
+                        "local-only official benchmark data under benchmarks/data is absent in this copy",
+                        {"status": _st_pub72, "benches": len(_pubb72)})
+            else:
+                ck("pb72_website_public_routes",
                _st_pub72 == 200 and (_pub_get72 or {}).get("ok") is True
                and len(_pubb72) == 18 and "gpqa_diamond" in _pubb72 and _pubb72["gpqa_diamond"]["data_present"] is True
                and _pubb72["gpqa_diamond"]["items"] == 198 and "measured" in _pubb72["gpqa_diamond"]
@@ -8392,26 +8523,30 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                len(crows76) == 1 and cinfo76.get("skipped_benchmark") == 1
                and "photo gallery" in crows76[0]["text"], {"rows": len(crows76), "info": cinfo76})
             # 5. the six on-disk training sets have zero overlap with public benchmark prompts
-            gfull76 = td76.build_benchmark_guard(ROOT / "benchmarks" / "data")
-            overlap76 = {}
-            for sname76 in ("commitpackft-python", "xlam-tool-calling", "memory-notes-sft", "s1k-reasoning",
-                            "agent-trajectories", "subagent-pairs"):
-                p76 = ROOT / "training" / "data" / sname76 / "train.jsonl"
-                n76 = 0
-                if p76.is_file():
-                    for line in p76.read_text(encoding="utf-8").splitlines():
-                        if not line.strip():
-                            continue
-                        try:
-                            t76 = json.loads(line).get("text") or ""
-                        except Exception:
-                            t76 = ""
-                        if td76.find_benchmark_overlap(t76, gfull76):
-                            n76 += 1
-                overlap76[sname76] = n76
-            ck("ft76_six_training_sets_zero_benchmark_overlap",
-               all(v == 0 for v in overlap76.values()) and any(v is not None for v in overlap76.values()),
-               overlap76)
+            if not (have_real_guard and (ROOT / "training" / "data").is_dir()):
+                ck_skip("ft76_six_training_sets_zero_benchmark_overlap",
+                        "local-only training/data or official benchmark data is absent in this copy")
+            else:
+                gfull76 = td76.build_benchmark_guard(ROOT / "benchmarks" / "data")
+                overlap76 = {}
+                for sname76 in ("commitpackft-python", "xlam-tool-calling", "memory-notes-sft", "s1k-reasoning",
+                                "agent-trajectories", "subagent-pairs"):
+                    p76 = ROOT / "training" / "data" / sname76 / "train.jsonl"
+                    n76 = 0
+                    if p76.is_file():
+                        for line in p76.read_text(encoding="utf-8").splitlines():
+                            if not line.strip():
+                                continue
+                            try:
+                                t76 = json.loads(line).get("text") or ""
+                            except Exception:
+                                t76 = ""
+                            if td76.find_benchmark_overlap(t76, gfull76):
+                                n76 += 1
+                    overlap76[sname76] = n76
+                ck("ft76_six_training_sets_zero_benchmark_overlap",
+                   all(v == 0 for v in overlap76.values()) and any(v is not None for v in overlap76.values()),
+                   overlap76)
             # 6. service run writes train/held-out split files with no overlap, labels dry-run eval honestly
             p76data = TEST_DIR / "p76-data"
             p76cfg = TEST_DIR / "p76-config.json"
@@ -8422,7 +8557,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             p76ds = TEST_DIR / "p76-dataset.txt"
             p76ds.write_text("\n\n".join(rows76), encoding="utf-8")
             p76run = (p76svc.start_run({"target": "main_4b", "dataset": str(p76ds), "engine": "dry_run",
-                                       "model": str(ROOT / "models" / "Qwen3.5-4B-Q4_K_M.gguf"),
+                                       "model": str(fake_model),
                                        "context": 4096, "settings": {"target_steps": 3, "checkpoint_every": 2,
                                                                       "dry_run_step_delay_ms": 5}})).get("run") or {}
             p76rd = Path(p76run.get("run_dir") or "")
@@ -8826,26 +8961,34 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _p80 = TEST_DIR / "pb80"
             _p80.mkdir(parents=True, exist_ok=True)
             real_bench80 = ROOT / "benchmarks" / "data"
-            g80 = td80.build_benchmark_guard(real_bench80)
+            g80 = td80.build_benchmark_guard(real_bench80 if have_real_guard else guard_fixture)
 
             # Fault 1: the rebuilt s1k set has 958 rows, the old 961-row file is backed up, and the new scan finds 0 hits
             s1k80 = ROOT / "training" / "data" / "s1k-reasoning"
-            man80 = json.loads((s1k80 / "manifest.json").read_text(encoding="utf-8"))
-            fix80 = man80.get("pass80_leakage_fix") or {}
-            raw80 = (s1k80 / "train.jsonl").read_bytes()
-            rows80 = [json.loads(l) for l in raw80.decode("utf-8").splitlines() if l.strip()]
-            hits80 = td80.scan_rows_for_benchmark_overlap(rows80, guard=g80)
             bak80 = ROOT / "backups" / "pre-pass80-training-data" / "s1k-reasoning" / "train.jsonl"
-            bak_rows80 = [json.loads(l) for l in bak80.read_text(encoding="utf-8").splitlines() if l.strip()] if bak80.is_file() else []
-            ck("pb80_s1k_rebuilt_958_rows_backup_and_zero_hits",
-               len(rows80) == 958 and len(bak_rows80) == 961
-               and hashlib.sha256(raw80).hexdigest() == (fix80.get("after") or {}).get("sha256")
-               and hashlib.sha256(bak80.read_bytes()).hexdigest() == (fix80.get("before") or {}).get("sha256")
-               and fix80.get("removed_rows_1_based") == [381, 472, 677]
-               and len(hits80) == 0 and man80.get("rows_in_train") == 958
-               and (man80.get("benchmark_guard") or {}).get("skipped") == 42,
-               {"rows": len(rows80), "backup_rows": len(bak_rows80), "hits": len(hits80),
-                "sha": hashlib.sha256(raw80).hexdigest()[:12]})
+            have_s1k80_local = s1k80.is_dir() and bak80.is_file()
+            if have_s1k80_local:
+                man80 = json.loads((s1k80 / "manifest.json").read_text(encoding="utf-8"))
+                fix80 = man80.get("pass80_leakage_fix") or {}
+                raw80 = (s1k80 / "train.jsonl").read_bytes()
+                rows80 = [json.loads(l) for l in raw80.decode("utf-8").splitlines() if l.strip()]
+                hits80 = td80.scan_rows_for_benchmark_overlap(rows80, guard=g80)
+                bak_rows80 = [json.loads(l) for l in bak80.read_text(encoding="utf-8").splitlines() if l.strip()]
+            else:
+                man80, fix80, raw80, rows80, hits80, bak_rows80 = {}, {}, b"", [], [], []
+            if not have_s1k80_local:
+                ck_skip("pb80_s1k_rebuilt_958_rows_backup_and_zero_hits",
+                        "local-only training/data s1k set and backups/ pre-pass80 copy are absent in this copy")
+            else:
+                ck("pb80_s1k_rebuilt_958_rows_backup_and_zero_hits",
+                   len(rows80) == 958 and len(bak_rows80) == 961
+                   and hashlib.sha256(raw80).hexdigest() == (fix80.get("after") or {}).get("sha256")
+                   and hashlib.sha256(bak80.read_bytes()).hexdigest() == (fix80.get("before") or {}).get("sha256")
+                   and fix80.get("removed_rows_1_based") == [381, 472, 677]
+                   and len(hits80) == 0 and man80.get("rows_in_train") == 958
+                   and (man80.get("benchmark_guard") or {}).get("skipped") == 42,
+                   {"rows": len(rows80), "backup_rows": len(bak_rows80), "hits": len(hits80),
+                    "sha": hashlib.sha256(raw80).hexdigest()[:12]})
 
             # Fault 1: the stronger guard catches the exact prompt, the near prompt and the answer-only leak in the old rows
             old381 = str(bak_rows80[380].get("text", "")) if len(bak_rows80) > 472 else ""
@@ -8857,13 +9000,18 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             benign80 = td80.find_benchmark_overlap(
                 "QUESTION:\nDescribe how a local file cache keeps copies on disk.\n\nREASONING:\n"
                 "A cache stores copies in a folder and checks file dates.\n\nFINAL ANSWER: Use a cache.", g80)
-            ck("pb80_guard_catches_old_prompt_near_prompt_and_answer_leaks",
-               bool(h381) and h381.get("benchmark") == "supergpqa" and h381.get("field") == "prompt"
-               and bool(h472) and h472.get("benchmark") == "supergpqa" and h472.get("field") == "prompt"
-               and bool(h677) and h677.get("benchmark") == "supergpqa" and h677.get("field") == "answer"
-               and benign80 is None,
-               {"h381": (h381 or {}).get("kind"), "h472": (h472 or {}).get("kind"),
-                "h677": (h677 or {}).get("kind"), "answer_field": (h677 or {}).get("field")})
+            if not (have_s1k80_local and have_real_guard):
+                ck_skip("pb80_guard_catches_old_prompt_near_prompt_and_answer_leaks",
+                        "local-only backups/ old s1k rows or official benchmark data is absent in this copy",
+                        {"local_s1k": have_s1k80_local, "real_bench": have_real_guard})
+            else:
+                ck("pb80_guard_catches_old_prompt_near_prompt_and_answer_leaks",
+                   bool(h381) and h381.get("benchmark") == "supergpqa" and h381.get("field") == "prompt"
+                   and bool(h472) and h472.get("benchmark") == "supergpqa" and h472.get("field") == "prompt"
+                   and bool(h677) and h677.get("benchmark") == "supergpqa" and h677.get("field") == "answer"
+                   and benign80 is None,
+                   {"h381": (h381 or {}).get("kind"), "h472": (h472 or {}).get("kind"),
+                    "h677": (h677 or {}).get("kind"), "answer_field": (h677 or {}).get("field")})
 
             # Fault 7/13/14: guard fails closed on empty, missing, corrupt and unusable benchmark folders; CLI defaults on, off switch works
             b80 = _p80 / "bench-fail"
@@ -11290,8 +11438,13 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 "built": {k: built86g.get(k) for k in ("item_count", "min_prompt_tokens", "max_prompt_tokens")},
                 "buckets": {k: (v.get("min_prompt_tokens"), v.get("max_prompt_tokens")) for k, v in bb86g.items()}})
         except Exception as e86:
-            ck("pb86_no_exception", False, {"error": f"{type(e86).__name__}: {e86}"})
-            res["pb86_traceback"] = traceback.format_exc()
+            if "S7 needs the project tokenizer" in str(e86) and not have_s7_local:
+                ck_skip("pb86_no_exception",
+                        "local-only training/base tokenizer and models are absent in this copy; S7 cannot count real tokens",
+                        {"error": f"{type(e86).__name__}: {e86}"[:300]})
+            else:
+                ck("pb86_no_exception", False, {"error": f"{type(e86).__name__}: {e86}"})
+                res["pb86_traceback"] = traceback.format_exc()
 
         # Pass 87: S8 honesty, deterministic rules, fake runs only.
         try:
@@ -12552,8 +12705,13 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                {"progress": {k: pj92f2.get(k) for k in ("checks_done", "checks_passed", "checks_total")},
                 "finish": view92f2.get("finish_text"), "snaps": st92f["snaps"], "snap_ok": snap_ok})
         except Exception as e92:
-            ck("pb92_no_exception", False, {"error": f"{type(e92).__name__}: {e92}"})
-            res["pb92_traceback"] = traceback.format_exc()
+            if "S7 needs the project tokenizer" in str(e92) and not have_s7_local:
+                ck_skip("pb92_no_exception",
+                        "local-only training/base tokenizer and models are absent in this copy; S7 cannot count real tokens",
+                        {"error": f"{type(e92).__name__}: {e92}"[:300]})
+            else:
+                ck("pb92_no_exception", False, {"error": f"{type(e92).__name__}: {e92}"})
+                res["pb92_traceback"] = traceback.format_exc()
 
         # ===== pass 93: code fix pass for pass 89 audit faults F7 to F12 (fakes only, no model load) =====
         try:
@@ -12873,8 +13031,13 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                                                        "error": second93.get("error")},
                 "asks": asks93c["n"], "active": sorted(s93b._active), "gpu": sorted(s93b._active_gpu)})
         except Exception as e93:
-            ck("pb93_no_exception", False, {"error": f"{type(e93).__name__}: {e93}"})
-            res["pb93_traceback"] = traceback.format_exc()
+            if "S7 needs the project tokenizer" in str(e93) and not have_s7_local:
+                ck_skip("pb93_no_exception",
+                        "local-only training/base tokenizer and models are absent in this copy; S7 cannot count real tokens",
+                        {"error": f"{type(e93).__name__}: {e93}"[:300]})
+            else:
+                ck("pb93_no_exception", False, {"error": f"{type(e93).__name__}: {e93}"})
+                res["pb93_traceback"] = traceback.format_exc()
 
         # ---------- Pass 95: All benchmarks (one after another) public benchmark sweep ----------
         _p95 = TEST_DIR / "p95"

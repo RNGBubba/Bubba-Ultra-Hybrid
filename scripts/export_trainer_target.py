@@ -42,6 +42,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def training_dir(root):
+    """Local-only training folder; tests may point BUBBA_TRAINING_DIR at a temp fixture for ROOT."""
+    raw = os.environ.get("BUBBA_TRAINING_DIR", "").strip()
+    if raw and Path(root).resolve() == ROOT.resolve():
+        return Path(raw)
+    return Path(root) / "training"
+
+
 def now_iso():
     return datetime.now().isoformat(timespec="seconds")
 
@@ -102,7 +110,7 @@ def tool_version(exe, timeout=6):
 
 def tool_paths(root, cfg=None):
     root = Path(root)
-    conv = root / "training" / "llama.cpp"
+    conv = training_dir(root) / "llama.cpp"
     bdir = root / "tools" / "llama.cpp" / "b13435"
     q = bdir / "llama-quantize.exe"
     srv = bdir / "llama-server.exe"
@@ -165,11 +173,11 @@ def build_plan(run_dir, cfg, name=None, root=None):
     new_name = name or f"{name_prefix(target_id)}-{stamp}"
     base_hf = run.get("base_hf") or (str(root / str(tcfg.get("base_hf") or "")) if tcfg.get("base_hf") else "")
     quant = str(export.get("quant") or ("Q8_0" if etype in ("embedding_gguf", "reranking_gguf") else "Q4_K_M"))
-    merged_dir = root / "training" / "merged" / new_name
+    merged_dir = training_dir(root) / "merged" / new_name
     if target_id == "reranker_06b" or etype == "reranking_gguf":
         # The llama.cpp converter detects the Qwen3 reranker from the folder name or README.
-        merged_dir = root / "training" / "merged" / f"Qwen3-Reranker-{new_name}"
-    gguf_dir = root / "training" / "gguf"
+        merged_dir = training_dir(root) / "merged" / f"Qwen3-Reranker-{new_name}"
+    gguf_dir = training_dir(root) / "gguf"
     bf16_gguf = gguf_dir / f"{new_name}-BF16.gguf"
     quant_name = f"{new_name}-{quant}"
     quant_gguf = gguf_dir / f"{quant_name}.gguf"
@@ -207,7 +215,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
     if target_id == "sidecar_9b" or etype == "lora_gguf":
         adapter_gguf = gguf_dir / f"{new_name}-lora.gguf"
         models_lora = models_dir / f"{new_name}-lora.gguf"
-        shard_dir = root / "training" / "merged" / f"{new_name}-shards"
+        shard_dir = training_dir(root) / "merged" / f"{new_name}-shards"
         quant_fb = quant if " " not in quant else "Q4_K_M"
         fb_quant_gguf = gguf_dir / f"{new_name}-sharded-{quant_fb}.gguf"
         fb_models_file = models_dir / f"{new_name}-sharded-{quant_fb}.gguf"
@@ -420,7 +428,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
         dcfg = read_json(drafter_cfg_path, {}) or {}
         drafting = dcfg.get("drafting") if isinstance(dcfg.get("drafting"), dict) else {}
         old_head = drafting.get("mtp_head") or ""
-        patched_base = root / "training" / "merged" / f"{new_name}-mtp-base"
+        patched_base = training_dir(root) / "merged" / f"{new_name}-mtp-base"
         new_models_file = models_dir / f"mtp-{quant_name}.gguf"
         tools_ok = bool(tools["converter"]["present"] and tools["quantize"]["present"])
         drafting_info = {"config": str(drafter_cfg_path), "key": "drafting.mtp_head",
@@ -493,7 +501,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
 
     if etype == "mmproj_gguf":
         proj_file = adapter / "projector.safetensors"
-        patched_base = root / "training" / "merged" / f"{new_name}-mmproj-base"
+        patched_base = training_dir(root) / "merged" / f"{new_name}-mmproj-base"
         f16_gguf = gguf_dir / f"{new_name}-mmproj-f16.gguf"
         quant_gguf_mm = gguf_dir / f"mmproj-{new_name}-{quant}.gguf"
         new_models_file = models_dir / f"mmproj-{new_name}-{quant}.gguf"
@@ -570,7 +578,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
         quant_cmd = [tools["quantize"]["path"], str(bf16_gguf), str(quant_gguf), quant]
         plan["command"] = [python, "-B", str(script), "--base", base_hf, "--adapter", str(adapter),
                            "--name", new_name, "--quant", quant,
-                           "--converter-dir", str(root / "training" / "llama.cpp"),
+                           "--converter-dir", str(training_dir(root) / "llama.cpp"),
                            "--quantize-exe", tools["quantize"]["path"], "--python", python]
         plan["commands"] = [conv_cmd, quant_cmd]
         plan["produces"] = (f"models/{new_models_file.name} (new name; the base file is never overwritten)")
