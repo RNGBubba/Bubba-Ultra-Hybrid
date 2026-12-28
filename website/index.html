@@ -1640,6 +1640,11 @@
         </details>
         <div id="settings-skills" class="ledger-card skills-card" aria-label="Skills">
           <div class="card-head"><span class="card-no">S</span><h3>Skills</h3><span class="card-note">Saved instruction packs</span></div>
+          <div class="market-tabs" role="tablist" aria-label="Skills sections">
+            <button id="skills-tab-computer" class="market-tab is-active" role="tab" type="button" aria-selected="true" aria-controls="skills-panel-computer">This computer</button>
+            <button id="skills-tab-market" class="market-tab" role="tab" type="button" aria-selected="false" aria-controls="skills-panel-market">Marketplace</button>
+          </div>
+          <div id="skills-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="skills-tab-computer">
           <p class="front-door-plain">A skill is a short instruction pack the model loads when a task matches its name, description or keywords. Type <code>/</code> in Chat or Coding to pick an enabled skill by hand. Disabled skills never attach.</p>
           <div class="skills-layout">
             <aside class="skills-list-wrap" aria-label="Skill list">
@@ -1663,9 +1668,50 @@
               </div>
             </div>
           </div>
+          <section id="skills-downloaded-section" class="market-sub" aria-label="Downloaded skills">
+            <h4>Downloaded skills <span class="market-tag never-upload">Saved on this PC</span></h4>
+            <p class="footnote">Saved from the Marketplace as plain files. Delete removes the folder and its record. Built-in skills are never changed.</p>
+            <div id="skills-downloaded-list" class="market-results" role="list"></div>
+          </section>
+          <section id="skills-local-section" class="market-sub" aria-label="Local and private skills">
+            <h4>Your local and private skills <span class="market-tag never-upload">Never uploaded</span></h4>
+            <p class="footnote">Read from this PC only: your own skills and downloaded skills. Built-ins stay separate and are never changed by a download.</p>
+            <div id="skills-local-list" class="market-results" role="list"></div>
+          </section>
+          </div>
+          <div id="skills-panel-market" class="market-panel" role="tabpanel" aria-labelledby="skills-tab-market" hidden>
+            <p class="front-door-plain">Search a small curated list shipped with this app. It works offline. Each card shows its licence, credit, author and what the skill needs. A download saves plain files only: nothing runs, and nothing leaves this PC. The web button opens a public skills directory's own search page in your browser for wider reach.</p>
+            <div class="market-search-row">
+              <label for="skills-market-search">Search skills</label>
+              <input id="skills-market-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search by name, what it does or tags">
+              <button id="skills-market-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
+              <button id="skills-market-web" class="btn btn-ghost btn-sm" type="button">Open a public skills directory</button>
+            </div>
+            <p id="skills-market-status" class="skills-note" role="status"></p>
+            <div id="skills-market-results" class="market-results" role="list"></div>
+            <p id="skills-market-credit" class="footnote"></p>
+          </div>
         </div>
         <div id="settings-mcp" class="ledger-card mcp-card" aria-label="MCP tool servers">
           <div class="card-head"><span class="card-no">M</span><h3>MCP tool servers</h3><span class="card-note">Outside tools over stdio or HTTP</span></div>
+          <div class="market-tabs" role="tablist" aria-label="MCP sections">
+            <button id="mcp-tab-market" class="market-tab is-active" role="tab" type="button" aria-selected="true" aria-controls="mcp-panel-market">Marketplace</button>
+            <button id="mcp-tab-computer" class="market-tab" role="tab" type="button" aria-selected="false" aria-controls="mcp-panel-computer">This computer</button>
+          </div>
+          <div id="mcp-panel-market" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-market">
+            <p class="front-door-plain">Search the Official MCP Registry and mcpHQ from this page. Get/Setup opens the server's own page in your browser so you install it yourself. BubbaAI never installs, runs or connects anything from here. You finish the install on that page.</p>
+            <div class="market-search-row">
+              <label for="mcp-market-search">Search MCP servers</label>
+              <input id="mcp-market-search" type="search" spellcheck="false" autocomplete="off" placeholder="Server name (at least 3 characters)">
+              <button id="mcp-market-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
+              <button id="mcp-market-refresh" class="btn btn-ghost btn-sm" type="button">Refresh from registry</button>
+            </div>
+            <p id="mcp-market-status" class="skills-note" role="status"></p>
+            <div id="mcp-market-results" class="market-results" role="list"></div>
+            <div class="market-more-row"><button id="mcp-market-more" class="btn btn-ghost btn-sm" type="button" hidden>Next page</button></div>
+            <p id="mcp-market-credit" class="footnote">Data: Official MCP Registry (CC0 1.0) and mcpHQ awesome-mcp-servers (MIT) - <a href="https://github.com/mcpHQ/awesome-mcp-servers" target="_blank" rel="noopener noreferrer">link back to the mcpHQ repo</a>. Public list only; private servers never appear here.</p>
+          </div>
+          <div id="mcp-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="mcp-tab-computer" hidden>
           <p class="front-door-plain">A tool server is a small program that offers tools to the model. Add one here and its tools become available in Chat, Coding, missions and Agent Hub chats. Every tool call asks for your yes first unless Auto-approve is ticked for that server. A disabled server is never contacted. Tool results are data, not instructions.</p>
           <div class="mcp-layout">
             <aside class="mcp-list-wrap" aria-label="Tool server list">
@@ -1703,6 +1749,23 @@
               <div id="mcp-test-result" class="mcp-test-result" aria-live="polite"></div>
               <div id="mcp-tools" class="mcp-tools" aria-label="Tools from this server"></div>
             </div>
+          </div>
+          <section id="mcp-private-section" class="market-sub" aria-label="Private MCP servers">
+            <h4>Private MCP servers on this PC <span class="market-tag never-upload">Never uploaded</span></h4>
+            <p class="footnote">Add a private server by name, command, folder or URL. Entries go to one local file only (private-mcps.json) and never merge into the Marketplace list, any public list, log or export. Keys stay masked and are never logged.</p>
+            <div class="market-form-grid">
+              <label for="mcp-private-name">Name<input id="mcp-private-name" type="text" maxlength="80" spellcheck="false" autocomplete="off" placeholder="My private server"></label>
+              <label for="mcp-private-command">Command (optional)<input id="mcp-private-command" type="text" spellcheck="false" autocomplete="off" placeholder="python or full path to the program"></label>
+              <label for="mcp-private-folder">Folder (optional)<input id="mcp-private-folder" type="text" spellcheck="false" autocomplete="off" placeholder="Folder on this PC"></label>
+              <label for="mcp-private-url">URL (optional)<input id="mcp-private-url" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:9000/mcp"></label>
+              <label for="mcp-private-key">Key or token (optional, masked)<input id="mcp-private-key" type="password" maxlength="2000" autocomplete="new-password" placeholder="Leave blank when none is needed"></label>
+            </div>
+            <div class="mcp-actions">
+              <button id="mcp-private-save" class="btn btn-primary btn-sm" type="button">Save private server</button>
+              <span id="mcp-private-note" class="skills-note" role="status"></span>
+            </div>
+            <div id="mcp-private-list" class="market-results" role="list"></div>
+          </section>
           </div>
         </div>
         <div id="settings-presets" class="ledger-card settings-presets" aria-label="Add a local server">
@@ -1779,7 +1842,38 @@
       </div>
     </div>
 
-    <dialog id="swap-dialog" class="swap-dialog" aria-labelledby="swap-title">
+    <dialog id="skill-confirm-dialog" class="swap-dialog skill-confirm-dialog" aria-labelledby="skill-confirm-title">
+    <div class="swap-dialog-body">
+      <h3 id="skill-confirm-title">Confirm skill download</h3>
+      <p id="skill-confirm-note" class="front-door-plain">Nothing is saved until you press Save. Nothing is run.</p>
+      <dl class="skill-confirm-grid">
+        <dt>Name</dt><dd id="skill-confirm-name"></dd>
+        <dt>Author</dt><dd id="skill-confirm-author"></dd>
+        <dt>Licence</dt><dd id="skill-confirm-license"></dd>
+        <dt>Credit</dt><dd id="skill-confirm-credit"></dd>
+        <dt>Version or commit</dt><dd id="skill-confirm-version"></dd>
+        <dt>Source page</dt><dd id="skill-confirm-source"></dd>
+        <dt>Download date</dt><dd id="skill-confirm-date"></dd>
+        <dt>What it does</dt><dd id="skill-confirm-desc"></dd>
+      </dl>
+      <h4 class="skill-confirm-head">Files, types, size and SHA-256</h4>
+      <p id="skill-confirm-types" class="footnote"></p>
+      <div id="skill-confirm-files" class="skill-confirm-files"></div>
+      <p id="skill-confirm-hash" class="skill-confirm-hash"></p>
+      <div id="skill-confirm-warnings-wrap" class="skill-confirm-warnings" hidden>
+        <h4>Read before you use</h4>
+        <ul id="skill-confirm-warnings"></ul>
+        <label class="skill-confirm-ack" for="skill-confirm-ack"><input id="skill-confirm-ack" type="checkbox"> I read these warnings and still want to save this skill.</label>
+      </div>
+      <p id="skill-confirm-status" class="serving-note" role="status"></p>
+      <div class="swap-actions">
+        <button id="skill-confirm-save" class="btn btn-primary btn-sm" type="button">Save</button>
+        <button id="skill-confirm-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="swap-dialog" class="swap-dialog" aria-labelledby="swap-title">
       <div class="swap-dialog-body">
         <h3 id="swap-title">Swap model</h3>
         <p id="swap-current" class="front-door-plain"></p>
@@ -1866,6 +1960,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/vendor/codemirror.bundle.js"></script>
   <script src="/app.js"></script>
+  <script src="/market.js"></script>
   <script src="/theme-editor.js"></script>
 </body>
 </html>

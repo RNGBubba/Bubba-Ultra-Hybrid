@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "updated": "2026-12-28",
+  "note": "Pass 138 part C: curated public skills shipped with BubbaAI so the Skills Marketplace works offline. Each entry comes from a licence-clear public source, is pinned to a commit, and carries its licence and credit. Files are plain documents and images only; any entry that needs code shows 'Has code, not saved' and links out. Nothing runs during download or save.",
+  "web_search": {
+    "label": "Open a public skills directory",
+    "url_template": "https://www.skillsdirectory.com/skills?q={query}"
+  },
+  "skills": [
+    {
+      "id": "osw",
+      "folder": "osw",
+      "name": "osw",
+      "title": "One-line simple answer (osw)",
+      "description": "Use only when explicitly invoked as osw. Reply in one line using simple words, or simplify the last answer when no arguments are provided.",
+      "author": "Ammar Hasan",
+      "license": "MIT",
+      "credit": "MIT License, Copyright (c) 2026 Ammar Hasan (github.com/ammar-hasan/agent-skills)",
+      "source_page": "https://github.com/ammar-hasan/agent-skills/blob/96503d87328f11a9336ce204218e3be45ce3c1da/skills/osw/SKILL.md",
+      "version": "1.0.0",
+      "commit": "96503d87328f11a9336ce204218e3be45ce3c1da",
+      "tags": ["writing", "plain-language", "one-line"],
+      "requires": "Plain Markdown only. No tools, scripts or extra files.",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "url": "https://raw.githubusercontent.com/ammar-hasan/agent-skills/96503d87328f11a9336ce204218e3be45ce3c1da/skills/osw/SKILL.md"
+        }
+      ]
+    },
+    {
+      "id": "sdo",
+      "folder": "sdo",
+      "name": "sdo",
+      "title": "Simple diagram only (sdo)",
+      "description": "Use only when explicitly invoked as sdo. Reply with a simple diagram only, or turn the last answer into a simple diagram when no arguments are provided.",
+      "author": "Ammar Hasan",
+      "license": "MIT",
+      "credit": "MIT License, Copyright (c) 2026 Ammar Hasan (github.com/ammar-hasan/agent-skills)",
+      "source_page": "https://github.com/ammar-hasan/agent-skills/blob/96503d87328f11a9336ce204218e3be45ce3c1da/skills/sdo/SKILL.md",
+      "version": "1.0.0",
+      "commit": "96503d87328f11a9336ce204218e3be45ce3c1da",
+      "tags": ["diagram", "writing"],
+      "requires": "Plain Markdown only. No tools, scripts or extra files.",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "url": "https://raw.githubusercontent.com/ammar-hasan/agent-skills/96503d87328f11a9336ce204218e3be45ce3c1da/skills/sdo/SKILL.md"
+        }
+      ]
+    },
+    {
+      "id": "sto",
+      "folder": "sto",
+      "name": "sto",
+      "title": "Simple table only (sto)",
+      "description": "Use only when explicitly invoked as sto. Reply with a simple table only, or turn the last answer into a simple table when no arguments are provided.",
+      "author": "Ammar Hasan",
+      "license": "MIT",
+      "credit": "MIT License, Copyright (c) 2026 Ammar Hasan (github.com/ammar-hasan/agent-skills)",
+      "source_page": "https://github.com/ammar-hasan/agent-skills/blob/96503d87328f11a9336ce204218e3be45ce3c1da/skills/sto/SKILL.md",
+      "version": "1.0.0",
+      "commit": "96503d87328f11a9336ce204218e3be45ce3c1da",
+      "tags": ["table", "writing"],
+      "requires": "Plain Markdown only. No tools, scripts or extra files.",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "url": "https://raw.githubusercontent.com/ammar-hasan/agent-skills/96503d87328f11a9336ce204218e3be45ce3c1da/skills/sto/SKILL.md"
+        }
+      ]
+    },
+    {
+      "id": "improve",
+      "folder": "improve",
+      "name": "improve",
+      "title": "Read-only codebase review and plans (improve)",
+      "description": "Perform a read-only senior codebase review and produce prioritized, self-contained implementation plans for a separate developer or agent to carry out. Use for audits of bugs, security, performance, tests, architecture, dependencies, developer experience, documentation, and product direction.",
+      "author": "kylymo",
+      "license": "MIT",
+      "credit": "MIT License, Copyright (c) 2026 kylymo (github.com/kylymo/skills)",
+      "source_page": "https://github.com/kylymo/skills/blob/0125afe2a77f8667e045dc2dead1ead25043d723/skills/improve/SKILL.md",
+      "version": "1.0.0-sanitized",
+      "commit": "0125afe2a77f8667e045dc2dead1ead25043d723",
+      "tags": ["code-review", "audit", "planning", "security"],
+      "requires": "Plain Markdown files only. No tools, scripts or extra files.",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "url": "https://raw.githubusercontent.com/kylymo/skills/0125afe2a77f8667e045dc2dead1ead25043d723/skills/improve/SKILL.md"
+        },
+        {
+          "path": "references/audit-playbook.md",
+          "url": "https://raw.githubusercontent.com/kylymo/skills/0125afe2a77f8667e045dc2dead1ead25043d723/skills/improve/references/audit-playbook.md"
+        },
+        {
+          "path": "references/plan-template.md",
+          "url": "https://raw.githubusercontent.com/kylymo/skills/0125afe2a77f8667e045dc2dead1ead25043d723/skills/improve/references/plan-template.md"
+        }
+      ]
+    },
+    {
+      "id": "tmux-agent-orchestrator",
+      "folder": "tmux-agent-orchestrator",
+      "name": "tmux-agent-orchestrator",
+      "title": "Govern agents in tmux sessions (tmux-agent-orchestrator)",
+      "description": "Govern interactive agentic harnesses running in tmux. Use when the user asks the primary agent to discover, launch, take over, resume, direct, monitor, interrupt, restore, or receive updates from an AI agent in a tmux session, window, or pane.",
+      "author": "Ammar Hasan",
+      "license": "MIT",
+      "credit": "MIT License, Copyright (c) 2026 Ammar Hasan (github.com/ammar-hasan/agent-skills)",
+      "source_page": "https://github.com/ammar-hasan/agent-skills/blob/96503d87328f11a9336ce204218e3be45ce3c1da/skills/tmux-agent-orchestrator/SKILL.md",
+      "version": "1.0.0",
+      "commit": "96503d87328f11a9336ce204218e3be45ce3c1da",
+      "tags": ["tmux", "agents", "orchestration"],
+      "requires": "Has code (a Python helper script). Not saved; open the source page to review and install it yourself.",
+      "has_code": true,
+      "files": [
+        {
+          "path": "SKILL.md",
+          "url": "https://raw.githubusercontent.com/ammar-hasan/agent-skills/96503d87328f11a9336ce204218e3be45ce3c1da/skills/tmux-agent-orchestrator/SKILL.md"
+        },
+        {
+          "path": "scripts/tmux_agent.py",
+          "url": "https://raw.githubusercontent.com/ammar-hasan/agent-skills/96503d87328f11a9336ce204218e3be45ce3c1da/skills/tmux-agent-orchestrator/scripts/tmux_agent.py"
+        }
+      ]
+    }
+  ]
+}

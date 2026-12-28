@@ -630,7 +630,7 @@ def main():
                                            "large (", "res.restart_note", "agent-", "agents-chat-stop",
                                            "/api/chat/delete", "Stopped by you. The server turn ended",
                                            "on template", "All edited"))
-           and "repeat(5, minmax(0, 1fr))" in _css133
+           and "repeat(6, minmax(0, 1fr))" in _css133
            and "themeDownloadExample" in _te133 and "/api/themes/export?id=sepia" in _te133
            and "'Not customized yet'" not in _app133
            and "not customized yet" not in _app133,

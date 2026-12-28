@@ -117,8 +117,10 @@ import modes as bmodes  # noqa: E402
 import token_limits as tl  # noqa: E402
 import agent_concurrency as ac  # noqa: E402
 import skills_store as skl  # noqa: E402
+import skills_market as skillmarket  # noqa: E402
 import mcp_client as mc  # noqa: E402
 import mcp_store as mcpst  # noqa: E402
+import mcp_market as mcpmarket  # noqa: E402
 import browser_service as brs  # noqa: E402
 import freedive_orchestrator as fo  # noqa: E402
 import stop_bubba as sb  # noqa: E402
@@ -2060,6 +2062,15 @@ class WebsiteService:
         # Pass 108: MCP tool servers (user copy under data_dir/mcp) and pending approvals.
         self.mcp = mcpst.McpStore(self.root, self.data_dir, log=self.log)
         self.mcp_pending = mcpst.McpPendingStore(self.data_dir, log=self.log)
+        # Pass 138 part C: read-only MCP Marketplace and curated Skills Marketplace.
+        market_cfg = raw.get("marketplace") if isinstance(raw.get("marketplace"), dict) else {}
+        self.mcp_market = mcpmarket.McpMarket(self.root, self.data_dir, settings=market_cfg,
+                                              log=self.log, mcp_store=self.mcp)
+        skills_cat = str(market_cfg.get("skills_catalogue") or "").strip()
+        skills_cat_path = bp.resolve_value(skills_cat, self.root) if skills_cat else None
+        self.skills_market = skillmarket.SkillsMarket(self.root, self.data_dir,
+                                                      catalogue_path=skills_cat_path,
+                                                      skills_store=self.skills, log=self.log)
         # Pass 109: built-in browser service (fetch mode + debug-port sessions per chat).
         self.browser_svc = brs.BrowserService(self.root, self.data_dir,
                                               config_path=self.config_path.parent / "browser.json",
@@ -3555,6 +3566,34 @@ class WebsiteService:
         out["note"] = "Reset built-in skill " + out["skill"]["name"] + "."
         return out
 
+    # ---------- Pass 138 part C: Skills Marketplace ----------
+
+    def skills_market_catalogue(self, query=""):
+        return self.skills_market.catalogue(query)
+
+    def skills_market_this_computer(self):
+        return self.skills_market.this_computer()
+
+    def skills_market_prepare(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
+        return self.skills_market.prepare(body.get("id"))
+
+    def skills_market_save(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
+        return self.skills_market.save(body.get("token"), warnings_ack=bool(body.get("warnings_ack")))
+
+    def skills_market_discard(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
+        return self.skills_market.discard(body.get("token"))
+
+    def skills_market_delete(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
+        return self.skills_market.delete_downloaded(body.get("id") or body.get("folder"))
+
     def _attach_skills(self, body, message):
         manual = body.get("skills") if isinstance(body, dict) else None
         if isinstance(manual, str):
@@ -3576,6 +3615,20 @@ class WebsiteService:
 
     def list_mcp_servers(self):
         return self.mcp.list_servers()
+
+    # ---------- Pass 138 part C: MCP Marketplace ----------
+
+    def mcp_market_search(self, query="", cursor="", limit=20, refresh=False):
+        return self.mcp_market.search(query=query, cursor=cursor, limit=limit, refresh=refresh)
+
+    def mcp_market_this_computer(self):
+        return self.mcp_market.this_computer()
+
+    def mcp_market_save_private(self, body):
+        return self.mcp_market.save_private(body)
+
+    def mcp_market_delete_private(self, body):
+        return self.mcp_market.delete_private(body)
 
     def save_mcp_server(self, body):
         out = self.mcp.save_server(body)
@@ -8036,8 +8089,27 @@ def make_handler(service):
                     self._send_json(200, service.list_commands(), action="commands")
                 elif path == "/api/skills":
                     self._send_json(200, service.list_skills(), action="skills")
+                elif path == "/api/skills-market/catalogue":
+                    q = parse_qs(query)
+                    wanted = (q.get("q") or [""])[0]
+                    self._send_json(200, service.skills_market_catalogue(wanted),
+                                    action="skills_market_catalogue")
+                elif path == "/api/skills-market/this-computer":
+                    self._send_json(200, service.skills_market_this_computer(),
+                                    action="skills_market_this_computer")
                 elif path == "/api/mcp":
                     self._send_json(200, service.list_mcp_servers(), action="mcp")
+                elif path == "/api/mcp-market/search":
+                    q = parse_qs(query)
+                    wanted = (q.get("q") or [""])[0]
+                    cur = (q.get("cursor") or [""])[0]
+                    lim = (q.get("limit") or ["20"])[0]
+                    ref = (q.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+                    self._send_json(200, service.mcp_market_search(wanted, cur, lim, ref),
+                                    action="mcp_market_search")
+                elif path == "/api/mcp-market/this-computer":
+                    self._send_json(200, service.mcp_market_this_computer(),
+                                    action="mcp_market_this_computer")
                 elif path == "/api/browser/state":
                     q = parse_qs(query)
                     self._send_json(200, service.browser_state((q.get("chat_id") or [""])[0],
@@ -8290,7 +8362,12 @@ def make_handler(service):
                                       "/api/coding/chat/stop", "/api/coding/chats",
                                       "/api/commands", "/api/commands/delete",
                                       "/api/skills", "/api/skills/delete", "/api/skills/reset",
+                                      "/api/skills-market/catalogue", "/api/skills-market/this-computer",
+                                      "/api/skills-market/prepare", "/api/skills-market/save",
+                                      "/api/skills-market/discard", "/api/skills-market/delete",
                                       "/api/mcp", "/api/mcp/delete", "/api/mcp/test", "/api/mcp/keep", "/api/mcp/undo",
+                                      "/api/mcp-market/search", "/api/mcp-market/this-computer",
+                                      "/api/mcp-market/private", "/api/mcp-market/private/delete",
                                       "/api/browser/state", "/api/browser/shot", "/api/browser/config",
                                       "/api/browser/close", "/api/browser/stop", "/api/browser/keep",
                                       "/api/browser/undo",
@@ -8481,9 +8558,27 @@ def make_handler(service):
                 elif path == "/api/skills/reset":
                     action = "skills_reset"
                     self._send_json(200, service.reset_skill(body), action=action)
+                elif path == "/api/skills-market/prepare":
+                    action = "skills_market_prepare"
+                    self._send_json(200, service.skills_market_prepare(body), action=action)
+                elif path == "/api/skills-market/save":
+                    action = "skills_market_save"
+                    self._send_json(200, service.skills_market_save(body), action=action)
+                elif path == "/api/skills-market/discard":
+                    action = "skills_market_discard"
+                    self._send_json(200, service.skills_market_discard(body), action=action)
+                elif path == "/api/skills-market/delete":
+                    action = "skills_market_delete"
+                    self._send_json(200, service.skills_market_delete(body), action=action)
                 elif path == "/api/mcp":
                     action = "mcp_save"
                     self._send_json(200, service.save_mcp_server(body), action=action)
+                elif path == "/api/mcp-market/private":
+                    action = "mcp_market_private_save"
+                    self._send_json(200, service.mcp_market_save_private(body), action=action)
+                elif path == "/api/mcp-market/private/delete":
+                    action = "mcp_market_private_delete"
+                    self._send_json(200, service.mcp_market_delete_private(body), action=action)
                 elif path == "/api/mcp/delete":
                     action = "mcp_delete"
                     self._send_json(200, service.delete_mcp_server(body), action=action)
