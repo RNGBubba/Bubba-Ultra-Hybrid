@@ -537,8 +537,29 @@ class GraphHandler(FakeToolHandler):
         return {"ok": True}
 
 
-def start_fake_server(handler):
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+def pick_dryrun_tool_port(used=()):
+    """Pass 136 N11: free port in the 18080-18090 dry-run range, else 0."""
+    for p in range(18080, 18091):
+        if p in used:
+            continue
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", p))
+        except OSError:
+            s.close()
+            continue
+        s.close()
+        return p
+    return 0
+
+
+def start_fake_server(handler, port=0):
+    try:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    except OSError:
+        if not port:
+            raise
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
@@ -6685,6 +6706,30 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _svc73.upstreams["llama_swap"] = f"http://127.0.0.1:{_fport73}"
             _svc73.benchmarks.auth_dir = _cfgdir73
             _svc73.benchmarks.upstreams["llama_swap"] = f"http://127.0.0.1:{_fport73}"
+            # Pass 136 N11: chat auto-picks memory and graph. Give this service
+            # its own local fake tool services on dry-run ports so the suite
+            # never depends on the owner's live stack or fixed ports.
+            _used73 = set()
+
+            def _tool_srv73(handler):
+                _port73 = pick_dryrun_tool_port(_used73)
+                if _port73:
+                    _used73.add(_port73)
+                _srv_tool73, _url_tool73 = start_fake_server(handler, _port73)
+                _used73.add(_srv_tool73.server_address[1])
+                extra_servers.append(_srv_tool73)
+                return _url_tool73
+
+            _mem_up73 = _tool_srv73(MemoryHandler)
+            _js_up73 = _tool_srv73(JspaceHandler)
+            _gr_up73 = _tool_srv73(GraphHandler)
+            _svc73.upstreams["memory"] = _mem_up73
+            _svc73.upstreams["jspace"] = _js_up73
+            _svc73.upstreams["graph"] = _gr_up73
+            _svc73.benchmarks.upstreams["memory"] = _mem_up73
+            _svc73.benchmarks.upstreams["jspace"] = _js_up73
+            _svc73.benchmarks.upstreams["graph"] = _gr_up73
+            res["sa73_tool_stubs"] = {"memory": _mem_up73, "jspace": _js_up73, "graph": _gr_up73}
             _srv73 = sg.LocalHTTPServer(("127.0.0.1", _sport73), web.make_handler(_svc73))
             _srv73.daemon_threads = True
             threading.Thread(target=_srv73.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
