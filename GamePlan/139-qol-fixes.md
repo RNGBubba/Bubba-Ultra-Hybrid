@@ -2,7 +2,7 @@
 
 Date: 2026-12-28. Branch `main`, local only, no remotes, not pushed. HEAD at start and code base: `9395a79088b215b6e65bf1591c8d67dcdba6f4d2`.
 Backup before edits: `python -B scripts/backup.py --label "pre-139"` -> **PASS**, slot1/2026-12-28, 558 files / 25,528,491 bytes; backups total 249,404,474 bytes; vault 71 files / 2,168,335 B; scripts 384 / 20,736,476 B; config 40 / 186,681 B; website 62 / 2,419,099 B.
-Owner's go: 2026-12-28 13:04 for ONE small GGUF download and ONE live swap test. No other model load; model files stay on the models drive only, never the system drive.
+Owner's go: 2026-12-28 13:04 for ONE small GGUF download and ONE live swap test. No other model load; model files stay on the models drive only, away from the system drive.
 
 ## 1. Orchestrate works with or without FreeDive
 
@@ -36,7 +36,7 @@ Owner's go: 2026-12-28 13:04 for ONE small GGUF download and ONE live swap test.
 
 ## 7. Live swap test with a small model (real, one model load)
 
-- **File:** `models/qwen2.5-0.5b-instruct-q4_k_m.gguf` in the project models folder (on the models drive, never the system drive) from `Qwen/Qwen2.5-0.5B-Instruct-GGUF` on Hugging Face. Size 491,400,032 bytes (468.6 MiB). SHA-256 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`. `.gitignore` has `/models/`; `git check-ignore` confirms it is ignored and `git status --porcelain models/` is empty (not committed). The file stays in `models/`.
+- **File:** `models/qwen2.5-0.5b-instruct-q4_k_m.gguf` in the project models folder (on the models drive, away from the system drive) from `Qwen/Qwen2.5-0.5B-Instruct-GGUF` on Hugging Face. Size 491,400,032 bytes (468.6 MiB). SHA-256 `74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db`. `.gitignore` has `/models/`; `git check-ignore` confirms it is ignored and `git status --porcelain models/` is empty (not committed). The file stays in `models/`.
 - **Stack:** was running at start (website 8089, llama-swap 8080 healthy, `/running` empty, no model loaded). Restarted with `scripts/stop_bubba.py` then `scripts/start_bubba.py --no-browser` after the code edits (13:38). One stack only.
 - **Add local:** `POST /api/model-sources/local` -> HTTP 200; id `user-qwen2-5-0-5b-instruct-q4-d7f78682`, name "Qwen2.5 0.5B Instruct Q4_K_M (pass 139 test)", architecture qwen2, Q4_K_M, context 8192, trained context 32768, tools true, fit "Fits: needs about 1.5 GB of 10.05 GB free."
 - **Swap:** `POST /api/model-sources/map` `{app_id: "bubba-4b", kind: "local", model: "user-qwen2-5-0-5b-instruct-q4-d7f78682"}` -> HTTP 200, runtime config written, llama-swap reloaded.

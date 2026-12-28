@@ -143,7 +143,7 @@ Product refusal proof with `BUBBA_BENCHMARK_DATA_DIR` unset, in the same clone (
 guard_status_ready False present [] missing 7
 refusal_exception ValueError has_fetch_command True has_not_saved True
 dataset_file_exists False
-message_head The public benchmark leakage guard could not run, so the dataset was not accepted: benchmark leakage guard cannot start: no public benchmark files found under E:\Bubba-136\benchmar
+message_head The public benchmark leakage guard could not run, so the dataset was not accepted: benchmark leakage guard cannot start: no public benchmark files found under the clone's benchmarks folder
 ```
 
 ## 5. N11 (major): `finetune_bench_test` with no services running
