@@ -1611,7 +1611,7 @@ class WebsiteService:
     def __init__(self, config_path, host=None, port=None, static_dir=None, data_dir=None,
                  log_file=None, request_log=None, pid_file=None, children_file=None,
                  site_kill_log=None, kill_ports=None, front_door_port=None,
-                 kill_service_timeout=None, kill_kill_timeout=None, auth_dir=None):
+                 kill_service_timeout=None, kill_kill_timeout=None, auth_dir=None, swap_config=None):
         self.config_path = Path(config_path)
         self.auth_dir = Path(auth_dir) if auth_dir else None
         if not self.config_path.exists():
@@ -1632,6 +1632,7 @@ class WebsiteService:
             svc.get("prompts_file") or None)
         self.coding_system_prompt = load_coding_prompt(svc.get("prompts_file") or None)
         self.root, self.dirs, self.raw_paths = bp.load_paths()
+        self.swap_config = Path(swap_config) if swap_config is not None else (self.root / "config" / "llama-swap.yaml")
         self.paths_file = bp.PATHS_FILE
         self.static_dir = Path(static_dir) if static_dir else bp.resolve_value(
             svc.get("static_dir") or "website", self.root)
@@ -1757,7 +1758,8 @@ class WebsiteService:
         self.finetune = ft.FinetuneService(self.root, self.data_dir, self.root / "config" / "finetune.json")
         self._key_lock = threading.Lock()
         self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
-                                    pid_file=pid_file)
+                                    pid_file=pid_file,
+                                    config_path=self.swap_config if swap_config is not None else None)
         self.benchmarks = bm.BenchmarkService(
             self.root, self.data_dir, self.upstreams, self.chat_models,
             finetune_service=self.finetune,
@@ -1777,6 +1779,7 @@ class WebsiteService:
             closer_kw["kill_timeout_s"] = float(kill_kill_timeout)
         self.site_closer = SiteCloser(self.root, pid_file=pid_file, children_file=children_file,
                                       ports=kill_ports, swap_port=front_door_port,
+                                      swap_config=self.swap_config,
                                       front_door=self.front_door, finetune=self.finetune,
                                       benchmarks=self.benchmarks, log=self.log,
                                       kill_log=site_kill_log, **closer_kw)
@@ -6880,6 +6883,7 @@ def main():
     ap.add_argument("--site-kill-service-timeout", type=float, default=None, help="test seam: service close wait seconds")
     ap.add_argument("--site-kill-kill-timeout", type=float, default=None, help="test seam: force stop wait seconds")
     ap.add_argument("--auth-dir", default=None, help="test seam: folder for serving-auth.json and the runtime swap config (default next to llama-swap.yaml)")
+    ap.add_argument("--swap-config", default=None, help="test seam: llama-swap config used by the front door and the kill closer (default config/llama-swap.yaml)")
     args = ap.parse_args()
     kill_ports = None
     if args.site_kill_ports:
@@ -6898,7 +6902,7 @@ def main():
                              front_door_port=args.front_door_port,
                              kill_service_timeout=args.site_kill_service_timeout,
                              kill_kill_timeout=args.site_kill_kill_timeout,
-                             auth_dir=args.auth_dir)
+                             auth_dir=args.auth_dir, swap_config=args.swap_config)
     atexit.register(lambda: service.log("BubbaAI website process exit"))
     sg.require_port_free(service.port, "website service", service.host)
     server = sg.LocalHTTPServer((service.host, service.port), make_handler(service))

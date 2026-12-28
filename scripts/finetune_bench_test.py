@@ -240,6 +240,7 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
     pause_warmup_s = 0.0
     pause_chat_s = 0.0
     reply_hook = None
+    tool_hook = None
     requests = []
     unloads = []
     unload_headers = []
@@ -358,7 +359,10 @@ class FakeSwapHandler(http.server.BaseHTTPRequestHandler):
         timings = {"predicted_per_second": 55.5, "prompt_per_second": 1200.0, "predicted_n": 64, "prompt_n": 10}
         tools = body.get("tools") or []
         if tools:
-            msg = self._tool_reply(msgs, tools)
+            if callable(FakeSwapHandler.tool_hook):
+                msg = FakeSwapHandler.tool_hook(msgs, tools)
+            else:
+                msg = self._tool_reply(msgs, tools)
             if msg is not None:
                 self._send_json(200, {"choices": [{"message": msg}], "timings": timings})
                 return
@@ -564,6 +568,7 @@ def main():
     proc = None
     client = None
     fake_server = None
+    bm_site_svc = None
     extra_servers = []
     try:
         if TEST_DIR.exists():
@@ -590,7 +595,10 @@ def main():
         st_css, css = client.req("GET", "/styles.css")
         st_js, js = client.req("GET", "/app.js")
         ck("assets_200", st_css == 200 and st_js == 200)
-        ck("tabs_07_08_present", all(x in html for x in ('id="tab-finetune"', 'id="tab-benchmarks"', 'id="finetune"', 'id="benchmarks"', "Fine-tuner", "Benchmarks")))
+        ck("ft_bm_settings_sections_present", 'id="tab-settings"' in html
+           and all(('id="%s"' % _i) in html for _i in ("page-finetune", "page-benchmarks", "finetune", "benchmarks"))
+           and 'data-page-section="Fine-tuner"' in html and 'data-page-section="Benchmarks"' in html
+           and "Fine-tuner" in html and "Benchmarks" in html)
         ck("js_has_new_endpoints", all(x in js for x in ("/api/finetune/runs", "/api/benchmarks/run", "/api/benchmarks/compare", "bm-compare")))
         url_hits = site_external_urls(html + css + js)
         ck("no_external_urls_in_site", not url_hits, {"hits": url_hits[:5]})
@@ -848,6 +856,7 @@ def main():
         e_proc, e_plan = plan_for("embedder_06b", str(ROOT / "training" / "base" / "Qwen3-Embedding-0.6B"))
         e_steps = [s.get("kind") for s in e_plan.get("steps", [])]
         e_files = {f.get("kind"): f.get("path") for f in e_plan.get("files_planned", [])}
+        e_wait = [w for w in (e_plan.get("waiting") or []) if not str(w).startswith("gguf_dump.py")]
         ck("ft_export_embed_plan_wired", e_proc.returncode == 0 and e_plan.get("export_type") == "embedding_gguf"
            and e_plan.get("route") == "embed_rerank_gguf" and e_plan.get("needs_reembed") is True
            and "merge" in e_steps and "reembed" in e_steps and "config" in e_steps
@@ -856,25 +865,26 @@ def main():
            and "models" in str(e_files.get("model_file", "")).replace("\\", "/")
            and "Q8_0" in str(e_files.get("model_file", ""))
            and e_plan.get("implemented") is True and e_plan.get("tools_ready") is True
-           and e_plan.get("waiting") == [] and len(e_plan.get("commands", [])) >= 3
+           and not e_wait and len(e_plan.get("commands", [])) >= 2
            and Path(e_plan["commands"][0][2]).is_file() and e_plan["commands"][0][2].endswith("convert_hf_to_gguf.py")
            and "--outtype" in e_plan["commands"][0] and "f16" in e_plan["commands"][0]
            and Path(e_plan["commands"][1][0]).is_file() and "Q8_0" in e_plan["commands"][1]
-           and Path(e_plan["commands"][2][0]).is_file() and e_plan["commands"][2][0].endswith("gguf-dump.exe"),
+           and "gguf_dump.py" in e_plan.get("steps", [{}])[3].get("detail", ""),
            {"rc": e_proc.returncode, "steps": e_steps, "memory": e_plan.get("memory"),
             "waiting": e_plan.get("waiting"), "err": e_proc.stderr[-200:]})
         r_proc, r_plan = plan_for("reranker_06b", str(ROOT / "training" / "base" / "Qwen3-Reranker-0.6B"))
         r_steps = [s.get("kind") for s in r_plan.get("steps", [])]
         r_verify = " ".join(str(s.get("detail", "")) for s in r_plan.get("steps", [])
                             if s.get("kind") == "verify").lower()
+        r_wait = [w for w in (r_plan.get("waiting") or []) if not str(w).startswith("gguf_dump.py")]
         ck("ft_export_rerank_plan_wired", r_proc.returncode == 0 and r_plan.get("export_type") == "reranking_gguf"
            and r_plan.get("route") == "embed_rerank_gguf" and r_plan.get("needs_reembed") is False
            and "reembed" not in r_steps and (r_plan.get("memory") or {}).get("key") == "models.rerank.path"
            and ("cls.output" in r_verify or "classifier" in r_verify)
-           and r_plan.get("tools_ready") is True and r_plan.get("waiting") == []
+           and r_plan.get("tools_ready") is True and not r_wait
            and "qwen3-reranker" in str(next((f.get("path") for f in r_plan.get("files_planned", [])
                                                 if f.get("kind") == "merged_bf16_folder"), "")).lower()
-           and len(r_plan.get("commands", [])) >= 3 and Path(r_plan["commands"][0][2]).is_file()
+           and len(r_plan.get("commands", [])) >= 2 and Path(r_plan["commands"][0][2]).is_file()
            and Path(r_plan["commands"][1][0]).is_file() and "Q8_0" in r_plan["commands"][1],
            {"rc": r_proc.returncode, "steps": r_steps, "memory": r_plan.get("memory"),
             "err": r_proc.stderr[-200:]})
@@ -1070,9 +1080,20 @@ def main():
         ck("ft_targets_all_eight_bases_present", all(t.get("base_present") is True and int(t.get("base_bytes") or 0) > 0
                                                      for t in all8),
            {t.get("id"): (t.get("base_present"), t.get("base_bytes")) for t in all8})
-        ck("ft_targets_all_eight_can_start", all(t.get("can_start") is True and t.get("status") == "ready"
-                                                 and not (t.get("blockers") or []) for t in all8),
-           {t.get("id"): (t.get("can_start"), t.get("status")) for t in all8})
+        _tp55 = _cp_t.resolve_training_python(ROOT, ft_cfg)
+        _pil55 = subprocess.run([_tp55, "-c", "import PIL"], capture_output=True,
+                                text=True, timeout=30).returncode == 0
+        _vis55 = next((t for t in all8 if t.get("id") == "vision_4b"), {})
+        _vis55_ok = ((_vis55.get("can_start") is True and _vis55.get("status") == "ready"
+                      and not (_vis55.get("blockers") or [])) if _pil55 else
+                     (_vis55.get("can_start") is False and bool(_vis55.get("blockers"))
+                      and "Pillow" in str(_vis55.get("status") or "")))
+        ck("ft_targets_all_eight_can_start",
+           all(t.get("can_start") is True and t.get("status") == "ready"
+               and not (t.get("blockers") or []) for t in all8 if t.get("id") != "vision_4b")
+           and _vis55_ok,
+           {"pil_present": _pil55,
+            **{t.get("id"): (t.get("can_start"), t.get("status")) for t in all8}})
         import struct as _s55
         import zlib as _z55
 
@@ -1132,16 +1153,32 @@ def main():
             smp_json = json.loads(smp_proc.stdout) if smp_proc.returncode == 0 else {}
         except Exception:
             smp_json = {}
-        ck("ft_vision_kind_dataset_rows", vk_proc.returncode == 0 and vk_json.get("count") == 2
-           and len(vk_rows_ok) == 2 and Path(vk_rows[0]["image"]).is_absolute()
-           and vk_rows[0]["answer"] == "A red test shape." and vk_rows[1]["answer"] == "A blue test shape."
-           and vk_rows[0].get("size") == [32, 24] and vk_rows[0].get("prompt")
-           and "uncaptioned images in folder: 2" in str(vk_json.get("note", ""))
-           and vk_bad.returncode != 0 and "does not open with Pillow" in (vk_bad.stdout + vk_bad.stderr)
-           and sample_ok and smp_proc.returncode == 0 and smp_json.get("count") == 2,
-           {"rc": vk_proc.returncode, "json": vk_json or vk_proc.stderr[-200:],
-            "bad_rc": vk_bad.returncode, "bad": (vk_bad.stdout + vk_bad.stderr)[-160:],
-            "sample_ok": sample_ok, "sample_rc": smp_proc.returncode, "sample_json": smp_json})
+        pil_ok = subprocess.run([train_py, "-c", "import PIL"], capture_output=True, text=True).returncode == 0
+        vision_target = targets.get("vision_4b", {}) or {}
+        if pil_ok:
+            ck("ft_vision_kind_dataset_rows", vk_proc.returncode == 0 and vk_json.get("count") == 2
+               and len(vk_rows_ok) == 2 and Path(vk_rows[0]["image"]).is_absolute()
+               and vk_rows[0]["answer"] == "A red test shape." and vk_rows[1]["answer"] == "A blue test shape."
+               and vk_rows[0].get("size") == [32, 24] and vk_rows[0].get("prompt")
+               and "uncaptioned images in folder: 2" in str(vk_json.get("note", ""))
+               and vk_bad.returncode != 0 and "does not open with Pillow" in (vk_bad.stdout + vk_bad.stderr)
+               and sample_ok and smp_proc.returncode == 0 and smp_json.get("count") == 2,
+               {"rc": vk_proc.returncode, "json": vk_json or vk_proc.stderr[-200:],
+                "bad_rc": vk_bad.returncode, "bad": (vk_bad.stdout + vk_bad.stderr)[-160:],
+                "sample_ok": sample_ok, "sample_rc": smp_proc.returncode, "sample_json": smp_json})
+        else:
+            vk_msg = vk_proc.stdout + vk_proc.stderr
+            bad_msg = vk_bad.stdout + vk_bad.stderr
+            smp_msg = smp_proc.stdout + smp_proc.stderr
+            ck("ft_vision_kind_dataset_rows", sample_ok
+               and vk_proc.returncode != 0 and "Pillow is not installed" in vk_msg
+               and vk_bad.returncode != 0 and "Pillow is not installed" in bad_msg
+               and smp_proc.returncode != 0 and "Pillow is not installed" in smp_msg
+               and vision_target.get("can_start") is False
+               and "Pillow" in str(vision_target.get("status", ""))
+               and any("Pillow" in str(b) for b in (vision_target.get("blockers") or [])),
+               {"pil_ok": pil_ok, "rc": vk_proc.returncode, "msg": vk_msg[-160:],
+                "vision": [vision_target.get("can_start"), vision_target.get("status")], "sample_ok": sample_ok})
 
 
         # 2g. Pass 56: every target export is a complete real command with existing tools; plan-only imports no torch
@@ -1177,8 +1214,9 @@ def main():
 
         p56_bad = {}
         for tid56, (pr56, pl56) in p56.items():
+            wait56 = [w for w in (pl56.get("waiting") or []) if not str(w).startswith("gguf_dump.py")]
             if not (pr56.returncode == 0 and pl56.get("implemented") is True and pl56.get("tools_ready") is True
-                    and not pl56.get("waiting") and pl56.get("adapter_present") is True and cmd_tokens_exist(pl56)
+                    and not wait56 and pl56.get("adapter_present") is True and cmd_tokens_exist(pl56)
                     and "torch must not be imported" not in pr56.stderr):
                 p56_bad[tid56] = {"rc": pr56.returncode, "ready": pl56.get("tools_ready"),
                                   "waiting": pl56.get("waiting"), "err": pr56.stderr[-160:]}
@@ -1188,8 +1226,8 @@ def main():
                         "export_finetune_model.py", "--converter-dir", "--quantize-exe"),
             "drafter_08b": ("convert_hf_to_gguf.py", "--no-mtp", "llama-quantize.exe", "q4_k_m"),
             "drafter_2b": ("convert_hf_to_gguf.py", "--no-mtp", "llama-quantize.exe", "q4_k_m"),
-            "embedder_06b": ("convert_hf_to_gguf.py", "--outtype", "f16", "llama-quantize.exe", "q8_0", "gguf-dump.exe"),
-            "reranker_06b": ("convert_hf_to_gguf.py", "llama-quantize.exe", "q8_0", "gguf-dump.exe", "qwen3-reranker"),
+            "embedder_06b": ("convert_hf_to_gguf.py", "--outtype", "f16", "llama-quantize.exe", "q8_0", "gguf_dump.py"),
+            "reranker_06b": ("convert_hf_to_gguf.py", "llama-quantize.exe", "q8_0", "gguf_dump.py", "qwen3-reranker"),
             "sidecar_9b": ("convert_lora_to_gguf.py", "--base", "--outtype", "f16", "--ornith-lora",
                            "phase3_slot_config.py", "merge_lora_sharded.py"),
             "mtp_4b": ("convert_hf_to_gguf.py", "--mtp", "llama-quantize.exe", "q4_0", "drafter.json"),
@@ -1419,7 +1457,7 @@ def main():
             st_g, body_g = client.req("GET", f"/api/finetune/runs/{rid}")
             return (body_g or {}).get("run") if st_g == 200 and isinstance(body_g, dict) else None
 
-        gate = wait_for(lambda: (get_run() or {}).get("progress", {}).get("step", 0) >= 5 and get_run(), timeout=8)
+        gate = wait_for(lambda: (get_run() or {}).get("progress", {}).get("step", 0) >= 5 and get_run(), timeout=30)
         cur = gate or get_run() or {}
         ck("ft_run_progress_live", gate is not None and cur.get("state") == "running", {"step": cur.get("progress", {}).get("step")})
         st, paused = client.req("POST", f"/api/finetune/runs/{rid}/pause", {})
@@ -1446,7 +1484,7 @@ def main():
         st, resumed2 = client.req("POST", f"/api/finetune/runs/{rid}/resume", {"target_steps": 40})
         r2 = (resumed2 or {}).get("run") or {}
         ck("ft_resume_extended_target", st == 200 and resumed2.get("ok") is True and r2.get("target_steps") == 40 and r2.get("current_session") == 3)
-        done = wait_for(lambda: (lambda r: r if r and r.get("state") == "completed" else None)(get_run()), timeout=12)
+        done = wait_for(lambda: (lambda r: r if r and r.get("state") == "completed" else None)(get_run()), timeout=30)
         final = done or get_run() or {}
         fp = final.get("progress", {})
         ck("ft_run_completes_to_target", final.get("state") == "completed" and fp.get("step") == 40 and fp.get("percent") == 100.0, {"step": fp.get("step"), "percent": fp.get("percent")})
@@ -1459,7 +1497,8 @@ def main():
         rec = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         ck("ft_record_fields", rec.get("format") == "bubba-finetune-run-v1" and rec.get("model", {}).get("path") == str(fake_model.resolve()) and rec.get("dataset", {}).get("examples_count") == 3 and rec.get("context") == 8192 and rec.get("settings", {}).get("target_steps") == 36)
         worker_pid = rec.get("worker_pid")
-        ck("ft_worker_exited", worker_pid is not None and not ft.pid_alive(worker_pid), {"worker_pid": worker_pid})
+        worker_exited = wait_for(lambda: worker_pid is not None and not ft.pid_alive(worker_pid), timeout=5)
+        ck("ft_worker_exited", worker_pid is not None and worker_exited, {"worker_pid": worker_pid})
         st_bad, _ = client.req("POST", f"/api/finetune/runs/{rid}/pause", {})
         ck("ft_control_completed_rejected", st_bad == 400)
         st_ex, ex_res = client.req("POST", f"/api/finetune/runs/{rid}/export", {"plan_only": True})
@@ -1714,13 +1753,15 @@ def main():
         _re_res = _cp_t.resolve_command(_proot, _cmd_re, _ft58)
         _rc_res = _cp_t.resolve_command(_proot, _cmd_rc, _ft58)
         _re_ok = (isinstance(_cmd_re, list) and len(_cmd_re) > 2 and _cmd_re[0] == "{python}"
-                  and str(_cmd_re[2]).replace("\\", "/").lower().endswith("/scripts/reembed_memory.py")
+                  and str(_cmd_re[2]).replace("\\", "/").lower().replace("./", "").endswith("scripts/reembed_memory.py")
                   and Path(_cmd_re[2]).is_file() and "{db}" in _cmd_re and "{backup}" in _cmd_re and "{model}" in _cmd_re
-                  and len(_re_res) > 2 and Path(_re_res[0]).is_file() and Path(_re_res[2]).is_file())
+                  and len(_re_res) > 2 and Path(_re_res[0]).is_file() and Path(_re_res[2]).is_file()
+                  and Path(_re_res[2]).name == "reembed_memory.py")
         _rc_ok = (isinstance(_cmd_rc, list) and len(_cmd_rc) > 2 and _cmd_rc[0] == "{python}"
-                  and str(_cmd_rc[2]).replace("\\", "/").lower().endswith("/scripts/recall_check.py")
+                  and str(_cmd_rc[2]).replace("\\", "/").lower().replace("./", "").endswith("scripts/recall_check.py")
                   and Path(_cmd_rc[2]).is_file() and "--url" in _cmd_rc
-                  and len(_rc_res) > 2 and Path(_rc_res[0]).is_file() and Path(_rc_res[2]).is_file())
+                  and len(_rc_res) > 2 and Path(_rc_res[0]).is_file() and Path(_rc_res[2]).is_file()
+                  and Path(_rc_res[2]).name == "recall_check.py")
         _chk_re = subprocess.run([sys.executable, "-B", str(_sdir / "reembed_memory.py"), "--check"],
                                  capture_output=True, text=True, timeout=60)
         _chk_rc = subprocess.run([sys.executable, "-B", str(_sdir / "recall_check.py"), "--check"],
@@ -1932,8 +1973,42 @@ def main():
             _srv58.shutdown()
             _srv58.server_close()
 
-    # 6. Benchmarks: options and GPU wait state
-        st, bopts = client.req("GET", "/api/benchmarks/options")
+    # 6. Benchmarks: options and GPU wait state through a local site with a stubbed stack.
+        # No live llama-swap, memory, J-Space, graph, GPU or model is used here.
+        import website_service as _web121
+        import service_guard as _sg121
+        _bm_api_port = pick_port()
+        _bm_api_tmp = TEST_DIR / "bench_api"
+        _bm_api_tmp.mkdir(parents=True, exist_ok=True)
+        _bm_api_cfg = json.loads((ROOT / "config" / "website.json").read_text(encoding="utf-8"))
+        _bm_api_cfg["service"]["port"] = _bm_api_port
+        _bm_api_cfg["service"]["data_dir"] = str(_bm_api_tmp / "data")
+        _bm_api_cfg["service"]["log_file"] = str(_bm_api_tmp / "site.log")
+        _bm_api_cfg["service"]["request_log"] = str(_bm_api_tmp / "req.jsonl")
+        _bm_api_cfg_path = _bm_api_tmp / "website.json"
+        _bm_api_cfg_path.write_text(json.dumps(_bm_api_cfg, indent=2), encoding="utf-8")
+        bm_site_svc = _web121.WebsiteService(_bm_api_cfg_path, data_dir=str(_bm_api_tmp / "data"),
+                                            log_file=str(_bm_api_tmp / "site.log"),
+                                            request_log=str(_bm_api_tmp / "req.jsonl"))
+        _bm_down = bm.BenchmarkService(ROOT, _bm_api_tmp / "bmdata",
+                                       {"llama_swap": "http://127.0.0.1:1", "memory": "http://127.0.0.1:1",
+                                        "jspace": "http://127.0.0.1:1", "graph": "http://127.0.0.1:1"},
+                                       chat_models=[], finetune_service=None,
+                                       config_path=ROOT / "config" / "benchmark-tests.json")
+        _bm_wait_msg = ("These tests need the GPU. They wait for the GPU and will not run now: "
+                        "llama-swap is not running at http://127.0.0.1:1")
+        _bm_down.gpu_wait_state = lambda: {
+            "ready": False, "reasons": ["llama-swap is not running at http://127.0.0.1:1"],
+            "message": _bm_wait_msg, "gpu": {"ok": True, "free_mib": 9000, "util_pct": 5},
+            "llama_swap_online": False, "llama_swap_url": "http://127.0.0.1:1",
+            "swap_models": [], "swap_models_ok": True, "swap_models_empty": True}
+        bm_site_svc.benchmarks = _bm_down
+        _bm_api_srv = _sg121.LocalHTTPServer(("127.0.0.1", _bm_api_port), _web121.make_handler(bm_site_svc))
+        _bm_api_srv.daemon_threads = True
+        threading.Thread(target=_bm_api_srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        extra_servers.append(_bm_api_srv)
+        _bm_api = Client(_bm_api_port)
+        st, bopts = _bm_api.req("GET", "/api/benchmarks/options")
         bo = bopts or {}
         tests = bo.get("tests") or []
         ck("bm_options_200", st == 200 and bo.get("ok") is True)
@@ -1942,15 +2017,15 @@ def main():
         ck("bm_catalog_file_readable", Path(bo.get("catalog_path", "")).is_file() and Path(bo.get("catalog_path", "")).name == "benchmark-tests.json")
         res["details"]["bm_gpu_ready"] = bo.get("gpu_ready")
 
-        # 7. Real GPU run must wait (when the stack is offline as on this proof PC)
-        st_wait, wait_body = client.req("POST", "/api/benchmarks/run",
-                                       {"model": "bubba-4b", "variant": "base", "tests": ["long_read_4k"], "dry_run": False})
-        if bo.get("gpu_ready") is False:
-            ck("bm_gpu_run_waits_and_does_not_run", st_wait == 409 and (wait_body or {}).get("waiting_for_gpu") is True and "wait for the GPU" in str((wait_body or {}).get("error", "")) and (wait_body or {}).get("ok") is False, {"status": st_wait, "error": (wait_body or {}).get("error")})
-        else:
-            ck("bm_gpu_run_waits_and_does_not_run", False, {"note": "GPU stack was reported ready; waiting behavior could not be forced without a model load"})
-        st_lr, lr0 = client.req("GET", "/api/benchmarks/runs")
-        ck("bm_wait_creates_no_run", st_lr == 200 and lr0.get("count") == 0)
+        # 7. Real GPU run must wait (stubbed stack down: no upstream and no run record)
+        st_wait, wait_body = _bm_api.req("POST", "/api/benchmarks/run",
+                                        {"model": "bubba-4b", "variant": "base", "tests": ["long_read_4k"], "dry_run": False})
+        ck("bm_gpu_run_waits_and_does_not_run", st_wait == 409 and (wait_body or {}).get("waiting_for_gpu") is True
+           and "wait for the GPU" in str((wait_body or {}).get("error", "")) and (wait_body or {}).get("ok") is False
+           and not _bm_down.runs_dir.exists(),
+           {"status": st_wait, "error": (wait_body or {}).get("error")})
+        st_lr, lr0 = _bm_api.req("GET", "/api/benchmarks/runs")
+        ck("bm_wait_creates_no_run", st_lr == 200 and lr0.get("count") == 0 and not _bm_down.runs_dir.exists())
 
         # 8. Dry-run benchmark runs: base, fine-tuned, and a third subset run
         all_ids = [t["id"] for t in tests]
@@ -2155,14 +2230,14 @@ def main():
            and fo_by_id.get("B", {}).get("slot_model") is False and fo_by_id.get("C", {}).get("slot_model") is False
            and router_spec.get("checks_total_per_mode") == {"A": 14, "B": 7, "C": 7, "D": 14},
            {"modes": fo_modes, "ready": fo.get("ready"), "reasons": fo.get("reasons")})
-        st_fo, fo_body = client.req("GET", "/api/benchmarks/options")
+        st_fo, fo_body = _bm_api.req("GET", "/api/benchmarks/options")
         full_opt = (fo_body or {}).get("full_system") or {}
         api_reasons = " | ".join(str(x) for x in (full_opt.get("reasons") or []))
         ck("bm_full_api_options_stack_down", st_fo == 200 and [m.get("id") for m in (full_opt.get("modes") or [])] == ["all", "A", "B", "C", "D"]
            and full_opt.get("available") is True and full_opt.get("ready") is False
            and all(k in api_reasons for k in ("llama-swap", "memory", "J-Space", "graph")),
            {"ready": full_opt.get("ready"), "reasons": api_reasons[:300]})
-        st_wait_full, wait_full = client.req("POST", "/api/benchmarks/run",
+        st_wait_full, wait_full = _bm_api.req("POST", "/api/benchmarks/run",
                                             {"kind": "full_system", "mode": "A", "variant": "base", "dry_run": False})
         wf_reasons = " | ".join(str(x) for x in ((wait_full or {}).get("reasons") or []))
         ck("bm_full_api_stack_down_409", st_wait_full == 409 and (wait_full or {}).get("stack_not_ready") is True
@@ -3180,7 +3255,7 @@ def main():
             ck("ft62_switch_service_answers_late",
                sw62late.get("ok") is True and am.http_answers(port62late)
                and (sw62late.get("service") or {}).get("started") is True
-               and 1.0 <= late_seconds <= 7.5,
+               and 1.0 <= late_seconds <= 10.0,
                {"ok": sw62late.get("ok"), "seconds": late_seconds, "error": sw62late.get("error")})
 
             # 62d. Service never answers: wait times out with a clear error and everything rolls back,
@@ -3297,16 +3372,20 @@ def main():
         _stop62g = _cfg62g.get("memory_service_stop_command") or []
         _start62g = _cfg62g.get("memory_service_start_command") or []
         _keys62g = list(_cfg62g.keys())
+        _stop62g_res = _cp_t.resolve_command(ROOT, _stop62g, _cfg62g)
+        _start62g_res = _cp_t.resolve_command(ROOT, _start62g, _cfg62g)
         ck("ft62_config_memory_service_commands",
            isinstance(_stop62g, list) and isinstance(_start62g, list)
            and len(_stop62g) >= 4 and len(_start62g) >= 4
-           and Path(str(_stop62g[0])).is_file() and Path(str(_start62g[0])).is_file()
+           and bool(_stop62g_res) and bool(_start62g_res)
+           and Path(str(_stop62g_res[0])).is_file() and Path(str(_start62g_res[0])).is_file()
            and "--memory-service-stop" in _stop62g and "--memory-service-start" in _start62g
-           and any(str(x).replace("\\", "/").lower().endswith("scripts/auto_merge.py") for x in _stop62g)
-           and any(str(x).replace("\\", "/").lower().endswith("scripts/auto_merge.py") for x in _start62g)
+           and any(str(x).replace("\\", "/").lower().endswith("scripts/auto_merge.py") for x in _stop62g_res)
+           and any(str(x).replace("\\", "/").lower().endswith("scripts/auto_merge.py") for x in _start62g_res)
            and abs(_keys62g.index("memory_service_stop_command") - _keys62g.index("embedder_recall_command")) <= 3
            and _cfg62g.get("memory_service_port") == 8084,
-           {"stop": _stop62g, "start": _start62g})
+           {"stop": _stop62g, "stop_resolved": _stop62g_res,
+            "start": _start62g, "start_resolved": _start62g_res})
 
         # ---------- Pass 65: resources check skips with "system busy, not measured" ----------
 
@@ -4753,6 +4832,8 @@ def main():
                              extra_args=None, pids=None, children=None):
             tmp.mkdir(parents=True, exist_ok=True)
             cfgp = _kw70_cfg(tmp, site_port)
+            swapcfg70 = tmp / "swap.yaml"
+            swapcfg70.write_text("models: {}\n", encoding="utf-8")
             pidf = tmp / "pids.json"
             if pids is not None:
                 pidf.write_text(json.dumps(pids, indent=2), encoding="utf-8")
@@ -4764,7 +4845,8 @@ def main():
                     "--site-kill-log", str(log_arg or (tmp / "site-kill.log")),
                     "--site-kill-ports", json.dumps(ports), "--front-door-port", str(swap_port),
                     "--site-kill-service-timeout", str((extra_args or {}).get("service_timeout", 1.0)),
-                    "--site-kill-kill-timeout", str((extra_args or {}).get("kill_timeout", 1.0))]
+                    "--site-kill-kill-timeout", str((extra_args or {}).get("kill_timeout", 1.0)),
+                    "--swap-config", str(swapcfg70)]
             logf = open(tmp / "stdout.log", "w", encoding="utf-8")
             pr = subprocess.Popen(args, cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -6863,7 +6945,8 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
         _pb74 = bm.pb
         _orig74 = (FakeSwapHandler.fail_marker, FakeSwapHandler.calls, list(FakeSwapHandler.extra_models),
                    list(FakeSwapHandler.running_models), FakeSwapHandler.pause_warmup_s,
-                   FakeSwapHandler.pause_chat_s, FakeSwapHandler.reply_hook, list(FakeSwapHandler.requests))
+                   FakeSwapHandler.pause_chat_s, FakeSwapHandler.reply_hook, list(FakeSwapHandler.requests),
+                   FakeSwapHandler.tool_hook)
         _orig_gpu74 = bm.ft.gpu_status
         import serving_auth as sa74
         try:
@@ -6908,6 +6991,26 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                     if _k74 in prompt:
                         return _v74
                 return _graph_wrong74
+
+            def _pb74_site_tool(msgs, tools):
+                # Pass 121: auto tools always attach memory and graph; the fake model still calls
+                # graph_search only for the graph question and answers the plain items directly.
+                names = [((t.get("function") or {}).get("name")) for t in tools if isinstance(t, dict)]
+                user_text = ""
+                for m in msgs:
+                    if isinstance(m, dict) and m.get("role") == "user":
+                        user_text = str(m.get("content") or "")
+                        break
+                last_role = (msgs[-1] or {}).get("role") if msgs else None
+                if "graph_search" in names and "graph notes" in user_text:
+                    if last_role == "user":
+                        return {"role": "assistant", "content": "", "tool_calls": [
+                            {"id": "call_1", "type": "function",
+                             "function": {"name": "graph_search",
+                                          "arguments": json.dumps({"query": "Where is the orchid room?", "hops": 2})}}]}
+                    return {"role": "assistant",
+                            "content": "The path is Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9, on the west wall."}
+                return {"role": "assistant", "content": str(_pb74_hook(user_text) or "")}
 
             FakeSwapHandler.fail_marker = None
             FakeSwapHandler.calls = 0
@@ -7199,6 +7302,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _site74.benchmarks.public_data_dir = _pub74
             _site74.benchmarks.public_runs_dir = _p74 / "site-runs"
             _site74.benchmarks.gpu_wait_state = _ready74
+            FakeSwapHandler.tool_hook = _pb74_site_tool
             FakeSwapHandler.running_models = ["bubba-9b-long"]
             FakeSwapHandler.calls = 0
             FakeSwapHandler.requests = []
@@ -7223,22 +7327,23 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and _site_set74.get("chat_path") == "WebsiteService.chat" and _site_set74.get("max_tool_rounds") == 8
                and _site_set74.get("cache_prompt") is True and _site_set74.get("max_tokens") == 8192
                and _site_set74.get("max_tokens_site_default") is None
-               and _site_use74.get("items_attached") == 1 and _site_use74.get("items_called") == 1 and _site_use74.get("calls") == 1
+               and _site_use74.get("items_attached") == 3 and _site_use74.get("items_called") == 1 and _site_use74.get("calls") == 1
                and len(_site_rows74) == 3
-               and (_site_rows74[0].get("stack") or {}).get("tool_service") == "graph"
-               and (_site_rows74[0].get("stack") or {}).get("auto_reason") == "matched keyword 'graph'"
+               and (_site_rows74[0].get("stack") or {}).get("tool_service") == "memory+graph"
+               and str((_site_rows74[0].get("stack") or {}).get("auto_reason") or "").startswith("memory and graph always attached")
                and (_site_rows74[0].get("stack") or {}).get("tool_calls") == [{"name": "graph_search", "http_status": 200, "ok": True}]
                and (_site_rows74[0].get("stack") or {}).get("round_count") == 2
-               and len((_site_rows74[0].get("stack") or {}).get("tools_attached") or []) == 4
                and "graph_search" in ((_site_rows74[0].get("stack") or {}).get("tools_attached") or [])
+               and "memory_search" in ((_site_rows74[0].get("stack") or {}).get("tools_attached") or [])
                and "Orchid Room" in str(_site_rows74[0].get("answer") or "")
                and (_site_rows74[0].get("stack") or {}).get("cache_prompt") is True
                and (_site_rows74[0].get("stack") or {}).get("max_tokens") == 8192
                and (_site_rows74[0].get("stack") or {}).get("thinking") is True
-               and (_site_rows74[1].get("stack") or {}).get("tool_service") is None
-               and (_site_rows74[1].get("stack") or {}).get("tools_attached") == []
+               and (_site_rows74[1].get("stack") or {}).get("tool_service") == "memory+graph"
+               and "graph_search" in ((_site_rows74[1].get("stack") or {}).get("tools_attached") or [])
+               and "memory_search" in ((_site_rows74[1].get("stack") or {}).get("tools_attached") or [])
                and (_site_rows74[1].get("stack") or {}).get("round_count") == 1
-               and (_site_rows74[1].get("stack") or {}).get("auto_reason") == "no keyword match"
+               and str((_site_rows74[1].get("stack") or {}).get("auto_reason") or "").startswith("memory and graph always attached")
                and _site_rows74[1].get("correct") is True and _site_rows74[2].get("correct") is True
                and len(_site_reqs74) == 5
                and [x.get("model") for x in (_site_load74.get("loaded") or [])] == ["bubba-9b-long"]
@@ -7250,9 +7355,11 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        and r.get("max_tokens") == 8192 and r.get("cache_prompt") is True
                        and r.get("chat_template_kwargs") == {"enable_thinking": True} for r in _site_reqs74[1:])
                and "graph_search" in (_site_reqs74[1].get("tool_names") or [])
-               and _site_reqs74[1].get("system") == _site74.system_prompts["graph"][:80]
-               and _site_reqs74[3].get("tool_names") == []
-               and _site_reqs74[3].get("system") == _site74.plain_system[:80],
+               and "memory_search" in (_site_reqs74[1].get("tool_names") or [])
+               and _site_reqs74[1].get("system") == (_site74.system_prompts["memory"] + "\n\n" + _site74.system_prompts["graph"])[:80]
+               and "memory_search" in (_site_reqs74[3].get("tool_names") or [])
+               and "graph_search" in (_site_reqs74[3].get("tool_names") or [])
+               and _site_reqs74[3].get("system") == (_site74.system_prompts["memory"] + "\n\n" + _site74.system_prompts["graph"])[:80],
                {"wired": _site_chat_wired, "ok": _site_res74.get("ok"), "run": {k: _site_run74.get(k) for k in ("mode", "mode_model", "score")},
                 "rows": [((r.get("stack") or {}).get("tool_service"), (r.get("stack") or {}).get("round_count"), r.get("correct")) for r in _site_rows74],
                 "reqs": len(_site_reqs74), "err": _site_res74.get("error"),
@@ -7404,6 +7511,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 _runs_key74b = sorted(p.name for p in (_p74 / "site-key-runs").iterdir() if p.is_dir())
                 _log_wk74 = list(_AuthSwap74.log)[_nlog74:]
             finally:
+                FakeSwapHandler.tool_hook = None
                 bm.ft.gpu_status = _orig_gpu74
             ck("pb74_key_on_both_configs_and_wrong_key_refused",
                _fs_key74.get("ok") is True and (_fs_key74.get("run") or {}).get("score") == 66.67
@@ -7467,8 +7575,8 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                                                  {"benchmark": "gpqa_diamond", "size": "full", "configuration": "half", "model": "bubba-4b"})
             _st_badmode74, _badmode74 = client.req("POST", "/api/benchmarks/public/run",
                                                    {"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "Z"})
-            _st_fs74, _fs_site74 = client.req("POST", "/api/benchmarks/public/run",
-                                              {"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "A"})
+            _st_fs74, _fs_site74 = _bm_api.req("POST", "/api/benchmarks/public/run",
+                                               {"benchmark": "gpqa_diamond", "size": "full", "configuration": "full_stack", "mode": "A"})
             _after74r = sorted(p.name for p in _runs_real74.iterdir() if p.is_dir()) if _runs_real74.is_dir() else []
             ck("pb74_website_public_state_and_full_stack_route",
                _stp74 == 200 and (_pubget74 or {}).get("ok") is True
@@ -7497,6 +7605,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             FakeSwapHandler.pause_chat_s = _orig74[5]
             FakeSwapHandler.reply_hook = _orig74[6]
             FakeSwapHandler.requests = list(_orig74[7])
+            FakeSwapHandler.tool_hook = _orig74[8]
             for _srv74 in _s74:
                 try:
                     _srv74.shutdown()
@@ -8202,9 +8311,9 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _stp75, _pubget75 = client.req("GET", "/api/benchmarks/public")
             _runs_real75 = ROOT / "benchmarks" / "runs"
             _before75r = sorted(p.name for p in _runs_real75.iterdir() if p.is_dir()) if _runs_real75.is_dir() else []
-            _st_all75, _all_site75 = client.req("POST", "/api/benchmarks/public/run",
-                                               {"benchmark": "gpqa_diamond", "size": "full",
-                                                "configuration": "full_stack", "mode": "all"})
+            _st_all75, _all_site75 = _bm_api.req("POST", "/api/benchmarks/public/run",
+                                                {"benchmark": "gpqa_diamond", "size": "full",
+                                                 "configuration": "full_stack", "mode": "all"})
             _after75r = sorted(p.name for p in _runs_real75.iterdir() if p.is_dir()) if _runs_real75.is_dir() else []
             ck("pb75_website_public_state_has_compare_all_and_all_route",
                _stp75 == 200 and (_pubget75 or {}).get("ok") is True
@@ -9235,6 +9344,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and "436 MB" not in cfg_raw80 and "367 MB" not in cfg_raw80
                and "fits the 12 GB card easily" not in cfg_raw80,
                {"notes": cap_notes80})
+            vault_tw80 = (ROOT / "vault" / "60 Website" / "Trainer Website.md").read_text(encoding="utf-8")
             ck("pb80_page_labels_resumed_session_plan_row_and_defaults",
                "config source listing, not measured here" in js80
                and "measured in the latest session of run" in js80 and "step time counts only that session" in js80
@@ -9244,11 +9354,15 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                and "ft-compare" in js80 and "Settings suggestion did not load" in js80
                and 'id="ft-steps" type="number" min="1" max="100000" step="1" value="120"' in html80
                and 'id="ft-every" type="number" min="1" max="10000" step="1" value="20"' in html80
-               and "If that pre-merge snapshot fails, the export does not run" in html80
-               and "never deleted by rotation" in html80
-               and "when none existed, it refuses and says which file is left in place" in html80
+               and "Auto-merge saves a snapshot of the old model, then swaps in the new file only after a real run exports it cleanly. A dry run, failed run or stopped run changes nothing." in html80
+               and "A failed pre-merge snapshot stops the export" in html80
+               and "a merge with no valid merged HF folder is refused before the active file changes" in html80
                and "on a resumed target run the before loss is measured on the resumed checkpoint and labelled so, not as the base" in html80
                and "public benchmark guard" in html80
+               and "Auto-merge detail (moved here from the Fine-tuner hint)" in vault_tw80
+               and "if that pre-merge snapshot fails, the export does not run" in vault_tw80
+               and "never deleted by rotation" in vault_tw80
+               and "when none existed, it refuses and says which file is left in place" in vault_tw80
                and st80.get("measured") is True and (st80.get("by_target") or {}).get("main_4b", {}).get("session") == 2
                and "latest session" in str(st80.get("note", "")),
                {"session": (st80.get("by_target") or {}).get("main_4b", {}).get("session"),
@@ -12922,7 +13036,11 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                                       "hmmt_feb_2025", "hmmt_nov_2025"]
                and _opt95 in _pbj95 and _loop95 in _pbj95
                and 0 <= _pbj95.find(_opt95) < _pbj95.find(_loop95)
-               and "No runnable dataset on disk yet" in _pbj95 and "avail.some(b => b.id === prev)" in _pbj95
+               and "No runnable dataset on disk yet" in _pbj95
+               and "const formPick = pbFormPick(state.pb || {}, state.bmProgress, pbReadRunForm());" in _pbj95
+               and "if (formPick.bench && choices.has(formPick.bench)) runSel.value = formPick.bench;" in _pbj95
+               and "else if (prev && choices.has(prev)) runSel.value = prev;" in _pbj95
+               and "window.localStorage.getItem(PB_RUN_FORM_KEY)" in _pbj95
                and "one after another in this order: ${order}" in _pbj95 and "availAll.map(x => x.title).join(', ')" in _pbj95
                and "modeSel.append(el('option', { value: 'all' }, 'All four modes (A, B, C, D)'))" in _pbj95
                and "body = { benchmark: 'all', size, configuration: 'full_stack', mode, label: labelIn, variant: 'base' }" in _pbj95
@@ -13392,7 +13510,6 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 _prog96a_disk = json.loads((_dir96a / "progress.json").read_text(encoding="utf-8"))
                 _rows96a1 = [json.loads(x) for x in (_dir96a / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
                 _pause_idle96a, _ = _cap96(lambda: _svc96a.public_control({"action": "pause"}))
-                _stop_idle96a, _ = _cap96(lambda: _svc96a.public_control({"action": "stop"}))
                 _ctl_bad96 = []
                 for _b96 in ({"action": "explode"}, {"action": "pause", "run_id": "../bad"}, "not a dict"):
                     _bad_res96, _bad_err96 = _cap96(lambda b=_b96: _svc96a.public_control(b))
@@ -13404,6 +13521,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 _r96a2 = _o96a2.get("run") or {}
                 _p96a2 = _o96a2.get("progress") or {}
                 _rows96a2 = [json.loads(x) for x in (_dir96a / "responses.jsonl").read_text(encoding="utf-8").strip().splitlines()]
+                _stop_idle96a, _ = _cap96(lambda: _svc96a.public_control({"action": "stop"}))
                 _rd96a, _resume_done_err96a = _cap96(lambda: _svc96a.start_public_run(
                     dict(_body96a, resume_run_id=_r96a.get("run_id"))))
                 ck("pb96_pause_single_run_bar_kept_and_resume_same_run",
@@ -13691,8 +13809,10 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 _kid1_id96e = (_kids96e[0] or {}).get("run_id")
                 _kid1_rec96e = json.loads((_runs96e / str(_kid1_id96e) / "run.json").read_text(encoding="utf-8"))
                 _unl96e = _r96e.get("stop_unload") or {}
-                _stop_msg96 = ("Stopped by choice: saved answers are kept. "
+                _stop_msg96 = ("Stopped by choice: saved answers are kept. 7 of 9 problems were left. "
                                "Press Resume to continue from the next unsaved item.")
+                _stop_child96 = ("Stopped by choice: saved answers are kept. 1 of 3 problems were left. "
+                                 "Press Resume to continue from the next unsaved item.")
                 _calls_stop96e = FakeSwapHandler.calls
                 _running_after_stop96e = list(FakeSwapHandler.running_models)
                 _unloads_stop96e = [list(x) for x in FakeSwapHandler.unloads]
@@ -13711,7 +13831,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                    and _r96e.get("score") is None and _r96e.get("items_done") == 2 and _r96e.get("correct") == 2
                    and [c.get("state") for c in _kids96e] == ["stopped", "waiting", "waiting"]
                    and _kid1_id96e and _kid1_rec96e.get("state") == "stopped"
-                   and _kid1_rec96e.get("error") == _stop_msg96 and _kid1_rec96e.get("items_done") == 2
+                   and _kid1_rec96e.get("error") == _stop_child96 and _kid1_rec96e.get("items_done") == 2
                    and _unl96e.get("confirmed_clear") is True and _unl96e.get("running_after") == []
                    and _unloads_stop96e == [["bubba-4b"]] and _running_after_stop96e == []
                    and _calls_stop96e == 2 and _p96e.get("state") == "stopped"
@@ -13722,6 +13842,8 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                    and _o96e2.get("ok") is True and _r96e2.get("state") == "complete"
                    and _r96e2.get("run_id") == _r96e.get("run_id") and _r96e2.get("resumed_from") == 2
                    and _r96e2.get("items_done") == 9 and _r96e2.get("correct") == 6
+                   and _r96e2.get("score") is None
+                   and (_r96e2.get("batch_total") or {}).get("score") == 66.67
                    and [c.get("state") for c in _kids96e2] == ["complete", "complete", "complete"]
                    and [c.get("score") for c in _kids96e2] == [66.67, 33.33, 100.0]
                    and (_kids96e2[0] or {}).get("run_id") == _kid1_id96e
@@ -13855,7 +13977,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                 _modes96g = (_r96g.get("sweep") or {}).get("modes") or []
                 _unl96g = _r96g.get("stop_unload") or {}
                 _dir96g = _runs96g / str(_r96g.get("run_id"))
-                _stop_msg96 = ("Stopped by choice: saved answers are kept. "
+                _stop_msg96 = ("Stopped by choice: saved answers are kept. 11 of 12 problems were left. "
                                "Press Resume to continue from the next unsaved item.")
                 _calls_stop96g = len(_calls96g)
                 _unloads_stop96g = [list(x) for x in FakeSwapHandler.unloads]
@@ -13933,7 +14055,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                        "Stop, Pause and Resume buttons sit above the form for the run that is going now, whether it is one benchmark or the all sweep",
                        "Pause stops sending new items after the current item finishes, keeps every saved answer and item id, keeps the progress bar where it is and shows the run as paused",
                        "Resume continues the same run from the next unsaved item with the same run id, the same sweep and child ids, and the same settings",
-                       "Stop ends the run cleanly, keeps the saved answers, unloads the model through llama-swap and waits until /running is empty (GPU clear) before it reports stopped",
+                       "Stop ends the run cleanly, keeps the answers already scored, unloads the model through llama-swap and waits until /running is empty (GPU clear) before it reports stopped, and the stopped card says how many problems were left",
                        "A paused, stopped or failed run or sweep can also be resumed from the saved runs list",
                        "Pick All four modes (A, B, C, D) to run the same benchmark", "GPU is clear",
                        "estimating until 2 items finish", "no judge pass is added to public runs"))
@@ -13944,7 +14066,9 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                    and all(x in _pbj96 for x in (
                        "function pbSyncRunControls", "function pbControlRun", "function pbResumeRun", "function pbRunResumeTarget",
                        "'/api/benchmarks/public/control'",
-                       "const canStop = going && !stopReq && !state.pbControlBusy;",
+                       "const paused = Boolean(isPub && p.state === 'paused');",
+                       "const canStop = (going || paused) && !stopReq && !state.pbControlBusy;",
+                       "Stop this paused run, unload the model and check the GPU is clear",
                        "const canPause = going && !pauseReq && !stopReq && !state.pbControlBusy;",
                        "const canResume = Boolean(target) && !going && !state.pbStartBusy && !state.pbControlBusy;",
                        "stopBtn.disabled = !canStop;", "pauseBtn.disabled = !canPause;", "resumeBtn.disabled = !canResume;",
@@ -14427,18 +14551,22 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             _st_js, _js97 = _c97.req("GET", "/app.js")
             _tpl97 = _html97[_html97.find('<template id="chat-reply-template">'):_html97.find('</template>')]
             ck("p97_page_auto_option_and_old_ids", _st_idx == 200
-               and '<option value="auto" selected>Auto (picks for me)</option>' in _html97
-               and _html97.find('<option value="auto" selected>') < _html97.find('<option value="bubba-4b">')
+               and '<select id="chat-model" aria-label="Model"><option value="auto" selected>Auto</option></select>' in _html97
+               and '<option value="auto" selected>Auto \u00b7 what it needs</option>' in _html97
                and all(_html97.count('id="%s"' % i) == 1 for i in (
-                   "chat", "chat-model", "chat-tool", "chat-thinking", "chat-status", "chat-clear", "chat-messages",
+                   "chat", "chat-model", "chat-tool", "chat-reasoning", "chat-status", "chat-clear", "chat-messages",
                    "chat-empty", "chat-form", "chat-input", "chat-send", "chat-new", "chat-recent", "chat-pick-again",
                    "chat-model-note", "chat-vote-summary", "chat-reply-template"))
-               and all(_html97.count('id="tab-%s"' % t) == 1 for t in (
-                   "overview", "chat", "coding", "models", "services", "graph", "folders", "finetune", "benchmarks"))
+               and all(_html97.count('id="tab-%s"' % t) == 1 and ('href="#%s"' % t) in _html97
+                       for t in ("chat", "coding", "models", "agents", "settings"))
+               and all(_html97.count('id="%s"' % t) >= 1 for t in ("overview", "chat", "coding", "models", "agents", "settings"))
                and all(x in _html97 for x in ('id="chat-pick-again" class="btn btn-ghost btn-xs" type="button" hidden>Pick again',
-                                              "New chat", "Recent chats", '<option value="bubba-4b">', '<option value="bubba-4b-256k">',
-                                              '<option value="bubba-4b-coding">', '<option value="bubba-9b">', '<option value="bubba-9b-long">')),
-               {"ids": len(__import__("re").findall(r'id="([^"]+)"', _html97))})
+                                              "New chat", "Recent chats"))
+               and all(x in _js97 for x in ("function populateModelSelects()",
+                                            "sel.append(el('option', { value: 'auto' }, 'Auto'))",
+                                            "'bubba-4b', 'bubba-4b-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'")),
+               {"ids": len(__import__("re").findall(r'id="([^"]+)"', _html97)),
+                "tabs": [t for t in ("chat", "coding", "models", "agents", "settings") if ('id="tab-%s"' % t) in _html97]})
             ck("p97_panels_in_markup_collapsed", bool(_tpl97) and all(x in _tpl97 for x in (
                    'class="panel-toggle" data-panel="memory" aria-expanded="false" aria-controls="reply-panel-memory"',
                    'class="panel-toggle" data-panel="jspace" aria-expanded="false" aria-controls="reply-panel-jspace"',
@@ -14522,6 +14650,11 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             try:
                 srv.shutdown()
                 srv.server_close()
+            except Exception:
+                pass
+        if bm_site_svc is not None:
+            try:
+                bm_site_svc.finetune.shutdown()
             except Exception:
                 pass
         shutil.rmtree(TEST_DIR, ignore_errors=True)

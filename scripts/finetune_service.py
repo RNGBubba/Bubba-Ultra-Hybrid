@@ -426,8 +426,12 @@ class FinetuneService:
         cmd = self.local_command
         py = cmd[0] if isinstance(cmd, list) and cmd else (str(cmd).split()[0].strip('"') if isinstance(cmd, str) and cmd.strip() else "")
         p = Path(str(py)) if py else Path(self.training_python)
-        sp = p.parent.parent / "Lib" / "site-packages"
-        return sp if p.name.lower().startswith("python") and sp.is_dir() else None
+        if not p.name.lower().startswith("python"):
+            return None
+        for sp in (p.parent.parent / "Lib" / "site-packages", p.parent / "Lib" / "site-packages"):
+            if sp.is_dir():
+                return sp
+        return None
 
     def _target_blockers(self, tcfg):
         """Plain reasons a target cannot run yet, from its `requires` list (files only, no import)."""

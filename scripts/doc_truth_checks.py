@@ -90,6 +90,8 @@ DOC_TEST_COUNTS = {
     "freedive_runtime_test.py": (8, 8),
     "website_history_test.py": (44, 44),
     "website_commands_test.py": (51, 51),
+    "public_bench_controls_test.py": (10, 10),
+    "finetune_bench_test.py": (437, 437),
 }
 
 
