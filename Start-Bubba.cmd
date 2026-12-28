@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 where python >nul 2>nul
 if errorlevel 1 (
-  echo Python was not found. Install Python 3.11 or newer and tick "Add python.exe to PATH".
+  echo Python was not found. Install Python 3.12 or newer and tick "Add python.exe to PATH".
   echo See START.md for the plain steps.
   pause
   exit /b 1

@@ -756,7 +756,9 @@ def main():
            and ep.get("has_key") is True and ep.get("key_hint") == "...9988"
            and "key" not in ep and secret not in json.dumps(ep_saved)
            and (TEST_DATA / "endpoints" / "endpoints.json").is_file()
-           and secret in (TEST_DATA / "endpoints" / "endpoints.json").read_text(encoding="utf-8"),
+           and (TEST_DATA / "endpoints" / "endpoint-keys.json").is_file()
+           and secret in (TEST_DATA / "endpoints" / "endpoint-keys.json").read_text(encoding="utf-8")
+           and secret not in (TEST_DATA / "endpoints" / "endpoints.json").read_text(encoding="utf-8"),
            {"endpoint": ep, "status": st_es})
         st_el, ep_list, _h = c.req("GET", "/api/endpoints")
         ep_models = ep_list.get("models") or []

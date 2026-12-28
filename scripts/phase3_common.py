@@ -273,8 +273,15 @@ class Swap:
         self.launch_config = Path(launch_cfg)
         self.logf = open(self.log_path, "w", encoding="utf-8", errors="replace")
         creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        user_models_dir = self.config.parent / "user-models"
+        try:
+            user_models_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
         self.proc = subprocess.Popen(
-            [str(SWAP_BIN), "-config", str(self.launch_config), "-listen", f"127.0.0.1:{sg.PORTS['llama_swap']}"],
+            [str(SWAP_BIN), "-config", str(self.launch_config),
+             "-config-dir", str(user_models_dir.resolve()), "-watch-config",
+             "-listen", f"127.0.0.1:{sg.PORTS['llama_swap']}"],
             cwd=str(ROOT), stdout=self.logf, stderr=subprocess.STDOUT, creationflags=creation,
         )
         _record_swap_pid(self.proc.pid, self.launch_config, self.log_path)

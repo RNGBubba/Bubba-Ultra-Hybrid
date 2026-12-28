@@ -3768,7 +3768,9 @@ def main():
                and _fd_real.pid_file == ROOT / "logs" / "bubba-pids.json"
                and _fd_real.version == "v284"
                and _fd_real.argv() == [str(_fd_real.swap_bin.resolve()), "-config",
-                                       str(_fd_real.config_path.resolve()), "-listen", "127.0.0.1:8080"],
+                                       str(_fd_real.config_path.resolve()),
+                                       "-config-dir", str((ROOT / "config" / "user-models").resolve()),
+                                       "-watch-config", "-listen", "127.0.0.1:8080"],
                {"argv": _fd_real.argv()})
 
             # 67b. Tab markup and JS present (no old "Start llama-swap with config..." line).

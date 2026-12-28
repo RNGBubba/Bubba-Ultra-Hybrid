@@ -15,6 +15,16 @@ const MODEL_INFO = {
 const MODEL_ORDER = ['bubba-4b', 'bubba-slot', 'bubba-4b-256k', 'bubba-slot-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'];
 // Pass 118: helper slots stay on the Models page but are not chat picks.
 const HELPER_MODEL_IDS = ['bubba-slot', 'bubba-slot-256k'];
+const ADD_MODEL_VALUE = '__add_model__';
+const SOURCE_PRESETS_FALLBACK = [
+  { id: 'file', label: 'File on this PC (a GGUF)', kind: 'local' },
+  { id: 'folder', label: 'Folder of GGUFs', kind: 'local' },
+  { id: 'lm-studio', label: 'LM Studio (port 1234)', kind: 'endpoint', base_url: 'http://127.0.0.1:1234/v1' },
+  { id: 'ollama', label: 'Ollama (port 11434)', kind: 'endpoint', base_url: 'http://127.0.0.1:11434/v1' },
+  { id: 'llama-server', label: 'llama-server (try 9931 then 8080)', kind: 'endpoint', base_url: 'http://127.0.0.1:9931/v1' },
+  { id: 'vllm', label: 'vLLM (port 8000)', kind: 'endpoint', base_url: 'http://127.0.0.1:8000/v1' },
+  { id: 'remote', label: 'Remote OpenAI-compatible endpoint', kind: 'endpoint', base_url: '' }
+];
 const SERVICE_META = {
   memory: {
     title: 'Memory', sub: 'port 8084 · six tiers + graph',
@@ -199,6 +209,8 @@ const state = {
   endpoints: [],
   endpointModels: [],
   localModels: [],
+  modelSources: null,
+  modelAdd: { tab: 'chat', pending: null, lastTest: null },
   browserKey: null,
   ftOptions: null,
   ftRuns: [],
@@ -756,16 +768,24 @@ function populateModelSelects() {
     ? state.localModels.slice()
     : ['bubba-4b', 'bubba-4b-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'])
     .filter(id => !HELPER_MODEL_IDS.includes(id));
+  const userModels = ((state.modelSources && state.modelSources.local_models) || [])
+    .filter(m => m.id && !localIds.includes(m.id));
   const endpoints = state.endpoints || [];
   for (const [selId, defaultModel] of [['chat-model', 'auto'], ['cw-chat-model', 'bubba-4b-coding']]) {
     const sel = document.getElementById(selId);
     if (!sel) continue;
-    const cur = sel.value || defaultModel || 'auto';
+    const cur = sel.dataset.prev && sel.dataset.prev !== ADD_MODEL_VALUE
+      ? sel.value : (sel.value && sel.value !== ADD_MODEL_VALUE ? sel.value : (sel.dataset.prev || defaultModel || 'auto'));
     sel.textContent = '';
     sel.append(el('option', { value: 'auto' }, 'Auto'));
     const loc = el('optgroup', { label: 'Local models' });
     for (const id of localIds) loc.append(el('option', { value: id }, modelPlainName(id)));
     sel.append(loc);
+    if (userModels.length) {
+      const ugrp = el('optgroup', { label: 'Your local GGUF models' });
+      for (const m of userModels) ugrp.append(el('option', { value: m.id }, m.name || m.id));
+      sel.append(ugrp);
+    }
     for (const ep of endpoints) {
       if (!ep.models || !ep.models.length) continue;
       const grp = el('optgroup', { label: 'Endpoint · ' + ep.name });
@@ -774,23 +794,29 @@ function populateModelSelects() {
       }
       sel.append(grp);
     }
+    sel.append(el('option', { value: ADD_MODEL_VALUE }, 'Add Model...'));
     const vals = Array.from(sel.options).map(o => o.value);
-    sel.value = vals.includes(cur) ? cur : (vals.includes(defaultModel) ? defaultModel : 'auto');
+    const pick = vals.includes(cur) ? cur : (vals.includes(defaultModel) ? defaultModel : 'auto');
+    sel.value = pick;
+    sel.dataset.prev = pick;
   }
 }
 async function loadEndpoints() {
   try {
-    const [ep, models] = await Promise.all([
+    const [ep, models, sources] = await Promise.all([
       fetchJson('/api/endpoints'),
-      fetchJson('/api/models').catch(() => null)
+      fetchJson('/api/models').catch(() => null),
+      fetchJson('/api/model-sources').catch(() => null)
     ]);
     state.endpoints = Array.isArray(ep.endpoints) ? ep.endpoints : [];
     state.endpointModels = Array.isArray(ep.models) ? ep.models : [];
+    if (sources && sources.ok) state.modelSources = sources;
     const swap = models && models.llama_swap ? models.llama_swap : null;
     const rows = swap && Array.isArray(swap.models) ? swap.models : [];
     state.localModels = rows.map(m => m.id).filter(Boolean);
     populateModelSelects();
     renderEndpoints();
+    renderModelSourcesPage();
   } catch (e) {
     state.endpoints = [];
     renderEndpoints();
@@ -917,6 +943,366 @@ function initEndpoints() {
   });
 }
 
+/* ---------------- Pass 131a: Add Model pop-up and Settings > Models ---------------- */
+
+function fitPillLabel(pill) {
+  if (pill === 'fits') return 'Fits';
+  if (pill === 'may-be-slow') return 'May be slow';
+  if (pill === 'will-not-fit') return 'Will not fit';
+  return 'Memory unknown';
+}
+function fitPillClass(pill) {
+  if (pill === 'fits') return 'pill-ok';
+  if (pill === 'may-be-slow') return 'pill-warn';
+  if (pill === 'will-not-fit') return 'pill-bad';
+  return 'pill';
+}
+function showModelFitPill(tab, pill, title) {
+  const node = tab === 'chat' ? $('#chat-model-fit') : $('#cw-chat-model-fit');
+  if (!node) return;
+  node.textContent = fitPillLabel(pill);
+  node.className = 'fit-pill pill ' + fitPillClass(pill);
+  node.title = title || '';
+  node.dataset.pill = pill || 'unknown';
+  node.hidden = false;
+}
+function sourcePresets() {
+  return (state.modelSources && state.modelSources.presets) || SOURCE_PRESETS_FALLBACK;
+}
+function updateModelAddFields() {
+  const sel = $('#ma-source');
+  if (!sel) return;
+  const preset = sourcePresets().find(p => p.id === sel.value) || sourcePresets()[0];
+  const isLocal = preset.kind === 'local';
+  const isFolder = preset.id === 'folder';
+  const isEndpoint = !isLocal;
+  const show = (id, on) => { const n = document.getElementById(id); if (n) n.hidden = !on; };
+  show('ma-path-row', isLocal);
+  show('ma-name-row', isLocal);
+  show('ma-url-row', isEndpoint);
+  show('ma-model-row', isEndpoint);
+  show('ma-key-row', isEndpoint);
+  const scan = $('#ma-scan'); if (scan) scan.hidden = !isFolder;
+  const test = $('#ma-test'); if (test) test.hidden = !isEndpoint;
+  const pathLabel = $('#ma-path-row');
+  if (pathLabel) pathLabel.firstChild.textContent = isFolder ? 'Folder path on this PC' : 'Model file path on this PC';
+  const url = $('#ma-url');
+  if (url && !url.value && preset.base_url) url.value = preset.base_url;
+  const preview = $('#ma-preview'); if (preview) { preview.hidden = true; preview.textContent = ''; }
+  const warn = $('#ma-running-warning'); if (warn) warn.hidden = true;
+  state.modelAdd.pending = null;
+  state.modelAdd.lastTest = null;
+  const note = $('#ma-note'); if (note) { note.textContent = ''; note.className = 'serving-note'; }
+}
+function openModelAddPopup(tab) {
+  const pop = $('#model-add-popup');
+  if (!pop) return;
+  state.modelAdd.tab = tab === 'coding' ? 'coding' : 'chat';
+  const sel = $('#ma-source');
+  if (sel) {
+    const cur = sel.value;
+    sel.textContent = '';
+    for (const p of sourcePresets()) sel.append(el('option', { value: p.id }, p.label));
+    sel.value = Array.from(sel.options).some(o => o.value === cur) ? cur : sourcePresets()[0].id;
+  }
+  for (const id of ['ma-path', 'ma-name', 'ma-model', 'ma-key', 'ma-context']) {
+    const n = document.getElementById(id);
+    if (n) n.value = '';
+  }
+  const url = $('#ma-url'); if (url) url.value = '';
+  const tools = $('#ma-tools'); if (tools) tools.value = 'yes';
+  updateModelAddFields();
+  pop.hidden = false;
+  const first = $('#ma-source'); if (first) { try { first.focus(); } catch (e) { /* ok */ } }
+}
+function closeModelAddPopup() {
+  const pop = $('#model-add-popup');
+  if (pop) pop.hidden = true;
+  state.modelAdd.pending = null;
+}
+async function modelAddTestConnection() {
+  const note = $('#ma-note');
+  const body = {
+    base_url: $('#ma-url').value.trim(),
+    model_id: $('#ma-model').value.trim(),
+    key: $('#ma-key').value.trim(),
+    tools: $('#ma-tools').value,
+    tools_manual: true,
+    probe_tools: false
+  };
+  note.textContent = 'Testing connection...';
+  note.className = 'serving-note';
+  try {
+    const res = await fetchJson('/api/endpoints/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    state.modelAdd.lastTest = res;
+    note.textContent = (res.status_text || res.status || 'Test finished') + (res.models && res.models.length ? ' Models: ' + res.models.join(', ') : '');
+    note.className = 'serving-note' + (res.status === 'reachable' ? '' : ' is-error');
+  } catch (e) {
+    note.textContent = e.message || 'Could not test the connection';
+    note.className = 'serving-note is-error';
+  }
+}
+async function modelAddScanFolder() {
+  const note = $('#ma-note');
+  const preview = $('#ma-preview');
+  const folder = $('#ma-path').value.trim();
+  if (!folder) { note.textContent = 'Type a folder path first.'; note.className = 'serving-note is-error'; return; }
+  note.textContent = 'Scanning the folder...';
+  note.className = 'serving-note';
+  preview.textContent = '';
+  preview.hidden = true;
+  try {
+    const res = await fetchJson('/api/model-sources/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder }) });
+    const rows = Array.isArray(res.models) ? res.models : [];
+    if (!rows.length) {
+      note.textContent = 'No chat GGUFs were found in that folder.';
+      note.className = 'serving-note is-error';
+      return;
+    }
+    preview.hidden = false;
+    preview.append(el('p', { class: 'preview-head' }, rows.length + ' model(s) found. Check the list before adding.'));
+    for (const row of rows) {
+      const ctx = row.default_context || 8192;
+      const pill = row.fit_pill || 'unknown';
+      const addBtn = el('button', { class: 'btn btn-primary btn-xs', type: 'button' }, 'Add this model');
+      addBtn.addEventListener('click', () => addLocalFromPopup(row.path, ctx, $('#ma-tools').value === 'yes', false, row.mmproj || null));
+      preview.append(el('div', { class: 'preview-row' },
+        el('div', {}, el('strong', {}, row.name || row.path), el('div', { class: 'preview-path' }, row.path)),
+        el('span', { class: 'preview-meta' }, (row.size_text || '') + ' · ctx ' + (row.context_length || '?') + (row.quant ? ' · ' + row.quant : '') + (row.mmproj ? ' · vision' : '')),
+        el('span', { class: 'fit-pill pill ' + fitPillClass(pill), title: (row.fit || {}).text || '' }, fitPillLabel(pill)),
+        addBtn));
+    }
+    note.textContent = 'Preview ready. Nothing is added until you press Add this model.';
+    note.className = 'serving-note';
+  } catch (e) {
+    note.textContent = e.message || 'Could not scan the folder';
+    note.className = 'serving-note is-error';
+  }
+}
+async function addLocalFromPopup(path, context, tools, unloadFirst, mmproj) {
+  const note = $('#ma-note');
+  const warn = $('#ma-running-warning');
+  const body = { path, context, tools: !!tools };
+  if (mmproj) body.mmproj = mmproj;
+  const name = ($('#ma-name') || {}).value ? $('#ma-name').value.trim() : '';
+  if (name) body.name = name;
+  if (unloadFirst) body.unload_first = true;
+  note.textContent = 'Saving the model...';
+  note.className = 'serving-note';
+  try {
+    const res = await fetchJson('/api/model-sources/local', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const id = res.added_id || (res.model || {}).id;
+    const fit = res.fit || res.model && res.model.fit || {};
+    closeModelAddPopup();
+    showToast('Model added: ' + (id || path));
+    await loadEndpoints();
+    const tab = state.modelAdd.tab;
+    const sel = document.getElementById(tab === 'chat' ? 'chat-model' : 'cw-chat-model');
+    if (sel && id) {
+      const vals = Array.from(sel.options).map(o => o.value);
+      if (vals.includes(id)) { sel.value = id; sel.dataset.prev = id; }
+    }
+    showModelFitPill(tab, fit.pill || 'unknown', fit.text || '');
+    if (tab === 'chat' && typeof updateChatModelNote === 'function') updateChatModelNote();
+    if (tab === 'coding' && typeof cwUpdateModeBadge === 'function') cwUpdateModeBadge();
+    if (window.savePrefsSoon) savePrefsSoon(tab);
+  } catch (e) {
+    const data = e && e.data ? e.data : null;
+    if (data && data.needs_unload) {
+      state.modelAdd.pending = { path, context, tools, mmproj };
+      $('#ma-running-text').textContent = data.message || 'A model is loaded right now. Adding a model reloads llama-swap, which stops the running model.';
+      warn.hidden = false;
+      note.textContent = 'Pick one of the two choices above.';
+      note.className = 'serving-note';
+      return;
+    }
+    note.textContent = e.message || 'Could not add the model';
+    note.className = 'serving-note is-error';
+  }
+}
+async function modelAddSaveEndpoint() {
+  const note = $('#ma-note');
+  const base = $('#ma-url').value.trim();
+  const model = $('#ma-model').value.trim();
+  if (!base) { note.textContent = 'Type the base address first.'; note.className = 'serving-note is-error'; return; }
+  if (!model) { note.textContent = 'Type the model id first.'; note.className = 'serving-note is-error'; return; }
+  const preset = sourcePresets().find(p => p.id === ($('#ma-source') || {}).value) || {};
+  const nameIn = $('#ma-name') && !$('#ma-name-row').hidden ? $('#ma-name').value.trim() : '';
+  const test = state.modelAdd.lastTest;
+  const body = {
+    name: nameIn || (preset.id === 'remote' ? 'Remote endpoint' : (preset.label || 'Endpoint').replace(/\s*\(.*\)$/, '')) + ' · ' + model,
+    base_url: base, key: $('#ma-key').value.trim(), models: [model], model_id: model,
+    tools: $('#ma-tools').value, tools_manual: true
+  };
+  if (test && test.status) {
+    body.status = test.status;
+    body.status_text = test.status_text || '';
+    if (test.tools_probe) body.tools_probe = test.tools_probe;
+  }
+  try {
+    const res = await fetchJson('/api/endpoints', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const ep = res.endpoint || {};
+    closeModelAddPopup();
+    showToast('Endpoint saved: ' + (ep.name || body.name));
+    await loadEndpoints();
+    const value = 'endpoint:' + ep.id + ':' + ((ep.models || [model])[0] || model);
+    const tab = state.modelAdd.tab;
+    const sel = document.getElementById(tab === 'chat' ? 'chat-model' : 'cw-chat-model');
+    if (sel) {
+      const vals = Array.from(sel.options).map(o => o.value);
+      if (vals.includes(value)) { sel.value = value; sel.dataset.prev = value; }
+    }
+    showModelFitPill(tab, 'unknown', 'Fit is not measured for an endpoint. The model runs on its own server.');
+    if (tab === 'chat' && typeof updateChatModelNote === 'function') updateChatModelNote();
+    if (tab === 'coding' && typeof cwUpdateModeBadge === 'function') cwUpdateModeBadge();
+    if (window.savePrefsSoon) savePrefsSoon(tab);
+  } catch (e) {
+    note.textContent = e.message || 'Could not save the endpoint';
+    note.className = 'serving-note is-error';
+  }
+}
+function initModelAddPopup() {
+  const pop = $('#model-add-popup');
+  if (!pop) return;
+  const close = $('#model-add-close'); if (close) close.addEventListener('click', closeModelAddPopup);
+  pop.addEventListener('click', (ev) => { if (ev.target === pop) closeModelAddPopup(); });
+  const src = $('#ma-source'); if (src) src.addEventListener('change', updateModelAddFields);
+  const test = $('#ma-test'); if (test) test.addEventListener('click', modelAddTestConnection);
+  const scan = $('#ma-scan'); if (scan) scan.addEventListener('click', modelAddScanFolder);
+  const form = $('#model-add-form');
+  if (form) form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const preset = sourcePresets().find(p => p.id === ($('#ma-source') || {}).value) || sourcePresets()[0];
+    if (preset.kind === 'local') {
+      if (preset.id === 'folder') { await modelAddScanFolder(); return; }
+      const path = $('#ma-path').value.trim();
+      if (!path) { const note = $('#ma-note'); note.textContent = 'Type the model file path first.'; note.className = 'serving-note is-error'; return; }
+      const ctxRaw = $('#ma-context').value.trim();
+      await addLocalFromPopup(path, ctxRaw === '' ? null : Number(ctxRaw), $('#ma-tools').value === 'yes', false, null);
+    } else {
+      await modelAddSaveEndpoint();
+    }
+  });
+  const unload = $('#ma-unload-add');
+  if (unload) unload.addEventListener('click', async () => {
+    const p = state.modelAdd.pending;
+    if (!p) return;
+    await addLocalFromPopup(p.path, p.context, p.tools, true, p.mmproj);
+  });
+  const keep = $('#ma-keep');
+  if (keep) keep.addEventListener('click', () => {
+    const warn = $('#ma-running-warning'); if (warn) warn.hidden = true;
+    const note = $('#ma-note');
+    if (note) { note.textContent = 'Kept the current model. Add this model later when nothing is loaded.'; note.className = 'serving-note'; }
+    state.modelAdd.pending = null;
+  });
+  const more = $('#ma-more-settings');
+  if (more) more.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    closeModelAddPopup();
+    selectTab('settings', { historyMode: 'push' });
+    openSettingsPage('page-models');
+    loadEndpoints();
+  });
+}
+function renderModelSourcesPage() {
+  const mapBox = $('#model-map-list');
+  const localBox = $('#model-sources-local');
+  const epBox = $('#model-sources-endpoints');
+  const ms = state.modelSources;
+  if (!mapBox && !localBox && !epBox) return;
+  const sources = ms || { chat_models: [], map: {}, local: [], pairs: [], endpoints: [] };
+  if (mapBox) {
+    mapBox.textContent = '';
+    const apps = sources.chat_models || [];
+    const map = sources.map || {};
+    const pairs = sources.pairs || [];
+    for (const appId of apps) {
+      const cur = map[appId] || { kind: 'shipped', model: appId };
+      const sel = el('select', { 'aria-label': 'Target model for ' + appId });
+      sel.append(el('option', { value: 'shipped' }, 'Shipped · ' + modelPlainName(appId)));
+      const locals = pairs.filter(p => p.kind === 'local');
+      if (locals.length) {
+        const g = el('optgroup', { label: 'Local GGUF models' });
+        for (const p of locals) g.append(el('option', { value: 'local:' + p.id }, p.label));
+        sel.append(g);
+      }
+      const eps = pairs.filter(p => p.kind === 'endpoint');
+      if (eps.length) {
+        const g = el('optgroup', { label: 'Endpoint models' });
+        for (const p of eps) g.append(el('option', { value: 'endpoint:' + p.endpoint_id + ':' + p.model }, p.label));
+        sel.append(g);
+      }
+      let want = 'shipped';
+      if (cur.kind === 'local') want = 'local:' + cur.model;
+      else if (cur.kind === 'endpoint') want = 'endpoint:' + cur.endpoint_id + ':' + cur.model;
+      sel.value = Array.from(sel.options).some(o => o.value === want) ? want : 'shipped';
+      sel.addEventListener('change', async () => {
+        const note = $('#model-map-note');
+        const val = sel.value;
+        let body = { app_id: appId, kind: 'shipped' };
+        if (val.startsWith('local:')) body = { app_id: appId, kind: 'local', model: val.slice(6) };
+        else if (val.startsWith('endpoint:')) {
+          const rest = val.slice(9);
+          const i = rest.indexOf(':');
+          body = { app_id: appId, kind: 'endpoint', endpoint_id: rest.slice(0, i), model: rest.slice(i + 1) };
+        }
+        try {
+          const res = await fetchJson('/api/model-sources/map', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          state.modelSources = res;
+          if (note) { note.textContent = 'Saved: ' + appId + ' now uses ' + (body.kind === 'shipped' ? 'the shipped model' : (body.model || body.kind)) + '. Applies on the next message.'; note.className = 'settings-note'; }
+          renderModelSourcesPage();
+        } catch (e) {
+          if (note) { note.textContent = e.message || 'Could not save the mapping'; note.className = 'settings-note is-error'; }
+        }
+      });
+      mapBox.append(el('div', { class: 'map-row' }, el('strong', {}, appId), sel));
+    }
+    if (!apps.length) mapBox.append(el('p', { class: 'footnote' }, 'No app model names were found.'));
+  }
+  if (localBox) {
+    localBox.textContent = '';
+    const rows = sources.local || [];
+    if (!rows.length) localBox.append(el('p', { class: 'footnote' }, 'No local GGUF models added yet. Use Add Model at the bottom of a Model picker.'));
+    for (const row of rows) {
+      const fit = row.fit || {};
+      const del = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Remove');
+      del.addEventListener('click', async () => {
+        try {
+          await fetchJson('/api/model-sources/local/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) });
+          showToast('Local model removed: ' + (row.name || row.id));
+          await loadEndpoints();
+        } catch (e) { showToast(e.message || 'Could not remove the model', true); }
+      });
+      localBox.append(el('div', { class: 'source-row' },
+        el('strong', {}, row.name || row.id),
+        el('code', {}, row.id),
+        el('span', { class: 'source-meta' }, 'ctx ' + (row.context || '?') + (row.quant ? ' · ' + row.quant : '') + ' · tools ' + (row.tools ? 'yes' : 'no')),
+        el('span', { class: 'fit-pill pill ' + fitPillClass(row.fit_pill || fit.pill), title: fit.text || '' }, fitPillLabel(row.fit_pill || fit.pill)),
+        el('span', { class: 'source-path' }, row.path || ''), del));
+    }
+  }
+  if (epBox) {
+    epBox.textContent = '';
+    const rows = sources.endpoints || state.endpoints || [];
+    if (!rows.length) epBox.append(el('p', { class: 'footnote' }, 'No endpoints saved yet.'));
+    for (const ep of rows) {
+      const del = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Remove');
+      del.addEventListener('click', async () => {
+        try {
+          await fetchJson('/api/endpoints/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ep.id }) });
+          showToast('Endpoint removed: ' + (ep.name || ep.id));
+          await loadEndpoints();
+        } catch (e) { showToast(e.message || 'Could not remove the endpoint', true); }
+      });
+      epBox.append(el('div', { class: 'source-row' },
+        el('strong', {}, ep.name || ep.id),
+        el('span', { class: 'source-meta' }, (ep.base_url || '') + ' · ' + ((ep.models || []).join(', ')) + ' · ' + (ep.status || 'untested') + ' · tools ' + (ep.tools || 'unknown') + (ep.has_key ? ' · ' + (ep.key_hint || 'key set') : '')),
+        del));
+    }
+  }
+}
+
 function sentenceCase(text) {
   const s = String(text == null ? '' : text);
   return s.replace(/^(\s*)([a-z])/, (m, sp, ch) => sp + ch.toUpperCase());
@@ -951,6 +1337,9 @@ async function fetchJson(url, options = {}, timeoutMs = 0) {
     const err = new Error(msg);
     err.status = r.status;
     err.data = data;
+    if (data && (data.details || data.raw)) err.details = data.details || data.raw;
+    if (data && data.next_step) err.nextStep = data.next_step;
+    if (data && data.error_kind) err.errorKind = data.error_kind;
     throw err;
   }
   return data;
@@ -1860,9 +2249,16 @@ function appendAssistantMessage(res, opts = {}) {
   if (res.error) {
     msg.classList.add('error');
     msg.append(el('div', { class: 'msg-bubble' }, res.error));
+    if (res.next_step) msg.append(el('div', { class: 'msg-next-step' }, res.next_step));
+    if (res.details) {
+      msg.append(el('details', { class: 'msg-details' },
+        el('summary', {}, 'Details'),
+        el('pre', {}, String(res.details))));
+    }
   } else {
     msg.append(el('div', { class: 'msg-bubble' }, res.reply || '(empty reply)'));
   }
+  if (res.tools_banner) msg.append(el('div', { class: 'msg-tools-banner', role: 'status' }, res.tools_banner));
   if (!res.error) wireReplyFoot(msg, res, opts.vote || res.vote || null, opts.ctx || null);
   if (Array.isArray(res.notices) && res.notices.length) {
     msg.append(el('div', { class: 'msg-notices' }, ...res.notices.map(n => el('p', { class: 'msg-notice' }, n))));
@@ -2678,7 +3074,7 @@ async function sendChat(message, toolOverride) {
     loadStatus(true);
   } catch (e) {
     typing.remove();
-    appendAssistantMessage({ error: e.message || 'Request failed' });
+    appendAssistantMessage({ error: e.message || 'Request failed', next_step: e.nextStep || '', details: e.details || '' });
     state.history.push({ role: 'assistant', content: `Error: ${e.message || 'Request failed'}` });
     setChatStatus('Request failed: ' + (e.message || 'unknown error'), 'offline');
     showToast(e.message || 'Chat request failed', true);
@@ -6491,7 +6887,16 @@ function bindEvents() {
   const chatPickBtn = $('#chat-pick-again');
   if (chatPickBtn) chatPickBtn.addEventListener('click', pickAgain);
   const chatModelSel = $('#chat-model');
-  if (chatModelSel) chatModelSel.addEventListener('change', () => { updateChatModelNote(); savePrefsSoon('chat'); });
+  if (chatModelSel) chatModelSel.addEventListener('change', () => {
+    if (chatModelSel.value === ADD_MODEL_VALUE) {
+      chatModelSel.value = chatModelSel.dataset.prev || 'auto';
+      openModelAddPopup('chat');
+      return;
+    }
+    chatModelSel.dataset.prev = chatModelSel.value;
+    updateChatModelNote();
+    savePrefsSoon('chat');
+  });
   const chatReasonSel = $('#chat-reasoning');
   if (chatReasonSel) chatReasonSel.addEventListener('change', () => savePrefsSoon('chat'));
   const chatToolSel = $('#chat-tool');
@@ -8462,7 +8867,7 @@ async function cwSendCodingChat() {
     if (ctrl.signal.aborted) {
       if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped. The reply was cancelled in the page.'; }
     } else {
-      appendAssistantMessage({ error: e.message || 'Request failed' }, { box });
+      appendAssistantMessage({ error: e.message || 'Request failed', next_step: e.nextStep || '', details: e.details || '' }, { box });
       CW.chatHistory.push({ role: 'assistant', content: 'Error: ' + (e.message || 'Request failed') });
       if (note) { note.classList.add('is-error'); note.textContent = 'Request failed: ' + (e.message || 'unknown error'); }
       showToast(e.message || 'Coding chat request failed', true);
@@ -8940,7 +9345,15 @@ function initCoding() {
   cwEl('cw-chat-acceptance').addEventListener('change', () => { cwUpdateModeBadge(); savePrefsSoon('coding'); });
   cwEl('cw-chat-thinking').addEventListener('change', () => { cwUpdateModeBadge(); cwUpdateReasoningHint(); savePrefsSoon('coding'); });
   const cwModelSel = cwEl('cw-chat-model');
-  if (cwModelSel) cwModelSel.addEventListener('change', () => savePrefsSoon('coding'));
+  if (cwModelSel) cwModelSel.addEventListener('change', () => {
+    if (cwModelSel.value === ADD_MODEL_VALUE) {
+      cwModelSel.value = cwModelSel.dataset.prev || 'auto';
+      openModelAddPopup('coding');
+      return;
+    }
+    cwModelSel.dataset.prev = cwModelSel.value;
+    savePrefsSoon('coding');
+  });
   const cwToolSel = cwEl('cw-chat-tool');
   if (cwToolSel) cwToolSel.addEventListener('change', () => savePrefsSoon('coding'));
   cwUpdateModeBadge();
@@ -11336,6 +11749,7 @@ async function init() {
   initTabs();
   bindEvents();
   initEndpoints();
+  initModelAddPopup();
   await loadCommands();
   await loadSkills();
   await loadMcp();

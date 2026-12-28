@@ -107,6 +107,8 @@ import freedive_bridge as fb  # noqa: E402
 import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
 import model_reasoning as mr  # noqa: E402
+import gguf_reader as gg  # noqa: E402
+import model_sources as msrc  # noqa: E402
 import token_limits as tl  # noqa: E402
 import agent_concurrency as ac  # noqa: E402
 import skills_store as skl  # noqa: E402
@@ -412,6 +414,11 @@ class UpstreamDown(Exception):
     pass
 
 
+class PlainValueError(ValueError):
+    """A plain-word error that still returns HTTP 400, with raw text for Details."""
+    pass
+
+
 class UpstreamError(Exception):
     pass
 
@@ -662,7 +669,13 @@ class FrontDoor:
         that carries the key; while it is off, the tracked config is used.
         """
         launch_cfg = sa.launch_config_path(self.auth_dir(), self.config_path)
+        user_dir = self.config_path.parent / "user-models"
+        try:
+            user_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
         return [str(self.swap_bin.resolve()), "-config", str(Path(launch_cfg).resolve()),
+                "-config-dir", str(user_dir.resolve()), "-watch-config",
                 "-listen", f"{SWAP_LISTEN_HOST}:{self.port}"]
 
     def _command(self, config_path=None):
@@ -1711,8 +1724,15 @@ class WebsiteService:
         self._active_lock = threading.Lock()
         # Pass 103a: slash commands saved as markdown files and OpenAI-compatible endpoints.
         self.commands_dir = self.data_dir / "commands"
-        self.endpoints_file = self.data_dir / "endpoints" / "endpoints.json"
+        self.endpoints_dir = self.data_dir / "endpoints"
+        self.endpoints_file = self.endpoints_dir / "endpoints.json"
         self._endpoints_lock = threading.Lock()
+        # Pass 131a: user model sources, llama-swap fragments, endpoint keys, mapping and fit.
+        self.model_sources = msrc.ModelSources(
+            self.root, self.config_path.parent, self.data_dir,
+            llama_server=self.dirs["tools"] / "llama.cpp/b13435/llama-server.exe",
+            swap_base=self.upstreams["llama_swap"],
+            swap_headers=self.swap_headers)
         try:
             self._ensure_builtin_commands()
         except Exception as e:
@@ -3010,35 +3030,14 @@ class WebsiteService:
     # ---------- Pass 103a: OpenAI-compatible endpoints ----------
 
     def _load_endpoints(self):
-        path = self.endpoints_file
-        if not path.is_file():
-            return []
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            return []
-        rows = data.get("endpoints") if isinstance(data, dict) else data
-        if not isinstance(rows, list):
-            return []
-        return [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"]]
+        return msrc.load_endpoints(self.endpoints_dir)
 
     def _save_endpoints(self, rows):
-        path = self.endpoints_file
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + f".tmp-{os.getpid()}")
-        tmp.write_text(json.dumps({"version": 1, "endpoints": rows}, indent=2, ensure_ascii=False) + "\n",
-                       encoding="utf-8")
-        os.replace(tmp, path)
+        msrc.save_endpoints(self.endpoints_dir, rows)
 
     @staticmethod
     def _public_endpoint(rec):
-        key = str(rec.get("key") or "")
-        hint = ""
-        if key:
-            hint = ("..." + key[-4:]) if len(key) >= 4 else "set"
-        return {"id": rec.get("id"), "name": rec.get("name") or rec.get("id"),
-                "base_url": rec.get("base_url") or "", "has_key": bool(key), "key_hint": hint,
-                "models": list(rec.get("models") or [])}
+        return msrc.public_endpoint(rec)
 
     def list_endpoints(self):
         rows = self._load_endpoints()
@@ -3058,24 +3057,32 @@ class WebsiteService:
             raise ValueError("endpoint name is required")
         if len(name) > 80:
             raise ValueError("endpoint name must be at most 80 chars")
-        base_url = str(body.get("base_url") or "").strip().rstrip("/")
-        low = base_url.lower()
-        if not (low.startswith("http://") or low.startswith("https://")):
-            raise ValueError("base URL must start with http:// or https://")
-        if len(base_url) > 500:
-            raise ValueError("base URL is too long")
+        base_url = msrc.normalize_base_url(str(body.get("base_url") or "").strip())
         models_in = body.get("models")
+        model_id_in = str(body.get("model_id") or "").strip()
         models = []
         if isinstance(models_in, list):
             for m in models_in:
                 ms = str(m or "").strip()
                 if ms and ms not in models:
                     models.append(ms)
-        single = str(body.get("model") or "").strip()
+        single = str(body.get("model") or model_id_in).strip()
         if single and single not in models:
             models.append(single)
         if not models:
             raise ValueError("add a model id or fetch the list from GET /v1/models")
+        if model_id_in and model_id_in not in models:
+            models.insert(0, model_id_in)
+        model_id = model_id_in or models[0]
+        status_in = str(body.get("status") or "").strip().lower()
+        if status_in not in ("reachable", "key_rejected", "unreachable", "untested", ""):
+            status_in = ""
+        tools_in = str(body.get("tools") or "").strip().lower()
+        if tools_in not in ("yes", "no", "unknown", ""):
+            tools_in = ""
+        probe_in = str(body.get("tools_probe") or "").strip().lower()
+        if probe_in not in ("yes", "no", "unknown", ""):
+            probe_in = ""
         with self._endpoints_lock:
             rows = self._load_endpoints()
             eid = str(body.get("id") or "").strip()
@@ -3093,7 +3100,19 @@ class WebsiteService:
                     raise ValueError("API key is too long")
                 existing["key"] = key_in.strip()
             existing.update({"id": eid, "name": name, "base_url": base_url,
-                             "models": models, "updated": iso_now()})
+                             "models": models, "model_id": model_id, "updated": iso_now()})
+            if status_in:
+                existing["status"] = status_in
+                existing["status_text"] = str(body.get("status_text") or "")[:300]
+            elif not existing.get("status"):
+                existing["status"] = "untested"
+            if tools_in:
+                existing["tools"] = tools_in
+                existing["tools_manual"] = bool(body.get("tools_manual"))
+            elif not existing.get("tools"):
+                existing["tools"] = "unknown"
+            if probe_in:
+                existing["tools_probe"] = probe_in
             if not any(r["id"] == eid for r in rows):
                 rows.append(existing)
             self._save_endpoints(rows)
@@ -3161,11 +3180,237 @@ class WebsiteService:
         self.log(f"endpoint models fetched url={used} count={len(ids)}")
         return {"ok": True, "models": ids, "url": used}
 
+    # ---------- Pass 131a: model sources ----------
+
+    def _ms_http(self, method, url, body=None, timeout=5, headers=None):
+        return http_json(method, url, body, timeout, headers)
+
+    def _source_pairs(self):
+        """Flat list of every model target the mapping UI can pick."""
+        pairs = []
+        for rec in self.model_sources.list_local():
+            pairs.append({"kind": "local", "id": rec["id"], "name": rec.get("name") or rec["id"],
+                          "label": f"{rec.get('name') or rec['id']} (local GGUF)",
+                          "context": rec.get("context")})
+        for ep in self.model_sources.list_endpoints()["endpoints"]:
+            mids = list(ep.get("models") or [])
+            if ep.get("model_id") and ep["model_id"] not in mids:
+                mids.insert(0, ep["model_id"])
+            for mid in mids:
+                pairs.append({"kind": "endpoint", "endpoint_id": ep["id"],
+                              "endpoint_name": ep.get("name") or ep["id"], "model": mid,
+                              "id": f"{ep['id']}:{mid}",
+                              "label": f"{ep.get('name') or ep['id']} / {mid}",
+                              "status": ep.get("status")})
+        return pairs
+
+    def model_sources_state(self):
+        """Picker and Settings > Models view: local user models, endpoints, mapping, sources."""
+        try:
+            self.model_sources.swap_base = str(self.upstreams["llama_swap"]).rstrip("/")
+        except Exception:
+            pass
+        local = []
+        free_mib = self.model_sources.free_gpu_mib()
+        for rec in self.model_sources.list_local():
+            row = dict(rec)
+            try:
+                hdr = gg.read_header(row.get("path"))
+                fit = msrc.fit_estimate(row.get("size_bytes"), hdr, row.get("context"), free_mib)
+            except Exception:
+                fit = {"pill": "unknown", "text": "Memory size unknown on this PC."}
+            row["fit"] = fit
+            row["fit_pill"] = fit.get("pill")
+            local.append(row)
+        running = self.model_sources.running_models()
+        return {
+            "ok": True,
+            "local": local,
+            "local_models": [{"id": r["id"], "name": r.get("name") or r["id"],
+                              "context": r.get("context"), "tools": r.get("tools", True),
+                              "vision": bool(r.get("mmproj")), "path": r.get("path")}
+                             for r in local],
+            "endpoints": self.model_sources.list_endpoints()["endpoints"],
+            "map": self.model_sources.read_map(),
+            "chat_models": list(self.chat_models),
+            "pairs": self._source_pairs(),
+            "running": running.get("running") or [],
+            "swap_online": bool(running.get("online")),
+            "free_gpu_mib": free_mib,
+            "presets": msrc.source_presets(),
+        }
+
+    def scan_model_folder(self, body):
+        """Recursive GGUF folder scan preview: size, context and fit before adding."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        folder = str(body.get("folder") or body.get("path") or "").strip().strip('"')
+        if not folder:
+            raise ValueError("a folder path is required")
+        res = gg.scan_folder(folder)
+        if not res.get("ok"):
+            err = msrc.plain_error("model_missing", res.get("error") or "folder not found")
+            res.update({"error": err["error"] + " " + err["next_step"], "details": err["details"]})
+            return res
+        free_mib = self.model_sources.free_gpu_mib()
+        for row in res.get("models") or []:
+            hdr = {"context_length": row.get("context_length"), "block_count": row.get("block_count"),
+                   "head_count": row.get("head_count"), "head_count_kv": row.get("head_count_kv"),
+                   "embedding_length": row.get("embedding_length")}
+            ctx = msrc.default_context(row.get("context_length"))
+            fit = msrc.fit_estimate(row.get("size_bytes"), hdr, ctx, free_mib)
+            row["default_context"] = ctx
+            row["fit"] = fit
+            row["fit_pill"] = fit.get("pill")
+        return res
+
+    def add_local_model(self, body):
+        """Add a GGUF chat model as its own llama-swap YAML fragment."""
+        try:
+            self.model_sources.swap_base = str(self.upstreams["llama_swap"]).rstrip("/")
+        except Exception:
+            pass
+        try:
+            row = self.model_sources.add_local(body)
+        except msrc.ReloadNeeded as e:
+            names = ", ".join(e.running)
+            msg = (f"A model is loaded right now ({names}). Adding a model reloads llama-swap, "
+                   "which stops the running model. Unload it first, or keep the current model and "
+                   "add this one later.")
+            return {"ok": False, "http_status": 409, "needs_unload": True,
+                    "running": list(e.running), "error": msg, "message": msg,
+                    "choices": [{"id": "unload", "label": "Unload the running model and add this one"},
+                                {"id": "later", "label": "Keep the current model and add this later"}]}
+        self.log(f"user model added id={row.get('id')} ctx={row.get('context')} fit={row.get('fit_pill')} "
+                 f"already={row.get('already_added')}")
+        out = self.model_sources_state()
+        out["model"] = row
+        out["fit"] = row.get("fit")
+        out["fit_pill"] = row.get("fit_pill")
+        out["added_id"] = row.get("id")
+        return out
+
+    def remove_local_model(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        res = self.model_sources.remove_local(body.get("id") or body.get("model"))
+        self.log(f"user model removed id={res.get('removed')}")
+        out = self.model_sources_state()
+        out["removed"] = res.get("removed")
+        return out
+
+    def test_endpoint_connection(self, body):
+        """Test GET /v1/models with a short timeout and classify the result."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        eid = str(body.get("id") or "").strip()
+        rows = self._load_endpoints()
+        rec = next((r for r in rows if r["id"] == eid), None) if eid else None
+        base_url = str(body.get("base_url") or (rec or {}).get("base_url") or "").strip()
+        key_in = body.get("key")
+        key = key_in.strip() if isinstance(key_in, str) else ""
+        if not key and rec:
+            key = str(rec.get("key") or "")
+        model_id = str(body.get("model_id") or body.get("model")
+                       or (rec or {}).get("model_id") or "").strip()
+        if not base_url:
+            raise ValueError("base URL is required")
+        res = msrc.test_endpoint(base_url, key, model_id, http=self._ms_http, timeout=5)
+        probe = "unknown"
+        manual = bool(body.get("tools_manual"))
+        tools_in = str(body.get("tools") or "").strip().lower()
+        if res.get("status") == "reachable" and model_id and body.get("probe_tools", True):
+            if manual and tools_in in ("yes", "no"):
+                probe = "skipped"
+            else:
+                probe = msrc.probe_tools(base_url, model_id, key, http=self._ms_http, timeout=10)
+        res["tools_probe"] = probe if probe != "skipped" else "unknown"
+        res["model_id"] = model_id
+        if rec is not None:
+            with self._endpoints_lock:
+                rows = self._load_endpoints()
+                rec2 = next((r for r in rows if r["id"] == eid), None)
+                if rec2 is not None:
+                    rec2["status"] = res["status"]
+                    rec2["status_text"] = res.get("status_text") or ""
+                    if res["status"] == "reachable" and res.get("tools_probe") in ("yes", "no", "unknown"):
+                        rec2["tools_probe"] = res["tools_probe"]
+                        if not rec2.get("tools_manual"):
+                            rec2["tools"] = res["tools_probe"]
+                    self._save_endpoints(rows)
+            self.log(f"endpoint test id={eid} status={res['status']} tools={res.get('tools_probe')}")
+        else:
+            self.log(f"endpoint test status={res['status']}")
+        return res
+
+    def save_model_map(self, body):
+        res = self.model_sources.save_map(body)
+        self.log(f"model map app={body.get('app_id')} kind={res['row'].get('kind')}")
+        out = self.model_sources_state()
+        out["row"] = res["row"]
+        return out
+
+    def clear_model_map(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        app_id = str(body.get("app_id") or "").strip()
+        self.model_sources.clear_map(app_id)
+        return self.model_sources_state()
+
+    def _model_tool_support(self, choice, hd=None):
+        if choice.get("kind") == "endpoint":
+            return msrc.tool_support(choice, None)
+        models = None
+        try:
+            rr = http_json("GET", self.upstreams["llama_swap"] + "/v1/models", timeout=0.6,
+                           headers=hd if hd is not None else self.swap_headers())
+            if rr.get("status") == 200 and isinstance(rr.get("body"), dict):
+                models = rr["body"].get("data") or []
+        except Exception:
+            models = None
+        return msrc.tool_support(choice, models)
+
+    def _mapped_auto_model(self, base_choice, app_model_id):
+        """Run an Auto-picked app model id through the mapping resolver too."""
+        try:
+            c = self._resolve_model_choice(app_model_id)
+        except ValueError:
+            return base_choice, app_model_id
+        if c.get("kind") == "endpoint":
+            return c, c["model"]
+        if c.get("kind") == "local" and (c.get("mapped") or c.get("user_model")):
+            return c, c["model"]
+        return base_choice, app_model_id
+
+    def _model_down_exc(self, choice, res):
+        raw = str(res.get("error") or "")
+        if choice.get("kind") == "endpoint":
+            base = (choice.get("endpoint") or {}).get("base_url") or "the endpoint"
+            e = UpstreamDown(f"The endpoint at {base} did not answer. Open Settings > Models, "
+                             f"press Test connection, and check that the server is running.")
+            e.error_kind = "model_failed"
+            e.details = raw
+            e.next_step = "Open Settings > Models, press Test connection on this endpoint, then check that the server is running."
+            return e
+        kind = "stack_down"
+        cause, next_step = msrc.PLAIN_ERRORS[kind]
+        e = UpstreamDown(f"{cause} {next_step}")
+        e.error_kind = kind
+        e.details = raw
+        e.next_step = next_step
+        return e
+
+    def _plain_missing(self, raw):
+        err = msrc.plain_error("model_missing", raw)
+        e = PlainValueError(err["error"] + " " + err["next_step"])
+        e.error_kind = "model_missing"
+        e.next_step = err["next_step"]
+        e.details = err["details"]
+        return e
+
     def _resolve_model_choice(self, model_requested):
         if model_requested == "auto":
             return {"kind": "local", "model": "auto"}
-        if model_requested in self.chat_models:
-            return {"kind": "local", "model": model_requested}
         if isinstance(model_requested, str) and model_requested.startswith(ENDPOINT_MODEL_PREFIX):
             rest = model_requested[len(ENDPOINT_MODEL_PREFIX):]
             if ":" not in rest:
@@ -3182,8 +3427,26 @@ class WebsiteService:
                 raise ValueError(f"model {mid!r} is not in the models list of endpoint {rec.get('name')!r}")
             return {"kind": "endpoint", "model": mid, "endpoint": rec,
                     "endpoint_id": eid, "endpoint_name": rec.get("name") or eid}
-        raise ValueError(f"model {model_requested!r} is not in the website chat_models list or a saved "
-                         f"endpoint; use auto, one of: {', '.join(self.chat_models)}, or an endpoint model")
+        # Pass 131a: the one front-door resolver. Re-reads the mapping file on every call.
+        if model_requested in self.chat_models:
+            choice = self.model_sources.resolve(model_requested, shipped_ids=set(self.chat_models))
+            if choice["kind"] == "endpoint":
+                rec = choice["endpoint"]
+                return {"kind": "endpoint", "model": choice["model"], "endpoint": rec,
+                        "endpoint_id": choice.get("endpoint_id"),
+                        "endpoint_name": choice.get("endpoint_name"),
+                        "app_model_id": model_requested}
+            if choice["kind"] == "local" and choice.get("mapped"):
+                return {"kind": "local", "model": choice["model"], "mapped": True,
+                        "app_model_id": model_requested}
+            return {"kind": "local", "model": model_requested}
+        if isinstance(model_requested, str) and model_requested.startswith(msrc.USER_ID_PREFIX):
+            if self.model_sources.get_local(model_requested) is None:
+                raise self._plain_missing(f"user model {model_requested!r} was not found")
+            return {"kind": "local", "model": model_requested, "user_model": True}
+        raise self._plain_missing(
+            f"model {model_requested!r} is not in the website chat_models list or a saved "
+            f"endpoint; use auto, one of: {', '.join(self.chat_models)}, or an endpoint model")
 
     def _endpoint_url(self, rec):
         return str(rec.get("base_url") or "").rstrip("/") + "/chat/completions"
@@ -4148,15 +4411,17 @@ class WebsiteService:
                 raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
                                    + sa.KEY_NEXT_STEP)
             if swap_health["status"] != 200 or not swap_health_ok(swap_health["body"]):
-                raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
-                                   f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']) + ' (not llama-swap)')})")
+                raw = (f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
+                       f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']) + ' (not llama-swap)')})")
+                raise self._model_down_exc(model_choice, {"error": raw})
             shape_ok, _rows, rr_chat = swap_running_shape(self.upstreams["llama_swap"], timeout=1.5, headers=hd)
             if not shape_ok:
                 if rr_chat.get("status") == 401:
                     raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
                                        + sa.KEY_NEXT_STEP)
-                raise UpstreamDown(f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
-                                   f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
+                raw = (f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
+                       f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
+                raise self._model_down_exc(model_choice, {"error": raw})
 
         route_role = None
         route_reason = None
@@ -4180,6 +4445,10 @@ class WebsiteService:
                 route_role = "endpoint"
                 route_reason = f"endpoint {model_choice.get('endpoint_name') or model_choice.get('endpoint_id')}"
         route_model = model
+        auto_base_choice = {"kind": "local", "model": "auto"}
+        if model_requested == "auto" and model_choice.get("kind") == "local" and model_choice.get("model") == "auto":
+            model_choice, model = self._mapped_auto_model(auto_base_choice, model)
+            route_model = model
 
         keys = list(sel.get("keys") or [])
         raw_tool_in = str(body.get("tool") or "auto").strip().lower().replace("-", "").replace("_", "")
@@ -4241,6 +4510,14 @@ class WebsiteService:
         skill_source = skills_usage.get("skill_source") or ""
         if skill_block:
             system_prompt += "\n\n" + skill_block
+        tools_banner = ""
+        tools_retried = False
+        tools_blocked_by_capability = False
+        if tools:
+            sup = self._model_tool_support(model_choice, hd)
+            if sup.get("can_use_tools") is False:
+                tools_blocked_by_capability = True
+                tools_banner = msrc.tools_unsupported_banner(model_choice)
 
         messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
         user_message_id = f"u-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
@@ -4290,10 +4567,17 @@ class WebsiteService:
                 "cache_prompt": self.cache_prompt,
                 "chat_template_kwargs": {"enable_thinking": bool(thinking)},
             }
-            if tools:
+            if tools and not tools_blocked_by_capability:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
             res = self._model_post(model_choice, payload, self.chat_timeout_s, hd)
+            if (tools and not tools_blocked_by_capability and not tools_retried
+                    and msrc.is_tools_400(res.get("status"), res.get("body"))):
+                tools_retried = True
+                tools_banner = msrc.tools_unsupported_banner(model_choice)
+                payload.pop("tools", None)
+                payload.pop("tool_choice", None)
+                res = self._model_post(model_choice, payload, self.chat_timeout_s, hd)
             if (model_requested == "auto" and route_role and route_model != self.auto_general_model()
                     and r == 1 and not tool_events and res["status"] is not None and res["status"] >= 500):
                 old_role, old_model = route_role, route_model
@@ -4307,11 +4591,16 @@ class WebsiteService:
                                 f"failed to load ({detail}).")
                 self._append_chat_record(chat_id, {"type": "pin", "created": iso_now(), "role": route_role,
                                                    "model": model, "reason": route_reason})
+                mc2, m2 = self._mapped_auto_model(auto_base_choice, model)
+                if mc2 is not model_choice:
+                    model_choice = mc2
+                    model = m2
+                    route_model = m2
                 payload["model"] = model
                 self.log(f"chat auto fallback old={old_model} new={model} chat={chat_id}")
                 res = self._model_post(model_choice, payload, self.chat_timeout_s, hd)
             if res["status"] is None:
-                raise UpstreamDown(self._model_down_message(model_choice, res))
+                raise self._model_down_exc(model_choice, res)
             if res["status"] == 401:
                 if model_choice["kind"] == "endpoint":
                     raise UpstreamError("the endpoint refused the API key (HTTP 401); check the key on the Models tab")
@@ -4506,6 +4795,7 @@ class WebsiteService:
         out = {
             "ok": True, "reply": final_content or "", "model": route_model,
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
+            "tools_banner": tools_banner, "tools_retry": tools_retried,
             "chat_id": chat_id, "user_message_id": user_message_id, "message_id": assistant_message_id,
             "model_requested": model_requested, "route_model": route_model,
             "route_reason": route_reason, "route_role": route_role, "route_pinned": route_pinned,
@@ -4856,12 +5146,14 @@ class WebsiteService:
                 raise UpstreamDown("The serving front door asked for an API key that the site did not send correctly. "
                                    + sa.KEY_NEXT_STEP)
             if swap_health["status"] != 200 or not swap_health_ok(swap_health["body"]):
-                raise UpstreamDown(f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
-                                   f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']) + ' (not llama-swap)')})")
+                raw = (f"llama-swap is not reachable at {self.upstreams['llama_swap']} "
+                       f"({swap_health['error'] or ('HTTP ' + str(swap_health['status']) + ' (not llama-swap)')})")
+                raise self._model_down_exc(model_choice, {"error": raw})
             shape_ok, _rows, rr_chat = swap_running_shape(self.upstreams["llama_swap"], timeout=1.5, headers=hd)
             if not shape_ok:
-                raise UpstreamDown(f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
-                                   f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
+                raw = (f"llama-swap is not confirmed at {self.upstreams['llama_swap']}: /running did not return "
+                       f"a llama-swap list ({rr_chat['error'] or ('HTTP ' + str(rr_chat['status']))})")
+                raise self._model_down_exc(model_choice, {"error": raw})
 
         route_role = None
         route_reason = None
@@ -4884,6 +5176,10 @@ class WebsiteService:
                 route_role = "endpoint"
                 route_reason = f"endpoint {model_choice.get('endpoint_name') or model_choice.get('endpoint_id')}"
         route_model = model
+        auto_base_choice = {"kind": "local", "model": "auto"}
+        if model_requested == "auto" and model_choice.get("kind") == "local" and model_choice.get("model") == "auto":
+            model_choice, model = self._mapped_auto_model(auto_base_choice, model)
+            route_model = model
 
         service_keys = [] if (tools_off or read_only) else list(sel.get("keys") or [])
         tool_note = sel["note"]
@@ -4930,6 +5226,14 @@ class WebsiteService:
         if service_keys:
             tool_service_out = service_keys[0] if len(service_keys) == 1 else "+".join(service_keys)
         attached = [((t.get("function") or {}).get("name")) for t in tools]
+        tools_banner = ""
+        tools_retried = False
+        tools_blocked_by_capability = False
+        if tools:
+            sup = self._model_tool_support(model_choice, hd)
+            if sup.get("can_use_tools") is False:
+                tools_blocked_by_capability = True
+                tools_banner = msrc.tools_unsupported_banner(model_choice)
         context_text = self._coding_context_text(context)
         system_prompt = self.coding_system_prompt
         if context_text:
@@ -4991,7 +5295,7 @@ class WebsiteService:
                 "cache_prompt": self.cache_prompt,
                 "chat_template_kwargs": {"enable_thinking": False},
             }
-            if tools:
+            if tools and not tools_blocked_by_capability:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
             if deadline_ts is not None:
@@ -5000,6 +5304,13 @@ class WebsiteService:
                     raise UpstreamDown("Time budget reached during the model call.")
                 call_timeout = min(call_timeout, left)
             res = self._model_post(model_choice, payload, call_timeout, hd)
+            if (tools and not tools_blocked_by_capability and not tools_retried
+                    and msrc.is_tools_400(res.get("status"), res.get("body"))):
+                tools_retried = True
+                tools_banner = msrc.tools_unsupported_banner(model_choice)
+                payload.pop("tools", None)
+                payload.pop("tool_choice", None)
+                res = self._model_post(model_choice, payload, call_timeout, hd)
             if deadline_ts is not None:
                 if deadline_ts - time.time() <= 0.5:
                     call_timeout = 0.2
@@ -5018,11 +5329,16 @@ class WebsiteService:
                                 f"failed to load ({detail}).")
                 self._append_coding_chat_record(pid, {"type": "pin", "created": iso_now(), "chat_id": chat_id,
                                                        "role": route_role, "model": model, "reason": route_reason})
+                mc2, m2 = self._mapped_auto_model(auto_base_choice, model)
+                if mc2 is not model_choice:
+                    model_choice = mc2
+                    model = m2
+                    route_model = m2
                 payload["model"] = model
                 self.log(f"coding chat auto fallback old={old_model} new={model} chat={chat_id}")
                 res = self._model_post(model_choice, payload, call_timeout, hd)
             if res["status"] is None:
-                raise UpstreamDown(self._model_down_message(model_choice, res))
+                raise self._model_down_exc(model_choice, res)
             if res["status"] == 401:
                 if model_choice["kind"] == "endpoint":
                     raise UpstreamError("the endpoint refused the API key (HTTP 401); check the key on the Models tab")
@@ -5240,7 +5556,7 @@ class WebsiteService:
                 call_timeout = min(call_timeout, left)
             cres = self._model_post(model_choice, check_payload, call_timeout, hd)
             if cres["status"] is None:
-                raise UpstreamDown(self._model_down_message(model_choice, cres))
+                raise self._model_down_exc(model_choice, cres)
             if cres["status"] == 401:
                 if model_choice["kind"] == "endpoint":
                     raise UpstreamError("the endpoint refused the API key (HTTP 401); check the key on the Models tab")
@@ -5294,6 +5610,7 @@ class WebsiteService:
             "message_id": assistant_message_id, "model_requested": model_requested,
             "route_model": route_model, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback,
+            "tools_banner": tools_banner, "tools_retry": tools_retried,
             "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid, chat_id), chat_id),
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
@@ -6057,6 +6374,8 @@ def make_handler(service):
                 elif path == "/api/models":
                     swap = service.get_llama_swap_state()
                     self._send_json(200, {"ok": True, "time": now_str(), "llama_swap": swap}, action="models")
+                elif path == "/api/model-sources":
+                    self._send_json(200, service.model_sources_state(), action="model_sources")
                 elif path == "/api/llama-swap/status":
                     self._send_json(200, {"ok": True, "time": now_str(),
                                           "front_door": service.front_door_status()}, action="front_door_status")
@@ -6310,6 +6629,9 @@ def make_handler(service):
                                       "/api/browser/close", "/api/browser/stop", "/api/browser/keep",
                                       "/api/browser/undo",
                                       "/api/endpoints", "/api/endpoints/delete", "/api/endpoints/models",
+                                      "/api/endpoints/test", "/api/model-sources", "/api/model-sources/scan",
+                                      "/api/model-sources/local", "/api/model-sources/local/remove",
+                                      "/api/model-sources/map", "/api/model-sources/map/clear",
                                       "/api/agents", "/api/agents/save", "/api/agents/reset", "/api/agents/chat",
                                       "/api/themes", "/api/themes/preview", "/api/themes/save",
                                       "/api/themes/rename", "/api/themes/delete",
@@ -6479,6 +6801,28 @@ def make_handler(service):
                 elif path == "/api/endpoints/models":
                     action = "endpoints_models"
                     self._send_json(200, service.fetch_endpoint_models(body), action=action)
+                elif path == "/api/endpoints/test":
+                    action = "endpoints_test"
+                    self._send_json(200, service.test_endpoint_connection(body), action=action)
+                elif path == "/api/model-sources/scan":
+                    action = "model_sources_scan"
+                    res = service.scan_model_folder(body)
+                    self._send_json(200 if res.get("ok") else 400, res, action=action)
+                elif path == "/api/model-sources/local":
+                    action = "model_sources_local_add"
+                    res = service.add_local_model(body)
+                    code = res.pop("http_status", 200 if res.get("ok") else 400)
+                    self._send_json(code, res, action=action,
+                                    extra={"id": res.get("added_id"), "fit_pill": res.get("fit_pill")})
+                elif path == "/api/model-sources/local/remove":
+                    action = "model_sources_local_remove"
+                    self._send_json(200, service.remove_local_model(body), action=action)
+                elif path == "/api/model-sources/map":
+                    action = "model_sources_map"
+                    self._send_json(200, service.save_model_map(body), action=action)
+                elif path == "/api/model-sources/map/clear":
+                    action = "model_sources_map_clear"
+                    self._send_json(200, service.clear_model_map(body), action=action)
                 elif path == "/api/agents/save":
                     action = "agents_save"
                     self._send_json(200, service.save_agent(body), action=action)
@@ -6834,13 +7178,25 @@ def make_handler(service):
                 sg.drain_body(self)
                 self._send_json(413, {"ok": False, "error": str(e)}, action=action)
             except ValueError as e:
-                self._send_json(400, {"ok": False, "error": str(e)}, action=action)
+                payload = {"ok": False, "error": str(e)}
+                if getattr(e, "error_kind", None):
+                    payload.update({"error_kind": e.error_kind, "next_step": getattr(e, "next_step", ""),
+                                    "details": getattr(e, "details", "")})
+                self._send_json(400, payload, action=action)
             except FileNotFoundError as e:
                 self._send_json(404, {"ok": False, "error": str(e)}, action=action)
             except UpstreamDown as e:
-                self._send_json(503, {"ok": False, "error": str(e)}, action=action)
+                payload = {"ok": False, "error": str(e)}
+                if getattr(e, "error_kind", None):
+                    payload.update({"error_kind": e.error_kind, "next_step": getattr(e, "next_step", ""),
+                                    "details": getattr(e, "details", "")})
+                self._send_json(503, payload, action=action)
             except UpstreamError as e:
-                self._send_json(502, {"ok": False, "error": str(e)}, action=action)
+                payload = {"ok": False, "error": str(e)}
+                if getattr(e, "error_kind", None):
+                    payload.update({"error_kind": e.error_kind, "next_step": getattr(e, "next_step", ""),
+                                    "details": getattr(e, "details", "")})
+                self._send_json(502, payload, action=action)
             except BrokenPipeError:
                 pass
             except Exception as e:

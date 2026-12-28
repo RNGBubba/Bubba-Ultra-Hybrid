@@ -297,7 +297,14 @@ def main(argv=None):
             logf = open(log_path, "w", encoding="utf-8", errors="replace")
             swap_bin_abs = str(SWAP_BIN.resolve())
             config_abs = launch_abs
-            proc = subprocess.Popen([swap_bin_abs, "-config", config_abs, "-listen", f"127.0.0.1:{SWAP_PORT}"],
+            user_models_dir = CONFIG.parent / "user-models"
+            try:
+                user_models_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                pass
+            proc = subprocess.Popen([swap_bin_abs, "-config", config_abs,
+                                     "-config-dir", str(user_models_dir.resolve()), "-watch-config",
+                                     "-listen", f"127.0.0.1:{SWAP_PORT}"],
                                     cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             pids["llama_swap"] = {"pid": proc.pid, "port": SWAP_PORT, "log": str(log_path),

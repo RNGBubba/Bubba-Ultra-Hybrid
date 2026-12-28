@@ -3248,3 +3248,28 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
   .pill { padding: 2px 3px; font-size: 8.5px; gap: 3px; }
   .kill-btn { padding: 3px 4px; font-size: 8.5px; }
 }
+
+/* ---------- Pass 131a: Add Model pop-up, fit pill, mapping page ---------- */
+.fit-pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.modal-backdrop { position: fixed; inset: 0; background: var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: 5vh 12px; z-index: 60; overflow-y: auto; }
+.modal-backdrop[hidden] { display: none; }
+.modal-card { background: var(--sheet); color: var(--ink); border: var(--theme-border) solid var(--line); border-radius: 10px; max-width: 640px; width: 100%; padding: 16px; box-shadow: 0 10px 40px var(--shadow-3); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.modal-head h3 { margin: 0; }
+.model-add-form { display: grid; gap: 10px; }
+.model-add-form label { display: grid; gap: 4px; font-size: 13px; }
+.model-add-form input, .model-add-form select { padding: 6px 8px; border: var(--theme-border) solid var(--line); border-radius: 6px; background: var(--field); color: var(--ink); }
+.modal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.modal-warning { border: var(--theme-border) solid var(--vermilion); border-radius: 8px; padding: 10px; background: var(--accent-soft); }
+.modal-more { font-size: 12px; margin: 10px 0 0; }
+.model-preview { display: grid; gap: 8px; max-height: 280px; overflow-y: auto; }
+.preview-head { margin: 0; font-weight: 600; }
+.preview-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; border: var(--theme-border) solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+.preview-path { color: var(--muted); word-break: break-all; }
+.model-map-list, .model-sources-local, .model-sources-endpoints { display: grid; gap: 8px; margin-bottom: 12px; }
+.map-row, .source-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.source-path { color: var(--muted); word-break: break-all; font-size: 11px; }
+.msg-tools-banner { margin-top: 6px; padding: 6px 10px; border-radius: 6px; border: var(--theme-border) solid var(--vermilion); background: var(--accent-soft); font-size: 12px; }
+.msg-next-step { margin-top: 6px; font-size: 12px; }
+.msg-details { margin-top: 6px; font-size: 12px; }
+.msg-details pre { white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow-y: auto; }
