@@ -256,6 +256,7 @@ const state = {
   endpointModels: [],
   localModels: [],
   modelSources: null,
+  swapAppId: null,
   modelAdd: { tab: 'chat', pending: null, lastTest: null },
   browserKey: null,
   ftOptions: null,
@@ -890,6 +891,7 @@ function renderEndpoints() {
       $('#ep-key').value = '';
       $('#ep-key').placeholder = ep.has_key ? 'Leave empty to keep the saved key' : 'Optional API key';
       $('#ep-model').value = (ep.models || [])[0] || '';
+      if ($('#ep-tools')) $('#ep-tools').value = (ep.tools_manual && (ep.tools === 'yes' || ep.tools === 'no')) ? ep.tools : 'unknown';
       $('#ep-models').textContent = '';
       $('#ep-models').hidden = true;
       $('#ep-note').textContent = 'Editing ' + ep.name + '. Key is never shown back.';
@@ -898,9 +900,11 @@ function renderEndpoints() {
     const delBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Remove');
     delBtn.addEventListener('click', async () => {
       try {
-        await fetchJson('/api/endpoints/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ep.id }) });
-        showToast('Endpoint removed: ' + ep.name);
+        const res = await fetchJson('/api/endpoints/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ep.id }) });
+        const action = res.front_door_action || {};
+        showToast('Endpoint removed: ' + ep.name + (action.notice ? ' ' + action.notice : ''));
         await loadEndpoints();
+        await loadStatus(true);
       } catch (e) { showToast(e.message || 'Could not remove endpoint', true); }
     });
     box.append(el('div', { class: 'endpoint-row' },
@@ -922,6 +926,8 @@ function initEndpoints() {
       key: $('#ep-key').value.trim(),
       models: []
     };
+    const epTools = ($('#ep-tools') || {}).value || 'unknown';
+    if (epTools === 'yes' || epTools === 'no') { body.tools = epTools; body.tools_manual = true; }
     const id = $('#ep-id').value.trim();
     if (id) body.id = id;
     const boxes = $$('#ep-models input[type="checkbox"]');
@@ -938,11 +944,14 @@ function initEndpoints() {
       $('#ep-url').value = '';
       $('#ep-key').value = '';
       $('#ep-model').value = '';
+      if ($('#ep-tools')) $('#ep-tools').value = 'unknown';
       $('#ep-models').textContent = '';
       $('#ep-models').hidden = true;
-      note.textContent = 'Saved endpoint ' + ((res.endpoint || {}).name || body.name) + '. Its models are in both Model pickers now.';
+      const action = res.front_door_action || {};
+      note.textContent = 'Saved endpoint ' + ((res.endpoint || {}).name || body.name) + '. Its models are in both Model pickers now.' + (action.notice ? ' ' + action.notice : '');
       note.className = 'serving-note';
       await loadEndpoints();
+      await loadStatus(true);
     } catch (e) {
       note.textContent = e.message || 'Could not save the endpoint';
       note.className = 'serving-note is-error';
@@ -956,6 +965,7 @@ function initEndpoints() {
     $('#ep-key').value = '';
     $('#ep-key').placeholder = 'Optional API key';
     $('#ep-model').value = '';
+    if ($('#ep-tools')) $('#ep-tools').value = 'unknown';
     $('#ep-models').textContent = '';
     $('#ep-models').hidden = true;
     $('#ep-note').textContent = '';
@@ -1275,13 +1285,13 @@ function renderModelSourcesPage() {
       const locals = pairs.filter(p => p.kind === 'local');
       if (locals.length) {
         const g = el('optgroup', { label: 'Local GGUF models' });
-        for (const p of locals) g.append(el('option', { value: 'local:' + p.id }, p.label));
+        for (const p of locals) g.append(el('option', { value: 'local:' + p.id }, swapOptionLabel(p)));
         sel.append(g);
       }
       const eps = pairs.filter(p => p.kind === 'endpoint');
       if (eps.length) {
         const g = el('optgroup', { label: 'Endpoint models' });
-        for (const p of eps) g.append(el('option', { value: 'endpoint:' + p.endpoint_id + ':' + p.model }, p.label));
+        for (const p of eps) g.append(el('option', { value: 'endpoint:' + p.endpoint_id + ':' + p.model }, swapOptionLabel(p)));
         sel.append(g);
       }
       let want = 'shipped';
@@ -1301,13 +1311,30 @@ function renderModelSourcesPage() {
         try {
           const res = await fetchJson('/api/model-sources/map', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
           state.modelSources = res;
-          if (note) { note.textContent = 'Saved: ' + appId + ' now uses ' + (body.kind === 'shipped' ? 'the shipped model' : (body.model || body.kind)) + '. Applies on the next message.'; note.className = 'settings-note'; }
+          const action = res.front_door_action || {};
+          let notice = action.notice || 'Saved.';
+          if (res.map_warning && notice.indexOf(res.map_warning) < 0) notice += ' ' + res.map_warning;
+          if (body.kind !== 'shipped') notice += ' Chat and coding use this swap on the next message.';
+          if (note) { note.textContent = notice; note.className = 'settings-note' + (res.map_warning ? ' is-error' : ''); }
+          const modelsNote = $('#models-swap-note');
+          if (modelsNote) { modelsNote.textContent = notice; modelsNote.className = 'serving-note' + (res.map_warning ? ' is-error' : ''); modelsNote.hidden = false; }
           renderModelSourcesPage();
+          await loadStatus(true);
         } catch (e) {
           if (note) { note.textContent = e.message || 'Could not save the mapping'; note.className = 'settings-note is-error'; }
         }
       });
-      mapBox.append(el('div', { class: 'map-row' }, el('strong', {}, appId), sel));
+      const det = (sources.map_details || {})[appId] || null;
+      const rowEl = el('div', { class: 'map-row' }, el('strong', {}, appId), sel);
+      if (det) {
+        const infoTxt = det.kind === 'local' ? 'Swapped to ' + det.name + ' (local GGUF)' : 'Swapped to ' + det.name + ' (endpoint)';
+        rowEl.append(el('span', { class: 'source-meta' }, infoTxt + ' · ' + (det.tools_label || ('tools ' + (det.tools || 'unknown')))));
+        if (det.warning) rowEl.append(el('span', { class: 'map-warning', role: 'status' }, det.warning));
+        if (det.tools === 'no') rowEl.append(el('span', { class: 'map-warning', role: 'note' }, det.tools_note || 'This model cannot call tools.'));
+      } else {
+        rowEl.append(el('span', { class: 'source-meta' }, 'Shipped model'));
+      }
+      mapBox.append(rowEl);
     }
     if (!apps.length) mapBox.append(el('p', { class: 'footnote' }, 'No app model names were found.'));
   }
@@ -1320,9 +1347,11 @@ function renderModelSourcesPage() {
       const del = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Remove');
       del.addEventListener('click', async () => {
         try {
-          await fetchJson('/api/model-sources/local/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) });
-          showToast('Local model removed: ' + (row.name || row.id));
+          const res = await fetchJson('/api/model-sources/local/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: row.id }) });
+          const action = res.front_door_action || {};
+          showToast('Local model removed: ' + (row.name || row.id) + (action.notice ? ' ' + action.notice : ''));
           await loadEndpoints();
+          await loadStatus(true);
         } catch (e) { showToast(e.message || 'Could not remove the model', true); }
       });
       localBox.append(el('div', { class: 'source-row' },
@@ -1341,9 +1370,11 @@ function renderModelSourcesPage() {
       const del = el('button', { class: 'btn btn-ghost btn-xs', type: 'button' }, 'Remove');
       del.addEventListener('click', async () => {
         try {
-          await fetchJson('/api/endpoints/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ep.id }) });
-          showToast('Endpoint removed: ' + (ep.name || ep.id));
+          const res = await fetchJson('/api/endpoints/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: ep.id }) });
+          const action = res.front_door_action || {};
+          showToast('Endpoint removed: ' + (ep.name || ep.id) + (action.notice ? ' ' + action.notice : ''));
           await loadEndpoints();
+          await loadStatus(true);
         } catch (e) { showToast(e.message || 'Could not remove the endpoint', true); }
       });
       epBox.append(el('div', { class: 'source-row' },
@@ -1451,6 +1482,7 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
   if (name === 'coding' && typeof cwOnShow === 'function') cwOnShow();
   if ((name === 'chat' || name === 'coding') && typeof browserRefresh === 'function') browserRefresh(name);
   if (name === 'agents' && typeof loadAgents === 'function') loadAgents();
+  if (name === 'models' && typeof loadStatus === 'function') loadStatus(true);
   if (name === 'settings') {
     if (typeof loadSettings === 'function') loadSettings(($('#settings-search') || {}).value || '');
     if (typeof loadUsage === 'function') loadUsage();
@@ -1555,11 +1587,14 @@ function initTabs() {
 async function loadStatus(force = false, keepFdMessage = false) {
   if (state.siteClosed) return;
   try {
-    const [s, fd] = await Promise.all([
+    const wantMs = state.activeTab === 'models';
+    const [s, fd, ms] = await Promise.all([
       fetchJson('/api/status' + (force ? '?fresh=1' : '')),
-      fetchJson('/api/llama-swap/status').catch(() => null)
+      fetchJson('/api/llama-swap/status').catch(() => null),
+      wantMs ? fetchJson('/api/model-sources').catch(() => null) : Promise.resolve(null)
     ]);
     state.status = s;
+    if (ms && ms.ok) state.modelSources = ms;
     if (fd && fd.front_door) state.fd.data = fd.front_door;
     if (!keepFdMessage && !state.fd.busy) {
       state.fd.message = '';
@@ -1661,6 +1696,124 @@ function renderStatus(s) {
   renderServices(services);
 }
 
+function swapOptionLabel(p) {
+  const tools = p.tools === 'no' ? ' · tools: no' : (p.tools === 'yes' ? ' · tools: yes' : '');
+  let extra = '';
+  if (p.kind === 'local') {
+    extra = p.context ? ' · ctx ' + p.context : '';
+  } else if (p.kind === 'endpoint') {
+    if (p.status === 'reachable') extra = ' · endpoint reachable';
+    else if (p.status === 'unreachable') extra = ' · endpoint did not answer';
+    else if (p.status === 'key_rejected') extra = ' · key refused';
+    else if (p.status === 'untested') extra = ' · not tested';
+  }
+  return (p.label || p.id || p.model || '') + tools + extra;
+}
+function openSwapDialog(appId) {
+  const dlg = $('#swap-dialog');
+  if (!dlg) return;
+  state.swapAppId = appId;
+  const sources = state.modelSources || {};
+  const map = sources.map || {};
+  const cur = map[appId] || { kind: 'shipped', model: appId };
+  const detail = (sources.map_details || {})[appId] || null;
+  const shippedInfo = MODEL_INFO[appId] || { label: appId };
+  const shippedLabel = shippedInfo.label || appId;
+  const title = $('#swap-title');
+  if (title) title.textContent = 'Swap ' + appId;
+  const curEl = $('#swap-current');
+  if (curEl) {
+    curEl.textContent = detail
+      ? 'In use now: ' + (detail.name || detail.label) + ' (' + (detail.kind === 'local' ? 'local GGUF' : 'endpoint') + '). Shipped model: ' + shippedLabel + '.'
+      : 'In use now: the shipped model ' + shippedLabel + '.';
+  }
+  const sel = $('#swap-target');
+  if (!sel) return;
+  sel.textContent = '';
+  sel.append(el('option', { value: 'shipped' }, 'Swap back to shipped · ' + shippedLabel));
+  const locals = (sources.pairs || []).filter(p => p.kind === 'local');
+  if (locals.length) {
+    const g = el('optgroup', { label: 'Local GGUF models' });
+    for (const p of locals) g.append(el('option', { value: 'local:' + p.id }, swapOptionLabel(p)));
+    sel.append(g);
+  }
+  const eps = (sources.pairs || []).filter(p => p.kind === 'endpoint');
+  if (eps.length) {
+    const g = el('optgroup', { label: 'Endpoint models' });
+    for (const p of eps) g.append(el('option', { value: 'endpoint:' + p.endpoint_id + ':' + p.model }, swapOptionLabel(p)));
+    sel.append(g);
+  }
+  let want = 'shipped';
+  if (cur.kind === 'local') want = 'local:' + cur.model;
+  else if (cur.kind === 'endpoint') want = 'endpoint:' + cur.endpoint_id + ':' + cur.model;
+  sel.value = Array.from(sel.options).some(o => o.value === want) ? want : 'shipped';
+  const note = $('#swap-note');
+  if (note) {
+    note.textContent = detail && detail.warning ? detail.warning : '';
+    note.className = 'serving-note' + (detail && detail.warning ? ' is-error' : '');
+  }
+  const back = $('#swap-back');
+  if (back) back.disabled = cur.kind === 'shipped';
+  if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
+}
+function closeSwapDialog() {
+  const dlg = $('#swap-dialog');
+  if (dlg && dlg.open && typeof dlg.close === 'function') dlg.close();
+  state.swapAppId = null;
+}
+async function swapApply(appId, body, clear) {
+  const note = $('#swap-note');
+  if (note) { note.textContent = clear ? 'Putting the shipped model back...' : 'Saving the swap...'; note.className = 'serving-note'; }
+  try {
+    const url = clear ? '/api/model-sources/map/clear' : '/api/model-sources/map';
+    const res = await fetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(clear ? { app_id: appId } : body) });
+    state.modelSources = res;
+    const action = res.front_door_action || {};
+    let notice = action.notice || 'Saved.';
+    if (res.map_warning && notice.indexOf(res.map_warning) < 0) notice += ' ' + res.map_warning;
+    if (!clear) notice += ' Chat and coding use this swap on the next message.';
+    const modelsNote = $('#models-swap-note');
+    if (modelsNote) { modelsNote.textContent = notice; modelsNote.className = 'serving-note' + (res.map_warning ? ' is-error' : ''); modelsNote.hidden = false; }
+    const setNote = $('#model-map-note');
+    if (setNote) { setNote.textContent = notice; setNote.className = 'settings-note' + (res.map_warning ? ' is-error' : ''); }
+    showToast(notice);
+    if (note) { note.textContent = notice; note.className = 'serving-note' + (res.map_warning ? ' is-error' : ''); }
+    await loadEndpoints();
+    await loadStatus(true);
+    closeSwapDialog();
+  } catch (e) {
+    if (note) { note.textContent = e.message || 'Could not save the swap'; note.className = 'serving-note is-error'; }
+    showToast(e.message || 'Could not save the swap', true);
+  }
+}
+function bindSwapDialog() {
+  const dlg = $('#swap-dialog');
+  if (!dlg) return;
+  const form = $('#swap-form');
+  if (form) form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const appId = state.swapAppId;
+    if (!appId) return;
+    const sel = $('#swap-target');
+    const val = sel ? sel.value : 'shipped';
+    if (val === 'shipped') { await swapApply(appId, null, true); return; }
+    let body = { app_id: appId, kind: 'shipped' };
+    if (val.startsWith('local:')) body = { app_id: appId, kind: 'local', model: val.slice(6) };
+    else if (val.startsWith('endpoint:')) {
+      const rest = val.slice(9);
+      const i = rest.indexOf(':');
+      body = { app_id: appId, kind: 'endpoint', endpoint_id: rest.slice(0, i), model: rest.slice(i + 1) };
+    }
+    await swapApply(appId, body, false);
+  });
+  const back = $('#swap-back');
+  if (back) back.addEventListener('click', async () => { if (state.swapAppId) await swapApply(state.swapAppId, null, true); });
+  const cancel = $('#swap-cancel');
+  if (cancel) cancel.addEventListener('click', closeSwapDialog);
+  dlg.addEventListener('click', (ev) => { if (ev.target === dlg) closeSwapDialog(); });
+  dlg.addEventListener('close', () => { state.swapAppId = null; });
+}
+
 function renderModels(swap, models, runningIds) {
   const grid = $('#models-grid');
   const summary = $('#models-summary');
@@ -1692,30 +1845,69 @@ function renderModels(swap, models, runningIds) {
     }
   }
 
+  const mapDetails = (state.modelSources && state.modelSources.map_details) || {};
+  const mappedCount = Object.keys(mapDetails).length;
+  if (swap.online && mappedCount) summary.append(el('span', { class: 'summary-tag' }, `${mappedCount} swapped`));
   for (const id of ids) {
     const m = byId[id] || { id, name: id, status: 'unloaded' };
     const info = MODEL_INFO[id] || { label: m.name || id, ctx: null, mode: null, group: m.group || null, role: '' };
+    const detail = mapDetails[id] || null;
     const statusRaw = String(m.status || 'unloaded').toLowerCase();
     const isReady = statusRaw === 'ready' || statusRaw === 'loaded';
     const isLoading = statusRaw === 'loading' || statusRaw === 'starting';
     const dotCls = isReady ? 'ready' : isLoading ? 'loading' : 'idle';
+    const shownName = detail ? (detail.name || info.label) : (m.name || info.label);
     const card = el('article', { class: 'model-card' + (isReady ? ' ready' : isLoading ? ' loading' : '') },
       el('div', { class: 'model-top' },
         el('div', {},
           el('div', { class: 'model-id' }, id),
-          el('div', { class: 'model-name' }, m.name || info.label)
+          el('div', { class: 'model-name' }, shownName)
         ),
         el('span', { class: 'status-pill ' + (isReady ? 'ready' : isLoading ? 'loading' : '') },
           el('i', { class: 'dot ' + dotCls }), statusRaw)
       )
     );
     const meta = el('div', { class: 'model-meta' });
-    if (info.ctx) meta.append(el('span', { class: 'meta-tag' }, `ctx ${info.ctx}`));
-    if (info.mode) meta.append(el('span', { class: 'meta-tag mode' }, info.mode));
-    if (info.group) meta.append(el('span', { class: 'meta-tag' }, info.group));
+    if (detail) {
+      meta.append(el('span', { class: 'meta-tag swap-tag' }, detail.kind === 'local' ? 'swapped · local GGUF' : 'swapped · endpoint'));
+      if (detail.kind === 'local') {
+        if (detail.context) meta.append(el('span', { class: 'meta-tag' }, `ctx ${detail.context}`));
+        if (detail.quant) meta.append(el('span', { class: 'meta-tag' }, String(detail.quant)));
+        if (detail.size_text) meta.append(el('span', { class: 'meta-tag' }, detail.size_text));
+        if (detail.vision) meta.append(el('span', { class: 'meta-tag' }, 'vision'));
+      } else {
+        if (detail.model) meta.append(el('span', { class: 'meta-tag' }, 'model ' + detail.model));
+        const st = detail.status || 'untested';
+        const stText = st === 'reachable' ? 'endpoint reachable' : st === 'unreachable' ? 'endpoint did not answer' : st === 'key_rejected' ? 'key refused' : 'endpoint not tested';
+        meta.append(el('span', { class: 'meta-tag' }, stText));
+      }
+      meta.append(el('span', { class: 'meta-tag' }, 'tools ' + (detail.tools || 'unknown')));
+    } else {
+      if (info.ctx) meta.append(el('span', { class: 'meta-tag' }, `ctx ${info.ctx}`));
+      if (info.mode) meta.append(el('span', { class: 'meta-tag mode' }, info.mode));
+      if (info.group) meta.append(el('span', { class: 'meta-tag' }, info.group));
+    }
     if (runningSet.has(id)) meta.append(el('span', { class: 'meta-tag' }, 'running now'));
     card.append(meta);
-    if (info.role) card.append(el('p', { class: 'model-role' }, info.role));
+    if (detail) {
+      if (detail.kind === 'endpoint' && detail.base_url) card.append(el('p', { class: 'model-role model-swap-source' }, detail.base_url));
+      if (detail.warning) card.append(el('p', { class: 'model-swap-warning', role: 'status' }, detail.warning));
+      if (detail.tools === 'no') card.append(el('p', { class: 'model-tools-note', role: 'note' }, detail.tools_note || 'This model cannot call tools. Tool use is turned off for replies with this model.'));
+      card.append(el('p', { class: 'model-role' }, 'Was: ' + (info.label || info.role || id) + '. Chat and coding use this swapped model on the next message.'));
+    } else if (info.role) {
+      card.append(el('p', { class: 'model-role' }, info.role));
+      if (info.tools === false) card.append(el('p', { class: 'model-tools-note', role: 'note' }, 'This model cannot call tools.'));
+    }
+    const actions = el('div', { class: 'model-actions' });
+    const swapBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button', 'aria-label': 'Swap ' + id + ' to a local GGUF or endpoint model' }, 'Swap');
+    swapBtn.addEventListener('click', () => openSwapDialog(id));
+    actions.append(swapBtn);
+    if (detail) {
+      const backBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button', 'aria-label': 'Swap ' + id + ' back to the shipped model' }, 'Swap back');
+      backBtn.addEventListener('click', () => swapApply(id, null, true));
+      actions.append(backBtn);
+    }
+    card.append(actions);
     grid.append(card);
   }
 
@@ -10463,6 +10655,7 @@ function initAgents() {
       let content = res.reply || '(empty reply)';
       if (!content && res.error) content = res.error;
       rows.push({ role: 'assistant', name: a.name, content, meta });
+      if (res.tools_banner) rows.push({ role: 'assistant', name: a.name, content: res.tools_banner, meta: 'tools notice' });
       if (metaEl) metaEl.textContent = meta;
       renderAgentChat();
       if (res.fallback) showToast('Agent Hub fallback used.', true);
@@ -12320,6 +12513,7 @@ async function init() {
   bindEvents();
   initEndpoints();
   initModelAddPopup();
+  bindSwapDialog();
   await loadCommands();
   await loadSkills();
   await loadMcp();

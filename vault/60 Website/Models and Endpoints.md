@@ -52,7 +52,35 @@ Endpoints are their own records in `website\data\endpoints\endpoints.json` (name
 
 ## Settings > Models (front-door swap)
 
-Settings > Models has a mapping table `app model id -> shipped | local llama-swap id | endpoint + model id`, plus the lists of saved local models and endpoints with Remove buttons. One resolver (`model_sources.resolve` called through `WebsiteService._resolve_model_choice`) is used by every Chat and Coding path and re-reads the mapping on every request, so a change applies on the next message with no restart. Missing or unreachable targets give a plain error; the raw text is in a closed **Details** foldout. A mode that falls back because its mapped model is gone, or because its model failed to load, shows a plain line naming the lower mode that answered.
+Settings > Models has a mapping table `app model id -> shipped | local llama-swap id | endpoint + model id`, plus the lists of saved local models and endpoints with Remove buttons. One resolver (`model_sources.resolve` called through `WebsiteService._resolve_model_choice`) is used by every Chat and Coding path and re-reads the mapping on every request. Missing or unreachable targets give a plain error; the raw text is in a closed **Details** foldout. A mode that falls back because its mapped model is gone, or because its model failed to load, shows a plain line naming the lower mode that answered. Pass 138 also sends these mappings to the real llama-swap front door on `127.0.0.1:8080`; see the next section.
+
+## Pass 138: swap on the real front door
+
+Every card in Models (the `#models-grid` cards) now has a **Swap** button. It opens one small picker in the page: choose a saved local GGUF or an endpoint (with its model id) for that app model id, then Save. A swapped card shows the new model name, kind, file or address, tools flag and any warning, plus **Swap back** to return to the shipped model. The cards and Settings > Models read and write the same one map (`website\data\model-sources\model-map.json`), so a swap in one place shows in the other. Model names, roles and the existing Open and picker controls stay as they were.
+
+The front door now serves the swap to every client on `127.0.0.1:8080`, not only to the website. One generated runtime config, `config\llama-swap.runtime.yaml` (gitignored, never the tracked `config\llama-swap.yaml`), is written whenever a mapping override exists or the serving API key is on, and removed when neither is needed. With nothing mapped the tracked config is used unchanged. In the runtime config:
+
+- A local GGUF swap puts the user's own file into an inline entry under the app model id (`--model <file> --alias <app id> --ctx-size ...`, no `--jinja` when tools are set to no), replacing the shipped entry for that id.
+- An endpoint swap puts a `scripts\endpoint_bridge.py` command under the app id, with `proxy: http://127.0.0.1:${PORT}`, `useModelName: <endpoint model>`, `checkEndpoint: /health` and `capabilities: {disableAuto: true, tools: true|false}`. The bridge is a small standard-library proxy. The endpoint key never goes into YAML or logs: the entry holds `BUBBA_ENDPOINT_KEY=${env.BUBBA_SWAP_EP_<hash>}`, and the launchers and the site pass the saved key in the llama-swap process environment only. llama-swap v284 expands `${env.NAME}` when it loads the config into the model's child process, and `-validate` fails plainly if that variable is missing.
+- Shipped entries for other app ids stay as they are; the generated file is a full copy of the tracked config with only the swapped entries replaced.
+
+Serving is touched only when something really changed. After each map save, endpoint key change or clear, the site builds the runtime text, compares it with the previous text and checks which environment variables it references:
+
+| Situation | What the site does | Plain notice |
+| --- | --- | --- |
+| Text is the same (resave the same map, clear a broken map) | Nothing. No file write, no reload, no restart. | Saved. Nothing changed. |
+| llama-swap is not running from this site | Writes the runtime file for the next start. No stop, no start. | Saved. Serving will use the swap when serving starts. |
+| Running from the same config file, referenced env values unchanged | Reload only. llama-swap `-watch-config` reloads by itself; a loaded model stops. | Saved. Serving reloads the swap. A loaded model stops when serving reloads. |
+| The config file path changes (shipped <-> runtime, key on/off) or an endpoint key for a referenced env var changes | Stop and start serving. A loaded model stops. | Saved. Serving restarted to use the new swap. A loaded model stops when serving restarts. |
+| Stop or start fails | Plain error text on the row and in the notice. | Saved, but serving did not restart: ... |
+
+llama-swap `logLevel` stays `info`; its `debug` level prints expanded environment variables, which would put endpoint keys in logs. The site never writes a key into the runtime YAML, the tracked config, logs or API answers.
+
+Missing targets are reported in plain words and never block the rest of the stack. Mapping to a local file that does not exist is refused when saved (HTTP 400 with the path). If a mapped local file disappears later, the generated config skips that override, keeps the shipped entry for that id, and lists the problem on the card, the Settings row and the notice; other swaps still work. Mapping to a dead endpoint still saves and still writes the bridge proxy entry, with a plain "did not answer" warning on the card, row and notice, so an outside client gets a plain 502 from the bridge instead of silently getting the shipped model; other models keep working.
+
+Tools: every local model has a tools yes/no flag (from its GGUF chat template check or set when added), and every endpoint has tools auto/yes/no (one-time dummy-tool probe plus a manual choice). The generated entry sets the matching `capabilities` flag. When the chosen model cannot call tools, Chat, Coding and agent chat send no `tools` field at all and show a short plain banner naming the model (`The model <app id> (<name>) cannot call tools. ...`); there is no silent failure. Memory, J-Space, graph, MCP tools, sub-agents and file tools run beside any mapped local model or endpoint through the same tool loop; the `front_door_swap_test.py` suite proves memory, J-Space and graph tool calls on an endpoint mapped to `bubba-4b` in Chat and `bubba-4b-coding` in Coding.
+
+Proof: `scripts\front_door_swap_test.py` (41 checks, PASS). It uses fakes for model traffic and one short run of the real `tools\llama-swap\v284\llama-swap.exe` with `-watch-config` against a fake endpoint and no model load: generated config content, tracked config byte-for-byte unchanged, key absent from YAML, real `-validate` with and without the env key, `/v1/models` names and tools capability, a chat and an SSE stream through the bridge with the upstream key and model id checked, a reload 1.7 s after a real map change and no rewrite on an unchanged map, a plain 502 when the endpoint stops while `/v1/models` still answers, card and dialog markers, map/reload/restart/no-op routes, missing file refusal and skip, dead endpoint warning, tools-no flag, Chat/Coding/agent tool loops and banners. Report: `GamePlan/138-front-door-swap.md`.
 
 ## Tools and errors
 

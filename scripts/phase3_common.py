@@ -17,6 +17,7 @@ _bp_sys.path.insert(0, str(_bp_Path(__file__).resolve().parent))
 import bubba_paths as bp
 import service_guard as sg
 import serving_auth as sa
+import front_door_config as fdc
 ROOT = bp.ROOT
 LOGS = bp.LOGS
 TMP = bp.TEMP
@@ -266,8 +267,10 @@ class Swap:
                                f"pid {owner or 'another process'}; refusing to start")
         self.gpu_before = gpu_mem()
         self.ram_before = ram_status()
+        website_data = ROOT / "website" / "data"
         try:
-            launch_cfg, start_key = sa.prepare_runtime_config(self.config.parent, self.config)
+            prep = fdc.prepare_runtime_config_full(ROOT, self.config.parent, self.config, website_data)
+            launch_cfg, start_key = prep["path"], prep["key"]
         except RuntimeError as e:
             raise RuntimeError(f"llama-swap config or serving key error: {e}")
         self.launch_config = Path(launch_cfg)
@@ -283,6 +286,7 @@ class Swap:
              "-config-dir", str(user_models_dir.resolve()), "-watch-config",
              "-listen", f"127.0.0.1:{sg.PORTS['llama_swap']}"],
             cwd=str(ROOT), stdout=self.logf, stderr=subprocess.STDOUT, creationflags=creation,
+            env=fdc.merged_env(ROOT, website_data),
         )
         _record_swap_pid(self.proc.pid, self.launch_config, self.log_path)
         t0 = time.perf_counter()

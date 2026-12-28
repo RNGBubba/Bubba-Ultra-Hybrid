@@ -816,6 +816,7 @@
         </div>
       </div>
       <div id="models-summary" class="summary-strip">Reading llama-swap...</div>
+      <p id="models-swap-note" class="serving-note" role="status" hidden></p>
       <div id="models-grid" class="models-grid"></div>
       <div id="endpoints-box" class="endpoints-box" role="region" aria-labelledby="endpoints-title">
         <div class="endpoints-head">
@@ -824,7 +825,7 @@
             <h3 id="endpoints-title">Endpoint models</h3>
           </div>
         </div>
-        <p class="front-door-plain">Add any chat-completions compatible endpoint as a model source. The base URL is the <code>/v1</code> address; the model is called at <code>/chat/completions</code>. The optional API key stays on this PC, is never shown back in full and is never logged. Endpoint models show in both Model pickers, marked by source.</p>
+        <p class="front-door-plain">Add any chat-completions compatible endpoint as a model source. The base URL is the <code>/v1</code> address; the model is called at <code>/chat/completions</code>. The optional API key stays on this PC, is never shown back in full and is never logged. Endpoint models show in both Model pickers, marked by source, and can be swapped onto any front-door name with Swap on a model card below or in Settings &gt; Models.</p>
         <div id="endpoints-list" class="endpoints-list"></div>
         <form id="endpoint-form" class="endpoint-form" autocomplete="off">
           <input id="ep-id" type="hidden" value="">
@@ -832,6 +833,7 @@
           <label for="ep-url">Base URL<input id="ep-url" type="text" maxlength="500" spellcheck="false" placeholder="http://127.0.0.1:1234/v1"></label>
           <label for="ep-key">API key (optional)<input id="ep-key" type="password" maxlength="500" autocomplete="new-password" placeholder="Optional API key"></label>
           <label for="ep-model">Model id<input id="ep-model" type="text" maxlength="200" spellcheck="false" placeholder="one model id"></label>
+          <label for="ep-tools">Tools<select id="ep-tools"><option value="unknown">Not set</option><option value="yes">Yes, this model can use tools</option><option value="no">No, this model cannot use tools</option></select></label>
           <div class="endpoint-actions">
             <button id="ep-fetch" class="btn btn-ghost btn-sm" type="button">Fetch model list</button>
             <button id="ep-save" class="btn btn-primary btn-sm" type="submit">Save endpoint</button>
@@ -1043,7 +1045,7 @@
         <div>
           <p class="eyebrow"><span class="eyebrow-line"></span>Models and endpoints</p>
           <h2>Pick which model answers for each front-door name.</h2>
-          <p class="section-lede">Each app model name can stay on the shipped model, go to a local GGUF model you added, or go to a saved endpoint model. Changes apply on the next message, with no restart.</p>
+          <p class="section-lede">Each app model name can stay on the shipped model, go to a local GGUF model you added, or go to a saved endpoint model. The same map is on the Models tab cards with a Swap button, and it reaches the front door on 127.0.0.1:8080 for other programs too. Chat and coding use the swap on the next message; serving reloads or restarts only when the swap changes.</p>
         </div>
       </div>
       <div id="model-map-list" class="model-map-list"></div>
@@ -1759,6 +1761,24 @@
         <p class="modal-more"><a href="#settings/models" id="ma-more-settings" class="modal-link">More settings</a> opens Settings &gt; Models in this page.</p>
       </div>
     </div>
+
+    <dialog id="swap-dialog" class="swap-dialog" aria-labelledby="swap-title">
+      <div class="swap-dialog-body">
+        <h3 id="swap-title">Swap model</h3>
+        <p id="swap-current" class="front-door-plain"></p>
+        <form id="swap-form" class="swap-form" autocomplete="off">
+          <label for="swap-target">Model to use in place of the shipped one</label>
+          <select id="swap-target"></select>
+          <p class="footnote">Add more choices with Add Model in the Chat or Coding model list, or with the endpoint form above.</p>
+          <p id="swap-note" class="serving-note" role="status"></p>
+          <div class="swap-actions">
+            <button id="swap-save" class="btn btn-primary btn-sm" type="submit">Save swap</button>
+            <button id="swap-back" class="btn btn-ghost btn-sm" type="button">Swap back to shipped</button>
+            <button id="swap-cancel" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
 
   <footer class="footer">
     <div class="footer-brand">

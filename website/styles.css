@@ -918,6 +918,22 @@ h2 {
 .meta-tag:first-child { padding-left: 0; border-left: 0; }
 .meta-tag.mode { color: var(--vermilion); }
 .model-role { margin: 12px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.52; }
+/* Pass 138: Swap button, swapped model info, warnings and the swap picker. */
+.model-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.model-actions .btn { min-height: 28px; }
+.model-swap-warning { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--danger); border-left: 4px solid var(--danger); background: var(--field); color: var(--ink); font-size: 12.5px; line-height: 1.5; }
+.model-tools-note { margin: 10px 0 0; padding: 7px 10px; border: 1px dashed var(--line-strong); background: var(--field); color: var(--ink-soft); font-size: 12.5px; line-height: 1.5; }
+.meta-tag.swap-tag { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.map-warning { flex: 1 1 100%; color: var(--danger); font-size: 12.5px; }
+.swap-dialog { width: min(560px, calc(100% - 32px)); padding: 0; border: 1px solid var(--ink); background: var(--sheet); color: var(--ink); box-shadow: 6px 6px 0 var(--shadow-2); }
+.swap-dialog::backdrop { background: var(--backdrop); }
+.swap-dialog-body { padding: 18px 20px 16px; }
+.swap-dialog-body h3 { margin: 0 0 8px; font-family: var(--serif); font-size: 22px; font-weight: 400; }
+.swap-form { display: grid; gap: 8px; }
+.swap-form label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.swap-form select { width: 100%; padding: 8px 10px; border: 1px solid var(--ink); background: var(--field); color: var(--ink); font: inherit; }
+.swap-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.endpoint-form select { padding: 7px 9px; border: 1px solid var(--ink); background: var(--field); color: var(--ink); font: inherit; }
 
 /* ---------- Services: register entries ---------- */
 .services-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }

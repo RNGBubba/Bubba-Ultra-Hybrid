@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
+import front_door_config as fdc  # noqa: E402
 import stop_bubba as sb  # noqa: E402
 
 ROOT, DIRS, RAW = bp.load_paths()
@@ -34,6 +35,7 @@ LOGS = DIRS["logs"]
 LOGS.mkdir(parents=True, exist_ok=True)
 PID_FILE = LOGS / "bubba-pids.json"
 CONFIG = bp.CONFIG / "llama-swap.yaml"
+WEBSITE_DATA = ROOT / "website" / "data"
 MODEL_4B = DIRS["models"] / bp.MODEL_4B_FILENAME
 SWAP_PORT = sg.PORTS["llama_swap"]
 SWAP_BIN = DIRS["tools"] / "llama-swap/v284/llama-swap.exe"
@@ -377,9 +379,12 @@ def main(argv=None):
     # llama-swap front door last (it loads model servers on demand).
     # Pass 73: while the API key switch is on, llama-swap starts with the
     # gitignored runtime config that carries the key; while it is off, the
-    # tracked config is used. The key itself never lands in a tracked file.
+    # tracked config is used. Pass 138: a saved front-door swap also goes into
+    # that gitignored runtime config (key via env only); the tracked config
+    # stays untouched when nothing is mapped.
     try:
-        launch_cfg, start_key = sa.prepare_runtime_config(CONFIG.parent, CONFIG)
+        prep = fdc.prepare_runtime_config_full(ROOT, CONFIG.parent, CONFIG, WEBSITE_DATA)
+        launch_cfg, start_key = prep["path"], prep["key"]
         swap_cfg_error = None
     except RuntimeError as e:
         launch_cfg, start_key, swap_cfg_error = CONFIG, None, str(e)
@@ -439,6 +444,7 @@ def main(argv=None):
                                      "-config-dir", str(user_models_dir.resolve()), "-watch-config",
                                      "-listen", f"127.0.0.1:{SWAP_PORT}"],
                                     cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
+                                    env=fdc.merged_env(ROOT, WEBSITE_DATA),
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             pids["llama_swap"] = {"pid": proc.pid, "port": SWAP_PORT, "log": str(log_path),
                                   "image": swap_bin_abs, "config": config_abs}

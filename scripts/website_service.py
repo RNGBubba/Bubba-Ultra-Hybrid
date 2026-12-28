@@ -111,6 +111,7 @@ import serving_auth as sa  # noqa: E402
 import model_reasoning as mr  # noqa: E402
 import gguf_reader as gg  # noqa: E402
 import model_sources as msrc  # noqa: E402
+import front_door_config as fdc  # noqa: E402
 import modes as bmodes  # noqa: E402
 import token_limits as tl  # noqa: E402
 import agent_concurrency as ac  # noqa: E402
@@ -914,8 +915,9 @@ class FrontDoor:
 
     def __init__(self, root, port=None, swap_bin=None, config_path=None, pid_file=None,
                  log_path=None, start_timeout_s=40.0, stop_timeout_s=12.0,
-                 build_command=None, finetune=None):
+                 build_command=None, finetune=None, data_dir=None):
         self.root = Path(root)
+        self.data_dir = Path(data_dir) if data_dir is not None else (self.root / "website" / "data")
         self.port = int(port if port is not None else sg.PORTS["llama_swap"])
         self.swap_bin = Path(swap_bin) if swap_bin is not None else (
             self.root / "tools" / "llama-swap" / "v284" / "llama-swap.exe")
@@ -957,7 +959,7 @@ class FrontDoor:
         While the API key switch is on, the config is the gitignored runtime copy
         that carries the key; while it is off, the tracked config is used.
         """
-        launch_cfg = sa.launch_config_path(self.auth_dir(), self.config_path)
+        launch_cfg = fdc.launch_config_path_now(self.root, self.auth_dir(), self.config_path, self.data_dir)
         user_dir = self.config_path.parent / "user-models"
         try:
             user_dir.mkdir(parents=True, exist_ok=True)
@@ -968,7 +970,8 @@ class FrontDoor:
                 "-listen", f"{SWAP_LISTEN_HOST}:{self.port}"]
 
     def _command(self, config_path=None):
-        cfg = Path(config_path) if config_path is not None else sa.launch_config_path(self.auth_dir(), self.config_path)
+        cfg = Path(config_path) if config_path is not None else fdc.launch_config_path_now(
+            self.root, self.auth_dir(), self.config_path, self.data_dir)
         if self.build_command is not None:
             return [str(x) for x in self.build_command(str(self.swap_bin.resolve()),
                                                        str(cfg.resolve()), self.port)]
@@ -1173,7 +1176,8 @@ class FrontDoor:
                     "error": (f"llama-swap config not found: {self.config_path}. "
                               f"Run: python -B scripts/phase3_slot_config.py")}
         try:
-            launch_cfg, start_key = sa.prepare_runtime_config(self.auth_dir(), self.config_path)
+            prep = fdc.prepare_runtime_config_full(self.root, self.auth_dir(), self.config_path, self.data_dir)
+            launch_cfg, start_key = prep["path"], prep["key"]
         except RuntimeError as e:
             return {"ok": False, "http_status": 409,
                     "error": f"Cannot start serving: {e}. Fix the file, then press Start serving again."}
@@ -1185,6 +1189,7 @@ class FrontDoor:
             logf = open(self.log_path, "w", encoding="utf-8", errors="replace")
             try:
                 proc = subprocess.Popen(cmd, cwd=str(self.root), stdout=logf, stderr=subprocess.STDOUT,
+                                        env=fdc.merged_env(self.root, self.data_dir),
                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             finally:
                 logf.close()
@@ -2075,7 +2080,8 @@ class WebsiteService:
         self._key_lock = threading.Lock()
         self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
                                     pid_file=pid_file,
-                                    config_path=self.swap_config if swap_config is not None else None)
+                                    config_path=self.swap_config if swap_config is not None else None,
+                                    data_dir=self.data_dir)
         self.benchmarks = bm.BenchmarkService(
             self.root, self.data_dir, self.upstreams, self.chat_models,
             finetune_service=self.finetune,
@@ -3630,6 +3636,7 @@ class WebsiteService:
     def save_endpoint(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
+        before_fd = self._before_front_door()
         name = str(body.get("name") or "").strip()
         if not name:
             raise ValueError("endpoint name is required")
@@ -3697,6 +3704,9 @@ class WebsiteService:
         self.log(f"endpoint saved id={eid} name={name!r} models={len(models)} key={'yes' if existing.get('key') else 'no'}")
         out = self.list_endpoints()
         out["endpoint"] = self._public_endpoint(existing)
+        info = self._after_front_door(before_fd)
+        if info.get("changed"):
+            out["front_door_action"] = info
         return out
 
     def delete_endpoint(self, body):
@@ -3705,6 +3715,7 @@ class WebsiteService:
         eid = str(body.get("id") or "").strip()
         if not eid:
             raise ValueError("endpoint id is required")
+        before_fd = self._before_front_door()
         with self._endpoints_lock:
             rows = self._load_endpoints()
             keep = [r for r in rows if r["id"] != eid]
@@ -3712,7 +3723,11 @@ class WebsiteService:
                 raise ValueError(f"endpoint {eid!r} was not found")
             self._save_endpoints(keep)
         self.log(f"endpoint deleted id={eid}")
-        return self.list_endpoints()
+        out = self.list_endpoints()
+        info = self._after_front_door(before_fd)
+        if info.get("changed"):
+            out["front_door_action"] = info
+        return out
 
     def fetch_endpoint_models(self, body):
         if not isinstance(body, dict):
@@ -3763,13 +3778,276 @@ class WebsiteService:
     def _ms_http(self, method, url, body=None, timeout=5, headers=None):
         return http_json(method, url, body, timeout, headers)
 
+    def _front_door_preview(self):
+        try:
+            return fdc.build_preview(self.root, self._serving_base_config(), self.data_dir,
+                                     auth_dir=self._serving_dir())
+        except Exception:
+            return {"overrides": [], "problems": [], "generated": False, "uses_runtime": False}
+
+    def _map_details(self):
+        """Per app-model details for every swap: real target info, tools flag and warnings."""
+        mapping = self.model_sources.read_map()
+        if not mapping:
+            return {}
+        reg = {r["id"]: r for r in self.model_sources.list_local()}
+        eps = {e["id"]: e for e in self.model_sources.list_endpoints()["endpoints"]}
+        preview = self._front_door_preview()
+        problems = {p.get("app_id"): p.get("error") for p in (preview.get("problems") or [])
+                    if isinstance(p, dict)}
+        out = {}
+        for app_id, row in mapping.items():
+            kind = str(row.get("kind") or "").strip().lower()
+            if kind == msrc.MAP_KIND_LOCAL:
+                mid = str(row.get("model") or "").strip()
+                rec = reg.get(mid)
+                if rec is None:
+                    out[app_id] = {
+                        "app_id": app_id, "kind": "local", "model": mid,
+                        "name": mid or "(none)", "label": f"{mid or '(none)'} (local GGUF)",
+                        "source": "Local GGUF", "ok": False, "tools": "unknown",
+                        "tools_label": "Tools: unknown", "tools_note": "", "warning":
+                            f"The local model {mid or '(none)'} mapped to {app_id} is no longer added. "
+                            "Swap back or pick another model."}
+                    continue
+                path = str(rec.get("path") or "")
+                file_ok = bool(path) and Path(path).is_file()
+                tools = bool(rec.get("tools", True))
+                size_b = rec.get("size_bytes")
+                try:
+                    size_txt = f"{round(float(size_b) / msrc.GIB, 2)} GB" if size_b else ""
+                except Exception:
+                    size_txt = ""
+                warning = None
+                if not file_ok:
+                    warning = (f"The model file for {mid} mapped to {app_id} was not found on this PC. "
+                               f"The front door keeps the shipped model for {app_id} until you fix or clear the swap.")
+                if app_id in problems:
+                    warning = problems[app_id]
+                name = rec.get("name") or mid
+                out[app_id] = {
+                    "app_id": app_id, "kind": "local", "model": mid, "name": name,
+                    "label": f"{name} (local GGUF)", "source": "Local GGUF", "path": path,
+                    "context": rec.get("context"), "quant": rec.get("quant") or "",
+                    "params": rec.get("params"), "size_bytes": size_b, "size_text": size_txt,
+                    "vision": bool(rec.get("mmproj")),
+                    "tools": "yes" if tools else "no",
+                    "tools_label": "Tools: yes" if tools else "Tools: no",
+                    "tools_note": "" if tools else "This model cannot call tools. Tool use is turned off for replies with this model.",
+                    "ok": bool(file_ok and app_id not in problems), "warning": warning,
+                }
+            elif kind == msrc.MAP_KIND_ENDPOINT:
+                eid = str(row.get("endpoint_id") or "").strip()
+                ep = eps.get(eid)
+                mid = str(row.get("model") or "").strip()
+                if ep is None:
+                    out[app_id] = {
+                        "app_id": app_id, "kind": "endpoint", "endpoint_id": eid, "model": mid,
+                        "name": mid or eid or "(none)", "label": f"{mid or eid or '(none)'} (endpoint)",
+                        "source": "Endpoint", "ok": False, "tools": "unknown",
+                        "tools_label": "Tools: unknown", "tools_note": "", "warning":
+                            f"The endpoint {eid or '(none)'} mapped to {app_id} is no longer saved. "
+                            "Swap back or pick another endpoint."}
+                    continue
+                if not mid:
+                    mids = list(ep.get("models") or [])
+                    mid = str(ep.get("model_id") or (mids[0] if mids else "") or "").strip()
+                sup = msrc.tool_support({"kind": "endpoint", "model": mid, "endpoint": ep}, None)
+                tflag = sup.get("can_use_tools")
+                tools_s = "yes" if tflag is True else ("no" if tflag is False else "unknown")
+                status = str(ep.get("status") or "untested")
+                ep_name = ep.get("name") or eid
+                warning = None
+                if not mid:
+                    warning = f"The endpoint {ep_name} mapped to {app_id} has no model id."
+                elif status == "unreachable":
+                    warning = (f"The endpoint {ep_name} did not answer the last connection test. "
+                               f"Requests to {app_id} will fail until the endpoint is back.")
+                elif status == "key_rejected":
+                    warning = (f"The endpoint {ep_name} refused the saved API key. "
+                               "Update the key on the Models tab.")
+                if app_id in problems:
+                    warning = problems[app_id]
+                name = f"{ep_name} / {mid}" if mid else ep_name
+                out[app_id] = {
+                    "app_id": app_id, "kind": "endpoint", "endpoint_id": eid,
+                    "endpoint_name": ep_name, "model": mid, "name": name,
+                    "label": f"{name} (endpoint)", "source": "Endpoint",
+                    "base_url": ep.get("base_url") or "", "status": status,
+                    "status_text": ep.get("status_text") or "",
+                    "tools": tools_s, "tools_label": "Tools: " + tools_s,
+                    "tools_note": "" if tools_s != "no" else
+                        "This model cannot call tools. Tool use is turned off for replies with this model.",
+                    "tools_manual": bool(ep.get("tools_manual")),
+                    "ok": bool(mid and status not in ("unreachable", "key_rejected") and app_id not in problems),
+                    "warning": warning,
+                }
+        return out
+
+    def _before_front_door(self):
+        """Snapshot the generated launch config before a change that may affect it."""
+        try:
+            prep = fdc.prepare_runtime_config_full(self.root, self._serving_dir(),
+                                                   self._serving_base_config(), self.data_dir)
+            return {"prep": prep}
+        except Exception as e:
+            return {"error": f"{type(e).__name__}: {e}"}
+
+    def _after_front_door(self, before):
+        """Rewrite the launch config; reload or restart serving only when it changed."""
+        try:
+            after = fdc.prepare_runtime_config_full(self.root, self._serving_dir(),
+                                                    self._serving_base_config(), self.data_dir)
+        except Exception as e:
+            msg = (f"Saved, but the serving config could not be written: {e}. "
+                   "Fix config/llama-swap.yaml, then press Stop serving and Start serving.")
+            info = {"changed": True, "mode": "failed", "restarted": False, "reloaded": False,
+                    "notice": msg, "error": str(e), "generated": False, "overrides": [], "problems": []}
+            self._front_door_last = info
+            return info
+        prev = (before or {}).get("prep") or {}
+        try:
+            text_changed = (not prev) or after["text"] != prev.get("text") \
+                or str(after["path"]) != str(prev.get("path"))
+        except Exception:
+            text_changed = True
+
+        def ref_env(prep):
+            t = str(prep.get("text") or "")
+            return {k: v for k, v in (prep.get("env") or {}).items()
+                    if ("${env." + k + "}") in t}
+        env_changed = bool(prev) and ref_env(after) != ref_env(prev)
+        changed = bool(text_changed or env_changed)
+        info = {"changed": changed, "mode": "none", "restarted": False, "reloaded": False,
+                "notice": "Nothing changed. Serving was not reloaded.", "error": None,
+                "generated": bool(after.get("generated")), "overrides": after.get("overrides") or [],
+                "problems": after.get("problems") or [], "auth_on": bool(after.get("auth_on"))}
+        if after.get("problems"):
+            first = str((after["problems"][0] or {}).get("error") or "")
+            if first:
+                info["notice"] = (info["notice"] + " " + first).strip() if not changed else first
+        if not changed:
+            self._front_door_last = info
+            return info
+        fd = self.front_door
+        try:
+            st = fd.status() if fd is not None else {}
+        except Exception as e:
+            st = {"error": f"{type(e).__name__}: {e}"}
+        owned_running = bool(st.get("owned") and st.get("state") in ("running", "starting", "key_mismatch"))
+        if not owned_running:
+            info["mode"] = "next_start"
+            if st.get("answering"):
+                info["not_ours"] = True
+                info["notice"] = (f"Saved. Serving on port {st.get('port')} was not started by this site, "
+                                  "so it was not restarted. The new swap applies at the next start.")
+            else:
+                info["notice"] = "Saved. The front door will use the new swap when serving starts."
+            if after.get("problems"):
+                first = str((after["problems"][0] or {}).get("error") or "")
+                if first and first not in info["notice"]:
+                    info["notice"] = (info["notice"] + " " + first).strip()
+            self._front_door_last = info
+            return info
+        entry = {}
+        try:
+            entry = fd._recorded()
+        except Exception:
+            entry = {}
+        running_cfg = str(Path(entry.get("config") or "").resolve()) if entry.get("config") else ""
+        new_cfg = str(Path(after["path"]).resolve())
+        same_path = bool(running_cfg) and running_cfg == new_cfg
+        if same_path and not env_changed:
+            info["mode"] = "reload"
+            info["reloaded"] = True
+            info["notice"] = ("Saved. Serving reloads the new swap in a few seconds. "
+                              "A model loaded right now stops.")
+            if after.get("problems"):
+                first = str((after["problems"][0] or {}).get("error") or "")
+                if first:
+                    info["notice"] = (info["notice"] + " " + first).strip()
+            self.log(f"front door map changed: reload via watch-config file={Path(new_cfg).name}")
+            self._front_door_last = info
+            return info
+        stop_res = fd.stop()
+        info["stop"] = {k: stop_res.get(k) for k in ("ok", "stopped", "already_stopped", "error")}
+        if not stop_res.get("ok"):
+            err = str(stop_res.get("error") or "serving could not be stopped")
+            info["mode"] = "restart_failed"
+            info["error"] = err
+            info["notice"] = ("Saved. Serving could not restart to load the new swap: " + err
+                              + " Press Stop serving, then Start serving.")
+            self.log("front door map change: restart stop failed")
+            self._front_door_last = info
+            return info
+        start_res = fd.start()
+        info["start"] = {k: start_res.get(k) for k in ("ok", "started", "already_running", "error", "pid")}
+        if not start_res.get("ok"):
+            err = str(start_res.get("error") or "serving did not start")
+            info["mode"] = "restart_failed"
+            info["error"] = err
+            info["notice"] = "Saved. Serving stopped, but it did not start again: " + err
+            self.log("front door map change: restart start failed")
+            self._front_door_last = info
+            return info
+        info["mode"] = "restart"
+        info["restarted"] = True
+        info["notice"] = ("Saved. Serving restarted to use the new swap. "
+                          "A loaded model stops when serving restarts.")
+        if after.get("problems"):
+            first = str((after["problems"][0] or {}).get("error") or "")
+            if first:
+                info["notice"] = (info["notice"] + " " + first).strip()
+        self.log(f"front door map changed: restarted serving pid={start_res.get('pid')}")
+        self._front_door_last = info
+        return info
+
+    def _probe_mapped_endpoint(self, row):
+        """Test an endpoint right after it is mapped; save status and return a plain warning or None."""
+        if str(row.get("kind") or "").lower() != msrc.MAP_KIND_ENDPOINT:
+            return None
+        app_id = str(row.get("app_id") or "")
+        eid = str(row.get("endpoint_id") or "")
+        model = str(row.get("model") or "")
+        rec = next((r for r in self._load_endpoints() if r["id"] == eid), None)
+        if rec is None:
+            return f"The endpoint {eid or '(none)'} was not found."
+        try:
+            res = msrc.test_endpoint(rec.get("base_url") or "", rec.get("key") or "", model,
+                                     http=self._ms_http, timeout=4)
+        except Exception as e:
+            res = {"status": "unreachable", "status_text": f"{type(e).__name__}: {e}"}
+        status = str(res.get("status") or "unreachable")
+        with self._endpoints_lock:
+            rows = self._load_endpoints()
+            rec2 = next((r for r in rows if r["id"] == eid), None)
+            if rec2 is not None:
+                rec2["status"] = status
+                rec2["status_text"] = str(res.get("status_text") or "")[:300]
+                if status == "reachable" and res.get("tools_probe") in ("yes", "no", "unknown") \
+                        and not rec2.get("tools_manual"):
+                    rec2["tools_probe"] = res["tools_probe"]
+                    rec2["tools"] = res["tools_probe"]
+                self._save_endpoints(rows)
+        self.log(f"map endpoint check app={app_id} endpoint={eid} status={status}")
+        if status == "reachable":
+            return None
+        name = rec.get("name") or eid
+        if status == "key_rejected":
+            return (f"The endpoint {name} refused the saved API key. The swap is saved, but requests to "
+                    f"{app_id} will fail until you fix the key on the Models tab.")
+        return (f"The endpoint {name} at {rec.get('base_url') or ''} did not answer "
+                f"({res.get('status_text') or status}). The swap is saved, but requests to {app_id} "
+                "will fail until the endpoint is back.")
+
     def _source_pairs(self):
         """Flat list of every model target the mapping UI can pick."""
         pairs = []
         for rec in self.model_sources.list_local():
             pairs.append({"kind": "local", "id": rec["id"], "name": rec.get("name") or rec["id"],
                           "label": f"{rec.get('name') or rec['id']} (local GGUF)",
-                          "context": rec.get("context")})
+                          "context": rec.get("context"),
+                          "tools": "yes" if rec.get("tools", True) else "no"})
         for ep in self.model_sources.list_endpoints()["endpoints"]:
             mids = list(ep.get("models") or [])
             if ep.get("model_id") and ep["model_id"] not in mids:
@@ -3779,7 +4057,9 @@ class WebsiteService:
                               "endpoint_name": ep.get("name") or ep["id"], "model": mid,
                               "id": f"{ep['id']}:{mid}",
                               "label": f"{ep.get('name') or ep['id']} / {mid}",
-                              "status": ep.get("status")})
+                              "status": ep.get("status"),
+                              "base_url": ep.get("base_url") or "",
+                              "tools": ep.get("tools") or "unknown"})
         return pairs
 
     def model_sources_state(self):
@@ -3810,6 +4090,10 @@ class WebsiteService:
                              for r in local],
             "endpoints": self.model_sources.list_endpoints()["endpoints"],
             "map": self.model_sources.read_map(),
+            "map_details": self._map_details(),
+            "front_door": fdc.front_door_summary(self.root, self._serving_dir(), self._serving_base_config(),
+                                                 self.data_dir,
+                                                 last_action=getattr(self, "_front_door_last", None)),
             "chat_models": list(self.chat_models),
             "pairs": self._source_pairs(),
             "running": running.get("running") or [],
@@ -3848,6 +4132,7 @@ class WebsiteService:
             self.model_sources.swap_base = str(self.upstreams["llama_swap"]).rstrip("/")
         except Exception:
             pass
+        before_fd = self._before_front_door()
         try:
             row = self.model_sources.add_local(body)
         except msrc.ReloadUnsafe as e:
@@ -3868,20 +4153,27 @@ class WebsiteService:
                                 {"id": "later", "label": "Keep the current model and add this later"}]}
         self.log(f"user model added id={row.get('id')} ctx={row.get('context')} fit={row.get('fit_pill')} "
                  f"already={row.get('already_added')}")
+        info = self._after_front_door(before_fd)
         out = self.model_sources_state()
         out["model"] = row
         out["fit"] = row.get("fit")
         out["fit_pill"] = row.get("fit_pill")
         out["added_id"] = row.get("id")
+        if info.get("changed"):
+            out["front_door_action"] = info
         return out
 
     def remove_local_model(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
+        before_fd = self._before_front_door()
         res = self.model_sources.remove_local(body.get("id") or body.get("model"))
         self.log(f"user model removed id={res.get('removed')}")
+        info = self._after_front_door(before_fd)
         out = self.model_sources_state()
         out["removed"] = res.get("removed")
+        if info.get("changed"):
+            out["front_door_action"] = info
         return out
 
     def test_endpoint_connection(self, body):
@@ -3900,6 +4192,7 @@ class WebsiteService:
                        or (rec or {}).get("model_id") or "").strip()
         if not base_url:
             raise ValueError("base URL is required")
+        before_fd = self._before_front_door()
         res = msrc.test_endpoint(base_url, key, model_id, http=self._ms_http, timeout=5)
         probe = "unknown"
         manual = bool(body.get("tools_manual"))
@@ -3926,25 +4219,48 @@ class WebsiteService:
             self.log(f"endpoint test id={eid} status={res['status']} tools={res.get('tools_probe')}")
         else:
             self.log(f"endpoint test status={res['status']}")
+        info = self._after_front_door(before_fd)
+        if info.get("changed"):
+            res["front_door_action"] = info
         return res
 
     def save_model_map(self, body):
+        before_fd = self._before_front_door()
         res = self.model_sources.save_map(body)
-        self.log(f"model map app={body.get('app_id')} kind={res['row'].get('kind')}")
+        warning = self._probe_mapped_endpoint(res["row"])
+        info = self._after_front_door(before_fd)
+        if warning:
+            info["notice"] = ((info.get("notice") or "") + " " + warning).strip()
+            info["warning"] = warning
+            self._front_door_last = info
+        self.log(f"model map app={body.get('app_id')} kind={res['row'].get('kind')} "
+                 f"changed={info.get('changed')} warning={'yes' if warning else 'no'}")
         out = self.model_sources_state()
         out["row"] = res["row"]
+        out["front_door_action"] = info
+        out["map_warning"] = warning
         return out
 
     def clear_model_map(self, body):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         app_id = str(body.get("app_id") or "").strip()
+        before_fd = self._before_front_door()
         self.model_sources.clear_map(app_id)
-        return self.model_sources_state()
+        info = self._after_front_door(before_fd)
+        self.log(f"model map cleared app={app_id} changed={info.get('changed')}")
+        out = self.model_sources_state()
+        out["front_door_action"] = info
+        out["map_warning"] = None
+        return out
 
     def _model_tool_support(self, choice, hd=None):
         if choice.get("kind") == "endpoint":
             return msrc.tool_support(choice, None)
+        local_flag = None
+        rec = self.model_sources.get_local(str(choice.get("model") or ""))
+        if rec is not None:
+            local_flag = bool(rec.get("tools", True))
         models = None
         try:
             rr = http_json("GET", self.upstreams["llama_swap"] + "/v1/models", timeout=0.6,
@@ -3953,7 +4269,7 @@ class WebsiteService:
                 models = rr["body"].get("data") or []
         except Exception:
             models = None
-        return msrc.tool_support(choice, models)
+        return msrc.tool_support(choice, models, local_flag=local_flag)
 
     def _mapped_auto_model(self, base_choice, app_model_id):
         """Run an Auto-picked app model id through the mapping resolver too."""
@@ -7088,7 +7404,7 @@ class WebsiteService:
         auth = sa.save_auth(adir, new_enabled, key)
         key = auth["key"]
         try:
-            sa.prepare_runtime_config(adir, base)
+            fdc.prepare_runtime_config_full(self.root, adir, base, self.data_dir)
         except RuntimeError as e:
             msg = (f"The key setting was saved, but serving can not use it yet: {e}. "
                    "Fix the config file, then press Stop serving and Start serving.")

@@ -887,8 +887,14 @@ class ModelSources:
             mid = str(body.get("model") or body.get("local_id") or "").strip()
             if not mid:
                 raise ValueError("a local model id is required")
-            if self.get_local(mid) is None:
+            rec = self.get_local(mid)
+            if rec is None:
                 raise ValueError(f"local model {mid!r} was not found")
+            rec_path = str(rec.get("path") or "")
+            if not rec_path or not Path(rec_path).is_file():
+                raise ValueError(
+                    f"The model file for local model {mid!r} was not found on this PC. "
+                    "Add the model again or pick another one.")
             target["model"] = mid
         else:
             eid = str(body.get("endpoint_id") or "").strip()
@@ -938,10 +944,16 @@ class ModelSources:
             mid = str(row.get("model") or "").strip()
             if not mid:
                 raise ValueError(plain_error_text("model_missing", f"mapping for {app_id!r} has no local model"))
-            if self.get_local(mid) is None:
+            rec = self.get_local(mid)
+            if rec is None:
                 raise ValueError(plain_error_text(
                     "model_missing", f"local model {mid!r} for {app_id!r} is gone",
                     f"The model mapped to {app_id} is no longer added."))
+            rec_path = str(rec.get("path") or "")
+            if not rec_path or not Path(rec_path).is_file():
+                raise ValueError(plain_error_text(
+                    "model_missing", f"file for local model {mid!r} mapped to {app_id!r} is missing",
+                    f"The model file mapped to {app_id} was not found on this PC. Add the model again or pick another one."))
             return {"kind": "local", "model": mid, "app_model_id": app_id, "mapped": True}
         if kind == MAP_KIND_ENDPOINT:
             eid = str(row.get("endpoint_id") or "").strip()
@@ -998,10 +1010,11 @@ def function_calling_flag(model_item):
     return None
 
 
-def tool_support(choice, llama_models=None):
+def tool_support(choice, llama_models=None, local_flag=None):
     """Return {can_use_tools: True|False|None, source, note} for one resolved model.
 
     Our own models and llama-swap: read capabilities.function_calling from /v1/models.
+    A local user GGUF also has its own Tools flag (local_flag), which is checked first.
     Endpoint: manual yes/no first, then the one-time probe result, else None (unknown).
     """
     kind = choice.get("kind")
@@ -1017,6 +1030,9 @@ def tool_support(choice, llama_models=None):
             return {"can_use_tools": False, "source": "probe",
                     "note": "This model cannot call tools. Tool use was turned off for this reply."}
         return {"can_use_tools": None, "source": "unknown", "note": ""}
+    if local_flag is False:
+        return {"can_use_tools": False, "source": "model_flag",
+                "note": "This model cannot call tools. Tool use was turned off for this reply."}
     mid = str(choice.get("model") or "")
     flag = None
     if isinstance(llama_models, dict):
@@ -1029,6 +1045,9 @@ def tool_support(choice, llama_models=None):
     if flag is False:
         return {"can_use_tools": False, "source": "capabilities",
                 "note": "This model cannot call tools. Tool use was turned off for this reply."}
+    if flag is None and local_flag is True:
+        return {"can_use_tools": True, "source": "model_flag",
+                "note": "Tool support is set for this model."}
     return {"can_use_tools": flag, "source": "capabilities" if flag is not None else "unknown", "note": ""}
 
 
@@ -1042,5 +1061,8 @@ def is_tools_400(status, body):
 
 def tools_unsupported_banner(choice):
     name = choice.get("model") or "this model"
+    app = choice.get("app_model_id")
+    if app and app != name:
+        name = f"{app} ({name})"
     return (f"{name} cannot call tools. The reply was made with tools off. "
             "Pick a model that supports tools, or turn tools off yourself.")

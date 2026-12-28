@@ -830,10 +830,13 @@ def main():
         site_data = TEST_DIR / "site-data"
         site_data.mkdir(parents=True, exist_ok=True)
         log_path = TEST_DIR / "site.log"
+        fd_cfg = TEST_DIR / "front-door" / "llama-swap.yaml"
+        fd_cfg.parent.mkdir(parents=True, exist_ok=True)
+        fd_cfg.write_text((ROOT / "config" / "llama-swap.yaml").read_text(encoding="utf-8"), encoding="utf-8")
         svc = web.WebsiteService(site_cfg, port=site_port, data_dir=site_data,
                                  log_file=log_path, request_log=TEST_DIR / "requests.jsonl",
                                  pid_file=TEST_DIR / "pids.json", children_file=TEST_DIR / "children.json",
-                                 site_kill_log=TEST_DIR / "kill.log")
+                                 site_kill_log=TEST_DIR / "kill.log", swap_config=fd_cfg)
         svc.upstreams["llama_swap"] = swap_base
         svc.upstreams["memory"] = f"http://127.0.0.1:{tool_port}"
         svc.model_sources.swap_base = swap_base

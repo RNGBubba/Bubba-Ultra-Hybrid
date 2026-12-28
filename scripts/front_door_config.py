@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""Front-door swap config builder for llama-swap v284 (pass 138).
+
+The tracked config/llama-swap.yaml is never edited. When an app model id is
+mapped to a local GGUF or a chat-completions compatible endpoint, this module builds the
+launch config for llama-swap from the tracked config plus those mapping rows and
+writes it to the gitignored config/llama-swap.runtime.yaml file. While the
+serving API key switch is on, the same runtime file also carries the API key
+list (pass 73 behavior). When nothing is mapped and the key is off, llama-swap
+starts from the tracked config unchanged.
+
+Generated entries:
+  local target   - the app model id gets a model entry that runs llama-server
+                   with the user's GGUF file (same command template as the user
+                   model fragment), with `--alias <app id>`.
+  endpoint target - the app model id gets a model entry whose `cmd` starts
+                   scripts/endpoint_bridge.py on 127.0.0.1:${PORT}. llama-swap
+                   proxies to it, and it forwards to the endpoint base URL with
+                   the API key read from an environment variable.
+
+The endpoint key never lands in YAML. The entry names an environment variable
+(BUBBA_SWAP_EP_<hash>) and llama-swap expands ${env.NAME} from its own process
+environment into the bridge child. The launchers fill those variables from the
+owner-only endpoint key store (website/data/endpoints/endpoint-keys.json).
+"""
+import hashlib
+import os
+import re
+import sys
+from pathlib import Path
+
+import model_sources as msrc
+import serving_auth as sa
+
+ENV_PREFIX = "BUBBA_SWAP_EP_"
+RUNTIME_COMMENT = ("# RUNTIME FILE from config/llama-swap.yaml: adds front-door model swaps. "
+                   "Not tracked in git; do not commit.\n")
+_MODEL_KEY_RE = re.compile(r"""^  (?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.\-]+)):\s*(?:#.*)?$""")
+_MODELS_LINE_RE = re.compile(r"^models:\s*(?:#.*)?$")
+
+
+def endpoint_env_name(endpoint_id):
+    """Stable environment variable name for one saved endpoint's key."""
+    h = hashlib.sha256(str(endpoint_id or "").encode("utf-8")).hexdigest()[:10].upper()
+    return ENV_PREFIX + h
+
+
+def _registry_models(data_dir):
+    data = msrc.read_json_file(Path(data_dir) / "model-sources" / "registry.json", {})
+    models = data.get("models") if isinstance(data, dict) else None
+    return models if isinstance(models, dict) else {}
+
+
+def _map_rows(data_dir):
+    data = msrc.read_json_file(Path(data_dir) / "model-sources" / "model-map.json", {})
+    m = data.get("map") if isinstance(data, dict) else None
+    return {str(k): v for k, v in (m or {}).items() if isinstance(v, dict)} if isinstance(m, dict) else {}
+
+
+def endpoint_env_from_rows(rows):
+    """Environment variables for every saved endpoint that has a key."""
+    out = {}
+    for r in rows or []:
+        if not isinstance(r, dict) or not r.get("id"):
+            continue
+        key = str(r.get("key") or "")
+        if key:
+            out[endpoint_env_name(r["id"])] = key
+    return out
+
+
+def endpoint_env(root, data_dir):
+    """Environment variables for all saved endpoint keys (never written to logs or files)."""
+    return endpoint_env_from_rows(msrc.load_endpoints(Path(data_dir) / "endpoints"))
+
+
+def merged_env(root, data_dir, extra=None):
+    """Copy of the current environment plus the endpoint key variables."""
+    env = dict(os.environ)
+    env.update(endpoint_env(root, data_dir))
+    if extra:
+        env.update(extra)
+    return env
+
+
+def endpoint_tools(rec):
+    """True/False when the endpoint's tool support is known, else None."""
+    if not isinstance(rec, dict):
+        return None
+    if rec.get("tools_manual") and str(rec.get("tools")) in ("yes", "no"):
+        return rec["tools"] == "yes"
+    probe = rec.get("tools_probe")
+    if probe in ("yes", "no"):
+        return probe == "yes"
+    tools = str(rec.get("tools") or "")
+    if tools in ("yes", "no"):
+        return tools == "yes"
+    return None
+
+
+def local_block(app_id, rec, llama_server):
+    """Model entry lines for a local GGUF swapped under the app model id."""
+    tools = bool(rec.get("tools", True))
+    lines = [
+        f"  {msrc.yaml_quote(app_id)}:",
+        f"    name: {msrc.yaml_quote(msrc.yaml_name(rec.get('name') or rec.get('id') or app_id))}",
+        "    cmd: |",
+        f"      {msrc.cmd_arg(msrc.yaml_path(llama_server))}",
+        "      --host 127.0.0.1",
+        "      --port ${PORT}",
+        f"      --model {msrc.cmd_arg(msrc.yaml_path(rec['path']))}",
+        f"      --alias {msrc.cmd_arg(app_id)}",
+        f"      --ctx-size {int(rec.get('context') or 8192)}",
+        "      --n-gpu-layers 99",
+        "      -fa on",
+        "      -ctk q8_0",
+        "      -ctv q8_0",
+    ]
+    if tools:
+        lines.append("      --jinja")
+    if rec.get("mmproj"):
+        lines.append(f"      --mmproj {msrc.cmd_arg(msrc.yaml_path(rec['mmproj']))}")
+    lines.append("    proxy: http://127.0.0.1:${PORT}")
+    lines.extend([
+        "    capabilities:",
+        "      disableAuto: true",
+        f"      tools: {'true' if tools else 'false'}",
+    ])
+    return lines
+
+
+def endpoint_block(app_id, rec, target_model, root):
+    """Model entry lines for an endpoint swapped under the app model id."""
+    base = msrc.normalize_base_url(rec.get("base_url") or "")
+    name = f"{rec.get('name') or rec.get('id') or 'Endpoint'} / {target_model}"
+    py = msrc.yaml_path(sys.executable)
+    script = msrc.yaml_path(Path(root) / "scripts" / "endpoint_bridge.py")
+    lines = [
+        f"  {msrc.yaml_quote(app_id)}:",
+        f"    name: {msrc.yaml_quote(msrc.yaml_name(name))}",
+        "    cmd: |",
+        f"      {msrc.cmd_arg(py)} -B {msrc.cmd_arg(script)} --port ${{PORT}} --base {msrc.cmd_arg(base)}",
+        "    proxy: http://127.0.0.1:${PORT}",
+        f"    useModelName: {msrc.yaml_quote(msrc.yaml_name(target_model))}",
+        "    checkEndpoint: /health",
+    ]
+    if str(rec.get("key") or ""):
+        env_name = endpoint_env_name(rec["id"])
+        lines.append("    env:")
+        lines.append(f'      - "BUBBA_ENDPOINT_KEY=${{env.{env_name}}}"')
+    tools = endpoint_tools(rec)
+    if tools in (True, False):
+        lines.extend([
+            "    capabilities:",
+            "      disableAuto: true",
+            f"      tools: {'true' if tools else 'false'}",
+        ])
+    return lines
+
+
+def _split_model_region(lines):
+    """Return (models_line_index, region_start, region_end) for the top-level models block."""
+    mstart = None
+    for i, line in enumerate(lines):
+        if _MODELS_LINE_RE.match(line):
+            mstart = i
+            break
+    if mstart is None:
+        return None, None, None
+    mend = len(lines)
+    for j in range(mstart + 1, len(lines)):
+        s = lines[j]
+        if s.strip() == "" or s.lstrip().startswith("#"):
+            continue
+        if not s[0].isspace():
+            mend = j
+            break
+    return mstart, mstart + 1, mend
+
+
+def apply_model_blocks(base_text, blocks_by_id, order):
+    """Replace or add model entries in the top-level models block of a config text."""
+    text = base_text.replace("\r\n", "\n")
+    lines = text.split("\n")
+    mstart, rstart, rend = _split_model_region(lines)
+    if mstart is None:
+        if not blocks_by_id:
+            return text
+        raise ValueError("the base llama-swap config has no top-level models: block")
+    region = lines[rstart:rend]
+    region_tail = []
+    while region and region[-1].strip() == "":
+        region_tail.insert(0, region.pop())
+    key_idx = [i for i, ln in enumerate(region) if _MODEL_KEY_RE.match(ln)]
+    key_idx.append(len(region))
+    out_region = []
+    seen = set()
+    for k in range(len(key_idx) - 1):
+        s, e = key_idx[k], key_idx[k + 1]
+        block = region[s:e]
+        while block and block[-1].strip() == "":
+            block.pop()
+        m = _MODEL_KEY_RE.match(block[0])
+        mid = m.group(1) or m.group(2) or m.group(3)
+        if mid in blocks_by_id:
+            out_region.extend(blocks_by_id[mid])
+            seen.add(mid)
+        else:
+            out_region.extend(block)
+    for mid in order:
+        if mid in blocks_by_id and mid not in seen and mid not in {(_MODEL_KEY_RE.match(region[i]).group(1) or _MODEL_KEY_RE.match(region[i]).group(2) or _MODEL_KEY_RE.match(region[i]).group(3)) for i in key_idx[:-1]}:
+            out_region.extend(blocks_by_id[mid])
+    out = lines[:rstart] + out_region + region_tail + lines[rend:]
+    joined = "\n".join(out)
+    if text.endswith("\n") and not joined.endswith("\n"):
+        joined += "\n"
+    return joined
+
+
+def build_preview(root, base_config_path, data_dir, auth_dir=None, llama_server=None):
+    """Read the base config and the current mapping; plan the launch config without writing."""
+    base = Path(base_config_path)
+    try:
+        base_text = base.read_text(encoding="utf-8")
+    except Exception as e:
+        raise RuntimeError(f"the llama-swap config could not be read: {base} ({type(e).__name__}: {e})")
+    registry = _registry_models(data_dir)
+    mapping = _map_rows(data_dir)
+    endpoint_rows = msrc.load_endpoints(Path(data_dir) / "endpoints")
+    endpoints = {r["id"]: r for r in endpoint_rows}
+    llama = Path(llama_server) if llama_server else (
+        Path(root) / "tools" / "llama.cpp" / "b13435" / "llama-server.exe")
+    blocks = {}
+    order = []
+    overrides = []
+    problems = []
+    for app_id in sorted(mapping):
+        row = mapping[app_id]
+        kind = str(row.get("kind") or "").strip().lower()
+        if kind == msrc.MAP_KIND_LOCAL:
+            mid = str(row.get("model") or "").strip()
+            rec = registry.get(mid)
+            if rec is None:
+                err = f"The local model {mid or '(none)'} mapped to {app_id} is no longer added."
+                problems.append({"app_id": app_id, "kind": "local", "error": err})
+                continue
+            path = str(rec.get("path") or "")
+            if not path or not Path(path).is_file():
+                err = f"The file for local model {mid} mapped to {app_id} was not found: {path or '(no path)'}"
+                problems.append({"app_id": app_id, "kind": "local", "error": err})
+                continue
+            mm = str(rec.get("mmproj") or "")
+            if mm and not Path(mm).is_file():
+                err = f"The vision file for local model {mid} mapped to {app_id} was not found: {mm}"
+                problems.append({"app_id": app_id, "kind": "local", "error": err})
+                continue
+            blocks[app_id] = local_block(app_id, rec, llama)
+            order.append(app_id)
+            overrides.append({"app_id": app_id, "kind": "local", "model": mid,
+                              "name": rec.get("name") or mid,
+                              "label": f"{rec.get('name') or mid} (local GGUF)"})
+        elif kind == msrc.MAP_KIND_ENDPOINT:
+            eid = str(row.get("endpoint_id") or "").strip()
+            rec = endpoints.get(eid)
+            if rec is None:
+                err = f"The endpoint {eid or '(none)'} mapped to {app_id} is no longer saved."
+                problems.append({"app_id": app_id, "kind": "endpoint", "error": err})
+                continue
+            target = str(row.get("model") or "").strip()
+            if not target:
+                target = str(rec.get("model_id") or (rec.get("models") or [""])[0] or "").strip()
+            if not target:
+                err = f"The endpoint {eid} mapped to {app_id} has no model id."
+                problems.append({"app_id": app_id, "kind": "endpoint", "error": err})
+                continue
+            try:
+                blocks[app_id] = endpoint_block(app_id, rec, target, root)
+            except Exception as e:
+                problems.append({"app_id": app_id, "kind": "endpoint",
+                                 "error": f"The endpoint {eid} mapped to {app_id} could not be used: {e}"})
+                continue
+            order.append(app_id)
+            overrides.append({"app_id": app_id, "kind": "endpoint", "model": target,
+                              "endpoint_id": eid,
+                              "name": f"{rec.get('name') or eid} / {target}",
+                              "label": f"{rec.get('name') or eid} / {target}"})
+    text = apply_model_blocks(base_text, blocks, order) if blocks else base_text
+    adir = Path(auth_dir) if auth_dir else Path(base).parent
+    a = sa.read_auth(adir)
+    auth_on = bool(a["enabled"] and sa.valid_key(a["key"]))
+    uses_runtime = bool(blocks) or auth_on
+    rt = sa.runtime_path(adir)
+    return {
+        "base_path": base, "runtime_path": rt, "auth_dir": adir,
+        "uses_runtime": uses_runtime,
+        "launch_path": rt if uses_runtime else base,
+        "generated": bool(blocks),
+        "auth_on": auth_on,
+        "text": text,
+        "overrides": overrides,
+        "problems": problems,
+        "env": endpoint_env_from_rows(endpoint_rows),
+        "endpoint_count": len(endpoint_rows),
+    }
+
+
+def _compose_text(preview, key):
+    text = preview["text"]
+    if preview["auth_on"] and key:
+        text = sa.runtime_config_text(text, key)
+        if preview["generated"]:
+            old = "# RUNTIME FILE from config/llama-swap.yaml: adds the serving API key. Not tracked in git; do not commit.\n"
+            new = ("# RUNTIME FILE from config/llama-swap.yaml: adds front-door model swaps and the serving API key. "
+                   "Not tracked in git; do not commit.\n")
+            text = text.replace(old, new, 1)
+        return text
+    if preview["generated"]:
+        return RUNTIME_COMMENT + text
+    return text
+
+
+def prepare_runtime_config_full(root, auth_dir, base_config_path, data_dir, llama_server=None):
+    """Write (or remove) the gitignored launch config and return the full launch plan.
+
+    Writes only when the launch text actually changes, so llama-swap's
+    -watch-config reload happens only after a real mapping change.
+    Returns a dict with path, text, key, auth_on, generated, overrides, problems, env.
+    Raises RuntimeError with plain words when the base config cannot be used.
+    """
+    adir = Path(auth_dir)
+    a = sa.ensure_auth(adir)
+    preview = build_preview(root, base_config_path, data_dir, auth_dir=adir, llama_server=llama_server)
+    key = a["key"] if (a["enabled"] and sa.valid_key(a["key"])) else None
+    # Re-read auth state so the preview matches the key store just ensured.
+    preview["auth_on"] = bool(key)
+    preview["uses_runtime"] = bool(preview["generated"] or preview["auth_on"])
+    rt = sa.runtime_path(adir)
+    preview["launch_path"] = rt if preview["uses_runtime"] else preview["base_path"]
+    try:
+        if preview["uses_runtime"]:
+            try:
+                text = _compose_text(preview, key)
+            except ValueError as e:
+                raise RuntimeError(str(e))
+            old = None
+            try:
+                if rt.is_file():
+                    old = rt.read_text(encoding="utf-8")
+            except Exception:
+                old = None
+            if old != text:
+                sa._atomic_write(rt, text)
+            preview["text"] = text
+        else:
+            try:
+                if rt.exists():
+                    rt.unlink()
+            except Exception:
+                pass
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError(f"the runtime llama-swap config could not be written: {type(e).__name__}: {e}")
+    preview["key"] = key
+    preview["path"] = preview["launch_path"]
+    try:
+        preview["signature"] = hashlib.sha256(preview["text"].encode("utf-8")).hexdigest()[:16]
+    except Exception:
+        preview["signature"] = ""
+    return preview
+
+
+def launch_config_path_now(root, auth_dir, base_config_path, data_dir, llama_server=None):
+    """Pick the launch config path for the current map and key setting without writing."""
+    try:
+        a = sa.read_auth(Path(auth_dir))
+        auth_on = bool(a["enabled"] and sa.valid_key(a["key"]))
+        # Only a usable mapping override changes the launch path when the key is off.
+        preview = build_preview(root, base_config_path, data_dir, auth_dir=auth_dir, llama_server=llama_server)
+        if preview["generated"] or auth_on:
+            return sa.runtime_path(Path(auth_dir))
+    except Exception:
+        pass
+    return Path(base_config_path)
+
+
+def front_door_summary(root, auth_dir, base_config_path, data_dir, last_action=None):
+    """Plain UI view of the generated front-door state (no keys, no network)."""
+    try:
+        preview = build_preview(root, base_config_path, data_dir, auth_dir=auth_dir)
+        overrides = list(preview["overrides"])
+        problems = list(preview["problems"])
+        return {
+            "generated": bool(preview["generated"]),
+            "mapped_count": len(overrides),
+            "overrides": overrides,
+            "problems": problems,
+            "uses_runtime": bool(preview["uses_runtime"]),
+            "auth_on": bool(preview["auth_on"]),
+            "config_path": str(sa.runtime_path(Path(auth_dir)) if preview["uses_runtime"]
+                               else Path(base_config_path)),
+            "base_config": str(base_config_path),
+            "last_action": last_action,
+            "error": None,
+        }
+    except Exception as e:
+        return {
+            "generated": False, "mapped_count": 0, "overrides": [], "problems": [],
+            "uses_runtime": False, "auth_on": False,
+            "config_path": str(base_config_path), "base_config": str(base_config_path),
+            "last_action": last_action, "error": f"{type(e).__name__}: {e}",
+        }
