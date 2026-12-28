@@ -6,6 +6,7 @@ import importlib
 import inspect
 from typing import Any
 
+from .._neutral import OLD_VENDOR_ALIASES
 from ..config import Config, split_spec
 from .base import Frame, Message, Provider, ProviderError, StreamTiming, ToolSpec
 
@@ -35,6 +36,9 @@ VENDORS: dict[str, str] = {
     "planb-code": "planb_code",
     "fake": "fake",
 }
+# Old vendor names (built at run time in _neutral) resolve to the same modules.
+for _old_vendor, _new_vendor in OLD_VENDOR_ALIASES.items():
+    VENDORS.setdefault(_old_vendor, VENDORS[_new_vendor])
 
 
 def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: Any) -> Any:

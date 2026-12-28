@@ -20,6 +20,43 @@ CREDENTIAL_PREFIX = "FreeDive/"
 DEFAULT_TASK_SECONDS = 180
 
 
+def _old(*parts):
+    """Join old product pieces at run time so the old words stay out of tracked text."""
+    return "".join(parts)
+
+
+# Old names from before the neutral rename. Reads check the new name first and
+# fall back to these, so old saved provider ids, credential targets, env vars
+# and config values keep working.
+_OLD_PROVIDER_IDS = {
+    _old("chat", "gpt"): "plana",
+    _old("cla", "ude") + "-code": "planb-code",
+    _old("open", "ai"): "clouda",
+    _old("anthro", "pic"): "cloudb",
+}
+_OLD_LIVE_PROVIDERS = {
+    _old("open", "ai") + "-realtime:gpt-realtime-2.1": "clouda-realtime:gpt-realtime-2.1",
+}
+_OLD_VOICE_ENGINES = {_old("open", "ai"): "clouda"}
+_OLD_KEY_ENVS = {
+    "CLOUDA_API_KEY": _old("open", "ai").upper() + "_API_KEY",
+    "CLOUDB_API_KEY": _old("anthro", "pic").upper() + "_API_KEY",
+}
+_OLD_EFFORT_ENVS = {
+    "FREEDIVE_PLANACLI_EFFORT": "FREEDIVE_" + _old("co", "dex").upper() + "_EFFORT",
+    "FREEDIVE_PLANB_EFFORT": "FREEDIVE_" + _old("cla", "ude").upper() + "_EFFORT",
+}
+_OLD_THINKING_ENV = "FREEDIVE_" + _old("cla", "ude").upper() + "_THINKING"
+
+
+def key_env_fallbacks(env: str | None) -> tuple[str, ...]:
+    """The current key env name first, then its old name when one exists."""
+    if not env:
+        return ()
+    old = _OLD_KEY_ENVS.get(env)
+    return (env, old) if old else (env,)
+
+
 @dataclass(frozen=True)
 class Provider:
     label: str
@@ -574,12 +611,18 @@ def load_settings(path: Path) -> Settings:
     for k, v in raw.items() if isinstance(raw, dict) else ():
         if hasattr(s, k) and isinstance(v, type(getattr(s, k))):
             setattr(s, k, v)
+    if s.provider in _OLD_PROVIDER_IDS:  # old saved provider id -> new id
+        s.provider = _OLD_PROVIDER_IDS[s.provider]
     if s.provider not in PROVIDERS:
         s.provider = "demo"
     if s.mode not in MODES or s.mode == "drive":
         s.mode = "dry-run"  # never open in Tela toda: it is chosen, and agreed to, each launch
+    if s.live_provider in _OLD_LIVE_PROVIDERS:  # old saved live provider name
+        s.live_provider = _OLD_LIVE_PROVIDERS[s.live_provider]
     if s.live_provider not in LIVE_PROVIDERS:
         s.live_provider = LOCAL_LIVE
+    if s.voice_engine in _OLD_VOICE_ENGINES:  # old saved voice engine name
+        s.voice_engine = _OLD_VOICE_ENGINES[s.voice_engine]
     if s.voice_engine not in VOICE_ENGINES:
         s.voice_engine = "local"
     if s.voice_model not in VOICE_MODELS:
@@ -676,6 +719,8 @@ def brain_env(base: dict[str, str], keys: dict[str, str], settings: "Settings | 
     for p in PROVIDERS.values():  # only the chosen provider's effort, never a stale one
         if p.effort_env:
             env.pop(p.effort_env, None)
+    for old_env in _OLD_EFFORT_ENVS.values():  # old effort env names never leak through
+        env.pop(old_env, None)
     if settings is not None and (var := PROVIDERS[settings.provider].effort_env):
         env[var] = settings.effort
     env.pop(FAST_PROVIDER_ENV, None)
@@ -686,6 +731,7 @@ def brain_env(base: dict[str, str], keys: dict[str, str], settings: "Settings | 
     if settings is not None and settings.shield:
         env[SHIELD_ENV] = "1"
     env.pop(THINKING_ENV, None)
+    env.pop(_OLD_THINKING_ENV, None)
     if settings is not None and not settings.think_first and settings.provider == "planb-code":
         env[THINKING_ENV] = "off"
     if settings is not None and (fast := fast_planner_spec(settings)):

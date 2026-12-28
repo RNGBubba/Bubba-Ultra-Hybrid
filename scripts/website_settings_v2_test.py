@@ -42,7 +42,7 @@ import service_guard as sg  # noqa: E402
 import website_service as web  # noqa: E402
 import website_settings as ws  # noqa: E402
 import theme_store as ths  # noqa: E402
-import agent_hub as ah  # noqa: E402
+import agent_hub as ah, banned_names_scan_test as bn  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
@@ -56,9 +56,9 @@ CSP_EXPECTED = ("default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-in
 ROLE_NAMES = ["Brain", "Code", "Reviewer", "QA", "Critic", "User Tester", "Security",
               "Vulnerability Checker", "Researcher", "Planner", "Docs Writer", "Data Analyst",
               "Designer", "Debugger"]
-BANNED = ["BubbaAI", "Bubba", "Qwen", "Ornith", "FreeDive", "Clau" + "de", "a code editor", "the cloud API vendor",
-          "Chat" + "GPT", "Co" + "dex", "the other chat app", "Anthro" + "pic", "agents.md", "config/", "website/",
-          "C:\\", "E:\\", "http://", "https://"]
+BANNED = ["BubbaAI", "Bubba", "Qwen", "Ornith", "FreeDive", "a code editor", "the cloud API vendor",
+          "the other chat app", "agents.md", "config/", "website/",
+          "C:\\", "E:\\", "http://", "https://", *bn.BRAND_WORDS]
 GENERAL_HEAD = "## Working with memory, J-Space, the graph and extras"
 GOOD_THEME = ths.builtin_theme("sepia")
 GOOD_THEME.update({"id": "warm-desk", "name": "Warm Desk", "description": "Warm test theme", "builtin": False})

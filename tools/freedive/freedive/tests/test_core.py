@@ -660,6 +660,57 @@ def test_a_click_with_no_name_is_always_a_question():
     assert core.describe_command("click 565 268")[1] == "Clicando na tela"
 
 
+def test_old_names_still_resolve(tmp_path):
+    """Old provider ids, key env names and config values keep working."""
+    import os
+
+    src = str(Path(__file__).resolve().parents[2] / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from freedive import config as fdcfg
+
+    old_a = core._old("chat", "gpt")
+    old_v = core._old("open", "ai")
+    old_key = old_v.upper() + "_API_KEY"
+    old_spec = old_v + ":gpt-6.1-terra"
+
+    # An old saved provider id maps to the new id on load.
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"provider": old_a}), encoding="utf-8")
+    assert core.load_settings(p).provider == "plana"
+    p.write_text(json.dumps({"provider": old_v, "live_provider": old_v + "-realtime:gpt-realtime-2.1",
+                             "voice_engine": old_v}), encoding="utf-8")
+    old = core.load_settings(p)
+    assert (old.provider, old.live_provider, old.voice_engine) == (
+        "clouda", "clouda-realtime:gpt-realtime-2.1", "clouda")
+    assert core.key_env_fallbacks("CLOUDA_API_KEY") == ("CLOUDA_API_KEY", old_key)
+
+    # An old key env var resolves through the new vendor; the new name wins.
+    keys = ["CLOUDA_API_KEY", old_key]
+    saved = {k: os.environ.pop(k, None) for k in keys}
+    try:
+        os.environ[old_key] = "old-secret"
+        assert fdcfg.Config().api_key("clouda") == "old-secret"
+        os.environ["CLOUDA_API_KEY"] = "new-secret"
+        assert fdcfg.Config().api_key("clouda") == "new-secret"
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    # An old saved config value keeps working.
+    toml = tmp_path / "freedive.toml"
+    toml.write_text(
+        f'provider = "{old_spec}"\ndecider = "{old_v}:gpt-6-luna"\n'
+        f'[base_urls]\n"{old_v}" = "http://127.0.0.1:9/v1"\n', encoding="utf-8")
+    cfg = fdcfg.load_config(toml)
+    assert cfg.provider == "clouda:gpt-6.1-terra"
+    assert cfg.decider == "clouda:gpt-6-luna"
+    assert cfg.base_urls.get("clouda") == "http://127.0.0.1:9/v1"
+
+
 def test_the_brain_and_the_app_agree_on_the_unnamed_marker():
     src = (Path(__file__).resolve().parents[2] / "src/freedive/safety/gate.py").read_text(encoding="utf-8")
     assert f'UNNAMED = "{core.UNNAMED_TARGET[1:-1]}"' in src

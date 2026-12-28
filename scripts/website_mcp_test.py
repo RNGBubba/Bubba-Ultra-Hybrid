@@ -41,7 +41,7 @@ import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
 import website_data_check as wdc  # noqa: E402
 import website_service as web  # noqa: E402
-import mcp_client as mc  # noqa: E402
+import mcp_client as mc, banned_names_scan_test as bn  # noqa: E402
 
 ROOT, LOGS = bp.ROOT, bp.LOGS
 OUT_TXT = LOGS / "pass108-website-mcp-test.txt"
@@ -417,8 +417,7 @@ def main():
            and h_html.get("content-security-policy") == CSP_EXPECTED
            and not re.search(r"\son[a-z]+\s*=", html)
            and len(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", html)) == 0
-           and ("anthro" + "pic") not in (html + app_js).lower()
-           and ("clau" + "de") not in (html + app_js).lower(),
+           and not any(w.lower() in (html + app_js).lower() for w in bn.BRAND_WORDS),
            None)
 
         # ---------- approval default: asks first, nothing runs; deny never runs ----------

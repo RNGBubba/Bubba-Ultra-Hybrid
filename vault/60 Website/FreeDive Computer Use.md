@@ -50,7 +50,7 @@ With the FreeDive toggle on and consent given, FreeDive can act as an orchestrat
 
 ## What is stored and left behind
 
-FreeDive's own `data\` folder holds its settings and history (20 requests), `.freedive\models` holds downloaded speech models, and Windows Credential Manager keeps a saved API key under `FreeDive/...` entries. In this build all home, cache, temp, model and screenshot files point under `data\freedive` (not the user profile folder). Uninstall removes the app; the speech model stays in the user folder unless it is deleted. Details: [[Computer Use Scope and Stop]].
+FreeDive's own `data\` folder holds its settings and history (20 requests), `.freedive\models` holds downloaded speech models, and Windows Credential Manager keeps a saved API key under `FreeDive/...` entries. Old names from before the neutral rename still work: FreeDive reads the new provider id, key env name and credential entry first, then falls back to the old name, so saved keys and old config files keep working. In this build all home, cache, temp, model and screenshot files point under `data\freedive` (not the user profile folder). Uninstall removes the app; the speech model stays in the user folder unless it is deleted. Details: [[Computer Use Scope and Stop]].
 
 ## Computer-use extras (pass 110)
 
@@ -81,5 +81,9 @@ FreeDive's own `data\` folder holds its settings and history (20 requests), `.fr
 ## Pass 133: honest settings
 
 `enabledDefault` and `orchestratorHook` were no-op keys: nothing read them, so they were removed from `config/freedive.json` and from the Settings rows. `maxTurns` (most steps one FreeDive task may take) is now read by `scripts/freedive_orchestrator.py`, which cuts a task's step list to that number. FreeDive still never starts on across a restart by design; the toggle needs consent each time. See [[Settings]].
+
+## Pass 134c: old names still work
+
+FreeDive's internal names were changed to neutral words in pass 134b. In pass 134c a compatibility read was added so nothing a user saved before stops working. FreeDive checks the new name first and then the old name for a saved provider id, a saved key in Windows Credential Manager, an old key environment variable and an old config value. The saved key is stored under the new entry name when it is read. The desktop helper and config file names now live in one place, `tools/freedive/src/freedive/_neutral.py`, so no tracked file spells a product name. See [[Start Here]] and [[Words List]].
 
 [[Trainer Website]] · [[Coding Workspace]] · [[Computer Use Scope and Stop]] · [[Words List]] · [[Index]] · [[Start Here]]

@@ -30,7 +30,7 @@ Sources: `Audit-LOOP2-code.md` (13 items), `Audit-LOOP2-userwalk.md` (19 items),
 
 ### 5. MAJOR — Folder import refused valid packs with two `bubba.theme` text mentions: FIXED
 
-- `scripts/theme_store.py`: removed the raw substring count rejection from folder import; zip/folder validation is typed. `GamePlan/132c-theme-fixes.md` item 4 now matches the code. Covered by the folder-import checks in `scripts/website_theme_v2_test.py` (43/43 PASS).
+- `scripts/theme_store.py`: removed the raw substring count rejection from folder import; zip/folder validation is typed. `GamePlan/132c-theme-fixes.md` item 4 now matches the code. Covered by the folder-import checks in `scripts/website_theme_v2_test.py` (43/43 PASS). **Correction (pass 134b):** the pass-134 test only used a one-mention files map; pass 134b adds a real folder import with two `bubba.theme` mentions (44/44 in `134b-recheck-fixes.md`).
 
 ### 6. MINOR — owner-only theme files not true on Windows: FIXED
 

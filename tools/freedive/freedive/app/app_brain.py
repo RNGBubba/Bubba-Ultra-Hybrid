@@ -31,11 +31,13 @@ def read_keys() -> dict[str, str]:
     keys: dict[str, str] = {}
     for p in core.PROVIDERS.values():
         if p.key_env:
-            try:
-                if v := osapi.cred_read(core.CREDENTIAL_PREFIX + p.key_env):
-                    keys[p.key_env] = v
-            except OSError:
-                pass
+            for env_name in core.key_env_fallbacks(p.key_env):  # new name first, then old
+                try:
+                    if v := osapi.cred_read(core.CREDENTIAL_PREFIX + env_name):
+                        keys[p.key_env] = v
+                        break
+                except OSError:
+                    pass
     return keys
 
 

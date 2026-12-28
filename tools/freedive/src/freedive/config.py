@@ -12,7 +12,7 @@ works without the key touching disk.
 
 from __future__ import annotations
 
-from ._neutral import CLOUD_A_URL, CLOUD_B_URL
+from ._neutral import CLOUD_A_URL, CLOUD_B_URL, OLD_KEY_ENVS, normalize_spec, normalize_vendor
 
 import ipaddress
 import os
@@ -25,13 +25,13 @@ from urllib.parse import urlsplit
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
-    "clouda": ["CLOUDA_API_KEY"],
-    "cloudb": ["CLOUDB_API_KEY", "PLANB_API_KEY"],
+    "clouda": ["CLOUDA_API_KEY", *OLD_KEY_ENVS["clouda"]],
+    "cloudb": ["CLOUDB_API_KEY", "PLANB_API_KEY", *OLD_KEY_ENVS["cloudb"]],
     "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openrouter": ["OPENROUTER_API_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY"],
     "vercel": ["AI_GATEWAY_API_KEY"],
-    "clouda-compatible": ["CLOUDA_COMPATIBLE_API_KEY"],
+    "clouda-compatible": ["CLOUDA_COMPATIBLE_API_KEY", *OLD_KEY_ENVS["clouda-compatible"]],
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
@@ -269,7 +269,7 @@ class Config:
 
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
-        for name in self.key_envs.get(vendor, []):
+        for name in self.key_envs.get(normalize_vendor(vendor), []):
             value = os.environ.get(name)
             if value:
                 return value
@@ -277,7 +277,7 @@ class Config:
 
     def api_key_source(self, vendor: str) -> str | None:
         """Name of the env var that supplies the key (never the value)."""
-        for name in self.key_envs.get(vendor, []):
+        for name in self.key_envs.get(normalize_vendor(vendor), []):
             if os.environ.get(name):
                 return name
         return None
@@ -292,6 +292,7 @@ class Config:
         """The configured URL before check_base_url. Only for callers with a
         stricter check of their own (whisper-local: loopback only, in
         audio/stt.loopback_url)."""
+        vendor = normalize_vendor(vendor)
         env = os.environ.get(f"FREEDIVE_{vendor.upper().replace('-', '_')}_BASE_URL")
         return (env or self.base_urls.get(vendor) or "").rstrip("/")
 
@@ -305,6 +306,7 @@ class Config:
     def set_key_env(self, vendor: str, env_name: str) -> None:
         from .redact import remember_env
 
+        vendor = normalize_vendor(vendor)
         remember_env(env_name)  # its value is scrubbed from provider errors
         envs = self.key_envs.setdefault(vendor, [])
         if env_name in envs:
@@ -379,13 +381,16 @@ def _apply(cfg: Config, data: dict[str, Any]) -> None:
                 raise ValueError(f"config {key!r} must be a table of strings")
             if key == "keys":
                 for vendor, env_name in value.items():
-                    cfg.set_key_env(vendor, env_name)
+                    cfg.set_key_env(normalize_vendor(str(vendor).strip().lower()), env_name)
             else:
-                cfg.base_urls.update(value)
+                cfg.base_urls.update({normalize_vendor(str(k).strip().lower()): v for k, v in value.items()})
         elif key == "ollama":
             cfg.ollama.update(_checked_ollama(value))
         elif key in names:
-            setattr(cfg, key, _checked(key, getattr(cfg, key), value))
+            checked = _checked(key, getattr(cfg, key), value)
+            if key in ("provider", "decider", "stt", "live_provider", "grounder") and isinstance(checked, str):
+                checked = normalize_spec(checked)  # old vendor prefix still works
+            setattr(cfg, key, checked)
 
 
 def _coerce(current: Any, raw: str) -> Any:
@@ -484,8 +489,11 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
 
 
 def split_spec(spec: str) -> tuple[str, str]:
-    """ "openrouter:google/gemini-2.5-flash" -> ("openrouter", "google/gemini-2.5-flash")."""
+    """ "openrouter:google/gemini-2.5-flash" -> ("openrouter", "google/gemini-2.5-flash").
+
+    A vendor name from before the neutral rename maps to its new name."""
     vendor, sep, rest = spec.partition(":")
+    vendor = normalize_vendor(vendor.strip().lower())
     if not sep:
-        return vendor.strip().lower(), ""
-    return vendor.strip().lower(), rest.strip()
+        return vendor, ""
+    return vendor, rest.strip()

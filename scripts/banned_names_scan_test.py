@@ -12,9 +12,9 @@ scanner never contains a banned literal itself. The scan is deliberately broad:
     plain text), with camelCase and separator splitting on lines and paths.
 
 Only an explicit, short, line-level allowlist may pass: three licence notice
-lines that legally must name a copyright party, and two read-only audit-note
-lines in a tracked Audit file that the rules forbid editing. Every kept line is
-listed in the report with its reason.
+lines that legally must name a copyright party. Each entry matches the SHA-256
+hash of the whole trimmed line, so any edit fails until someone deliberately
+re-allowlists it.
 
 Light only: reads tracked files; no network, GPU, model or service launch.
 Writes logs/pass134b-banned-names-scan.txt.
@@ -48,22 +48,22 @@ BRAND_RE = re.compile(
     re.I,
 )
 
-# Explicit line-level allowlist: (relative path, 1-based line, invariant text, reason).
-# A line passes only when it is one of these exact lines and still holds the invariant.
+# Explicit line-level allowlist: (relative path, 1-based line, sha256 of the
+# whole trimmed line, reason). A line passes only when its full trimmed text matches.
 ALLOWED_LINES = {
-    ("THIRD-PARTY-NOTICES.md", 51): ("Copyright", "licence notice: required copyright party"),
-    ("THIRD-PARTY-NOTICES.md", 252): ("Copyright", "licence notice: required copyright party"),
+    # Licence notices: the copyright party must be named.
+    ("THIRD-PARTY-NOTICES.md", 51): (
+        "f2bfb4a4da4585fcb3f3db80379b5f349c653061beb97fa74a7ffd393bb63075",
+        "licence notice: required copyright party"),
+    ("THIRD-PARTY-NOTICES.md", 252): (
+        "d8b423a91a4777657119dee922a1703abd6e9c3554e9d27441a865b19f934c43",
+        "licence notice: required copyright party"),
     (
         "tools/freedive/vendor/venv/Lib/site-packages/mcp-1.30.0.dist-info/licenses/LICENSE",
         3,
-    ): ("Copyright", "licence notice: required copyright party"),
-    # Read-only review records: the rule says never edit or commit Audit-*.md.
-    # These two historical notes mention the old provider module path; they are
-    # exact lines in the tracked audit file and are not shipped product text.
-    ("GamePlan/Audit-freedive-code.md", 78): (
-        "compatible-API", "read-only historic audit note: old module path, Audit files must not be edited"),
-    ("GamePlan/Audit-freedive-code.md", 171): (
-        "compatible-API", "read-only historic audit note: old module path, Audit files must not be edited"),
+    ): (
+        "0d242cb4fdafcf610e2545ebac1d2d96eb6841f5ac697207040b413773401c3f",
+        "licence notice: required copyright party"),
 }
 
 
@@ -117,7 +117,7 @@ def scan_text(rel, txt):
         if hit:
             key = (rel, n)
             allow = ALLOWED_LINES.get(key)
-            if allow and allow[0] in line:
+            if allow and hashlib.sha256(line.strip().encode("utf-8")).hexdigest() == allow[0]:
                 kept.append((rel, n, allow[1], line.strip()[:160]))
             else:
                 problems.append((rel, n, hit.group(0), line.strip()[:160]))

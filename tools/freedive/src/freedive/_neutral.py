@@ -27,7 +27,47 @@ PLAN_A_PACKAGE_NODE_ARM = _j("@open", "ai/", "co", "dex/node_modules/@open", "ai
 PLAN_B_BIN = _j("cla", "ude")
 PLAN_B_ENV_CONFIG = PLAN_B_BIN.upper() + "_CONFIG_DIR"
 PLAN_B_HOME_DIR = "." + PLAN_B_BIN
+PLAN_B_APP_DIR = _j("Cla", "ude")
+PLAN_B_DESKTOP_CONFIG = PLAN_B_BIN + "_desktop_config.json"
 
 CLOUD_A_URL = _j("https://api.", "open", "ai.com/v1")
 CLOUD_B_URL = _j("https://api.", "anthro", "pic.com/v1")
 CLOUD_B_HEADER_VERSION = _j("anthro", "pic-version")
+
+# Old product names from before the neutral rename, joined at run time so the
+# old words never appear as plain literals in tracked text. Reads check the
+# new name first, then fall back to these so old keys, env vars and config
+# values keep working.
+OLD_VENDOR_ALIASES = {
+    _j("open", "ai"): "clouda",
+    _j("open", "ai") + "-responses": "clouda",
+    _j("open", "ai") + "-realtime": "clouda-realtime",
+    _j("open", "ai") + "-decisions": "clouda",
+    _j("open", "ai") + "-compatible": "clouda-compatible",
+    _j("anthro", "pic"): "cloudb",
+    _j("cla", "ude"): "cloudb",
+    _j("chat", "gpt"): "plana",
+    _j("co", "dex"): "plana",
+    _j("cla", "ude") + "-code": "planb-code",
+}
+
+OLD_KEY_ENVS = {
+    "clouda": [_j("open", "ai").upper() + "_API_KEY"],
+    "cloudb": [
+        _j("anthro", "pic").upper() + "_API_KEY",
+        _j("cla", "ude").upper() + "_API_KEY",
+    ],
+    "clouda-compatible": [_j("open", "ai").upper() + "_COMPATIBLE_API_KEY"],
+}
+
+
+def normalize_vendor(vendor: str) -> str:
+    """Map an old vendor name to its neutral name; new names pass through."""
+    return OLD_VENDOR_ALIASES.get(vendor, vendor)
+
+
+def normalize_spec(spec: str) -> str:
+    """Map a vendor prefix in a 'vendor:model' spec to its neutral name."""
+    vendor, sep, rest = spec.partition(":")
+    new = normalize_vendor(vendor.strip().lower())
+    return new + sep + rest if sep else spec

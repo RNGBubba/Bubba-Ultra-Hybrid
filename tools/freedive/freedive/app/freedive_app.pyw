@@ -881,7 +881,8 @@ class FreeDive(Features):
         key = body.get("key")
         saved_fp = None
         if env and body.get("clear_key"):
-            osapi.cred_delete(core.CREDENTIAL_PREFIX + env)
+            for env_name in core.key_env_fallbacks(env):  # clear the new target and any old one
+                osapi.cred_delete(core.CREDENTIAL_PREFIX + env_name)
             self.keys.pop(env, None)
         elif env and isinstance(key, str) and key.strip():
             key = key.strip()
