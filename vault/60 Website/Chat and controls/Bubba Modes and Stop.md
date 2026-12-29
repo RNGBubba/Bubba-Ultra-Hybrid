@@ -1,6 +1,6 @@
 # Bubba Modes and Stop
 
-Part: Website. Folder: `60 Website\`.
+Part: Website. Folder: `60 Website\Chat and controls\` (moved there in vault batch 1, 2026-12-29). Parent hub: [[Trainer Website]]. The Mode row sits beside the searchable Model picker (see [[Model Picker and Search]]); the chat flow is in [[Chat Loop and Streaming]] and the mode fallback lines are in [[Prompts, Auto Rules and Tool Precedence]].
 Pass 131b (2026-12-28) adds four Bubba Modes (A to D) to both the Chat and Coding pickers, automatic rule-based mode choice, a mid-reply model switch, and a working Chat Stop that ends the server-side turn. Pass 131c (2026-12-28) closes the audit findings on that work: Stop now reaches a tool while it runs, the switch order and saved history are corrected, the mode line names the model that really answered, Auto clears a hand pick, Mode D runs its self check and one sequential sub-agent, and every mode or mapping fallback has a plain line.
 
 ## The four modes

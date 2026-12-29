@@ -15,7 +15,7 @@ Pass log with tests and evidence: [[Phase 1 - Log]].
 
 ## What was done
 
-1. Checked free space on the local drive before any download: `E: 1.9T size, 249G used, 1.6T free (14%)` (`logs/phase1-disk-before.txt`). Enough for the 11.9 GB of models; F: was not used.
+1. Checked free space on the local drive before any download: `project drive 1.9T size, 249G used, 1.6T free (14%)` (`logs/phase1-disk-before.txt`). Enough for the 11.9 GB of models; the other drive was not used.
 2. Installed llama.cpp prebuilt CUDA 13.5 build **b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, release 2026-12-17T19:03:14Z) to `<project folder>\tools\llama.cpp\b13435\`. Details: [[Engine]].
 3. Installed **llama-swap v284** (d243996) to `<project folder>\tools\llama-swap\v284\`; wrote the draft config `<project folder>\config\llama-swap.yaml` with the frozen port map. Details: [[Server and Ports]].
 4. Downloaded the 6 GGUF files to `<project folder>\models\` (11,903,839,136 bytes = 11.90 GB). Every file checked by size and SHA-256. Table below.
@@ -43,8 +43,8 @@ Sources are Hugging Face repos: `ggml-org` is the llama.cpp org (4B, Reranker), 
 
 | Test | Result | Proof |
 | --- | --- | --- |
-| Disk check before downloads | E: 249G used, 1.6T free (14%) | `logs/phase1-disk-before.txt` |
-| Disk check after | E: 260G used, 1.6T free (14%); models 11.90 GB + tools about 0.85 GB | `logs/phase1-disk-after.txt` |
+| Disk check before downloads | Project drive 249G used, 1.6T free (14%) | `logs/phase1-disk-before.txt` |
+| Disk check after | Project drive 260G used, 1.6T free (14%); models 11.90 GB + tools about 0.85 GB | `logs/phase1-disk-after.txt` |
 | Engine version | exit 0; `version: 1.2.0-dev (build 13435, commit 0c93da0d7)` | `logs/phase1-engine-version.txt` |
 | Engine CUDA device | exit 0; `CUDA0: NVIDIA GeForce RTX 3060 (12287 MiB, 11250 MiB free)` | `logs/phase1-engine-devices.txt` |
 | Engine check: start + load line (4B, 4k, 8081) | PASS: `loading model …Qwen3.5-4B-Q4_K_M.gguf` → `model loaded` → `listening on http://localhost:8081`; `--version` and `--list-devices` exit code 0 | `logs/phase1-engine-check.txt`, `logs/phase1-llama-server-4b.log` |

@@ -132,7 +132,7 @@ Through llama-swap (`logs\phase5-swap-mode-c.log`):
 - 0 `llama-swap.exe`, 0 `llama-server.exe` (tasklist 0 lines each); no listeners on 8080–8086; `nvidia-smi` compute apps lists only desktop apps (explorer, browser, Discord, Freebuff and other Windows apps), no llama.
 - GPU 486 MiB of 12288; RAM 6.6 GB of 31.94 GB.
 - `<project folder>\memory\` holds only `memory.db` (434,176 bytes; counts raw 8, episodes 47, facts 8, chunks 8, entities 14, summaries 8, graph_nodes 54, graph_edges 95, searches 39).
-- Disk: E: 261G used / 1.6T free; F: 56G used / 183G free (not used by Phase 5). Backups total 1386 KB (main 109, slot1 113, slot2 145, slot3 209, slot4 333, slot5 473).
+- Disk: project drive 261G used / 1.6T free; other drive 56G used / 183G free (not used by Phase 5). Backups total 1386 KB (main 109, slot1 113, slot2 145, slot3 209, slot4 333, slot5 473).
 - Router decisions for r03/x02 present with address and available true. Generator output: valid 7 models, 0 peers.
 - Note: the clean-stop service shutdown line shows `None` status because the service had already been stopped by each test section; no process or port was left.
 

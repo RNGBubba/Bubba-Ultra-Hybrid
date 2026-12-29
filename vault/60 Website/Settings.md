@@ -1,6 +1,6 @@
 # Settings
 
-Part: Website. Folder: `60 Website\`.
+Part: Website. Folder: `60 Website\`. Site-wide hub: [[Trainer Website]]. The page has seven sections: Services, Modes, Models, Graph, Folders, Fine-tuner and Benchmarks.
 
 Settings is tab **05 Settings** (pass 111, 2026-12-27; wording fix pass 142u) and the one place to change every local setting. The top bar has **Home** plus five numbered tabs (01 Chat, 02 Coding, 03 Models, 04 Agents, 05 Settings); Overview stays as the landing page.
 
@@ -8,12 +8,12 @@ Settings is tab **05 Settings** (pass 111, 2026-12-27; wording fix pass 142u) an
 
 - **Usage card:** RAM, disk free and backups beside the time window dropdown and the two usage tables.
 - **Appearance and themes:** built-in System, Light, Dark, Sepia, Midnight and High Contrast themes plus user themes from packs; pass 132a adds the typed schema v2 engine and routes, and pass 132b adds the editor (schema-driven controls, Light/Dark switch, copy from other mode, contrast panel, undo/redo, per-role reset, browser font and image uploads, live preview with Save and Revert, per-page overrides, zip and folder pack import/export, and list controls). See [[Themes]].
-- **Config sections:** 13 collapsible sections (General, Models, Endpoints, Chat, Coding, Agents, Tools, Memory, Missions, Benchmarks, Fine-Tune, Backups, Advanced). Every non-underscore value in `config/*.json` is one row with a plain help line, config key, file, control, Save and **Reset to default**.
+- **Config sections:** 13 collapsible sections (General, Models, Endpoints, Chat, Coding, Agents, Tools, Memory, Missions, Benchmarks, Fine-Tune, Backups, Advanced). Every non-underscore value in `config/*.json` is one row with a plain help line, config key, file, control, Save and **Reset to default** (the live page counts its own rows; the count is not fixed in this note because it grows with each config key).
 - **Do-not-touch list card:** shows the built-in default rules for the operating system the app runs on, read-only: Windows rules on Windows, shared plus Linux rules on Linux, and shared plus macOS rules on macOS. Each row shows rule ID, category, plain reason, sample targets, and on Linux and macOS the mode (for example `BLOCK-ALL` or `WARN`) and risk level. A line at the top (`#scope-active`) says which list is active. The owner can add their own full path, folder name pattern, window title text, process name or path, folder name or drive, and remove owner entries only; on Linux and macOS owner paths accept POSIX or `~/` paths. No control can edit or disable a default rule. See [[Do-Not-Touch List]].
 - **Skills card** and **MCP tool servers card.**
 - **Models page (pass 131a, swap pass 138):** Settings > Models has the front-door mapping table per app model id (shipped, local GGUF llama-swap id, or endpoint + model id), plus the saved local models and endpoints with Remove buttons. The Swap button on each Models card opens the same map; a swap writes one generated runtime config (gitignored) that the real llama-swap front door on 8080 loads, and serving reloads or restarts only when the generated text or a used endpoint key really changed. The Add Model row at the bottom of both Model pickers opens a pop-up with a More settings link to this page. See [[Models and Endpoints]].
 - **Local server presets** and loopback scan.
-- **Moved pages:** Folders, Fine-tuner and Benchmarks are their own collapsible sections after the config sections, with Services and Graph after them. Old links (`#folders`, `#finetune`, `#benchmarks`, `#services`, `#graph`) open the matching section inside Settings.
+- **Moved pages (current order, 2026-12-29):** Services, Modes, Models, Graph, Folders, Fine-tuner and Benchmarks open as page sections inside Settings. Old links (`#folders`, `#finetune`, `#benchmarks`, `#services`, `#graph`) open the matching section inside Settings. For the live Models and serving controls, see [[Model Picker and Search]], [[Models Tab and Fleet Control]], [[Serving Front Door and API Key]], [[Context Limits and GGUF Scan]], [[Add Model, Model Mapping and Swap]] and [[Remote Endpoints and Local Model Servers]].
 
 ## Controls and validation
 

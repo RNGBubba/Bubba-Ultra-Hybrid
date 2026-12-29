@@ -1,8 +1,19 @@
 # Coding Workspace
 
-Part: Website. Folder: `60 Website\`. Built in pass 98 (2026-12-27). No model was loaded and no training ran for this pass. The full benchmark suite and the offline website smoke test were not run clean, because the live stack was up with the owner playing; they are listed under "to run next" in `GamePlan\98-coding-workspace.md`.
+Part: Website. Folder: `60 Website\Coding workspace\` (moved there in vault batch 1, 2026-12-29). Built in pass 98 (2026-12-27). No model was loaded and no training ran for this pass. The full benchmark suite and the offline website smoke test were not run clean, because the live stack was up with the owner playing; they are listed under "to run next" in `GamePlan\98-coding-workspace.md`.
 
 This note explains the **02 Coding** tab in plain words. It is a small local coding workspace inside the website on `127.0.0.1:8089`: you pick a project folder, look at its files, edit them in tabs, save them, search file names and file contents, keep a short memory file for each project, and talk to a coding model that can read and change the project files through tools. Every change the model makes lands in a **Change log** where you can read it, **Keep** it or **Undo** it. Pass 99 (2026-12-27) added the coding chat, the file tools, the Change log and the diff view; the Chat tab passed 97 code (votes and reply panels) is shared, not copied. Pass 99b removed every coding size cap and paged the model reads. Pass 100a added the approval select (every time, once per action type, auto approval), the thinking select (Low, Medium, High, Ultra, Bubba), the mode badge and the `rename_file` and `delete_file` tools. Pass 100b added long missions. Pass 101 added the System/Light/Dark theme choice. Pass 102 fixed the audit round on those three passes: read-only calls really refuse write tools, missions keep their own chat file, fine-tune start and export take the shared lock, the page wait timer follows the thinking tier, and the light and dark colours pass the stricter checks.
+
+## Current coding notes (2026-12-29)
+
+The 02 Coding tab is still the same local workspace on port 8089, and four newer notes describe the parts built after pass 98. Read them beside this note:
+
+- [[Coding Projects and File Tree]] — project records, the file tree, search and path safety.
+- [[Coding Chat and Change Log]] — coding chat, approval modes and the Keep and Undo change log.
+- [[Coding Missions]] — long multi-step missions and the CHECK step that proves a mission is done.
+- [[Coding Tools, Paged Reads and API]] — the 10 file tools, paged reads and the coding API routes.
+
+The parent hub is [[Trainer Website]].
 
 ## Tab numbers now
 
@@ -15,7 +26,7 @@ Pass 111 (2026-12-27; wording fix pass 142u) set the top bar to **Home** plus fi
 | Coding workspace | The whole 02 Coding tab: project picker, file tree, editor tabs, search panels and the project memory button. |
 | Project | One folder on disk that you chose for coding. The website keeps one small record for it in `website\data\coding\projects.json` and a state file for it in `website\data\coding\state\<id>.json`. |
 | File tree | The list of folders and files inside the project folder, shown in the left sidebar. Folders are listed first. |
-| Tab (editor tab) | One open file in the editor area, shown as a small label with a close **x**. A dot on the label means the file has unsaved changes. This is different from the five page tabs in the top bar. |
+| Tab (editor tab) | One open file in the editor area, shown as a small label with a close **x**. A dot on the label means the file has unsaved changes. This is different from the top-bar page tabs (a **Home** link plus five numbered tabs). |
 | Editor | The large area where the text of the open file is shown and changed. It is a real text editor built from the CodeMirror 6 library, saved in the project as a plain script file. |
 | Unsaved marker | The small dot on an editor tab that appears after a change and goes away after a save. Closing a tab with unsaved changes asks first. |
 | Status bar | The thin dark line (22 px) at the bottom of the workspace: file path, line and column, size and file type word. |

@@ -7,7 +7,7 @@ Part: Memory. Folder: `30 Memory\`.
 
 **Memory** is a local tool service. It stores facts as text, keeps a graph of links between them, and finds text again with two small models: an **embedding model** (turns text into number lists) and a **reranker** (puts found text in order of relevance). The model itself does not keep memory between sessions; it calls the memory service with **tools** (named functions the caller runs for the model). See [[Embedding and Reranker]] and [[Six Linked Tiers]].
 
-The memory system is new in this build; the old project is not used. It adds no large model weights. It uses RAM, disk (E:) and the two 0.6B memory models.
+The memory system is new in this build; the old project is not used. It adds no large model weights. It uses RAM, disk space inside the project folder and the two 0.6B memory models.
 
 ## What was built in Phase 5
 
@@ -24,11 +24,13 @@ The memory system is new in this build; the old project is not used. It adds no 
 | Path | Tool / action | Input (JSON) |
 | --- | --- | --- |
 | `GET /health` | health check | — |
-| `GET /tools` | the cloud API vendor function schemas for 4 tools | — |
+| `GET /tools` | the cloud API vendor function schemas for 6 tools | — |
 | `GET /stats` | six-tier counts, graph counts, loaded child servers, load history | — |
 | `POST /tools/memory_save` | save text + facts + entities/triples, embed, link graph, summarise session | `{"text", "facts"?, "session"?, "source"?, "entities"?, "triples"?}` |
 | `POST /tools/memory_search` | vector search → graph expansion → rerank | `{"query", "k"?, "session"?}` |
 | `POST /tools/memory_get` | read one fact with links and entities | `{"fact_id"}` |
+| `POST /tools/memory_update` | replace one fact's text (and tags when given) and re-embed it; added in fix pass 1 | `{"fact_id", "text", "tags"?}` |
+| `POST /tools/memory_delete` | delete one fact and its links; added in fix pass 1 | `{"fact_id"}` |
 | `POST /tools/graph_lookup` | follow graph links from an entity, up to N hops | `{"entity", "hops"?}` |
 | `POST /admin/unload` | stop both child model servers | `{}` |
 | `POST /admin/shutdown` | stop child servers and the service | `{}` |
@@ -98,7 +100,7 @@ With the graph service live on 8088 and J-Space on 8087 (Mode A, temporary copy 
 - Rerun every required row and bug pre-flight on the final build: 4B 4k–256k `q8_0` plain and MTP; drafter slot 0.8B/2B × off / draft-simple / draft-mtp at 4k and 32k; Ornith 4k–256k plain/MTP; memory pair VRAM delta at 4k and pair on CPU/RAM at 256k (Phase 5 numbers are the current record).
 - Benchmark rows: Phase 9 Part 1 (2026-12-19) measured the final-build rows including 4B and Ornith short-chat/code-task/tool-call, 4B 128k, Mode D with MTP and Ornith 256k MTP (fits tightly at 11787 MiB whole GPU but is slower than plain at 256k); **Phase 9 Part 2A (2026-12-20)** closed the memory list: full 261k prompt with the pair loaded, memory tool chats in Modes C and D, large-set retrieval (120 facts) and the sequential CPU branch on 9 facts — all PASS. See [[Benchmarks]] and [[Phase 9 - Log]] section 11. **Phase 9 Part 2B (2026-12-20)** ran the J-Space and graph rerun on the final config (memory live beside the 12-tool pick: memory pick 3/3, `memory_search` only, top-1 `cedar-42`, peak 7525 MiB / 12.12 GB; live memory DB unchanged, 8 facts). Still open: Part 3 (Modes A–D budgets on a quiet desktop, website live tests, audit, final doc pass); optional 4B embed upgrade pair (not downloaded).
 - Memory: **Phase 9 Part 2A closed the Phase 5 gaps** (full 261k prompt in Mode D with the pair loaded; memory tool chats in Mode C and Mode D; 120-fact large-set retrieval; sequential CPU branch on 9 facts) — all PASS. Remaining optional items: LLM-based fact/entity/summary extraction if wanted; auth or a local-only check; optional 4B embed upgrade pair (not downloaded). Memory tools are connected in the website tool loop (Phase 8; `memory_search` via client-side tools answered cedar-42 — timing in [[Benchmarks]]; see [[Trainer Website]]).
-- Unified graph: **done in Phase 7** as a separate graph service on 8088 with linked notes (`<project folder>\graph\graph.db`, tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`); the memory DB graph tables and `graph_lookup` stay internal. Phase 9 Part 2A ran the graph live (3/3 cycles) beside the recall test; done since then: graph tool chats in Modes B/C/D (Part 2B 9/9; website Part 3 6/6), note update/delete tools (16/16, 2026-12-21); still optional: model-driven add/link calls, larger scale, optional semantic Graph RAG (graph and memory tools are connected in the website tool loop since Phase 8 — see [[Trainer Website]]).
+- Unified graph: **done in Phase 7** as a separate graph service on 8088 with linked notes (`<project folder>\graph\graph.db`, tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`); the memory DB graph tables and `graph_lookup` stay internal. Phase 9 Part 2A ran the graph live (3/3 cycles) beside the recall test; done since then: graph tool chats in Modes B/C/D (Part 2B 9/9; website Part 3 6/6), four more graph tools (`graph_update_note`, `graph_update_link`, `graph_delete_note`, `graph_delete_link`; fix pass 1, 16/16, 2026-12-21, so the graph service now offers 8 tools; see [[Graph and Graph RAG]]); still optional: model-driven add/link calls, larger scale, optional semantic Graph RAG (graph and memory tools are connected in the website tool loop since Phase 8 — see [[Trainer Website]]).
 - Router: Phase 9 Part 1 reran the full suite on the final config: 10/10 + 4/4 PASS, slowest slot reply 83.4 ms (0 over 100 ms), with the memory/J-Space/graph fields present.
 
 ## Fix pass 1 (2026-12-21): paths, guard and edit/delete tools

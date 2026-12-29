@@ -137,7 +137,7 @@ These are the GPU buffer lines printed by llama-server at load. They do not incl
 ### Limits check
 
 - **RAM:** highest reading 12.07 GB (256k MTP), under the 19.2 GB limit (60% of 32 GB). 256k plain max 11.49 GB; 128k 11.30 GB; 32k 11.18 GB; 4k 11.14 GB.
-- **Disk:** all new files on the local drive. Model folder has 8 files, 12.71 GB total (Phase 1's 6 files 11.90 GB + mmproj 0.367 GB + MTP head 0.436 GB). E: shows 261G used, 1.6T free after Phase 2. F: was not used.
+- **Disk:** all new files on the local drive. Model folder has 8 files, 12.71 GB total (Phase 1's 6 files 11.90 GB + mmproj 0.367 GB + MTP head 0.436 GB). the project drive showed 261G used, 1.6T free after Phase 2. The other drive was not used.
 - **One model load at a time:** every benchmark and functional test loaded one model set (one 4B plain, one 4B + MTP head, or one 4B + projector), then stopped it before the next.
 
 ### Evidence paths and scripts

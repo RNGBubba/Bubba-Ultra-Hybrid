@@ -1,6 +1,8 @@
 # Chat Model Choice, Saved Chats, Votes and Reply Panels
 
-Part: Website. Folder: `60 Website\`. Built in pass 97 (2026-12-27). No model was loaded and no training ran for this pass. This note explains four things the 02 Chat tab does now: it picks a model for you (Auto), it keeps your chats on disk, it takes Good and Bad votes on every reply, and it shows three folded detail panels under every reply. The main page note is [[Trainer Website]]; the server routes are listed in [[Server and Ports]].
+Part: Website. Folder: `60 Website\Chat and controls\` (moved there in vault batch 1, 2026-12-29). Built in pass 97 (2026-12-27). No model was loaded and no training ran for this pass. **Current state (2026-12-29):** the 02 Chat tab has grown past this pass-97 record. Read this note as the pass-97 design of Auto, saved chats, votes and reply panels, then follow the links to the live notes: [[Chat Loop and Streaming]], [[Chat History, Projects and Pins]], [[Chat Attachments and Images]], [[Message Queue]], [[Edit Resend, Branches and Reply Versions]], [[Slash Commands]], [[Chat Composer and Controls]], [[Prompts, Auto Rules and Tool Precedence]] and [[Model Picker and Search]]. The parent hub is [[Trainer Website]].
+
+This note explains four things the 02 Chat tab does now: it picks a model for you (Auto), it keeps your chats on disk, it takes Good and Bad votes on every reply, and it shows three folded detail panels under every reply. The main page note is [[Trainer Website]]; the server routes are listed in [[Server and Ports]].
 
 ## Words used in this note
 
@@ -26,7 +28,9 @@ Part: Website. Folder: `60 Website\`. Built in pass 97 (2026-12-27). No model wa
 
 ## 1. Model choice with Auto
 
-**The picker.** The old `#chat-model` list had five fixed model IDs. It now starts with **Auto (picks for me)** (value `auto`), then the same five options with the same values (`bubba-4b`, `bubba-4b-256k`, `bubba-4b-coding`, `bubba-9b`, `bubba-9b-long`). A new chat starts on Auto. A specific model can still be picked; the page sends that model ID with every message of the chat and the chat remembers it: when the chat is reloaded, the picker goes back to the model ID from the last user message of that chat. The old element id `#chat-model` is unchanged.
+**The picker (pass-97 history).** The old `#chat-model` list had five fixed model IDs. At pass 97 it started with **Auto (picks for me)** (value `auto`), then the same five options with the same values (`bubba-4b`, `bubba-4b-256k`, `bubba-4b-coding`, `bubba-9b`, `bubba-9b-long`). A new chat starts on Auto. A specific model can still be picked; the page sends that model ID with every message of the chat and the chat remembers it: when the chat is reloaded, the picker goes back to the model ID from the last user message of that chat. The element id `#chat-model` is unchanged.
+
+**The picker today (2026-12-29).** The five shipped model IDs are still there, but the Model picker is now a searchable dropdown: type to filter by model name or value, use ArrowUp and ArrowDown, Enter to pick, Escape to close; the last row is **Add Model...**. The Mode row above it (Auto, Mode A to D, Off) picks a mode instead of a model; see [[Bubba Modes and Stop]]. The full control is described in [[Model Picker and Search]]; model mapping and the Swap dialog are in [[Add Model, Model Mapping and Swap]].
 
 **The config block.** `config\website.json` has a new `auto` object:
 

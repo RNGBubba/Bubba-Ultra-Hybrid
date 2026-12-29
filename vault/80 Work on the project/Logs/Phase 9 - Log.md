@@ -1737,3 +1737,27 @@ Date: 2026-12-29. Start HEAD `3f484a5`. Backup `pre-142o-safety-polish` PASS. No
 - **Missing `data_dir` uses a temp folder:** `scripts/website_service.py:1975` (`self.data_dir`) falls back to `_temp_website_data_dir` (`scripts/website_service.py:10055`) under `tmp/` when a config omits `data_dir`, so it never writes into `website/data/freedive`. The shipped config still names `website/data`.
 - **Scope fallback fixed:** `scripts/website_service.py:10021` (`_temp_freedive_config`) uses a local `computer-scope.json` copy or an empty temp scope file from `_temp_scope_file` (`scripts/website_service.py:10064`), never the real `config/computer-scope.json`. `scripts/freedive_bridge.py:93` (`__init__`) gives a non-shipped config an empty temp scope file via `_empty_scope_file` (`scripts/freedive_bridge.py:1019`) when `denyListFile` is missing or resolves to the real `config/computer-scope.json`, and a non-shipped config with no `dataDir` or `shotsDir` stays in its own `data_dir`.
 - **Checks:** `scripts/pass142o_safety_polish_test.py` 9/9, `freedive_test.py` 20/20, `computer_use_extras_test.py` 18/18, `do_not_touch_test.py` 327/327, `walkthrough_fixes_test.py` 18/18, `no_hardcoded_pc_test.py` 4/4, `notices_test.py` 16/16, banned names 1/1, vault check PASS. Real stack up on all six ports before and after; 8090 answered 200 on the same PID with no restart; real `config/freedive.json`, `config/computer-scope.json`, `data/freedive` and `website/data/freedive/state.json` byte-identical before and after; `data/freedive/shots` empty.
+
+## 56. Release pack (pass 142p, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Commit `7b1c856` (start HEAD `f37f0d9`). Adds `GamePlan/RELEASE-NOTES-2026-12-30.md`, `GamePlan/HF-UPLOAD-2026-12-30.md`, `GamePlan/HF-MODEL-CARD.md` and `GamePlan/RELEASE-DAY-CHECKLIST.md`; one loop-log row added to `GamePlan/README.md` (80 lines kept). No product code change, no model load, no GPU work, no push. See [[Trainer Website]] and [[Fresh Project - Stack]].
+
+## 57. Model search inside the dropdown (pass 142q, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Commit `255d997`. The separate Search models box is removed from every model picker (Chat, Coding, Agents editor, new-agent pick and Models Swap); each dropdown now has its own focused search input at the top, ArrowUp and ArrowDown move the highlight, Enter picks, Escape closes, and `No models match` shows when nothing fits. Tests: `pass142q_test.py` 7/7. Report: `GamePlan/142q-model-search-in-dropdown.md`.
+
+## 58. Skill upload and trashcan delete (pass 142r, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Commit `b5838e2` (start HEAD `255d997`). Settings > Skills Current gets an Upload skill button (one `.md` file, checked before saving) and every skill and MCP server box gets a two-click trashcan delete button. Tests: `pass142r_test.py` 36/36; live browser walk `logs/142r-browser.json`. Report: `GamePlan/142r-skills-upload-delete.md`.
+
+## 59. Release pack refresh (pass 142s, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Commit `6c842d6` (start HEAD `b5838e2`). Release pack numbers measured again at the release commit; the two joined loop-log rows in `GamePlan/README.md` split into one row per pass; skill overwrite guard added. Report: `GamePlan/142s-release-pack-refresh.md`.
+
+## 60. README top bar wording (pass 142t, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Commit `59914ed`. Root `README.md` line 10 names the real top bar: Home, 01 Chat, 02 Coding, 03 Models, 04 Agents, 05 Settings; README stays 77 lines. No product code change.
+
+## 61. Docs rework and vault batch 1 (pass 142u, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Commit `961b3e4` plus vault batch 1. Root `README.md` becomes the 79-line, six-section draft; START, licence docs, release pack and vault notes match the live code. Vault batch 1 fixes 15 stale or wrong notes (Start Here, Index, Fresh Project - Stack, Engine, Server and Ports, Memory Overview, Graph and Graph RAG, Chat Model Choice Votes Panels, Coding Workspace, Fine-tuner and Benchmarks, Settings, Trainer Website, Decision - Paths and Setup, Phase 9 - Log, Words List) and adds 18 teaching notes in `60 Website\Chat and controls\`, `60 Website\Coding workspace\` and `60 Website\Models and serving\`. Docs only: no product code change, no model load, no GPU work, no push. The Review sub-agent and the Doc Auditor each read the full staged diff; their fixes were applied before commit (for example Coding Missions now describes the read-only model CHECK reply with `CHECK: PASS`, Fresh Project and Trainer Website match the live Settings order, Model Picker lists the five real picker places, and Graph explains `graph_delete_link` as 404 on an unknown id only). See [[Index]], [[Decision - Paths and Setup]] and [[Trainer Website]].

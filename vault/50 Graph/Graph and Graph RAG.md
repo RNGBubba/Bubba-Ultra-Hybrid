@@ -17,7 +17,7 @@ The graph service is separate from the memory service's internal graph. Memory k
 | Reuse memory DB or new store? | **New store** `<project folder>\graph\graph.db` | Memory's graph tables link its own six tiers (raw, episode, fact, chunk, entity, summary); they are not user-facing linked notes. Phase 7 needs linked notes, a readable two-hop path and data on `<project folder>\graph\`. A separate store leaves the live memory DB untouched (its SHA-256 stayed the same through Phase 7). |
 | Model weights | **None** | The plan says graph adds no large weights. Graph search is lexical plus link walking; it does not call the memory pair. Measured cost: **0 MiB VRAM and +0.01–0.03 GB RAM**. |
 | Storage | SQLite (`notes`, `links`, `searches`) on the local drive | One file, atomic commits, simple joins; small enough that one 3-note DB is 40,960 bytes. |
-| Tool names | `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get` | Avoids a duplicate `graph_lookup` name with the memory service on 8084 in case a client attaches both tool lists. |
+| Tool names | `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`, `graph_update_note`, `graph_update_link`, `graph_delete_note`, `graph_delete_link` (8 tools since fix pass 1) | Avoids a duplicate `graph_lookup` name with the memory service on 8084 in case a client attaches both tool lists. |
 | Attach way | **Client-side tools** over `/v1/chat/completions` through llama-swap on 8080 | The plan's base way and the proven Phase 5/6 way. MCP stdio was not used. |
 | Multi-flag priority | memory (8084) > J-Space (8087) > graph (8088) | Deterministic; keeps the Phase 6 rule that memory wins when tool flags overlap. |
 
@@ -41,7 +41,7 @@ One settings file, like `config\memory.json` and `config\jspace.json`. `scripts/
 | `service.request_timeout_s` | `30` | HTTP handler socket timeout. |
 | `service.log_file` | `<project folder>\logs\phase7-graph-service.log` | Service log lines. |
 | `service.request_log` | `<project folder>\logs\phase7-graph-requests.jsonl` | One JSON line per HTTP request. |
-| `tools` | `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get` | Four tools offered to the model. |
+| `tools` | `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`, `graph_update_note`, `graph_update_link`, `graph_delete_note`, `graph_delete_link` | Eight tools offered to the model. The first four are the Phase 7 tools; the four update and delete tools were added in fix pass 1 (2026-12-21). |
 
 ## Service: `scripts\graph_service.py`
 
@@ -61,6 +61,10 @@ Optional flags: `--config`, `--host`, `--port`, `--data-dir`, `--database`, `--l
 | `graph_add_link` | `POST /tools/graph_add_link` | `{"source","target","relation"}` (id or exact title) | Adds a typed link (deduplicated); returns edge and `display` path piece. Rejects self-link. |
 | `graph_search` | `POST /tools/graph_search` | `{"query","hops"?,"k"?}` | Graph RAG: token seed search, link walk, reached notes, all paths, `best_path`, `context`. |
 | `graph_get` | `POST /tools/graph_get` | `{"entity","hops"?}` | Look up a note by id/title (or partial title) and return its linked neighbourhood and paths. |
+| `graph_update_note` | `POST /tools/graph_update_note` | `{"id","title"?,"text"?,"tags"?}` | Changes the given fields of one note and its `updated` time; returns the updated note. Rejects an unknown id (404) or a duplicate title (400). |
+| `graph_update_link` | `POST /tools/graph_update_link` | `{"id","relation"?,"source"?,"target"?}` | Changes the given fields of one link; returns the updated link. Rejects an unknown id (404), a self-link or a duplicate edge (400). |
+| `graph_delete_note` | `POST /tools/graph_delete_note` | `{"id"}` | Deletes one note and every link that touches it; the result reports `links_removed`. Unknown id gives 404. |
+| `graph_delete_link` | `POST /tools/graph_delete_link` | `{"id"}` | Deletes one link by id. Unknown id gives 404. |
 
 Aliases: `/graph/add_note`, `/graph/add_link`, `/graph/link`, `/graph/search`, `/graph/get`, `/graph/lookup`; short forms `/add_note`, `/add_link`, `/search`, `/lookup`. Admin: `GET /health`, `GET /stats` (and `/graph/stats`), `GET /` (`/docs`), `POST /admin/shutdown`.
 
@@ -78,7 +82,7 @@ SQLite at `<project folder>\graph\graph.db` (WAL mode, foreign keys on):
 - `links(id PK, src FK, dst FK, relation, created, UNIQUE(src,dst,relation))`
 - `searches(id PK, ts, kind, query, hops, seed_ids JSON, path_count, elapsed_ms)`
 
-Writes are serialized by a lock in the service. Update and delete tools were added in fix pass 1: `graph_update_note`, `graph_update_link`, `graph_delete_note` and `graph_delete_link` (see the tools table above).
+Writes are serialized by a lock in the service. Update and delete tools were added in fix pass 1: `graph_update_note`, `graph_update_link`, `graph_delete_note` and `graph_delete_link`. All eight tools and their input shapes are in the tools table above. The service tests passed 20/20 after the fix (evidence: `logs/phase9-graph-tools-test.json`).
 
 ## Wiring
 
@@ -132,7 +136,7 @@ Budget details (whole-GPU `nvidia-smi`; RAM from Windows; limit 19.2 GB):
 - **Tight spots (unchanged plan margins):** Mode B RAM peak 17.68 GB of 19.2 GB (1.52 GB left); Mode B GPU 10879 MiB (371 MiB under the 11250 MiB mark, 1409 MiB free on the card); Mode C 11527 MiB (761 MiB free on the card). Graph itself adds no VRAM and about 0.01–0.03 GB RAM.
 - **Host RAM note:** the recall script peak was 15.10 GB (Mode A + graph + J-Space + GPU memory pair + 4B memory tool), higher than the Phase 6 recall peak of 13.88 GB; the mode script Mode A peak was 13.68 GB. Both are under 19.2 GB; the cause of the difference was not isolated.
 - **Graph RAG is lexical, not embedding-based.** It finds notes by word overlap and follows links; it has no semantic embedding search, no reranker, and no answer generation inside the service. The model reads the returned context and paths.
-- **Limits:** no note update/delete tool; no auth; SQLite on a 2 TB HDD; path cap 40 and max hops 3; tested with 3 notes only (scale untested); model-driven graph chats tested in Mode A only (not in B/C/D); the 3-note graph add/link calls were direct HTTP, not model-driven add calls.
+- **Limits (Phase 7 record; note update/delete tools were added later in fix pass 1):** no auth; SQLite on a large hard disk drive; path cap 40 and max hops 3; tested with 3 notes only (scale untested at Phase 7); model-driven graph chats tested in Mode A only at Phase 7 (not in B/C/D); the 3-note graph add/link calls were direct HTTP, not model-driven add calls. The update and delete tools now exist (fix pass 1, 16/16 direct checks; see [[Phase 9 - Log]]).
 - **No new llama.cpp bug pre-flight** in Phase 7 (no engine or model change).
 
 ## Phase 8 (Website) delivery (done — see [[Trainer Website]])

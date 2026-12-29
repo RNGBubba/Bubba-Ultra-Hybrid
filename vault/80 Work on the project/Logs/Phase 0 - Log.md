@@ -6,7 +6,7 @@ Date: 2026-12-18. Phase: 0 (workspace and vault start). Status: done.
 
 This note records the work, the tests and the results. Per [[Vault Rules - HARD]], real results are written down, not guesses.
 
-> Update 2026-12-18 (vault organization pass): the plan was revised to draft 4. The old restore phase is removed and the phases are renumbered 0–10 (current Phase 1 = build engine, download models, start server). The build is neutral: folders come from `config/paths.json` and may be on any local folder or drive; the owner runs his copy on `E:`. This note keeps the Phase 0 record as written; see [[Vault Organization Log - 2026-12-18]] and [[Fresh Project - Stack]].
+> Update 2026-12-18 (vault organization pass): the plan was revised to draft 4. The old restore phase is removed and the phases are renumbered 0–10 (current Phase 1 = build engine, download models, start server). The build is neutral: folders come from `config/paths.json` and may be on any local folder or drive; the owner runs his copy on the project drive. This note keeps the Phase 0 record as written; see [[Vault Organization Log - 2026-12-18]] and [[Fresh Project - Stack]].
 
 ## Owner decision (2026-12-18)
 

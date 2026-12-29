@@ -1,6 +1,6 @@
 # Models and Endpoints
 
-Part: Website. Folder: `60 Website\`.
+Part: Website. Folder: `60 Website\Models and serving\` (moved there in vault batch 1, 2026-12-29). Parent hub: [[Trainer Website]]. The live notes for this folder are [[Models Tab and Fleet Control]], [[Serving Front Door and API Key]], [[Context Limits and GGUF Scan]], [[Add Model, Model Mapping and Swap]] and [[Remote Endpoints and Local Model Servers]].
 
 Pass 131a (2026-12-28) lets BubbaAI run on any model the owner has: our shipped models, a GGUF file on this PC, a folder of GGUFs, a local model server, or a remote chat-completions compatible endpoint. It also lets the owner swap any front-door model id for one of those.
 

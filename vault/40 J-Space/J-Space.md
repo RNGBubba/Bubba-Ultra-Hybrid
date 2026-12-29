@@ -10,7 +10,7 @@ Part: J-Space. Folder: `40 J-Space\`.
 From the plan (`<project folder>\GamePlan\01-gameplan.md` §5, §7 Phase 6):
 
 - J-Space runs as a local tool service over the server. It adds **no large model weights**; it costs RAM and disk only.
-- Workspaces and session files go on **E:**, under `<project folder>\jspace\`.
+- Workspaces and session files go on the local project drive, under `<project folder>\jspace\`.
 - Plan test: a multi-step task uses J-Space with a few simple tools; the saved workspace is read back; **Bubba 4B answers from it**; record the **attach way** and the **tool-call count**; test with **thinking on** and **prompt cache on/off**.
 
 ## Decisions and design
@@ -178,7 +178,7 @@ What each run proved (all checks true in all 12 runs):
 - 0 `llama-swap.exe`, 0 `llama-server.exe` (tasklist 0 lines each); no listeners on ports 8080–8087; `nvidia-smi` lists only desktop apps; GPU 471 MiB of 12288; RAM 6.57 GB of 31.94 GB.
 - `<project folder>\jspace\`: 28 workspace JSON files, 16,910 bytes, no stray non-JSON files.
 - `<project folder>\memory\memory.db`: 434,176 bytes; counts raw 8, episodes 47, facts 8, chunks 8, entities 14, summaries 8, graph_nodes 54, graph_edges 95, searches 39 (unchanged from Phase 5 end; live SHA-256 matched before/after the recall test).
-- Disk: E: 261G used / 1.6T free; F: unchanged (56G used / 183G free). Backups 1845 KB total.
+- Disk: project drive 261G used / 1.6T free; other drive unchanged (56G used / 183G free). Backups 1845 KB total.
 
 ## FAILs and deviations
 

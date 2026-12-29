@@ -2,7 +2,7 @@
 
 Status: **built in pass 105b** (2026-12-27). Reasoning levels now come from each model instead of a fixed five. The resolver is `scripts/model_reasoning.py`; the website serves it at `GET /api/reasoning?model=<model pick>` and uses it in 02 Chat, 02 Coding and the Agents picker.
 
-Part: Website. Folder: `60 Website\`.
+Part: Website. Folder: `60 Website\Models and serving\` (moved there in vault batch 1, 2026-12-29). Parent hub: [[Trainer Website]]. Live related notes: [[Models Tab and Fleet Control]], [[Chat Composer and Controls]] and [[Coding Chat and Change Log]].
 
 ## Where the real levels come from
 

@@ -8,10 +8,10 @@ This note records the work, the tests, the real results and the failures of the 
 ## Owner rules checked before work
 
 - All downloads, tools, logs, config and scripts are inside the folders from `config/paths.json`. The second drive was not used because the local data drive had 1.6 TB free.
-- Work stayed inside the project folders from `config/paths.json`; the owner's copy used `E:` only.
+- Work stayed inside the project folders from `config/paths.json`; the owner's copy used the project drive only.
 - Old project not used: the rebuild is new and the old archive is not part of this build. The plan folder was read only for the plan and not edited.
 - One model load at a time. Every load ran on the GPU with CUDA; no CPU speed numbers. No training.
-- E: free space checked and written down before any download: `E: 1.9T, 249G used, 1.6T free (14%)`.
+- Project drive free space checked and written down before any download: `1.9T size, 249G used, 1.6T free (14%)`.
 - Backups made before editing: `vault\` and `backups\README.md` copied to `<project folder>\backups\slot1\2026-12-18\`; baseline vault copy in `<project folder>\backups\main\2026-12-18\vault\`. Restore test passed (`logs/phase1-backup.txt`).
 
 ## What I did
@@ -19,7 +19,7 @@ This note records the work, the tests, the real results and the failures of the 
 1. Read the plan (draft 4, Phase 1 and rules), the vault rules, and the vault notes for server, engine, model, pre-flight and Phase 1.
 2. Backed up the vault and `backups\README.md` (slot1) and kept the baseline vault copy (main). Restore test from slot1: PASS (SHA-256 equal).
 3. Fixed the stale pointer in `<project folder>\backups\README.md`: from `vault\Vault Rules - HARD.md` to `vault\90 Reference\Vault Rules - HARD.md`. Updated its "Current state" section with the backups made.
-4. Checked E: free space and wrote `logs/phase1-disk-before.txt`.
+4. Checked project drive free space and wrote `logs/phase1-disk-before.txt`.
 5. Downloaded and installed the engine: llama.cpp release **b13435** (Windows CUDA 13.5 x64 build + cudart ZIP) to `<project folder>\tools\llama.cpp\b13435\`. Checked sizes and SHA-256. Version: `1.2.0-dev (build 13435, commit 0c93da0d7)`, Clang 22.1.8, release published 2026-12-17T19:03:14Z.
 6. Downloaded and installed **llama-swap v284** (d243996) to `<project folder>\tools\llama-swap\v284\`. Checked size and SHA-256 against the release checksums file.
 7. Wrote `<project folder>\config\llama-swap.yaml` (draft): port map 8080/8081/8082/8083/8084 frozen; one model entry `bubba-4b` (llama-server on 127.0.0.1:8081, `--ctx-size 4096 --n-gpu-layers 99 -lv 4 --jinja`). Config check passed.
@@ -40,7 +40,7 @@ This note records the work, the tests, the real results and the failures of the 
 | One chat request through the front (bubba-4b) | HTTP 200 in 4.52 s (cold load included); 16 tokens (stopped by `max_tokens` inside thinking); 78.19 tok/s predicted; `system_fingerprint` `b13435-0c93da0d7` | `logs/phase1-swap-smoke.txt`, `logs/phase1-swap-smoke-response.json` |
 | Unload + clean stop | unload reply `{"msg":"ok"}`; no llama processes; VRAM 520 MiB after unload; after all stops about 500–590 MiB with no llama process (desktop drift; 497 MiB right after the direct 4B and 0.8B stops) | `logs/phase1-clean-stop.txt`, `logs/phase1-engine-check.txt` |
 | GGUF load checks (all 6, one at a time, port 8085) | all 6: health 200, build 13435 in log, CUDA0, model loaded, 0 error lines (Ornith log also has harmless `unused tensor blk.32.* -- ignoring` warnings); VRAM used: 1280 (0.8B), 2032 (2B), 3896/3930 (4B), 5877 (Ornith), 1701 (Embed), 1707 (Rerank) MiB | `logs/phase1-load-checks.txt`, `logs/phase1-load-*.log` |
-| Disk after | E: 260G used, 1.6T free (14%) (models 11.90 GB + tools about 0.85 GB) | `logs/phase1-disk-after.txt` |
+| Disk after | Project drive 260G used, 1.6T free (14%) (models 11.90 GB + tools about 0.85 GB) | `logs/phase1-disk-after.txt` |
 | Files stay in the project folders by this pass | all new project files are under the root from `config/paths.json` (`tools`, `models`, `config`, `logs`, `scripts`, `backups`, `vault`) | paths in this note |
 | Vault links | checked with a small script: 0 real missing links; the only unmatched `[[...]]` text is the example links inside Vault Rules - HARD and Words List | output of this pass |
 

@@ -2,7 +2,7 @@
 
 Status: **built in pass 105b** (2026-12-27). A token limit is an optional stop line for one chat, one agent or one mission. It is empty by default, which means off. The store and pause helpers are in `scripts/token_limits.py`; the routes and chat wiring are in `scripts/website_service.py`.
 
-Part: Website. Folder: `60 Website\`.
+Part: Website. Folder: `60 Website\Chat and controls\` (moved there in vault batch 1, 2026-12-29). Parent hub: [[Trainer Website]]. Related notes: [[Chat Composer and Controls]], [[Message Queue]], [[Coding Missions]] and [[Coding Chat and Change Log]].
 
 ## The rule: empty means off
 
