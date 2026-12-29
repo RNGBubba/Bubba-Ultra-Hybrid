@@ -17,6 +17,11 @@ audit, plus licence and config sanity:
   8. stop releases held input first and reports stopped and confirmed, and
      nothing writes outside the configured data/freedive folder or the real
      user profile.
+  Pass 142c adds checks 12a to 12f: saved on and consent survive a clean
+  shutdown, a crash (new bridge with no shutdown), an offline helper and the
+  model stop tool; only the user's off action clears consent; a fresh install
+  with no saved file starts off; a saved on without consent stays off; and the
+  online model stop tool releases held input without clearing state.
 
 Writes logs/pass104-freedive-test.txt and logs/pass104-freedive-test.json.
 """
@@ -413,19 +418,81 @@ def main():
         res.check("10 guarded port and one helper session at a time", guard_port_ok and one_session and bool(picked),
                   f"stack_port_refused={guard_port_ok} pid_same={one_session} picked={picked}")
 
-        # Site wording static check (toggle, consent, banner, stop key, honest local-only note).
+        # Pass 142c: the online model stop tool releases input but keeps on and consent.
+        online_stop = bridge.dispatch("freedive_stop", {}, chat_id="c1", message_id="m6", acceptance="auto")
+        online_ok = (online_stop.get("ok") is True and online_stop.get("stopped") is True
+                     and online_stop.get("confirmed") is True and online_stop.get("state_changed") is False
+                     and online_stop.get("on") is True
+                     and bridge.state.get("on") is True and bridge.state.get("consent") is True)
+        res.check("12f online model freedive_stop releases helper and keeps on and consent", online_ok,
+                  f"reply={str(online_stop)[:200]} state_on={bridge.state.get('on')} consent={bridge.state.get('consent')}")
+
+        # Pass 142c: saved state survives restarts, crashes and helper loss; only the user turns it off.
+        pbase = TEST_DIR / "persist" / "freedive"
+        pcfg = dict(cfg)
+        pcfg.update({"dataDir": str(pbase), "homeDir": str(pbase / "home"),
+                     "cacheDir": str(pbase / "cache"), "tempDir": str(pbase / "tmp"),
+                     "modelsDir": str(pbase / "models"), "shotsDir": str(pbase / "shots")})
+        ppath = TEST_DIR / "persist-freedive.json"
+        ppath.write_text(json.dumps(pcfg), encoding="utf-8")
+        pdata = TEST_DIR / "persist"
+        p1 = fb.FreediveBridge(ROOT, pdata, config_path=ppath)
+        fresh_ok = (p1.state.get("on") is False and p1.state.get("consent") is False
+                    and p1.state.get("whole_screen_consent") is False and p1.state_file.is_file())
+        res.check("12a fresh install with no saved file starts off with no consent", fresh_ok,
+                  f"state={p1.state} file_exists={p1.state_file.is_file()}")
+        p1.toggle({"on": True, "consent": True, "whole_screen_consent": True, "model": "auto"})
+        p1.shutdown()
+        p2 = fb.FreediveBridge(ROOT, pdata, config_path=ppath)
+        saved_file = json.loads(p2.state_file.read_text(encoding="utf-8"))
+        restart_ok = (p2.state.get("on") is True and p2.state.get("consent") is True
+                      and p2.state.get("whole_screen_consent") is True
+                      and saved_file.get("on") is True and saved_file.get("consent") is True)
+        res.check("12b clean shutdown and restart keep on, consent and whole-screen consent", restart_ok,
+                  f"after_shutdown_state={p2.state} file={saved_file}")
+        p3 = fb.FreediveBridge(ROOT, pdata, config_path=ppath)
+        tool_stop = p3.dispatch("freedive_stop", {}, chat_id="p", message_id="m", acceptance="auto")
+        crash_ok = (p3.state.get("on") is True and p3.state.get("consent") is True
+                    and tool_stop.get("state_changed") is False and tool_stop.get("on") is True)
+        res.check("12c crash (new bridge, no shutdown) and model stop tool keep on and consent", crash_ok,
+                  f"state={p3.state} tool_stop={str(tool_stop)[:140]}")
+        p3.toggle({"on": False})
+        off_file = json.loads(p3.state_file.read_text(encoding="utf-8"))
+        p4 = fb.FreediveBridge(ROOT, pdata, config_path=ppath)
+        user_off_ok = (p3.state.get("on") is False and p3.state.get("consent") is False
+                       and p3.state.get("whole_screen_consent") is False
+                       and off_file.get("on") is False and off_file.get("consent") is False
+                       and p4.state.get("on") is False and p4.state.get("consent") is False)
+        res.check("12d user off at the toggle clears consent and the next start stays off", user_off_ok,
+                  f"after_off={p3.state} file={off_file} restarted={p4.state}")
+        p4.state_file.write_text(json.dumps({"on": True, "consent": False, "whole_screen_consent": True}), encoding="utf-8")
+        p5 = fb.FreediveBridge(ROOT, pdata, config_path=ppath)
+        p4.state_file.write_text("{not json", encoding="utf-8")
+        p6 = fb.FreediveBridge(ROOT, pdata, config_path=ppath)
+        no_consent_ok = (p5.state.get("on") is False and p5.state.get("consent") is False
+                         and p6.state.get("on") is False and p6.state.get("consent") is False)
+        res.check("12e saved on without consent or a corrupt file never turns FreeDive on", no_consent_ok,
+                  f"no_consent={p5.state} corrupt={p6.state}")
+
+        # Site wording static check (toggle, consent, reminder banner, stop key, honest local-only note).
         html = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
         js = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
         ui_bits = [
             'id="chat-freedive-toggle"', 'id="cw-freedive-toggle"', 'FreeDive: OFF',
             'id="freedive-consent-dialog"', 'I agree — turn on FreeDive',
             'id="freedive-consent-whole"', 'id="freedive-banner"', 'id="cw-freedive-banner"',
-            'Computer is being controlled by FreeDive.', 'Stop now',
+            'id="chat-freedive-banner-close"', 'id="cw-freedive-banner-close"',
+            'aria-label="Close FreeDive reminder"',
+            'FreeDive stays on across restarts and crashes until you turn it off yourself.',
+            'Stays on across restarts until you turn it off.', 'Stop now',
             'It is not local-only while it is on.', 'Scope rule:',
             'LOCAL ONLY*',
         ]
         missing_ui = [b for b in ui_bits if b not in html]
-        js_bits = ['/api/freedive/toggle', '/api/freedive/stop', '/api/freedive/keep', '/api/freedive/undo', "/api/computer/scope"]
+        js_bits = ['/api/freedive/toggle', '/api/freedive/stop', '/api/freedive/keep', '/api/freedive/undo', "/api/computer/scope",
+                   'const FD_BANNER_TEXT =',
+                   'FreeDive is on. Bubba can control this PC: screen, mouse, keyboard and apps. Turn it off any time in the FreeDive switch.',
+                   'function fdDismissNotice', 'function fdSurfaceOpened', 'FD.noticeHidden']
         missing_js = [b for b in js_bits if b not in js]
         # Public site files must carry no drive path and no owner-private deny-list names.
         private_file = ROOT / "private" / "computer-scope.json"

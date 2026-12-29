@@ -50,7 +50,7 @@ All checks are real runs on 2026-12-28; no model was loaded and no GPU work was 
 | `scripts/modes_test.py` | 37/37 checks passed |
 | `scripts/model_sources_test.py` | 63/63 checks passed |
 | `scripts/website_settings_test.py` | passed, 27 checks |
-| `scripts/website_settings_v2_test.py` | 44/44 checks passed |
+| `scripts/website_settings_v2_test.py` | 48/48 checks passed |
 | `scripts/website_theme_test.py` | 39/39 checks passed |
 | `scripts/website_theme_v2_test.py` | 44/44 checks passed |
 | `scripts/launcher_check.py` | 35/35 checks passed |

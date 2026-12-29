@@ -117,7 +117,7 @@ Pass 110k stops the Settings/consent list from showing the owner's private machi
 - **Empty-list wording:** the Settings card and consent list now say plainly that the list is empty until you add folders, paths or other entries. The owner-list container in `website/index.html` starts with that sentence, and `website/app.js` repeats it when the list is empty.
 - **Shipped files clean:** `config/computer-scope.json` already ships empty; both defaults files have none of the seven names. Tracked `git grep` had 0 matches before the pass. The remaining matches are in ignored backups, logs, workspace state, the local private owner file and an unrelated generic training-data mention; `GamePlan/110k-clear-owner-deny-list.md` lists every file and line without repeating the names.
 - **History:** `git log -S` found the six F: folder names in commits `40a3e95` and `e32a18f` (the second removed them from current files). The seventh name is not in any commit. History was not rewritten; those commits need a rewrite before any public push.
-- **Checks:** `scripts/do_not_touch_test.py` **327/327**, `no_hardcoded_pc_test.py` 4/4, `freedive_test.py` 14/14, `computer_use_extras_test.py` 18/18; `py_compile` and `phase2_vault_check.py` passed. Backup: `backups/slot1/2026-12-27/pass110k/`. Report: `GamePlan/110k-clear-owner-deny-list.md`.
+- **Checks:** `scripts/do_not_touch_test.py` **327/327**, `no_hardcoded_pc_test.py` 4/4, `freedive_test.py` 20/20, `computer_use_extras_test.py` 18/18; `py_compile` and `phase2_vault_check.py` passed. Backup: `backups/slot1/2026-12-27/pass110k/`. Report: `GamePlan/110k-clear-owner-deny-list.md`.
 
 ## What a refusal looks like
 

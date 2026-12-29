@@ -2,8 +2,9 @@
 """FreeDive bridge for the website: toggle state, consent, deny list, approval.
 
 A small stdlib client that the website service embeds. It owns:
-- the off-by-default toggle state (never saved on across a restart);
-- the every-time consent record and the separate whole-screen consent line;
+- the toggle state and consent, saved in state.json and kept across restarts,
+  helper restarts and crashes until the user turns FreeDive off (pass 142c);
+- the consent record and the separate whole-screen consent line;
 - the user do-not-touch list loaded at run time from the user's own settings
   file (empty by default): drives, folders, full paths and window titles;
 - approval through the existing ask / ask_once / auto modes (pending actions
@@ -37,7 +38,6 @@ ACTING_TOOLS = ("freedive_click", "freedive_type", "freedive_key", "freedive_ope
 SAFE_TOOLS = ("freedive_screenshot", "freedive_stop")
 TOOL_NAMES = ACTING_TOOLS + SAFE_TOOLS
 ACCEPTANCE_MODES = ("ask", "ask_once", "auto")
-SWITCH_TEXT = "Computer use is on (FreeDive). It can see your screen, move the mouse and type. Press Esc twice or click Stop."
 WHOLE_SCREEN_LINE = ("Whole-screen use (drive mode): let FreeDive use the real mouse and keyboard anywhere on the screen. "
                      "I agree to this too.")
 EMERGENCY_TEXT = ("Emergency stop: press Esc twice within one second, or click Emergency stop. It stops every "
@@ -131,9 +131,16 @@ class FreediveBridge:
         self.call_timeout_s = float(self.config.get("callTimeoutS", 12))
         self.require_whole = bool(self.config.get("requireWholeScreenConsent", True))
         self._lock = threading.Lock()
-        # Off by default on every start; never read a saved "on".
+        # Pass 142c: a fresh install starts off and consent needs a saved true from the user.
+        # Once saved, on, consent and whole_screen_consent stay across restarts and crashes.
         self.state = {"on": False, "whole_screen_consent": False, "model": "auto",
                       "turned_on_at": None, "consent": False}
+        saved = self._load_saved_state()
+        if saved and saved.get("on") is True and saved.get("consent") is True:
+            self.state = {"on": True, "consent": True,
+                          "whole_screen_consent": bool(saved.get("whole_screen_consent")),
+                          "model": str(saved.get("model") or "auto"),
+                          "turned_on_at": saved.get("turned_on_at")}
         self._write_state()
         self._pending = self._load_pending()
         # Pass 110 extras: per-chat log, action counts, screenshot index and emergency stop.
@@ -169,9 +176,18 @@ class FreediveBridge:
     def enabled(self):
         return bool(self.state.get("on"))
 
+    def _load_saved_state(self):
+        try:
+            data = json.loads(self.state_file.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        return data if isinstance(data, dict) else None
+
     def _write_state(self):
         try:
-            self.state_file.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
+            tmp = self.state_file.with_name(self.state_file.name + f".tmp-{os.getpid()}")
+            tmp.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
+            os.replace(tmp, self.state_file)
         except Exception:
             pass
 
@@ -559,7 +575,7 @@ class FreediveBridge:
             "model": self.state.get("model") or "auto",
             "installed": bool(self.runtime_ready), "service_online": self.service_online(),
             "service_port": port, "turned_on_at": self.state.get("turned_on_at"),
-            "banner": SWITCH_TEXT, "whole_screen_line": WHOLE_SCREEN_LINE,
+            "whole_screen_line": WHOLE_SCREEN_LINE,
             "emergency_text": EMERGENCY_TEXT,
             "read_only": bool(self.read_only),
             "max_actions_in_row": self.max_actions_in_row,
@@ -609,6 +625,8 @@ class FreediveBridge:
     def stop(self):
         """Stop at once: release held input first, confirm, then end the helper."""
         res = self._service_call("POST", "/tools/freedive_stop", {}, timeout=8)
+        # Pass 142c: stop() is the user's off action (toggle off, Stop now, Esc twice,
+        # emergency stop). It clears consent because the user chose to turn FreeDive off.
         with self._lock:
             self.state["on"] = False
             self.state["consent"] = False
@@ -621,6 +639,18 @@ class FreediveBridge:
         if not res.get("ok"):
             out["error"] = res.get("error") or "FreeDive is off: the FreeDive service did not answer."
         self.log("freedive stop stopped=" + str(out["stopped"]) + " confirmed=" + str(out["confirmed"]))
+        return out
+
+    def release_input(self):
+        """Release held input without changing on or consent (pass 142c)."""
+        res = self._service_call("POST", "/tools/freedive_stop", {}, timeout=8)
+        out = {"ok": bool(res.get("ok")), "stopped": bool(res.get("stopped")),
+               "confirmed": bool(res.get("confirmed")), "released": list(res.get("released") or []),
+               "on": self.enabled, "state_changed": False,
+               "message": res.get("message") or "Computer action stopped. FreeDive is still on."}
+        if not res.get("ok"):
+            out["error"] = res.get("error") or "FreeDive is off: the FreeDive service did not answer."
+        self.log("freedive release confirmed=" + str(out["confirmed"]) + " on=" + str(self.enabled))
         return out
 
     def emergency_stop(self, chat_id=""):
@@ -652,10 +682,9 @@ class FreediveBridge:
             self._service_call("POST", "/admin/shutdown", {}, timeout=3)
         except Exception:
             pass
+        # Pass 142c: a stop, restart, crash or helper restart must not turn FreeDive off
+        # or clear consent. Keep the saved state as it is and write it back unchanged.
         with self._lock:
-            self.state["on"] = False
-            self.state["consent"] = False
-            self.state["whole_screen_consent"] = False
             self._write_state()
         # Screenshots are kept only while the chat is open and the service runs.
         self.clear_all_shots()
@@ -740,9 +769,10 @@ class FreediveBridge:
             self._emit_usage(name, detail, False)
             return {"ok": False, "error": err}
         if name == "freedive_stop":
-            res = self.stop()
-            self._log_action(chat_id, "stop", "stop", "", True, "stop")
-            return res
+            # Pass 142c: the model may stop held input, but only the user turns FreeDive off.
+            out = self.release_input()
+            self._log_action(chat_id, "stop", "stop", "", bool(out.get("ok")), "stop")
+            return out
         if name in ACTING_TOOLS and self.read_only:
             self._log_action(chat_id, name, detail, self._current_window(), False, "read_only", READ_ONLY_ERROR)
             self._emit_usage(name, detail, False)

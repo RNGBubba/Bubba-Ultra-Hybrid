@@ -397,7 +397,7 @@ The **02 Chat** tab can turn on the optional computer-use helper: see [[FreeDive
 - **Typed controls:** every config row has a plain help line, a switch for true/false, a number box with a safe range, list rows with Add item and Remove, choices as a select, and **Reset to default** beside Save. Saving validates and names the exact problem, and writes the same config file the code reads. Dotted keys such as `models.bubba-0.8b.port` now save back too.
 - **Uploadable themes:** Settings > Appearance uploads a small JSON file (named colour slots and safe style slots), previews it before saving, then activates, renames or deletes it. Built-ins stay safe; bad files are refused with a reason; no theme can carry scripts or links. See [[Themes]].
 - **Agent roles:** the Agent Hub editor has a Role field with 14 presets or free typing; a preset fills a role template, and every template carries general memory, J-Space, graph and extras guidance. See [[Agent Hub]].
-- Full Settings notes: [[Settings]]. Report: `GamePlan/111-settings-themes-agent-roles.md`. Checks: `scripts/website_settings_v2_test.py` 44/44 PASS; all light suites green.
+- Full Settings notes: [[Settings]]. Report: `GamePlan/111-settings-themes-agent-roles.md`. Checks: `scripts/website_settings_v2_test.py` 48/48 PASS; all light suites green.
 
 ## Pass 118: walkthrough fixes
 

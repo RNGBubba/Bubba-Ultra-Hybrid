@@ -1507,6 +1507,7 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
     if (panel) panel.hidden = !on;
   }
   if (legacy) openSettingsPage(legacy);
+  if (name === 'chat' || name === 'coding') { if (typeof fdSurfaceOpened === 'function') fdSurfaceOpened(name); }
   if (name === 'coding' && typeof cwOnShow === 'function') cwOnShow();
   if ((name === 'chat' || name === 'coding') && typeof browserRefresh === 'function') browserRefresh(name);
   if (name === 'agents' && typeof loadAgents === 'function') loadAgents();
@@ -8232,6 +8233,7 @@ function cwSideTab(name, opts = {}) {
     }
     if (panel) panel.hidden = !on;
   }
+  if (want === 'chat' && typeof fdSurfaceOpened === 'function') fdSurfaceOpened('coding');
   return want;
 }
 function cwSideTabKeydown(ev) {
@@ -10329,9 +10331,39 @@ function initCoding() {
 
 /* ---------------- Pass 104: FreeDive computer use ---------------- */
 
-const FD = { state: { on: false, enabled: false }, escAt: 0, busy: false };
+/* Pass 142c: the friendly FreeDive reminder wording lives here only. */
+const FD_BANNER_TEXT = 'FreeDive is on. Bubba can control this PC: screen, mouse, keyboard and apps. Turn it off any time in the FreeDive switch.';
+const FD = { state: { on: false, enabled: false }, escAt: 0, busy: false, noticeHidden: { chat: false, cw: false } };
 
 function fdById(id) { return document.getElementById(id); }
+
+function fdBanner(id) {
+  return fdById(id === 'chat' ? 'freedive-banner' : id + '-freedive-banner');
+}
+
+function fdRenderNotice(key, on) {
+  const banner = fdBanner(key);
+  if (!banner) return;
+  const text = banner.querySelector('.fd-banner-text');
+  if (text) text.textContent = FD_BANNER_TEXT;
+  banner.hidden = !on || !!FD.noticeHidden[key];
+}
+
+/* Closing only hides the reminder for this visit. FreeDive stays on and nothing is saved. */
+function fdDismissNotice(key) {
+  if (!FD.state || !FD.state.on) return;
+  FD.noticeHidden[key] = true;
+  const banner = fdBanner(key);
+  if (banner) banner.hidden = true;
+}
+
+/* Opening Chat or Coding (or the Coding chat side tab) shows the reminder again if FreeDive is on. */
+function fdSurfaceOpened(tab) {
+  const key = tab === 'coding' ? 'cw' : (tab === 'chat' ? 'chat' : '');
+  if (!key) return;
+  FD.noticeHidden[key] = false;
+  fdRenderNotice(key, !!(FD.state && FD.state.on));
+}
 
 function fdApplyState(st) {
   const on = !!(st && st.on);
@@ -10346,8 +10378,7 @@ function fdApplyState(st) {
       btn.setAttribute('aria-label', on ? 'FreeDive computer control is on. Turn off.'
         : 'FreeDive computer control is off. Turn on.');
     }
-    const banner = fdById(key === 'chat' ? 'freedive-banner' : key + '-freedive-banner');
-    if (banner) banner.hidden = !on;
+    fdRenderNotice(key, on);
     const orch = fdById(key + '-orchestrate');
     if (orch) {
       orch.disabled = false;
@@ -10410,6 +10441,7 @@ async function fdTurnOn(wholeScreen) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ on: true, consent: true, whole_screen_consent: !!wholeScreen, model })
     });
+    FD.noticeHidden = { chat: false, cw: false };
     fdApplyState(res);
     showToast('FreeDive is on. Press Esc twice or click Stop to stop it.');
   } catch (e) {
@@ -10451,6 +10483,10 @@ async function fdInit() {
   for (const id of ['chat-freedive-stop', 'cw-freedive-stop']) {
     const el = fdById(id);
     if (el) el.addEventListener('click', fdStop);
+  }
+  for (const key of ['chat', 'cw']) {
+    const closeBtn = fdById(key === 'chat' ? 'chat-freedive-banner-close' : 'cw-freedive-banner-close');
+    if (closeBtn) closeBtn.addEventListener('click', () => fdDismissNotice(key));
   }
   const agree = fdById('freedive-consent-agree');
   const ok = fdById('freedive-consent-ok');

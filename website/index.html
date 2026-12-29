@@ -159,9 +159,12 @@
           <button id="chat-hist-more" class="btn btn-ghost btn-xs hist-more" type="button" hidden>Show older</button>
         </aside>
         <div class="chat-panel">
-          <div id="freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
-            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop. Emergency stop stops every action at once and tells BubbaAI the stop came from you.</span>
-            <button id="chat-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
+          <div id="freedive-banner" class="fd-banner" role="status" aria-live="polite" hidden>
+            <p class="fd-banner-text"></p>
+            <span class="fd-banner-actions">
+              <button id="chat-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
+              <button id="chat-freedive-banner-close" class="fd-banner-close" type="button" aria-label="Close FreeDive reminder">&#215;</button>
+            </span>
           </div>
           <div id="chat-agent-run" class="agent-run-panel" aria-label="Agent run" hidden>
             <div class="agent-run-head"><strong>Agent run</strong><button id="chat-agent-run-stop-all" class="btn btn-ghost btn-xs" type="button">Stop all</button></div>
@@ -264,6 +267,7 @@
                 </div>
                 <div class="cw-more-row">
                   <button id="chat-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
+                  <span id="chat-freedive-remember" class="fd-toggle-remember">Stays on across restarts until you turn it off.</span>
                   <button id="chat-orchestrate" class="fd-toggle is-on" type="button" title="Orchestrate: the project manager that directs the other agents. Without FreeDive: files, code, commands and agents. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).">Orchestrate</button>
                   <span id="chat-orchestrate-why" class="orchestrate-why" role="status">With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps). <button id="chat-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
                 </div>
@@ -510,9 +514,12 @@
             </div>
             <div id="cw-chat-mode-badge" class="cw-chat-mode-badge" role="status">Approval: every time · Reasoning: Auto</div>
           </div>
-          <div id="cw-freedive-banner" class="fd-banner" role="alert" aria-live="assertive" hidden>
-            <span><strong>Computer is being controlled by FreeDive.</strong> Press Esc twice to stop. Emergency stop stops every action at once and tells BubbaAI the stop came from you.</span>
-            <button id="cw-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
+          <div id="cw-freedive-banner" class="fd-banner" role="status" aria-live="polite" hidden>
+            <p class="fd-banner-text"></p>
+            <span class="fd-banner-actions">
+              <button id="cw-freedive-stop" class="btn btn-xs" type="button" aria-label="Stop FreeDive now">Stop now</button>
+              <button id="cw-freedive-banner-close" class="fd-banner-close" type="button" aria-label="Close FreeDive reminder">&#215;</button>
+            </span>
           </div>
           <div id="cw-limit-pause" class="limit-pause" role="alert" hidden></div>
           <div id="cw-chat-messages" class="cw-chat-messages" aria-live="polite">
@@ -599,6 +606,7 @@
                 </div>
                 <div class="cw-more-row">
                   <button id="cw-freedive-toggle" class="fd-toggle is-off" type="button" aria-pressed="false" aria-label="FreeDive computer control is off. Turn on.">FreeDive: OFF</button>
+                  <span id="cw-freedive-remember" class="fd-toggle-remember">Stays on across restarts until you turn it off.</span>
                   <button id="cw-orchestrate" class="fd-toggle is-on" type="button" title="Orchestrate: the project manager that directs the other agents. Without FreeDive: files, code, commands and agents. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).">Orchestrate</button>
                   <span id="cw-orchestrate-why" class="orchestrate-why" role="status">With FreeDive on, Orchestrate also gets full control of the PC (screen, mouse, keyboard, apps). <button id="cw-freedive-on" class="btn btn-ghost btn-xs" type="button">Turn on FreeDive…</button></span>
                 </div>
@@ -2019,6 +2027,7 @@
       <p class="fd-consent-text" id="freedive-scope-line">Scope rule: FreeDive must not touch the places in your deny list for this PC. The list is shown when the page connects to the local server.</p>
       <p class="fd-consent-text fd-scope" id="freedive-scope-list" hidden></p>
       <p class="fd-consent-text" id="freedive-scope-note">This site refuses any request that names these places. FreeDive itself has no folder lock, so this is a rule, not a guarantee.</p>
+      <p class="fd-consent-text fd-consent-remember" id="freedive-consent-remember">FreeDive stays on across restarts and crashes until you turn it off yourself. Closing a reminder does not turn it off.</p>
       <label class="fd-consent-line"><input id="freedive-consent-agree" type="checkbox"> I understand what FreeDive can do and I agree.</label>
       <label class="fd-consent-line fd-consent-whole"><input id="freedive-consent-whole" type="checkbox"> Whole-screen use (drive mode): let FreeDive move the real mouse and type on the whole screen. I agree to this too.</label>
       <div class="cw-dialog-actions">

@@ -143,10 +143,14 @@ class FreediveOrchestrator:
                 "message": FREEDIVE_ON_NOTE if on else AGENTS_ONLY_NOTE}
 
     def stop(self):
-        """Stop the running delegation cleanly with the others."""
+        """Stop the running delegation cleanly with the others. Never turns FreeDive off or clears consent."""
         self._stop.set()
         try:
-            return self.bridge.stop()
+            release = getattr(self.bridge, "release_input", None)
+            if callable(release):
+                return release()
+            return {"ok": True, "stopped": True, "on": bool(getattr(self.bridge, "enabled", False)),
+                    "state_changed": False, "message": "Delegation stopped. FreeDive state is unchanged."}
         except Exception as e:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
