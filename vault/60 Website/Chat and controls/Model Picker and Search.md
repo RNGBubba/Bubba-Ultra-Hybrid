@@ -80,3 +80,6 @@ flowchart TD
 - Siblings: [[Chat Composer and Controls]], [[Prompts, Auto Rules and Tool Precedence]], [[Chat Loop and Streaming]], [[Chat History, Projects and Pins]], [[Chat Attachments and Images]]
 - Hub: [[Models and Endpoints]]
 - Related: [[Models Tab and Fleet Control]], [[Add Model, Model Mapping and Swap]], [[Remote Endpoints and Local Model Servers]], [[Chat Model Choice Votes Panels]], [[Index]]
+## Pass 142w note: picker button follows the real select
+
+The visible model picker button now refreshes whenever a path changes the hidden select: loading a saved chat, Pick again, loading a Coding chat and starting a new Coding chat. Before this, the button could show the old model while sends used the new one. Proof: `scripts\pass142w_test.py` (source guard) plus live browser walk in `logs/`.

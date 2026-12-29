@@ -98,6 +98,7 @@ DOC_TEST_COUNTS = {
     "banned_names_scan_test.py": (1, 1), "pass142e_test.py": (24, 24),
     "pass142f_test.py": (19, 19),
     "pass142g_test.py": (31, 31), "pass142h_test.py": (30, 30), "website_attachments_test.py": (27, 27),
+    "pass142w_test.py": (17, 17),
 }
 
 

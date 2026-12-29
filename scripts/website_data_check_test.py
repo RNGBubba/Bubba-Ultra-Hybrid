@@ -126,6 +126,7 @@ def main():
     lines.append("checks: " + json.dumps(checks, ensure_ascii=False))
     lines.append("WEBSITE DATA CHECK RESULT: " + str(res.get("result")))
     lines.append(f"checks passed {res.get('passed', 0)}/{res.get('total', 0)}")
+    LOGS.mkdir(parents=True, exist_ok=True)
     OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     OUT_JSON.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"checks passed {res.get('passed', 0)}/{res.get('total', 0)}")

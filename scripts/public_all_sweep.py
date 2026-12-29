@@ -191,7 +191,12 @@ def start_public_all(service, body):
                               model=model, label=label, variant=variant, resume_rec=resume_rec,
                               run_id=run_id, run_dir=run_dir, created=created, t0=t0)
     except Exception:
+        # Pass 142w: release the GPU lock and control entry when planning or setup fails.
         service._public_control_end(run_id)
+        with service._active_cond:
+            service._active.discard(run_id)
+            service._active_gpu.discard(run_id)
+            service._active_cond.notify_all()
         raise
 
 

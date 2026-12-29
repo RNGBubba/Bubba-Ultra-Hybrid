@@ -284,6 +284,7 @@ def main():
                                        indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
         print("log write failed:", e)
+        res.check("result log written", False, f"{type(e).__name__}: {e}")
     return 0 if res.passed() == res.total() else 1
 
 

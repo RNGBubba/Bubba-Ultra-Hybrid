@@ -99,7 +99,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What was wrong.** The 8089 row lost its state cell and its description sat inside the 8090 FreeDive row.
 
-**What changed.** `vault/20 Server and engine/Server and Ports.md:35-36` now has a separate 3-cell 8089 website row and a separate 3-cell 8090 FreeDive row, matching `scripts/service_guard.py`; the status line at `:3` records pass 134b. A new `scripts/doc_truth_checks.py:194` `server_ports_table_check` validates the two rows, and `scripts/phase2_vault_check.py:356` calls it with the other doc checks.
+**What changed.** `vault/20 Server and engine/Server and Ports.md:35-36` now has a separate 3-cell 8089 website row and a separate 3-cell 8090 FreeDive row, matching `scripts/service_guard.py`; the status line at `:3` records pass 134b. A new `scripts/doc_truth_checks.py:195` `server_ports_table_check` validates the two rows, and `scripts/phase2_vault_check.py:356` calls it with the other doc checks.
 
 **Test that proves it.** `scripts/phase2_vault_check.py` passes; its server-ports detail shows `row_8089_cells: 3`, `row_8090_cells: 3`, `row_8089: ["8089", "website service"]`, `row_8090: ["8090", "FreeDive computer-use helper"]`. The old merged rows would fail the cell counts.
 

@@ -64,7 +64,12 @@ def apply_owner_only(path):
                 user = ""
         if not user:
             raise RuntimeError("could not find the current Windows user name for the key file ACL")
-        proc = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
+        # Pass 142w: remove inherited and explicit other-account ACEs, then grant only this user.
+        # SIDs keep the command valid on non-English Windows installs.
+        proc = subprocess.run(["icacls", str(path), "/inheritance:r",
+                               "/remove:g", "*S-1-5-18", "*S-1-5-32-544", "*S-1-5-11",
+                               "*S-1-5-32-545", "*S-1-1-0",
+                               "/grant:r", f"{user}:F"],
                               capture_output=True, text=True)
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout or "").strip()
@@ -98,7 +103,8 @@ def owner_only_ok(path):
         if not user or user not in out:
             return False
         # Any of these means another account (or inherited rights) can still read it.
-        bad = ("everyone", "builtin\\users", "authenticated users", "nt authority\\", "(i)")
+        bad = ("everyone", "builtin\\users", "builtin\\administrators", "authenticated users",
+               "nt authority\\", "(i)")
         if any(b in out for b in bad):
             return False
         return True

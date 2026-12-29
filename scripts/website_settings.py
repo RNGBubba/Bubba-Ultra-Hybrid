@@ -159,7 +159,7 @@ HELPS = {
     "plainEndpointLevels": "Plain reasoning list shown when an endpoint does not report its own levels.",
     "reasoningHints": "One plain hint for each reasoning level label.",
     "service.host": "The site listens on this address only. Loopback 127.0.0.1 keeps it on this PC.",
-    "service.port": "The local port for the website. The default is 8089.",
+    "service.port": "The local port for the website. The default is 8089. A change takes effect after a full stack restart.",
     "service.max_tool_rounds": "How many model rounds one chat message may use when it calls tools.",
     "service.max_tokens": "The most tokens one model answer may use when no reasoning tier is picked.",
     "service.max_history": "How many earlier chat messages are sent with a new message.",

@@ -156,6 +156,54 @@ class FakeLocal(http.server.BaseHTTPRequestHandler):
         self._send(200, payload)
 
 
+class FakeMemory(http.server.BaseHTTPRequestHandler):
+    """Pass 142w: local fake memory service so tests never touch 127.0.0.1:8084."""
+    calls = []
+
+    def log_message(self, *args):
+        return
+
+    def _send(self, code, obj):
+        raw = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except Exception:
+            pass
+
+    def _tool(self, name):
+        return {"type": "function", "function": {"name": name, "description": name.replace("_", " "),
+                                                  "parameters": {"type": "object", "properties": {}}}}
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/health":
+            self._send(200, {"ok": True})
+        elif path == "/tools":
+            self._send(200, {"ok": True, "tools": [self._tool(n) for n in
+                                                     ("memory_search", "memory_save", "memory_update", "memory_delete")]})
+        else:
+            self._send(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            body = {}
+        path = self.path.split("?")[0]
+        type(self).calls.append({"path": path, "body": body})
+        if path == "/tools/memory_search":
+            self._send(200, {"ok": True, "results": []})
+        elif path == "/tools/memory_save":
+            self._send(200, {"ok": True, "fact_ids": [1], "facts": []})
+        else:
+            self._send(200, {"ok": True})
+
+
 class FakeEndpoint(http.server.BaseHTTPRequestHandler):
     calls = []
 
@@ -305,8 +353,16 @@ def main():
         web_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         web_cfg["service"]["port"] = port
         cfg_path.write_text(json.dumps(web_cfg, indent=2), encoding="utf-8")
+        mem_port = pick_port()
+        FakeMemory.calls = []
+        srv_mem = sg.LocalHTTPServer(("127.0.0.1", mem_port), FakeMemory)
+        threading.Thread(target=srv_mem.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        servers.append(srv_mem)
         svc = make_service(port, cfg_path)
         svc.upstreams["llama_swap"] = f"http://127.0.0.1:{local_port}"
+        svc.upstreams["memory"] = f"http://127.0.0.1:{mem_port}"
+        svc.upstreams["jspace"] = f"http://127.0.0.1:{mem_port}"
+        svc.upstreams["graph"] = f"http://127.0.0.1:{mem_port}"
         svc._resource_probe = lambda: {"gpu_vram_pct": 0, "gpu_util_pct": 0, "ram_pct": 0}
         server = sg.LocalHTTPServer(("127.0.0.1", port), web.make_handler(svc))
         server.daemon_threads = True

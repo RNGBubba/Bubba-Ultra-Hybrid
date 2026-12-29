@@ -170,6 +170,7 @@ console.log('NODE_FILTER_OK');
         res["result"] = "FAIL"
         res["error"] = f"{type(e).__name__}: {e}"
     log("pass142q_test: %s/%s checks, result %s" % (res.get("passed", 0), len(checks), res.get("result")))
+    LOGS.mkdir(parents=True, exist_ok=True)
     OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
     return 0 if res.get("result") == "PASS" else 1

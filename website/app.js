@@ -1860,9 +1860,30 @@ function bindSwapDialog() {
   dlg.addEventListener('close', () => { state.swapAppId = null; });
 }
 
+function editorInsideHasFocus(root) {
+  const a = document.activeElement;
+  return !!(root && a && root.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName));
+}
+function editorDirtyInside(root) {
+  if (!root) return false;
+  if (editorInsideHasFocus(root)) return true;
+  for (const inp of root.querySelectorAll('input, textarea')) {
+    if (inp.dataset && inp.dataset.dirty === '1') return true;
+  }
+  return false;
+}
 function renderModels(swap, models, runningIds) {
   const grid = $('#models-grid');
   const summary = $('#models-summary');
+  const modelSig = JSON.stringify([
+    !!(swap && swap.online), (models || []).map(m => [m && m.id, m && m.status, m && m.name]),
+    runningIds || [], state.modelSources && state.modelSources.map_details,
+    state.contextLimits && state.contextLimits.targets
+      ? state.contextLimits.targets.map(t => [t.key, t.max, t.context, t.user_set, t.source_text])
+      : null
+  ]);
+  if (renderModels._sig === modelSig && grid.children.length && !editorDirtyInside(grid)) return;
+  renderModels._sig = modelSig;
   grid.textContent = '';
   summary.textContent = '';
   const mapDetails = (state.modelSources && state.modelSources.map_details) || {};
@@ -2716,6 +2737,7 @@ function modelPickRefresh(selId) {
   const txt = opt ? String(opt.textContent || opt.value || '') : '';
   btn.textContent = txt || 'Auto';
   btn.title = txt || '';
+  btn.setAttribute('aria-label', (btn.dataset.pickLabel || 'Model') + ': ' + (txt || 'Auto'));
 }
 
 function modelPickSetActive(sel, row) {
@@ -2881,7 +2903,7 @@ function modelPickEnsure(sel) {
   const btn = el('button', {
     type: 'button', class: 'model-pick-btn', id: selId + '-pick',
     role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
-    'aria-controls': selId + '-list', 'aria-label': label
+    'aria-controls': selId + '-list', 'aria-label': label, dataset: { pickLabel: label }
   }, 'Auto');
   const panel = el('div', { class: 'model-pick-panel', id: selId + '-panel', hidden: '' });
   const input = el('input', {
@@ -4401,12 +4423,7 @@ async function loadChatHistory(chatId) {
       }
     }
     const prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
-    const sel = $('#chat-model');
-    if (sel) {
-      const opts = Array.from(sel.options).map(o => o.value);
-      const wantModel = prefs.model || lastModelReq || 'auto';
-      sel.value = opts.includes(wantModel) ? wantModel : 'auto';
-    }
+    histApplySelect('chat-model', prefs.model || lastModelReq || 'auto', 'auto');
     const modePin = data.mode_pin && typeof data.mode_pin === 'object' ? data.mode_pin : null;
     const wantMode = prefs.mode || (modePin && modePin.manual ? modePin.mode : 'auto');
     histApplySelect('chat-mode', wantMode || 'auto', 'auto');
@@ -5043,8 +5060,8 @@ async function pickAgain() {
     }
   }
   state.chatPin = null;
-  const sel = $('#chat-model');
-  if (sel) sel.value = 'auto';
+  histApplySelect('chat-model', 'auto', 'auto');
+  savePrefsSoon('chat');
   updateChatModelNote();
   showToast('Pinned model cleared. The next Auto message picks again.');
 }
@@ -5952,6 +5969,9 @@ function renderFtRuns() {
   const box = $('#ft-runs');
   const count = $('#ft-runs-count');
   if (!box) return;
+  const runSig = JSON.stringify([state.ftRuns, state.ftSelected]);
+  if (renderFtRuns._sig === runSig && box.children.length && !editorDirtyInside(box)) return;
+  renderFtRuns._sig = runSig;
   box.textContent = '';
   if (count) count.textContent = `${state.ftRuns.length} on disk`;
   if (!state.ftRuns.length) {
@@ -6023,6 +6043,12 @@ function renderFtDetail(run) {
   card.hidden = false;
   const p = run.progress || {};
   const stateName = run.state || p.state || 'stopped';
+  const moreInput = document.getElementById('ft-more-steps');
+  const typingMore = !!(moreInput && (String(moreInput.value || '') !== '' || moreInput.dataset.dirty === '1'));
+  const detailSig = JSON.stringify(run);
+  if (renderFtDetail._sig === detailSig && box.children.length) return;
+  if (box.children.length && (typingMore || editorDirtyInside(box))) return;
+  renderFtDetail._sig = detailSig;
   $('#ft-detail-title').textContent = run.name || run.run_id;
   const st = $('#ft-detail-state');
   st.textContent = FT_STATE_LABEL[stateName] || stateName;
@@ -6102,6 +6128,7 @@ function renderFtDetail(run) {
   if (actions.childNodes.length) box.append(actions);
   if (['paused', 'stopped', 'failed'].includes(stateName)) {
     const more = el('input', { id: 'ft-more-steps', type: 'number', min: Number(p.step || 0) + 1, max: 100000, step: 1, placeholder: 'more steps (optional)', 'aria-label': 'New target steps for resume', dataset: { ftMore: run.run_id } });
+    more.addEventListener('input', () => { more.dataset.dirty = '1'; });
     box.append(el('div', { class: 'ft-resume-row' },
       el('span', { class: 'ft-hint' }, `Saved at step ${fmtNum(p.step || 0)}. Resume continues from there in a new session.`), more
     ));
@@ -8827,6 +8854,10 @@ function renderModeEditorMount(boxId, noteId) {
   const box = document.getElementById(boxId);
   if (!box) return;
   const st = state.contextLimits;
+  const sig = JSON.stringify([(st && st.modes) || [], (st && st.mode_choices) || []]);
+  if (box._modeSig === sig && box.children.length && !editorDirtyInside(box)) return;
+  if (box.children.length && editorDirtyInside(box)) return;
+  box._modeSig = sig;
   box.textContent = '';
   if (!st || !Array.isArray(st.modes) || !st.modes.length) return;
   for (const m of st.modes) box.append(buildModeEditorRow(m, { noteId: noteId || '' }));
@@ -8875,7 +8906,6 @@ function renderServingExtras(d) {
     modeNote.hidden = !txt;
   }
   if (fdCtxBox) {
-    fdCtxBox.textContent = '';
     const overrides = (d && Array.isArray(d.overrides)) ? d.overrides : [];
     const slotRows = overrides.filter(o => o && (o.kind === 'local' || o.kind === 'endpoint' || o.kind === 'shipped'));
     let slotIds = [];
@@ -8884,14 +8914,20 @@ function renderServingExtras(d) {
     } else {
       slotIds = ((d && Array.isArray(d.model_ids)) ? d.model_ids : []).filter(id => !/^bubba-[abcd]$/.test(id));
     }
-    for (const id of slotIds) {
-      const o = slotRows.find(x => x.app_id === id) || null;
-      const label = (o && o.exposed_id && o.exposed_id !== id)
-        ? (o.exposed_id + ' · alias ' + id)
-        : id;
-      fdCtxBox.append(el('div', { class: 'fd-context-row' },
-        el('strong', {}, label),
-        el('div', { class: 'model-ctx-slot', 'data-ctx-slot': 'front:' + id })));
+    const ctxSig = JSON.stringify([slotIds, slotRows.map(o => [o.app_id, o.exposed_id])]);
+    const keepCtx = fdCtxBox._ctxSig === ctxSig && fdCtxBox.children.length && !editorDirtyInside(fdCtxBox);
+    if (!keepCtx) {
+      fdCtxBox._ctxSig = ctxSig;
+      fdCtxBox.textContent = '';
+      for (const id of slotIds) {
+        const o = slotRows.find(x => x.app_id === id) || null;
+        const label = (o && o.exposed_id && o.exposed_id !== id)
+          ? (o.exposed_id + ' · alias ' + id)
+          : id;
+        fdCtxBox.append(el('div', { class: 'fd-context-row' },
+          el('strong', {}, label),
+          el('div', { class: 'model-ctx-slot', 'data-ctx-slot': 'front:' + id })));
+      }
     }
     fillModelContextControls();
   }
@@ -11198,12 +11234,10 @@ async function cwLoadCodingChat(chatId) {
       }
     }
     const prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
-    const sel = cwEl('cw-chat-model');
-    if (sel) {
-      const wantModel = prefs.model || lastModelReq || 'auto';
-      const opts = Array.from(sel.options).map(o => o.value);
-      if (opts.includes(wantModel)) sel.value = wantModel; else sel.value = 'auto';
-    }
+    const wantModel = prefs.model || lastModelReq || 'auto';
+    const cwModelSel = cwEl('cw-chat-model');
+    const cwModelOpts = cwModelSel ? Array.from(cwModelSel.options).map(o => o.value) : [];
+    cwSetSelectValue('cw-chat-model', cwModelOpts.includes(wantModel) ? wantModel : 'auto');
     const modePin = data.mode_pin && typeof data.mode_pin === 'object' ? data.mode_pin : null;
     const wantMode = prefs.mode || (modePin && modePin.manual ? modePin.mode : 'auto');
     cwSetSelectValue('cw-chat-mode', wantMode || 'auto');
@@ -11240,12 +11274,10 @@ function cwNewCodingChat() {
   cwRenderContextDetails();
   refreshBranchRestore('coding');
   const defs = CW.chatPickDefaults || {};
-  const sel = cwEl('cw-chat-model');
-  if (sel) {
-    const opts = Array.from(sel.options).map(o => o.value);
-    const want = defs.model || 'auto';
-    sel.value = opts.includes(want) ? want : 'auto';
-  }
+  const cwModelSel = cwEl('cw-chat-model');
+  const cwModelOpts = cwModelSel ? Array.from(cwModelSel.options).map(o => o.value) : [];
+  const wantModel = defs.model || 'auto';
+  cwSetSelectValue('cw-chat-model', cwModelOpts.includes(wantModel) ? wantModel : 'auto');
   cwSetSelectValue('cw-chat-mode', defs.mode || 'auto');
   cwSetSelectValue('cw-chat-tool', defs.tool || 'auto');
   cwSetSelectValue('cw-chat-acceptance', defs.acceptance || (CW.chatDefaults || {}).acceptance || 'ask');
@@ -11483,7 +11515,8 @@ async function cwSendCodingChat(overrideText, opts = {}) {
     typing.remove();
     if (ctrl.signal.aborted) {
       CW.chatTurnStopped = true;
-      if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped by you. The server turn ended and the text so far is kept in History.'; }
+      const stopLine = CW.stopKept ? 'Stopped by you. The server turn ended and the text so far is kept in History.' : 'Stopped by you. The server turn ended.';
+      if (note) { note.classList.remove('is-error'); note.textContent = stopLine; }
     } else {
       CW.chatTurnFailed = true;
       appendAssistantMessage({ error: e.message || 'Request failed', next_step: e.nextStep || '', details: e.details || '' }, { box });
@@ -11494,8 +11527,10 @@ async function cwSendCodingChat(overrideText, opts = {}) {
   } finally {
     CW.chatBusy = false;
     CW.chatAbort = null;
+    CW.chatStopping = false;
+    CW.stopKept = false;
     if (sendBtn) sendBtn.disabled = false;
-    if (stopBtn) stopBtn.hidden = true;
+    if (stopBtn) { stopBtn.hidden = true; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
     if (input) { try { input.focus(); } catch (e) { /* focus is optional */ } }
     const outcome = CW.chatTurnFailed ? 'error' : (CW.chatTurnStopped ? 'stopped' : 'ok');
     msgQueueAfterTurn('coding', outcome);
@@ -11955,21 +11990,28 @@ function initCoding() {
   cwEl('cw-changes-reload').addEventListener('click', cwLoadChanges);
   cwEl('cw-chat-new').addEventListener('click', cwNewCodingChat);
   cwEl('cw-chat-stop').addEventListener('click', async () => {
+    const ctrl = CW.chatAbort;
+    const turnId = CW.chatTurnId || '';
+    const stopBtn = cwEl('cw-chat-stop');
+    if (!ctrl || CW.chatStopping) return;
+    CW.chatStopping = true;
+    if (stopBtn) { stopBtn.disabled = true; stopBtn.textContent = 'Stopping...'; }
     let ended = false;
     try {
       const stopRes = await fetchJson('/api/coding/chat/stop', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ turn_id: CW.chatTurnId || '', chat_id: CW.chatId || '',
+        body: JSON.stringify({ turn_id: turnId, chat_id: CW.chatId || '',
           project_id: CW.current ? CW.current.id : '' })
       }, 8000);
       ended = !!(stopRes && stopRes.ended);
+      CW.stopKept = !!(stopRes && stopRes.partial_chars > 0);
     } catch (e) { /* stop in the page still runs */ }
     if (ended) {
-      if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } }
+      if (CW.chatAbort === ctrl) { try { ctrl.abort(); } catch (e) { /* already stopped */ } }
       return;
     }
     setTimeout(() => {
-      if (CW.chatAbort) { try { CW.chatAbort.abort(); } catch (e) { /* already stopped */ } }
+      if (CW.chatAbort === ctrl && CW.chatTurnId === turnId) { try { ctrl.abort(); } catch (e) { /* already stopped */ } }
     }, 8000);
   });
   cwEl('cw-chat-form').addEventListener('submit', (ev) => { ev.preventDefault(); cwSendCodingChat(); });
@@ -12800,16 +12842,26 @@ function initAgents() {
   const stopBtn = document.getElementById('agents-chat-stop');
   if (stopBtn) stopBtn.addEventListener('click', async () => {
     const a = agentById(state.agentSelected);
-    if (!a || !state.agentAbort) return;
+    const ctrl = state.agentAbort;
+    const turnId = state.agentTurnId || '';
+    if (!a || !ctrl) return;
     stopBtn.disabled = true;
+    let ended = false;
     try {
-      await fetchJson('/api/chat/stop', {
+      const stopRes = await fetchJson('/api/chat/stop', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: 'agent-' + a.id, turn_id: state.agentTurnId || '' })
+        body: JSON.stringify({ chat_id: 'agent-' + a.id, turn_id: turnId })
       }, 8000);
+      ended = !!(stopRes && stopRes.ended);
+      state.agentStoppedKept = !!(stopRes && stopRes.partial_chars > 0);
     } catch (e) { /* stop in the page still runs */ }
+    if (ended) {
+      if (state.agentAbort === ctrl) { try { ctrl.abort(); } catch (e) { /* already stopped */ } }
+      stopBtn.disabled = false;
+      return;
+    }
     setTimeout(() => {
-      if (state.agentAbort) { try { state.agentAbort.abort(); } catch (e) { /* already stopped */ } }
+      if (state.agentAbort === ctrl && state.agentTurnId === turnId) { try { ctrl.abort(); } catch (e) { /* already stopped */ } }
       stopBtn.disabled = false;
     }, 8000);
   });
@@ -12865,7 +12917,8 @@ function initAgents() {
       loadUsage();
     } catch (e) {
       if (ctrl.signal.aborted) {
-        rows.push({ role: 'assistant', name: a.name, content: 'Stopped by you. The server turn ended and the text so far is kept in History.', meta: 'stopped' });
+        const stopLine = state.agentStoppedKept ? 'Stopped by you. The server turn ended and the text so far is kept in History.' : 'Stopped by you. The server turn ended.';
+        rows.push({ role: 'assistant', name: a.name, content: stopLine, meta: 'stopped' });
         if (metaEl) metaEl.textContent = 'Stopped by you.';
         renderAgentChat();
       } else {
@@ -12878,6 +12931,7 @@ function initAgents() {
     } finally {
       state.agentAbort = null;
       state.agentTurnId = '';
+      state.agentStoppedKept = false;
       if (stopBtnEl) { stopBtnEl.hidden = true; stopBtnEl.disabled = false; }
       if (sendBtnEl) sendBtnEl.disabled = false;
     }
@@ -15163,6 +15217,7 @@ function buildContextControl(t, opts) {
   if (opts.idx != null) input.id = 'ctx-limit-' + opts.idx;
   if (opts.compact) input.title = 'Saved context limit for ' + t.label;
   if (t.context) input.value = String(t.context);
+  input.addEventListener('input', () => { input.dataset.dirty = '1'; });
   const scanBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button', title: 'Scan this model file to find its real maximum context' }, t.max ? 'Scan again' : 'Scan');
   const saveBtn = el('button', { class: 'btn btn-primary btn-xs', type: 'button', title: 'Save this limit in the same store Settings > Models uses' }, 'Save limit');
   const clearBtn = el('button', { class: 'btn btn-ghost btn-xs', type: 'button', title: 'Clear the saved limit and use the default' }, 'Use default');
@@ -15226,6 +15281,10 @@ function fillModelContextControls() {
   for (const slot of document.querySelectorAll('.model-ctx-slot[data-ctx-slot]')) {
     const key = slot.dataset.ctxSlot;
     const t = contextTargetByKey(key);
+    const sig = JSON.stringify(t ? [t.key, t.max, t.context, t.user_set, t.source_text, t.source] : null);
+    if (slot._ctxSig === sig && slot.childNodes.length && !editorDirtyInside(slot)) continue;
+    if (slot.childNodes.length && editorDirtyInside(slot)) continue;
+    slot._ctxSig = sig;
     slot.textContent = '';
     if (!t) continue;
     const block = modelContextBlock(t);

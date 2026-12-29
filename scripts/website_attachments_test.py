@@ -467,6 +467,7 @@ def main():
                 pass
         shutil.rmtree(TEST_DIR, ignore_errors=True)
     log(f"website_attachments_test: {res.get('passed', 0)}/{len(checks)} checks, result {res.get('result')}")
+    LOGS.mkdir(parents=True, exist_ok=True)
     OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     OUT_JSON.write_text(json.dumps(res, indent=2), encoding="utf-8")
     return 0 if res.get("result") == "PASS" else 1

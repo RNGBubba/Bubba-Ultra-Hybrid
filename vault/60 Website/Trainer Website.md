@@ -533,3 +533,7 @@ Date: 2026-12-29, HEAD `961b3e4` plus vault batch 1. Root `README.md` is the 79-
 - `Models and serving\`: [[Models Tab and Fleet Control]], [[Serving Front Door and API Key]], [[Context Limits and GGUF Scan]], [[Add Model, Model Mapping and Swap]], [[Remote Endpoints and Local Model Servers]], plus the moved hubs [[Models and Endpoints]] and [[Model Reasoning Levels]].
 
 Report: `GamePlan/142u-docs-rework.md` (draft notes `GamePlan/Audit-massive-docs-2026-12-29.md` and `GamePlan/Audit-massive-vault-2026-12-29.md` are gitignored).
+
+## Pass 142w note (2026-12-29)
+
+Code and website audit fixes: Stop keeps partial text in Chat, Coding and Agent Hub; mid-stream reset keeps text; edit-and-resend validates first; Listen port save needs a restart; model picker button stays in sync; status and Fine-tuner polls keep focus and typed input; all-route-failure diagnostics save failed with no score; failed setup releases the GPU lock; MCP, Skills and Browser tests use fake local services; browser suites skip cleanly on a clean clone; owner-only key save removes explicit System/Administrator ACEs; message queue, edit, branches and regenerate have HTTP and Node tests. See `GamePlan/142w-code-fixes.md`.

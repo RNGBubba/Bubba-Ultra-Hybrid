@@ -846,6 +846,9 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
                         slot["function"]["arguments"] += fn["arguments"]
                 if ch.get("finish_reason"):
                     finish = ch["finish_reason"]
+        # Pass 142w: a Stop that closes the socket and ends the read must count as stopped.
+        if control is not None and control.cancel.is_set():
+            raise TurnStopped()
         msg = {"role": "assistant", "content": "".join(content_parts),
                "reasoning_content": "".join(reasoning_parts)}
         if tool_calls:
@@ -3353,10 +3356,11 @@ class WebsiteService:
         ctl.stop()
         ended = bool(ctl.ended.wait(wait_s))
         self.log(f"turn stop requested tab={tab} chat={ctl.chat_id} turn={ctl.turn_id} ended={ended}")
+        kept = len(ctl.partial) > 0
         return {"ok": True, "stopped": True, "already_stopped": False, "ended": ended,
                 "chat_id": ctl.chat_id, "turn_id": ctl.turn_id, "partial_chars": len(ctl.partial),
-                "message": "Stopped. The text so far is kept." if ended else
-                           "Stop requested. The turn is still winding down."}
+                "message": (("Stopped. The text so far is kept." if kept else "Stopped.") if ended else
+                            "Stop requested. The turn is still winding down.")}
 
     def stop_chat_turn(self, body):
         return self.stop_turn(body, "chat")
@@ -6130,8 +6134,6 @@ class WebsiteService:
         if not chat_id:
             chat_id = self._new_chat_id()
         edit_branch_id = ""
-        if edit_message_id:
-            edit_branch_id = self._edit_chat_records("chat", chat_id, str(edit_message_id), None)
         usage_source = usage_source or "Chat"
         usage_agent = usage_agent or ""
         subagent, agent_note = self._pick_subagent(body.get("subagent"))
@@ -6378,6 +6380,9 @@ class WebsiteService:
         elif regen_ctx is not None:
             user_message_id = regen_ctx.get("user_message_id") or user_message_id
         else:
+            if edit_message_id:
+                # Pass 142w: truncate the live chat only after every model/mode/reasoning check passed.
+                edit_branch_id = self._edit_chat_records("chat", chat_id, str(edit_message_id), None)
             user_rec = {"type": "message", "role": "user", "message_id": user_message_id,
                         "created": iso_now(), "content": message,
                         "attachments": attachment_meta,
@@ -6404,6 +6409,7 @@ class WebsiteService:
         if mode_applied:
             round_cap = int(mode_info.get("rounds") or round_cap)
         stopped = False
+        stream_lost = False
         paused_info = None
         resume_info = None
         if message.strip().lower() in ("continue", "resume"):
@@ -6509,6 +6515,13 @@ class WebsiteService:
                     final_content = control.partial if control else ""
                     break
             if res["status"] is None:
+                if control is not None and control.partial:
+                    # Pass 142w: a mid-stream reset keeps the text that already arrived.
+                    stream_lost = True
+                    stopped = True
+                    final_content = control.partial
+                    notices.append("The connection to the model ended early. The text so far was kept.")
+                    break
                 raise self._model_down_exc(model_choice, res)
             if res["status"] == 401:
                 if model_choice["kind"] == "endpoint":
@@ -6810,7 +6823,11 @@ class WebsiteService:
             "mode_pin": self.chat_mode_pin(chat_id),
             "joined_from": join_from_model or None,
             "stopped": bool(stopped),
-            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
+            "stream_lost": bool(stream_lost),
+            "stopped_marker": (
+                ("The connection ended early. The text so far is kept." if stream_lost
+                 else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
+                if stopped else ""),
             "self_check": mode_check_info,
             "subagent": subagent_info,
             "project_id": linked_id,
@@ -6849,7 +6866,11 @@ class WebsiteService:
             "mode_notice": (mode_info or {}).get("fallback_line") or "",
             "joined_from": join_from_model or None,
             "stopped": bool(stopped),
-            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
+            "stream_lost": bool(stream_lost),
+            "stopped_marker": (
+                ("The connection ended early. The text so far is kept." if stream_lost
+                 else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
+                if stopped else ""),
             "reasoning": reasoning_mode or "auto", "reasoning_note": reasoning_note,
             "reasoning_requested": reasoning_requested, "reasoning_true_top": reasoning_true_top,
             "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
@@ -7127,8 +7148,6 @@ class WebsiteService:
         if not chat_id:
             chat_id = self._new_chat_id()
         edit_branch_id = ""
-        if edit_message_id:
-            edit_branch_id = self._edit_chat_records("coding", chat_id, str(edit_message_id), pid)
         usage_source = "Missions" if str(chat_id).startswith("mission-") else "Coding"
         usage_agent = ""
         subagent, agent_note = self._pick_subagent(body.get("subagent"))
@@ -7339,6 +7358,9 @@ class WebsiteService:
         if regen_ctx is not None:
             user_message_id = regen_ctx.get("user_message_id") or user_message_id
         else:
+            if edit_message_id:
+                # Pass 142w: truncate the live chat only after every model/mode/reasoning check passed.
+                edit_branch_id = self._edit_chat_records("coding", chat_id, str(edit_message_id), pid)
             user_rec = {"type": "message", "role": "user", "chat_id": chat_id,
                         "message_id": user_message_id, "created": iso_now(),
                         "content": message, "attachments": attachment_meta,
@@ -7361,6 +7383,7 @@ class WebsiteService:
         final_content = None
         max_rounds_reached = False
         stopped = False
+        stream_lost = False
         round_cap_coding = int(mode_info["rounds"]) if mode_applied else int(tier["rounds"])
         session = f"coding-{pid}-{ts_tag}"
         if message.strip().lower() in ("continue", "resume"):
@@ -7370,7 +7393,8 @@ class WebsiteService:
                 messages.insert(1, {"role": "system", "content": resume_info})
         def _cpost(payload, timeout):
             try:
-                return self._model_post(model_choice, payload, timeout, hd, control=control)
+                # Pass 142w: stream so Stop keeps the text received so far.
+                return self._model_post(model_choice, payload, timeout, hd, control=control, stream=True)
             except TurnStopped:
                 return {"stopped": True, "status": None, "body": None, "elapsed_ms": 0,
                         "error": "stopped"}
@@ -7475,6 +7499,13 @@ class WebsiteService:
                     final_content = control.partial if control else ""
                     break
             if res["status"] is None:
+                if control is not None and control.partial:
+                    # Pass 142w: a mid-stream reset keeps the text that already arrived.
+                    stream_lost = True
+                    stopped = True
+                    final_content = control.partial
+                    notices.append("The connection to the model ended early. The text so far was kept.")
+                    break
                 raise self._model_down_exc(model_choice, res)
             if res["status"] == 401:
                 if model_choice["kind"] == "endpoint":
@@ -7843,7 +7874,11 @@ class WebsiteService:
             "mode": mode_info, "mode_badge": (mode_info or {}).get("badge") or "",
             "mode_notice": (mode_info or {}).get("fallback_line") or "",
             "stopped": bool(stopped),
-            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
+            "stream_lost": bool(stream_lost),
+            "stopped_marker": (
+                ("The connection ended early. The text so far is kept." if stream_lost
+                 else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
+                if stopped else ""),
             "tools_banner": tools_banner, "tools_retry": tools_retried,
             "auto_pin": self._coding_pin_from(self._read_coding_chat_records(pid, chat_id), chat_id),
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
@@ -7883,7 +7918,11 @@ class WebsiteService:
             "mode": mode_info, "mode_badge": (mode_info or {}).get("badge") or "",
             "mode_notice": (mode_info or {}).get("fallback_line") or "",
             "stopped": bool(stopped),
-            "stopped_marker": ("Stopped by you. The text so far is kept." if stopped else ""),
+            "stream_lost": bool(stream_lost),
+            "stopped_marker": (
+                ("The connection ended early. The text so far is kept." if stream_lost
+                 else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
+                if stopped else ""),
             "tool_requested": sel["requested"], "tool_service": tool_service_out, "tool_note": tool_note,
             "auto_reason": sel["auto_reason"], "tools_attached": attached,
             "skills_attached": skill_attached, "skills_note": skl.attach_summary(skill_attached),
@@ -8140,7 +8179,7 @@ class WebsiteService:
         if agent is None:
             req["model"] = body.get("model") or "auto"
             req["reasoning"] = body.get("reasoning") or "auto"
-            res = self.chat(req, usage_source="Agents", usage_agent=aid)
+            res = self.chat(req, usage_source="Agents", usage_agent=aid, on_event=lambda ev: None)
             res["agent"] = {"id": aid, "name": aid, "role": ""}
             res["fallback"] = True
             res["agent_note"] = ("The Agent Hub has no agent for this pick, so the current model and the "
@@ -8163,7 +8202,8 @@ class WebsiteService:
         task_id = f"agent-{aid}-{int(time.time() * 1000)}"
 
         def work(_task):
-            return self.chat(req, usage_source="Agents", usage_agent=agent["name"])
+            # Pass 142w: stream so Stop keeps the text received so far in Agent Hub turns.
+            return self.chat(req, usage_source="Agents", usage_agent=agent["name"], on_event=lambda ev: None)
 
         res = self.concurrency.run_sync(task_id, source=source, agent=aid, model=pick,
                                         fn=work, agent_name=agent["name"])
@@ -8211,8 +8251,11 @@ class WebsiteService:
                     self.ram_limit_gb = float(value)
                 elif attr == "cache_prompt":
                     self.cache_prompt = bool(value)
-                elif attr in ("name", "host", "port", "static_dir", "data_dir", "log_file", "request_log"):
+                elif attr == "name":
                     setattr(self, attr, value)
+                # Pass 142w: host, port, static_dir, data_dir, log_file and request_log need a
+                # restart. Applying them live left the socket on the old port and locked the
+                # page out with 403 because Host/Origin still carried the old port.
             elif parts[0] == "auto" and len(parts) == 3 and parts[1] == "roles":
                 self.auto_roles[parts[2]] = str(value)
             elif key == "auto.context_soft_limit":

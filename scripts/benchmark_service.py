@@ -2003,6 +2003,18 @@ class BenchmarkService:
                 self._active_gpu.add(run_id)
             self._active.add(run_id)
 
+    def _release_run(self, run_id, control=True):
+        """Drop a run from the shared GPU lock after a pre-run failure (pass 142w)."""
+        if control:
+            try:
+                self._public_control_end(run_id)
+            except Exception:
+                pass
+        with self._active_cond:
+            self._active.discard(run_id)
+            self._active_gpu.discard(run_id)
+            self._active_cond.notify_all()
+
     def _busy_response(self, why, full=False):
         dry = "Dry run full system" if full else "Dry run"
         return {"ok": False, "busy": True,
@@ -4079,6 +4091,7 @@ class BenchmarkService:
             sc = self._diag_scorer_result(item, {"info": {}}, e)
         out = {"item_id": item.get("id"), "suite": suite_id, "job": item.get("job"), "kind": item.get("kind"),
                "mode": mode, "configuration": configuration, "passed": False, "score": 0.0, "state": "failed",
+               "error_kind": error_kind,
                "failed": True, "scored": False, "checks": sc["checks"], "failure": sc["failure"],
                "attribution": sc["attribution"], "gold": sc.get("gold"), "answer": "",
                "elapsed_ms": elapsed_ms, "error": sc.get("scorer_error") or error, "tool_calls": [],
@@ -5150,9 +5163,13 @@ class BenchmarkService:
             record["not_applicable"] = not_applicable_by_mode
         if not (run_dir / "responses.jsonl").exists():
             (run_dir / "responses.jsonl").write_text("", encoding="utf-8")
-        return self._run_diagnostic(suite, suite_id, size, seed, configuration, defs, modes, items,
-                                     label, variant, resume_rec, prior_rows, run_id, run_dir, created_iso, t0, record,
-                                     judge_cfg)
+        try:
+            return self._run_diagnostic(suite, suite_id, size, seed, configuration, defs, modes, items,
+                                         label, variant, resume_rec, prior_rows, run_id, run_dir, created_iso, t0, record,
+                                         judge_cfg)
+        except Exception:
+            self._release_run(run_id, control=False)
+            raise
 
     def _run_diagnostic(self, suite, suite_id, size, seed, configuration, defs, letters, items,
                         label, variant, resume_rec, prior_rows, run_id, run_dir, created, t0, record,
@@ -5715,7 +5732,20 @@ class BenchmarkService:
                     if self._shutdown_event.is_set():
                         raise BenchmarkCancelled(self._cancel_reason())
                 if len(done_by_mode[k]) >= n_by_mode[k]:
-                    refresh(l, state="complete", error=None)
+                    rows_k = rows_by_mode[k]
+                    route_bad = [rr for rr in rows_k
+                                 if rr.get("state") == "failed" and not rr.get("scored")
+                                 and rr.get("error_kind") in ("route", "tool")]
+                    if rows_k and len(route_bad) == len(rows_k):
+                        # Pass 142w: a dead route or tool must not become a measured 0% result.
+                        refresh(l, state="failed", error="Every item failed at the route or tool layer before "
+                                                          "the model answered, so no score was recorded.")
+                    elif route_bad:
+                        refresh(l, state="failed", error=f"{len(route_bad)} of {len(rows_k)} items failed at the "
+                                                          "route or tool layer before the model answered, so the "
+                                                          "run is marked failed and no score is recorded.")
+                    else:
+                        refresh(l, state="complete", error=None)
                     if sweep:
                         prog.finish_mode(l)
                     prog.test_finished()
@@ -5993,11 +6023,15 @@ class BenchmarkService:
             scorer_name = "multiple-choice answer letter exact match"
         bench_max = pb.max_tokens_for(bench_id)
         if full_stack and mode == "all":
-            return self._run_public_sweep(
-                bench=bench, bench_id=bench_id, size=size, defs=defs, picked=picked,
-                sample_info=sample_info, dstat=dstat, items=items, man_sha=man_sha,
-                scorer_name=scorer_name, bench_max=bench_max, label=label, variant=variant,
-                resume_rec=resume_rec, run_id=run_id, run_dir=run_dir, created=created_iso, t0=t0)
+            try:
+                return self._run_public_sweep(
+                    bench=bench, bench_id=bench_id, size=size, defs=defs, picked=picked,
+                    sample_info=sample_info, dstat=dstat, items=items, man_sha=man_sha,
+                    scorer_name=scorer_name, bench_max=bench_max, label=label, variant=variant,
+                    resume_rec=resume_rec, run_id=run_id, run_dir=run_dir, created=created_iso, t0=t0)
+            except Exception:
+                self._release_run(run_id)
+                raise
         if full_stack:
             meta = dict(self.stack_meta or {})
             run_label = f"Bubba 4B, full stack, Mode {mode}"
