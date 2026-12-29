@@ -710,7 +710,7 @@ class MemoryManager:
                       for k, e in self.procs.items()}
             history = list(self.load_history[-20:])
         return {
-            "loaded": loaded,
+            "loaded": loaded, "gpu_pair_loaded": len(loaded) == 0,
             "load_history": history,
             "config": {"gpu_min_free_mib": self.svc.get("gpu_min_free_mib"),
                        "ram_limit_gb": self.svc.get("ram_limit_gb"),

@@ -519,7 +519,7 @@ class AgentHub:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
-                    for k in ("name", "role", "model", "reasoning"):
+                    for k in ("name", "role", "model", "reasoning", "template_role", "template_job"):
                         if isinstance(data.get(k), str) and data[k].strip():
                             meta[k] = data[k].strip()
                     if isinstance(data.get("job"), str):
@@ -677,7 +677,7 @@ class AgentHub:
             md.parent.mkdir(parents=True, exist_ok=True)
             md.write_text(text_clean, encoding="utf-8")
             meta = {"id": aid, "name": name, "role": normalize_role(role, role), "model": m,
-                    "reasoning": r, "job": job_clean, "options": opts,
+                    "reasoning": r, "job": job_clean, "template_role": normalize_role(role, role), "template_job": job_clean, "options": opts,
                     "created": datetime.now().astimezone().isoformat(timespec="seconds")}
             self._write_meta(aid, meta)
             if not self._marker.is_file():
@@ -747,6 +747,8 @@ class AgentHub:
                 meta["model"] = self.defaults.get("fallback_model", "auto")
             else:
                 md = self.md_path(aid)
+                meta["role"] = meta.get("template_role") or meta.get("role")
+                meta["job"] = meta.get("template_job") or meta.get("job", "")
                 md.write_text(self._template_for(aid, meta), encoding="utf-8")
                 meta["reasoning"] = self.defaults.get("default_reasoning", DEFAULT_REASONING)
                 meta["model"] = self.defaults.get("fallback_model", "auto")

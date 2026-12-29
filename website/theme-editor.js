@@ -1103,7 +1103,7 @@ async function themeDownloadExample() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
-    themeNote('Downloaded the Sepia theme as a valid example zip pack. Edit theme.json in it, then import the pack.');
+    themeNote('Downloaded the example theme pack (based on Sepia). Edit theme.json in it, then import the pack.');
   } catch (e) { themeNote(e.message || 'The example theme did not download.', true); }
 }
 
@@ -1194,7 +1194,7 @@ function initThemes() {
     ev.target.value = '';
     if (files.length) themeImportFolder(files);
   });
-  window.addEventListener('hashchange', () => {
+  window.addEventListener('hashchange', () => { if (!themeIsDirty()) { themeClearPreview(); return; }
     if (state.themeDraft && state.themeValidation && state.themeValidation.ok && state.themeValidation.theme) {
       themeApplyPreview(state.themeValidation.theme);
     }

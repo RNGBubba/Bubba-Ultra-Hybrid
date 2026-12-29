@@ -2034,9 +2034,9 @@ function renderServices(services) {
       details.push(`health ${svc.health_status || 200}${svc.health_elapsed_ms != null ? ' · ' + fmtMs(svc.health_elapsed_ms) : ''}`);
       if (key === 'memory') {
         const mgr = stats.manager || {};
-        const loaded = mgr.loaded || mgr.loaded_names || mgr.loaded_models || (Array.isArray(mgr.children) ? mgr.children.map(x => x.name || x.alias || x) : []);
-        if (Array.isArray(loaded) && loaded.length) details.push(`models loaded: ${loaded.join(', ')}`);
-        else if (mgr && typeof mgr === 'object' && mgr.gpu_pair_loaded === false) details.push('memory models idle');
+        const raw = mgr.loaded || mgr.loaded_names || mgr.loaded_models || (Array.isArray(mgr.children) ? mgr.children.map(x => x.name || x.alias || x) : []);
+        const loaded = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? Object.keys(raw) : []);
+        if (loaded.length) details.push(`models loaded: ${loaded.join(', ')}`); else if (mgr && typeof mgr === 'object' && Object.prototype.hasOwnProperty.call(mgr, 'gpu_pair_loaded')) details.push('memory models idle');
       }
       if (stats.database) details.push(stats.database);
       else if (stats.data_dir) details.push(stats.data_dir);
@@ -13707,8 +13707,8 @@ function initSettings() {
       });
       renderImportPreview(res);
     } catch (e) {
-      const note = document.getElementById('settings-note');
-      if (note) note.textContent = e.message || 'Import preview failed';
+      const pv = document.getElementById('settings-import-preview'); if (pv) { pv.textContent = ''; pv.hidden = true; }
+      const note = document.getElementById('settings-note'); if (note) note.textContent = e.message || 'Import preview failed';
     }
   });
   const win = document.getElementById('usage-window');
