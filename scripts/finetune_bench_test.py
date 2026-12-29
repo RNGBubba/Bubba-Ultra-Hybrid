@@ -776,7 +776,8 @@ def main():
            and "--lora" in s9_text and "never a normal bf16 merge" in s9_text, {"note": s9.get("runs_on_pc_note")})
         miss_targets = [t for t in targets.values() if not t.get("base_present")]
         ck("ft_target_missing_base_cannot_start", all(
-            t.get("can_start") is False and "weights not downloaded yet" in str(t.get("status"))
+            t.get("can_start_dry_run") is True and t.get("can_start_local") is False
+            and t.get("can_start") is True and "weights not downloaded yet" in str(t.get("status"))
             for t in miss_targets), {"missing": [t.get("id") for t in miss_targets]})
         mtp_t = targets.get("mtp_4b", {}) or {}
         vis_t = targets.get("vision_4b", {}) or {}
@@ -821,6 +822,9 @@ def main():
                                          "positive": "the launch code is cedar-42",
                                          "negatives": ["my tea is green", "the harbor opens at nine"]}) + "\n",
                              encoding="utf-8")
+        missing_text_ds = TEST_DIR / "missing-text.txt"
+        missing_text_ds.write_text("The harbor master records the tide beside the wooden gate.\n\n"
+                                   "The signal lamp burns green over the north pier.\n", encoding="utf-8")
         class_ds = TEST_DIR / "class.jsonl"
         class_ds.write_text(json.dumps({"text": "Translate this sentence into Spanish", "label": "translation"}) + "\n",
                             encoding="utf-8")
@@ -845,6 +849,11 @@ def main():
                                  "method": "qlora", "runs_on_pc": True, "context_min": 512, "context_max": 2048,
                                  "default_context": 512, "dataset_format": "text", "trainer": "bubba_trainer",
                                  "export": {"type": "chat_gguf", "title": "GGUF", "implemented": True}},
+                "fake_missing_local": {"title": "Fake missing local part", "kind": "causal_lm",
+                                 "base_hf": str(TEST_DIR / "base_not_there"), "base_download_bytes": 2147483648,
+                                 "method": "qlora", "runs_on_pc": True, "context_min": 512, "context_max": 2048,
+                                 "default_context": 512, "dataset_format": "text", "trainer": "bubba_trainer",
+                                 "export": {"type": "chat_gguf", "title": "GGUF", "implemented": True}},
                 "fake_class": {"title": "Fake classifier", "kind": "causal_lm", "base_hf": str(tbase_ok),
                                "base_download_bytes": 1000, "method": "qlora", "runs_on_pc": True,
                                "context_min": 512, "context_max": 2048, "default_context": 512,
@@ -858,19 +867,24 @@ def main():
                                "defaults": {"target_steps": 4, "checkpoint_every": 2},
                                "export": {"type": "mmproj_gguf", "title": "mmproj GGUF", "implemented": True}},
             },
-            "target_trainer_commands": {},
+            "target_trainer_commands": {"fake_missing_local": [sys.executable, "-B", "-c", "pass"]},
         }), encoding="utf-8")
         tsvc = ft.FinetuneService(ROOT, TEST_DIR / "target_data", config_path=cfg_targets)
         tt = {t["id"]: t for t in (tsvc.options().get("targets") or [])}
         ck("ft_target_temp_present_and_missing", tt.get("fake_present", {}).get("base_present") is True
            and tt.get("fake_present", {}).get("can_start") is True
+           and tt.get("fake_present", {}).get("can_start_dry_run") is True
+           and tt.get("fake_present", {}).get("can_start_local") is False
            and tt.get("fake_missing", {}).get("base_present") is False
+           and tt.get("fake_missing", {}).get("can_start") is True
+           and tt.get("fake_missing", {}).get("can_start_dry_run") is True
+           and tt.get("fake_missing", {}).get("can_start_local") is False
            and "weights not downloaded yet" in str(tt.get("fake_missing", {}).get("status"))
            and tt.get("fake_present", {}).get("base_download_gb") == 0.0,
            {k: (v.get("base_present"), v.get("status")) for k, v in tt.items()})
         errs = {}
         for label, body in (
-            ("missing_base", {"target": "fake_missing", "model": "", "dataset": str(triple_ds), "context": 1024, "engine": "dry_run"}),
+            ("missing_base_local", {"target": "fake_missing_local", "model": "", "dataset": str(triple_ds), "context": 1024, "engine": "local"}),
             ("wrong_format", {"target": "fake_present", "dataset": str(class_ds), "context": 256, "engine": "dry_run"}),
             ("bad_label", {"target": "fake_class", "dataset": str(bad_class_ds), "context": 512, "engine": "dry_run"}),
             ("context_range", {"target": "fake_present", "dataset": str(triple_ds), "context": 2048, "engine": "dry_run"}),
@@ -881,8 +895,20 @@ def main():
                 errs[label] = ""
             except ValueError as e:
                 errs[label] = str(e)
-        ck("ft_target_missing_base_start_rejected", "weights not downloaded yet" in errs["missing_base"].lower() or "not found" in errs["missing_base"].lower(),
-           {"error": errs["missing_base"][:160]})
+        ck("ft_target_missing_base_start_rejected", "weights not downloaded yet" in errs["missing_base_local"].lower() or "not found" in errs["missing_base_local"].lower(),
+           {"error": errs["missing_base_local"][:160]})
+        dry_missing = {}
+        try:
+            dry_missing = tsvc.start_run({"target": "fake_missing", "model": "", "dataset": str(missing_text_ds),
+                                          "context": 1024, "engine": "dry_run",
+                                          "settings": {"target_steps": 2, "checkpoint_every": 1,
+                                                       "dry_run_step_delay_ms": 5}})
+        except Exception as e:
+            dry_missing = {"error": str(e)}
+        dm_run = dry_missing.get("run") or {}
+        ck("ft_target_missing_base_dry_run_starts", dry_missing.get("ok") is True
+           and dm_run.get("target") == "fake_missing" and not dry_missing.get("error"),
+           {"error": dry_missing.get("error"), "run": dm_run.get("run_id")})
         ck("ft_target_format_checked", any(w in errs["wrong_format"].lower() for w in ("query", "positive", "negative", "triples")),
            {"error": errs["wrong_format"][:160]})
         ck("ft_target_classification_label_checked", "label" in errs["bad_label"].lower() and "fake classifier" in errs["bad_label"].lower(),
@@ -914,9 +940,12 @@ def main():
                 return json.loads(p.read_text(encoding="utf-8")).get("state")
             except Exception:
                 return None
-        wait_for(lambda: t_state(t_dir) == "completed" and t_state(c_dir) == "completed", timeout=10)
-        ck("ft_target_dry_runs_complete", t_state(t_dir) == "completed" and t_state(c_dir) == "completed",
-           {"triples": t_state(t_dir), "class": t_state(c_dir)})
+        dm_dir = Path(dm_run.get("run_dir", ""))
+        wait_for(lambda: t_state(t_dir) == "completed" and t_state(c_dir) == "completed"
+                 and (not dm_dir.name or t_state(dm_dir) == "completed"), timeout=10)
+        ck("ft_target_dry_runs_complete", t_state(t_dir) == "completed" and t_state(c_dir) == "completed"
+           and (not dm_dir.name or t_state(dm_dir) == "completed"),
+           {"triples": t_state(t_dir), "class": t_state(c_dir), "missing": t_state(dm_dir) if dm_dir.name else None})
         emb_chk = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "bubba_embed_trainer.py"), "--check",
                                   "--base", str(tbase_ok), "--dataset", str(triple_ds), "--steps", "2",
                                   "--checkpoint-dir", str(TEST_DIR / "emb_ck"), "--run-dir", str(TEST_DIR / "emb_run")],
@@ -1568,7 +1597,7 @@ def main():
             ("context_high", {"model": str(fake_model), "dataset": dataset["path"], "context": 524288}),
             ("ram_61", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "settings": {"ram_budget_pct": 61}}),
             ("unc_output", {"model": str(fake_model), "dataset": dataset["path"], "context": 4096, "output_dir": r"\\server\share"}),
-            ("missing_model", {"model": str(TEST_DIR / "nope.gguf"), "dataset": dataset["path"], "context": 4096}),
+            ("missing_model", {"engine": "local", "model": str(TEST_DIR / "nope.gguf"), "dataset": dataset["path"], "context": 4096}),
             ("missing_dataset", {"model": str(fake_model), "dataset": str(TEST_DIR / "nope.txt"), "context": 4096}),
         ):
             st_b, body_b = client.req("POST", "/api/finetune/runs", body)

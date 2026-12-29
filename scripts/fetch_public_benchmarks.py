@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import public_suites as ps  # noqa: E402
+import bubba_paths as bp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "benchmarks" / "data"
@@ -115,8 +116,31 @@ def manifest_ok(out_dir, manifest):
 
 
 def vendor_path():
-    if str(VENDOR_DIR) not in sys.path:
-        sys.path.insert(0, str(VENDOR_DIR))
+    """Add the vendor folder and the first-start package folder to sys.path."""
+    candidates = [VENDOR_DIR]
+    try:
+        if bp.DATA_ROOT:
+            candidates.append(Path(bp.DATA_ROOT) / "python-packages")
+    except Exception:
+        pass
+    for d in reversed(candidates):
+        if d.is_dir() and str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+
+
+def require_pyarrow():
+    """Check pyarrow before any download so a clean clone gets one plain message."""
+    vendor_path()
+    try:
+        import pyarrow  # noqa: F401
+        return
+    except Exception:
+        pass
+    where = (Path(bp.DATA_ROOT) / "python-packages") if getattr(bp, "DATA_ROOT", None) else None
+    raise SystemExit(
+        "pyarrow is not installed, so the public benchmark files cannot be read. "
+        "Install it in Python 3.12 to 3.14 with: python -m pip install -r requirements.txt "
+        f"(first start installs it into {where or '<chosen folder>/python-packages'}), then run this script again.")
 
 
 def hf_sha(repo, expected):
@@ -466,6 +490,7 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--force", action="store_true")
     args = ap.parse_args()
+    require_pyarrow()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     VENDOR_DIR.mkdir(parents=True, exist_ok=True)
     wanted = [x.strip() for x in args.only.split(",") if x.strip()] or list(BUILDERS)

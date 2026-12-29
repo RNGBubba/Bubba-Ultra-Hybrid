@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# Stop BubbaAI on Linux or macOS. It stops the stack and checks the ports,
-# the same way Stop-Bubba.cmd does on Windows.
+# Stop BubbaAI from Git Bash on Windows. Stop needs Windows process tools
+# (taskkill, tasklist, PowerShell), so other systems stop with a plain message.
 set -u
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    echo "Stop needs Windows 10 or 11. On Windows use Stop-Bubba.cmd (or Git Bash)."
+    echo "See START.md for the plain steps."
+    exit 1
+    ;;
+esac
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR" || exit 1
 PY=""

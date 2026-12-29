@@ -1273,7 +1273,7 @@
               <input id="ft-name" type="text" maxlength="120" placeholder="Night one: support notes">
             </div>
             <div class="ft-field" id="ft-base-field">
-              <label for="ft-model">Base weights <small>main model: .gguf file</small></label>
+              <label for="ft-model">Base weights <small>main model: .gguf file (local trainer only; dry run needs no model)</small></label>
               <select id="ft-model"><option value="">Reading models...</option></select>
               <input id="ft-model-custom" type="text" spellcheck="false" placeholder="Or type any local .gguf path on any drive">
               <p class="ft-hint" id="ft-model-note">Any GGUF model works. A custom path accepts a file on any local drive.</p>
@@ -1301,6 +1301,7 @@
                 <label for="ft-engine">Engine</label>
                 <select id="ft-engine"></select>
                 <p class="ft-hint" id="ft-engine-note"></p>
+                <p class="ft-hint" id="ft-dryrun-note">Dry run needs no model file, no base weights and no GPU. Local trainer needs the GPU, base weights on disk and the trainer command in config/finetune.json.</p>
               </div>
             </div>
             <div class="ft-grid-3">
@@ -1336,7 +1337,7 @@
             </div>
             <div class="ft-form-actions">
               <button id="ft-start" class="btn btn-primary btn-sm" type="submit">Start run</button>
-              <span id="ft-start-note" class="ft-hint">Dry run: no model load, no GPU work.</span>
+              <span id="ft-start-note" class="ft-hint">Dry run: needs no model file, no base weights and no GPU. It loads no model and writes text checkpoints.</span>
             </div>
           </form>
         </div>

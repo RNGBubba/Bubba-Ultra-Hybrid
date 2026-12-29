@@ -88,7 +88,7 @@ When `download-bubba.cmd` is double-clicked from Explorer, it now pauses before 
 
 ## Pass 142d: first start calls this script
 
-The first start asks whether to download the model files and, on yes, calls `download-bubba.cmd` on Windows (or `download-bubba.sh` on Linux/macOS) with `<chosen>\models` as the target folder. The startup script holds no model URLs or file list; this script stays the one place that does. On no, it skips the download and prints how to run the script later. See [[Fresh Project - Stack]].
+The first start asks whether to download the model files and, on yes, calls `download-bubba.cmd` on Windows (or `download-bubba.sh` from Git Bash; download only, start and stop need Windows 10 or 11) with `<chosen>\models` as the target folder. The startup script holds no model URLs or file list; this script stays the one place that does. On no, it skips the download and prints the exact commands for later: `download-bubba.cmd "<chosen>\models"` and `bash download-bubba.sh "<chosen>/models"`. In pass 142v a spaced install path and a spaced target fold work: the call passes one quoted command line and returns the real download exit code. See [[Fresh Project - Stack]].
 
 ## Pass 142k: fresh clone proof (2026-12-29)
 

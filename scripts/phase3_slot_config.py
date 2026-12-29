@@ -89,6 +89,23 @@ SLOT_RESERVED_PORTS = set(sg.FIXED_PORTS) - {sg.PORTS["slot"]}
 ORNITH_RESERVED_PORTS = set(sg.FIXED_PORTS) - {sg.PORTS["ornith"]}
 
 
+def _use_default_ports_for_shipped(out_path):
+    """Shipped config keeps default ports; start_bubba writes the shifted runtime copy."""
+    global WEBSITE_UPSTREAM_PORTS, SLOT_RESERVED_PORTS, ORNITH_RESERVED_PORTS
+    if not (sg.PORT_BASE_ACTIVE and Path(out_path).resolve() == DEFAULT_OUT.resolve()):
+        return False
+    sg.PORTS = dict(sg.DEFAULT_PORTS)
+    sg.FIXED_PORTS = frozenset(sg.PORTS.values())
+    sg.SERVICE_PORTS = {k: sg.PORTS[k] for k in ("memory", "jspace", "graph", "website", "freedive")}
+    sg.CHILD_PORTS = {"embed": sg.PORTS["memory_embed"], "rerank": sg.PORTS["memory_rerank"]}
+    sg.WEBSITE_PORT = sg.PORTS["website"]
+    WEBSITE_UPSTREAM_PORTS = {"llama_swap": sg.PORTS["llama_swap"], "memory": sg.PORTS["memory"],
+                              "jspace": sg.PORTS["jspace"], "graph": sg.PORTS["graph"]}
+    SLOT_RESERVED_PORTS = set(sg.FIXED_PORTS) - {sg.PORTS["slot"]}
+    ORNITH_RESERVED_PORTS = set(sg.FIXED_PORTS) - {sg.PORTS["ornith"]}
+    return True
+
+
 def check_flags(flags, label):
     """Require a list of non-empty flag strings with no newline or double quote."""
     if not isinstance(flags, list) or not flags or not all(isinstance(x, str) and x.strip() for x in flags):
@@ -109,6 +126,18 @@ def check_port(value, label, reserved):
     return value
 
 
+def check_mapped_port(value, key, label, reserved):
+    """Normalize a shipped default or already shifted port to the one map, then check it."""
+    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= 65535):
+        raise SystemExit(f"{label} must be an integer port 1-65535, got {value!r}")
+    if not sg.port_ok(key, value):
+        raise SystemExit(f"{label} must be {sg.PORTS[key]} from the one port map, got {value}")
+    wanted = sg.PORTS[key]
+    if wanted in set(reserved):
+        raise SystemExit(f"{label} {wanted} collides with another service or model port")
+    return wanted
+
+
 def load_drafter(path, reserved_ports=None):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     key = data.get("drafter", {}).get("model")
@@ -121,9 +150,10 @@ def load_drafter(path, reserved_ports=None):
             raise SystemExit(f"slot model {key!r} is missing field {field!r}")
     slot_host = (data.get("slot") or {}).get("host", "127.0.0.1")
     require_loopback_host(slot_host, "drafter.json slot")
-    slot_port = check_port(slot["port"], "drafter.json slot port", SLOT_RESERVED_PORTS | set(reserved_ports or ()))
-    if slot_port != sg.PORTS["slot"]:
-        raise SystemExit(f"drafter.json slot port must be {sg.PORTS['slot']} from the one port map, got {slot_port}")
+    slot_port = check_mapped_port(slot["port"], "slot", "drafter.json slot port",
+                                  SLOT_RESERVED_PORTS | set(reserved_ports or ()))
+    slot = dict(slot)
+    slot["port"] = sg.PORTS["slot"]
     check_flags(slot["flags"], f"slot model {key!r}")
     model_path = resolve_inside(slot["path"], f"drafter model {key} path")
     if not model_path.exists():
@@ -149,9 +179,10 @@ def load_ornith(path, reserved_ports=None):
             raise SystemExit(f"ornith.json is missing field {field!r}")
     if str(data.get("host", "127.0.0.1")) != "127.0.0.1":
         raise SystemExit(f"ornith.json host must be 127.0.0.1, got {data.get('host')!r}")
-    o_port = check_port(data["port"], "ornith.json port", ORNITH_RESERVED_PORTS | set(reserved_ports or ()))
-    if o_port != sg.PORTS["ornith"]:
-        raise SystemExit(f"ornith.json port must be {sg.PORTS['ornith']} from the one port map, got {o_port}")
+    o_port = check_mapped_port(data["port"], "ornith", "ornith.json port",
+                               ORNITH_RESERVED_PORTS | set(reserved_ports or ()))
+    data = dict(data)
+    data["port"] = sg.PORTS["ornith"]
     check_flags(data["flags"], "ornith.json")
     if "mtp_flags" in data:
         mf = data["mtp_flags"]
@@ -212,9 +243,9 @@ def load_memory(path):
         if field not in svc:
             raise SystemExit(f"memory.json service is missing field {field!r}")
     require_loopback_host(svc["host"], "memory.json service")
-    svc_port = check_port(svc["port"], "memory.json service port", ())
-    if svc_port != sg.SERVICE_PORTS["memory"]:
-        raise SystemExit(f"memory service port must be {sg.SERVICE_PORTS['memory']} from the one port map, got {svc_port}")
+    svc_port = check_mapped_port(svc["port"], "memory", "memory.json service port", ())
+    svc["port"] = sg.SERVICE_PORTS["memory"]
+    svc_port = sg.SERVICE_PORTS["memory"]
     service_paths = {"data_dir": resolve_inside(svc["data_dir"], "memory.json data_dir"),
                      "database": resolve_inside(svc["database"], "memory.json database")}
     for label, p in service_paths.items():
@@ -233,11 +264,13 @@ def load_memory(path):
         if not mp.exists():
             raise SystemExit(f"memory model file does not exist: {mp}")
         m["path"] = str(mp)
-        port = check_port(m["port"], f"memory model {key!r} port", used_ports | (set(sg.FIXED_PORTS) - {sg.CHILD_PORTS.get(key)}))
         want_port = sg.CHILD_PORTS.get(key)
-        if want_port is None or port != want_port:
-            raise SystemExit(f"memory model {key!r} port must be {want_port} from the one port map, got {port}")
-        used_ports.add(port)
+        if want_port is None:
+            raise SystemExit(f"memory model {key!r} port must be in the one port map")
+        port = check_mapped_port(m["port"], "memory_" + key, f"memory model {key!r} port",
+                                 used_ports | (set(sg.FIXED_PORTS) - {want_port}))
+        m["port"] = want_port
+        used_ports.add(want_port)
         alias = m.get("alias")
         if not isinstance(alias, str) or not alias.strip() or any(ch in alias for ch in ("\r", "\n", '"')):
             raise SystemExit(f"memory model {key!r} alias must be a non-empty string without newlines or double quotes")
@@ -274,9 +307,8 @@ def load_jspace(path, reserved_ports=None):
             raise SystemExit(f"jspace.json {field} must be a positive integer, got {svc[field]!r}")
         if value <= 0:
             raise SystemExit(f"jspace.json {field} must be a positive integer, got {value}")
-    port = check_port(svc["port"], "jspace.json service port", reserved)
-    if port != sg.SERVICE_PORTS["jspace"]:
-        raise SystemExit(f"J-Space service port must be {sg.SERVICE_PORTS['jspace']} from the one port map, got {port}")
+    port = check_mapped_port(svc["port"], "jspace", "jspace.json service port", reserved)
+    svc["port"] = sg.SERVICE_PORTS["jspace"]
     for field in ("data_dir", "log_file", "request_log"):
         resolve_inside(str(svc[field]), f"jspace.json {field}")
     tools = data.get("tools")
@@ -316,9 +348,8 @@ def load_graph(path, reserved_ports=None):
         raise SystemExit("graph.json default_hops must be <= max_hops")
     if int(svc["max_hops"]) > 4:
         raise SystemExit("graph.json max_hops above 4 is not allowed")
-    port = check_port(svc["port"], "graph.json service port", reserved)
-    if port != sg.SERVICE_PORTS["graph"]:
-        raise SystemExit(f"graph service port must be {sg.SERVICE_PORTS['graph']} from the one port map, got {port}")
+    port = check_mapped_port(svc["port"], "graph", "graph.json service port", reserved)
+    svc["port"] = sg.SERVICE_PORTS["graph"]
     for field in ("data_dir", "database", "log_file", "request_log"):
         resolve_inside(str(svc[field]), f"graph.json {field}")
     tools = data.get("tools")
@@ -360,9 +391,8 @@ def load_website(path, reserved_ports=None, valid_models=None):
             raise ValueError
     except Exception:
         raise SystemExit("website.json ram_limit_gb must be positive and status_cache_s must be 0 or more")
-    port = check_port(svc["port"], "website.json service port", reserved)
-    if port != sg.SERVICE_PORTS["website"]:
-        raise SystemExit(f"website service port must be {sg.SERVICE_PORTS['website']} from the one port map, got {port}")
+    port = check_mapped_port(svc["port"], "website", "website.json service port", reserved)
+    svc["port"] = sg.SERVICE_PORTS["website"]
     for field in ("static_dir", "data_dir", "log_file", "request_log"):
         resolve_inside(str(svc[field]), f"website.json {field}")
     static_dir = resolve_inside(str(svc["static_dir"]), "website.json static_dir")
@@ -378,11 +408,12 @@ def load_website(path, reserved_ports=None, valid_models=None):
             up_port = u.port
         except Exception:
             raise SystemExit(f"website.json upstream {key!r} must be http://127.0.0.1:{want_port}, got {url!r}")
-        if (u.scheme != "http" or u.hostname != "127.0.0.1" or up_port != want_port
+        if (u.scheme != "http" or u.hostname != "127.0.0.1" or not sg.port_ok(key, up_port)
                 or u.path or u.query or u.fragment or u.username is not None or u.password is not None):
             raise SystemExit(f"website.json upstream {key!r} must be http://127.0.0.1:{want_port}, got {url!r}")
-        if up_port == port:
-            raise SystemExit(f"website.json upstream {key!r} port {up_port} collides with the website port")
+        if want_port == port:
+            raise SystemExit(f"website.json upstream {key!r} port {want_port} collides with the website port")
+        upstreams[key] = f"http://127.0.0.1:{want_port}"
     models = data.get("chat_models")
     if not isinstance(models, list) or not models or not all(isinstance(x, str) and x.strip() for x in models):
         raise SystemExit("website.json chat_models must be a non-empty list of model IDs")
@@ -618,6 +649,7 @@ def main():
     ap.add_argument("--ornith-lora", default=None,
                     help="override ornith.json lora adapter path (absolute or root-relative); 'off' disables")
     args = ap.parse_args()
+    _use_default_ports_for_shipped(args.out)
 
     ornith = load_ornith(args.ornith_config)
     if args.ornith_lora is not None:

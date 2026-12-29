@@ -14,7 +14,7 @@ No model loaded, no stack started, no GPU work. Inputs: the three round-16 repor
 | 5 | **CLOSED** | `GamePlan\\35-fix-pass15.md:9`; `GamePlan\\32-swarm-round14-b-tests.md:84` | `logs\\fix-pass16-doc-checks.txt` |
 | 6 | **CLOSED** | `vault\\Index.md:106`; `vault\\40 J-Space\\J-Space.md:284`; `vault\\80 Work on the project\\Logs\\Phase 9 - Log.md:1461` | `logs\\fix-pass16-doc-checks.txt` |
 | 7 | **CLOSED** | `scripts\\phase2_vault_check.py:547` `readme_shape_check`; `GamePlan\\README.md` (78 lines at pass 16; trimmed to 72 in fix pass 17) | `logs\\fix-pass16-vault.json`; `logs\\fix-pass16-vault-readme-row15.json`; `logs\\fixpass16-proofs\\vault-readme-row15.fail.json`; `logs\\fix-pass16-doc-checks.txt` |
-| 8 | **CLOSED** | `scripts\\service_guard.py:1023` `_write_round`; `scripts\\service_guard.py:931` `_finish_guarded_fail`; `scripts\\phase9_service_guard_test.py:1101` `proc_counter`; `scripts\\phase9_service_guard_test.py:1102` `jspace_two_processes_seq_unique`; `scripts\\phase9_service_guard_test.py:1289` `sigint_nine_interrupts_recorded_as_nine` | `logs\\fix-pass16-sigint-bound.out`; `logs\\fix-pass16-sigint-bound.json`; `logs\\fix-pass16-doc-checks.txt` |
+| 8 | **CLOSED** | `scripts\\service_guard.py:1053` `_write_round`; `scripts\\service_guard.py:961` `_finish_guarded_fail`; `scripts\\phase9_service_guard_test.py:1101` `proc_counter`; `scripts\\phase9_service_guard_test.py:1102` `jspace_two_processes_seq_unique`; `scripts\\phase9_service_guard_test.py:1289` `sigint_nine_interrupts_recorded_as_nine` | `logs\\fix-pass16-sigint-bound.out`; `logs\\fix-pass16-sigint-bound.json`; `logs\\fix-pass16-doc-checks.txt` |
 
 Item details:
 

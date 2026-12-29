@@ -421,28 +421,56 @@ class FinetuneService:
             raise ValueError(f"unknown target: {tid}. Choose one of: {', '.join(self.targets_cfg)}")
         return tid, self.targets_cfg[tid]
 
-    def _training_site_packages(self):
-        """site-packages of the training Python; None when unknown."""
+    def _training_package_dirs(self):
+        """Package folders the worker can see: training Python, <data_root>/python-packages, repo folder."""
         cmd = self.local_command
         py = cmd[0] if isinstance(cmd, list) and cmd else (str(cmd).split()[0].strip('"') if isinstance(cmd, str) and cmd.strip() else "")
         p = Path(str(py)) if py else Path(self.training_python)
-        if not p.name.lower().startswith("python"):
-            return None
-        for sp in (p.parent.parent / "Lib" / "site-packages", p.parent / "Lib" / "site-packages"):
-            if sp.is_dir():
-                return sp
-        return None
+        if not p.is_absolute():
+            p = self.root / p
+        dirs = []
+        if p.name.lower().startswith("python"):
+            cands = [p.parent.parent / "Lib" / "site-packages", p.parent / "Lib" / "site-packages"]
+            for base in (p.parent.parent, p.parent):
+                lib = base / "lib"
+                if lib.is_dir():
+                    cands.extend(sorted(lib.glob("python*/site-packages")))
+                    cands.append(lib / "site-packages")
+            for sp in cands:
+                if sp.is_dir() and sp not in dirs:
+                    dirs.append(sp)
+        extra = [self.root / "python-packages"]
+        try:
+            raw = json.loads((self.root / "config" / "paths.json").read_text(encoding="utf-8"))
+            dr = raw.get("data_root") if isinstance(raw, dict) else None
+            if dr:
+                dp = Path(str(dr))
+                if not dp.is_absolute():
+                    dp = self.root / dp
+                extra.append(dp / "python-packages")
+        except Exception:
+            pass
+        try:
+            if bp.DATA_ROOT:
+                extra.append(Path(bp.DATA_ROOT) / "python-packages")
+        except Exception:
+            pass
+        for d in extra:
+            if d is not None and d.is_dir() and d not in dirs:
+                dirs.append(d)
+        return dirs
 
     def _target_blockers(self, tcfg):
         """Plain reasons a target cannot run yet, from its `requires` list (files only, no import)."""
         out = []
-        sp = self._training_site_packages()
+        dirs = self._training_package_dirs()
         for req in (tcfg.get("requires") or []):
             mod = req.get("module") if isinstance(req, dict) else str(req)
             label = (req.get("label") if isinstance(req, dict) else mod) or mod
             if not mod:
                 continue
-            if sp is not None and not (sp / mod).exists() and not (sp / (mod + ".py")).exists():
+            found = any((d / mod).exists() or (d / (mod + ".py")).exists() for d in dirs)
+            if not found:
                 out.append(f"{label} is not installed in the training Python")
         return out
 
@@ -457,16 +485,17 @@ class FinetuneService:
             trainer_ready = bool(command) or (tid == "main_4b" and bool(self.local_command))
             placeholder = "not built" in str(tcfg.get("trainer") or "").lower()
             blockers = self._target_blockers(tcfg)
-            if not base["present"]:
-                status, can_start = "weights not downloaded yet", False
-            elif placeholder:
-                status, can_start = "trainer not built yet (advanced placeholder)", False
+            if placeholder:
+                status, local_ready = "trainer not built yet (advanced placeholder)", False
+            elif not base["present"]:
+                status, local_ready = "weights not downloaded yet", False
             elif blockers:
-                status, can_start = "; ".join(blockers), False
+                status, local_ready = "; ".join(blockers), False
             elif not trainer_ready:
-                status, can_start = "ready for dry run only (no trainer command set)", True
+                status, local_ready = "ready for dry run only (no trainer command set)", False
             else:
-                status, can_start = "ready", True
+                status, local_ready = "ready", True
+            dry_ready = not blockers
             download_bytes = int(tcfg.get("base_download_bytes") or 0)
             out.append({
                 "id": tid, "title": tcfg.get("title") or tid, "kind": tcfg.get("kind") or "causal_lm",
@@ -484,7 +513,8 @@ class FinetuneService:
                 "dataset_hint": tcfg.get("dataset_hint") or "",
                 "context_min": ctx_min, "context_max": ctx_max, "default_context": ctx_default,
                 "trainer": tcfg.get("trainer") or "", "trainer_ready": trainer_ready,
-                "blockers": blockers, "can_start": can_start, "status": status,
+                "blockers": blockers, "can_start": dry_ready, "can_start_dry_run": dry_ready,
+                "can_start_local": bool(local_ready), "status": status,
                 "export": dict(tcfg.get("export") or {}),
                 "defaults": dict(tcfg.get("defaults") or {}),
             })
@@ -555,7 +585,7 @@ class FinetuneService:
             "runs_dir": str(self.runs_dir), "leak_guard": _td.benchmark_data_status(_td.benchmark_data_dir(self.root)),
             "engines": [
                 {"id": "dry_run", "name": "Dry run", "available": True, "uses_ram": False,
-                 "note": "Loads no model. Writes progress and text checkpoints so you can check the whole flow."},
+                 "note": "Loads no model, needs no GPU and no base weights or .gguf file. Writes progress and text checkpoints so you can check the whole flow."},
                 {"id": "local", "name": "Local trainer", "available": local_ok, "uses_ram": True,
                  "note": ("Runs the trainer command from config/finetune.json. Needs the GPU." if local_ok
                           else "Not set up yet: add local_trainer_command in config/finetune.json. Needs the GPU.")},
@@ -1005,22 +1035,42 @@ class FinetuneService:
         trainer_texts = None
         fmt = "text"
         source_rows = None
+
+        def dry_label():
+            raw = str(body.get("model") or "").strip().strip('"')
+            if raw:
+                p = Path(raw).expanduser()
+                if not p.is_absolute():
+                    p = self.root / p
+                try:
+                    size = p.stat().st_size if p.is_file() else 0
+                except OSError:
+                    size = 0
+                return p, size
+            return Path(f"{target_title} (dry run, no model)"), 0
+
         if is_main:
-            model_path, model_bytes = self.resolve_model(body.get("model"))
+            if engine == "local":
+                model_path, model_bytes = self.resolve_model(body.get("model"))
+            else:
+                model_path, model_bytes = dry_label()
             dataset_path = self.resolve_dataset(body.get("dataset"))
             source_rows = load_dataset_text(dataset_path)
             summary = dataset_summary(dataset_path, examples=source_rows)
         else:
-            base = self._base_status(tcfg)
-            if not base["present"]:
-                gb = round(int(tcfg.get("base_download_bytes") or 0) / (1024 ** 3), 2)
-                raise ValueError(f"{target_title}: weights not downloaded yet. Base folder {base['path']} is {base['status']}. "
-                                 f"Download {gb} GB from {tcfg.get('base_url') or 'Hugging Face'} into {tcfg.get('base_hf')} first.")
-            blockers = self._target_blockers(tcfg)
-            if blockers:
-                raise ValueError(f"{target_title} cannot start yet: " + "; ".join(blockers) + ".")
-            model_path = Path(base["path"])
-            model_bytes = base["bytes"]
+            if engine == "local":
+                base = self._base_status(tcfg)
+                if not base["present"]:
+                    gb = round(int(tcfg.get("base_download_bytes") or 0) / (1024 ** 3), 2)
+                    raise ValueError(f"{target_title}: weights not downloaded yet. Base folder {base['path']} is {base['status']}. "
+                                     f"Download {gb} GB from {tcfg.get('base_url') or 'Hugging Face'} into {tcfg.get('base_hf')} first.")
+                blockers = self._target_blockers(tcfg)
+                if blockers:
+                    raise ValueError(f"{target_title} cannot start yet: " + "; ".join(blockers) + ".")
+                model_path = Path(base["path"])
+                model_bytes = base["bytes"]
+            else:
+                model_path, model_bytes = dry_label()
             dataset_path = self.resolve_dataset(body.get("dataset"))
             fmt = str(tcfg.get("dataset_format") or "text")
             summary, trainer_texts = self._prepare_target_dataset(dataset_path, fmt, target_title)
@@ -1616,13 +1666,27 @@ class FinetuneService:
                     self._procs.pop(run_id, None)
                 return {"ok": True, "action": action, "run": self._build_view(run_dir, run)}
             time.sleep(0.05)
-        # Last resort: terminate the worker so no process is left behind.
+        # Last resort: tree-kill the worker so its trainer child is not left behind.
         if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except Exception:
-                proc.kill()
+            if os.name == "nt":
+                try:
+                    subprocess.run(["taskkill", "/PID", str(int(proc.pid)), "/T", "/F"],
+                                   capture_output=True, timeout=8)
+                except Exception:
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            else:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except Exception:
+                    proc.kill()
         elif pid and pid_alive(pid):
             try:
                 if os.name == "nt":
@@ -1744,7 +1808,7 @@ class FinetuneService:
             run_before = read_json(run_dir / RUN_FILE, {}) or {}
             pid_before = run_before.get("worker_pid")
             try:
-                self.control(run_id, "stop", wait_s=3.0)
+                self.control(run_id, "stop", wait_s=35.0)
                 stopped.append(run_id)
             except Exception:
                 try:

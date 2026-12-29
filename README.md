@@ -28,7 +28,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 
 ## 2. What you need
 - Windows 10 or 11 (64-bit), Python 3.12 or newer, and a web browser.
-- Windows is the tested platform; Linux and macOS scripts exist but are not tested.
+- Windows 10 or 11 only. The `.sh` wrappers are for Git Bash on Windows and stop with a plain message on Linux and macOS.
 - An NVIDIA GPU with a current driver for CUDA 13.5.
 - About 32 GB RAM and about 15 GB free disk for the 8 model files.
 - The local trainer needs extra base-weight downloads and disk (START.md section 7).
@@ -40,13 +40,13 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - A ZIP download gives small pointer files, not the real DLLs.
 - `tools/` holds 2,307 tracked files, including llama.cpp b13435, llama-swap v284 (150 files) and the FreeDive runtime.
 - The 54 DLLs use Git LFS; versions and hashes are in START.md section 3.
-- First start: double-click `Start-BubbaAI.cmd` on Windows, or run `bash Start-BubbaAI.sh` (Linux/macOS, untested).
+- First start: double-click `Start-BubbaAI.cmd`, or run `bash Start-BubbaAI.sh` from Git Bash on Windows.
 - It asks where to keep models and data (default `model` beside the script) and checks the PC.
 - It offers the optional Python packages and the download script for the 8 model files (about 12.71 GB).
 - It asks about Fine-tuner folders and checks busy ports.
 - It asks before writing configs, saves `config/setup.json` and starts.
 - Later runs ask nothing; `--first-start` asks again and `--models-dir PATH` picks a folder.
-- A fresh copy or moved folder needs no file edit; first start writes `config/paths.json` and creates the folders.
+- For any fresh copy, clone or moved folder, no file edit is needed; first start writes `config/paths.json` and creates the folders (the generator runs once before the first start).
 - Not included: model files, official benchmark data, `training/` and local data folders (START.md section 2).
 - The 6 sample files under `benchmarks/data/` ship for the Quick sample suites.
 

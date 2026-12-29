@@ -213,6 +213,33 @@ def main():
                   f"skipped_shipped={skipped_shipped} scanned_audit_draft={scanned_audit_draft} "
                   f"skipped_untracked={skipped_untracked} tracked={len(tf)} scanned={len(scan_files)}")
 
+        # 2b. Pass 142v: shipped files carry no hard-coded author work path
+        # (the old phase1 download script and runtime-ready.json did).
+        work_path_re = re.compile(r"(?<![A-Za-z0-9])(?:[ef]:[\\/]|/[ef]/)Bubba(?![A-Za-z0-9])", re.I)
+        work_hits = []
+        walk_files = list(scan_files) + [ROOT / "tools" / "freedive" / "vendor" / "venv" / "runtime-ready.json"]
+        for p in walk_files:
+            rel = os.path.relpath(str(p), str(ROOT)).replace("\\", "/")
+            if rel.startswith("GamePlan/") or not p.is_file():
+                continue
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if work_path_re.search(line):
+                    work_hits.append(f"{rel}:{lineno}")
+        ready_path = ROOT / "tools" / "freedive" / "vendor" / "venv" / "runtime-ready.json"
+        ready_target = ""
+        try:
+            ready_target = str(json.loads(ready_path.read_text(encoding="utf-8")).get("target") or "")
+        except Exception:
+            pass
+        ready_ok = bool(ready_target) and not ready_target.startswith(("/", "\\")) and not re.match(r"^[A-Za-z]:", ready_target)
+        res.check("2b shipped files have no hard-coded author work path; runtime-ready target is relative",
+                  not work_hits and ready_ok,
+                  f"work_hits={work_hits[:8]} runtime_ready_target={ready_target!r}")
+
         # 3. Fresh install on a fake root with no private file: nothing blocked or redirected.
         fake_root = TEST_DIR / "fake_install_root"
         (fake_root / "config").mkdir(parents=True, exist_ok=True)

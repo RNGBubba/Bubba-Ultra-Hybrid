@@ -17,6 +17,7 @@ BUBBA_NO_BROWSER=1) to skip that; the address is always printed.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -146,7 +147,59 @@ def load_pids():
 
 
 def write_pids(pids):
-    PID_FILE.write_text(json.dumps(pids, indent=2), encoding="utf-8")
+    tmp = PID_FILE.with_name(PID_FILE.name + f".tmp-{os.getpid()}")
+    tmp.write_text(json.dumps(pids, indent=2), encoding="utf-8")
+    os.replace(tmp, PID_FILE)
+
+
+def start_lock_path():
+    """Lock file in the current chosen data folder's logs directory (fresh read)."""
+    try:
+        _root, dirs, _raw = bp.load_paths()
+        return Path(dirs["logs"]) / "bubba-start.lock"
+    except Exception:
+        return LOGS / "bubba-start.lock"
+
+
+def acquire_start_lock(path=None):
+    """Take one lock per log/data folder so two starts cannot race. True when held."""
+    if os.environ.get("BUBBA_START_LOCK_HELD") == "1":
+        return True
+    path = Path(path) if path is not None else start_lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            os.close(fd)
+            return True
+        except FileExistsError:
+            old = None
+            try:
+                old = int(path.read_text(encoding="utf-8").strip())
+            except Exception:
+                old = None
+            if old and sb.pid_alive(old):
+                print(f"[FAIL] BubbaAI is already starting or running (pid {old}). Wait for it or run Stop-Bubba.cmd.")
+                return False
+            try:
+                path.unlink()
+            except Exception:
+                pass
+        except OSError as e:
+            print(f"[FAIL] could not make the start lock {path}: {e}")
+            return False
+    print("[FAIL] BubbaAI is already starting or running.")
+    return False
+
+
+def release_start_lock(path=None):
+    path = Path(path) if path is not None else start_lock_path()
+    try:
+        if path.is_file() and path.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            path.unlink()
+    except Exception:
+        pass
 
 
 def record_skipped(pids, name, script_path, port, log_path):
@@ -262,8 +315,27 @@ LFS_DLL_FILES = (
 )
 
 
+def freedive_enabled():
+    """True only when the FreeDive switch is on in saved state or config."""
+    try:
+        cfg = json.loads((bp.CONFIG / "freedive.json").read_text(encoding="utf-8"))
+        if cfg.get("enabled") is True:
+            return True
+        state = WEBSITE_DATA / "freedive" / "state.json"
+        if state.is_file():
+            data = json.loads(state.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("enabled") is True:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def tool_files_missing():
-    """Check the tool programs and every LFS-tracked DLL (real file, not a pointer)."""
+    """Check the tool programs and required LFS DLLs (real files, not pointers).
+
+    FreeDive vendor DLLs block only while FreeDive is on; it is off by default.
+    """
     missing = []
     for label, p in (("llama-server.exe", DIRS["tools"] / "llama.cpp/b13435/llama-server.exe"),
                      ("llama-swap.exe", DIRS["tools"] / "llama-swap/v284/llama-swap.exe")):
@@ -271,11 +343,35 @@ def tool_files_missing():
         if entry:
             missing.append(entry)
     for rel in LFS_DLL_FILES:
+        if rel.startswith("freedive/vendor/") and not freedive_enabled():
+            continue
         p = DIRS["tools"] / rel
         entry = _missing_entry("tool library", p)
         if entry:
             missing.append(entry)
     return missing
+
+
+def port_base_config_text(text):
+    """Rewrite the shipped ports 8080-8090 to the BUBBA_PORT_BASE ports in text."""
+    if not sg.PORT_BASE_ACTIVE:
+        return text
+    mapping = {int(old): int(sg.PORTS[key]) for key, old in sg.DEFAULT_PORTS.items()}
+    pattern = r"(?<![0-9])(?:" + "|".join(str(p) for p in sorted(mapping, reverse=True)) + r")(?![0-9])"
+    return re.sub(pattern, lambda m: str(mapping[int(m.group(0))]), text)
+
+
+def write_port_base_config(launch_cfg):
+    """Return a runtime llama-swap config on the BUBBA_PORT_BASE ports when set."""
+    src = Path(launch_cfg)
+    if not sg.PORT_BASE_ACTIVE or not src.is_file():
+        return src
+    text = port_base_config_text(src.read_text(encoding="utf-8"))
+    dest = bp.CONFIG / "llama-swap.portbase.yaml"
+    tmp = dest.with_name(dest.name + f".tmp-{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, dest)
+    return dest
 
 
 def model_files_missing():
@@ -367,8 +463,33 @@ def main(argv=None):
         print(f"[FAIL] llama-swap config not found: {CONFIG}. Run once before the first start: "
               "python -B scripts/phase3_slot_config.py")
         return 1
+    if sg.PORT_BASE_ACTIVE:
+        try:
+            # Write the shifted runtime config before any service starts so the
+            # website selects it on a first shifted run, not the default config.
+            write_port_base_config(CONFIG)
+        except Exception as e:
+            print(f"[FAIL] shifted port config could not be written: {type(e).__name__}: {e}")
+            return 1
     pids = load_pids()
-    failed = False
+    started = []  # (name, pid) started in this run, stopped again on any failure
+
+    def stop_started():
+        had = bool(started)
+        for nm, pid in reversed(started):
+            try:
+                sb.taskkill_pid(pid, tree=True)
+            except Exception:
+                pass
+            pids.pop(nm, None)
+        started.clear()
+        try:
+            write_pids(pids)
+        except Exception:
+            pass
+        if had:
+            print("[note] stopped the services started in this run; the website was not opened.")
+
     for name, script, extra, port, svc_name in SERVICES:
         script_path = str((ROOT / script).resolve())
         log_path = LOGS / f"bubba-{name}.stdout.log"
@@ -379,7 +500,8 @@ def main(argv=None):
                 owner = sg.port_owner(port)
                 print(f"[FAIL] 127.0.0.1:{port} already has a listener (pid {owner or 'unknown'}) "
                       f"that is not the BubbaAI {name} service; refusing to continue")
-                failed = True
+                stop_started()
+                return 1
             write_pids(pids)
             continue
         if sg.port_open(port):
@@ -387,21 +509,23 @@ def main(argv=None):
             print(f"[FAIL] port 127.0.0.1:{port} is already in use by pid {owner or 'unknown'} "
                   f"and is not the {name} service; refusing to start {name}")
             print("  Close the program using this port (or run Stop-Bubba.cmd), then run Start-Bubba.cmd again.")
-            failed = True
-            continue
+            stop_started()
+            return 1
         logf = open(log_path, "w", encoding="utf-8", errors="replace")
-        cmd = [sys.executable, "-B", script_path] + extra
+        cmd = [sys.executable, "-B", script_path] + extra + ["--port", str(port)]
         creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
                                 creationflags=creation)
         pids[name] = {"pid": proc.pid, "port": port, "log": str(log_path),
                       "image": sys.executable, "script": script_path}
+        started.append((name, proc.pid))
         write_pids(pids)
         if wait_health(port, proc, svc_name):
             print(f"[ok]   {name} on 127.0.0.1:{port} (pid {proc.pid})")
         else:
             print(f"[FAIL] {name} did not answer /health as {svc_name!r} on 127.0.0.1:{port}; see {log_path}")
-            failed = True
+            stop_started()
+            return 1
         write_pids(pids)
     # llama-swap front door last (it loads model servers on demand).
     # Pass 73: while the API key switch is on, llama-swap starts with the
@@ -412,15 +536,17 @@ def main(argv=None):
     try:
         prep = fdc.prepare_runtime_config_full(ROOT, CONFIG.parent, CONFIG, WEBSITE_DATA)
         launch_cfg, start_key = prep["path"], prep["key"]
+        launch_cfg = write_port_base_config(launch_cfg)
         swap_cfg_error = None
-    except RuntimeError as e:
+    except Exception as e:
         launch_cfg, start_key, swap_cfg_error = CONFIG, None, str(e)
     launch_abs = str(Path(launch_cfg).resolve())
     base_abs = str(CONFIG.resolve())
     if swap_cfg_error:
         print(f"[FAIL] llama-swap not started: {swap_cfg_error}")
-        failed = True
-    elif sg.swap_healthy(SWAP_PORT, api_key=start_key):
+        stop_started()
+        return 1
+    if sg.swap_healthy(SWAP_PORT, api_key=start_key):
         print(f"[skip] llama-swap already running on 127.0.0.1:{SWAP_PORT}")
         existing = pids.get("llama_swap") or {}
         ok, _why = sb.recorded_owned(existing)
@@ -443,60 +569,84 @@ def main(argv=None):
                 write_pids(pids)
                 print(f"[FAIL] llama-swap health on 127.0.0.1:{SWAP_PORT} is not our recorded llama-swap "
                       f"process (pid {pid or 'unknown'}); refusing to continue")
-                failed = True
+                stop_started()
+                return 1
     elif sg.port_open(SWAP_PORT):
         owner = sg.port_owner(SWAP_PORT)
         print(f"[FAIL] port 127.0.0.1:{SWAP_PORT} is already in use by pid {owner or 'unknown'} "
               f"and is not llama-swap; refusing to start llama-swap")
         print("  Close the program using this port (or run Stop-Bubba.cmd), then run Start-Bubba.cmd again.")
-        failed = True
+        stop_started()
+        return 1
     else:
         if not SWAP_BIN.is_file():
             print(f"[FAIL] llama-swap not found: {SWAP_BIN}")
-            failed = True
-        elif not CONFIG.is_file():
+            stop_started()
+            return 1
+        if not CONFIG.is_file():
             print(f"[FAIL] llama-swap config not found: {CONFIG}. Run: python -B scripts/phase3_slot_config.py")
-            failed = True
+            stop_started()
+            return 1
+        log_path = LOGS / "bubba-llama-swap.stdout.log"
+        logf = open(log_path, "w", encoding="utf-8", errors="replace")
+        swap_bin_abs = str(SWAP_BIN.resolve())
+        config_abs = launch_abs
+        user_models_dir = CONFIG.parent / "user-models"
+        try:
+            user_models_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        proc = subprocess.Popen([swap_bin_abs, "-config", config_abs,
+                                 "-config-dir", str(user_models_dir.resolve()), "-watch-config",
+                                 "-listen", f"127.0.0.1:{SWAP_PORT}"],
+                                cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
+                                env=fdc.merged_env(ROOT, WEBSITE_DATA),
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        pids["llama_swap"] = {"pid": proc.pid, "port": SWAP_PORT, "log": str(log_path),
+                              "image": swap_bin_abs, "config": config_abs}
+        started.append(("llama_swap", proc.pid))
+        write_pids(pids)
+        if wait_swap_health(proc, api_key=start_key):
+            print(f"[ok]   llama-swap on 127.0.0.1:{SWAP_PORT} (pid {proc.pid})")
         else:
-            log_path = LOGS / "bubba-llama-swap.stdout.log"
-            logf = open(log_path, "w", encoding="utf-8", errors="replace")
-            swap_bin_abs = str(SWAP_BIN.resolve())
-            config_abs = launch_abs
-            user_models_dir = CONFIG.parent / "user-models"
-            try:
-                user_models_dir.mkdir(parents=True, exist_ok=True)
-            except Exception:
-                pass
-            proc = subprocess.Popen([swap_bin_abs, "-config", config_abs,
-                                     "-config-dir", str(user_models_dir.resolve()), "-watch-config",
-                                     "-listen", f"127.0.0.1:{SWAP_PORT}"],
-                                    cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
-                                    env=fdc.merged_env(ROOT, WEBSITE_DATA),
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            pids["llama_swap"] = {"pid": proc.pid, "port": SWAP_PORT, "log": str(log_path),
-                                  "image": swap_bin_abs, "config": config_abs}
-            write_pids(pids)
-            if wait_swap_health(proc, api_key=start_key):
-                print(f"[ok]   llama-swap on 127.0.0.1:{SWAP_PORT} (pid {proc.pid})")
-            else:
-                print(f"[FAIL] llama-swap did not answer /health and /running on 127.0.0.1:{SWAP_PORT}; see {log_path}")
-                failed = True
-            write_pids(pids)
+            print(f"[FAIL] llama-swap did not answer /health and /running on 127.0.0.1:{SWAP_PORT}; see {log_path}")
+            stop_started()
+            return 1
+        write_pids(pids)
     announce_website(args.no_browser)
-    return 1 if failed else 0
+    return 0
 
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
     if "--help" not in argv and "-h" not in argv:
-        import first_start as _fs  # noqa: E402
-        _status, _ran = _fs.run_if_needed(argv)
-        if _ran:
-            if _status is None:
-                _env = dict(os.environ)
-                _env["BUBBA_FIRST_START_JUST_RAN"] = "1"
-                _exe = sys.executable
-                _script = str(Path(__file__).resolve())
-                os.execve(_exe, [_exe, "-B", _script] + argv, _env)
-            sys.exit(int(_status))
+        lock_path = start_lock_path()
+        if not acquire_start_lock(lock_path):
+            sys.exit(1)
+        own_lock = os.environ.get("BUBBA_START_LOCK_HELD") != "1"
+        try:
+            import first_start as _fs  # noqa: E402
+            _status, _ran = _fs.run_if_needed(argv)
+            if _ran:
+                if _status is None:
+                    _new_lock = start_lock_path()
+                    if own_lock and _new_lock != lock_path:
+                        release_start_lock(lock_path)
+                        if not acquire_start_lock(_new_lock):
+                            sys.exit(1)
+                        lock_path = _new_lock
+                    _env = dict(os.environ)
+                    _env["BUBBA_FIRST_START_JUST_RAN"] = "1"
+                    _env["BUBBA_START_LOCK_HELD"] = "1"
+                    _exe = sys.executable
+                    _script = str(Path(__file__).resolve())
+                    # subprocess.call keeps a spaced script path and spaced
+                    # arguments whole on Windows (os.execve split them).
+                    _rc = subprocess.call([_exe, "-B", _script] + argv, env=_env)
+                    sys.exit(int(_rc))
+                sys.exit(int(_status))
+            sys.exit(main(argv))
+        finally:
+            if own_lock:
+                release_start_lock(lock_path)
     sys.exit(main(argv))

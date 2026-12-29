@@ -34,11 +34,14 @@ PORTS = [("website", sg.PORTS["website"]), ("graph", sg.PORTS["graph"]),
          ("jspace", sg.PORTS["jspace"]), ("memory", sg.PORTS["memory"]),
          ("freedive", sg.PORTS["freedive"]),
          ("llama-swap", sg.PORTS["llama_swap"]), ("memory-embed", sg.PORTS["memory_embed"]),
-         ("memory-rerank", sg.PORTS["memory_rerank"])]
+         ("memory-rerank", sg.PORTS["memory_rerank"]),
+         ("model-4b", sg.PORTS["model_4b"]), ("slot", sg.PORTS["slot"]),
+         ("ornith", sg.PORTS["ornith"])]
 SERVICE_PORTS = [sg.PORTS["website"], sg.PORTS["graph"], sg.PORTS["jspace"], sg.PORTS["memory"],
                  sg.PORTS["freedive"]]
 CHILD_PORTS = [sg.PORTS["memory_embed"], sg.PORTS["memory_rerank"]]
-ALL_PORTS = [sg.PORTS["llama_swap"]] + SERVICE_PORTS + CHILD_PORTS
+MODEL_PORTS = [sg.PORTS["model_4b"], sg.PORTS["slot"], sg.PORTS["ornith"]]
+ALL_PORTS = [sg.PORTS["llama_swap"]] + SERVICE_PORTS + CHILD_PORTS + MODEL_PORTS
 
 
 def port_open(port):
@@ -248,6 +251,20 @@ def taskkill_pid(pid, tree=False):
     return subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
 
 
+def kill_and_verify(pid, tree=False, timeout=6.0):
+    """Kill one recorded PID and verify it is gone. True only when the PID left."""
+    try:
+        taskkill_pid(pid, tree=tree)
+    except Exception:
+        pass
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < timeout:
+        if not pid_alive(pid):
+            return True
+        time.sleep(0.15)
+    return not pid_alive(pid)
+
+
 def wait_ports_closed(ports, seconds=8.0, timeout=None):
     """Wait until every port is closed. timeout sets the connect probe wait:
     None keeps the 1.5 s Stop-Bubba probe; short-lived callers (Kill website,
@@ -289,7 +306,7 @@ def stop_memory_children(log=print, children_file=None):
     """
     path = Path(children_file) if children_file is not None else CHILDREN_FILE
     children = load_json(path)
-    result = {"stopped": [], "refused": [], "pruned": []}
+    result = {"stopped": [], "refused": [], "pruned": [], "failed": []}
     changed = False
     for key, ent in list(children.items()):
         if not isinstance(ent, dict):
@@ -336,13 +353,103 @@ def stop_memory_children(log=print, children_file=None):
                                       "why": (f"not the recorded memory child (image path match={ok_image}, "
                                               f"model match={ok_model}, port owner match={ok_port}); not killed")})
             continue
-        taskkill_pid(pid_int)
+        if not kill_and_verify(pid_int):
+            log(f"[fail] memory child pid {pid_int} on port {port} is still alive after taskkill; record kept")
+            result["failed"].append({"pid": pid_int, "port": port, "why": "taskkill failed or the process is still alive"})
+            continue
         children.pop(key, None)
         changed = True
         log(f"[stop] memory child pid {pid_int} on port {port} was still alive; stopped")
         result["stopped"].append({"pid": pid_int, "port": port})
     if changed:
         _save_children(children, path)
+    return result
+
+
+def atomic_json(path, obj):
+    path = Path(path)
+    tmp = path.with_name(path.name + f".tmp-{os.getpid()}")
+    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _website_data_dirs():
+    out = []
+    try:
+        cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
+        raw = ((cfg.get("service") or {}).get("data_dir"))
+        if raw:
+            p = bp.resolve_value(str(raw), ROOT)
+            out.append(p)
+    except Exception:
+        pass
+    for p in (DIRS["data"] / "website", ROOT / "website" / "data"):
+        p = Path(p)
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def stop_saved_finetune_workers(log=print):
+    """Stop fine-tune workers recorded in saved runs after image and --run-dir checks."""
+    result = {"stopped": [], "failed": [], "refused": []}
+    seen = set()
+    for data_dir in _website_data_dirs():
+        runs_dir = data_dir / "finetune" / "runs"
+        if not runs_dir.is_dir():
+            continue
+        for d in sorted(runs_dir.iterdir(), key=lambda x: x.name):
+            if not d.is_dir():
+                continue
+            run_dir = d.resolve()
+            if str(run_dir).lower() in seen:
+                continue
+            seen.add(str(run_dir).lower())
+            run = load_json(run_dir / "run.json")
+            if not run or run.get("state") != "running":
+                continue
+            pid = run.get("worker_pid")
+            try:
+                pid_int = int(pid)
+            except Exception:
+                continue
+            info = process_info(pid_int)
+            if info is None:
+                continue
+            if "error" in info:
+                log(f"[refuse] fine-tune worker pid {pid_int}: {info['error']}")
+                result["refused"].append({"name": "finetune_worker", "pid": pid_int, "why": info["error"]})
+                continue
+            exe_ok = _norm(info.get("exe") or "") == _norm(sys.executable)
+            cmd = info.get("cmd") or ""
+            run_flag = "--run-dir" in cmd.lower()
+            dir_ok = _contains_path(cmd, run_dir)
+            if not (exe_ok and run_flag and dir_ok):
+                log(f"[refuse] pid {pid_int} is not the recorded fine-tune worker for {run_dir.name}; not killed")
+                result["refused"].append({"name": "finetune_worker", "pid": pid_int,
+                                          "why": "image or --run-dir does not match the saved run"})
+                continue
+            if not kill_and_verify(pid_int, tree=True):
+                log(f"[fail] fine-tune worker pid {pid_int} is still alive after taskkill; record kept")
+                result["failed"].append({"name": "finetune_worker", "pid": pid_int,
+                                         "why": "taskkill failed or the process is still alive"})
+                continue
+            try:
+                progress = load_json(run_dir / "progress.json")
+                progress["state"] = "stopped"
+                progress["message"] = "Stopped by Stop-Bubba."
+                progress["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+                atomic_json(run_dir / "progress.json", progress)
+                run["state"] = "stopped"
+                if run.get("sessions"):
+                    run["sessions"][-1]["state"] = "stopped"
+                    run["sessions"][-1]["finished"] = progress["updated"]
+                run["updated"] = progress["updated"]
+                atomic_json(run_dir / "run.json", run)
+            except Exception as e:
+                log(f"[note] fine-tune worker stopped but run record update failed: {type(e).__name__}: {e}")
+            log(f"[stop] fine-tune worker pid {pid_int} for run {run_dir.name} and its child tree stopped")
+            result["stopped"].append({"name": "finetune_worker", "run_id": run_dir.name, "pid": pid_int})
     return result
 
 
@@ -354,7 +461,8 @@ def stop_recorded_processes(log=print):
     """
     pids = load_json(PID_FILE)
     summary = {"pid_file": str(PID_FILE), "had_pid_file": PID_FILE.exists(),
-               "shutdown": [], "stopped": [], "refused": [], "children": []}
+               "shutdown": [], "stopped": [], "refused": [], "children": [],
+               "failed": [], "finetune_stopped": []}
     if not PID_FILE.exists():
         log("[note] no pid file found; no recorded processes to stop")
 
@@ -377,8 +485,9 @@ def stop_recorded_processes(log=print):
         status = request_service_shutdown(name, port, entry, log=log)
         summary["shutdown"].append({"name": name, "port": port, "status": status})
     # Give the website time to cancel a running benchmark, stop its fine-tune
-    # worker(s) and save a stopped record before any force kill.
-    wait_ports_closed(rec_ports or SERVICE_PORTS, seconds=15.0)
+    # worker(s) and save a stopped record before any force kill. The fine-tune
+    # shutdown waits up to 35 seconds for a trainer save, so wait longer here.
+    wait_ports_closed(rec_ports or SERVICE_PORTS, seconds=40.0)
     for name in ("website", "graph", "jspace", "memory", "freedive"):
         info = pids.get(name)
         if not isinstance(info, dict):
@@ -394,12 +503,22 @@ def stop_recorded_processes(log=print):
             log(f"[refuse] {name} pid {pid} was not started by this launcher ({why}); not killed")
             summary["refused"].append({"name": name, "pid": pid, "why": why})
             continue
-        taskkill_pid(pid, tree=(name == "memory"))
-        log(f"[stop] {name} pid {pid} was still alive; stopped"
-            + (" with its child tree" if name == "memory" else ""))
+        if not kill_and_verify(pid, tree=True):
+            log(f"[fail] {name} pid {pid} is still alive after taskkill; record kept")
+            summary["failed"].append({"name": name, "pid": pid, "why": "taskkill failed or the process is still alive"})
+            continue
+        log(f"[stop] {name} pid {pid} was still alive; stopped with its child tree")
         summary["stopped"].append({"name": name, "pid": pid})
+    # Stop saved fine-tune workers directly (checks image and --run-dir first).
+    ft_res = stop_saved_finetune_workers(log=log)
+    summary["finetune_stopped"] = ft_res.get("stopped") or []
+    summary["failed"].extend(ft_res.get("failed") or [])
+    # A refused saved worker still has a running run record, so Stop must fail
+    # and keep its PID file instead of reporting success.
+    summary["failed"].extend(ft_res.get("refused") or [])
     # Memory child ports can stay open if the memory service was force-killed.
-    stop_memory_children(log=log)
+    child_res = stop_memory_children(log=log) or {}
+    summary["failed"].extend(child_res.get("failed") or [])
     summary["children"] = list(load_json(CHILDREN_FILE).keys())
     swap = pids.get("llama_swap")
     if not isinstance(swap, dict):
@@ -412,8 +531,10 @@ def stop_recorded_processes(log=print):
             if not ok:
                 log(f"[refuse] llama-swap pid {pid} was not started by this launcher ({why}); not killed")
                 summary["refused"].append({"name": "llama_swap", "pid": pid, "why": why})
+            elif not kill_and_verify(pid, tree=True):
+                log(f"[fail] llama-swap pid {pid} is still alive after taskkill; record kept")
+                summary["failed"].append({"name": "llama_swap", "pid": pid, "why": "taskkill failed or the process is still alive"})
             else:
-                taskkill_pid(pid, tree=True)
                 log(f"[stop] llama-swap pid {pid} and its child tree stopped")
                 summary["stopped"].append({"name": "llama_swap", "pid": pid})
     wait_ports_closed(rec_ports + [sg.PORTS["memory_embed"], sg.PORTS["memory_rerank"]], seconds=12.0)
@@ -421,12 +542,19 @@ def stop_recorded_processes(log=print):
 
 
 def main():
-    stop_recorded_processes(log=print)
+    summary = stop_recorded_processes(log=print)
     wait_ports_closed(ALL_PORTS, seconds=8.0)
-    still = [f"{name}:{port}" for name, port in PORTS if port_open(port)]
-    if still:
-        print("[FAIL] these stack ports are still open: " + ", ".join(still))
-        print("They were not started by this pid file or did not close; stop the owning process yourself.")
+    still = []
+    for name, port in PORTS:
+        if port_open(port):
+            owner = port_owner(port)
+            still.append(f"{name}:{port}" + (f" (pid {owner})" if owner else ""))
+    if still or summary.get("failed"):
+        if still:
+            print("[FAIL] these stack ports are still open: " + ", ".join(still))
+            print("They were not started by this pid file or did not close; stop the owning process yourself.")
+        if summary.get("failed"):
+            print("[FAIL] some recorded processes were not stopped; their records were kept in " + str(PID_FILE))
         return 1
     try:
         PID_FILE.unlink()

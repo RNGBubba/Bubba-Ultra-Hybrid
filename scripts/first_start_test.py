@@ -93,6 +93,7 @@ ALL_OK = [
 def main():
     res = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "checks": {}, "details": {}}
     checks = res["checks"]
+    old_py_ok = None
 
     def ck(name, cond, detail=None):
         checks[name] = bool(cond)
@@ -213,7 +214,9 @@ def main():
                      and str(home / "models") in prompts[1]
                      and any("Download the BubbaAI model files" in p for p in prompts)
                      and downloads == []
-                     and state["answers"].get("download_models") == "no")
+                     and state["answers"].get("download_models") == "no"
+                     and any(f'download-bubba.cmd "{home / "models"}"' in m for m in messages)
+                     and any(f'bash download-bubba.sh "{(home / "models").as_posix()}"' in m for m in messages))
         ck("fresh_flow_asks_default_and_declined_download", ask_check,
            {"prompts": prompts, "downloads": downloads, "home": str(home),
             "inst": str(inst), "answer": state["answers"].get("download_models")})
@@ -306,6 +309,8 @@ def main():
                     {"id": "packages", "label": "Python packages", "ok": False,
                      "detail": "1 missing: demo", "auto": True, "packages": ["demo"]}]
 
+        old_py_ok = getattr(fs, "python_install_supported", None)
+        fs.python_install_supported = lambda: True
         inst6 = make_install(TEST_DIR, "req-install")
         installed = []
         fs.check_requirements = missing_row
@@ -328,6 +333,22 @@ def main():
            status9 == "start" and installed2 == []
            and st9["answers"].get("requirements_choice") == "leave"
            and any("Left for you to install" in m for m in messages9))
+        # 7b. Pass 142v: on Python newer than 3.14 the install prompt is off by default.
+        inst7b = make_install(TEST_DIR, "req-unsupported")
+        installed3 = []
+        fs.check_requirements = missing_row
+        fs.install_requirements = lambda install_root, data_root, pkgs: (installed3.append(list(pkgs)) or
+                                                                          {"status": "ok", "tail": ""})
+        fs.python_install_supported = lambda: False
+        status9b, prompts9b, messages9b = run_flow(inst7b, ["", "n", "y"])
+        st9b = json.loads((inst7b / "config" / "setup.json").read_text(encoding="utf-8"))
+        ck("requirements_unsupported_python_skips_prompt",
+           status9b == "start" and installed3 == []
+           and not any("Do you want to download and install the missing requirements now" in p for p in prompts9b)
+           and any("Python 3.12 to 3.14" in m for m in messages9b)
+           and st9b["answers"].get("requirements_choice") == "leave",
+           {"messages": messages9b})
+        fs.python_install_supported = lambda: True
 
         # 8. Restart-needed install saves progress; next run resumes at requirements.
         inst8 = make_install(TEST_DIR, "req-restart")
@@ -384,13 +405,19 @@ def main():
         status14, prompts14, messages14 = run_flow(inst11, ["", "n", "y", str(hf), str(ds), "y"])
         st14 = json.loads((inst11 / "config" / "setup.json").read_text(encoding="utf-8"))
         ftcfg = json.loads((inst11 / "config" / "finetune.json").read_text(encoding="utf-8"))
+        main_target = (ftcfg.get("targets") or {}).get("main_4b") or {}
+        hf_targets = [t for t in (ftcfg.get("targets") or {}).values()
+                      if isinstance(t, dict) and str(t.get("base_hf") or "").startswith(hf.resolve().as_posix() + "/")]
         ck("fine_tuner_folders_asked_and_created",
            status14 == "start" and hf.is_dir() and ds.is_dir()
            and st14["answers"].get("hf_base_folder") == hf.resolve().as_posix()
            and st14["answers"].get("datasets_folder") == ds.resolve().as_posix()
            and ftcfg.get("datasets_subdir") == ds.resolve().as_posix()
-           and ftcfg.get("models_dir") == (inst11 / "model" / "models").resolve().as_posix(),
-           {"prompts": prompts14})
+           and ftcfg.get("hf_base_root") == hf.resolve().as_posix()
+           and ftcfg.get("models_dir") == (inst11 / "model" / "models").resolve().as_posix()
+           and str(main_target.get("base_hf") or "").startswith(hf.resolve().as_posix() + "/")
+           and len(hf_targets) >= 2 and (hf / "Qwen3.5-4B").is_dir(),
+           {"prompts": prompts14, "hf_targets": len(hf_targets), "main_base": main_target.get("base_hf")})
 
         # 11. Actual requirements reader and no copied model URLs/list in first_start.
         src = (ROOT / "scripts" / "first_start.py").read_text(encoding="utf-8")
@@ -458,6 +485,13 @@ def main():
     finally:
         fs.ports_in_use = saved_ports
         fs.check_requirements = saved_check
+        if old_py_ok is None:
+            try:
+                del fs.python_install_supported
+            except Exception:
+                pass
+        else:
+            fs.python_install_supported = old_py_ok
         fs.install_requirements = saved_install
         fs.call_download_script = saved_download
         fs.requirement_packages = saved_packages

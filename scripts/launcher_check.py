@@ -247,7 +247,7 @@ def main():
            and web_entry[2] == ["--config", str(ROOT / "config" / "website.json")]
            and web_entry[3] == 8089 and web_entry[4] == "bubba-website", {"entry": web_entry[:4] if web_entry else None})
         ssrc = (ROOT / "scripts" / "stop_bubba.py").read_text(encoding="utf-8")
-        ck("stop_script_waits_for_clean_close", "seconds=15.0" in ssrc and "seconds=12.0" in ssrc)
+        ck("stop_script_waits_for_clean_close", "seconds=40.0" in ssrc and "seconds=12.0" in ssrc)
         help_run = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "start_bubba.py"), "--help"],
                                   capture_output=True, text=True, timeout=30)
         ck("start_script_has_no_browser_option", help_run.returncode == 0 and "--no-browser" in (help_run.stdout or ""),

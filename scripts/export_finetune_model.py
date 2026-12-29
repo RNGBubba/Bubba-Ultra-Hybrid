@@ -39,6 +39,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def configured_models_dir(root=None):
+    """models_dir from config/finetune.json, resolved against root (default root/models)."""
+    root = Path(root or ROOT)
+    try:
+        cfg = json.loads((root / "config" / "finetune.json").read_text(encoding="utf-8"))
+        val = str(cfg.get("models_dir") or "").strip() if isinstance(cfg, dict) else ""
+    except Exception:
+        val = ""
+    if not val:
+        return root / "models"
+    p = Path(val)
+    return p if p.is_absolute() else root / p
+
+
 def now_iso():
     return datetime.now().isoformat(timespec="seconds")
 
@@ -51,7 +65,7 @@ def parse_args(argv=None):
     ap.add_argument("--merged-dir", default=str(ROOT / "training" / "merged"),
                     help="folder for the merged bf16 model")
     ap.add_argument("--gguf-dir", default=str(ROOT / "training" / "gguf"), help="folder for GGUF outputs")
-    ap.add_argument("--models-dir", default=str(ROOT / "models"), help="models folder the website scans")
+    ap.add_argument("--models-dir", default=str(configured_models_dir()), help="models folder the website scans")
     ap.add_argument("--converter-dir", default=str(ROOT / "training" / "llama.cpp"),
                     help="folder that holds convert_hf_to_gguf.py for the llama.cpp build")
     ap.add_argument("--quantize-exe", default=str(ROOT / "tools" / "llama.cpp" / "b13435" / "llama-quantize.exe"),

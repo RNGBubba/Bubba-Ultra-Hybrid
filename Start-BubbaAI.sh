@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
-# Start BubbaAI on Linux or macOS. The first run asks a few plain setup
+# Start BubbaAI from Git Bash on Windows. BubbaAI start needs Windows 10 or 11;
+# other systems stop with a plain message. The first run asks a few plain setup
 # questions, then starts the stack. Later runs go straight to the start.
 set -u
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    echo "BubbaAI start needs Windows 10 or 11. On Windows use Start-BubbaAI.cmd (or Git Bash)."
+    echo "See START.md for the plain steps."
+    exit 1
+    ;;
+esac
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR" || exit 1
 PY=""

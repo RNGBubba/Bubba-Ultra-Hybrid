@@ -40,7 +40,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import service_guard as sg  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-FORBIDDEN_PORTS = frozenset({8080, 8081, 8082, 8083, 8084, 8085, 8086, 8087, 8088, 8089})
+_FREEDIVE_OWN_PORTS = {sg.DEFAULT_PORTS["freedive"], sg.PORTS["freedive"]}
+FORBIDDEN_PORTS = frozenset((set(sg.DEFAULT_PORTS.values()) | set(sg.PORTS.values())) - _FREEDIVE_OWN_PORTS)
 TOKEN_HEADER = "X-Bubba-Token"
 
 TOOL_SCHEMAS = [

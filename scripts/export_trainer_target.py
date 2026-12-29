@@ -157,6 +157,19 @@ def memory_loader(root, kind):
     }
 
 
+def configured_models_dir(root, cfg=None):
+    """models_dir from config/finetune.json, resolved against root (default root/models)."""
+    root = Path(root)
+    cfg = cfg if isinstance(cfg, dict) else (read_json(root / "config" / "finetune.json", {}) or {})
+    val = str(cfg.get("models_dir") or "").strip()
+    if not val:
+        return root / "models"
+    p = Path(val)
+    if not p.is_absolute():
+        p = root / p
+    return p
+
+
 def build_plan(run_dir, cfg, name=None, root=None):
     root = Path(root or ROOT)
     run_dir = Path(run_dir)
@@ -181,7 +194,7 @@ def build_plan(run_dir, cfg, name=None, root=None):
     bf16_gguf = gguf_dir / f"{new_name}-BF16.gguf"
     quant_name = f"{new_name}-{quant}"
     quant_gguf = gguf_dir / f"{quant_name}.gguf"
-    models_dir = root / "models"
+    models_dir = configured_models_dir(root, cfg)
 
     plan = {
         "format": "bubba-export-plan-v2",

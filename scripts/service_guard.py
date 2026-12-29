@@ -46,20 +46,50 @@ DRAIN_CAP = 1024 * 1024
 DRAIN_LINGER_SECONDS = 5.0
 DRAIN_LINGER_MAX_BYTES = 16 * 1024 * 1024
 
-PORTS = {
-    "llama_swap": 8080,
-    "model_4b": 8081,
-    "slot": 8082,
-    "ornith": 8083,
-    "memory": 8084,
-    "memory_embed": 8085,
-    "memory_rerank": 8086,
-    "jspace": 8087,
-    "graph": 8088,
-    "website": 8089,
-    "freedive": 8090,
+DEFAULT_PORT_BASE = 8080
+PORT_OFFSETS = {
+    "llama_swap": 0,
+    "model_4b": 1,
+    "slot": 2,
+    "ornith": 3,
+    "memory": 4,
+    "memory_embed": 5,
+    "memory_rerank": 6,
+    "jspace": 7,
+    "graph": 8,
+    "website": 9,
+    "freedive": 10,
 }
+
+
+def _read_port_base():
+    """Read BUBBA_PORT_BASE (default 8080) so one copy can run on other ports."""
+    raw = os.environ.get("BUBBA_PORT_BASE", "").strip()
+    if not raw:
+        return DEFAULT_PORT_BASE
+    try:
+        base = int(raw)
+    except Exception:
+        raise SystemExit(f"BUBBA_PORT_BASE must be a whole number, got {raw!r}")
+    if base < 1024 or base + max(PORT_OFFSETS.values()) > 65535:
+        raise SystemExit(f"BUBBA_PORT_BASE must be 1024 to {65535 - max(PORT_OFFSETS.values())}, got {base}")
+    return base
+
+
+PORT_BASE = _read_port_base()
+PORT_BASE_ACTIVE = PORT_BASE != DEFAULT_PORT_BASE
+DEFAULT_PORTS = {k: DEFAULT_PORT_BASE + off for k, off in PORT_OFFSETS.items()}
+PORTS = {k: PORT_BASE + off for k, off in PORT_OFFSETS.items()}
 FIXED_PORTS = frozenset(PORTS.values())
+
+
+def port_ok(key, configured):
+    """True when a config port matches the map, or the shipped port while a base is set."""
+    try:
+        configured = int(configured)
+    except Exception:
+        return False
+    return configured == PORTS[key] or (PORT_BASE_ACTIVE and configured == DEFAULT_PORTS[key])
 SERVICE_PORTS = {"memory": PORTS["memory"], "jspace": PORTS["jspace"],
                  "graph": PORTS["graph"], "website": PORTS["website"],
                  "freedive": PORTS["freedive"]}

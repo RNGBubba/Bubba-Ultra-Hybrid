@@ -771,9 +771,14 @@ def default_exporter(root, run_dir):
             plan = {}
         name = (Path(str(plan.get("files_planned", [{}])[-1].get("path") or "model"))).stem
         name = name.replace("-Q4_K_M", "").replace("-Q8_0", "")
+        mdir = str(cfg.get("models_dir") or "models")
+        mpath = Path(mdir)
+        if not mpath.is_absolute():
+            mpath = root / mpath
         cmd = [str(py), "-B", str(script), "--base", str(run.get("base_hf") or ""),
                "--adapter", str(Path(str(run.get("checkpoints_dir") or "")) / "adapter_final"),
                "--name", name, "--quant", "Q4_K_M",
+               "--models-dir", str(mpath),
                "--converter-dir", str(root / "training" / "llama.cpp"),
                "--quantize-exe", str(root / "tools" / "llama.cpp" / "b13435" / "llama-quantize.exe"),
                "--python", str(py)]

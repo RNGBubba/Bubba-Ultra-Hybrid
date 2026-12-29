@@ -204,6 +204,31 @@ def normalize_folder(value, install_root):
         p = (Path(install_root) / p).resolve()
     if p.exists() and not p.is_dir():
         raise SetupError(f"That path is a file, not a folder: {p}")
+    resolved = p.resolve()
+    if resolved.parent == resolved:
+        raise SetupError("Pick a folder inside a drive, not the drive root itself.")
+    try:
+        home = Path.home().resolve()
+    except Exception:
+        home = None
+    if home is not None and resolved == home:
+        raise SetupError("Pick a folder inside your user folder, not the user folder itself.")
+    if os.name == "nt":
+        low = os.path.normcase(str(resolved))
+        drive = os.path.splitdrive(low)[0]
+        if low in (drive + "\\", drive):
+            raise SetupError("Pick a folder inside a drive, not the drive root itself.")
+        blocked = [os.path.normcase(str(Path(drive + "\\" + name).resolve()))
+                   for name in ("Windows", "Program Files", "Program Files (x86)", "ProgramData")]
+        blocked += [os.path.normcase(str(Path(drive + "\\Users").resolve()))]
+        if home is not None:
+            blocked.append(os.path.normcase(str(home)))
+        for b in blocked:
+            if low == b or (low.startswith(b + "\\") and b != os.path.normcase(str(home))
+                            and not b.endswith(os.path.normcase("\\users"))):
+                raise SetupError(f"That is a system or user-profile folder, not a data folder: {resolved}")
+        if home is not None and low == os.path.normcase(str(home)):
+            raise SetupError("Pick a folder inside your user folder, not the user folder itself.")
     return p
 
 
@@ -427,14 +452,17 @@ def call_download_script(install_root, target, launcher=None):
         cmd = [bash, str(script), str(target)]
         env = dict(os.environ)
         env.setdefault("BUBBA_LAUNCHER", "sh")
+        shown = " ".join(cmd)
     else:
         script = root / "download-bubba.cmd"
         if not script.is_file():
             say(f"[FAIL] download script not found: {script}")
             return 1
-        cmd = ["cmd", "/c", str(script), str(target)]
+        # cmd /c splits a list of arguments at spaces, so pass one quoted line.
+        cmd = f'cmd /c ""{script}" "{target}""'
         env = None
-    say("Calling the download script: " + " ".join(cmd))
+        shown = cmd
+    say("Calling the download script: " + shown)
     try:
         proc = subprocess.run(cmd, cwd=str(root), env=env)
         return int(proc.returncode)
@@ -615,6 +643,29 @@ def update_configs(install_root, config_dir, data_root, answers=None, backup=Tru
         ds = answers.get("datasets_folder")
         if ds:
             finetune["datasets_subdir"] = _as_posix(Path(ds).resolve())
+        hf = answers.get("hf_base_folder") if answers.get("fine_tune_setup") else None
+        if hf:
+            hf_root = Path(hf).resolve()
+            hf_root.mkdir(parents=True, exist_ok=True)
+            finetune["hf_base_root"] = _as_posix(hf_root)
+            targets = finetune.get("targets")
+            if isinstance(targets, dict):
+                for tcfg in targets.values():
+                    if not isinstance(tcfg, dict):
+                        continue
+                    rel = str(tcfg.get("base_hf") or "").strip()
+                    if not rel:
+                        continue
+                    rel_p = Path(rel)
+                    if rel_p.is_absolute():
+                        sub = rel_p.name
+                    elif rel_p.parts[:2] == ("training", "base") and len(rel_p.parts) > 2:
+                        sub = Path(*rel_p.parts[2:])
+                    else:
+                        sub = rel_p
+                    dest = hf_root / sub
+                    dest.mkdir(parents=True, exist_ok=True)
+                    tcfg["base_hf"] = _as_posix(dest)
         _write_cfg(config_dir, "finetune.json", finetune)
 
     gen_note = ""
@@ -652,6 +703,11 @@ def _print_folder_summary(home):
     say(f"Folder chosen: {home}")
     say("  Every writable BubbaAI folder goes inside it: models, logs, data, memory, jspace, graph, backups and temp.")
     say("  The shipped tools, website and vault folders stay where they were shipped.")
+
+
+def python_install_supported():
+    """True on Python 3.12 to 3.14, where the pinned requirements can install."""
+    return (3, 12) <= tuple(sys.version_info[:2]) < (3, 15)
 
 
 def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
@@ -739,10 +795,23 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
                 say("Continuing the saved choice: install the missing requirements now.")
                 install_now = True
             else:
-                install_now = ask_yes_no(
-                    "Do you want to download and install the missing requirements now "
-                    "(the optional Python packages for the Fine-tuner and benchmarks), "
-                    "or leave them for you to install later? (y = install now, n = leave to me)", True)
+                py_supported = python_install_supported()
+                auto_pkgs_now = []
+                for r in missing:
+                    if r.get("auto"):
+                        auto_pkgs_now.extend(r.get("packages") or [])
+                if auto_pkgs_now and not py_supported:
+                    ver_now = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+                    say(f"The optional Python packages are pinned for Python 3.12 to 3.14. "
+                        f"This PC has Python {ver_now}, so the automatic install is off; install them "
+                        f"later with Python 3.12 to 3.14: python -m pip install -r requirements.txt")
+                    install_now = False
+                else:
+                    install_now = ask_yes_no(
+                        "Do you want to download and install the missing requirements now "
+                        "(the optional Python packages for the Fine-tuner and benchmarks), "
+                        "or leave them for you to install later? (y = install now, n = leave to me)",
+                        bool(py_supported))
                 state["answers"]["requirements_choice"] = "install" if install_now else "leave"
                 state["step"] = "requirements"
                 save_state(setup_file, state)
@@ -821,8 +890,10 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
                 return 1
             say("Model download finished.")
         else:
-            say("Model download skipped. Run download-bubba.cmd or download-bubba.sh later, "
-                "then Start again.")
+            target = home / "models"
+            say("Model download skipped. Run one of these later, then Start again:")
+            say(f'  download-bubba.cmd "{target}"')
+            say(f'  bash download-bubba.sh "{target.as_posix()}"')
         if "models" not in state["completed"]:
             state["completed"].append("models")
         state["step"] = "extras"
@@ -970,9 +1041,16 @@ def main(argv=None):
     ap.add_argument("--first-start", "--setup", action="store_true", help="ask the setup questions again")
     ap.add_argument("--models-dir", help="folder for all BubbaAI data folders (models, logs, data)")
     args = ap.parse_args(argv)
-    status, ran = run_if_needed([a for a in (argv or []) if a], install_root=None)
+    import start_bubba as _stb  # noqa: E402
+    lock_path = _stb.start_lock_path()
+    if not _stb.acquire_start_lock(lock_path):
+        return 1
+    try:
+        status, ran = run_if_needed([a for a in (argv or []) if a], install_root=None)
+    finally:
+        _stb.release_start_lock(lock_path)
     if status is None:
-        return 1 if ran else 0
+        return 0
     return int(status)
 
 

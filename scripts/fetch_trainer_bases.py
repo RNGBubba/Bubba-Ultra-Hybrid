@@ -92,11 +92,19 @@ def repo_of(base_url):
     return parts[0] + "/" + parts[1]
 
 
-def download_one(repo, revision, rel, dest, expected_size, log):
+def download_one(repo, revision, rel, dest, expected_size, log, expected_sha=None):
     url = FILE_URL.format(repo=repo, rev=revision, path=rel)
     part = str(dest) + ".part"
     if os.path.isfile(dest) and os.path.getsize(dest) == expected_size:
-        return "kept"
+        if not expected_sha:
+            return "kept"
+        if sha256_file(dest) == expected_sha:
+            return "kept"
+        log.write(f"  existing file {rel} matches size but not sha256; removing and downloading again")
+        try:
+            os.remove(dest)
+        except OSError as e:
+            raise RuntimeError(f"existing file {rel} has a bad hash and could not be removed: {e}")
     existing = os.path.getsize(part) if os.path.isfile(part) else 0
     if existing > expected_size:
         os.remove(part)
@@ -128,6 +136,14 @@ def download_one(repo, revision, rel, dest, expected_size, log):
     size = os.path.getsize(part)
     if size != expected_size:
         raise RuntimeError(f"size mismatch for {rel}: got {size} bytes, expected {expected_size} (part kept for resume)")
+    if expected_sha:
+        got_sha = sha256_file(part)
+        if got_sha != expected_sha:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            raise RuntimeError(f"sha256 mismatch for {rel}: got {got_sha}, expected {expected_sha}; bad file removed")
     os.replace(part, dest)
     return "resumed" if already else "downloaded"
 
@@ -145,7 +161,14 @@ def check_target(cfg, target_id, root, check_only, log):
         raise RuntimeError(f"target {target_id}: no base_hf folder in config/finetune.json")
     base_dir = Path(base_rel)
     if not base_dir.is_absolute():
-        base_dir = Path(root) / base_dir
+        hf_root = str(cfg.get("hf_base_root") or "").strip()
+        if hf_root:
+            hr = Path(hf_root)
+            if not hr.is_absolute():
+                hr = Path(root) / hr
+            base_dir = hr / base_dir
+        else:
+            base_dir = Path(root) / base_dir
     base_dir = base_dir.resolve()
     log.write(f"target {target_id}: repo={repo} dir={base_dir}")
     if check_only:
@@ -168,13 +191,12 @@ def check_target(cfg, target_id, root, check_only, log):
         log.write(f"target {target_id}: check {'PASS' if ok else 'FAIL'} files={len(files)} missing={missing} bad={bad}")
         return {"ok": ok, "manifest": manifest, "missing": missing, "bad": bad}
 
+    base_dir.mkdir(parents=True, exist_ok=True)
     meta = fetch_json(API.format(repo=repo))
     revision = str(meta.get("sha") or "").strip()
     siblings = meta.get("siblings") or []
     if not revision or not siblings:
         raise RuntimeError(f"target {target_id}: Hugging Face API returned no revision or files for {repo}")
-    if not base_dir.is_dir():
-        raise RuntimeError(f"target {target_id}: base folder does not exist: {base_dir}")
     log.write(f"target {target_id}: revision={revision} files={len(siblings)}")
     records, all_sizes, all_hashes = [], True, True
     for entry in siblings:
@@ -188,7 +210,7 @@ def check_target(cfg, target_id, root, check_only, log):
         dest = base_dir / rel_name
         dest.parent.mkdir(parents=True, exist_ok=True)
         before = time.perf_counter()
-        action = download_one(repo, revision, rel_name, str(dest), expected_size, log)
+        action = download_one(repo, revision, rel_name, str(dest), expected_size, log, expected_sha=expected_sha)
         got_size = dest.stat().st_size
         got_sha = sha256_file(dest)
         size_ok = got_size == expected_size

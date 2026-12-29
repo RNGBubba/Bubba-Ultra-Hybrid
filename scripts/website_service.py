@@ -154,6 +154,24 @@ GRAPH_CONFIG = bp.CONFIG / "graph.json"
 TOOL_KEYS = ("memory", "jspace", "graph")
 SERVICE_LABEL = {"memory": "memory service", "jspace": "J-Space service", "graph": "graph service",
                  "freedive": "FreeDive computer-use helper"}
+def port_base_upstreams(upstreams):
+    """Return website upstream URLs on the BUBBA_PORT_BASE ports when it is set."""
+    if not sg.PORT_BASE_ACTIVE or not isinstance(upstreams, dict):
+        return dict(upstreams or {})
+    out = {}
+    for key, want_port in UPSTREAM_PORTS.items():
+        raw = str(upstreams.get(key) or "").strip().rstrip("/")
+        try:
+            up_port = urlsplit(raw).port
+        except Exception:
+            up_port = None
+        if up_port == sg.DEFAULT_PORTS.get(key):
+            out[key] = f"http://127.0.0.1:{want_port}"
+        else:
+            out[key] = raw
+    return out
+
+
 UPSTREAM_PORTS = {"llama_swap": sg.PORTS["llama_swap"], "memory": sg.PORTS["memory"],
                   "jspace": sg.PORTS["jspace"], "graph": sg.PORTS["graph"]}
 
@@ -946,8 +964,12 @@ class FrontDoor:
         self.port = int(port if port is not None else sg.PORTS["llama_swap"])
         self.swap_bin = Path(swap_bin) if swap_bin is not None else (
             self.root / "tools" / "llama-swap" / "v284" / "llama-swap.exe")
-        self.config_path = Path(config_path) if config_path is not None else (
-            self.root / "config" / "llama-swap.yaml")
+        if config_path is not None:
+            self.config_path = Path(config_path)
+        elif sg.PORT_BASE_ACTIVE:
+            self.config_path = self.root / "config" / "llama-swap.portbase.yaml"
+        else:
+            self.config_path = self.root / "config" / "llama-swap.yaml"
         self.pid_file = Path(pid_file) if pid_file is not None else (
             self.root / "logs" / "bubba-pids.json")
         self.log_path = Path(log_path) if log_path is not None else (
@@ -1581,7 +1603,7 @@ class SiteCloser:
             return step
         for item in res.get("stopped", []):
             step["closed"].append(f"memory worker (pid {item.get('pid')}, port {item.get('port')}) closed")
-        for item in res.get("refused", []):
+        for item in (res.get("refused", []) + res.get("failed", [])):
             step["refused"].append({
                 "name": f"memory worker (pid {item.get('pid')}, port {item.get('port')})",
                 "why": item.get("why") or "refused",
@@ -1958,7 +1980,10 @@ class WebsiteService:
             raise SystemExit("website.json must hold a 'service' object")
         self.svc = dict(svc)
         self.host = str(host or svc.get("host") or "127.0.0.1")
-        self.port = int(port or svc.get("port") or sg.WEBSITE_PORT)
+        cfg_port = int(svc.get("port") or sg.WEBSITE_PORT)
+        if sg.PORT_BASE_ACTIVE and cfg_port == sg.DEFAULT_PORTS["website"]:
+            cfg_port = sg.PORTS["website"]
+        self.port = int(port if port is not None else cfg_port)
         if self.host != "127.0.0.1":
             raise SystemExit(f"website host must be 127.0.0.1 (local only), got {self.host!r}")
         if not (1 <= self.port <= 65535):
@@ -1968,7 +1993,12 @@ class WebsiteService:
             svc.get("prompts_file") or None)
         self.coding_system_prompt = load_coding_prompt(svc.get("prompts_file") or None)
         self.root, self.dirs, self.raw_paths = bp.load_paths()
-        self.swap_config = Path(swap_config) if swap_config is not None else (self.root / "config" / "llama-swap.yaml")
+        if swap_config is not None:
+            self.swap_config = Path(swap_config)
+        elif sg.PORT_BASE_ACTIVE:
+            self.swap_config = self.root / "config" / "llama-swap.portbase.yaml"
+        else:
+            self.swap_config = self.root / "config" / "llama-swap.yaml"
         self.paths_file = bp.PATHS_FILE
         self.static_dir = Path(static_dir) if static_dir else bp.resolve_value(
             svc.get("static_dir") or "website", self.root)
@@ -2008,10 +2038,12 @@ class WebsiteService:
                 up_port = u.port
             except Exception:
                 raise SystemExit(f"website upstream {key!r} must be http://127.0.0.1:{want_port}, got {url!r}")
-            if (u.scheme != "http" or u.hostname != "127.0.0.1" or up_port != want_port
+            ok_port = up_port == want_port or (sg.PORT_BASE_ACTIVE and up_port == sg.DEFAULT_PORTS[key])
+            if (u.scheme != "http" or u.hostname != "127.0.0.1" or not ok_port
                     or u.path or u.query or u.fragment or u.username is not None or u.password is not None):
                 raise SystemExit(f"website upstream {key!r} must be http://127.0.0.1:{want_port}, got {url!r}")
             self.upstreams[key] = url
+        self.upstreams = port_base_upstreams(self.upstreams)
         self.chat_models = list(raw.get("chat_models") or [])
         if not self.chat_models or not all(isinstance(x, str) and x.strip() for x in self.chat_models):
             raise SystemExit("website.json chat_models must be a non-empty list of model IDs")
@@ -2120,7 +2152,7 @@ class WebsiteService:
         self._key_lock = threading.Lock()
         self.front_door = FrontDoor(self.root, port=front_door_port, finetune=self.finetune,
                                     pid_file=pid_file,
-                                    config_path=self.swap_config if swap_config is not None else None,
+                                    config_path=self.swap_config,
                                     data_dir=self.data_dir)
         self.benchmarks = bm.BenchmarkService(
             self.root, self.data_dir, self.upstreams, self.chat_models,
@@ -6843,8 +6875,9 @@ class WebsiteService:
 
     # ---------- coding chat (pass 99) ----------
 
-    # Pass 100a: "our own stack endpoint" means loopback on the stack llama-swap port (8080).
-    own_stack_ports = frozenset({8080})
+    # Pass 100a: "our own stack endpoint" means loopback on the stack llama-swap port.
+    own_stack_ports = frozenset({sg.PORTS["llama_swap"], sg.DEFAULT_PORTS["llama_swap"]}
+                                if sg.PORT_BASE_ACTIVE else {sg.PORTS["llama_swap"]})
 
     def _coding_chat_path(self, pid, chat_id=None):
         # Pass 102: mission chats live in their own store and never touch the user's chat file.

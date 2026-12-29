@@ -283,12 +283,25 @@ def bounded_int(req, key, default, lo=1, hi=50):
     return max(lo, min(hi, int(raw)))
 
 
+def apply_port_base(svc, models):
+    """Move this service and its child model ports when BUBBA_PORT_BASE is set."""
+    if not sg.PORT_BASE_ACTIVE:
+        return svc, models
+    svc["port"] = sg.SERVICE_PORTS["memory"]
+    for key, pkey in (("embed", "memory_embed"), ("rerank", "memory_rerank")):
+        if isinstance(models.get(key), dict):
+            models[key]["port"] = sg.PORTS[pkey]
+    return svc, models
+
+
 class MemoryManager:
     def __init__(self, config_path, service_log=None, host=None, port=None):
         self.config_path = Path(config_path)
         self.cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
         self.svc = dict(self.cfg["service"])
         self.models = self.cfg["models"]
+        # Pass 142v: BUBBA_PORT_BASE shifts this service and its child model ports.
+        apply_port_base(self.svc, self.models)
         if host is not None:
             self.svc["host"] = host
         if port is not None:

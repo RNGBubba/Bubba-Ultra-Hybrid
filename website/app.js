@@ -5678,7 +5678,21 @@ function ftTargets() {
 
 function ftTarget() {
   const id = $('#ft-target') ? $('#ft-target').value : 'main_4b';
-  return ftTargets().find(t => t.id === id) || { id: 'main_4b', title: 'Main model (Bubba 4B)', base_present: true, can_start: true, dataset_format: 'text', export: {} };
+  return ftTargets().find(t => t.id === id) || { id: 'main_4b', title: 'Main model (Bubba 4B)', base_present: true, can_start: true, can_start_dry_run: true, can_start_local: true, dataset_format: 'text', export: {} };
+}
+
+function ftEngineId() {
+  return $('#ft-engine') && $('#ft-engine').value ? $('#ft-engine').value : 'dry_run';
+}
+
+function ftTargetEnabled(t, engId) {
+  const isLocal = engId === 'local';
+  if (isLocal) {
+    if (typeof t.can_start_local === 'boolean') return t.can_start_local;
+    return Boolean(t.can_start && t.base_present);
+  }
+  if (typeof t.can_start_dry_run === 'boolean') return t.can_start_dry_run;
+  return Boolean(t.can_start);
 }
 
 function populateFtTargets(data) {
@@ -5692,7 +5706,9 @@ function populateFtTargets(data) {
     return;
   }
   for (const t of targets) {
-    const suffix = !t.base_present ? ' — weights not downloaded yet' : (t.can_start ? '' : ' — ' + t.status);
+    const suffix = t.can_start_dry_run === false
+      ? ' — dry run off: ' + ((t.blockers && t.blockers.length) ? t.blockers.join('; ') : (t.status || 'blocked'))
+      : (!t.base_present ? ' — dry run ready; local weights not downloaded yet' : (t.can_start ? '' : ' — ' + t.status));
     sel.append(el('option', { value: t.id }, t.title + suffix));
   }
   if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
@@ -5731,11 +5747,20 @@ function renderFtTargetInfo() {
   if (baseField) baseField.hidden = !isMain;
   const btn = $('#ft-start');
   const note = $('#ft-start-note');
-  if (btn) btn.disabled = !t.can_start;
+  const engId = ftEngineId();
+  const isLocal = engId === 'local';
+  const enabled = ftTargetEnabled(t, engId);
+  if (btn) btn.disabled = !enabled;
   if (note) {
-    if (!t.base_present) note.textContent = `Weights not downloaded yet: ${t.title} cannot start. Download ${t.base_download_gb || '?'} GB (config source listing, not measured here) into ${t.base_hf || 'training/base'}.`;
-    else if (!t.can_start) note.textContent = `${t.title} is off: ${t.status}. ${(t.blockers && t.blockers.length) ? t.blockers.join('; ') + '. ' : ''}Install or fix that first, then reload.`;
-    else note.textContent = 'Only you start runs from this button. Dry run loads no model; the local trainer needs the GPU and a trainer command in config/finetune.json.';
+    if (isLocal) {
+      if (!t.base_present) note.textContent = `Local trainer cannot start: weights not downloaded yet. Download ${t.base_download_gb || '?'} GB (config source listing, not measured here) into ${t.base_hf || 'training/base'}.`;
+      else if (!enabled) note.textContent = `${t.title} local trainer is off: ${t.status}. ${(t.blockers && t.blockers.length) ? t.blockers.join('; ') + '. ' : ''}Install or fix that first, then reload.`;
+      else note.textContent = 'Local trainer: needs the GPU, base weights on disk and a trainer command in config/finetune.json. Only you start runs from this button.';
+    } else if (!enabled) {
+      note.textContent = `${t.title} dry run is off: ${t.status}. ${(t.blockers && t.blockers.length) ? t.blockers.join('; ') + '. ' : ''}Install or fix that first, then reload.`;
+    } else {
+      note.textContent = 'Dry run: needs no model file, no base weights and no GPU. It loads no model and writes text checkpoints. It still needs a dataset.';
+    }
   }
   if (!card) return;
   card.hidden = false;
@@ -5773,17 +5798,16 @@ function renderFtTargetInfo() {
 }
 
 function updateFtEngineNote() {
-  const engId = $('#ft-engine') ? $('#ft-engine').value : 'dry_run';
+  const engId = ftEngineId();
   const engine = ((state.ftOptions && state.ftOptions.engines) || []).find(e => e.id === engId) || {};
   const note = $('#ft-engine-note');
-  if (note) note.textContent = engine.note || '';
-  const startNote = $('#ft-start-note');
-  if (startNote) {
-    startNote.textContent = engId === 'local'
-      ? 'Local trainer: needs the GPU. The command comes from config/finetune.json.'
-      : 'Dry run: no model load, no GPU work. Text checkpoints only.';
+  if (note) {
+    note.textContent = engine.note || (engId === 'local'
+      ? 'Local trainer: needs the GPU, base weights on disk and the trainer command in config/finetune.json.'
+      : 'Dry run: needs no model file, no base weights and no GPU. Loads no model; writes text checkpoints.');
   }
   ftToggleRam();
+  renderFtTargetInfo();
 }
 
 function ftToggleRam() {
@@ -5863,14 +5887,15 @@ async function startFtRun(ev) {
   const isMain = target.id === 'main_4b';
   const model = ftModelValue();
   const dataset = ftDatasetValue();
-  if (!target.can_start) { showToast(`${target.title} cannot start: ${target.status}.`, true); return; }
-  if (isMain && !model) { showToast('Pick a base model or type a .gguf path first.', true); return; }
+  const engId = ftEngineId();
+  if (!ftTargetEnabled(target, engId)) { showToast(`${target.title} cannot start: ${target.status}.`, true); return; }
+  if (isMain && engId === 'local' && !model) { showToast('Pick a base model or type a .gguf path first (the local trainer needs a .gguf file; the dry run does not).', true); return; }
   if (!dataset) { showToast('Pick a dataset or type a dataset path first.', true); return; }
   const body = {
     target: target.id,
     name: $('#ft-name') ? $('#ft-name').value.trim() : '',
-    model: isMain ? model : (target.base_hf || ''), dataset,
-    engine: $('#ft-engine') ? $('#ft-engine').value : 'dry_run',
+    model: isMain ? (engId === 'local' ? model : (model || `${target.title} (dry run)`)) : (target.base_hf || ''), dataset,
+    engine: engId,
     auto_merge: $('#ft-auto-merge') ? !!$('#ft-auto-merge').checked : true,
     context: Number($('#ft-context') ? $('#ft-context').value : 4096),
     output_dir: $('#ft-output') ? $('#ft-output').value.trim() : '',
@@ -5901,7 +5926,7 @@ async function startFtRun(ev) {
   } catch (e) {
     showToast(e.message || 'Could not start the run', true);
   } finally {
-    btn.disabled = !ftTarget().can_start;
+    btn.disabled = !ftTargetEnabled(ftTarget(), ftEngineId());
     btn.textContent = 'Start run';
   }
 }
@@ -9454,7 +9479,7 @@ function bindEvents() {
   const ftCtx = $('#ft-context');
   if (ftCtx) ftCtx.addEventListener('change', () => refreshFtSuggest(true));
   const ftEng = $('#ft-engine');
-  if (ftEng) ftEng.addEventListener('change', updateFtEngineNote);
+  if (ftEng) ftEng.addEventListener('change', () => { updateFtEngineNote(); renderFtTargetInfo(); });
   const ftDsSel = $('#ft-dataset');
   if (ftDsSel) ftDsSel.addEventListener('change', () => { if ($('#ft-dataset-path')) $('#ft-dataset-path').value = ''; });
   const ftDsSave = $('#ft-dataset-save');

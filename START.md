@@ -27,7 +27,7 @@ Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.
 
 The tool programs are included in `tools\` in this project package. The llama.cpp build is the **Windows CUDA 13.5 x64** build. The version and release archive hash values here come from the author's build logs (not shipped: `logs/phase1-download.log` 2026-12-17, `logs/phase1-engine-version.txt` and `logs/phase1-llama-swap-version.txt`).
 
-**Git LFS first:** the repo keeps the 54 DLLs in Git LFS (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store): 33 under `tools\llama.cpp\b13435\` and 21 under `tools\freedive\vendor\`. A GitHub-style ZIP download gives small pointer files, not the real DLLs; get the real files with `git clone` after `git lfs install`. A clone without Git LFS gets pointer files instead of those DLLs. If you cannot use Git LFS, download the two release archives from the links above and check that `tools\llama.cpp\b13435\cublasLt64_13.dll` is 499,102,832 bytes.
+**Git LFS first:** the repo keeps the 54 DLLs in Git LFS (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store): 33 under `tools\llama.cpp\b13435\` and 21 under `tools\freedive\vendor\`. A GitHub-style ZIP download gives small pointer files, not the real DLLs; get the real files with `git clone` after `git lfs install`. A clone without Git LFS gets pointer files instead of those DLLs. The 33 llama.cpp DLLs are required to start. The 21 FreeDive vendor DLLs are needed only while the optional FreeDive switch is on (off by default); get them with `git lfs pull`, and note there is no separate release archive for them. If you cannot use Git LFS, download the two llama.cpp release archives from the links below (and the llama-swap archive below) and check that `tools\llama.cpp\b13435\cublasLt64_13.dll` is 499,102,832 bytes.
 
 - **llama.cpp b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, CUDA 13.5 build) — included at `tools\llama.cpp\b13435\` (58 files, 846,131,318 bytes):
   - Release page: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
@@ -51,9 +51,9 @@ The 8 files are about 12.71 GB together (12,707,151,680 bytes; `models` folder, 
 Use one script to download all 8 files into one folder of your choice:
 
 - **Windows (from `cmd.exe`, no extra installs):** `download-bubba.cmd` (or `download-bubba.cmd D:\some\folder`)
-- **Linux or macOS (`bash` + `curl`):** `bash download-bubba.sh` (or `bash download-bubba.sh /some/folder`)
+- **Git Bash on Windows, or bash + curl on Linux/macOS (download only; start and stop need Windows 10 or 11):** `bash download-bubba.sh` (or `bash download-bubba.sh /some/folder`)
 
-The first start asks whether to run this script for your chosen folder (section 6); the startup script calls it and never copies its URLs or file list. The default folder is `models\` on Windows and `models/` on Linux/macOS, next to the script. The script checks free disk space first, resumes a partial `<file>.part`, skips a file that is already complete and matches its SHA-256, checks size and SHA-256 after each download, prints a final table (`OK` / `FAILED` / `SKIPPED`) with the total bytes, and exits nonzero if any file failed. Add `--dry-run` to check free space and existing files without the network; files still to fetch show `PENDING`.
+The first start asks whether to run this script for your chosen folder (section 6); the startup script calls it and never copies its URLs or file list. Run without a target folder, the script defaults to `models` next to the script; first start always passes your chosen `<data_root>\models` folder and prints the exact quoted command to use later. The script checks free disk space first, resumes a partial `<file>.part`, skips a file that is already complete and matches its SHA-256, checks size and SHA-256 after each download, prints a final table (`OK` / `FAILED` / `SKIPPED`) with the total bytes, and exits nonzero if any file failed. Add `--dry-run` to check free space and existing files without the network; files still to fetch show `PENDING`.
 
 The 8 files all have a public home on Hugging Face (checked 2026-12-21); no file needs a release asset, and all 8 sit in one list at the top of both scripts:
 
@@ -107,11 +107,11 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
 
 ## 6. First run
 
-1. Double-click **`Start-BubbaAI.cmd`** on Windows. (`Start-Bubba.cmd` is kept as the same start. `Start-BubbaAI.sh` and `Start-Bubba.sh` exist for Linux/macOS but are not tested; Windows is the supported platform.) On the first run with no setup file it asks in plain words:
+1. Double-click **`Start-BubbaAI.cmd`**. (`Start-Bubba.cmd` is kept as the same start. `Start-BubbaAI.sh` and `Start-Bubba.sh` are the same start from Git Bash on Windows; on Linux or macOS they exit with a plain Windows-only message. Windows 10 or 11 is the only supported platform.) On the first run with no setup file it asks in plain words:
    - **Folder:** where to keep models and data, default `model` beside the script. Enter takes the default; any local drive is allowed. Every BubbaAI folder (models, logs, data, memory, jspace, graph, backups, temp and the website data folders) is created inside it; the shipped `tools`, `website` and `vault` folders stay where they are. An existing `data_root` folder in `config/paths.json` is kept without asking; pass `--models-dir PATH` or `--first-start` to change it.
-   - **Requirements:** checks Python 3.12+, curl, the bundled tools, an NVIDIA GPU and the Python packages in `requirements.txt`. These packages are optional: the chat and local services work without them. If packages are missing it asks: install them now (`y`, into `<chosen>\python-packages`, then setup resumes by itself) or leave them for you to install later (`n`, with the plain pip command). The pinned CUDA torch wheel supports Python 3.12 to 3.14; on newer Python the install cannot finish, and first start says so plainly and continues, naming the pip command.
-   - **Models:** shows free space at the chosen folder, then asks whether to run the download script (`download-bubba.cmd` on Windows, `download-bubba.sh` on Linux) into `<chosen>\models`. Decline and it tells you to run it later.
-   - **Extra questions:** whether the Fine-tuner will be used (then the Hugging Face base folder and datasets folder, defaulted inside the chosen folder but you can pick any local folder), and a check of the fixed port set. If a port is busy it names the port and `pid N`, or `another program`: close it and press Enter to retry, or type `q` to pause with answers saved and continue on the next start.
+   - **Requirements:** checks Python 3.12+, curl, the bundled tools, an NVIDIA GPU and the Python packages in `requirements.txt`. These packages are optional: the chat and local services work without them. On Python 3.12 to 3.14, if packages are missing it asks: install them now (`y`, into `<chosen>\python-packages`, then setup resumes by itself) or leave them for you to install later (`n`, with the plain pip command). The pinned CUDA torch wheel supports Python 3.12 to 3.14; on newer Python the automatic install is off, first start says so plainly before any pip run and continues, naming the pip command.
+   - **Models:** shows free space at the chosen folder, then asks whether to run the download script (`download-bubba.cmd` on Windows, `download-bubba.sh` from bash) into `<chosen>\models`. Decline and it prints the exact quoted command and target for later: `download-bubba.cmd "<chosen>\models"` and `bash download-bubba.sh "<chosen>/models"`.
+   - **Extra questions:** whether the Fine-tuner will be used (then the Hugging Face base folder and datasets folder, defaulted inside the chosen folder but you can pick any local folder; the chosen Hugging Face folder is written into `config/finetune.json` and every target's `base_hf` folder is created under it), and a check of the fixed port set. If a port is busy it names the port and `pid N`, or `another program`: close it and press Enter to retry, or type `q` to pause with answers saved and continue on the next start.
    - **Write configs:** shows the config files it will update and asks for your yes first. It keeps a copy of old configs in `<chosen>\backups\setup-config-<stamp>`, writes the answers, runs the model config generator when model files are present, saves `config/setup.json`, then starts.
    It reads `config/paths.json` and starts the services in this order:
    - memory on `127.0.0.1:8084`
@@ -122,7 +122,7 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
    - llama-swap on `127.0.0.1:8080` (it loads a model only when a request asks for one)
    Later runs with `config/setup.json` done go straight to the start and ask nothing.
 2. After the website answers, `Start-BubbaAI.cmd` opens **http://127.0.0.1:8089** in your default browser. If no browser opens, open that address yourself. To skip the browser, run `Start-BubbaAI.cmd --no-browser` or set `BUBBA_NO_BROWSER=1`.
-3. To stop everything, double-click **`Stop-Bubba.cmd`** on Windows. (`Stop-Bubba.sh` exists for Linux/macOS but is not tested; the stop script uses Windows process tools.) It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
+3. To stop everything, double-click **`Stop-Bubba.cmd`**. (`Stop-Bubba.sh` is the same stop from Git Bash on Windows; on Linux or macOS it exits with a plain Windows-only message because the stop script uses Windows process tools.) It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
 
 Each service writes its stdout log to the `logs` folder as `bubba-*.stdout.log`; the launcher's own output stays on the console.
 
@@ -136,7 +136,7 @@ Each service writes its stdout log to the `logs` folder as `bubba-*.stdout.log`;
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_save -H "Content-Type: application/json" -d "{\"text\":\"The launch code is cedar-42.\",\"facts\":[\"The launch code is cedar-42.\"]}"`
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_search -H "Content-Type: application/json" -d "{\"query\":\"launch code\",\"k\":1}"`
    - The search reply must contain `cedar-42`.
-6. Double-click **`Stop-Bubba.cmd`** (`Stop-Bubba.sh` exists for Linux/macOS but is not tested; the stop script uses Windows process tools); it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8085, 8086, 8087, 8088, 8089 and 8090 are closed.
+6. Double-click **`Stop-Bubba.cmd`** (`Stop-Bubba.sh` is the same for Git Bash on Windows; other systems exit with a plain message); it stops the saved service processes and running jobs and checks that ports 8080, 8081, 8082, 8083, 8084, 8085, 8086, 8087, 8088, 8089 and 8090 are closed.
 
 ### Try the Coding tab (02 Coding)
 
@@ -163,9 +163,9 @@ python -B scripts/fetch_public_benchmarks.py --only gpqa_diamond,mmlu_pro,mmlu_r
 
 This writes the files under `benchmarks\data\`. The Fine-tuner page says plainly that the leak-check data is not downloaded yet and shows this command until the data is on disk; the Start run error names the same command. Run it in a terminal, then press **Start run** again. With no `--only`, the script fetches all public benchmark data, including LiveCodeBench. The 6 public-style sample files are not enough for the leak check.
 
-1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `<chosen>\data\website\finetune\runs\` after first start (the shipped default is `website\data\finetune\runs\` before first start).
+1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path; the dry run needs none of these), pick or paste a dataset, keep the engine on **Dry run** (the default; needs no model file, no base weights and no GPU), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `<chosen>\data\website\finetune\runs\` after first start (the shipped default is `website\data\finetune\runs\` before first start).
 2. Open **Settings > Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.
-3. Double-click **`Stop-Bubba.cmd`** (`Stop-Bubba.sh` exists for Linux/macOS but is not tested; the stop script uses Windows process tools) when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. The local trainer command is already set in `config\finetune.json`; real training is blocked by the missing `training\` files (see below), while the dry run needs no model or GPU.
+3. Double-click **`Stop-Bubba.cmd`** (`Stop-Bubba.sh` is the same for Git Bash on Windows; other systems exit with a plain message) when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. The local trainer command is already set in `config\finetune.json`; real training is blocked by the missing `training\` files (see below), while the dry run needs no model or GPU.
 
 ### Real training and export need `training/` (not in git)
 
@@ -175,6 +175,10 @@ The dry run needs no model and no GPU. Real training and export need files in `t
 - **llama.cpp converters:** no script copies them. Copy `convert_hf_to_gguf.py`, `convert_lora_to_gguf.py` and the `conversion\` folder from the llama.cpp b13435 source (release page in section 3) into `training\llama.cpp\`. Export needs those files there.
 - **Vision sample:** the 2-image sample under `training\data\vision-sample` is also not shipped; make your own folder with images and `captions.txt` (one line per image: file name, caption).
 - **Python packages:** install `requirements.txt` into Python 3.12 or newer (pins tested with Python 3.12; see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md)); set `trainingPython` in `config\finetune.json` if the trainer should use a different Python.
+
+## 7b. Run a copy beside another stack (port base)
+
+Set `BUBBA_PORT_BASE` before start and stop to move the whole fixed port set 8080 to 8090 by one offset (11 ports: llama-swap, 4B, slot, Ornith, memory, embed, rerank, J-Space, graph, website, FreeDive). For example, `set BUBBA_PORT_BASE=38080` on Windows moves llama-swap to 38080 and the website to 38089. Start, stop, first-start port checks and the Python services use that one map; a shifted runtime llama-swap config is written to the gitignored `config/llama-swap.portbase.yaml`. The value must be 1024 to 65525.
 
 ## 8. Change a setting and rebuild the llama-swap config
 
