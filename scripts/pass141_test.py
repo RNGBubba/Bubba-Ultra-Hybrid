@@ -407,12 +407,12 @@ def main():
         fold_at = form_html.find('id="chat-more"')
         fold_html = form_html[fold_at:]
         ck(checks, "chat_main_row_only_mode_model_reasoning_send",
-           all(x in main_html for x in ('id="chat-mode"', 'id="chat-model"', 'id="chat-reasoning"', 'id="chat-send"'))
+           all(x in main_html for x in ('id="chat-mode"', 'id="chat-model"', 'id="chat-reasoning"', 'id="chat-send"', 'id="chat-stop"'))
            and not any(x in main_html for x in ('id="chat-agent"', 'id="chat-tool"', 'id="chat-project"',
                                                 'id="chat-acceptance"', 'id="chat-token-limit"',
                                                 'id="chat-freedive-toggle"', 'id="chat-orchestrate"',
                                                 'id="chat-browser-btn"', 'id="chat-computer-btn"',
-                                                'id="chat-cmd-edit-toggle"', 'id="chat-stop"')),
+                                                'id="chat-cmd-edit-toggle"')),
            {"main": main_html[:300]})
         ck(checks, "chat_more_fold_closed_with_every_other_control",
            '<details id="chat-more" class="cw-more">' in form_html
@@ -421,7 +421,7 @@ def main():
                                             'id="chat-freedive-toggle"', 'id="chat-orchestrate"',
                                             'id="chat-orchestrate-why"', 'id="chat-browser-btn"',
                                             'id="chat-computer-btn"', 'id="chat-cmd-edit-toggle"',
-                                            'id="chat-stop"', 'id="chat-mode-hint"', 'id="chat-mode-edit"',
+                                            'id="chat-mode-hint"', 'id="chat-mode-edit"',
                                             'id="chat-reasoning-note"', 'id="chat-model-fit"',
                                             'id="chat-model-note"', 'id="chat-pick-again"',
                                             'id="chat-skills-picked"')),
@@ -432,10 +432,10 @@ def main():
            and html.count('id="chat-reasoning-note"') == 1
            and 'id="chat-main-row"' in html)
         ck(checks, "chat_compact_css_four_widths",
-           "#chat-form .chat-main-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.95fr) auto;" in css
+           "#chat-form .chat-main-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.95fr) auto auto;" in css
            and "#chat-form .chat-main-row .chat-send { min-width: 54px;" in css
            and ".chat-messages { min-height: 160px; }" in css
-           and "grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto; gap: 3px;" in css
+           and "grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto auto; gap: 3px;" in css
            and ".chat-messages { min-height: 140px; }" in css)
         qa = json.loads(QA_JSON.read_text(encoding="utf-8")) if QA_JSON.is_file() else {}
         ck(checks, "browser_qa_pass141_ok_and_console_clean",

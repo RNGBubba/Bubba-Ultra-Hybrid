@@ -850,6 +850,7 @@ function populateModelSelects() {
     const pick = vals.includes(cur) ? cur : (vals.includes(defaultModel) ? defaultModel : 'auto');
     sel.value = pick;
     sel.dataset.prev = pick;
+    modelSearchSync(selId);
   }
 }
 async function loadEndpoints() {
@@ -1729,12 +1730,14 @@ function swapOptionLabel(p) {
   const tools = p.tools === 'no' ? ' · tools: no' : (p.tools === 'yes' ? ' · tools: yes' : '');
   let extra = '';
   if (p.kind === 'local') {
-    extra = p.context ? ' · ctx ' + p.context : '';
+    const ctxTxt = ctxSuffixForSelect(p.id);
+    extra = ctxTxt ? ctxTxt : (p.context ? ' · ctx ' + p.context : '');
   } else if (p.kind === 'endpoint') {
     if (p.status === 'reachable') extra = ' · endpoint reachable';
     else if (p.status === 'unreachable') extra = ' · endpoint did not answer';
     else if (p.status === 'key_rejected') extra = ' · key refused';
     else if (p.status === 'untested') extra = ' · not tested';
+    extra += ctxSuffixForSelect('endpoint:' + p.endpoint_id + ':' + p.model);
   }
   return (p.label || p.id || p.model || '') + tools + extra;
 }
@@ -1779,6 +1782,9 @@ function openSwapDialog(appId, preselect) {
   const pickedNew = !!(preselect && vals.includes(preselect));
   if (pickedNew) want = preselect;
   sel.value = vals.includes(want) ? want : 'shipped';
+  const swapSearch = document.getElementById('swap-target-search');
+  if (swapSearch) swapSearch.value = '';
+  modelSearchSync('swap-target');
   const note = $('#swap-note');
   if (note) {
     note.textContent = pickedNew ? 'Picked the model you just added. Press Save swap to use it.'
@@ -2240,6 +2246,507 @@ function renderBrowser(data) {
   box.append(list);
 }
 
+
+/* ---------------- Pass 142e: safe Markdown replies, copy buttons, model search ---------------- */
+
+const MD_LINK_RE = /^(https?:\/\/|mailto:)/i;
+
+function mdSafeUrl(raw) {
+  const u = String(raw || '').trim();
+  if (!u) return '';
+  if (/[\u0000-\u001f\u007f\s]/.test(u)) return '';
+  return MD_LINK_RE.test(u) ? u : '';
+}
+
+function mdStripTags(text) {
+  return String(text == null ? '' : text).replace(/<[^>]*>/g, '');
+}
+
+function mdInlineNodes(text, depth) {
+  const out = [];
+  const s = String(text == null ? '' : text);
+  const d = depth || 0;
+  let i = 0;
+  let buf = '';
+  const flush = () => { if (buf) { out.push(document.createTextNode(buf)); buf = ''; } };
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '`') {
+      const m = /^(`+)/.exec(s.slice(i));
+      const ticks = m[1];
+      const end = s.indexOf(ticks, i + ticks.length);
+      if (end > i) {
+        flush();
+        out.push(el('code', { class: 'md-inline-code' }, s.slice(i + ticks.length, end)));
+        i = end + ticks.length;
+        continue;
+      }
+    }
+    if (ch === '[' && d < 3) {
+      const close = s.indexOf('](', i + 1);
+      if (close > i) {
+        const endParen = s.indexOf(')', close + 2);
+        if (endParen > close) {
+          const rawUrl = s.slice(close + 2, endParen).trim();
+          const url = mdSafeUrl(rawUrl);
+          flush();
+          if (url) {
+            const a = el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'md-link' });
+            for (const n of mdInlineNodes(s.slice(i + 1, close), d + 1)) a.appendChild(n);
+            if (!a.childNodes.length) a.textContent = url;
+            out.push(a);
+          } else {
+            out.push(document.createTextNode(mdStripTags(s.slice(i + 1, close)) + ' (link not allowed)'));
+          }
+          i = endParen + 1;
+          continue;
+        }
+      }
+    }
+    if ((ch === '*' || ch === '_') && d < 3) {
+      const two = s.slice(i, i + 2);
+      const uOpen = (i === 0 || /[\s(\[{>*~]/.test(s[i - 1] || ''));
+      const uClose = (pos) => pos + 2 >= s.length || !/[A-Za-z0-9]/.test(s[pos + 2] || '');
+      if (two === '**' || (two === '__' && uOpen)) {
+        const end = s.indexOf(two, i + 2);
+        if (end > i + 2 && (two === '**' || uClose(end))) {
+          flush();
+          out.push(el('strong', {}, ...mdInlineNodes(s.slice(i + 2, end), d + 1)));
+          i = end + 2;
+          continue;
+        }
+      }
+      if (ch === '*' || (ch === '_' && uOpen)) {
+        const end = s.indexOf(ch, i + 1);
+        if (end > i + 1 && (ch === '*' || (end + 1 >= s.length || !/[A-Za-z0-9]/.test(s[end + 1] || '')))) {
+          flush();
+          out.push(el('em', {}, ...mdInlineNodes(s.slice(i + 1, end), d + 1)));
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+    buf += ch;
+    i++;
+  }
+  flush();
+  return out;
+}
+
+function mdInlinePlain(text) {
+  const s = String(text == null ? '' : text);
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '`') {
+      const m = /^(`+)/.exec(s.slice(i));
+      const ticks = m[1];
+      const end = s.indexOf(ticks, i + ticks.length);
+      if (end > i) { out += s.slice(i + ticks.length, end); i = end + ticks.length; continue; }
+    }
+    if (ch === '[') {
+      const close = s.indexOf('](', i + 1);
+      if (close > i) {
+        const endParen = s.indexOf(')', close + 2);
+        if (endParen > close) {
+          if (mdSafeUrl(s.slice(close + 2, endParen))) out += mdInlinePlain(s.slice(i + 1, close)) + ' (' + s.slice(close + 2, endParen).trim() + ')';
+          else out += mdStripTags(s.slice(i + 1, close)) + ' (link not allowed)';
+          i = endParen + 1;
+          continue;
+        }
+      }
+    }
+    const two = s.slice(i, i + 2);
+    const uOpen = (i === 0 || /[\s(\[{>*~]/.test(s[i - 1] || ''));
+    if (two === '**' || (two === '__' && uOpen)) {
+      const end = s.indexOf(two, i + 2);
+      if (end > i + 2 && (two === '**' || end + 2 >= s.length || !/[A-Za-z0-9]/.test(s[end + 2] || ''))) {
+        out += mdInlinePlain(s.slice(i + 2, end)); i = end + 2; continue;
+      }
+    }
+    if (ch === '*' || (ch === '_' && uOpen)) {
+      const end = s.indexOf(ch, i + 1);
+      if (end > i + 1 && (ch === '*' || end + 1 >= s.length || !/[A-Za-z0-9]/.test(s[end + 1] || ''))) {
+        out += mdInlinePlain(s.slice(i + 1, end)); i = end + 1; continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function mdSplitFence(line) {
+  const m = /^\s*(`{3,}|~{3,})\s*([^\s`]*)\s*$/.exec(line);
+  if (!m) return null;
+  return { fence: m[1], lang: String(m[2] || '').toLowerCase() };
+}
+
+function mdIsTableSep(line) {
+  return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(String(line || ''));
+}
+
+function mdParseBlocks(text) {
+  const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = mdSplitFence(line);
+    if (fence) {
+      const fchar = fence.fence[0];
+      const flen = fence.fence.length;
+      const codeLines = [];
+      let j = i + 1;
+      while (j < lines.length) {
+        const close = /^\s*(`{3,}|~{3,})\s*$/.exec(lines[j]);
+        if (close && close[1][0] === fchar && close[1].length >= flen) { j++; break; }
+        codeLines.push(lines[j]);
+        j++;
+      }
+      blocks.push({ type: 'code', lang: fence.lang, lines: codeLines });
+      i = j;
+      continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    let m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (m) { blocks.push({ type: 'heading', level: m[1].length, text: m[2] }); i++; continue; }
+    if (/^\s{0,3}([-*_])\s*(?:\1\s*){2,}$/.test(line)) { blocks.push({ type: 'hr' }); i++; continue; }
+    if (line.includes('|') && i + 1 < lines.length && mdIsTableSep(lines[i + 1])) {
+      const parseRow = (l) => {
+        let t = String(l).trim();
+        if (t.startsWith('|')) t = t.slice(1);
+        if (t.endsWith('|')) t = t.slice(0, -1);
+        return t.split('|').map(c => c.trim());
+      };
+      const header = parseRow(line);
+      const aligns = parseRow(lines[i + 1]).map(c => (c.startsWith(':') && c.endsWith(':') ? 'center' : (c.endsWith(':') ? 'right' : 'left')));
+      const rows = [];
+      let j = i + 2;
+      while (j < lines.length && lines[j].trim() && lines[j].includes('|')) { rows.push(parseRow(lines[j])); j++; }
+      blocks.push({ type: 'table', header, aligns, rows });
+      i = j;
+      continue;
+    }
+    if (/^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(line)) {
+      const ordered = /^\s{0,3}\d+[.)]\s+/.test(line);
+      const re = ordered ? /^\s{0,3}\d+[.)]\s+(.*)$/ : /^\s{0,3}[-*+]\s+(.*)$/;
+      const items = [];
+      let j = i;
+      while (j < lines.length) {
+        const mm = re.exec(lines[j]);
+        if (mm) { items.push(mm[1]); j++; continue; }
+        if (items.length && lines[j].trim() && /^\s{2,}/.test(lines[j])) { items[items.length - 1] += ' ' + lines[j].trim(); j++; continue; }
+        break;
+      }
+      blocks.push({ type: 'list', ordered, items });
+      i = j;
+      continue;
+    }
+    if (/^\s{0,3}>\s?/.test(line)) {
+      const qLines = [];
+      let j = i;
+      while (j < lines.length && /^\s{0,3}>\s?/.test(lines[j])) { qLines.push(lines[j].replace(/^\s{0,3}>\s?/, '')); j++; }
+      blocks.push({ type: 'quote', text: qLines.join('\n') });
+      i = j;
+      continue;
+    }
+    const para = [];
+    let j = i;
+    while (j < lines.length && lines[j].trim()) {
+      const l = lines[j];
+      if (j > i && (mdSplitFence(l) || /^\s{0,3}#{1,6}\s+/.test(l) || /^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(l) || /^\s{0,3}>\s?/.test(l))) break;
+      if (j > i && l.includes('|') && j + 1 < lines.length && mdIsTableSep(lines[j + 1])) break;
+      para.push(l);
+      j++;
+    }
+    blocks.push({ type: 'paragraph', lines: para });
+    i = j;
+  }
+  return blocks;
+}
+
+function mdCodeMeta(lang, lines) {
+  const l = String(lang || '').toLowerCase();
+  const nonEmpty = (lines || []).filter(x => String(x).trim() !== '');
+  const promptRe = /^\s*[\w.-]+@[\w.-]+:[^$\n]*[$#]\s/;
+  const first = nonEmpty.length ? nonEmpty[0] : '';
+  const diffLang = ['diff', 'patch', 'udiff'].includes(l);
+  const cmdLang = ['bash', 'sh', 'shell', 'zsh', 'console', 'cmd', 'powershell', 'ps1'].includes(l);
+  const looksDiff = !l && nonEmpty.some(x => /^(@@|\+\+\+|---|diff |index )/.test(x))
+    && nonEmpty.some(x => /^[+-]/.test(x));
+  if (diffLang || looksDiff) return { kind: 'diff', label: 'Diff' };
+  if (promptRe.test(first) && (!l || cmdLang)) return { kind: 'command', label: 'Command' };
+  if (l) return { kind: 'code', label: l };
+  return { kind: 'code', label: 'Code' };
+}
+
+function mdBuildCodeBlock(b) {
+  const meta = mdCodeMeta(b.lang, b.lines);
+  const codeText = b.lines.join('\n');
+  const wrap = el('div', { class: 'md-code md-code-' + meta.kind });
+  const copyBtn = el('button', { type: 'button', class: 'md-copy', 'aria-label': 'Copy code block' }, 'Copy');
+  const head = el('div', { class: 'md-code-head' },
+    el('span', { class: 'md-code-lang' }, meta.label), copyBtn);
+  const pre = el('pre', { class: 'md-pre' });
+  const code = el('code', { class: 'md-code-text' });
+  if (meta.kind === 'diff') {
+    b.lines.forEach((ln, idx) => {
+      let cls = 'md-line';
+      if (/^@@/.test(ln)) cls += ' md-diff-hunk';
+      else if (/^(\+\+\+|---|diff |index )/.test(ln)) cls += ' md-diff-meta';
+      else if (/^\+/.test(ln)) cls += ' md-diff-add';
+      else if (/^-/.test(ln)) cls += ' md-diff-del';
+      code.append(el('span', { class: cls }, ln));
+      if (idx < b.lines.length - 1) code.append('\n');
+    });
+  } else if (meta.kind === 'command') {
+    const promptRe = /^(\s*[\w.-]+@[\w.-]+:[^$\n]*[$#]\s)(.*)$/;
+    b.lines.forEach((ln, idx) => {
+      const m = promptRe.exec(ln);
+      if (m) code.append(el('span', { class: 'md-line' }, el('span', { class: 'md-cmd-prompt' }, m[1]), m[2]));
+      else code.append(el('span', { class: 'md-line' }, ln));
+      if (idx < b.lines.length - 1) code.append('\n');
+    });
+  } else {
+    code.textContent = codeText;
+  }
+  pre.append(code);
+  wrap.append(head, pre);
+  wireCopyButton(copyBtn, () => codeText, 'Copy');
+  return wrap;
+}
+
+function mdRenderBlocks(blocks) {
+  const frag = document.createDocumentFragment();
+  for (const b of blocks) {
+    if (b.type === 'heading') {
+      const h = el('h' + Math.min(4, b.level + 1), { class: 'md-h md-h' + b.level }, ...mdInlineNodes(b.text, 0));
+      frag.append(h);
+    } else if (b.type === 'paragraph') {
+      const p = el('p', { class: 'md-p' });
+      b.lines.forEach((ln, idx) => {
+        p.append(...mdInlineNodes(ln, 0));
+        if (idx < b.lines.length - 1) p.append(el('br'));
+      });
+      frag.append(p);
+    } else if (b.type === 'code') {
+      frag.append(mdBuildCodeBlock(b));
+    } else if (b.type === 'list') {
+      const list = el(b.ordered ? 'ol' : 'ul', { class: 'md-list' });
+      for (const it of b.items) list.append(el('li', {}, ...mdInlineNodes(it, 0)));
+      frag.append(list);
+    } else if (b.type === 'table') {
+      const table = el('table', { class: 'md-table' });
+      const thead = el('thead');
+      const trh = el('tr');
+      b.header.forEach(c => trh.append(el('th', {}, ...mdInlineNodes(c, 0))));
+      thead.append(trh);
+      table.append(thead);
+      const tbody = el('tbody');
+      for (const row of b.rows) {
+        const tr = el('tr');
+        for (let ci = 0; ci < b.header.length; ci++) tr.append(el('td', {}, ...mdInlineNodes(row[ci] || '', 0)));
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      frag.append(table);
+    } else if (b.type === 'quote') {
+      frag.append(el('blockquote', { class: 'md-quote' }, ...mdInlineNodes(b.text, 0)));
+    } else if (b.type === 'hr') {
+      frag.append(el('hr', { class: 'md-hr' }));
+    }
+  }
+  return frag;
+}
+
+function renderReplyMarkdown(text) {
+  return mdRenderBlocks(mdParseBlocks(text));
+}
+
+function replyPlainText(text) {
+  const blocks = mdParseBlocks(text);
+  const parts = [];
+  for (const b of blocks) {
+    if (b.type === 'code') parts.push(b.lines.join('\n'));
+    else if (b.type === 'heading') parts.push(mdInlinePlain(b.text));
+    else if (b.type === 'paragraph') parts.push(b.lines.map(l => mdInlinePlain(l)).join('\n'));
+    else if (b.type === 'list') parts.push(b.items.map((it, ix) => (b.ordered ? (ix + 1) + '. ' : '\u2022 ') + mdInlinePlain(it)).join('\n'));
+    else if (b.type === 'table') parts.push([b.header, ...b.rows].map(r => r.map(c => mdInlinePlain(c)).join(' | ')).join('\n'));
+    else if (b.type === 'quote') parts.push(mdInlinePlain(b.text));
+  }
+  return parts.join('\n\n');
+}
+
+async function copyTextToClipboard(text) {
+  const t = String(text == null ? '' : text);
+  if (!t) return false;
+  if (!t.trim()) return false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(t);
+      return true;
+    }
+  } catch (_) { /* blocked or not allowed: use the plain copy path */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.left = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ta.setSelectionRange(0, t.length); } catch (_) { /* optional */ }
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  } catch (_) { return false; }
+}
+
+function wireCopyButton(btn, getText, normalLabel) {
+  if (!btn) return;
+  const label = normalLabel || 'Copy';
+  btn.addEventListener('click', async (ev) => {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    let text = '';
+    try { text = typeof getText === 'function' ? getText() : getText; } catch (_) { text = ''; }
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      btn.textContent = 'Copied';
+      btn.classList.add('is-copied');
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => {
+        btn.textContent = label;
+        btn.classList.remove('is-copied');
+      }, 1500);
+    } else {
+      showToast('Could not copy. Select the text and press Ctrl+C.', true);
+    }
+  });
+}
+
+function wireReplyCopy(foot, text) {
+  const btn = foot ? foot.querySelector('.reply-copy') : null;
+  if (!btn) return;
+  wireCopyButton(btn, () => replyPlainText(text == null ? '' : text), 'Copy');
+}
+
+function appendReplyCopyFoot(msg, text) {
+  const foot = el('div', { class: 'reply-foot reply-foot-copy' });
+  const row = el('div', { class: 'reply-votes' });
+  const btn = el('button', { type: 'button', class: 'btn btn-ghost btn-xs reply-copy', 'aria-label': 'Copy reply text' }, 'Copy');
+  row.append(btn);
+  foot.append(row);
+  msg.append(foot);
+  wireCopyButton(btn, () => replyPlainText(text == null ? '' : text), 'Copy');
+  return foot;
+}
+
+function scheduleStreamRender(s) {
+  if (!s || s.renderPending) return;
+  s.renderPending = true;
+  const raf = (typeof window !== 'undefined' && window.requestAnimationFrame)
+    ? window.requestAnimationFrame.bind(window)
+    : (fn => setTimeout(fn, 16));
+  raf(() => {
+    s.renderPending = false;
+    if (!s.msg || !s.msg.isConnected) return;
+    const bubble = s.msg.querySelector('.msg-bubble');
+    if (!bubble) return;
+    const box = s.msg.parentElement;
+    const nearBottom = box ? (box.scrollHeight - box.scrollTop - box.clientHeight < 80) : true;
+    bubble.textContent = '';
+    bubble.append(renderReplyMarkdown(s.partial || ''));
+    if (nearBottom && box) {
+      const oldBehavior = box.style.scrollBehavior;
+      box.style.scrollBehavior = 'auto';
+      box.scrollTop = box.scrollHeight;
+      box.style.scrollBehavior = oldBehavior;
+    }
+  });
+}
+
+/* Model picker search: filter by model name, keep the picked model visible. */
+const MODEL_SEARCH_IDS = ['chat-model', 'cw-chat-model', 'agents-model', 'agents-new-model', 'swap-target'];
+
+function modelSearchSnapshot(sel) {
+  if (!sel) return;
+  sel._modelSearchBase = Array.from(sel.children).map(n => n.cloneNode(true));
+}
+
+function modelSearchApply(selId) {
+  const sel = document.getElementById(selId);
+  if (!sel || !sel._modelSearchBase) return;
+  const input = document.getElementById(selId + '-search');
+  const q = input ? String(input.value || '').trim().toLowerCase() : '';
+  const current = sel.value;
+  if (!q) {
+    if (sel._modelSearchFiltered) {
+      sel.textContent = '';
+      const full = document.createDocumentFragment();
+      for (const node of sel._modelSearchBase) full.appendChild(node.cloneNode(true));
+      sel.append(full);
+      if (Array.from(sel.options).some(o => o.value === current)) sel.value = current;
+      sel._modelSearchFiltered = false;
+    }
+    return;
+  }
+  const matchesQuery = (o) => !q || String(o.textContent || '').toLowerCase().includes(q)
+    || String(o.value || '').toLowerCase().includes(q);
+  const alwaysKeep = (o) => o.value === 'auto' || o.value === ADD_MODEL_VALUE;
+  const frag = document.createDocumentFragment();
+  let shownModels = 0;
+  for (const node of sel._modelSearchBase) {
+    if (node.nodeType !== 1) continue;
+    if (node.tagName === 'OPTGROUP') {
+      const g = node.cloneNode(false);
+      for (const o of Array.from(node.children)) {
+        const keep = alwaysKeep(o) || matchesQuery(o) || o.value === current;
+        if (!keep) continue;
+        g.appendChild(o.cloneNode(true));
+        if (!alwaysKeep(o) && matchesQuery(o)) shownModels++;
+      }
+      if (g.children.length) frag.appendChild(g);
+    } else if (node.tagName === 'OPTION') {
+      const keep = alwaysKeep(node) || matchesQuery(node) || node.value === current;
+      if (!keep) continue;
+      frag.appendChild(node.cloneNode(true));
+      if (!alwaysKeep(node) && matchesQuery(node)) shownModels++;
+    }
+  }
+  if (shownModels === 0) frag.appendChild(el('option', { value: '', disabled: true }, 'No models match'));
+  sel.textContent = '';
+  sel.append(frag);
+  if (Array.from(sel.options).some(o => o.value === current)) sel.value = current;
+  else if (sel.options.length) sel.selectedIndex = 0;
+  sel._modelSearchFiltered = true;
+}
+
+function modelSearchSync(selId) {
+  const sel = document.getElementById(selId);
+  if (!sel) return;
+  sel._modelSearchFiltered = false;
+  modelSearchSnapshot(sel);
+  modelSearchApply(selId);
+}
+
+function initModelSearch() {
+  if (state.modelSearchInited) return;
+  state.modelSearchInited = true;
+  for (const selId of MODEL_SEARCH_IDS) {
+    const sel = document.getElementById(selId);
+    if (sel && !sel._modelSearchBase) modelSearchSnapshot(sel);
+    const input = document.getElementById(selId + '-search');
+    if (!input) continue;
+    if (sel) sel.addEventListener('change', () => { sel.dataset.prev = sel.value; });
+    input.addEventListener('input', () => modelSearchApply(selId));
+    input.addEventListener('search', () => modelSearchApply(selId));
+  }
+}
+
 /* ---------------- Chat ---------------- */
 
 function setChatStatus(text, cls = '') {
@@ -2545,6 +3052,7 @@ function wireReplyFoot(msg, res, presetVote, ctx) {
     });
   }
 
+  wireReplyCopy(foot, res && res.reply != null ? res.reply : ((res && res.content) || ''));
   msg.append(foot);
   if (presetVote && presetVote.value) {
     applyVoteButtons(foot, presetVote.value, presetVote);
@@ -2574,10 +3082,15 @@ function appendAssistantMessage(res, opts = {}) {
         el('pre', {}, String(res.details))));
     }
   } else {
-    msg.append(el('div', { class: 'msg-bubble' }, res.reply || '(empty reply)'));
+    const mdBubble = el('div', { class: 'msg-bubble md' });
+    mdBubble.append(renderReplyMarkdown(res.reply || '(empty reply)'));
+    msg.append(mdBubble);
   }
   if (res.tools_banner) msg.append(el('div', { class: 'msg-tools-banner', role: 'status' }, res.tools_banner));
-  if (!res.error) wireReplyFoot(msg, res, opts.vote || res.vote || null, opts.ctx || null);
+  if (!res.error) {
+    const foot = wireReplyFoot(msg, res, opts.vote || res.vote || null, opts.ctx || null);
+    if (!foot) appendReplyCopyFoot(msg, res.reply || res.content || '');
+  }
   if (Array.isArray(res.notices) && res.notices.length) {
     msg.append(el('div', { class: 'msg-notices' }, ...res.notices.map(n => el('p', { class: 'msg-notice' }, n))));
   }
@@ -3436,7 +3949,8 @@ function newTurnId() {
 function appendStreamingMessage(prefix) {
   const box = $('#chat-messages');
   hideEmptyIn(box);
-  const bubble = el('div', { class: 'msg-bubble' }, prefix || '');
+  const bubble = el('div', { class: 'msg-bubble md' });
+  bubble.append(renderReplyMarkdown(prefix || ''));
   const msg = el('div', { class: 'msg assistant streaming' },
     el('div', { class: 'msg-role' }, 'Bubba'),
     bubble,
@@ -3571,8 +4085,7 @@ async function runChatStream(payload, opts = {}) {
       if (!ev || !ev.type) return;
       if (ev.type === 'delta') {
         s.partial += (ev.text || '');
-        bubble.textContent = s.partial;
-        scrollBox($('#chat-messages'));
+        scheduleStreamRender(s);
       } else if (ev.type === 'done') {
         result = ev.result;
       } else if (ev.type === 'error') {
@@ -3692,7 +4205,7 @@ async function handleChatModelChange(newVal, sel) {
 }
 
 async function sendChat(message, toolOverride) {
-  if (state.busy) return;
+  if (state.busy) { showToast('A reply is already running. Press Stop to stop it first.', true); return; }
   const text = String(message || '').trim();
   if (!text) { emptySendPrompt($('#chat-input')); return; }
   if (handleLeadingCommand('chat', text)) return;
@@ -9624,7 +10137,7 @@ async function cwRefreshTabsFromChanges(changes) {
   cwRenderContextChip();
 }
 async function cwSendCodingChat() {
-  if (CW.chatBusy) return;
+  if (CW.chatBusy) { showToast('A reply is already running. Press Stop to stop it first.', true); return; }
   if (!CW.current) {
     cwSetNote('Press New project or Open folder first.');
     showToast('Press New project or Open folder first.', true);
@@ -10593,13 +11106,13 @@ function fillAgentModelSelect(sel, current) {
   const localPicks = local.filter(m => !HELPER_MODEL_IDS.includes(m));
   if (localPicks.length) {
     const grp = el('optgroup', { label: 'Local models' });
-    for (const m of localPicks) grp.append(el('option', { value: m }, m));
+    for (const m of localPicks) grp.append(el('option', { value: m }, m + ctxSuffixForSelect(m)));
     sel.append(grp);
   }
   for (const ep of ((state.agentModels && state.agentModels.endpoints) || [])) {
     if (!ep.models || !ep.models.length) continue;
     const grp = el('optgroup', { label: 'Endpoint · ' + (ep.name || ep.id) });
-    for (const m of ep.models) grp.append(el('option', { value: 'endpoint:' + ep.id + ':' + m }, m));
+    for (const m of ep.models) grp.append(el('option', { value: 'endpoint:' + ep.id + ':' + m }, m + ctxSuffixForSelect('endpoint:' + ep.id + ':' + m)));
     sel.append(grp);
   }
   sel.append(el('option', { value: ADD_MODEL_VALUE }, 'Add Model...'));
@@ -10607,6 +11120,7 @@ function fillAgentModelSelect(sel, current) {
   if (current && current !== ADD_MODEL_VALUE && !vals.includes(current)) sel.append(el('option', { value: current }, current));
   sel.value = (current && current !== ADD_MODEL_VALUE) ? current : (sel.dataset.prev && sel.dataset.prev !== ADD_MODEL_VALUE ? sel.dataset.prev : 'auto');
   sel.dataset.prev = sel.value;
+  if (sel.id) modelSearchSync(sel.id);
 }
 
 function fillAgentPickers() {
@@ -12968,6 +13482,7 @@ async function init() {
   initServingPrefs();
   initModelAddPopup();
   bindSwapDialog();
+  initModelSearch();
   await loadCommands();
   await loadSkills();
   await loadMcp();

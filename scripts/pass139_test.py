@@ -246,17 +246,17 @@ def main():
                                             'id="cw-chat-agent"', 'id="cw-chat-tool"',
                                             'id="cw-chat-acceptance"', 'id="cw-freedive-toggle"',
                                             'id="cw-orchestrate"', 'id="cw-cmd-edit-toggle"',
-                                            'id="cw-chat-stop"', 'id="cw-browser-btn"',
+                                            'id="cw-browser-btn"',
                                             'id="cw-computer-btn"', 'id="cw-chat-mode-hint"')))
         ck(checks, "coding_no_duplicate_hint_or_default_text",
            'id="cw-chat-reasoning-hint"' not in form_html
            and "uses the model's default" not in form_html
            and html.count('id="cw-chat-mode-hint"') == 1)
         ck(checks, "coding_css_four_widths",
-           ".cw-chat-form .cw-main-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.95fr) auto;" in css
+           ".cw-chat-form .cw-main-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.95fr) auto auto;" in css
            and ".cw-chat-form .cw-main-row .cw-send { min-width: 54px;" in css
            and ".cw-side-panel .cw-chat-messages { min-height: 140px; }" in css
-           and "grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto; gap: 3px;" in css)
+           and "grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto auto; gap: 3px;" in css)
         qa = json.loads(QA_AFTER.read_text(encoding="utf-8")) if QA_AFTER.is_file() else {}
         details = qa.get("details") or {}
         shots = qa.get("shots") or []

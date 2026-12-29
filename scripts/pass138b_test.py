@@ -234,12 +234,12 @@ def main():
            and 'id="cw-chat-reasoning-hint"' not in form_html,
            {"len": len(row_html)})
         ck(checks, "coding_composer_css_compact_main_row",
-           ".cw-chat-form .cw-main-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.95fr) auto;" in css
+           ".cw-chat-form .cw-main-row { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr) minmax(0, 0.95fr) auto auto;" in css
            and ".cw-chat-form .cw-main-row .cw-send { min-width: 54px;" in css
            and ".cw-more > summary { cursor: pointer;" in css
            and ".cw-side-panel .cw-chat-messages { min-height: 140px; }" in css)
         ck(checks, "coding_composer_phone_grid_and_tabs_keep_6",
-           ".cw-chat-form .cw-main-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto; gap: 3px; }" in css
+           ".cw-chat-form .cw-main-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr) auto auto; gap: 3px; }" in css
            and "repeat(6, minmax(0, 1fr))" in css)
         # Width checks are static: no fixed pixel width on the row, controls stay in a fluid grid.
         main_css = css[css.find(".cw-chat-form .cw-main-row"):css.find(".cw-chat-form .cw-main-row") + 1400]

@@ -216,12 +216,14 @@
               </label>
               <label class="composer-pick" for="chat-model"><span>Model</span>
                 <select id="chat-model" aria-label="Model"><option value="auto" selected>Auto</option></select>
+                <input id="chat-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models">
               </label>
               <label class="composer-pick" for="chat-reasoning"><span>Reasoning</span>
                 <select id="chat-reasoning" aria-label="Reasoning">
                   <option value="auto" selected>Auto</option>
                 </select>
               </label>
+              <button id="chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
               <button id="chat-send" class="btn btn-primary send-btn chat-send" type="submit">
                 <span>Send</span>
                 <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 12 20 4l-4 16-4-6-8-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -275,7 +277,6 @@
                   <button id="chat-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="chat-cmd-edit">Edit commands</button>
                   <button id="chat-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-browser-panel" title="Browser view for this chat">Browser</button>
                   <button id="chat-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="chat-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
-                  <button id="chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
                 </div>
               </div>
             </details>
@@ -319,6 +320,7 @@
             <button type="button" class="vote-btn" data-vote="bad" aria-pressed="false" aria-label="Bad reply"><span class="vote-mark" aria-hidden="true">&#9660;</span> Bad</button>
             <button type="button" class="vote-clear" data-vote="clear" hidden>Clear vote</button>
             <span class="vote-state" role="status"></span>
+            <button type="button" class="btn btn-ghost btn-xs reply-copy" aria-label="Copy reply text">Copy</button>
           </div>
           <div class="vote-box" data-vote-box hidden>
             <p class="vote-box-title">What was wrong? Your Bad vote is already saved. Pick a reason or add a line if you want; Skip keeps the vote as it is.</p>
@@ -565,12 +567,14 @@
               </label>
               <label class="composer-pick" for="cw-chat-model"><span>Model</span>
                 <select id="cw-chat-model" aria-label="Coding chat model"><option value="auto">Auto</option></select>
+                <input id="cw-chat-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models">
               </label>
               <label class="composer-pick" for="cw-chat-thinking"><span>Reasoning</span>
                 <select id="cw-chat-thinking" aria-label="Coding chat reasoning">
                   <option value="auto" selected>Auto</option>
                 </select>
               </label>
+              <button id="cw-chat-stop" class="btn btn-ghost btn-xs chat-stop" type="button" hidden title="Stop the reply now (Esc also stops)">Stop</button>
               <button id="cw-chat-send" class="btn btn-primary btn-xs cw-send" type="submit">Send</button>
             </div>
             <span id="cw-chat-model-fit" class="fit-pill" role="status" hidden></span>
@@ -614,7 +618,6 @@
                 <span id="cw-chat-mode-hint" class="composer-hint">Auto picks Mode A, B, C or D from your message, then keeps it for this chat. Off uses your own picks.</span>
                 <div class="cw-more-row">
                   <button id="cw-cmd-edit-toggle" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-cmd-edit">Edit commands</button>
-                  <button id="cw-chat-stop" class="btn btn-ghost btn-xs" type="button" hidden>Stop</button>
                   <button id="cw-browser-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-browser-panel" title="Browser view for this chat">Browser</button>
                   <button id="cw-computer-btn" class="btn btn-ghost btn-xs browser-toggle" type="button" aria-expanded="false" aria-controls="cw-computer-panel" title="Computer Use panel: stop, read-only, window and action log">Computer Use</button>
                 </div>
@@ -921,7 +924,7 @@
                 <label for="agents-new-role">Role<input id="agents-new-role" type="text" list="agents-role-list" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Pick a role or type your own"></label>
                 <label for="agents-new-job">Job<input id="agents-new-job" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="What this agent does"></label>
                 <div class="agents-model-field">
-                  <label for="agents-new-model">Default model<select id="agents-new-model" aria-label="Default model for the new agent"></select></label>
+                  <label for="agents-new-model">Default model<select id="agents-new-model" aria-label="Default model for the new agent"></select><input id="agents-new-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models"></label>
                 </div>
                 <label for="agents-new-reasoning">Default reasoning<select id="agents-new-reasoning" aria-label="Default reasoning for the new agent"></select></label>
               </div>
@@ -949,7 +952,7 @@
                 <label for="agents-role-input">Role<input id="agents-role-input" type="text" list="agents-role-list" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Pick a role or type your own" aria-label="Agent role"></label>
                 <datalist id="agents-role-list"></datalist>
                 <div class="agents-model-field">
-                  <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
+                  <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select><input id="agents-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models"></label>
                   <button id="agents-add-model" class="btn btn-ghost btn-xs" type="button" title="Add a local GGUF by file or folder, or an endpoint. This opens the same Add a model form the Model pickers use.">Add a model…</button>
                 </div>
                 <label for="agents-reasoning">Reasoning tier<select id="agents-reasoning" aria-label="Agent reasoning tier"></select></label>
@@ -1981,6 +1984,7 @@
         <form id="swap-form" class="swap-form" autocomplete="off">
           <label for="swap-target">Model to use in place of the shipped one</label>
           <select id="swap-target"></select>
+          <input id="swap-target-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models">
           <p class="footnote">Use Add a model to add a local GGUF by file or folder, or an endpoint. It is saved to your models and picked here for this swap.</p>
           <p id="swap-note" class="serving-note" role="status"></p>
           <div class="swap-actions">
