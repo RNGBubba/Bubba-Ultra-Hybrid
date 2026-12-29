@@ -3683,3 +3683,24 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
   .msg-queue-text { font-size: 11.5px; }
   .hist-proj-pin { padding: 3px 6px; }
 }
+/* ---------- Pass 142h: file attachments in Chat and Coding ---------- */
+.attach-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 4px; min-width: 0; }
+.attach-btn { padding: 2px 8px; font-size: 10px; line-height: 1.5; white-space: nowrap; }
+.attach-btn:focus-visible, .attach-x:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 2px; }
+.attach-note { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.35; min-width: 0; overflow-wrap: anywhere; }
+.attach-note.is-error { color: var(--danger); }
+.attach-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 5px; min-width: 0; }
+.attach-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; padding: 2px 4px 2px 6px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 10.5px; }
+.attach-chip-saved { padding: 2px 6px; }
+.attach-thumb { width: 26px; height: 26px; object-fit: cover; border: 1px solid var(--line); border-radius: 2px; flex: 0 0 auto; }
+.attach-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+.attach-size { color: var(--dim); flex: 0 0 auto; }
+.attach-x { flex: 0 0 auto; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 12px; line-height: 1; cursor: pointer; }
+.attach-x:hover { border-color: var(--ink); background: var(--paper-2); }
+.composer-form.is-dragover { outline: 2px dashed var(--pine); outline-offset: 2px; }
+.msg-attach-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 5px 3px 0; min-width: 0; }
+.attach-notice { color: var(--dim); font-family: var(--mono); font-size: 10px; }
+@media (max-width: 640px) {
+  .attach-name { max-width: 120px; }
+  .attach-chip { font-size: 10px; }
+}

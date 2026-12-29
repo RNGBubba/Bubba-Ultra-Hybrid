@@ -187,7 +187,7 @@
             <div id="chat-empty" class="chat-empty">
               <div class="chat-empty-mark" aria-hidden="true">B</div>
               <h3>Start a local conversation</h3>
-              <p>Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Chat is text-only; use Coding for file context.</p>
+              <p>Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Add text, code or image files with the Attach button, or drag and drop or paste them into the message box.</p>
             </div>
           </div>
           <div id="chat-queue" class="msg-queue" role="region" aria-label="Message queue" hidden>
@@ -216,6 +216,12 @@
               <span class="edit-bar-text">Editing your message. Send to replace it, or press Esc to cancel.</span>
               <button id="chat-edit-cancel" class="btn btn-ghost btn-xs" type="button">Cancel edit</button>
             </div>
+            <div id="chat-attach-bar" class="attach-bar">
+              <button id="chat-attach" class="btn btn-ghost btn-xs attach-btn" type="button" title="Attach text, code or image files (up to 256 KB per text file, 1 MB per image)" aria-label="Attach files">Attach files</button>
+              <span id="chat-attach-note" class="attach-note" role="status" hidden></span>
+              <input id="chat-file-input" class="attach-input" type="file" multiple hidden aria-hidden="true" tabindex="-1">
+            </div>
+            <div id="chat-attach-chips" class="attach-chips" role="list" aria-label="Files on this message" hidden></div>
             <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
             <div id="chat-main-row" class="composer-controls chat-main-row" role="group" aria-label="Chat mode, model, reasoning and send">
               <label class="composer-pick composer-mode" for="chat-mode"><span>Mode</span>
@@ -581,6 +587,12 @@
               <span class="edit-bar-text">Editing your message. Send to replace it, or press Esc to cancel.</span>
               <button id="cw-edit-cancel" class="btn btn-ghost btn-xs" type="button">Cancel edit</button>
             </div>
+            <div id="cw-attach-bar" class="attach-bar">
+              <button id="cw-attach" class="btn btn-ghost btn-xs attach-btn" type="button" title="Attach text, code or image files (up to 256 KB per text file, 1 MB per image)" aria-label="Attach files">Attach files</button>
+              <span id="cw-attach-note" class="attach-note" role="status" hidden></span>
+              <input id="cw-file-input" class="attach-input" type="file" multiple hidden aria-hidden="true" tabindex="-1">
+            </div>
+            <div id="cw-attach-chips" class="attach-chips" role="list" aria-label="Files on this message" hidden></div>
             <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (/ opens commands, Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
             <div id="cw-main-row" class="composer-controls cw-main-row" role="group" aria-label="Coding mode, model, reasoning and send">
               <label class="composer-pick composer-mode" for="cw-chat-mode"><span>Mode</span>

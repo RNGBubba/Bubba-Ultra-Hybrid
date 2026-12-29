@@ -620,7 +620,7 @@ def main():
            {"local": _down133, "endpoint": _down_ep133, "model_failed": _mf133})
         ck("pass133_ui_markers_present",
            all(x in _html133 for x in (                                       "Overview · Local model room", "New chat", "old chat stays in History",
-                                       "id=\"chat-acceptance\"", "id=\"chat-reasoning-note\"", "Chat is text-only",
+                                       "id=\"chat-acceptance\"", "id=\"chat-reasoning-note\"", "Add text, code or image files with the Attach button",
                                        "Keep applies a pending change", "opens a whole file", "Settings &gt; Folders",
                                        "Open the graph (Settings &gt; Graph)", "Local models, one front door.",
                                        "id=\"dg-refresh\"", "id=\"theme-example\"", "Download example theme",

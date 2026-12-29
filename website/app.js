@@ -3053,6 +3053,198 @@ async function restoreLatestBranch(tab) {
   } catch (e) { showToast(e.message || 'Could not put the saved messages back', true); }
 }
 
+/* ---------------- Pass 142h: file attachments (Chat and Coding) ---------------- */
+const ATTACH_LIMITS = { text: 256 * 1024, image: 1024 * 1024, total: 1536 * 1024, maxFiles: 10 };
+const ATTACH_STATE = { chat: { items: [] }, coding: { items: [] } };
+
+function attachPrefix(tab) { return tab === 'coding' ? 'cw-' : 'chat-'; }
+function attachSizeText(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + ' bytes';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / (1024 * 1024)).toFixed(1) + ' MB';
+}
+function attachImageNoteText() {
+  return 'Image files are saved with the message, but the model does not read images yet.';
+}
+function attachNote(tab, text, isError) {
+  const note = document.getElementById(attachPrefix(tab) + 'attach-note');
+  if (!note) return;
+  note.textContent = text || '';
+  note.hidden = !text;
+  note.classList.toggle('is-error', !!isError);
+}
+function attachSavedRow(attachments) {
+  const row = el('div', { class: 'msg-attach-row' });
+  let hasImage = false;
+  for (const a of attachments) {
+    if (!a) continue;
+    if (a.kind === 'image') hasImage = true;
+    const chip = el('div', { class: 'attach-chip attach-chip-saved' });
+    if (a.kind === 'image') {
+      chip.append(el('img', { class: 'attach-thumb', alt: '', src: '/api/attachments/file?id=' + encodeURIComponent(a.id) }));
+    }
+    chip.append(el('span', { class: 'attach-name', title: a.name || 'file' }, a.name || 'file'));
+    chip.append(el('span', { class: 'attach-size' }, attachSizeText(a.size)));
+    row.append(chip);
+  }
+  if (hasImage) row.append(el('span', { class: 'attach-notice' }, 'Image saved with the message, not read by the model yet.'));
+  return row;
+}
+function attachRender(tab) {
+  const st = ATTACH_STATE[tab];
+  const box = document.getElementById(attachPrefix(tab) + 'attach-chips');
+  if (!box) return;
+  box.textContent = '';
+  if (!st.items.length) { box.hidden = true; return; }
+  box.hidden = false;
+  for (const a of st.items) {
+    const chip = el('div', { class: 'attach-chip', role: 'listitem' });
+    if (a.kind === 'image') {
+      chip.append(el('img', { class: 'attach-thumb', alt: '', src: '/api/attachments/file?id=' + encodeURIComponent(a.id) }));
+    }
+    chip.append(el('span', { class: 'attach-name', title: a.name }, a.name));
+    chip.append(el('span', { class: 'attach-size' }, attachSizeText(a.size)));
+    const x = el('button', {
+      type: 'button', class: 'attach-x', 'aria-label': 'Remove ' + a.name, title: 'Remove ' + a.name
+    }, '\u00d7');
+    x.addEventListener('click', (ev) => { ev.preventDefault(); attachRemove(tab, a.id); });
+    chip.append(x);
+    box.append(chip);
+  }
+  const hasImage = st.items.some(x => x.kind === 'image');
+  if (hasImage) attachNote(tab, attachImageNoteText(), false);
+  else attachNote(tab, '', false);
+}
+function attachRemove(tab, id) {
+  const st = ATTACH_STATE[tab];
+  st.items = st.items.filter(a => a.id !== id);
+  attachRender(tab);
+  fetchJson('/api/attachments/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
+  }).catch(() => { /* the chip is gone; the stored copy is cleaned on chat delete */ });
+}
+async function attachUploadFile(tab, file) {
+  const st = ATTACH_STATE[tab];
+  const name = (file && file.name) ? String(file.name)
+    : ('pasted-image.' + (((file && file.type) || 'image/png').split('/')[1] || 'png'));
+  if (st.items.length >= ATTACH_LIMITS.maxFiles) {
+    throw new Error('A message can carry at most ' + ATTACH_LIMITS.maxFiles + ' files.');
+  }
+  let buf;
+  try { buf = await file.arrayBuffer(); } catch (e) { throw new Error(name + ' could not be read.'); }
+  const bytes = new Uint8Array(buf);
+  const total = st.items.reduce((s, a) => s + (Number(a.size) || 0), 0) + bytes.byteLength;
+  if (total > ATTACH_LIMITS.total) {
+    throw new Error('The files on one message can add up to 1.5 MB in total.');
+  }
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  let data;
+  try { data = btoa(binary); } catch (e) { throw new Error(name + ' is too big to add.'); }
+  attachNote(tab, 'Adding ' + name + '...', false);
+  const res = await fetchJson('/api/attachments/upload', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, data })
+  });
+  const a = res && res.attachment;
+  if (!a || !a.id) throw new Error(name + ' could not be added.');
+  st.items.push({ id: a.id, name: a.name, size: a.size, kind: a.kind });
+  attachRender(tab);
+}
+async function attachAddFiles(tab, files) {
+  const list = Array.from(files || []);
+  if (!list.length) { attachNote(tab, 'No file was added.', true); return; }
+  for (const file of list) {
+    try {
+      await attachUploadFile(tab, file);
+    } catch (e) {
+      const label = (file && file.name) ? String(file.name) : 'file';
+      let msg = (e && e.message) ? String(e.message) : ('Could not add ' + label + '.');
+      if (!msg || msg === 'Request failed') msg = 'Could not add ' + label + '.';
+      attachNote(tab, msg, true);
+    }
+  }
+}
+function attachSnapshot(tab) {
+  return ATTACH_STATE[tab].items.map(a => ({ id: a.id, name: a.name, size: a.size, kind: a.kind }));
+}
+function attachClear(tab) {
+  ATTACH_STATE[tab].items = [];
+  attachRender(tab);
+  attachNote(tab, '', false);
+}
+function wireAttach(tab) {
+  const pre = attachPrefix(tab);
+  const btn = document.getElementById(pre + 'attach');
+  const input = document.getElementById(pre + 'file-input');
+  const form = document.getElementById(tab === 'coding' ? 'cw-chat-form' : 'chat-form');
+  const area = document.getElementById(tab === 'coding' ? 'cw-chat-input' : 'chat-input');
+  if (!btn || !input) return;
+  btn.addEventListener('click', () => { input.click(); });
+  input.addEventListener('change', async () => {
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    await attachAddFiles(tab, files);
+    input.value = '';
+  });
+  if (form) {
+    const hasFiles = (ev) => {
+      const dt = ev && ev.dataTransfer;
+      if (!dt) return false;
+      const types = dt.types ? Array.from(dt.types) : [];
+      return types.includes('Files') || (dt.files && dt.files.length > 0);
+    };
+    const onDragOver = (ev) => {
+      if (!hasFiles(ev)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+      form.classList.add('is-dragover');
+    };
+    form.addEventListener('dragover', onDragOver);
+    form.addEventListener('dragenter', onDragOver);
+    form.addEventListener('dragleave', (ev) => {
+      if (ev && ev.relatedTarget && form.contains(ev.relatedTarget)) return;
+      form.classList.remove('is-dragover');
+    });
+    form.addEventListener('drop', async (ev) => {
+      if (!hasFiles(ev)) { form.classList.remove('is-dragover'); return; }
+      ev.preventDefault();
+      ev.stopPropagation();
+      form.classList.remove('is-dragover');
+      const files = Array.from(ev.dataTransfer.files || []);
+      if (!files.length) { attachNote(tab, 'No file was dropped.', true); return; }
+      await attachAddFiles(tab, files);
+    });
+  }
+  if (area) {
+    area.addEventListener('paste', async (ev) => {
+      const cd = ev && ev.clipboardData;
+      if (!cd) return;
+      const files = [];
+      if (cd.files && cd.files.length) {
+        files.push(...Array.from(cd.files));
+      } else if (cd.items) {
+        for (const it of Array.from(cd.items)) {
+          if (it && it.kind === 'file') {
+            const f = it.getAsFile();
+            if (f) files.push(f);
+          }
+        }
+      }
+      if (!files.length) return;
+      ev.preventDefault();
+      await attachAddFiles(tab, files);
+    });
+  }
+}
+function initAttachments() {
+  wireAttach('chat');
+  wireAttach('coding');
+}
+
 function appendUserMessage(text, opts = {}) {
   const box = msgBox(opts);
   hideEmptyIn(box);
@@ -3075,6 +3267,9 @@ function appendUserMessage(text, opts = {}) {
     head.append(editBtn);
   }
   msg.append(head, el('div', { class: 'msg-bubble' }, text));
+  if (Array.isArray(opts.attachments) && opts.attachments.length) {
+    msg.append(attachSavedRow(opts.attachments));
+  }
   const mid = opts && opts.messageId ? String(opts.messageId) : '';
   msg._rawText = String(text == null ? '' : text);
   msg._tab = tab;
@@ -3882,7 +4077,7 @@ function resetChatBox() {
   box.append(el('div', { class: 'chat-empty', id: 'chat-empty' },
     el('div', { class: 'chat-empty-mark' }, 'B'),
     el('h3', {}, 'Start a local conversation'),
-    el('p', {}, 'Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Chat is text-only; use Coding for file context.'),
+    el('p', {}, 'Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Add text, code or image files with the Attach button, or drag and drop or paste them into the message box.'),
     el('p', { class: 'footnote', id: 'chat-empty-models', hidden: true })
   ));
   updateChatEmptyNote();
@@ -3962,7 +4157,7 @@ async function loadChatHistory(chatId) {
     let lastModelReq = null;
     for (const m of msgs) {
       if (m.role === 'user') {
-        const umsg = appendUserMessage(m.content || '', { messageId: m.message_id, edited: !!m.edited, tab: 'chat' });
+        const umsg = appendUserMessage(m.content || '', { messageId: m.message_id, edited: !!m.edited, tab: 'chat', attachments: m.attachments || [] });
         const uent = { role: 'user', content: m.content || '' };
         state.history.push(uent);
         umsg._histRef = uent;
@@ -4742,7 +4937,7 @@ async function runChatStream(payload, opts = {}) {
   s.donePromise = new Promise((resolve) => { resolveDone = resolve; });
   state.chatStream = s;
   if (opts.appendUser) {
-    const umsg = appendUserMessage(payload.message, { edited: !!opts.edited, tab: 'chat' });
+    const umsg = appendUserMessage(payload.message, { edited: !!opts.edited, tab: 'chat', attachments: payload.attachments || [] });
     const uent = { role: 'user', content: payload.message };
     state.history.push(uent);
     umsg._histRef = uent;
@@ -4924,6 +5119,7 @@ async function sendChat(message, toolOverride, opts = {}) {
     if (handleLeadingCommand('chat', text)) return;
   }
   cmdClose('chat');
+  const atts = attachSnapshot('chat');
   const model = $('#chat-model').value || 'auto';
   const mode = ($('#chat-mode') || {}).value || 'auto';
   const toolSel = toolOverride || $('#chat-tool').value;
@@ -4953,6 +5149,7 @@ async function sendChat(message, toolOverride, opts = {}) {
   state.chatTurnStopped = false;
   $('#chat-send').disabled = true;
   if (!(opts && opts.fromQueue)) $('#chat-input').value = '';
+  if (atts.length) attachClear('chat');
   msgQueueRender('chat');
   const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : (toolSel === 'all' ? 'all tools' : `${toolSel} tools`);
   const modelLabel = model === 'auto' ? 'Auto' : model;
@@ -4962,6 +5159,7 @@ async function sendChat(message, toolOverride, opts = {}) {
     history: prior, acceptance, subagent: ($('#chat-agent') || {}).value || '',
     skills: pickedSkills('chat').slice(), turn_id: newTurnId() };
   if (editOf) payload.edit_message_id = editOf;
+  if (atts.length) payload.attachments = atts;
   const limEl = $('#chat-token-limit');
   if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
   if (state.chatId) payload.chat_id = state.chatId;
@@ -10732,7 +10930,7 @@ async function cwLoadCodingChat(chatId) {
     let lastModelReq = null;
     for (const m of (data.messages || [])) {
       if (m.role === 'user') {
-        const umsg = appendUserMessage(m.content || '', { box, messageId: m.message_id, edited: !!m.edited, tab: 'coding' });
+        const umsg = appendUserMessage(m.content || '', { box, messageId: m.message_id, edited: !!m.edited, tab: 'coding', attachments: m.attachments || [] });
         const uent = { role: 'user', content: m.content || '' };
         CW.chatHistory.push(uent);
         umsg._histRef = uent;
@@ -10951,6 +11149,7 @@ async function cwSendCodingChat(overrideText, opts = {}) {
     prior = CW.chatHistory.slice(-20);
   }
   const ctx = cwChatCtx();
+  const atts = attachSnapshot('coding');
   const box = cwEl('cw-chat-messages');
   const sendBtn = cwEl('cw-chat-send');
   const stopBtn = cwEl('cw-chat-stop');
@@ -10959,10 +11158,11 @@ async function cwSendCodingChat(overrideText, opts = {}) {
   CW.chatTurnFailed = false;
   CW.chatTurnStopped = false;
   if (!fromQueue && input) input.value = '';
+  if (atts.length) attachClear('coding');
   if (sendBtn) sendBtn.disabled = true;
   if (stopBtn) stopBtn.hidden = false;
   msgQueueRender('coding');
-  const umsg = appendUserMessage(text, { box, edited: !!editOf, tab: 'coding' });
+  const umsg = appendUserMessage(text, { box, edited: !!editOf, tab: 'coding', attachments: atts });
   const uent = { role: 'user', content: text };
   CW.chatHistory.push(uent);
   umsg._histRef = uent;
@@ -10985,6 +11185,7 @@ async function cwSendCodingChat(overrideText, opts = {}) {
     const cwLimEl = cwEl('cw-chat-token-limit');
     if (cwLimEl) payload.token_limit = String(cwLimEl.value || '').trim() === '' ? '' : Number(String(cwLimEl.value).trim());
     if (editOf) payload.edit_message_id = editOf;
+    if (atts.length) payload.attachments = atts;
     if (CW.chatId) payload.chat_id = CW.chatId;
     CW.chatLastText = text;
     const res = await fetchJson('/api/coding/chat', {
@@ -14289,6 +14490,7 @@ async function init() {
   initTabs();
   bindEvents();
   msgQueueInit();
+  initAttachments();
   initEndpoints();
   initServingPrefs();
   initModelAddPopup();

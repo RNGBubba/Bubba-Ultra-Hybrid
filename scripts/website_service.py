@@ -38,6 +38,9 @@ It serves the local static website from the website folder set in config/paths.j
   POST /api/benchmarks/run      run tests (GPU) or a dry run with sample scores; /api/benchmarks/public/run start or resume a public benchmark; /api/benchmarks/public/control pause or stop the public benchmark run going now; /api/benchmarks/diagnostic/run start or resume a diagnostic suite; /api/benchmarks/diagnostic/judge run the optional judge pass on a stored finished diagnostic run
   GET  /api/chat/list        recent saved chats (id, title, updated)
   GET  /api/chat/history     saved messages for one chat (?chat_id=), its Auto pin and active votes
+  POST /api/attachments/upload  save one attached file under data_dir/attachments (text, code or image)
+  GET  /api/attachments/file    serve one stored attachment from the data folder only
+  POST /api/attachments/delete  remove one stored attachment (an unsent chip or cleanup)
   GET  /api/chat/votes/summary  active Good/Bad vote counts for the chat tab
   POST /api/chat             chat through llama-swap 8080 with client-side tools (saves chat history; model auto or an id)
   POST /api/chat/vote        one active Good/Bad vote per reply (older rows kept as audit)
@@ -71,6 +74,7 @@ Run: python -B scripts/website_service.py [--config PATH] [--host 127.0.0.1] [--
 """
 import argparse
 import atexit
+import base64
 import concurrent.futures
 import ctypes
 import hashlib
@@ -79,6 +83,7 @@ import json
 import mimetypes
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -94,6 +99,22 @@ from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+# Pass 142h: file attachments in Chat and Coding (kept under data_dir/attachments).
+ATTACH_TEXT_EXT = {
+    ".txt", ".md", ".markdown", ".json", ".csv", ".tsv", ".log", ".py", ".js", ".mjs", ".cjs",
+    ".ts", ".tsx", ".jsx", ".html", ".htm", ".css", ".scss", ".xml", ".yaml", ".yml", ".toml",
+    ".ini", ".cfg", ".conf", ".sh", ".bash", ".bat", ".cmd", ".ps1", ".c", ".h", ".cpp", ".hpp",
+    ".cc", ".java", ".go", ".rs", ".rb", ".php", ".sql", ".lua", ".r", ".swift", ".kt", ".kts",
+    ".cs", ".vue", ".svelte", ".properties", ".text",
+}
+ATTACH_IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                    ".gif": "image/gif", ".webp": "image/webp"}
+ATTACH_MAX_TEXT_BYTES = 256 * 1024
+ATTACH_MAX_IMAGE_BYTES = 1024 * 1024
+ATTACH_MAX_MESSAGE_BYTES = 1536 * 1024
+ATTACH_MAX_FILES = 10
+ATTACH_ID_RE = re.compile(r"^att-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
@@ -2017,6 +2038,9 @@ class WebsiteService:
             raise SystemExit(f"website.json auto.context_soft_limit must be a positive whole number, got {soft_in!r}")
         self.auto_context_soft_limit = int(soft_in)
         self.chat_dir = self.data_dir / "chat"
+        # Pass 142h: attached files live under the chosen data folder.
+        self.attachments_dir = self.data_dir / "attachments"
+        self._attach_lock = threading.Lock()
         self.votes_file = self.data_dir / "votes" / "votes.jsonl"
         self._chat_lock = threading.Lock()
         # Pass 103b: saved composer picks, history list paging and running-turn guard.
@@ -4813,6 +4837,194 @@ class WebsiteService:
             with open(self._chat_path(chat_id), "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
+    # ---------- Pass 142h: file attachments ----------
+
+    @staticmethod
+    def _attach_size_text(n):
+        n = int(n or 0)
+        if n < 1024:
+            return f"{n} bytes"
+        if n < 1024 * 1024:
+            return f"{round(n / 1024)} KB"
+        return f"{round(n / (1024 * 1024), 1)} MB"
+
+    def _attachment_root(self):
+        return self.attachments_dir.resolve()
+
+    def _check_attachment_id(self, value):
+        if not isinstance(value, str) or not ATTACH_ID_RE.fullmatch(value.strip()):
+            raise ValueError("attachment id is not valid")
+        return value.strip()
+
+    def _attachment_folder(self, att_id):
+        aid = self._check_attachment_id(att_id)
+        root = self._attachment_root()
+        folder = (self.attachments_dir / aid).resolve()
+        try:
+            folder.relative_to(root)
+        except Exception:
+            raise ValueError("attachment path is not inside the data folder")
+        return aid, folder
+
+    def _attachment_meta_from_disk(self, folder):
+        meta_path = folder / "meta.json"
+        if not meta_path.is_file() or not (folder / "file").is_file():
+            return None
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        return meta if isinstance(meta, dict) and meta.get("id") else None
+
+    def attachments_upload(self, body):
+        """Save one attached file under data_dir/attachments; text, code or image only."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        raw_name = body.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError("A file name is required.")
+        name = raw_name.replace("\\", "/").split("/")[-1].strip()
+        name = "".join(ch for ch in name if ch >= " " and ch != "\x7f")[:120].strip()
+        if not name:
+            raise ValueError("A file name is required.")
+        b64 = body.get("data")
+        if not isinstance(b64, str) or not b64:
+            raise ValueError("File data is required.")
+        if len(b64) > 1900000:
+            raise ValueError(f"{name} is too big. One file can be at most 1 MB.")
+        try:
+            data = base64.b64decode(b64, validate=True)
+        except Exception:
+            raise ValueError(f"{name} could not be read as a file.")
+        size = len(data)
+        ext = Path(name).suffix.lower()
+        image_mime = ATTACH_IMAGE_EXT.get(ext)
+        if image_mime:
+            if size > ATTACH_MAX_IMAGE_BYTES:
+                raise ValueError(f"{name} is too big ({self._attach_size_text(size)}). One image can be at most 1 MB.")
+            magic_ok = ((ext == ".png" and data.startswith(b"\x89PNG\r\n\x1a\n"))
+                        or (ext in (".jpg", ".jpeg") and data.startswith(b"\xff\xd8\xff"))
+                        or (ext == ".gif" and data[:6] in (b"GIF87a", b"GIF89a"))
+                        or (ext == ".webp" and data[:4] == b"RIFF" and data[8:12] == b"WEBP"))
+            if not magic_ok:
+                raise ValueError(f"{name} is not a valid {ext[1:].upper()} image.")
+            kind, mime = "image", image_mime
+        elif ext in ATTACH_TEXT_EXT:
+            if size > ATTACH_MAX_TEXT_BYTES:
+                raise ValueError(f"{name} is too big ({self._attach_size_text(size)}). One text or code file can be at most 256 KB.")
+            if b"\x00" in data:
+                raise ValueError(f"{name} looks like a binary file. Attach text, Markdown, JSON, CSV, log, code or image files.")
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError(f"{name} looks like a binary file. Attach text, Markdown, JSON, CSV, log, code or image files.")
+            kind, mime = "text", "text/plain; charset=utf-8"
+        else:
+            raise ValueError(f"{name} is not a file type Chat can add. Attach text, Markdown, JSON, CSV, log, code or image files.")
+        att_id = "att-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4)
+        with self._attach_lock:
+            self.attachments_dir.mkdir(parents=True, exist_ok=True)
+            folder = self.attachments_dir / att_id
+            folder.mkdir(parents=True, exist_ok=False)
+            (folder / "file").write_bytes(data)
+            meta = {"id": att_id, "name": name, "size": size, "kind": kind, "mime": mime, "created": iso_now()}
+            (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        self.log(f"attachment upload id={att_id} name={name!r} size={size} kind={kind}")
+        return {"ok": True, "attachment": {k: meta[k] for k in ("id", "name", "size", "kind")}}
+
+    def attachments_delete(self, body):
+        """Delete one stored attachment folder (an unsent chip)."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        aid, folder = self._attachment_folder(body.get("id"))
+        deleted = False
+        with self._attach_lock:
+            if folder.is_dir():
+                shutil.rmtree(folder, ignore_errors=True)
+                deleted = True
+        return {"ok": True, "id": aid, "deleted": deleted}
+
+    def attachment_serve(self, att_id):
+        """Return (meta, bytes) for one stored attachment inside the data folder only."""
+        aid, folder = self._attachment_folder(att_id)
+        meta = self._attachment_meta_from_disk(folder)
+        if meta is None:
+            raise FileNotFoundError("That attached file was not found.")
+        return meta, (folder / "file").read_bytes()
+
+    def _attachment_meta_list(self, value):
+        """Resolve attachment ids sent with a message to stored metadata (ids only trusted)."""
+        if value in (None, ""):
+            return []
+        if not isinstance(value, list):
+            raise ValueError("attachments must be a list of file ids")
+        if len(value) > ATTACH_MAX_FILES:
+            raise ValueError(f"A message can carry at most {ATTACH_MAX_FILES} files.")
+        out, seen = [], set()
+        for item in value:
+            raw_id = item.get("id") if isinstance(item, dict) else item
+            try:
+                aid, folder = self._attachment_folder(raw_id)
+            except ValueError:
+                raise ValueError("One of the attached files was not found. Add it again.")
+            if aid in seen:
+                continue
+            meta = self._attachment_meta_from_disk(folder)
+            if meta is None:
+                raise ValueError(f"The attached file {Path(str(raw_id)).name} was not found. Add it again.")
+            seen.add(aid)
+            out.append({"id": aid, "name": str(meta.get("name") or "file"),
+                        "size": int(meta.get("size") or 0), "kind": str(meta.get("kind") or "text")})
+        total = sum(a["size"] for a in out)
+        if total > ATTACH_MAX_MESSAGE_BYTES:
+            raise ValueError("The files on one message can add up to 1.5 MB in total.")
+        return out
+
+    def _attachment_prompt_block(self, attachments):
+        """Build the plain marked text given to the model for each attached file."""
+        blocks = []
+        for idx, a in enumerate(attachments or [], 1):
+            name = a.get("name") or "file"
+            size = int(a.get("size") or 0)
+            if a.get("kind") == "image":
+                blocks.append(f"[Attached image {idx}: {name} ({size} bytes). Saved with the message. The model cannot read images yet.]")
+                continue
+            folder = self.attachments_dir / str(a.get("id") or "")
+            try:
+                if not folder.is_dir():
+                    raise ValueError("missing")
+                text = (folder / "file").read_bytes().decode("utf-8")
+            except Exception:
+                blocks.append(f"[Attached file {idx}: {name} is no longer in the data folder.]")
+                continue
+            blocks.append(f"[Attached file {idx}: {name} ({size} bytes)]\n--- begin {name} ---\n{text}\n--- end {name} ---")
+        return "\n\n".join(blocks)
+
+    def _attachment_ids_from_records(self, recs, role=None):
+        ids = []
+        for rec in recs or []:
+            if rec.get("type") != "message":
+                continue
+            if role and rec.get("role") != role:
+                continue
+            for a in (rec.get("attachments") or []):
+                if isinstance(a, dict) and a.get("id"):
+                    ids.append(str(a["id"]))
+        return ids
+
+    def _delete_attachments_by_ids(self, ids):
+        removed = 0
+        for aid in ids or []:
+            try:
+                _, folder = self._attachment_folder(aid)
+            except ValueError:
+                continue
+            with self._attach_lock:
+                if folder.is_dir():
+                    shutil.rmtree(folder, ignore_errors=True)
+                    removed += 1
+        return removed
+
     # ---------- Pass 142f: edit and resend, reply versions, saved branches ----------
 
     def _chat_branch_dir(self, tab, pid=None):
@@ -4874,6 +5086,11 @@ class WebsiteService:
                 new_recs = kept
                 path = self._chat_path(chat_id)
             self._write_chat_records_locked(path, new_recs)
+        # Pass 142h: dropped messages take their attached files with them, with no stray copies.
+        dropped = scoped[target:]
+        kept_ids = set(self._attachment_ids_from_records(kept))
+        gone_ids = [i for i in self._attachment_ids_from_records(dropped) if i not in kept_ids]
+        self._delete_attachments_by_ids(list(dict.fromkeys(gone_ids)))
         self.log(f"chat edit tab={tab} chat={chat_id} message={message_id} branch={branch_id}")
         return branch_id
 
@@ -4914,7 +5131,7 @@ class WebsiteService:
         next_index = max([int(r.get("version_index") or 1) for r in existing] or [1]) + 1
         return {"message": str(user_rec.get("content") or ""), "history": history,
                 "user_message_id": user_rec.get("message_id"), "reply_group": group,
-                "version_index": next_index}
+                "version_index": next_index, "attachments": user_rec.get("attachments") or []}
 
     def _history_messages(self, recs, active, coding=False):
         """Turn saved records into history items; assistant versions stay one item."""
@@ -4934,6 +5151,7 @@ class WebsiteService:
                                  "message_id": rec.get("message_id"), "created": rec.get("created"),
                                  "model_requested": rec.get("model_requested"),
                                  "tool_requested": rec.get("tool_requested"),
+                                 "attachments": rec.get("attachments") or [],
                                  "edited": bool(rec.get("edited")),
                                  "edit_of": rec.get("edit_of") or ""})
             elif rec.get("role") == "assistant":
@@ -5333,7 +5551,7 @@ class WebsiteService:
             raise ValueError("tab must be chat or coding")
         cid = self._check_chat_id(cid)
         plan = {"tab": tab, "chat_id": cid, "messages": 0, "votes": 0, "changes": 0,
-                "missions": 0, "memory_sessions": [], "project_id": pid or None, "exists": False}
+                "missions": 0, "attachments": 0, "memory_sessions": [], "project_id": pid or None, "exists": False}
         if tab == "chat":
             recs = self._read_chat_records(cid)
             msgs = [r for r in recs if r.get("type") == "message"]
@@ -5385,8 +5603,11 @@ class WebsiteService:
         if plan["running"]:
             raise ValueError("This chat has a turn running. Wait for the turn to end, then delete it.")
         erased = {"file": False, "messages": plan["messages"], "votes": 0, "changes": 0,
-                  "missions": 0, "memory": []}
+                  "missions": 0, "attachments": 0, "memory": []}
         if tab == "chat":
+            chat_recs = self._read_chat_records(cid)
+            erased["attachments"] = self._delete_attachments_by_ids(
+                list(dict.fromkeys(self._attachment_ids_from_records(chat_recs))))
             path = self._chat_path(cid)
             if path.is_file():
                 path.unlink()
@@ -5405,6 +5626,10 @@ class WebsiteService:
                 erased["memory"].append(self._delete_memory_session(ns))
         else:
             pid = plan["project_id"]
+            coding_recs = self._read_coding_chat_records(pid)
+            chat_recs = [r for r in coding_recs if r.get("chat_id") == cid]
+            erased["attachments"] = self._delete_attachments_by_ids(
+                list(dict.fromkeys(self._attachment_ids_from_records(chat_recs))))
             path = self._coding_chat_path(pid)
             with self._chat_lock:
                 recs = self._read_coding_chat_records(pid)
@@ -5799,6 +6024,16 @@ class WebsiteService:
         message = message.strip()
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
+        # Pass 142h: attached files become marked context for the model.
+        if regen_ctx is not None:
+            try:
+                attachment_meta = self._attachment_meta_list(regen_ctx.get("attachments") or [])
+            except ValueError:
+                attachment_meta = []
+        else:
+            attachment_meta = self._attachment_meta_list(body.get("attachments"))
+        attachment_block = self._attachment_prompt_block(attachment_meta)
+        model_message = message + ("\n\n" + attachment_block if attachment_block else "")
         if not chat_id:
             chat_id = self._new_chat_id()
         edit_branch_id = ""
@@ -6036,7 +6271,7 @@ class WebsiteService:
         continuation = bool(body.get("continuation"))
         assistant_prefix = body.get("assistant_prefix") if isinstance(body.get("assistant_prefix"), str) else ""
         join_from_model = str(body.get("join_from_model") or "").strip()
-        messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
+        messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": model_message}]
         if assistant_prefix:
             messages.append({"role": "assistant", "content": assistant_prefix})
         user_message_id = f"u-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
@@ -6052,6 +6287,7 @@ class WebsiteService:
         else:
             user_rec = {"type": "message", "role": "user", "message_id": user_message_id,
                         "created": iso_now(), "content": message,
+                        "attachments": attachment_meta,
                         "model_requested": ui_model_requested, "tool_requested": sel["requested"],
                         "project_id": linked_id, "thinking": bool(thinking),
                         "skills": [a["id"] for a in skill_attached]}
@@ -6784,6 +7020,16 @@ class WebsiteService:
         message = message.strip()
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
+        # Pass 142h: attached files become marked context for the model.
+        if regen_ctx is not None:
+            try:
+                attachment_meta = self._attachment_meta_list(regen_ctx.get("attachments") or [])
+            except ValueError:
+                attachment_meta = []
+        else:
+            attachment_meta = self._attachment_meta_list(body.get("attachments"))
+        attachment_block = self._attachment_prompt_block(attachment_meta)
+        model_message = message + ("\n\n" + attachment_block if attachment_block else "")
         if not chat_id:
             chat_id = self._new_chat_id()
         edit_branch_id = ""
@@ -6992,7 +7238,7 @@ class WebsiteService:
         agent_prefix = self._agent_prompt_prefix(subagent)
         if agent_prefix:
             system_prompt = agent_prefix + system_prompt
-        messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": message}]
+        messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": model_message}]
         ts_tag = datetime.now().strftime("%Y%m%d-%H%M%S")
         user_message_id = f"cu-{ts_tag}-{secrets.token_hex(2)}"
         assistant_message_id = f"cm-{ts_tag}-{secrets.token_hex(3)}"
@@ -7001,7 +7247,8 @@ class WebsiteService:
         else:
             user_rec = {"type": "message", "role": "user", "chat_id": chat_id,
                         "message_id": user_message_id, "created": iso_now(),
-                        "content": message, "model_requested": model_requested,
+                        "content": message, "attachments": attachment_meta,
+                        "model_requested": model_requested,
                         "tool_requested": sel["requested"], "project_id": pid,
                         "skills": [a["id"] for a in skill_attached]}
             if edit_message_id:
@@ -8523,6 +8770,29 @@ def make_handler(service):
                         (q.get("tab") or ["chat"])[0] or "chat",
                         (q.get("chat_id") or [None])[0],
                         (q.get("project_id") or [None])[0]), action="chat_branches")
+                elif path == "/api/attachments/file":
+                    q = parse_qs(query)
+                    wanted = (q.get("id") or [""])[0]
+                    try:
+                        meta, raw = service.attachment_serve(wanted)
+                    except ValueError as e:
+                        self._send_json(400, {"ok": False, "error": str(e)}, action="attachment_file")
+                        return
+                    except FileNotFoundError as e:
+                        self._send_json(404, {"ok": False, "error": str(e)}, action="attachment_file")
+                        return
+                    self.send_response(200)
+                    self._headers(meta.get("mime") if meta.get("kind") == "image" else "text/plain; charset=utf-8", len(raw))
+                    self.send_header("Content-Disposition", "inline" if meta.get("kind") == "image" else "attachment")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    try:
+                        self.wfile.flush()
+                    except Exception:
+                        pass
+                    service.session_log({"ts": iso_now(), "method": "GET", "path": self.path,
+                                         "action": "attachment_file", "status": 200,
+                                         "elapsed_ms": round((time.perf_counter() - self._t0) * 1000, 2)})
                 elif path == "/api/commands":
                     self._send_json(200, service.list_commands(), action="commands")
                 elif path == "/api/skills":
@@ -8816,6 +9086,7 @@ def make_handler(service):
                                       "/api/chat/votes/summary", "/api/chat/vote", "/api/chat/pick-again",
                                       "/api/chat/memory/edit", "/api/chat/rename", "/api/chat/project",
                                       "/api/chat/action", "/api/chat/prefs", "/api/chat/search",
+                                      "/api/attachments/upload", "/api/attachments/file", "/api/attachments/delete",
                                       "/api/chat/delete-info", "/api/chat/delete", "/api/chat/stream",
                                       "/api/chat/stop", "/api/chat/switch-model", "/api/modes",
                                       "/api/coding/chat/stop", "/api/coding/chats",
@@ -9075,6 +9346,12 @@ def make_handler(service):
                     action = "browser_undo"
                     res = service.browser_undo(body)
                     self._send_json(200 if res.get("ok") else 400, res, action=action)
+                elif path == "/api/attachments/upload":
+                    action = "attachment_upload"
+                    self._send_json(200, service.attachments_upload(body), action=action)
+                elif path == "/api/attachments/delete":
+                    action = "attachment_delete"
+                    self._send_json(200, service.attachments_delete(body), action=action)
                 elif path == "/api/chat/rename":
                     action = "chat_rename"
                     self._send_json(200, service.chat_rename(body), action=action)
