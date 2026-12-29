@@ -62,10 +62,13 @@ def report_line_refs_past_end_check(ROOT, ref_bt_re, ref_line_re, url_re,
     return len(misses) == 0 and checked > 0, detail
 
 
-# Real check totals measured from the current test scripts (the full suite
-# plus the light website tests). A doc line that names one of these scripts
-# together with N/N must use this current count. Dated lines that name an
-# older pass keep that pass's count as history and are skipped.
+# Clean-clone fallback check totals. The current totals come from the release
+# gate step (scripts/run_test_battery.py), which measures real runs and writes
+# logs/doc-test-counts.json. That file is runtime output under logs/ and stays
+# Git-ignored, so a clean clone with no counts file falls back to these
+# constants until the gate runs. A doc line that names one of these scripts
+# together with N/N must use the current count. Dated lines that name an older
+# pass keep that pass's count as history and are skipped.
 DOC_TEST_COUNTS = {
     "do_not_touch_test.py": (327, 327),
     "no_hardcoded_pc_test.py": (4, 4),
@@ -105,7 +108,12 @@ DOC_TEST_COUNTS = {
 
 
 def load_test_counts(root):
-    """Read test counts from logs/doc-test-counts.json when the release gate wrote it."""
+    """Read real counts from logs/doc-test-counts.json when the gate wrote them.
+
+    The counts file is written by scripts/run_test_battery.py from real test
+    output. It stays Git-ignored under logs/; without it (a clean clone) the
+    embedded DOC_TEST_COUNTS fallback is used.
+    """
     counts = dict(DOC_TEST_COUNTS)
     p = Path(root) / "logs" / "doc-test-counts.json"
     if p.is_file():
@@ -114,7 +122,11 @@ def load_test_counts(root):
             if isinstance(data, dict):
                 for k, v in data.items():
                     if isinstance(v, (list, tuple)) and len(v) == 2:
-                        counts[k] = (int(v[0]), int(v[1]))
+                        a, b = v
+                        if not isinstance(a, bool) and not isinstance(b, bool):
+                            a, b = int(a), int(b)
+                            if b > 0 and 0 <= a <= b:
+                                counts[k] = (a, b)
         except Exception:
             pass
     return counts

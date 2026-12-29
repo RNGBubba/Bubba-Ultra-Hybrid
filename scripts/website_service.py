@@ -712,7 +712,9 @@ class TurnControl:
         self.lock = threading.Lock()
         self.model = ""
         self.handoff = False
-
+        self.user_saved = False
+        self.user_message_id = ""
+        self.project_id = ""
     def attach(self, conn):
         with self.lock:
             self.conn = conn
@@ -6108,6 +6110,51 @@ class WebsiteService:
         with self._active_lock:
             return any(k.endswith(suffix) and n > 0 for k, n in self._active_turns.items())
 
+    def _save_failed_turn_record(self, tab, control, exc):
+        """Save one assistant error record after the user message was saved (L9).
+
+        A model or service failure used to leave the saved user message with no
+        assistant record, so history showed the message as unanswered with no
+        reason. Keep the user record and append a plain assistant error record.
+        Stop and validation errors before the user record is saved are unchanged.
+        """
+        try:
+            msg = str(exc).strip() or type(exc).__name__
+            msg = clip(msg, 800)
+            mid = f"m-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+            rec = {
+                "type": "message", "role": "assistant", "message_id": mid,
+                "chat_id": control.chat_id, "created": iso_now(),
+                "reply": "", "content": "", "error": msg, "failed": True,
+                "error_record": True, "stopped": True, "stream_lost": False,
+                "stopped_marker": "Reply failed. The user message is kept.",
+                "notices": ["The reply failed. Your message is kept; this error record shows what failed."],
+                "tool_calls": [], "rounds": [], "changes": [],
+                "model": getattr(control, "model", "") or "",
+            }
+            kind = getattr(exc, "error_kind", None)
+            if kind:
+                rec["error_kind"] = kind
+            next_step = getattr(exc, "next_step", None)
+            if next_step:
+                rec["next_step"] = next_step
+            details = getattr(exc, "details", None)
+            if details:
+                rec["details"] = clip(str(details), 1200)
+            if tab == "coding":
+                pid = getattr(control, "project_id", "") or ""
+                rec["project_id"] = pid
+                if pid and control.chat_id:
+                    self._append_coding_chat_record(pid, rec)
+            elif control.chat_id:
+                self._append_chat_record(control.chat_id, rec)
+        except Exception as save_exc:
+            try:
+                self.log(f"failed to save assistant error record tab={tab}: "
+                         f"{type(save_exc).__name__}: {save_exc}")
+            except Exception:
+                pass
+
     def chat(self, body, usage_source=None, usage_agent="", on_event=None):
         cid = None
         if isinstance(body, dict):
@@ -6128,6 +6175,10 @@ class WebsiteService:
         try:
             return self._chat_impl(body, usage_source=usage_source, usage_agent=usage_agent,
                                    control=control, on_event=on_event)
+        except Exception as e:
+            if control is not None and control.user_saved:
+                self._save_failed_turn_record("chat", control, e)
+            raise
         finally:
             if control is not None:
                 self._unregister_control(control)
@@ -6428,6 +6479,9 @@ class WebsiteService:
                 user_rec["edit_of"] = str(edit_message_id)
                 user_rec["edit_branch_id"] = edit_branch_id
             self._append_chat_record(chat_id, user_rec)
+            if control is not None:
+                control.user_saved = True
+                control.user_message_id = user_message_id
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []
@@ -7154,6 +7208,10 @@ class WebsiteService:
             self._register_control(control)
         try:
             return self._coding_chat_impl(body, timeout_override=timeout_override, control=control)
+        except Exception as e:
+            if control is not None and control.user_saved:
+                self._save_failed_turn_record("coding", control, e)
+            raise
         finally:
             if control is not None:
                 self._unregister_control(control)
@@ -7437,6 +7495,10 @@ class WebsiteService:
                 user_rec["edit_of"] = str(edit_message_id)
                 user_rec["edit_branch_id"] = edit_branch_id
             self._append_coding_chat_record(pid, user_rec)
+            if control is not None:
+                control.user_saved = True
+                control.user_message_id = user_message_id
+                control.project_id = pid
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []

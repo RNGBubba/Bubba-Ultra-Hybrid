@@ -38,6 +38,28 @@ with tempfile.TemporaryDirectory() as td:
     (Path(td) / "logs").mkdir()
     (Path(td) / "logs" / "doc-test-counts.json").write_text(json.dumps({"pass142w_test.py": [77, 77]}), encoding="utf-8")
     ck("m20_counts_from_release_file", dtc.load_test_counts(Path(td)).get("pass142w_test.py") == (77, 77))
+    # M20: the real gate step runs scripts, writes measured counts, and fails loudly on a failed script.
+    tdp = Path(td)
+    good = tdp / "fake_good_test.py"
+    bad = tdp / "fake_bad_test.py"
+    good.write_text('print("fake_good_test: 3/3 checks, result PASS")\n', encoding="utf-8")
+    bad.write_text('import sys\nprint("checks passed 1/2")\nsys.exit(1)\n', encoding="utf-8")
+    counts_out, json_out = tdp / "counts.json", tdp / "battery.json"
+    gate = ROOT / "scripts" / "run_test_battery.py"
+    rg = subprocess.run([sys.executable, "-B", str(gate), str(good), "--counts-out", str(counts_out),
+                         "--json-out", str(json_out), "--log-dir", str(tdp / "logs")],
+                        capture_output=True, text=True, timeout=60)
+    rg_data = json.loads(counts_out.read_text(encoding="utf-8")) if counts_out.is_file() else {}
+    ck("m20_gate_writer_real_counts",
+       rg.returncode == 0 and rg_data.get("fake_good_test.py") == [3, 3]
+       and "RESULT: PASS" in rg.stdout, rg.stdout[-300:])
+    rb = subprocess.run([sys.executable, "-B", str(gate), str(bad), "--counts-out", str(counts_out),
+                         "--json-out", str(json_out), "--log-dir", str(tdp / "logs")],
+                        capture_output=True, text=True, timeout=60)
+    rb_data = json.loads(json_out.read_text(encoding="utf-8")) if json_out.is_file() else {}
+    ck("m20_gate_fails_on_failed_test",
+       rb.returncode == 1 and "RESULT: FAIL" in rb.stdout and rb_data.get("result") == "FAIL"
+       and rb_data.get("failures") == ["fake_bad_test.py"], rb.stdout[-300:])
 
 # L7: serving_auth atomic write uses the owner-only atomic writer
 seen = {}

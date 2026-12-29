@@ -138,6 +138,9 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
             return
         type(self).calls.append(body)
         mode = type(self).mode
+        if mode == "http500":
+            self._send(500, {"error": "fake model failure after user save"})
+            return
         if mode == "text":
             if body.get("stream"):
                 self._send_sse([{"choices": [{"delta": {"content": "Hello world"}}]},
@@ -725,6 +728,54 @@ console.log('QUEUE_OK');
            and any("token limit" in str(n) for n in (rlen.get("notices") or [])),
            {"status": st_len, "finish_reason": rlen.get("finish_reason"), "reply": rlen.get("reply"),
             "notices": rlen.get("notices")})
+        FakeModel.mode = "text"
+
+        # ---------- L9: failed model reply saves an assistant error record ----------
+        FakeModel.mode = "http500"
+        cid_l9 = "chat-l9-fail"
+        st_l9, r_l9 = c.post("/api/chat", dict(base_body, chat_id=cid_l9, message="keep this user message"))
+        hist_l9 = svc.get_chat(cid_l9)
+        msgs_l9 = hist_l9.get("messages") or []
+        users_l9 = [m for m in msgs_l9 if m.get("role") == "user"]
+        asst_l9 = [m for m in msgs_l9 if m.get("role") == "assistant"]
+        a_l9 = asst_l9[-1] if asst_l9 else {}
+        ck(checks, "l9_chat_failure_saves_assistant_error_record",
+           st_l9 == 502 and r_l9.get("ok") is False and len(users_l9) == 1
+           and users_l9[0].get("content") == "keep this user message"
+           and len(asst_l9) == 1 and bool(a_l9.get("error"))
+           and a_l9.get("reply") == "" and a_l9.get("content") == ""
+           and a_l9.get("error_record") is True and a_l9.get("failed") is True
+           and a_l9.get("stopped") is True and a_l9.get("error_kind") == "model_failed"
+           and "fake model failure after user save" in str(a_l9.get("details") or "")
+           and bool(a_l9.get("message_id")),
+           {"status": st_l9, "resp": str(r_l9)[:200], "users": len(users_l9), "asst": asst_l9})
+
+        st_l9p, created_l9 = c.post("/api/coding/projects/create",
+                                    {"parent": str(projects_dir), "name": "l9proj"})
+        pid_l9 = ((created_l9 or {}).get("project") or {}).get("id") or ""
+        cid_l9c = "coding-l9-fail"
+        st_l9c, r_l9c = c.post("/api/coding/chat", {
+            "project_id": pid_l9, "chat_id": cid_l9c, "message": "keep this coding user message",
+            "model": "bubba-4b-coding", "tool": "none"})
+        hist_l9c = svc.get_coding_chat(pid_l9, cid_l9c)
+        msgs_l9c = hist_l9c.get("messages") or []
+        users_l9c = [m for m in msgs_l9c if m.get("role") == "user"]
+        asst_l9c = [m for m in msgs_l9c if m.get("role") == "assistant"]
+        ac_l9 = asst_l9c[-1] if asst_l9c else {}
+        ck(checks, "l9_coding_failure_saves_assistant_error_record",
+           st_l9p == 200 and bool(pid_l9) and st_l9c == 502 and r_l9c.get("ok") is False
+           and len(users_l9c) == 1
+           and users_l9c[0].get("content") == "keep this coding user message"
+           and len(asst_l9c) == 1 and bool(ac_l9.get("error"))
+           and ac_l9.get("reply") == "" and ac_l9.get("content") == ""
+           and ac_l9.get("error_record") is True and ac_l9.get("failed") is True
+           and ac_l9.get("stopped") is True and ac_l9.get("error_kind") == "model_failed"
+           and ac_l9.get("project_id") == pid_l9
+           and ac_l9.get("chat_id") == cid_l9c
+           and "fake model failure after user save" in str(ac_l9.get("details") or "")
+           and bool(ac_l9.get("message_id")),
+           {"proj_status": st_l9p, "pid": pid_l9, "status": st_l9c, "resp": str(r_l9c)[:200],
+            "users": len(users_l9c), "asst": asst_l9c})
         FakeModel.mode = "text"
 
         # ---------- M4: coding enable_thinking follows the thinking tier ----------

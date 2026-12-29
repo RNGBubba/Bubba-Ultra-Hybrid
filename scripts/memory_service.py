@@ -33,6 +33,7 @@ Aliases: /memory/save, /memory/search, /memory/get, /graph/lookup, /save, /searc
 import argparse
 import atexit
 import csv
+import heapq
 import json
 import math
 import os
@@ -988,7 +989,138 @@ class MemoryManager:
                 "after_request_unloaded": after_unload,
             }
 
+    @staticmethod
+    def _graph_edges_for_nodes(conn, nodes):
+        """Fetch graph edges touching only these node keys, in stable edge-id order."""
+        nodes = [str(n) for n in nodes if n]
+        out = []
+        seen_ids = set()
+        for i in range(0, len(nodes), 50):
+            batch = nodes[i:i + 50]
+            marks = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"SELECT id,src,dst,relation,fact_id FROM graph_edges "
+                f"WHERE src IN ({marks}) OR dst IN ({marks}) ORDER BY id",
+                batch + batch).fetchall()
+            for row in rows:
+                if row["id"] in seen_ids:
+                    continue
+                seen_ids.add(row["id"])
+                out.append({"src": row["src"], "dst": row["dst"],
+                            "relation": row["relation"], "fact_id": row["fact_id"]})
+        return out
+
+    @staticmethod
+    def _graph_edges_for_facts(conn, fact_ids):
+        """Fetch graph edges whose fact_id is one of these facts, in stable edge-id order."""
+        ids = sorted({int(f) for f in fact_ids if f is not None})
+        marks = ",".join("?" for _ in ids)
+        if not ids:
+            return []
+        return [{"src": r["src"], "dst": r["dst"], "relation": r["relation"],
+                 "fact_id": r["fact_id"]}
+                for r in conn.execute(
+                    f"SELECT src,dst,relation,fact_id FROM graph_edges "
+                    f"WHERE fact_id IN ({marks}) ORDER BY id", ids).fetchall()]
+
+    @staticmethod
+    def _graph_labels_for(conn, keys):
+        """Fetch labels only for the node keys that the search touched."""
+        keys = list(dict.fromkeys(str(k) for k in keys if k))
+        labels = {}
+        for i in range(0, len(keys), 50):
+            batch = keys[i:i + 50]
+            marks = ",".join("?" for _ in batch)
+            for r in conn.execute(
+                    f"SELECT key,label FROM graph_nodes WHERE key IN ({marks})", batch).fetchall():
+                labels[r["key"]] = r["label"]
+        return labels
+
+    @staticmethod
+    def _top_vector_candidates(conn, qvec, candidate_k):
+        """Stream chunks in small batches and keep only the best candidate_k in memory."""
+        if candidate_k <= 0:
+            return []
+        cur = conn.execute(
+            "SELECT c.id AS chunk_id, c.fact_id, c.text, c.embedding, c.token_count, "
+            "f.session, f.raw_id, f.ts, r.source, r.text AS raw_text "
+            "FROM chunks c JOIN facts f ON f.id=c.fact_id LEFT JOIN raw r ON r.id=f.raw_id "
+            "ORDER BY c.id")
+        heap = []
+        while True:
+            rows = cur.fetchmany(256)
+            if not rows:
+                break
+            for row in rows:
+                try:
+                    vec = json.loads(row["embedding"])
+                except Exception:
+                    vec = []
+                score = round(cosine(qvec, vec), 6)
+                rec = {"chunk_id": row["chunk_id"], "fact_id": row["fact_id"], "text": row["text"],
+                       "session": row["session"], "source": row["source"], "raw_id": row["raw_id"],
+                       "vector_score": score}
+                # Min-heap keeps the worst candidate on top: lower score is worse; for equal
+                # score a larger chunk_id is worse, so the stable ascending-id order is kept.
+                key = (score, -int(row["chunk_id"]))
+                if len(heap) < candidate_k:
+                    heapq.heappush(heap, (key[0], key[1], rec))
+                elif key > (heap[0][0], heap[0][1]):
+                    heapq.heapreplace(heap, (key[0], key[1], rec))
+        picked = [h[2] for h in heap]
+        picked.sort(key=lambda c: (-c["vector_score"], c["chunk_id"]))
+        return picked
+
+    def _attach_graph_info(self, conn, top):
+        """Attach entity and graph-path info using targeted edge/node queries only."""
+        if not top:
+            return
+        fact_ids = [item["fact_id"] for item in top]
+        fact_edges = self._graph_edges_for_nodes(conn, [f"fact:{fid}" for fid in fact_ids])
+        by_fact = self._graph_edges_for_facts(conn, fact_ids)
+        entity_keys = {e["dst"] for e in fact_edges
+                       if e["src"].startswith("fact:") and e["dst"].startswith("entity:")}
+        entity_edges = self._graph_edges_for_nodes(conn, sorted(entity_keys)) if entity_keys else []
+        touched = set()
+        for e in fact_edges + by_fact + entity_edges:
+            touched.add(e["src"])
+            touched.add(e["dst"])
+        labels = self._graph_labels_for(conn, touched)
+        for i, item in enumerate(top, 1):
+            fn = f"fact:{item['fact_id']}"
+            ent_names = [labels.get(e["dst"], e["dst"]) for e in fact_edges
+                         if e["src"] == fn and e["dst"].startswith("entity:")]
+            item["rank"] = i
+            item["entities"] = sorted(set(ent_names))
+            item["graph_paths"] = []
+            for e in by_fact:
+                if e["fact_id"] == item["fact_id"] and e["relation"] not in (
+                        "contains_fact", "contains_chunk", "has_chunk", "records_fact", "mentions",
+                        "summarizes", "logs_save", "summarises_episode"):
+                    item["graph_paths"].append(
+                        [labels.get(e["src"], e["src"]), e["relation"],
+                         labels.get(e["dst"], e["dst"])])
+            if not item["graph_paths"] and ent_names:
+                for en in ent_names:
+                    if len(item["graph_paths"]) >= 4:
+                        break
+                    key = f"entity:{en.lower()}"
+                    for e in entity_edges:
+                        if e["src"] == key or e["dst"] == key:
+                            other = e["dst"] if e["src"] == key else e["src"]
+                            if other == key:
+                                continue
+                            if len(item["graph_paths"]) < 4:
+                                item["graph_paths"].append(
+                                    [labels.get(e["src"], e["src"]), e["relation"],
+                                     labels.get(e["dst"], e["dst"])])
+
     def search(self, req):
+        """Search memory. Chunk scoring streams in batches and graph expansion asks only
+        for edges/nodes touched by the current candidates. The manager lock stays around
+        embed/rerank because the embed and rerank child processes and unload state are
+        shared across requests; removing that lock needs a separate model-lifecycle design.
+        """
         with self.lock:
             t_start = time.perf_counter()
             query = str(req.get("query") or req.get("q") or "").strip()
@@ -1011,61 +1143,59 @@ class MemoryManager:
                 self._stop_model("embed")
 
             t1 = time.perf_counter()
+            graph_paths = []
             with self.db() as conn:
-                rows = conn.execute(
-                    "SELECT c.id AS chunk_id, c.fact_id, c.text, c.embedding, c.token_count, "
-                    "f.session, f.raw_id, f.ts, r.source, r.text AS raw_text "
-                    "FROM chunks c JOIN facts f ON f.id=c.fact_id LEFT JOIN raw r ON r.id=f.raw_id "
-                    "ORDER BY c.id").fetchall()
-                scored = []
-                for row in rows:
-                    try:
-                        vec = json.loads(row["embedding"])
-                    except Exception:
-                        vec = []
-                    scored.append({"chunk_id": row["chunk_id"], "fact_id": row["fact_id"], "text": row["text"],
-                                   "session": row["session"], "source": row["source"], "raw_id": row["raw_id"],
-                                   "vector_score": round(cosine(qvec, vec), 6)})
-                scored.sort(key=lambda x: x["vector_score"], reverse=True)
-                vector_candidates = scored[:candidate_k]
+                vector_candidates = self._top_vector_candidates(conn, qvec, candidate_k)
                 candidate_ids = {c["fact_id"] for c in vector_candidates}
                 candidate_map = {c["fact_id"]: c for c in vector_candidates}
 
-                # Graph RAG expansion: pull facts connected by entity/triple edges to vector candidates.
-                graph_paths = []
+                # Graph RAG expansion: fetch only edges touching the candidate facts,
+                # then only edges touching the next hop's nodes.
                 if graph_hops > 0 and candidate_ids:
-                    edges = [dict(e) for e in conn.execute("SELECT src,dst,relation,fact_id FROM graph_edges").fetchall()]
-                    labels = {r["key"]: r["label"] for r in conn.execute("SELECT key,label FROM graph_nodes").fetchall()}
-                    adj = {}
-                    for e in edges:
-                        adj.setdefault(e["src"], []).append((e["dst"], e["relation"]))
-                        adj.setdefault(e["dst"], []).append((e["src"], e["relation"]))
-                    starts = []
-                    for fid in list(candidate_ids):
-                        starts.append(f"fact:{fid}")
-                    # entity nodes mentioned by top vector facts
+                    vector_fact_order = list(dict.fromkeys(c["fact_id"] for c in vector_candidates))
+                    fact_nodes = [f"fact:{fid}" for fid in candidate_ids]
+                    first_edges = self._graph_edges_for_nodes(conn, fact_nodes)
+                    first_adj = {}
+                    for e in first_edges:
+                        first_adj.setdefault(e["src"], []).append((e["dst"], e["relation"]))
+                        first_adj.setdefault(e["dst"], []).append((e["src"], e["relation"]))
                     top_fact_entities = []
-                    for fid in list(candidate_ids)[:6]:
-                        for e in edges:
-                            if e["src"] == f"fact:{fid}" and e["dst"].startswith("entity:"):
-                                top_fact_entities.append(e["dst"])
+                    for fid in vector_fact_order[:6]:
+                        for nb, _rel in first_adj.get(f"fact:{fid}", []):
+                            if nb.startswith("entity:"):
+                                top_fact_entities.append(nb)
+                    starts = fact_nodes
                     seen_nodes = set(starts) | set(top_fact_entities[:12])
-                    frontier = list(seen_nodes)
-                    for _hop in range(graph_hops):
+                    frontier = list(dict.fromkeys(list(starts) + list(top_fact_entities[:12])))
+                    labels = self._graph_labels_for(conn, seen_nodes)
+                    for hop in range(graph_hops):
+                        if not frontier:
+                            break
+                        hop_edges = self._graph_edges_for_nodes(conn, frontier)
+                        hop_adj = {}
+                        for e in hop_edges:
+                            if e["src"] in seen_nodes or e["dst"] in seen_nodes or e["src"] in frontier or e["dst"] in frontier:
+                                hop_adj.setdefault(e["src"], []).append((e["dst"], e["relation"]))
+                                hop_adj.setdefault(e["dst"], []).append((e["src"], e["relation"]))
+                        endpoints = set()
+                        for e in hop_edges:
+                            endpoints.add(e["src"])
+                            endpoints.add(e["dst"])
+                        missing_labels = endpoints - set(labels)
+                        if missing_labels:
+                            labels.update(self._graph_labels_for(conn, missing_labels))
                         nxt = []
                         for node in frontier:
-                            for nb, rel in adj.get(node, []):
+                            for nb, rel in hop_adj.get(node, []):
                                 if nb in seen_nodes:
                                     continue
                                 seen_nodes.add(nb)
                                 nxt.append(nb)
-                                path_nodes = [labels.get(node, node), rel, labels.get(nb, nb)]
                                 if len(graph_paths) < 12:
-                                    graph_paths.append({"path": path_nodes,
-                                                        "from": labels.get(node, node),
-                                                        "relation": rel,
-                                                        "to": labels.get(nb, nb),
-                                                        "hop": _hop + 1})
+                                    graph_paths.append({
+                                        "path": [labels.get(node, node), rel, labels.get(nb, nb)],
+                                        "from": labels.get(node, node), "relation": rel,
+                                        "to": labels.get(nb, nb), "hop": hop + 1})
                         frontier = nxt
                     extra_fids = set()
                     for node in seen_nodes:
@@ -1074,7 +1204,7 @@ class MemoryManager:
                                 extra_fids.add(int(node.split(":", 1)[1]))
                             except Exception:
                                 pass
-                    missing = [fid for fid in extra_fids if fid not in candidate_ids]
+                    missing = sorted(fid for fid in extra_fids if fid not in candidate_ids)
                     for fid in missing[: max(0, candidate_k)]:
                         row = conn.execute(
                             "SELECT c.id AS chunk_id, c.fact_id, c.text, f.session, f.raw_id, r.source "
@@ -1107,36 +1237,9 @@ class MemoryManager:
                 ranked = sorted(cand_list, key=lambda c: c["vector_score"], reverse=True)
             top = ranked[:k]
 
-            # attach entity/graph info for top facts
+            # attach entity/graph info for top facts (targeted queries only)
             with self.db() as conn:
-                edges = [dict(e) for e in conn.execute("SELECT src,dst,relation,fact_id FROM graph_edges").fetchall()]
-                labels = {r["key"]: r["label"] for r in conn.execute("SELECT key,label FROM graph_nodes").fetchall()}
-                for i, item in enumerate(top, 1):
-                    ent_names = []
-                    for e in edges:
-                        if e["src"] == f"fact:{item['fact_id']}" and e["dst"].startswith("entity:"):
-                            ent_names.append(labels.get(e["dst"], e["dst"]))
-                    item["rank"] = i
-                    item["entities"] = sorted(set(ent_names))
-                    item["graph_paths"] = []
-                    for e in edges:
-                        if e["fact_id"] == item["fact_id"] and e["relation"] not in (
-                                "contains_fact", "contains_chunk", "has_chunk", "records_fact", "mentions",
-                                "summarizes", "logs_save", "summarises_episode"):
-                            item["graph_paths"].append(
-                                [labels.get(e["src"], e["src"]), e["relation"], labels.get(e["dst"], e["dst"])])
-                    if not item["graph_paths"] and ent_names:
-                        # find one-hop edges connected to the fact's entities
-                        for en in ent_names:
-                            key = f"entity:{en.lower()}"
-                            for e in edges:
-                                if e["src"] == key or e["dst"] == key:
-                                    other = e["dst"] if e["src"] == key else e["src"]
-                                    if other == key:
-                                        continue
-                                    if len(item["graph_paths"]) < 4:
-                                        item["graph_paths"].append(
-                                            [labels.get(e["src"], e["src"]), e["relation"], labels.get(e["dst"], e["dst"])])
+                self._attach_graph_info(conn, top)
                 conn.execute(
                     "INSERT INTO episodes(ts,session,kind,raw_id,note) VALUES (?,?,?,?,?)",
                     (iso_now(), session, "search", None, f"query={clip_text(query, 200)} top={[x['fact_id'] for x in top]}"))

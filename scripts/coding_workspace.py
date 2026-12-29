@@ -28,8 +28,10 @@ service HTTP tools (POST <memory>/tools/memory_save or /tools/memory_update)
 under the session label "project:<project id>". This module never writes the
 memory database directly. Pass 98 only stores the row.
 """
+import codecs
 import difflib
 import hashlib
+import io
 import json
 import os
 import re
@@ -40,6 +42,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -1005,6 +1008,49 @@ class CodingWorkspace:
             raise ValueError(f"{rel} is not valid UTF-8 text, so it was not opened")
 
     @staticmethod
+    def _stream_decode_text(real, rel, cancel=None):
+        """Decode one file in chunks without keeping raw bytes and text at once."""
+        head = b""
+        dec = codecs.getincrementaldecoder("utf-8")("strict")
+        parts = []
+        try:
+            with open(real, "rb") as fh:
+                head = fh.read(8192)
+                if b"\x00" in head:
+                    raise ValueError(f"{rel} is a binary file (it holds a zero byte), not UTF-8 text, so it was not opened")
+                fh.seek(0)
+                while True:
+                    if _is_cancelled(cancel):
+                        raise _ToolStopped()
+                    raw = fh.read(1 << 20)
+                    if not raw:
+                        parts.append(dec.decode(b"", True))
+                        break
+                    parts.append(dec.decode(raw))
+        except UnicodeDecodeError:
+            raise ValueError(f"{rel} is not valid UTF-8 text, so it was not opened")
+        return "".join(parts)
+
+    @staticmethod
+    def _iter_text_lines(real, rel, cancel=None):
+        """Yield text lines one at a time, checking Stop between chunks of lines."""
+        if _is_cancelled(cancel):
+            raise _ToolStopped()
+        try:
+            with open(real, "rb") as fh:
+                head = fh.read(8192)
+                if b"\x00" in head:
+                    raise ValueError(f"{rel} is a binary file (it holds a zero byte), not UTF-8 text, so it was not opened")
+                fh.seek(0)
+                with io.TextIOWrapper(fh, encoding="utf-8", errors="strict", newline=None) as tf:
+                    for lineno, line in enumerate(tf, 1):
+                        if (lineno & 127) == 0 and _is_cancelled(cancel):
+                            raise _ToolStopped()
+                        yield line[:-1] if line.endswith("\n") else line
+        except UnicodeDecodeError:
+            raise ValueError(f"{rel} is not valid UTF-8 text, so it was not opened")
+
+    @staticmethod
     def _line_range(args, total_lines):
         """Return (start_line, end_line) for an optional line range request (1-based)."""
         start_in = args.get("offset", args.get("start_line"))
@@ -1043,21 +1089,42 @@ class CodingWorkspace:
             size = real.stat().st_size
             if over_limit(size, READ_MAX_BYTES):
                 raise ValueError(f"file is too large to open (read limit {READ_MAX_BYTES} bytes): {rel}")
-            raw = real.read_bytes()
-            content = self._decode_text(raw, rel)
-            lines = content.splitlines()
-            total = len(lines)
-            out = {"ok": True, "path": rel, "name": real.name, "size": size, "content": content,
-                   "lines": total, "totalLines": total, "type": file_type_label(rel),
-                   "readLimit": READ_MAX_BYTES}
             # Optional line range: no offset sends the whole file (the old editor behaviour).
             if any(k in body for k in ("offset", "limit", "start_line", "end_line")):
+                start_in = body.get("offset", body.get("start_line"))
+                start_pre = max(1, int(start_in)) if isinstance(start_in, (int, float)) and not isinstance(start_in, bool) else 1
+                end_in = body.get("end_line")
+                limit_in = body.get("limit")
+                has_limit = isinstance(limit_in, (int, float)) and not isinstance(limit_in, bool)
+                has_end = isinstance(end_in, (int, float)) and not isinstance(end_in, bool)
+                if has_limit:
+                    lim = max(0, int(limit_in))
+                    cap = start_pre + lim - 1 if lim else start_pre - 1
+                elif has_end:
+                    cap = max(start_pre, int(end_in))
+                elif MODEL_READ_WINDOW_LINES:
+                    cap = start_pre + MODEL_READ_WINDOW_LINES - 1
+                else:
+                    cap = None
+                total = 0
+                page_lines = []
+                for lineno, line in enumerate(self._iter_text_lines(real, rel), 1):
+                    total = lineno
+                    if lineno >= start_pre and (cap is None or lineno <= cap):
+                        page_lines.append(line)
                 start, end = self._line_range(body, total)
-                page = "\n".join(lines[start - 1:end]) if end >= start else ""
-                out.update({"content": page, "startLine": start, "endLine": max(end, start - 1),
-                            "returnedLines": max(0, end - start + 1),
-                            "message": (f"lines {start}-{end} of {total}" if total else "0 lines")})
-            return out
+                page = "\n".join(page_lines) if end >= start else ""
+                return {"ok": True, "path": rel, "name": real.name, "size": size, "content": page,
+                        "lines": total, "totalLines": total, "type": file_type_label(rel),
+                        "readLimit": READ_MAX_BYTES, "startLine": start, "endLine": max(end, start - 1),
+                        "returnedLines": max(0, end - start + 1),
+                        "message": (f"lines {start}-{end} of {total}" if total else "0 lines")}
+            content = self._stream_decode_text(real, rel)
+            lines = content.splitlines()
+            total = len(lines)
+            return {"ok": True, "path": rel, "name": real.name, "size": size, "content": content,
+                    "lines": total, "totalLines": total, "type": file_type_label(rel),
+                    "readLimit": READ_MAX_BYTES}
 
     def _atomic_write(self, path, data, cancel=None):
         """Write bytes through a temp file in the same folder, then swap it in."""
@@ -2383,15 +2450,32 @@ class CodingWorkspace:
             return {"ok": False, "error": f"path is a folder, not a file: {rel}"}
         if not real.is_file():
             return {"ok": False, "error": f"file does not exist: {rel}"}
-        raw = real.read_bytes()
+        start_in = args.get("offset", args.get("start_line"))
+        start_pre = max(1, int(start_in)) if isinstance(start_in, (int, float)) and not isinstance(start_in, bool) else 1
+        end_in = args.get("end_line")
+        limit_in = args.get("limit")
+        has_limit = isinstance(limit_in, (int, float)) and not isinstance(limit_in, bool)
+        has_end = isinstance(end_in, (int, float)) and not isinstance(end_in, bool)
+        if has_limit:
+            lim = max(0, int(limit_in))
+            cap = start_pre + lim - 1 if lim else start_pre - 1
+        elif has_end:
+            cap = max(start_pre, int(end_in))
+        elif MODEL_READ_WINDOW_LINES:
+            cap = start_pre + MODEL_READ_WINDOW_LINES - 1
+        else:
+            cap = None
+        total = 0
+        page_lines = []
         try:
-            text = self._decode_text(raw, rel)
+            for lineno, line in enumerate(self._iter_text_lines(real, rel, cancel=cancel), 1):
+                total = lineno
+                if lineno >= start_pre and (cap is None or lineno <= cap):
+                    page_lines.append(line)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
-        lines = text.splitlines()
-        total = len(lines)
         start, end = self._line_range(args, total)
-        page = "\n".join(lines[start - 1:end]) if end >= start else ""
+        page = "\n".join(page_lines) if end >= start else ""
         returned = max(0, end - start + 1)
         has_more = end < total
         if total == 0:
@@ -2402,7 +2486,7 @@ class CodingWorkspace:
             message = f"{rel} has {total} lines. Returned lines {start}-{end} of {total}."
             if has_more:
                 message += f" Use offset={end + 1} to read the next page."
-        return {"ok": True, "path": rel, "size": len(raw), "lines": total, "totalLines": total,
+        return {"ok": True, "path": rel, "size": real.stat().st_size, "lines": total, "totalLines": total,
                 "start_line": start, "end_line": end, "returned_lines": returned,
                 "content": page, "truncated": has_more, "has_more": has_more,
                 "next_offset": end + 1 if has_more else None, "message": message}
@@ -2461,31 +2545,37 @@ class CodingWorkspace:
             context = MODEL_SEARCH_CONTEXT_LINES
         else:
             context = max(0, int(ctx_in))
-        raw = real.read_bytes()
+        hits = []
+        ring = deque(maxlen=context)
+        pending = []
+        total = 0
+        limit_reached = False
         try:
-            text = self._decode_text(raw, rel)
+            for lineno, line in enumerate(self._iter_text_lines(real, rel, cancel=cancel), 1):
+                total = lineno
+                for p in pending:
+                    if p["remaining"] > 0 and lineno > p["hit"]["line"]:
+                        p["hit"]["after"].append({"line": lineno, "text": line})
+                        p["remaining"] -= 1
+                pending = [p for p in pending if p["remaining"] > 0]
+                if not limit_reached:
+                    m = pattern.search(line)
+                    if m:
+                        before = [{"line": n, "text": t} for n, t in ring]
+                        hit = {"line": lineno, "col": m.start() + 1, "text": line[:MAX_SNIPPET_CHARS],
+                               "before": before, "after": []}
+                        hits.append(hit)
+                        if context:
+                            pending.append({"hit": hit, "remaining": context})
+                        if over_limit(len(hits), TOOL_SEARCH_MAX_HITS):
+                            limit_reached = True
+                ring.append((lineno, line))
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
-        lines = text.splitlines()
-        hits = []
-        for lineno, line in enumerate(lines, 1):
-            if (lineno & 1023) == 0 and _is_cancelled(cancel):
-                raise _ToolStopped()
-            m = pattern.search(line)
-            if not m:
-                continue
-            before = [{"line": n, "text": lines[n - 1]}
-                      for n in range(max(1, lineno - context), lineno)]
-            after = [{"line": n, "text": lines[n - 1]}
-                     for n in range(lineno + 1, min(len(lines), lineno + context) + 1)]
-            hits.append({"line": lineno, "col": m.start() + 1, "text": line[:MAX_SNIPPET_CHARS],
-                         "before": before, "after": after})
-            if over_limit(len(hits), TOOL_SEARCH_MAX_HITS):
-                break
         truncated = over_limit(len(hits), TOOL_SEARCH_MAX_HITS) and len(hits) >= (TOOL_SEARCH_MAX_HITS or 0)
         return {"ok": True, "path": rel, "pattern": pattern_text, "hits": hits, "count": len(hits),
-                "lines": len(lines), "truncated": bool(truncated),
-                "message": (f"{len(hits)} match{'es' if len(hits) != 1 else ''} in {rel} ({len(lines)} lines)" +
+                "lines": total, "truncated": bool(truncated),
+                "message": (f"{len(hits)} match{'es' if len(hits) != 1 else ''} in {rel} ({total} lines)" +
                             (f". Showing the first {TOOL_SEARCH_MAX_HITS}." if truncated else "."))}
 
     def _tool_search_files(self, project, args, cancel=None):

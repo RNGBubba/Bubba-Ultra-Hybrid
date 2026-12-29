@@ -744,6 +744,45 @@ def main():
         ck(checks, "tool_search_files_honors_cancel",
            sf_cancel.get("ok") is False and sf_cancel.get("stopped") is True,
            {"result": sf_cancel})
+        # L11: paged reads stream lines; they must not call Path.read_bytes on the whole file.
+        orig_read_bytes = Path.read_bytes
+        def forbidden_read_bytes(self):
+            raise AssertionError("whole-file read_bytes called for " + str(self))
+        Path.read_bytes = forbidden_read_bytes
+        try:
+            pr_stream = ws.run_file_tool(pid, "read_file", {"path": "paged.txt", "offset": 801, "limit": 100})
+            st_rng, rd_rng = post("read", {"id": pid, "path": "paged.txt", "offset": 10, "limit": 5})
+            st_full, rd_full = post("read", {"id": pid, "path": "paged.txt"})
+        finally:
+            Path.read_bytes = orig_read_bytes
+        ck(checks, "tool_read_paged_does_not_read_whole_file",
+           pr_stream.get("ok") is True and pr_stream.get("start_line") == 801
+           and pr_stream.get("end_line") == 900 and pr_stream.get("returned_lines") == 100
+           and (pr_stream.get("content") or "").startswith("line 801\n"),
+           {"result": pr_stream})
+        ck(checks, "editor_read_range_and_full_stream_without_read_bytes",
+           st_rng == 200 and rd_rng.get("ok") is True and rd_rng.get("content") == "line 10\nline 11\nline 12\nline 13\nline 14"
+           and rd_rng.get("startLine") == 10 and rd_rng.get("endLine") == 14
+           and "lines 10-14 of 1000" in (rd_rng.get("message") or "")
+           and st_full == 200 and rd_full.get("content") == paged_text and rd_full.get("lines") == 1000,
+           {"range_status": st_rng, "range": {k: rd_rng.get(k) for k in ("content", "startLine", "endLine", "message", "error")},
+            "full_status": st_full, "full_ok": rd_full.get("ok")})
+        # L11: Stop set during a line scan stops read_file and search_in_file mid-file.
+        orig_is_cancelled = cw._is_cancelled
+        for tool_name, tool_args in (("read_file", {"path": "paged.txt"}),
+                                     ("search_in_file", {"path": "paged.txt", "pattern": "line 999"})):
+            state = {"n": 0}
+            def cancel_at_line(cancel=None, state=state):
+                state["n"] += 1
+                return state["n"] >= 4
+            cw._is_cancelled = cancel_at_line
+            try:
+                mid = ws.run_file_tool(pid, tool_name, tool_args)
+            finally:
+                cw._is_cancelled = orig_is_cancelled
+            ck(checks, f"{tool_name}_mid_read_cancel_stops",
+               mid.get("ok") is False and mid.get("stopped") is True and state["n"] >= 4,
+               {"result": mid, "calls": state["n"]})
         big_edit_text = "HEAD\n" + ("row\n" * 300_000) + "NEEDLE_MARK\n" + ("tail\n" * 10)
         (proj_dir / "bigedit.txt").write_bytes(big_edit_text.encode("utf-8"))
         ed = ws.run_file_tool(pid, "edit_file", {"path": "bigedit.txt", "old_text": "NEEDLE_MARK",
