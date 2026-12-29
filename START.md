@@ -16,7 +16,7 @@ Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.
 
 ## 2. What is not included
 
-- **Model files (`.gguf`):** not shipped and not downloaded by the launcher. Get them with the script in section 4.
+- **Model files (`.gguf`):** not shipped. On first start the setup asks whether to download them with the script in section 4.
 - **Tool programs:** included in this project folder: `llama-server.exe` and its DLLs (llama.cpp b13435, Windows CUDA 13.5 build) and `llama-swap.exe` (llama-swap v284). See section 3 and `LICENSES\`.
 - **Folders left out of the public set:** `BaseResearch/` (research reports), `backups/`, `logs/`, `tmp/` and `private/`.
 - **Public-style benchmark samples:** the 6 sample and manifest files under `benchmarks/data/` (`livecodebench_style`, `bfcl_style`, `longctx_style`) ship, so the Quick sample suites work offline.
@@ -53,7 +53,7 @@ Use one script to download all 8 files into one folder of your choice:
 - **Windows (from `cmd.exe`, no extra installs):** `download-bubba.cmd` (or `download-bubba.cmd D:\some\folder`)
 - **Linux or macOS (`bash` + `curl`):** `bash download-bubba.sh` (or `bash download-bubba.sh /some/folder`)
 
-The default folder is `models\` on Windows and `models/` on Linux/macOS, next to the script. The script checks free disk space first, resumes a partial `<file>.part`, skips a file that is already complete and matches its SHA-256, checks size and SHA-256 after each download, prints a final table (`OK` / `FAILED` / `SKIPPED`) with the total bytes, and exits nonzero if any file failed. Add `--dry-run` to check free space and existing files without the network; files still to fetch show `PENDING`.
+The first start asks whether to run this script for your chosen folder (section 6); the startup script calls it and never copies its URLs or file list. The default folder is `models\` on Windows and `models/` on Linux/macOS, next to the script. The script checks free disk space first, resumes a partial `<file>.part`, skips a file that is already complete and matches its SHA-256, checks size and SHA-256 after each download, prints a final table (`OK` / `FAILED` / `SKIPPED`) with the total bytes, and exits nonzero if any file failed. Add `--dry-run` to check free space and existing files without the network; files still to fetch show `PENDING`.
 
 The 8 files all have a public home on Hugging Face (checked 2026-12-21); no file needs a release asset, and all 8 sit in one list at the top of both scripts:
 
@@ -95,9 +95,9 @@ The launcher tells you if a required file is missing.
 
 You can edit `config/paths.json` by hand, or open the website after the first run and open **Settings > Folders**: type or browse a path, check that it exists and is writable, then save. The section never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder.
 
-### One-time step before the first run (any fresh copy, clone or moved folder)
+### One-time step before the first run (now done by first start)
 
-The 8 model files must be in `models\` first (section 4). For any fresh copy, clone or moved folder, set `root` in `config/paths.json` to that folder (the default `.` means "this folder"), then run this once before the first `Start-Bubba.cmd`:
+For any fresh copy, clone or moved folder, the first start asks for a folder and does this step itself: it writes `config/paths.json`, creates every folder inside your chosen folder, and runs the generator once the model files are there. To choose a folder other than the project folder by hand, set `root` in `config/paths.json` to that folder (the default `.` means "this folder"), then run this once before the first `Start-Bubba.cmd`:
 
 ```
 python -B scripts/phase3_slot_config.py
@@ -107,7 +107,12 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
 
 ## 6. First run
 
-1. For any fresh copy, clone or moved folder, run the one-time step in section 5 first (it needs the 8 model files from section 4 in `models\`). Then double-click **`Start-Bubba.cmd`** (or run it from a terminal in this folder).
+1. Double-click **`Start-BubbaAI.cmd`** on Windows, or run `bash Start-BubbaAI.sh` on Linux. (`Start-Bubba.cmd` and `Start-Bubba.sh` are kept as the same start.) On the first run with no setup file it asks in plain words:
+   - **Folder:** where to keep models and data, default `model` beside the script. Enter takes the default; any local drive is allowed. Every BubbaAI folder (models, logs, data, memory, jspace, graph, backups, temp and the website data folders) is created inside it; the shipped `tools`, `website` and `vault` folders stay where they are. An existing folder in `config/paths.json` is kept without asking; pass `--models-dir PATH` or `--first-start` to change it.
+   - **Requirements:** checks Python 3.12+, curl, the bundled tools, an NVIDIA GPU and the Python packages in `requirements.txt`. If packages are missing it asks: install them now (`y`, into `<chosen>\python-packages`, then setup resumes by itself) or leave them to you (`n`, with the plain pip command).
+   - **Models:** shows free space at the chosen folder, then asks whether to run the download script (`download-bubba.cmd` on Windows, `download-bubba.sh` on Linux) into `<chosen>\models`. Decline and it tells you to run it later.
+   - **Extra questions:** whether the Fine-tuner will be used (then the Hugging Face base folder and datasets folder, both created inside the chosen folder), and a check of the fixed port set. If a port is busy it names the port and program: close it and press Enter to retry, or type `q` to pause with answers saved and continue on the next start.
+   - **Write configs:** shows the config files it will update and asks for your yes first. It keeps a copy of old configs in `<chosen>\backups\setup-config-<stamp>`, writes the answers, runs the model config generator when model files are present, saves `config/setup.json`, then starts.
    It reads `config/paths.json` and starts the services in this order:
    - memory on `127.0.0.1:8084`
    - J-Space on `127.0.0.1:8087`
@@ -115,7 +120,8 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
    - website on `127.0.0.1:8089`
    - FreeDive on `127.0.0.1:8090` (the optional computer-use helper; its switch stays off until you turn it on)
    - llama-swap on `127.0.0.1:8080` (it loads a model only when a request asks for one)
-2. After the website answers, `Start-Bubba.cmd` opens **http://127.0.0.1:8089** in your default browser. If no browser opens, open that address yourself. To skip the browser, run `Start-Bubba.cmd --no-browser` or set `BUBBA_NO_BROWSER=1`.
+   Later runs with `config/setup.json` done go straight to the start and ask nothing.
+2. After the website answers, `Start-BubbaAI.cmd` opens **http://127.0.0.1:8089** in your default browser. If no browser opens, open that address yourself. To skip the browser, run `Start-BubbaAI.cmd --no-browser` or set `BUBBA_NO_BROWSER=1`.
 3. To stop everything, double-click **`Stop-Bubba.cmd`**. It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
 
 Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.

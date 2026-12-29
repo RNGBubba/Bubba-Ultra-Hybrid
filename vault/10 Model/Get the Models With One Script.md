@@ -85,3 +85,7 @@ One real bug was caught and fixed by the test: in the Windows `.cmd`, `shift` in
 
 When `download-bubba.cmd` is double-clicked from Explorer, it now pauses before it exits so `RESULT: PASS` or a `FAILED` line stays readable. A run from a terminal or another script does not pause. `download-bubba.sh` tells the user to run it from a terminal so the final table stays visible. A **Git LFS pointer** is a small text file that stands in for a real binary when Git LFS (Git Large File Storage) was not installed; the launcher now treats such a file as missing and says to run `git lfs install` and clone again or use the release archives. See [[Fresh Project - Stack]].
 
+
+## Pass 142d: first start calls this script
+
+The first start asks whether to download the model files and, on yes, calls `download-bubba.cmd` on Windows (or `download-bubba.sh` on Linux/macOS) with `<chosen>\models` as the target folder. The startup script holds no model URLs or file list; this script stays the one place that does. On no, it skips the download and prints how to run the script later. See [[Fresh Project - Stack]].

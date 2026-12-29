@@ -35,7 +35,20 @@ LOGS = DIRS["logs"]
 LOGS.mkdir(parents=True, exist_ok=True)
 PID_FILE = LOGS / "bubba-pids.json"
 CONFIG = bp.CONFIG / "llama-swap.yaml"
-WEBSITE_DATA = ROOT / "website" / "data"
+def _website_data_dir():
+    try:
+        cfg = json.loads((bp.CONFIG / "website.json").read_text(encoding="utf-8"))
+        raw = ((cfg.get("service") or {}).get("data_dir"))
+        if raw:
+            p = bp.resolve_value(str(raw), ROOT)
+            bp.validate_inside(p, ROOT, "website data_dir")
+            return p
+    except Exception:
+        pass
+    return ROOT / "website" / "data"
+
+
+WEBSITE_DATA = _website_data_dir()
 MODEL_4B = DIRS["models"] / bp.MODEL_4B_FILENAME
 SWAP_PORT = sg.PORTS["llama_swap"]
 SWAP_BIN = DIRS["tools"] / "llama-swap/v284/llama-swap.exe"
@@ -317,7 +330,21 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Start the BubbaAI local stack and open the website.")
     ap.add_argument("--no-browser", action="store_true",
                     help="do not open the website in the default browser (the address is still printed)")
+    ap.add_argument("--first-start", "--setup", dest="first_start", action="store_true",
+                    help="ask the first-start setup questions again")
+    ap.add_argument("--models-dir", help="override the models/data folder and rerun setup")
     args = ap.parse_args(argv)
+    try:
+        target = (bp.DATA_ROOT / "python-packages") if bp.DATA_ROOT else None
+        if target and target.is_dir():
+            s = str(target)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+            parts = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+            if s not in parts:
+                os.environ["PYTHONPATH"] = os.pathsep.join([s] + parts)
+    except Exception:
+        pass
     tool_missing = tool_files_missing()
     if tool_missing:
         lfs_any = any("Git LFS pointer file" in item for item in tool_missing)
@@ -460,4 +487,16 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    argv = sys.argv[1:]
+    if "--help" not in argv and "-h" not in argv:
+        import first_start as _fs  # noqa: E402
+        _status, _ran = _fs.run_if_needed(argv)
+        if _ran:
+            if _status is None:
+                _env = dict(os.environ)
+                _env["BUBBA_FIRST_START_JUST_RAN"] = "1"
+                _exe = sys.executable
+                _script = str(Path(__file__).resolve())
+                os.execve(_exe, [_exe, "-B", _script] + argv, _env)
+            sys.exit(int(_status))
+    sys.exit(main(argv))

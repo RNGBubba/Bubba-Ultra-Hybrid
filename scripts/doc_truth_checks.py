@@ -94,7 +94,7 @@ DOC_TEST_COUNTS = {
     "finetune_bench_test.py": (437, 437),
     "model_sources_test.py": (63, 63),
     "stop_tool_cancel_test.py": (6, 6),
-    "launcher_check.py": (35, 35),
+    "launcher_check.py": (35, 35), "first_start_test.py": (25, 25),
     "banned_names_scan_test.py": (1, 1),
 }
 

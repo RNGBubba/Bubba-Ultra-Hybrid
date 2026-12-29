@@ -16,6 +16,7 @@ PATHS_FILE = Path(os.environ.get("BUBBA_PATHS") or (INSTALL_ROOT / "config" / "p
 DIR_KEYS = ["models", "tools", "data", "memory", "jspace", "graph", "logs",
             "backups", "vault", "website", "temp"]
 ALL_KEYS = ["root"] + DIR_KEYS
+DATA_ROOT_KEY = "data_root"
 DEFAULTS = {
     "models": "models",
     "tools": "tools",
@@ -31,10 +32,40 @@ DEFAULTS = {
 }
 
 
+def data_root_from_raw(raw):
+    """Return the chosen setup data folder from a paths object, or None."""
+    if not isinstance(raw, dict):
+        return None
+    val = raw.get(DATA_ROOT_KEY)
+    if val is None or str(val).strip() == "":
+        return None
+    if is_unc_path(val):
+        raise ValueError(f"The paths file {DATA_ROOT_KEY!r} must not be a network path (UNC): {val}")
+    if not _rel_ok(val):
+        raise ValueError(f"The paths file {DATA_ROOT_KEY!r} must not contain '..': {val}")
+    p = Path(str(val))
+    if not p.is_absolute():
+        p = (INSTALL_ROOT / p).resolve()
+    return p
+
+
+def resolve_data_root(raw=None, path=None):
+    """Resolve the optional chosen data folder (env BUBBA_DATA_ROOT overrides for tests)."""
+    env_val = os.environ.get("BUBBA_DATA_ROOT")
+    if env_val:
+        if is_unc_path(env_val):
+            raise ValueError(f"BUBBA_DATA_ROOT must not be a network path (UNC): {env_val}")
+        p = Path(env_val)
+        return p if p.is_absolute() else (INSTALL_ROOT / p).resolve()
+    raw = raw if raw is not None else read_paths(path)
+    return data_root_from_raw(raw)
+
+
 def read_paths(path=None):
     """Return the raw paths.json object (defaults filled for missing keys).
 
-    Refuses UNC values and '..' in any hand-edited value.
+    Refuses UNC values and '..' in any hand-edited value. When data_root is
+    set, a folder key may sit inside the install root or inside data_root.
     """
     p = Path(path) if path else PATHS_FILE
     raw = {}
@@ -58,12 +89,14 @@ def read_paths(path=None):
         if key != "root" and not _rel_ok(val):
             raise ValueError(f"The paths file {key!r} must not contain '..': {val}")
     root = resolve_root(out)
+    data_root = data_root_from_raw(out)
     for key in DIR_KEYS:
         val = out.get(key)
         if val is None or str(val).strip() == "":
             continue
         cand = resolve_value(val, root)
-        if is_unc_path(str(cand)) or not is_inside(cand, root):
+        allowed = is_inside(cand, root) or (data_root is not None and is_inside(cand, data_root))
+        if is_unc_path(str(cand)) or not allowed:
             raise ValueError(f"The paths file {key!r} must be inside the main folder {root}: {val}")
     return out
 
@@ -91,16 +124,19 @@ def resolve_value(value, root):
 def load_paths(path=None):
     """Return (root, {key: Path}, raw). Fresh read each call.
 
-    Refuses UNC values and any folder key that resolves outside the root.
+    Refuses UNC values and any folder key that resolves outside the root and
+    the optional chosen data folder.
     """
     raw = read_paths(path)
     root = resolve_root(raw, path)
+    data_root = data_root_from_raw(raw)
     resolved = {"root": root}
     for key in DIR_KEYS:
         cand = resolve_value(raw[key], root)
+        allowed = is_inside(cand, root) or (data_root is not None and is_inside(cand, data_root))
         if is_unc_path(str(raw[key])) or is_unc_path(str(cand)):
             raise ValueError(f"The paths file {key!r} must not be a network path (UNC): {raw[key]}")
-        if not is_inside(cand, root):
+        if not allowed:
             raise ValueError(f"The paths file {key!r} must be inside the main folder {root}, got {cand}")
         resolved[key] = cand
     resolved["config"] = root / "config"
@@ -116,11 +152,18 @@ def is_inside(path, root=None):
         return False
 
 
-def validate_inside(path, root, label):
-    """Exit with a clear message when a path is outside the install root."""
-    if not is_inside(path, root):
+def validate_inside(path, root, label, data_root=None):
+    """Exit with a clear message when a path is outside the install root and data folder."""
+    if data_root is None:
+        try:
+            data_root = resolve_data_root()
+        except Exception:
+            data_root = None
+    if is_inside(path, root) or (data_root is not None and is_inside(path, data_root)):
+        return Path(path)
+    if data_root is None:
         raise SystemExit(f"{label} must be inside the install root {root}, got {path}")
-    return Path(path)
+    raise SystemExit(f"{label} must be inside the install root {root} or the chosen data folder {data_root}, got {path}")
 
 
 def check_dir(path):
@@ -149,8 +192,8 @@ def _rel_ok(value):
     return True
 
 
-def _check_value_for_root(key, value, root):
-    """Structural check for one stored value against the root: no UNC, no '..', inside root."""
+def _check_value_for_root(key, value, root, data_root=None):
+    """Structural check for one stored value against the root or chosen data folder."""
     if is_unc_path(value):
         raise ValueError(f"Network paths (UNC) are not allowed: {value}")
     if not _rel_ok(value):
@@ -158,7 +201,8 @@ def _check_value_for_root(key, value, root):
     cand = resolve_value(value, root)
     if is_unc_path(str(cand)):
         raise ValueError(f"Network paths (UNC) are not allowed: {cand}")
-    if not is_inside(cand, root):
+    allowed = is_inside(cand, root) or (data_root is not None and is_inside(cand, data_root))
+    if not allowed:
         raise ValueError(f"Folder for {key!r} must be inside the main folder {root}: {cand}")
     return cand
 
@@ -170,7 +214,7 @@ def save_paths(updates, path=None):
     """
     p = Path(path) if path else PATHS_FILE
     raw = read_paths(p)
-    raw_clean = {k: v for k, v in raw.items() if k == "_comment" or k in ALL_KEYS}
+    raw_clean = {k: v for k, v in raw.items() if k == "_comment" or k in ALL_KEYS or k == DATA_ROOT_KEY}
     if not isinstance(updates, dict) or not updates:
         raise ValueError("Path updates must be a non-empty object")
     ordered = list(updates.items())
@@ -201,7 +245,8 @@ def save_paths(updates, path=None):
             raw_clean["root"] = str(cand).replace("\\", "/")
             continue
         final_root = resolve_root(raw_clean)
-        cand = _check_value_for_root(key, value, final_root)
+        final_data_root = data_root_from_raw(raw_clean)
+        cand = _check_value_for_root(key, value, final_root, final_data_root)
         info = check_dir(cand)
         if not info["exists"]:
             raise ValueError(f"Folder for {key!r} does not exist: {cand}")
@@ -211,11 +256,12 @@ def save_paths(updates, path=None):
             raise ValueError(f"Folder for {key!r} is not writable: {cand}")
         raw_clean[key] = value
     final_root = resolve_root(raw_clean)
+    final_data_root = data_root_from_raw(raw_clean)
     if "root" in updates:
         for key in DIR_KEYS:
             if key in updates:
                 continue
-            _check_value_for_root(key, str(raw_clean.get(key) or DEFAULTS[key]), final_root)
+            _check_value_for_root(key, str(raw_clean.get(key) or DEFAULTS[key]), final_root, final_data_root)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp-" + str(os.getpid()))
     tmp.write_text(json.dumps(raw_clean, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -225,6 +271,7 @@ def save_paths(updates, path=None):
 
 MODEL_4B_FILENAME = "Qwen3.5-4B-Q4_K_M.gguf"
 ROOT, _RESOLVED, _RAW = load_paths()
+DATA_ROOT = data_root_from_raw(_RAW)
 MODELS = _RESOLVED["models"]
 TOOLS = _RESOLVED["tools"]
 DATA = _RESOLVED["data"]

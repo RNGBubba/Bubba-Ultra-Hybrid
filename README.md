@@ -25,8 +25,8 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - Full requirements: [START.md](START.md).
 
 ## 3. Install
-- Download the 8 model files (`.gguf`, about 12.71 GB) from the pages in `START.md` and put them in the `models` folder.
-- For any fresh copy, clone or moved folder on any local drive or folder: set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
+- First start: double-click `Start-BubbaAI.cmd` (Windows) or run `bash Start-BubbaAI.sh` (Linux). It asks where to keep models and data (default `model` beside the script), checks the PC, asks whether to install missing Python packages now or later, offers to download the 8 model files (about 12.71 GB) with the download script, checks free space and busy ports, creates every folder inside your chosen folder, saves answers in `config/setup.json` and starts. Later runs ask nothing; `--first-start` asks again and `--models-dir PATH` picks a folder. Full steps: [START.md](START.md).
+- For any fresh copy, clone or moved folder on any local drive or folder: first start asks where models and data go and runs the config generator itself. To change the folder by hand, set `root` in `config/paths.json` if you move it (the default `.` means "this folder"), then run `python -B scripts/phase3_slot_config.py` once before the first start (after the model download: the generator checks the model files); all folders come from `config/paths.json`.
 - `tools/` holds 2,307 tracked files: the llama.cpp b13435 (Windows CUDA 13.5 build) and llama-swap v284 programs (150 files) plus FreeDive's vendored runtime; the 54 DLLs use Git LFS (install it first: `git lfs install`); versions and SHA-256 in `START.md`.
 - A GitHub-style ZIP download gives small LFS pointer files, not the real DLLs. Get the real files with `git clone` after `git lfs install` (or use the release archives in `START.md`).
 - The 6 public-style sample and manifest files under `benchmarks/data/` ship, so the Quick sample suites work offline.
@@ -34,13 +34,13 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 - Not included: model files, official public benchmark data used by the Fine-tuner leak check (fetch it with `python -B scripts/fetch_public_benchmarks.py`), `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/` and the old archive.
 
 ## 4. Run
-- Double-click `Start-Bubba.cmd`: it starts memory (8084), J-Space (8087), graph (8088), website (8089), FreeDive (8090), then llama-swap (8080).
+- Double-click `Start-BubbaAI.cmd` (or `Start-Bubba.cmd`): it runs first-time setup when needed, then starts memory (8084), J-Space (8087), graph (8088), website (8089), FreeDive (8090), then llama-swap (8080).
 - When the website answers, the launcher opens `http://127.0.0.1:8089` in your default browser; if no browser opens, open that address yourself.
 - The launcher, website and services read their folders from `config/paths.json`; the port map is fixed in `scripts/service_guard.py` (see `START.md` section 6).
 - To change a setting, open Settings and use the typed controls, help lines and Reset to default; every save writes the same config file the code reads. Agent roles, agent templates and themes live in the app and vault; add or delete agents on 04 Agents, and theme storage and packs follow the schema in [Themes](vault/60%20Website/Themes.md).
 
 ## 5. Check it works
-1. Start it with `Start-Bubba.cmd`; the site opens at `http://127.0.0.1:8089`.
+1. Start it with `Start-BubbaAI.cmd`; the site opens at `http://127.0.0.1:8089`.
 2. Open `http://127.0.0.1:8080/health`; llama-swap v284 returns plain text `OK` (the site accepts plain `OK` or JSON `{"status":"ok"}`).
 3. Ask for model `bubba-4b` (in the website Chat tab or through `http://127.0.0.1:8080`); it loads on demand.
 4. Ask one chat question and get a reply.
