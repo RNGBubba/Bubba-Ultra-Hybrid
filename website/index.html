@@ -1776,9 +1776,15 @@
             <button id="skills-tab-market" class="market-tab" role="tab" type="button" aria-selected="false" aria-controls="skills-panel-market">Marketplace</button>
           </div>
           <div id="skills-panel-computer" class="market-panel" role="tabpanel" aria-labelledby="skills-tab-computer">
-          <p class="front-door-plain">A skill is a short instruction pack the model loads when a task matches its name, description or keywords. Type <code>/</code> in Chat or Coding to pick an enabled skill by hand. Disabled skills never attach.</p>
+          <p class="front-door-plain">A skill is a short instruction pack the model loads when a task matches its name, description or keywords. Type <code>/</code> in Chat or Coding to pick an enabled skill by hand. Disabled skills never attach. Upload skill adds your own Markdown skill file (.md) from this PC; each box has a trashcan that asks for a second click before it deletes.</p>
           <div class="skills-layout">
             <aside class="skills-list-wrap" aria-label="Skill list">
+              <div class="skills-list-head">
+                <strong class="skills-list-title">Current skills</strong>
+                <button id="skills-upload" class="btn btn-ghost btn-sm" type="button" title="Upload a Markdown skill file (.md)">Upload skill</button>
+                <input id="skills-upload-input" type="file" accept=".md,text/markdown" hidden>
+              </div>
+              <p id="skills-upload-note" class="skills-note" role="status"></p>
               <div id="skills-list" class="skills-list" role="list"></div>
               <p id="skills-path" class="footnote"></p>
             </aside>
@@ -1858,6 +1864,7 @@
           <div class="mcp-layout">
             <aside class="mcp-list-wrap" aria-label="Tool server list">
               <div id="mcp-list" class="mcp-list" role="list"></div>
+              <p id="mcp-trash-note" class="skills-note" role="status"></p>
               <p id="mcp-path" class="footnote"></p>
             </aside>
             <div class="mcp-editor">

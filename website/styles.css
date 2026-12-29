@@ -3078,6 +3078,19 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
 .skills-card { margin-bottom: 14px; padding: 14px 16px; }
 .skills-layout { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: 14px; align-items: start; }
 .skills-list-wrap { min-width: 0; }
+/* Pass 142r: skill upload row, list notes and two-click trashcan delete */
+.skills-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.skills-list-title { font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
+#skills-upload-note, #mcp-trash-note { margin: 0 0 4px; }
+#skills-upload-note:empty, #mcp-trash-note:empty { display: none; }
+.skills-row-wrap { display: flex; align-items: stretch; gap: 4px; }
+.skills-row-wrap .skills-row { flex: 1 1 auto; width: auto; min-width: 0; }
+.trash-btn { flex: 0 0 auto; min-width: 26px; padding: 2px 5px; border: 1px solid var(--line); border-radius: 2px; background: var(--field); color: var(--muted); font-size: 12px; line-height: 1; cursor: pointer; }
+.trash-btn:hover { color: var(--danger); border-color: var(--danger); background: var(--danger-soft); }
+.trash-btn.is-armed { color: var(--on-accent); background: var(--danger); border-color: var(--danger); }
+.trash-btn.is-armed:hover { color: var(--on-accent); background: var(--danger); }
+.trash-btn:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 1px; }
+.trash-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .skills-list { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
 .skills-empty { margin: 0; color: var(--muted); font-size: 12px; }
 .skills-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 2px; background: var(--field); color: var(--ink); text-align: left; font-family: var(--sans); font-size: 12px; cursor: pointer; }

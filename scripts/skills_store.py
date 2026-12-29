@@ -19,12 +19,51 @@ and delete their own skills; built-ins can be reset. Matching is by message text
 (name, description and keywords) and by hand (picked in the "/" menu or sent as
 an explicit id list). Disabled skills are never attached.
 """
+import base64
 import os
 import re
 import threading
 from pathlib import Path
 
 SKILL_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,47}$")
+UPLOAD_MAX_BYTES = 64 * 1024
+MAX_SKILL_NAME = 80
+MAX_SKILL_DESCRIPTION = 240
+MAX_SKILL_INSTRUCTIONS = 12000
+MAX_SKILL_KEYWORDS = 30
+_WINDOWS_RESERVED = ({"con", "prn", "aux", "nul"}
+                     | {f"com{i}" for i in range(1, 10)}
+                     | {f"lpt{i}" for i in range(1, 10)})
+
+
+class SkillExistsError(ValueError):
+    """Pass 142r: an uploaded skill would replace an own skill without asking."""
+
+    def __init__(self, message, skill_id="", existing_name=""):
+        super().__init__(message)
+        self.skill_id = skill_id
+        self.existing_name = existing_name
+
+
+def _declared_skill_name(text):
+    """Name written in the front matter or a plain heading, else empty."""
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines and lines[0].strip() == "---":
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            if ":" in line:
+                k, v = line.split(":", 1)
+                if k.strip().lower() == "name":
+                    return v.strip()
+        return ""
+    for line in lines:
+        if not line.strip():
+            continue
+        if line.lstrip().startswith("#"):
+            return line.strip().lstrip("#").strip()
+        break
+    return ""
 BUILTINS = {
     "memory-use": {
         "name": "Memory Use",
@@ -365,6 +404,8 @@ class SkillsStore:
             sid = slugify(name)
             if not SKILL_ID_RE.fullmatch(sid):
                 raise ValueError("Skill name must start with a letter and use letters, numbers, dash or underscore")
+            if sid in _WINDOWS_RESERVED:
+                raise ValueError("Skill name is a reserved device name on Windows; pick another name")
             if self.get(sid) is not None or (self.base / f"{sid}.md").is_file():
                 raise ValueError(f"A skill with the ID {sid!r} already exists; edit it or pick another name")
             path = self.base / sid / "SKILL.md"
@@ -404,6 +445,106 @@ class SkillsStore:
             raise ValueError(f"Could not delete skill {sid}: {e}")
         self.log(f"skill deleted id={sid}")
         return self.list_skills()
+
+    def upload_skill(self, body):
+        """Pass 142r: save one uploaded Markdown skill file into this skills folder.
+
+        Every check runs before any write: allowed type (.md), size limit,
+        non-empty UTF-8 text, a sane name from the front matter or the file name,
+        no folder path in the file name or skill name, and no overwrite of an
+        existing skill unless the request says overwrite. A bad file raises
+        ValueError and changes nothing.
+        """
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
+        raw_name = body.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError("Choose a Markdown skill file (.md) to upload.")
+        file_name = raw_name.strip()
+        if len(file_name) > 200:
+            raise ValueError("The file name is too long.")
+        if (any(ch in file_name for ch in ("/", "\\", ":"))
+                or ".." in file_name
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in file_name)):
+            raise ValueError("The file name must not contain a folder path or special characters.")
+        if not file_name.lower().endswith(".md"):
+            raise ValueError("Only Markdown skill files (.md) can be uploaded, for example SKILL.md.")
+        if not file_name[:-3].strip():
+            raise ValueError("The file name needs a name before .md.")
+        b64 = body.get("data")
+        if not isinstance(b64, str) or not b64.strip():
+            raise ValueError("The file is empty. Choose a Markdown skill file with instructions.")
+        if len(b64) > ((UPLOAD_MAX_BYTES + 2) // 3) * 4 + 16:
+            raise ValueError(f"The file is too big. A skill file can be at most {UPLOAD_MAX_BYTES // 1024} KB.")
+        try:
+            raw = base64.b64decode(b64, validate=True)
+        except Exception:
+            raise ValueError("The file could not be read. Upload a plain Markdown (.md) text file.")
+        if not raw:
+            raise ValueError("The file is empty. Choose a Markdown skill file with instructions.")
+        if len(raw) > UPLOAD_MAX_BYTES:
+            raise ValueError(f"The file is too big ({len(raw)} bytes). A skill file can be at most {UPLOAD_MAX_BYTES // 1024} KB.")
+        if b"\x00" in raw:
+            raise ValueError("The file looks like a binary file. Upload a plain Markdown (.md) text file.")
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise ValueError("The file is not UTF-8 text. Save it as UTF-8 Markdown (.md) and try again.")
+        if not text.strip():
+            raise ValueError("The file is empty. Choose a Markdown skill file with instructions.")
+        rec = parse_skill_text(text, fallback_id="")
+        name = _declared_skill_name(text)
+        if not name:
+            stem = file_name[:-3].strip()
+            if stem.lower() == "skill":
+                raise ValueError("The file needs a skill name in its front matter (name: ...). A file named SKILL.md has no name of its own.")
+            name = " ".join(re.split(r"[\-_\s]+", stem)).strip()
+        name = " ".join(str(name).split())
+        if not name:
+            raise ValueError("The skill needs a name in its front matter (name: ...).")
+        if (len(name) > MAX_SKILL_NAME
+                or any(ch in name for ch in ("/", "\\")) or ".." in name
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)):
+            raise ValueError("The skill name must be one line of at most 80 characters with no folder path.")
+        sid = slugify(name)
+        if not SKILL_ID_RE.fullmatch(sid):
+            raise ValueError("The skill name must start with a letter and use letters, numbers, dash or underscore (max 48 chars).")
+        if sid in _WINDOWS_RESERVED:
+            raise ValueError("The skill name is a reserved device name on Windows. Pick another name.")
+        desc = " ".join(str(rec.get("description") or "").split())
+        if not desc:
+            raise ValueError("The file needs a one-line description (description: ... in its front matter).")
+        if len(desc) > MAX_SKILL_DESCRIPTION:
+            raise ValueError("The skill description must be one line of at most 240 chars.")
+        keywords = []
+        for k in rec.get("keywords") or []:
+            k = " ".join(str(k).strip().lower().split())
+            if k and k not in keywords:
+                keywords.append(k[:40])
+        if len(keywords) > MAX_SKILL_KEYWORDS:
+            raise ValueError("Too many keywords (max 30).")
+        instructions = str(rec.get("instructions") or "").strip()
+        if not instructions:
+            raise ValueError("The skill has no instructions. Add the Markdown text below the front matter.")
+        if len(instructions) > MAX_SKILL_INSTRUCTIONS:
+            raise ValueError("The skill instructions are too long (max 12000 chars).")
+        existing = self.get(sid)
+        if sid in BUILTINS or (existing and existing.get("builtin")):
+            raise ValueError(f"A built-in skill with the name {name!r} already exists. Change the skill name in the file and upload again.")
+        overwrite = _parse_bool(body.get("overwrite"), False)
+        if existing is not None and not overwrite:
+            raise SkillExistsError(
+                f"A skill named {name!r} already exists. Confirm Overwrite to replace it, or change the name in the file.",
+                skill_id=sid, existing_name=existing.get("name") or sid)
+        payload = {"name": name, "description": desc, "keywords": keywords,
+                   "enabled": bool(rec.get("enabled", True)), "instructions": instructions}
+        if existing is not None:
+            payload["id"] = existing["id"]
+        out = self.save_skill(payload)
+        out["uploaded"] = True
+        out["overwritten"] = bool(existing is not None)
+        self.log(f"skill uploaded id={sid} overwritten={bool(existing is not None)}")
+        return out
 
     def reset_skill(self, body):
         if not isinstance(body, dict):

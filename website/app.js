@@ -3349,6 +3349,17 @@ function attachRemove(tab, id) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
   }).catch(() => { /* the chip is gone; the stored copy is cleaned on chat delete */ });
 }
+async function fileToBase64(file, readError, bigError) {
+  let buf;
+  try { buf = await file.arrayBuffer(); } catch (e) { throw new Error(readError); }
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  try { return btoa(binary); } catch (e) { throw new Error(bigError); }
+}
 async function attachUploadFile(tab, file) {
   const st = ATTACH_STATE[tab];
   const name = (file && file.name) ? String(file.name)
@@ -3356,20 +3367,12 @@ async function attachUploadFile(tab, file) {
   if (st.items.length >= ATTACH_LIMITS.maxFiles) {
     throw new Error('A message can carry at most ' + ATTACH_LIMITS.maxFiles + ' files.');
   }
-  let buf;
-  try { buf = await file.arrayBuffer(); } catch (e) { throw new Error(name + ' could not be read.'); }
-  const bytes = new Uint8Array(buf);
-  const total = st.items.reduce((s, a) => s + (Number(a.size) || 0), 0) + bytes.byteLength;
+  const sizeBytes = Number(file && file.size) || 0;
+  const total = st.items.reduce((s, a) => s + (Number(a.size) || 0), 0) + sizeBytes;
   if (total > ATTACH_LIMITS.total) {
     throw new Error('The files on one message can add up to 1.5 MB in total.');
   }
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  let data;
-  try { data = btoa(binary); } catch (e) { throw new Error(name + ' is too big to add.'); }
+  const data = await fileToBase64(file, name + ' could not be read.', name + ' is too big to add.');
   attachNote(tab, 'Adding ' + name + '...', false);
   const res = await fetchJson('/api/attachments/upload', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, data })
@@ -13369,19 +13372,23 @@ function renderSkillsList() {
   const list = document.getElementById('skills-list');
   if (!list) return;
   list.textContent = '';
+  if (trashArmed) trashReset();
   const rows = state.skills || [];
   if (!rows.length) {
     list.append(el('p', { class: 'skills-empty' }, 'No skills yet. Press New skill to add one.'));
   }
   for (const s of rows) {
+    const active = s.id === state.skillSelected;
+    const label = s.name || s.id;
+    const wrap = el('div', { class: 'skills-row-wrap', role: 'listitem', dataset: { skillId: s.id } });
     const btn = el('button', {
-      type: 'button', class: 'skills-row' + (s.id === state.skillSelected ? ' is-active' : '') +
+      type: 'button', class: 'skills-row' + (active ? ' is-active' : '') +
         (s.enabled === false ? ' is-off' : ''),
-      role: 'listitem', 'aria-pressed': s.id === state.skillSelected ? 'true' : 'false',
+      'aria-pressed': active ? 'true' : 'false',
       dataset: { skillId: s.id }
     },
       el('span', { class: 'skills-row-top' },
-        el('strong', {}, s.name || s.id),
+        el('strong', {}, label),
         s.builtin ? el('span', { class: 'skills-tag' }, 'Built-in') : el('span', { class: 'skills-tag is-custom' }, 'Custom'),
         el('span', { class: 'skills-state' + (s.enabled === false ? ' is-off' : '') }, s.enabled === false ? 'Off' : 'On')),
       el('span', { class: 'skills-row-desc' }, s.description || ''),
@@ -13391,7 +13398,21 @@ function renderSkillsList() {
       renderSkillsList();
       renderSkillEditor();
     });
-    list.append(btn);
+    wrap.append(btn);
+    if (s.builtin) {
+      wrap.append(trashButton('skill', s.id, label,
+        { disabled: true, disabledTitle: 'Built-in skills cannot be deleted. Select it and use Reset built-in.' }));
+    } else {
+      const t = trashButton('skill', s.id, label, {});
+      t.addEventListener('click', (ev) => trashClick('skill', s.id, label, ev));
+      wrap.append(t);
+    }
+    wrap.addEventListener('mouseenter', () => {
+      if (trashArmed && !(trashArmed.kind === 'skill' && trashArmed.id === s.id)) {
+        trashApply({ type: 'leave', kind: 'skill', id: s.id });
+      }
+    });
+    list.append(wrap);
   }
   const pathEl = document.getElementById('skills-path');
   if (pathEl) pathEl.textContent = 'Skill files live in ' + (state.skillsDir || 'website/data/skills') + '. Up to ' + (state.skillsMaxAttach || 3) + ' attach to one message.';
@@ -13483,6 +13504,252 @@ function initSkills() {
       showToast('Built-in skill reset.');
     } catch (e) { skillsNote(e.message || 'Could not reset the skill', true); }
   });
+  const uploadBtn = document.getElementById('skills-upload');
+  const uploadInput = document.getElementById('skills-upload-input');
+  if (uploadBtn && uploadInput) {
+    uploadBtn.addEventListener('click', () => uploadInput.click());
+    uploadInput.addEventListener('change', async () => {
+      const file = (uploadInput.files || [])[0];
+      if (!file) return;
+      await skillsUploadSend(file, false);
+      uploadInput.value = '';
+    });
+  }
+}
+
+/* ---------------- Pass 142r: skill upload and two-click trashcan delete ---------------- */
+
+let trashArmed = null;
+
+function trashKindWord(kind) {
+  return kind === 'skill' ? 'skill' : 'tool server';
+}
+
+function trashTitle(kind, label, armed) {
+  if (armed) return 'Click again to delete this ' + trashKindWord(kind) + ' "' + label + '".';
+  return 'Delete this ' + trashKindWord(kind) + ' "' + label + '".';
+}
+
+/* Pure state machine for the two-click trashcan: first click arms, second click deletes,
+   any click elsewhere, Escape or moving to another box resets with nothing deleted. */
+function trashNextState(cur, action) {
+  const act = action || {};
+  if (act.type === 'click') {
+    if (cur && cur.kind === act.kind && cur.id === act.id) {
+      return { state: null, delete: { kind: cur.kind, id: cur.id, label: cur.label || cur.id } };
+    }
+    return { state: { kind: act.kind, id: act.id, label: act.label || act.id }, delete: null };
+  }
+  if (act.type === 'escape' || act.type === 'other') return { state: null, delete: null };
+  if (act.type === 'leave') {
+    if (cur && (cur.kind !== act.kind || cur.id !== act.id)) return { state: null, delete: null };
+    return { state: cur, delete: null };
+  }
+  return { state: cur, delete: null };
+}
+
+function trashButton(kind, id, label, opts = {}) {
+  const btn = el('button', {
+    type: 'button', class: 'trash-btn',
+    title: opts.disabled ? (opts.disabledTitle || 'Cannot delete this item.')
+      : trashTitle(kind, label, false),
+    'aria-label': opts.disabled ? (label + ' cannot be deleted')
+      : ('Delete ' + trashKindWord(kind) + ' ' + label),
+    'aria-pressed': 'false'
+  }, '\uD83D\uDDD1');
+  btn.setAttribute('data-trash-kind', kind);
+  btn.setAttribute('data-trash-id', id);
+  btn.setAttribute('data-trash-label', label);
+  if (opts.disabled) btn.disabled = true;
+  return btn;
+}
+
+function trashPaint() {
+  document.querySelectorAll('.trash-btn').forEach((b) => {
+    if (b.disabled) return;
+    const kind = b.getAttribute('data-trash-kind') || '';
+    const id = b.getAttribute('data-trash-id') || '';
+    const label = b.getAttribute('data-trash-label') || id;
+    const armed = !!(trashArmed && trashArmed.kind === kind && trashArmed.id === id);
+    b.classList.toggle('is-armed', armed);
+    b.title = trashTitle(kind, label, armed);
+    const word = trashKindWord(kind);
+    b.setAttribute('aria-label', armed ? ('Click again to delete ' + word + ' ' + label) : ('Delete ' + word + ' ' + label));
+    b.setAttribute('aria-pressed', armed ? 'true' : 'false');
+  });
+}
+
+function trashNote(kind, text, isError = false) {
+  const n = document.getElementById(kind === 'skill' ? 'skills-upload-note' : 'mcp-trash-note');
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'skills-note' + (isError ? ' is-error' : '');
+}
+
+function trashClearNote(kind) {
+  const n = document.getElementById(kind === 'skill' ? 'skills-upload-note' : 'mcp-trash-note');
+  if (n && (n.textContent || '').indexOf('Click the red trashcan again') === 0) {
+    n.textContent = '';
+    n.className = 'skills-note';
+  }
+}
+
+function trashApply(action) {
+  const prev = trashArmed;
+  const next = trashNextState(prev, action);
+  if (next.delete) {
+    trashArmed = null;
+    trashPaint();
+    if (prev) trashClearNote(prev.kind);
+    trashDoDelete(next.delete.kind, next.delete.id, next.delete.label || (prev && prev.label) || next.delete.id);
+    return true;
+  }
+  if (prev && (!next.state || next.state.kind !== prev.kind || next.state.id !== prev.id)) {
+    trashClearNote(prev.kind);
+  }
+  trashArmed = next.state;
+  trashPaint();
+  return false;
+}
+
+function trashReset() {
+  if (!trashArmed) return;
+  trashApply({ type: 'other' });
+}
+
+function trashClick(kind, id, label, ev) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  if (trashApply({ type: 'click', kind, id, label })) return;
+  trashNote(kind, 'Click the red trashcan again to delete "' + label + '".');
+}
+
+function cmdRefreshSkillsUi() {
+  if (typeof cmdInputChanged === 'function') {
+    for (const tab of ['chat', 'coding']) { if (CMD_UI[tab].open) cmdInputChanged(tab); }
+  }
+  if (typeof renderPickedSkills === 'function') {
+    for (const tab of ['chat', 'coding']) renderPickedSkills(tab);
+  }
+}
+
+async function refreshLocalSkillsList() {
+  if (typeof skillsMarketState !== 'function' || typeof renderLocalSkills !== 'function') return;
+  try {
+    const tc = await fetchJson('/api/skills-market/this-computer');
+    const st = skillsMarketState();
+    st.local = Array.isArray(tc.local) ? tc.local : [];
+    st.builtins = Array.isArray(tc.builtins) ? tc.builtins : [];
+    renderLocalSkills();
+  } catch (e) { /* the main list above is already up to date */ }
+}
+
+async function trashDoDelete(kind, id, label) {
+  if (kind === 'skill') {
+    try {
+      const res = await fetchJson('/api/skills/delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
+      });
+      state.skills = Array.isArray(res.skills) ? res.skills : [];
+      if (state.skillSelected === id) state.skillSelected = null;
+      renderSkillsList();
+      renderSkillEditor();
+      cmdRefreshSkillsUi();
+      const note = res.note || 'Skill deleted.';
+      skillsNote(note);
+      trashNote('skill', note + (res.backup ? ' Backup saved first in ' + res.backup + '.' : ''));
+      showToast('Skill deleted.');
+      await refreshLocalSkillsList();
+    } catch (e) { trashNote('skill', e.message || 'Could not delete the skill.', true); }
+    return;
+  }
+  try {
+    const res = await fetchJson('/api/mcp/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id })
+    });
+    state.mcpServers = Array.isArray(res.servers) ? res.servers : [];
+    if (state.mcpSelected === id) state.mcpSelected = null;
+    delete state.mcpTest[id];
+    renderMcpList();
+    renderMcpEditor();
+    const note = res.note || 'Tool server deleted.';
+    mcpNote(note);
+    trashNote('mcp', note + (res.backup ? ' Backup saved first in ' + res.backup + '.' : ''));
+    showToast('Tool server deleted.');
+  } catch (e) { trashNote('mcp', e.message || 'Could not delete the tool server.', true); }
+}
+
+function initTrashDelete() {
+  document.addEventListener('pointerdown', (ev) => {
+    if (!trashArmed) return;
+    const t = ev.target && ev.target.closest ? ev.target.closest('.trash-btn') : null;
+    if (t && t.dataset.trashKind === trashArmed.kind && t.dataset.trashId === trashArmed.id) return;
+    trashApply({ type: 'other' });
+  }, true);
+  document.addEventListener('click', (ev) => {
+    if (!trashArmed) return;
+    const t = ev.target && ev.target.closest ? ev.target.closest('.trash-btn') : null;
+    if (t) return;
+    trashApply({ type: 'other' });
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && trashArmed) trashApply({ type: 'escape' });
+  });
+}
+
+function skillsUploadNote(text, isError = false) {
+  const n = document.getElementById('skills-upload-note');
+  if (!n) return;
+  n.textContent = text || '';
+  n.className = 'skills-note' + (isError ? ' is-error' : '');
+}
+
+async function skillsUploadSend(file, overwrite) {
+  const name = (file && file.name) ? String(file.name) : '';
+  if (!name) { skillsUploadNote('Choose a Markdown skill file (.md) to upload.', true); return; }
+  if (Number(file && file.size) > 64 * 1024) {
+    skillsUploadNote(name + ' is too big. A skill file can be at most 64 KB.', true);
+    return;
+  }
+  let data;
+  try {
+    data = await fileToBase64(file, name + ' could not be read.',
+      name + ' is too big to upload. A skill file can be at most 64 KB.');
+  } catch (e) {
+    skillsUploadNote(e.message || (name + ' could not be read.'), true);
+    return;
+  }
+  skillsUploadNote('Uploading ' + name + '...');
+  try {
+    const res = await fetchJson('/api/skills/upload', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, data, overwrite: !!overwrite })
+    });
+    state.skills = Array.isArray(res.skills) ? res.skills : [];
+    if (res.dir) state.skillsDir = res.dir;
+    state.skillSelected = res.skill ? res.skill.id : state.skillSelected;
+    renderSkillsList();
+    renderSkillEditor();
+    cmdRefreshSkillsUi();
+    const note = res.note || 'Skill uploaded.';
+    skillsNote(note);
+    skillsUploadNote(note);
+    showToast(res.overwritten ? 'Skill replaced.' : 'Skill uploaded.');
+    await refreshLocalSkillsList();
+  } catch (e) {
+    const d = e && e.data ? e.data : null;
+    if (e && e.status === 409 && d && d.exists) {
+      const existing = d.existing_name || d.skill_id || 'this skill';
+      skillsUploadNote((e && e.message) ? e.message : ('A skill named "' + existing + '" already exists.'), true);
+      cwOpenConfirm({
+        title: 'Replace skill ' + existing + '?',
+        text: 'A skill named "' + existing + '" already exists. Replace it with the file "' + name + '"? Other skills stay the same.',
+        okLabel: 'Overwrite skill',
+        onOk: () => skillsUploadSend(file, true)
+      });
+      return;
+    }
+    skillsUploadNote((e && e.message) ? e.message : (name + ' could not be uploaded.'), true);
+  }
 }
 
 /* ---------------- Pass 108: MCP tool servers in Settings ---------------- */
@@ -13541,16 +13808,20 @@ function renderMcpList() {
   if (!rows.length) {
     list.append(el('p', { class: 'skills-empty' }, 'No tool servers yet. Press New server to add one.'));
   }
+  if (trashArmed) trashReset();
   for (const s of rows) {
     const where = s.transport === 'http' ? (s.url || 'http') : ([s.command || ''].concat(s.args || []).join(' ') || 'stdio');
+    const label = s.name || s.id;
+    const active = s.id === state.mcpSelected;
+    const wrap = el('div', { class: 'mcp-row-wrap skills-row-wrap', role: 'listitem', dataset: { serverId: s.id } });
     const btn = el('button', {
-      type: 'button', class: 'skills-row' + (s.id === state.mcpSelected ? ' is-active' : '') +
+      type: 'button', class: 'skills-row' + (active ? ' is-active' : '') +
         (s.enabled === false ? ' is-off' : ''),
-      role: 'listitem', 'aria-pressed': s.id === state.mcpSelected ? 'true' : 'false',
+      'aria-pressed': active ? 'true' : 'false',
       dataset: { serverId: s.id }
     },
       el('span', { class: 'skills-row-top' },
-        el('strong', {}, s.name || s.id),
+        el('strong', {}, label),
         el('span', { class: 'skills-tag' }, s.transport || 'stdio'),
         s.auto_approve ? el('span', { class: 'skills-tag is-custom' }, 'Auto') : null,
         el('span', { class: 'skills-state' + (s.enabled === false ? ' is-off' : '') }, s.enabled === false ? 'Off' : 'On')),
@@ -13561,7 +13832,16 @@ function renderMcpList() {
       renderMcpList();
       renderMcpEditor();
     });
-    list.append(btn);
+    wrap.append(btn);
+    const t = trashButton('mcp', s.id, label, {});
+    t.addEventListener('click', (ev) => trashClick('mcp', s.id, label, ev));
+    wrap.append(t);
+    wrap.addEventListener('mouseenter', () => {
+      if (trashArmed && !(trashArmed.kind === 'mcp' && trashArmed.id === s.id)) {
+        trashApply({ type: 'leave', kind: 'mcp', id: s.id });
+      }
+    });
+    list.append(wrap);
   }
   const pathEl = document.getElementById('mcp-path');
   if (pathEl) pathEl.textContent = 'Servers live in ' + (state.mcpConfigFile || 'website/data/mcp/servers.json') + '. Env values stay on disk and are never shown back.';
@@ -14733,6 +15013,7 @@ async function init() {
   initScopePanel();
   initSkills();
   initMcp();
+  initTrashDelete();
   await loadAgents();
   await loadThemes();
   await loadSettings('');

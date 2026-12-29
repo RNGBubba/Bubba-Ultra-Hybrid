@@ -3612,9 +3612,61 @@ class WebsiteService:
         out["note"] = "Saved skill " + out["skill"]["name"] + "."
         return out
 
+    def upload_skill(self, body):
+        """Pass 142r: validate and save one uploaded Markdown skill file."""
+        out = self.skills.upload_skill(body)
+        if out.get("overwritten"):
+            out["note"] = "Replaced skill " + out["skill"]["name"] + "."
+        else:
+            out["note"] = "Uploaded skill " + out["skill"]["name"] + "."
+        out["dir"] = self._skills_dir_public()
+        return out
+
+    def _pre_delete_backup(self, kind, entry_id):
+        """Pass 142r: save the owner data for one store before a delete runs."""
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        safe_id = re.sub(r"[^a-z0-9_-]+", "-", str(entry_id or "").lower()).strip("-")[:48] or "item"
+        base = self.data_dir / "backups" / "pre-delete"
+        folder = base / f"{stamp}-{kind}-{safe_id}"
+        n = 1
+        while folder.exists():
+            n += 1
+            folder = base / f"{stamp}-{kind}-{safe_id}-{n}"
+        folder.mkdir(parents=True, exist_ok=False)
+        if kind == "skill":
+            src = Path(self.skills.base)
+            if src.is_dir():
+                shutil.copytree(src, folder / "skills")
+        elif kind == "mcp":
+            src = Path(self.mcp.mcp_dir)
+            if src.is_dir():
+                shutil.copytree(src, folder / "mcp")
+        manifest = {"created": iso_now(), "kind": kind, "id": entry_id,
+                    "what": ("Every skill file" if kind == "skill" else "Every tool server record"),
+                    "note": "Copy of the owner data saved before one delete."}
+        (folder / "manifest.json").write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        try:
+            rel = folder.resolve().relative_to(Path(self.root).resolve()).as_posix()
+        except Exception:
+            rel = str(folder)
+        self.log(f"pre-delete backup kind={kind} id={entry_id} folder={rel}")
+        return rel
+
     def delete_skill(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
+        sid = str(body.get("id") or body.get("name") or "").strip().lower()
+        if not skl.SKILL_ID_RE.fullmatch(sid):
+            raise ValueError("Skill ID is not valid")
+        if sid in skl.BUILTINS:
+            raise ValueError("Built-in skills cannot be deleted; use Reset built-in")
+        if self.skills.get(sid) is None:
+            raise ValueError(f"Skill not found: {sid}")
+        backup = self._pre_delete_backup("skill", sid)
         out = self.skills.delete_skill(body)
-        out["note"] = "Deleted skill."
+        out["backup"] = backup
+        out["note"] = "Deleted skill. A backup was saved first."
         return out
 
     def reset_skill(self, body):
@@ -3698,8 +3750,17 @@ class WebsiteService:
         return out
 
     def delete_mcp_server(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Request body must be a JSON object")
+        sid = str(body.get("id") or "").strip().lower()
+        if not mcpst.SERVER_ID_RE.fullmatch(sid):
+            raise ValueError("Server ID is not valid")
+        if self.mcp.get_raw(sid) is None:
+            raise ValueError(f"Tool server not found: {sid}")
+        backup = self._pre_delete_backup("mcp", sid)
         out = self.mcp.delete_server(body)
-        out["note"] = "Deleted tool server."
+        out["backup"] = backup
+        out["note"] = "Deleted tool server. A backup was saved first."
         return out
 
     def test_mcp_server(self, body):
@@ -9091,7 +9152,7 @@ def make_handler(service):
                                       "/api/chat/stop", "/api/chat/switch-model", "/api/modes",
                                       "/api/coding/chat/stop", "/api/coding/chats",
                                       "/api/commands", "/api/commands/delete",
-                                      "/api/skills", "/api/skills/delete", "/api/skills/reset",
+                                      "/api/skills", "/api/skills/upload", "/api/skills/delete", "/api/skills/reset",
                                       "/api/skills-market/catalogue", "/api/skills-market/llm-search",
                                       "/api/skills-market/this-computer",
                                       "/api/skills-market/prepare", "/api/skills-market/save",
@@ -9288,6 +9349,17 @@ def make_handler(service):
                 elif path == "/api/skills":
                     action = "skills_save"
                     self._send_json(200, service.save_skill(body), action=action)
+                elif path == "/api/skills/upload":
+                    action = "skills_upload"
+                    try:
+                        res = service.upload_skill(body)
+                    except skl.SkillExistsError as e:
+                        self._send_json(409, {"ok": False, "error": str(e), "exists": True,
+                                              "skill_id": getattr(e, "skill_id", ""),
+                                              "existing_name": getattr(e, "existing_name", "")},
+                                        action=action)
+                        return
+                    self._send_json(200, res, action=action)
                 elif path == "/api/skills/delete":
                     action = "skills_delete"
                     self._send_json(200, service.delete_skill(body), action=action)
