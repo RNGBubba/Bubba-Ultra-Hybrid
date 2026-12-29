@@ -905,7 +905,11 @@ def _chmod(path, mode):
         user = os.environ.get("USERNAME") or ""
         if not user:
             raise RuntimeError("could not find the current Windows user name for the theme folder ACL")
-        proc = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
+        # Pass 142a: a folder keeps the grant inheritable (OI)(CI). Without
+        # it, Windows removes the inherited ACEs from the files already inside
+        # (the theme CSS cache) and they become unreadable on the next start.
+        grant = f"{user}:(OI)(CI)F" if Path(path).is_dir() else f"{user}:F"
+        proc = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", grant],
                               capture_output=True, text=True)
         if proc.returncode != 0:
             msg = (proc.stderr or proc.stdout or "").strip()
@@ -1898,7 +1902,12 @@ class ThemeStore:
         digest = hashlib.sha256(css).hexdigest()
         path = self.cache / (digest + ".css")
         with self._lock:
-            if not path.is_file():
+            ok = False
+            try:
+                ok = path.is_file() and path.read_bytes() == css
+            except OSError:
+                ok = False
+            if not ok:
                 self._atomic_write(path, css)
         return digest, css.decode("utf-8")
 

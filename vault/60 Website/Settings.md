@@ -67,3 +67,7 @@ Settings > Models now has **Context limit per model** (`#model-context-list`) an
 
 - Agent management lives on 04 Agents: the list is now editable (Add agent, Delete with one short confirm, last agent refused) and the create screen offers the eight code templates as starting picks. The template list lives in the app code and is always available, so a deleted template can be restored from it. Details: [[Agent Hub]].
 - 01 Chat now uses the same compact composer layout as 03 Coding (Mode, Model, Reasoning and Send in the main row; the rest behind one closed More fold). Details: [[Chat Model Choice Votes Panels]]. Report: `GamePlan/141-agents-and-compact-chat.md`.
+
+## Pass 142a: live walk notes
+
+Row 5 opened all 13 dynamic sections (611 settings in 13 sections). Unfinished or unclear items recorded for the owner: the same page names appear twice (dynamic Models, Benchmarks and Fine-Tune rows and static pages 03 Models and Settings > Benchmarks/Fine-tuner); the Folders footnote names a manual config script and `.cmd` restart while a Restart all services button exists; Fine-tuner target picker shows "Vision projector (optional, advanced) — Pillow is not installed in the training Python"; the Usage day tab ("1 Day") sits beside all-record totals; section eyebrow numbers skip (05, 07, 08, 09). No code changes for this row.

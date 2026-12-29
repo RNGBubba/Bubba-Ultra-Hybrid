@@ -206,3 +206,7 @@ Orchestrate (`#cw-orchestrate` and `#chat-orchestrate` on 02 Chat) now shows its
 ## Pass 141: normal chat shares the compact layout
 
 Pass 141 gives 01 Chat the same compact composer layout Coding got in pass 139 (Mode, Model, Reasoning and Send in the main row, everything else in one closed **More** fold). Coding itself is unchanged; both layouts now share the same fold styling (`.cw-more`). See [[Chat Model Choice Votes Panels]] and `GamePlan/141-agents-and-compact-chat.md`.
+
+## Pass 142a: live walk row 2
+
+On a fresh stack: new project created with name and parent on E: only (project folder under `tmp/qa142a-demo`), BUBBA.md opened in the editor, edited and saved ("Saved BUBBA.md (265 B)"), file-name and content search each found the saved line, a coding chat message with the project attached got a reply, and sending with no project shows the plain toast "Press New project or Open folder first." Sidebar tabs History, Mission, Agents, Computer and Chat and left tools Files, Search and Changes all switched. At 390 wide the page has no sideways scroll. Details: `GamePlan/142a-user-test.md`.

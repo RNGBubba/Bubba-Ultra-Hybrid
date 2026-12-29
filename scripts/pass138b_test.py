@@ -191,7 +191,7 @@ def main():
            and 'id="cw-orchestrate" class="fd-toggle is-on" type="button"' in html
            and 'disabled' not in html[html.find('id="chat-orchestrate"'):html.find('>Orchestrate</button>', html.find('id="chat-orchestrate"'))]
            and 'disabled' not in html[html.find('id="cw-orchestrate"'):html.find('>Orchestrate</button>', html.find('id="cw-orchestrate"'))]
-           and html.count("Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).") >= 2)
+           and html.count("Without FreeDive: files, code, commands and agents. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).") >= 2)
         ck(checks, "orchestrate_freedive_add_note_and_action_both_tabs",
            all(x in html for x in ('id="chat-orchestrate-why"', 'id="cw-orchestrate-why"',
                                    'id="chat-freedive-on"', 'id="cw-freedive-on"'))
@@ -200,7 +200,7 @@ def main():
         ck(checks, "orchestrate_js_enables_button_and_uses_consent_dialog",
            ("orch.disabled = false;" in app_js
             and "orch.classList.add('is-on');" in app_js
-            and "Without FreeDive: coding and agent work. With FreeDive: full control of the PC" in app_js
+            and "Without FreeDive: files, code, commands and agents. With FreeDive: full control of the PC" in app_js
             and "why.hidden = on;" in app_js
             and "fdById(key + '-orchestrate-why')" in app_js
             and "b.addEventListener('click', () => fdOpenConsent());" in app_js

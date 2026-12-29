@@ -72,7 +72,7 @@ def main():
 
         # ---------- 1. Orchestrate works with or without FreeDive ----------
         pm = "the project manager that directs the other agents"
-        states = ("Without FreeDive: coding and agent work. With FreeDive: full control of the PC "
+        states = ("Without FreeDive: files, code, commands and agents. With FreeDive: full control of the PC "
                   "(screen, mouse, keyboard, apps).")
         ck(checks, "orchestrate_buttons_enabled_both_tabs",
            html.count(pm) >= 2 and html.count(states) >= 2

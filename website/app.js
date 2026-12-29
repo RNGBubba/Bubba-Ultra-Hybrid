@@ -813,12 +813,14 @@ function modelPlainName(id) {
   return id;
 }
 function populateModelSelects() {
+  const userModels = ((state.modelSources && state.modelSources.local_models) || [])
+    .filter(m => m.id);
+  const userIds = new Set(userModels.map(m => m.id));
+  const userNames = new Set(userModels.map(m => m.name).filter(Boolean));
   const localIds = ((state.localModels && state.localModels.length)
     ? state.localModels.slice()
     : ['bubba-4b', 'bubba-4b-256k', 'bubba-4b-coding', 'bubba-9b', 'bubba-9b-long'])
-    .filter(id => !HELPER_MODEL_IDS.includes(id));
-  const userModels = ((state.modelSources && state.modelSources.local_models) || [])
-    .filter(m => m.id && !localIds.includes(m.id));
+    .filter(id => !HELPER_MODEL_IDS.includes(id) && !userIds.has(id) && !userNames.has(id));
   const endpoints = state.endpoints || [];
   for (const [selId, defaultModel] of [['chat-model', 'auto'], ['cw-chat-model', 'bubba-4b-coding']]) {
     const sel = document.getElementById(selId);
@@ -3515,7 +3517,8 @@ function finalizeChatResult(res, s) {
   const projSel2 = $('#chat-project');
   if (projSel2) projSel2.value = res.project_id || '';
   const modeTxt = res.mode_badge ? ` · ${res.mode_badge}` : '';
-  setChatStatus(`Done in ${res.elapsed_s} s · ${used} · ${res.model || ''}${route}${modeTxt}`, 'online');
+  if (res.stopped) setChatStatus(res.stopped_marker || 'Stopped. The text so far is kept.', '');
+  else setChatStatus(`Done in ${res.elapsed_s} s · ${used} · ${res.model || ''}${route}${modeTxt}`, 'online');
   updateChatModelNote();
   loadChatHist(false);
   loadChatList();
@@ -7694,7 +7697,9 @@ function bindEvents() {
     if (hint) {
       hint.textContent = chatModeSel.value === 'auto'
         ? 'Auto picks Mode A, B, C or D from your message, then keeps it for this chat.'
-        : 'This chat stays on Mode ' + chatModeSel.value + ' until you change it.';
+        : (chatModeSel.value === 'off'
+          ? 'Off: no mode rules. Your model and reasoning picks are used as they are.'
+          : 'This chat stays on Mode ' + chatModeSel.value + ' until you change it.');
     }
   });
   const chatModelSel = $('#chat-model');
@@ -10205,7 +10210,9 @@ function initCoding() {
     if (hint) {
       hint.textContent = cwModeSel.value === 'auto'
         ? 'Auto picks Mode A, B, C or D from your message, then keeps it for this chat.'
-        : 'This chat stays on Mode ' + cwModeSel.value + ' until you change it.';
+        : (cwModeSel.value === 'off'
+          ? 'Off: no mode rules. Your model and reasoning picks are used as they are.'
+          : 'This chat stays on Mode ' + cwModeSel.value + ' until you change it.');
     }
     savePrefsSoon('coding');
   });
@@ -10346,7 +10353,7 @@ function fdApplyState(st) {
       orch.disabled = false;
       orch.classList.add('is-on');
       orch.classList.remove('is-off');
-      orch.title = 'Orchestrate: the project manager that directs the other agents. Without FreeDive: coding and agent work. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).';
+      orch.title = 'Orchestrate: the project manager that directs the other agents. Without FreeDive: files, code, commands and agents. With FreeDive: full control of the PC (screen, mouse, keyboard, apps).';
     }
     const why = fdById(key + '-orchestrate-why');
     if (why) why.hidden = on;
@@ -10689,6 +10696,11 @@ function askDeleteAgent(a) {
     text,
     okLabel: 'Delete agent',
     onOk: async () => {
+      if ((state.agents || []).length <= 1) {
+        agentNote('The last agent cannot be deleted. Orchestrate and delegation need at least one agent, so the list cannot be empty. Add another agent first.', true);
+        showToast('The last agent cannot be deleted.', true);
+        return;
+      }
       try {
         const res = await fetchJson('/api/agents/delete', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.id })
@@ -10702,7 +10714,7 @@ function askDeleteAgent(a) {
         loadAgentRun();
         agentNote(res.note || ('Deleted ' + a.name + '. Its memory store and chat files were kept.'));
         showToast('Agent deleted. Its memory store and chat files were kept.');
-      } catch (e) { agentNote(e.message || 'Delete failed', true); }
+      } catch (e) { agentNote(e.message || 'Delete failed', true); showToast(e.message || 'Delete failed', true); }
     }
   });
 }
@@ -10868,6 +10880,7 @@ function initAgents() {
       state.agents = res.agents || [];
       state.agentConcurrency = res.concurrency || state.agentConcurrency;
       applyAgentListMeta(res);
+      fillAgentPickers();
       agentNote(res.note || 'Saved.');
       showToast('Agent saved.');
       renderAgentsList();
@@ -10938,6 +10951,7 @@ function initAgents() {
           });
           state.agents = res.agents || [];
           applyAgentListMeta(res);
+          fillAgentPickers();
           agentNote(res.note || 'Reset to template.');
           showToast('Agent reset to template.');
           renderAgentsList();

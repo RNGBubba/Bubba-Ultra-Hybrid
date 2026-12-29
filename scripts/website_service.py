@@ -8355,6 +8355,16 @@ def make_handler(service):
                     name = path[len("/theme-css/"):]
                     raw_css = service.themes.read_css_cache(name)
                     if raw_css is None:
+                        # Pass 142a: rebuild and serve the active theme CSS when the
+                        # cache file is missing or unreadable, so a stale cache file
+                        # never turns into a 404 JSON reply (a browser MIME error).
+                        try:
+                            info = service.themes.active_css() or {}
+                        except Exception:
+                            info = {}
+                        if info.get("hash") and name == str(info["hash"]) + ".css":
+                            raw_css = str(info.get("css") or "").encode("utf-8")
+                    if raw_css is None:
                         self._send_json(404, {"ok": False, "error": "theme stylesheet not found"}, action="theme_css")
                     else:
                         self._send_bytes("text/css; charset=utf-8", raw_css, cache="public, max-age=3600")
