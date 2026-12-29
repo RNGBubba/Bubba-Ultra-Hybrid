@@ -89,3 +89,7 @@ When `download-bubba.cmd` is double-clicked from Explorer, it now pauses before 
 ## Pass 142d: first start calls this script
 
 The first start asks whether to download the model files and, on yes, calls `download-bubba.cmd` on Windows (or `download-bubba.sh` on Linux/macOS) with `<chosen>\models` as the target folder. The startup script holds no model URLs or file list; this script stays the one place that does. On no, it skips the download and prints how to run the script later. See [[Fresh Project - Stack]].
+
+## Pass 142k: fresh clone proof (2026-12-29)
+
+The model question now names the size (about 12.71 GB) beside the folder path. In a real fresh clone the answer no skipped the download without a model download, the site still started on all six ports, and the next start after the models arrive updates `config\llama-swap.yaml` without any hand edit (covered by the `first_start_test.py` unit check `pending_generator_updates_on_later_start`; not repeated live because no model was downloaded). Report: `GamePlan\142k-fresh-clone.md`.

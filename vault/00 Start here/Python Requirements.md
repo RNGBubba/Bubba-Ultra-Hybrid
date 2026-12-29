@@ -34,3 +34,7 @@ python -m pip install -r requirements-cpu.txt
 ```
 
 CPU training and export are much slower and may not fit the model memory; the normal BubbaAI stack still uses the included CUDA build of llama.cpp on an NVIDIA GPU.
+
+## Pass 142k: first start on newer Python (2026-12-29)
+
+The pinned CUDA torch 2.11.0+cu128 wheel supports Python 3.12 to 3.14. On Python 3.15 the automatic install from first start cannot finish, so the first-start check now says plainly that these packages are optional for the Fine-tuner and public benchmarks, that chat and the local services work without them, and that they need Python 3.12 to 3.14 and the command `python -m pip install -r requirements.txt`. The full pip output stays in the setup log. Report: `GamePlan\\142k-fresh-clone.md`. See [[Fresh Project - Stack]].

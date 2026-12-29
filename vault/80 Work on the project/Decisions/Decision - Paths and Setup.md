@@ -238,4 +238,10 @@ Round-19 audit fixes: pooled FAIL 5 / WARN 5 / NOTE 6 closed. Full record: `Game
 
 First start now asks a few plain questions before the stack starts. `scripts\first_start.py` holds the wizard: chosen models folder (default `model` beside the script; skipped when `config\paths.json` already holds an existing folder unless `--models-dir PATH` or `--first-start` is passed), requirement check with an install-now or leave-to-me choice for the pinned Python packages (installed into `<chosen>\python-packages`, resuming setup after the restart), an offer to run the existing download script, free space, optional fine-tuner folders, and a busy-port pause that saves progress. It asks before writing configs, copies old configs into `<chosen>\backups`, creates every writable folder inside the chosen folder, and saves answers in gitignored `config\setup.json`; later runs ask nothing. `config\paths.json` keeps `root` as the install folder and gains optional `data_root`; when it is set, folder keys may sit inside it, while `tools`, `website` and `vault` stay shipped. Report: `GamePlan\142d-first-start.md`.
 
+
+## Pass 142k: fresh clone proof and first-start wording (2026-12-29)
+
+A fresh `git clone --no-hardlinks` with no models, logs, data, `config\setup.json` or owner files ran `Start-BubbaAI.cmd --first-start` as a new user would. The chosen folder inside the clone held every writable folder, the config files were rewritten automatically, no manual file edit was needed, all six ports answered 200, `Stop-Bubba.cmd` closed them, and the second start asked no questions. On this PC's Python 3.15.2 the automatic install of the pinned optional packages cannot finish because the CUDA torch 2.11.0+cu128 wheel supports Python 3.12 to 3.14; first start now says that plainly and continues, without a raw pip error. `README.md` and `START.md` now say a fresh clone needs no file edit by hand. Report: `GamePlan\142k-fresh-clone.md`. See [[Fresh Project - Stack]] and [[Python Requirements]].
+
+
 - [[Words List]]

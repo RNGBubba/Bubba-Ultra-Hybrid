@@ -380,7 +380,7 @@ def install_requirements(install_root, data_root, missing_packages, runner=None)
         f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} rc={rc} ===\n")
         f.write(out[-8000:] + "\n")
     tail = "\n".join(out.strip().splitlines()[-8:])
-    if out.strip():
+    if out.strip() and rc == 0:
         say(tail)
     if rc in (3010, 1641) or re.search(r"restart (?:is )?(?:required|your computer)", out, re.I):
         return {"status": "restart", "tail": tail}
@@ -740,8 +740,9 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
                 install_now = True
             else:
                 install_now = ask_yes_no(
-                    "Do you want to download and install the missing requirements now, "
-                    "or leave them to you? (y = install now, n = leave to me)", True)
+                    "Do you want to download and install the missing requirements now "
+                    "(the optional Python packages for the Fine-tuner and benchmarks), "
+                    "or leave them for you to install later? (y = install now, n = leave to me)", True)
                 state["answers"]["requirements_choice"] = "install" if install_now else "leave"
                 state["step"] = "requirements"
                 save_state(setup_file, state)
@@ -763,7 +764,13 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
                 if result["status"] == "ok":
                     say("Requirement install finished.")
                 elif result["status"] == "failed":
-                    say("The automatic requirement install did not finish. See the lines above; setup will continue.")
+                    ver_now = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+                    say("The automatic requirement install did not finish. These packages are optional: "
+                        "they are only for the Fine-tuner and public benchmarks, and BubbaAI chat and "
+                        "the local services work without them. They are pinned for Python 3.12 to 3.14 "
+                        "and need internet access. The full pip output is in the setup log under logs.")
+                    say(f"  This PC has Python {ver_now}. To install them later, use Python 3.12 to 3.14 "
+                        "and run: python -m pip install -r requirements.txt")
                 state.pop("pending_install", None)
                 save_state(setup_file, state)
                 rows = check_requirements(install_root, home)
@@ -798,8 +805,8 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
         choice = state["answers"].get("download_models")
         if choice is None:
             yes = ask_yes_no(
-                f"Download the BubbaAI model files into {home / 'models'} now using the download script?",
-                True)
+                f"Download the BubbaAI model files (about 12.71 GB) into {home / 'models'} now "
+                "using the download script?", True)
             choice = "yes" if yes else "no"
             state["answers"]["download_models"] = choice
             state["step"] = "models"
@@ -826,7 +833,7 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
         ft = state["answers"].get("fine_tune_setup")
         if ft is None:
             ft = ask_yes_no("Will you use the Fine-tuner with real training? It needs Hugging Face "
-                            "base files and a datasets folder.", False)
+                            "base files and a datasets folder. Choose n if you only want to chat.", False)
             state["answers"]["fine_tune_setup"] = bool(ft)
             save_state(setup_file, state)
         if ft:
