@@ -68,7 +68,7 @@ All 25 LOW findings and 4 NIT findings are left for the next pass; no code was c
 
 - `scripts/pass142w_test.py`: 30/30 PASS (includes H11 clean-clone runs)
 - `scripts/qa_142w_browser.py`: 7/7 PASS (live headless browser walk on a temp site and fake upstream; screenshots in `logs/qa/pass142w/`, JSON `logs/pass142w-browser.json`)
-- `scripts/finetune_bench_test.py`: 438/438 PASS (rerun after the review fixes; see final report line)
+- `scripts/finetune_bench_test.py`: 438/438 PASS (rerun after the review fixes finished 2026-12-29 17:20; `logs/finetune-bench-test.txt` and `.json`)
 - `scripts/model_sources_test.py`: 63/63 PASS
 - `scripts/website_mcp_test.py`: 27/27 PASS
 - `scripts/website_skills_test.py`: 22/22 PASS
