@@ -736,13 +736,16 @@ class CodingWorkspace:
     def list_projects(self):
         with self._lock:
             rows = self._load_projects()
-            rows.sort(key=lambda r: str(r.get("lastOpenedAt") or ""), reverse=True)
+            # Pass 142g: pinned folders sit at the top in the order they were pinned.
+            pinned_rows = sorted([r for r in rows if r.get("pinned")],
+                                 key=lambda r: (int(r.get("pinnedOrder") or 1000000000),
+                                                str(r.get("pinnedAt") or "")))
+            other_rows = sorted([r for r in rows if not r.get("pinned")],
+                                key=lambda r: str(r.get("lastOpenedAt") or ""), reverse=True)
+            rows = pinned_rows + other_rows
             out = []
             for r in rows:
-                p = Path(str(r.get("path") or ""))
-                item = {k: r.get(k) for k in ("id", "name", "path", "createdAt", "lastOpenedAt", "memoryFile")}
-                item["exists"] = p.is_dir()
-                item["memoryExists"] = (p / MEMORY_FILENAME).is_file() if p.is_dir() else False
+                item = self._public_project(r)
                 out.append(item)
             return {"ok": True, "projects": out, "count": len(out),
                     "limits": {"readBytes": READ_MAX_BYTES, "writeBytes": WRITE_MAX_BYTES,
@@ -821,7 +824,40 @@ class CodingWorkspace:
         item = {k: rec.get(k) for k in ("id", "name", "path", "createdAt", "lastOpenedAt", "memoryFile")}
         item["exists"] = p.is_dir()
         item["memoryExists"] = (p / MEMORY_FILENAME).is_file() if p.is_dir() else False
+        item["pinned"] = bool(rec.get("pinned"))
+        if rec.get("pinnedAt"):
+            item["pinnedAt"] = rec.get("pinnedAt")
         return item
+
+    def pin_project(self, body):
+        """Pass 142g: pin or unpin one folder/project record on disk."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        pid = body.get("id")
+        if not isinstance(pid, str) or not pid.strip():
+            raise ValueError("project id is required")
+        pid = pid.strip()
+        pinned = body.get("pinned")
+        if not isinstance(pinned, bool):
+            raise ValueError("pinned must be true or false")
+        with self._lock:
+            rows = self._load_projects()
+            rec = next((r for r in rows if r.get("id") == pid), None)
+            if rec is None:
+                raise ValueError(f"project not found: {pid}")
+            if pinned:
+                if not rec.get("pinned"):
+                    orders = [int(r.get("pinnedOrder") or 0) for r in rows if r.get("pinned")]
+                    rec["pinned"] = True
+                    rec["pinnedAt"] = now_iso()
+                    rec["pinnedOrder"] = (max(orders) + 1) if orders else 1
+            else:
+                rec.pop("pinned", None)
+                rec.pop("pinnedAt", None)
+                rec.pop("pinnedOrder", None)
+            self._save_projects(rows)
+            self._log(f"coding project pin id={pid} pinned={pinned}")
+            return {"ok": True, "project": self._public_project(rec), "pinned": pinned}
 
     def open_project(self, body):
         if not isinstance(body, dict):

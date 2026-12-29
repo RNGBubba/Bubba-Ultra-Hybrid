@@ -3659,3 +3659,27 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
   .msg-edit-btn, .reply-regen { padding: 3px 7px; }
   .reply-versions { gap: 4px; }
 }
+
+/* ---------- Pass 142g: message queue and pinned folders ---------- */
+.msg-queue { display: flex; flex-direction: column; gap: 5px; margin: 6px 0 2px; padding: 7px 9px; border: 1px solid var(--line-strong); border-left: 3px solid var(--pine); border-radius: 2px; background: var(--assistant-bg); min-width: 0; }
+.msg-queue-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.msg-queue-head strong { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
+.msg-queue-note { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.msg-queue-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.msg-queue-item { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.msg-queue-num { flex: 0 0 auto; min-width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 10px; }
+.msg-queue-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 12px; }
+.msg-queue-remove { flex: 0 0 auto; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 10px; cursor: pointer; }
+.msg-queue-remove:hover { border-color: var(--ink); background: var(--paper-2); }
+.msg-queue-remove:focus-visible, .msg-queue-actions button:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 2px; }
+.msg-queue-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hist-proj-pin { flex: 0 0 auto; padding: 2px 6px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 9.5px; cursor: pointer; }
+.hist-proj-pin:hover { border-color: var(--ink); background: var(--paper-2); }
+.hist-proj-pin:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 2px; }
+.hist-proj-row.is-pinned .hist-proj-pick { font-weight: 700; }
+.hist-folders { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+@media (max-width: 640px) {
+  .msg-queue-item { gap: 5px; }
+  .msg-queue-text { font-size: 11.5px; }
+  .hist-proj-pin { padding: 3px 6px; }
+}

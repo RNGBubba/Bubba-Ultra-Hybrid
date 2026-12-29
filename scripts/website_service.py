@@ -8856,6 +8856,7 @@ def make_handler(service):
                                       "/api/settings/scan", "/api/settings/presets/add",
                                       "/api/coding/projects", "/api/coding/projects/create",
                                       "/api/coding/projects/open", "/api/coding/projects/forget",
+                                      "/api/coding/projects/pin",
                                       "/api/coding/tree", "/api/coding/read", "/api/coding/write",
                                       "/api/coding/create", "/api/coding/rename", "/api/coding/delete",
                                       "/api/coding/search/files", "/api/coding/search/content",
@@ -9274,6 +9275,9 @@ def make_handler(service):
                 elif path == "/api/coding/projects/forget":
                     action = "coding_project_forget"
                     self._send_json(200, service.coding.forget_project(body), action=action)
+                elif path == "/api/coding/projects/pin":
+                    action = "coding_project_pin"
+                    self._send_json(200, service.coding.pin_project(body), action=action)
                 elif path == "/api/coding/tree":
                     action = "coding_tree"
                     self._send_json(200, service.coding.tree(body), action=action)

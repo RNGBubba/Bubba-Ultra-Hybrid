@@ -155,6 +155,7 @@
           <input id="chat-hist-search" class="hist-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search all chats (2+ letters)" aria-label="Search all chats">
           <p id="chat-hist-note" class="hist-note" role="status"></p>
           <div id="chat-hist-search-results" class="hist-results" hidden></div>
+          <div id="chat-hist-folders" class="hist-folders" role="list" aria-label="Folders" hidden></div>
           <div id="chat-hist-list" class="hist-list" role="list" aria-label="Saved chats"></div>
           <button id="chat-hist-more" class="btn btn-ghost btn-xs hist-more" type="button" hidden>Show older</button>
         </aside>
@@ -187,6 +188,14 @@
               <div class="chat-empty-mark" aria-hidden="true">B</div>
               <h3>Start a local conversation</h3>
               <p>Type / for commands, or just ask. Auto picks a local model for you; you can change it in the Model list. Chat is text-only; use Coding for file context.</p>
+            </div>
+          </div>
+          <div id="chat-queue" class="msg-queue" role="region" aria-label="Message queue" hidden>
+            <div class="msg-queue-head"><strong>Queue</strong><span id="chat-queue-note" class="msg-queue-note" role="status"></span></div>
+            <ol id="chat-queue-list" class="msg-queue-list"></ol>
+            <div class="msg-queue-actions">
+              <button id="chat-queue-resume" class="btn btn-primary btn-xs" type="button" hidden>Resume queue</button>
+              <button id="chat-queue-send" class="btn btn-ghost btn-xs" type="button" hidden>Send queued</button>
             </div>
           </div>
           <form id="chat-form" class="chat-form composer-form" autocomplete="off">
@@ -545,6 +554,14 @@
               <button id="cw-chat-details-btn" class="btn btn-ghost btn-xs" type="button" aria-expanded="false" aria-controls="cw-chat-context-details">Details</button>
             </div>
             <div id="cw-chat-context-details" class="cw-chat-context-details" hidden></div>
+          </div>
+          <div id="cw-queue" class="msg-queue" role="region" aria-label="Message queue" hidden>
+            <div class="msg-queue-head"><strong>Queue</strong><span id="cw-queue-note" class="msg-queue-note" role="status"></span></div>
+            <ol id="cw-queue-list" class="msg-queue-list"></ol>
+            <div class="msg-queue-actions">
+              <button id="cw-queue-resume" class="btn btn-primary btn-xs" type="button" hidden>Resume queue</button>
+              <button id="cw-queue-send" class="btn btn-ghost btn-xs" type="button" hidden>Send queued</button>
+            </div>
           </div>
           <form id="cw-chat-form" class="cw-chat-form composer-form" autocomplete="off">
             <div id="cw-cmd-edit" class="cmd-edit" hidden>

@@ -512,7 +512,11 @@ def main():
             ck("chat_" + name + "_stop_visible_outside_more_fold",
                mid.get("stopVisible") is True and mid.get("stopInDetails") is False, mid)
             before_enter = int(ev("document.querySelectorAll('#chat-messages .msg.user').length"))
-            ev("(function(){var i=document.getElementById('chat-input'); i.value='second while busy';"
+            # Pass 142g: a normal busy Enter queues the message; the pass 142e
+            # running message stays for the edit path where the queue cannot be used.
+            ev("(function(){CHAT_EDIT={tab:'chat', input:document.getElementById('chat-input'), msg:null,"
+               "prevDraft:'', chatId:state.chatId, messageId:'qa-edit', originalText:''};"
+               "var i=document.getElementById('chat-input'); i.value='second while busy';"
                "i.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true})); return 1;})()")
             time.sleep(0.2)
             toast = json.loads(ev("JSON.stringify({text:document.getElementById('toast').textContent, cls:document.getElementById('toast').className})"))
@@ -520,6 +524,7 @@ def main():
                "reply is already running" in toast.get("text", "") and "Stop" in toast.get("text", "")
                and "show" in toast.get("cls", ""), toast)
             after_enter = int(ev("document.querySelectorAll('#chat-messages .msg.user').length"))
+            ev("(function(){CHAT_EDIT=null; var i=document.getElementById('chat-input'); i.value=''; return 1;})()")
             ck("chat_" + name + "_enter_while_busy_adds_no_message", after_enter == before_enter, {"before": before_enter, "after": after_enter})
             shot(f"chat-{name}-streaming.png")
             real_click("JSON.stringify((function(){var r=document.getElementById('chat-stop').getBoundingClientRect(); return {x:r.left,y:r.top,w:r.width,h:r.height};})())")
@@ -565,10 +570,13 @@ def main():
                 "inDetails: !!(stop && stop.closest('details'))};})())"))
             ck("coding_" + name + "_stop_visible_outside_more_fold",
                cmid.get("visible") is True and cmid.get("inDetails") is False, cmid)
-            ev("(function(){var i=document.getElementById('cw-chat-input'); i.value='second while busy';"
+            ev("(function(){CHAT_EDIT={tab:'coding', input:document.getElementById('cw-chat-input'), msg:null,"
+               "prevDraft:'', chatId:CW.chatId, messageId:'qa-edit', originalText:''};"
+               "var i=document.getElementById('cw-chat-input'); i.value='second while busy';"
                "i.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', ctrlKey:true, bubbles:true, cancelable:true})); return 1;})()")
             time.sleep(0.2)
             ctoast = json.loads(ev("JSON.stringify({text:document.getElementById('toast').textContent, cls:document.getElementById('toast').className})"))
+            ev("(function(){CHAT_EDIT=null; var i=document.getElementById('cw-chat-input'); i.value=''; return 1;})()")
             ck("coding_" + name + "_busy_send_names_stop",
                "reply is already running" in ctoast.get("text", "") and "Stop" in ctoast.get("text", ""),
                ctoast)

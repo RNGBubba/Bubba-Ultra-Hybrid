@@ -2780,6 +2780,152 @@ function threadBusy(tab) {
 function composerInput(tab) {
   return tab === 'coding' ? cwEl('cw-chat-input') : $('#chat-input');
 }
+
+/* ---------- Pass 142g: message queue while a reply runs ---------- */
+const MSG_QUEUE = {
+  chat: { items: [], paused: false, held: false },
+  coding: { items: [], paused: false, held: false }
+};
+const MSG_QUEUE_KEYS = { chat: 'bubba-msg-queue-chat-v1', coding: 'bubba-msg-queue-coding-v1' };
+
+function msgQueueTab(tab) { return tab === 'coding' ? 'coding' : 'chat'; }
+function msgQueueState(tab) { return MSG_QUEUE[msgQueueTab(tab)]; }
+function msgQueueSave(tab) {
+  const t = msgQueueTab(tab);
+  const st = MSG_QUEUE[t];
+  try {
+    localStorage.setItem(MSG_QUEUE_KEYS[t], JSON.stringify({ items: st.items, paused: !!st.paused, held: !!st.held }));
+  } catch (e) { /* the queue still works in memory */ }
+}
+function msgQueueLoad(tab) {
+  const t = msgQueueTab(tab);
+  const st = MSG_QUEUE[t];
+  try {
+    const raw = localStorage.getItem(MSG_QUEUE_KEYS[t]);
+    const data = raw ? JSON.parse(raw) : null;
+    const items = data && Array.isArray(data.items) ? data.items : [];
+    st.items = items.filter(x => x && typeof x.text === 'string' && x.text.trim())
+      .map(x => ({ id: String(x.id || ('q-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7))), text: String(x.text) }));
+    st.paused = !!(data && data.paused);
+    st.held = !!(data && data.held);
+  } catch (e) { st.items = []; st.paused = false; st.held = false; }
+}
+function msgQueueEls(tab) {
+  const coding = tab === 'coding';
+  return {
+    wrap: document.getElementById(coding ? 'cw-queue' : 'chat-queue'),
+    list: document.getElementById(coding ? 'cw-queue-list' : 'chat-queue-list'),
+    note: document.getElementById(coding ? 'cw-queue-note' : 'chat-queue-note'),
+    resume: document.getElementById(coding ? 'cw-queue-resume' : 'chat-queue-resume'),
+    send: document.getElementById(coding ? 'cw-queue-send' : 'chat-queue-send')
+  };
+}
+function msgQueueRender(tab) {
+  const t = msgQueueTab(tab);
+  const els = msgQueueEls(t);
+  if (!els.wrap) return;
+  const st = MSG_QUEUE[t];
+  const count = st.items.length;
+  els.wrap.hidden = count === 0;
+  if (!count) {
+    if (els.note) els.note.textContent = '';
+    if (els.resume) els.resume.hidden = true;
+    if (els.send) els.send.hidden = true;
+  }
+  if (els.list) {
+    els.list.textContent = '';
+    if (count) {
+      st.items.forEach((item, idx) => {
+        els.list.append(el('li', { class: 'msg-queue-item' },
+          el('span', { class: 'msg-queue-num', 'aria-label': 'Message ' + (idx + 1) + ' in line' }, String(idx + 1)),
+          el('span', { class: 'msg-queue-text' }, item.text),
+          el('button', { type: 'button', class: 'msg-queue-remove', 'aria-label': 'Remove queued message ' + (idx + 1), onclick: () => msgQueueRemove(t, item.id) }, 'Remove')));
+      });
+    }
+  }
+  if (!count) return;
+  const busy = threadBusy(t);
+  if (els.note) {
+    els.note.textContent = st.paused
+      ? 'Queue paused because the last reply failed. Remove a message or press Resume queue to try again.'
+      : st.held
+        ? 'Stopped. Queued messages will send next. Press Send queued to send now.'
+        : busy
+          ? 'Queued. Each message sends by itself when the reply above finishes.'
+          : 'Queued. Press Send queued to send the first message.';
+  }
+  if (els.resume) els.resume.hidden = !st.paused || busy;
+  if (els.send) els.send.hidden = st.paused || busy;
+}
+function msgQueueAdd(tab, text) {
+  const t = msgQueueTab(tab);
+  const body = String(text || '').trim();
+  if (!body) return false;
+  const st = MSG_QUEUE[t];
+  st.items.push({ id: 'q-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), text: body });
+  msgQueueSave(t);
+  msgQueueRender(t);
+  return true;
+}
+function msgQueueRemove(tab, id) {
+  const t = msgQueueTab(tab);
+  const st = MSG_QUEUE[t];
+  st.items = st.items.filter(x => x.id !== id);
+  if (!st.items.length) { st.paused = false; st.held = false; }
+  msgQueueSave(t);
+  msgQueueRender(t);
+}
+function msgQueueDrain(tab) {
+  const t = msgQueueTab(tab);
+  const st = MSG_QUEUE[t];
+  if (threadBusy(t) || st.paused || !st.items.length) { msgQueueRender(t); return false; }
+  const item = st.items.shift();
+  st.held = false;
+  msgQueueSave(t);
+  msgQueueRender(t);
+  if (t === 'coding') cwSendCodingChat(item.text, { fromQueue: true });
+  else sendChat(item.text, undefined, { fromQueue: true });
+  return true;
+}
+function msgQueueAfterTurn(tab, outcome) {
+  const t = msgQueueTab(tab);
+  const st = MSG_QUEUE[t];
+  if (!st.items.length) { msgQueueRender(t); return; }
+  if (outcome === 'error') { st.paused = true; st.held = false; msgQueueSave(t); msgQueueRender(t); return; }
+  if (outcome === 'stopped') { st.held = true; st.paused = false; msgQueueSave(t); msgQueueRender(t); return; }
+  if (outcome === 'ok' && !st.paused) {
+    st.held = false;
+    msgQueueSave(t);
+    msgQueueDrain(t);
+    return;
+  }
+  msgQueueRender(t);
+}
+function msgQueueResume(tab) {
+  const t = msgQueueTab(tab);
+  const st = MSG_QUEUE[t];
+  st.paused = false; st.held = false;
+  msgQueueSave(t);
+  msgQueueDrain(t);
+  msgQueueRender(t);
+}
+function msgQueueSendNow(tab) {
+  const t = msgQueueTab(tab);
+  const st = MSG_QUEUE[t];
+  st.paused = false; st.held = false;
+  msgQueueSave(t);
+  msgQueueDrain(t);
+  msgQueueRender(t);
+}
+function msgQueueInit() {
+  msgQueueLoad('chat'); msgQueueLoad('coding');
+  for (const t of ['chat', 'coding']) {
+    const els = msgQueueEls(t);
+    if (els.resume) els.resume.addEventListener('click', () => msgQueueResume(t));
+    if (els.send) els.send.addEventListener('click', () => msgQueueSendNow(t));
+    msgQueueRender(t);
+  }
+}
 function editBarEls(tab) {
   return tab === 'coding'
     ? { bar: cwEl('cw-edit-bar'), cancel: cwEl('cw-edit-cancel') }
@@ -3458,6 +3604,8 @@ async function regenerateChatReply(msg) {
   if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
   state.busy = true;
   state.chatHandoff = false;
+  state.chatTurnFailed = false;
+  state.chatTurnStopped = false;
   const sendBtn = $('#chat-send'); if (sendBtn) sendBtn.disabled = true;
   const stopBtn = $('#chat-stop');
   if (stopBtn) { stopBtn.hidden = false; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
@@ -3500,6 +3648,7 @@ async function regenerateChatReply(msg) {
     stream.remove();
     if (streamErr) throw new Error(streamErr.error || 'The reply failed.');
     if (!result) throw new Error('The reply ended without a result. Press Regenerate to try again.');
+    if (result.stopped) state.chatTurnStopped = true;
     if (result.chat_id) state.chatId = result.chat_id;
     if (result.auto_pin !== undefined) state.chatPin = result.auto_pin;
     applyRegenerateVersion(msg, result);
@@ -3515,8 +3664,10 @@ async function regenerateChatReply(msg) {
     try { stream.remove(); } catch (err) { /* ok */ }
     msg.hidden = false;
     if (e && e.name === 'AbortError') {
+      if (s.stopping) state.chatTurnStopped = true; else state.chatTurnFailed = true;
       setChatStatus(s.stopping ? 'Stopped. The reply on screen is kept.' : 'The page wait ended and the stream was closed.', s.stopping ? '' : 'offline');
     } else {
+      state.chatTurnFailed = true;
       const emsg = (e && e.message) || 'Regenerate failed';
       setChatStatus('Request failed: ' + emsg, 'offline');
       showToast(emsg, true);
@@ -3529,6 +3680,8 @@ async function regenerateChatReply(msg) {
     if (stopBtn) { stopBtn.hidden = true; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
     msg.hidden = false;
     if (resolveDone) resolveDone();
+    const outcome = state.chatTurnFailed ? 'error' : (state.chatTurnStopped ? 'stopped' : 'ok');
+    msgQueueAfterTurn('chat', outcome);
   }
 }
 
@@ -3556,6 +3709,8 @@ async function regenerateCodingReply(msg) {
   if (CW.chatId) payload.chat_id = CW.chatId;
   CW.chatBusy = true;
   CW.chatTurnId = turnId;
+  CW.chatTurnFailed = false;
+  CW.chatTurnStopped = false;
   const sendBtn = cwEl('cw-chat-send'); if (sendBtn) sendBtn.disabled = true;
   const stopBtn = cwEl('cw-chat-stop'); if (stopBtn) stopBtn.hidden = false;
   const note = cwEl('cw-chat-note');
@@ -3576,6 +3731,7 @@ async function regenerateCodingReply(msg) {
     });
     clearTimeout(timer);
     typing.remove();
+    if (res.stopped) CW.chatTurnStopped = true;
     if (res.chat_id) CW.chatId = res.chat_id;
     if (res.auto_pin !== undefined) CW.chatPin = res.auto_pin;
     if (res.context) CW.chatLastContext = res.context;
@@ -3593,8 +3749,10 @@ async function regenerateCodingReply(msg) {
     typing.remove();
     msg.hidden = false;
     if (ctrl.signal.aborted) {
+      CW.chatTurnStopped = true;
       if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped by you. The reply on screen is kept.'; }
     } else {
+      CW.chatTurnFailed = true;
       const emsg = e.message || 'Regenerate failed';
       if (note) { note.classList.add('is-error'); note.textContent = 'Request failed: ' + emsg; }
       showToast(emsg, true);
@@ -3605,6 +3763,8 @@ async function regenerateCodingReply(msg) {
     if (sendBtn) sendBtn.disabled = false;
     if (stopBtn) stopBtn.hidden = true;
     msg.hidden = false;
+    const outcome = CW.chatTurnFailed ? 'error' : (CW.chatTurnStopped ? 'stopped' : 'ok');
+    msgQueueAfterTurn('coding', outcome);
   }
 }
 
@@ -3864,6 +4024,8 @@ async function loadChatProjects() {
   try {
     const res = await fetchJson('/api/coding/projects');
     const projects = Array.isArray(res.projects) ? res.projects : [];
+    state.chatFolders = projects;
+    renderChatFolders();
     sel.textContent = '';
     sel.append(el('option', { value: '' }, 'None'));
     for (const p of projects) {
@@ -4033,6 +4195,70 @@ async function histRename(tab, c, value) {
     showToast('Renamed to: ' + c.title);
     await histReload(tab);
   } catch (e) { showToast(e.message || 'Rename failed', true); }
+}
+
+async function histPinProject(p, tab) {
+  const pinned = !p.pinned;
+  try {
+    const res = await fetchJson('/api/coding/projects/pin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: p.id, pinned })
+    });
+    const proj = res.project || Object.assign({}, p, { pinned });
+    showToast((pinned ? 'Pinned folder: ' : 'Unpinned folder: ') + (proj.name || p.name));
+    await histReloadProjects();
+  } catch (e) { showToast(e.message || 'Could not change the folder pin', true); }
+}
+
+async function histReloadProjects() {
+  try {
+    const res = await fetchJson('/api/coding/projects');
+    const projects = Array.isArray(res.projects) ? res.projects : [];
+    state.chatFolders = projects;
+    CW.projects = projects;
+    if (CW.current) {
+      const hit = projects.find(x => x.id === CW.current.id);
+      if (hit) CW.current = hit;
+    }
+    if (typeof cwRenderProjects === 'function') cwRenderProjects();
+    renderChatFolders();
+    await loadChatProjects();
+  } catch (e) { /* the lists keep their old order */ }
+}
+
+function renderChatFolders() {
+  const box = document.getElementById('chat-hist-folders');
+  if (!box) return;
+  box.textContent = '';
+  const projects = state.chatFolders || [];
+  if (!projects.length) { box.hidden = true; return; }
+  box.hidden = false;
+  box.append(el('div', { class: 'hist-group-head' }, 'Folders'));
+  const linked = ($('#chat-project') || {}).value || '';
+  for (const p of projects) {
+    const isLinked = linked === p.id;
+    const row = el('div', { class: 'hist-proj-row' + (isLinked ? ' is-active' : '') + (p.pinned ? ' is-pinned' : ''), role: 'listitem' },
+      el('button', {
+        type: 'button', class: 'hist-proj-pick', title: p.path,
+        onclick: () => histPickChatFolder(p)
+      }, p.name + (p.exists === false ? ' (missing)' : '')),
+      el('button', {
+        type: 'button', class: 'hist-proj-pin',
+        'aria-label': (p.pinned ? 'Unpin folder ' : 'Pin folder ') + p.name,
+        onclick: (ev) => { ev.stopPropagation(); histPinProject(p, 'chat'); }
+      }, p.pinned ? 'Unpin' : 'Pin')
+    );
+    box.append(row);
+  }
+}
+
+function histPickChatFolder(p) {
+  const sel = $('#chat-project');
+  if (!sel) return;
+  sel.value = p.id;
+  if (sel.value !== p.id) return;
+  sel.dispatchEvent(new Event('change'));
+  renderChatFolders();
 }
 
 async function histAction(tab, c, action) {
@@ -4466,6 +4692,8 @@ async function stopChatTurn() {
 }
 
 function finishChatTurn() {
+  const switching = !!(state.chatStream && state.chatStream.switching);
+  const outcome = switching ? 'skip' : (state.chatTurnFailed ? 'error' : (state.chatTurnStopped ? 'stopped' : 'ok'));
   state.chatHandoff = false;
   state.chatStream = null;
   state.busy = false;
@@ -4474,6 +4702,7 @@ function finishChatTurn() {
   if (stopBtn) { stopBtn.hidden = true; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
   const inp = $('#chat-input');
   if (inp) { try { inp.focus(); } catch (e) { /* focus is optional */ } }
+  msgQueueAfterTurn('chat', outcome);
 }
 
 function finalizeChatResult(res, s) {
@@ -4566,6 +4795,7 @@ async function runChatStream(payload, opts = {}) {
       throw err;
     }
     if (!result) throw new Error('The reply ended without a result. Press Send to try again.');
+    if (result.stopped) state.chatTurnStopped = true;
     finalizeChatResult(result, s);
   } catch (e) {
     if (s.switching) return { switching: true };
@@ -4573,15 +4803,18 @@ async function runChatStream(payload, opts = {}) {
     msg.remove();
     if (e && e.name === 'AbortError') {
       if (s.stopping) {
+        state.chatTurnStopped = true;
         appendAssistantMessage({ reply: s.partial || '', stopped: true,
           stopped_marker: 'Stopped by you. The text so far is kept.' });
         state.history.push({ role: 'assistant', content: s.partial || '' });
         setChatStatus('Stopped. The text so far is kept.', '');
         loadChatHist(false);
       } else {
+        state.chatTurnFailed = true;
         setChatStatus('The page wait ended and the stream was closed.', 'offline');
       }
     } else {
+      state.chatTurnFailed = true;
       const errRes = { error: (e && e.message) || 'Request failed',
         next_step: (e && e.nextStep) || '', details: (e && e.details) || '' };
       appendAssistantMessage(errRes);
@@ -4668,11 +4901,25 @@ async function handleChatModelChange(newVal, sel) {
   await performModelSwitch(newVal, snap, sel);
 }
 
-async function sendChat(message, toolOverride) {
+function chatRefuseBusyRunning() {
   if (state.busy) { showToast('A reply is already running. Press Stop to stop it first.', true); return; }
+  return true;
+}
+function cwRefuseBusyRunning() {
+  if (CW.chatBusy) { showToast('A reply is already running. Press Stop to stop it first.', true); return; }
+  return true;
+}
+
+async function sendChat(message, toolOverride, opts = {}) {
   const edit = (CHAT_EDIT && CHAT_EDIT.tab === 'chat') ? CHAT_EDIT : null;
   const text = String(message || '').trim();
   if (!text) { emptySendPrompt($('#chat-input')); return; }
+  if (state.busy) {
+    if (edit) { chatRefuseBusyRunning(); return; }
+    msgQueueAdd('chat', text);
+    if (!(opts && opts.fromQueue)) $('#chat-input').value = '';
+    return;
+  }
   if (!edit) {
     if (handleLeadingCommand('chat', text)) return;
   }
@@ -4702,8 +4949,11 @@ async function sendChat(message, toolOverride) {
   }
   state.busy = true;
   state.chatHandoff = false;
+  state.chatTurnFailed = false;
+  state.chatTurnStopped = false;
   $('#chat-send').disabled = true;
-  $('#chat-input').value = '';
+  if (!(opts && opts.fromQueue)) $('#chat-input').value = '';
+  msgQueueRender('chat');
   const toolLabel = toolSel === 'none' ? 'no tools' : toolSel === 'auto' ? 'auto tools' : (toolSel === 'all' ? 'all tools' : `${toolSel} tools`);
   const modelLabel = model === 'auto' ? 'Auto' : model;
   setChatStatus(`Bubba is working · ${modelLabel} · ${toolLabel}${reasoning !== 'auto' ? ' · reasoning ' + reasoning : ''}`, 'loading');
@@ -8725,6 +8975,7 @@ function bindEvents() {
   const chatProjSel = $('#chat-project');
   if (chatProjSel) chatProjSel.addEventListener('change', async () => {
     savePrefsSoon('chat');
+    renderChatFolders();
     if (!state.chatId) { showToast('Project link saves with the first message.'); return; }
     try {
       await fetchJson('/api/chat/project', {
@@ -10397,6 +10648,11 @@ function renderCwHistProjects() {
         onclick: () => histPickProject(p)
       }, p.name + (p.exists === false ? ' (missing)' : '')),
       el('button', {
+        type: 'button', class: 'hist-proj-pin',
+        'aria-label': (p.pinned ? 'Unpin folder ' : 'Pin folder ') + p.name,
+        onclick: (ev) => { ev.stopPropagation(); histPinProject(p, 'coding'); }
+      }, p.pinned ? 'Unpin' : 'Pin'),
+      el('button', {
         type: 'button', class: 'hist-proj-new',
         onclick: (ev) => { ev.stopPropagation(); histNewChatInProject(p); }
       }, 'New chat')
@@ -10640,16 +10896,28 @@ async function cwRefreshTabsFromChanges(changes) {
   if (!CW.active || !CW.diffOpen) cwAttachActive();
   cwRenderContextChip();
 }
-async function cwSendCodingChat() {
-  if (CW.chatBusy) { showToast('A reply is already running. Press Stop to stop it first.', true); return; }
+async function cwSendCodingChat(overrideText, opts = {}) {
+  const fromQueue = !!(opts && opts.fromQueue);
+  const edit = (CHAT_EDIT && CHAT_EDIT.tab === 'coding') ? CHAT_EDIT : null;
+  const input = cwEl('cw-chat-input');
+  const text = String(overrideText != null ? overrideText : (input ? input.value : '')).trim();
+  if (CW.chatBusy) {
+    if (!text) { emptySendPrompt(input); return; }
+    if (!CW.current) {
+      cwSetNote('Press New project or Open folder first.');
+      showToast('Press New project or Open folder first.', true);
+      return;
+    }
+    if (edit) { cwRefuseBusyRunning(); return; }
+    msgQueueAdd('coding', text);
+    if (!fromQueue && input) input.value = '';
+    return;
+  }
   if (!CW.current) {
     cwSetNote('Press New project or Open folder first.');
     showToast('Press New project or Open folder first.', true);
     return;
   }
-  const edit = (CHAT_EDIT && CHAT_EDIT.tab === 'coding') ? CHAT_EDIT : null;
-  const input = cwEl('cw-chat-input');
-  const text = String(input ? input.value : '').trim();
   if (!text) { emptySendPrompt(input); return; }
   if (!edit) {
     if (handleLeadingCommand('coding', text)) return;
@@ -10688,9 +10956,12 @@ async function cwSendCodingChat() {
   const stopBtn = cwEl('cw-chat-stop');
   const note = cwEl('cw-chat-note');
   CW.chatBusy = true;
-  if (input) input.value = '';
+  CW.chatTurnFailed = false;
+  CW.chatTurnStopped = false;
+  if (!fromQueue && input) input.value = '';
   if (sendBtn) sendBtn.disabled = true;
   if (stopBtn) stopBtn.hidden = false;
+  msgQueueRender('coding');
   const umsg = appendUserMessage(text, { box, edited: !!editOf, tab: 'coding' });
   const uent = { role: 'user', content: text };
   CW.chatHistory.push(uent);
@@ -10722,6 +10993,7 @@ async function cwSendCodingChat() {
     });
     clearTimeout(timer);
     typing.remove();
+    if (res.stopped) CW.chatTurnStopped = true;
     if (res.chat_id) CW.chatId = res.chat_id;
     if (res.auto_pin !== undefined) CW.chatPin = res.auto_pin;
     if (res.context) CW.chatLastContext = res.context;
@@ -10754,8 +11026,10 @@ async function cwSendCodingChat() {
     clearTimeout(timer);
     typing.remove();
     if (ctrl.signal.aborted) {
+      CW.chatTurnStopped = true;
       if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped by you. The server turn ended and the text so far is kept in History.'; }
     } else {
+      CW.chatTurnFailed = true;
       appendAssistantMessage({ error: e.message || 'Request failed', next_step: e.nextStep || '', details: e.details || '' }, { box });
       CW.chatHistory.push({ role: 'assistant', content: 'Error: ' + (e.message || 'Request failed') });
       if (note) { note.classList.add('is-error'); note.textContent = 'Request failed: ' + (e.message || 'unknown error'); }
@@ -10767,6 +11041,8 @@ async function cwSendCodingChat() {
     if (sendBtn) sendBtn.disabled = false;
     if (stopBtn) stopBtn.hidden = true;
     if (input) { try { input.focus(); } catch (e) { /* focus is optional */ } }
+    const outcome = CW.chatTurnFailed ? 'error' : (CW.chatTurnStopped ? 'stopped' : 'ok');
+    msgQueueAfterTurn('coding', outcome);
   }
 }
 /* ----- long missions (pass 100b) ----- */
@@ -14012,6 +14288,7 @@ async function init() {
   initThemes();
   initTabs();
   bindEvents();
+  msgQueueInit();
   initEndpoints();
   initServingPrefs();
   initModelAddPopup();
