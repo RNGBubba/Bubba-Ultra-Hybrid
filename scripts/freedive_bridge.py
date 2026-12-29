@@ -100,21 +100,45 @@ class FreediveBridge:
         except Exception:
             cfg = {}
         self.config = cfg if isinstance(cfg, dict) else {}
+        self._shipped_config = _is_shipped_freedive_config(self.root, self.config_path)
         self.install_home = _rel(self.config.get("installHome") or "tools/freedive", self.root)
         self.python_exe = _rel(self.config.get("pythonExe") or "tools/freedive/vendor/venv/python.exe", self.root)
         self.helper_script = _rel(self.config.get("helperScript") or "scripts/freedive_helper.py", self.root)
-        self.deny_file = _rel(self.config.get("denyListFile") or "config/computer-scope.json", self.root)
         self.fd_dir = self.data_dir / "freedive"
         self.fd_dir.mkdir(parents=True, exist_ok=True)
+        # Pass 142o: a non-shipped config falls back to an empty temp scope file, never the real owner list.
+        real_scope = (self.root / "config" / "computer-scope.json").resolve()
+        if self.config.get("denyListFile"):
+            self.deny_file = _rel(self.config.get("denyListFile"), self.root)
+            try:
+                if not self._shipped_config and Path(self.deny_file).resolve() == real_scope:
+                    self.deny_file = _empty_scope_file(self.fd_dir)
+            except Exception:
+                pass
+        elif self._shipped_config:
+            self.deny_file = _rel("config/computer-scope.json", self.root)
+        else:
+            self.deny_file = _empty_scope_file(self.fd_dir)
         # Pass 110b: built-in do-not-touch default rules plus the owner file (additive only).
         self.guard = dnt.DoNotTouchGuard(
             root=self.root,
             defaults_path=dnt.defaults_path_for(self.root),
             owner_path=self.deny_file,
             log_path=self.fd_dir / "safety" / "do-not-touch-log.jsonl")
-        self.service_dir = _rel(self.config.get("dataDir") or "data/freedive", self.root)
+        # Pass 142o: a non-shipped config with no data paths stays inside its own data_dir.
+        if self.config.get("dataDir"):
+            self.service_dir = _rel(self.config.get("dataDir"), self.root)
+        elif self._shipped_config:
+            self.service_dir = _rel("data/freedive", self.root)
+        else:
+            self.service_dir = self.fd_dir / "service"
         self.service_dir.mkdir(parents=True, exist_ok=True)
-        self.shots_dir = _rel(self.config.get("shotsDir") or "data/freedive/shots", self.root)
+        if self.config.get("shotsDir"):
+            self.shots_dir = _rel(self.config.get("shotsDir"), self.root)
+        elif self._shipped_config:
+            self.shots_dir = _rel("data/freedive/shots", self.root)
+        else:
+            self.shots_dir = self.fd_dir / "shots"
         self.shots_dir.mkdir(parents=True, exist_ok=True)
         self.state_file = self.fd_dir / "state.json"
         self.pending_file = self.fd_dir / "pending.json"
@@ -518,10 +542,11 @@ class FreediveBridge:
         while len(mine) > self.max_shots_per_chat:
             rid, _rec = mine.pop(0)
             self._shot_index.pop(rid, None)
-            try:
-                (self.shots_dir / f"{rid}.jpg").unlink(missing_ok=True)
-            except Exception:
-                pass
+            if re.fullmatch(r"[A-Za-z0-9_-]+", str(rid)):
+                try:
+                    (self.shots_dir / f"{rid}.jpg").unlink(missing_ok=True)
+                except Exception:
+                    pass
             removed.append(rid)
         self._save_shot_index()
         return removed
@@ -533,17 +558,21 @@ class FreediveBridge:
     def delete_chat_shots(self, chat_id):
         cid = str(chat_id or "")
         ids = [rid for rid, r in self._shot_index.items() if r.get("chat_id") == cid]
+        removed = 0
         for rid in ids:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", str(rid)):
+                continue
             try:
                 (self.shots_dir / f"{rid}.jpg").unlink(missing_ok=True)
             except Exception:
                 pass
             self._shot_index.pop(rid, None)
+            removed += 1
         self._shot_last.pop(cid, None)
         self._run_actions.pop(cid, None)
         self._needs_continue.pop(cid, None)
         self._save_shot_index()
-        return len(ids)
+        return removed
 
     def clear_all_shots(self):
         # Pass 142n: delete only shot files this bridge recorded in its own index.
@@ -977,3 +1006,24 @@ class FreediveBridge:
 
     def pending_for_message(self, message_id):
         return [self.public_pending(r) for r in self._pending if r.get("message_id") == message_id]
+
+
+def _is_shipped_freedive_config(root, config_path):
+    """Pass 142o: True only when config_path is the shipped config/freedive.json."""
+    try:
+        return Path(config_path).resolve() == (Path(root) / "config" / "freedive.json").resolve()
+    except Exception:
+        return False
+
+
+def _empty_scope_file(folder):
+    """Pass 142o: write an empty scope file under folder and return its path."""
+    path = Path(folder) / "computer-scope-empty.json"
+    try:
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"drives": [], "folders": [], "paths": [], "windows": []},
+                                       indent=2) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+    return path

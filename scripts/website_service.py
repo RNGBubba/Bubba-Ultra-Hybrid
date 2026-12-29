@@ -1972,8 +1972,8 @@ class WebsiteService:
         self.paths_file = bp.PATHS_FILE
         self.static_dir = Path(static_dir) if static_dir else bp.resolve_value(
             svc.get("static_dir") or "website", self.root)
-        self.data_dir = Path(data_dir) if data_dir else bp.resolve_value(
-            svc.get("data_dir") or "website/data", self.root)
+        self.data_dir = Path(data_dir) if data_dir else (bp.resolve_value(svc.get("data_dir"), self.root)
+            if svc.get("data_dir") else _temp_website_data_dir(self.root))
         self.log_path = Path(log_file) if log_file else bp.resolve_value(
             svc.get("log_file") or "logs/phase8-website-service.log", self.root)
         self.request_log = Path(request_log) if request_log else bp.resolve_value(
@@ -9974,10 +9974,31 @@ def _temp_freedive_config(root, config_path, data_dir):
         fd_cfg[key] = str(target)
     temp_deny = config_path.parent / "computer-scope.json"
     fd_cfg["denyListFile"] = str(temp_deny if temp_deny.is_file()
-                                else (root / "config" / "computer-scope.json"))
+                                else _temp_scope_file(fd_base))
     cfg_path = fd_base / "freedive.json"
     cfg_path.write_text(json.dumps(fd_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return cfg_path
+
+
+def _temp_website_data_dir(root):
+    """Pass 142o: a config with no data_dir uses a temp folder, never the real website/data."""
+    base = Path(root) / "tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    path = base / f"website-data-{os.getpid()}-{secrets.token_hex(4)}"
+    path.mkdir(parents=True, exist_ok=False)
+    return path
+
+
+def _temp_scope_file(fd_base):
+    """Pass 142o: empty scope file for a non-shipped config with no local copy."""
+    path = Path(fd_base) / "computer-scope-empty.json"
+    try:
+        if not path.is_file():
+            path.write_text(json.dumps({"drives": [], "folders": [], "paths": [], "windows": []},
+                                       indent=2) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+    return path
 
 
 if __name__ == "__main__":
