@@ -6,7 +6,7 @@ This note explains the **02 Coding** tab in plain words. It is a small local cod
 
 ## Tab numbers now
 
-Pass 111 (2026-12-27) set the top bar to five tabs: **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview is the landing panel, not a top-bar tab; Folders, Fine-tuner and Benchmarks live inside Settings. Pass 98 briefly used nine tabs (01 Overview, 02 Chat, 03 Coding, 04 Models, 05 Services, 06 Graph, 07 Folders, 08 Fine-tuner, 09 Benchmarks); older dated sections below keep that numbering.
+Pass 111 (2026-12-27; wording fix pass 142u) set the top bar to **Home** plus five numbered tabs: **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview is the landing panel, not a top-bar tab; Folders, Fine-tuner and Benchmarks live inside Settings. Pass 98 briefly used nine tabs (01 Overview, 02 Chat, 03 Coding, 04 Models, 05 Services, 06 Graph, 07 Folders, 08 Fine-tuner, 09 Benchmarks); older dated sections below keep that numbering.
 
 ## Words used in this note
 

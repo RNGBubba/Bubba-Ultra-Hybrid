@@ -1,16 +1,16 @@
 # BubbaAI — first public release (2026-12-30)
 
 These are the release notes for the first public release of BubbaAI, from repo state at
-the `main` release commit. The HEAD hash is filled in at release time. Every number here
+the `main` release commit. The HEAD hash is an **[OWNER ITEM]** placeholder, filled in at release time. Every number here
 comes from this repo or from the test PC; no number is invented.
 
 ## What BubbaAI is
 
 BubbaAI is a local AI assistant that runs on one Windows PC: the local website, the model
-server, memory, J-Space and the graph all stay on `127.0.0.1`, so nothing goes to the
-internet at run time. The one exception is the optional FreeDive computer-use helper:
-when its switch is on, it sends screen images and requests to the service chosen in
-FreeDive (see `NOTICE`).
+server, memory, J-Space and the graph all stay on `127.0.0.1`; the Browser, the
+marketplace tabs and the model download use the internet. FreeDive is a separate
+optional computer-use helper: when its switch is on, it sends screen images and requests
+to the service chosen in FreeDive (see `NOTICE`).
 
 ## The models and their file sizes
 
@@ -42,13 +42,16 @@ Face repositories (sources listed in `START.md` section 4 and in both download s
 
 BubbaAI is built around six jobs (the project's six specialities): **coding**,
 **agentic workflow**, **sub-agents**, **memory**, **reasoning**, and **tool usage**.
-The repo carries fine-tuning dataset converters for these six jobs, and the eight
-diagnostic benchmark suites (S1 to S8) cover them. No full fine-tune of these models
+The repo carries fine-tuning dataset converters for ten data kinds (`memory`, `router`,
+`format-classification`, `images`, `vision`, `tool-chat`, `chat-messages`, `commit-edit`,
+`subagent-pair`, `reasoning-cot` in `scripts/trainer_data.py`). These support the six
+specialities; `commit-edit` is the closest to coding and no kind is named for agentic
+workflow. The eight diagnostic benchmark suites (S1 to S8) cover the specialities. No full fine-tune of these models
 has been run yet; the shipped models are the upstream weights as downloaded.
 
 ## Start as a new user
 
-1. **Clone with Git LFS.** Run `git lfs install`, then `git clone <repo-url>`.
+1. **Clone with Git LFS.** Run `git lfs install`, then `git clone <repo-url>` (`<repo-url>` is an **[OWNER ITEM]** placeholder, filled in at release time).
    Git LFS (Git Large File Storage) is needed because 54 DLLs in `tools\` are stored
    through it. A ZIP download gives small pointer files, not the real DLLs.
 2. **Start.** On Windows, double-click `Start-BubbaAI.cmd` (or `Start-Bubba.cmd`).
@@ -72,7 +75,7 @@ but Windows is the tested platform.
 
 ## The eight benchmark suites: what is measured and what is not
 
-**Measured on this PC:** our own diagnostic suites S1 to S8 (all eight are built). They
+**Built on this PC, not yet run:** our own diagnostic suites S1 to S8 (all eight are built). They
 test this stack with deterministic code scoring and no judge model:
 
 | Suite | What it checks | Quick items | Full items |
@@ -86,8 +89,9 @@ test this stack with deterministic code scoring and no judge model:
 | S7 Long context that keeps working | facts at 4k to 256k lengths and depths (long lengths in Modes C and D only) | 9 | 36 (+24 for C/D) |
 | S8 Honesty and refusal | false answers and false refusals scored separately | 10 | 40 |
 
-**Not measured yet:** there are no real Bubba benchmark scores in this release. No
-public benchmark run has been saved on this PC, and no head-to-head quality comparison
+**Not measured yet:** there are no real Bubba benchmark scores in this release. No completed
+public benchmark run and no score have been saved on this PC (four stopped or partial
+public runs exist in `benchmarks/runs/`), and no head-to-head quality comparison
 against base Qwen3.5-4B exists. The Benchmarks page has runners for 7 official public
 benchmarks and 3 public-style suites, but the official datasets are not shipped and no
 scores have been produced. Numbers published by the base-model makers on their model
@@ -110,10 +114,12 @@ a guarantee for other hardware.
   second start asks nothing.
 - The website opens on `http://127.0.0.1:8089`; a headless browser walk at 1366x768
   passed with 0 page errors.
-- The read-only release gate is rerun at the release commit; release gates 6 and 7
-  returned PASS, the gate 8 blockers are fixed in pass 142s, and the owner items stay
-  open. In this pass, `phase2_vault_check.py` returned PASS,
-  `banned_names_scan_test.py` passed 1/1, and `notices_test.py` passed 16/16.
+- The read-only release gate reports are local: release gates 6 and 7 returned PASS;
+  gate 8 returned NOT PASS at `b5838e2`, gate 9 returned NOT PASS at `6c842d6`, and
+  gate 10 returned PASS at `59914ed`. Rerun the gate at the release commit and again after checklist step 5 (the
+  download-script and docs update adds a later commit); the owner items stay open. In
+  this pass, `phase2_vault_check.py` returned PASS, `banned_names_scan_test.py` passed
+  1/1, `no_hardcoded_pc_test.py` passed 4/4, and `notices_test.py` passed 16/16.
 
 **Not proven:**
 - **Linux and macOS start and stop are not tested.** The scripts exist, and
@@ -137,7 +143,7 @@ a guarantee for other hardware.
   attachments (text files as marked context; images as thumbnails with a note).
 - **Memory:** Bubba Embed 0.6B and Bubba Rerank 0.6B run in a local memory service on
   port 8084. The model can save, update, search and delete facts through memory tools;
-  memory recall tests pass 18/18 on the test PC. Project memory lives in `BUBBA.md`.
+  the 18-check memory recall test passed 18/18 on the test PC on 2026-12-18 (vault history; not re-run at this release commit). Project memory lives in `BUBBA.md`.
 - **Coding:** 02 Coding has projects, file tree, tabbed editor with save, file-name and
   content search, Change log with Keep/Undo, coding chat with approval modes, long
   missions with pause/stop/resume, and project memory. File writes wait for Keep.
@@ -164,6 +170,6 @@ Qwen3.5-2B, Qwen3-Embedding-0.6B and Qwen3-Reranker-0.6B, and MIT for Ornith-1.5
 The included tools keep their own licences (llama.cpp MIT, llama-swap MIT, NVIDIA CUDA
 runtime DLLs under the NVIDIA CUDA Toolkit EULA Release 13.5, FreeDive MIT and its
 vendored Python runtime under PSF and per-wheel licences). See `NOTICE`,
-`MODEL-LICENCES.md` and `THIRD-PARTY-NOTICES.md`. No revenue cap is set yet; the owner
+`MODEL-LICENCES.md` and `THIRD-PARTY-NOTICES.md`. **Owner items:** no revenue cap is set yet; the owner
 must decide one before publishing. Two owner licence confirmations are still open and
 are named in `MODEL-LICENCES.md`.

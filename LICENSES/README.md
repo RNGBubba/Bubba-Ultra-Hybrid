@@ -1,10 +1,10 @@
 # Licence texts (tools, helper and models)
 
-Copied or fetched 2026-12-21. Each licence file is byte-for-byte the same as its source, except the NVIDIA CUDA EULA PDF: pass 136 replaced one upstream author's first-name word in its text with `MrBubba` for the public-name rule; the size and all other words are unchanged.
+Copied or fetched 2026-12-21; files added or checked later on 2026-12-27 are dated in their own rows or file headers. Each licence file is byte-for-byte the same as its source, except the NVIDIA CUDA EULA PDF: pass 136 replaced one upstream author's first-name word in its text with `MrBubba` for the public-name rule; the size and all other words are unchanged.
 
 ## Tool licence texts
 
-| File here | Source | Tool and version | What it is | SHA-256 |
+| File (path here if stored outside `LICENSES/`) | Source | Tool and version | What it is | SHA-256 |
 | --- | --- | --- | --- | --- |
 | `llama-swap-v284-LICENSE.md` | copied from `tools\llama-swap\v284\LICENSE.md` | llama-swap v284 (d243996) | MIT License, Copyright (c) 2024 Benson Wong | `59dd69286f9e933cb08e043b903f41cec7e4e66c1a9e502d3c9f7c2481b46cd2` |
 | `llama.cpp-b13435-LICENSE` | fetched from https://raw.githubusercontent.com/ggml-org/llama.cpp/b13435/LICENSE (llama.cpp repository at tag b13435) | llama.cpp b13435 (Windows CUDA 13.5 build) | MIT License, Copyright (c) 2023-2026 The ggml authors (1078 bytes) | `94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d` |
@@ -16,14 +16,14 @@ The text of each licence is in its file; the full licence bodies are not repeate
 
 ## Computer-use helper licence text
 
-| File here | Source | Tool and version | What it is | SHA-256 |
+| File (path here if stored outside `LICENSES/`) | Source | Tool and version | What it is | SHA-256 |
 | --- | --- | --- | --- | --- |
 | `FreeDive-LICENSE.txt` | copied from the FreeDive v0.6.2 source at tag f9f348f (https://github.com/lucaslessapacheco/freedive/blob/v0.6.2/LICENSE) | FreeDive v0.6.2 (optional computer-use helper) | MIT License, Copyright (c) 2026 FreeDive contributors; second part: Freefall, MIT, Copyright (c) 2026 Freefall contributors (46 lines) | `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb` |
 | `Python-3.12.10-LICENSE.txt` | copied from `tools/freedive/vendor/python/LICENSE.txt` (inside `python-3.12.10-embed-amd64.zip`, https://www.python.org/ftp/python/3.12.10/) | CPython 3.12.10 embeddable runtime for FreeDive | PSF License Version 2 (702 lines; includes libffi 3.4.4 and bzip2 1.0.8 full texts) | `e502c6b880ff58d614901495a9009c136539cd0b1e2a2abb8fc00b934c203419` |
 | `OpenSSL-3.0.16-LICENSE.txt` | fetched from https://raw.githubusercontent.com/openssl/openssl/openssl-3.0.16/LICENSE.txt | OpenSSL 3.0.16 in the CPython runtime (`libcrypto-3.dll`, `libssl-3.dll`) | Apache License, Version 2.0 (177 lines) | `7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a` |
 | `OpenSSL-3.0.16-NOTICE.md` | written here (attribution and notice) | OpenSSL 3.0.16 | Attribution line and Apache-2.0 section 4 duties; no NOTICE file in the OpenSSL tag | — |
 | `SQLite-3.49.1-NOTICE.md` | written here from https://www.sqlite.org/copyright.html (read 2026-12-27) | SQLite 3.49.1 in the CPython runtime | Public domain; SQLite blessing quoted | — |
-| `Expat-2.7.1-COPYING.txt` | fetched from https://raw.githubusercontent.com/libexpat/libexpat/R_2_7_1/expat/COPYING | Expat 2.7.1 in the CPython runtime | MIT (43 lines) | `31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87` |
+| `Expat-2.7.1-COPYING.txt` | fetched from https://raw.githubusercontent.com/libexpat/libexpat/R_2_7_1/expat/COPYING | Expat 2.7.1 in the CPython runtime | MIT (21 lines) | `31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87` |
 | `mpdecimal-2.5.1-LICENSE.txt` | copied from `LICENSE.txt` in mpdecimal-2.5.1.tar.gz (https://www.bytereef.org/software/mpdecimal/releases/mpdecimal-2.5.1.tar.gz) | mpdecimal 2.5.1 in the CPython runtime | BSD-2-Clause, Copyright (c) 2008-2020 Stefan Krah | `b07528d8b1dbf1e2d2741052996f0876e23342ce2d30d0effa39c5457716c25a` |
 | `liblzma-5.2.5-COPYING.txt` | fetched from https://raw.githubusercontent.com/tukaani-project/xz/v5.2.5/COPYING | XZ Utils liblzma 5.2.5 in the CPython runtime | Public domain (COPYING text) | `bcb02973ef6e87ea73d331b3a80df7748407f17efdb784b61b47e0e610d3bb5c` |
 | `zlib-1.3.1-LICENSE.txt` | fetched from https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE | zlib 1.3.1 in the CPython runtime | zlib licence, Copyright (C) 1995-2022 Jean-loup Gailly and Mark Adler | `845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243` |

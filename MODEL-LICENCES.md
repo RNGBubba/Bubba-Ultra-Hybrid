@@ -1,6 +1,6 @@
 # Model licences
 
-Checked 2026-12-21. This file covers the six shipped models, their GGUF download repositories and the like-sized model used for comparison.
+Checked 2026-12-29. This file covers the six shipped models, their GGUF download repositories and the like-sized model used for comparison.
 
 ## Licence texts now stored
 

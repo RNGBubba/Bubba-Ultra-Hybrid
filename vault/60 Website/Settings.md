@@ -2,7 +2,7 @@
 
 Part: Website. Folder: `60 Website\`.
 
-Settings is tab **05 Settings** (pass 111, 2026-12-27) and the one place to change every local setting. The top bar has five tabs only (Chat, Coding, Models, Agents, Settings); Overview stays as the landing page.
+Settings is tab **05 Settings** (pass 111, 2026-12-27; wording fix pass 142u) and the one place to change every local setting. The top bar has **Home** plus five numbered tabs (01 Chat, 02 Coding, 03 Models, 04 Agents, 05 Settings); Overview stays as the landing page.
 
 ## What lives here
 

@@ -6,7 +6,7 @@ This is the vault for the new BubbaAI build. A **vault** is a folder of notes th
 
 Reader note: paths like `<project folder>\...` in older notes are the author's install folder; on your PC use the folders from `config\paths.json`.
 
-Current top bar (pass 111, 2026-12-27): five tabs — **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview is the landing panel; Folders, Fine-tuner and Benchmarks live inside Settings. Older dated bullets below that name 03 Coding or tab 07 to 11 keep the numbering at their date.
+Current top bar (pass 111, 2026-12-27; wording fix pass 142u): **Home** plus five numbered tabs — **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview is the landing panel; Folders, Fine-tuner and Benchmarks live inside Settings. Older dated bullets below that name 03 Coding or tab 07 to 11 keep the numbering at their date.
 
 The owner (mrbubba) decided on 2026-12-18: **the rebuild is completely new. The old project is not used.**
 

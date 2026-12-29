@@ -1,6 +1,6 @@
 # Fine-tuner and Benchmarks
 
-**Current navigation (pass 111, 2026-12-27):** the top bar has five tabs (01 Chat, 02 Coding, 03 Models, 04 Agents, 05 Settings). Fine-tuner and Benchmarks are sections inside Settings, not top-bar tabs; older sections below keep the old 07/08 and 08/09 tab numbers as dated history.
+**Current navigation (pass 111, 2026-12-27; wording fix pass 142u):** the top bar has **Home** plus five numbered tabs (01 Chat, 02 Coding, 03 Models, 04 Agents, 05 Settings). Fine-tuner and Benchmarks are sections inside Settings, not top-bar tabs; older sections below keep the old 07/08 and 08/09 tab numbers as dated history.
 
 Status: **built and proved with dry runs on 2026-12-24** (no model load, no GPU work). Two new website tabs: **07 Fine-tuner** and **08 Benchmarks** (tab numbers after pass 98, 2026-12-27: **08 Fine-tuner** and **09 Benchmarks**, because the new Coding tab took position 03; the dated sections below keep the old numbers). Launcher pass (same day): `Start-Bubba.cmd` opens the site in the default browser and `Stop-Bubba.cmd` stops workers and cancels benchmark runs (`logs\launcher-check.json`, PASS 25/25). Own trainer build (same day, code and docs only): the local trainer `scripts\bubba_trainer.py`, `local_trainer_command` with `--max-seq 2048`, the worker save-hook edit and `scripts\export_finetune_model.py` are in place; dry suite PASS 69/69 (`logs\finetune-bench-test-own-trainer.out`); see [[Own Trainer Design]] and `GamePlan\51-own-trainer-build.md`. A real GPU step waits for the owner's go. Source: `logs\finetune-bench-test.json`, `logs\finetune-bench-test.txt`, `logs\launcher-check.json`, `logs\launcher-check.txt` and the backup logs `logs\finetune-benchmarks-backup.txt`, `logs\finetune-benchmarks-audit-backup.txt` and `logs\launcher-before-backup.txt`.
 
@@ -24,7 +24,7 @@ This note teaches the two tabs in plain words. Read [[Trainer Website]] first fo
 
 ## What real training and export need (`training/`)
 
-The dry run needs no model and no GPU. Real training and export need files in `training\`, which is not in git and is absent from a clean copy. The Fine-tuner page says `folder missing` for each base until the files are there.
+The dry run needs no model and no GPU. Real training and export need files in `training\`, which is not in git and is absent from a clean copy. The Fine-tuner page says `weights not downloaded yet` for each base until the files are there (`folder missing` is only the internal status).
 
 - **Base weights (safetensors):** the Fine-tuner page lists the base each part needs, its size and its download URL. `scripts/fetch_trainer_bases.py` downloads and verifies them into `training/base/<name>/` with sizes and SHA-256 hashes: `python -B scripts/fetch_trainer_bases.py --targets main_4b` gets the main 4B base, `--targets main_4b embedder_06b reranker_06b drafter_08b drafter_2b sidecar_9b mtp_4b vision_4b` gets all eight, and `--check-only` verifies files already on disk without the network. It writes its log under the `logs` folder and nothing downloads by itself. This is a large download on the data drive: the main 4B base is about 9.3 GB, and the trainer also needs the packages in `requirements.txt` (Python 3.12; see [[Python Requirements]]).
 - **llama.cpp converters:** no script copies them. Copy `convert_hf_to_gguf.py`, `convert_lora_to_gguf.py` and the `conversion\` folder from the llama.cpp b13435 source (release page in `START.md` section 3) into `training\llama.cpp\`. `scripts/export_finetune_model.py` and `scripts/export_trainer_target.py` expect those files there, beside the Windows `llama-quantize.exe` and `llama-server.exe` in `tools\llama.cpp\b13435\`.
@@ -59,7 +59,7 @@ Fine-tuner (now **Settings > Fine-tuner**; tab 07 in the pass 98 to 110 layout) 
 
 ### Files on disk
 
-Each fine-tune run lives in its own folder under `<data_dir>\finetune\runs\<run-id>\` (`website\data\` in the live site, but the test proof uses a temp data folder). The folder holds `run.json` (the full record: model, dataset, settings, state, sessions, checkpoints), `progress.json` (latest step and loss), `events.jsonl` (one JSON line per event), and the checkpoints. Run IDs look like `ft-YYYYMMDD-HHMMSS-hex6`.
+Each fine-tune run lives in its own folder under `<data_dir>\finetune\runs\<run-id>\` (`<chosen>\data\website\` after first start; the shipped default is `website\data\` before first start; the test proof uses a temp data folder). The folder holds `run.json` (the full record: model, dataset, settings, state, sessions, checkpoints), `progress.json` (latest step and loss), `events.jsonl` (one JSON line per event), and the checkpoints. Run IDs look like `ft-YYYYMMDD-HHMMSS-hex6`.
 
 When the website stops, `FinetuneService.shutdown()` stops active workers from its own process table and also scans saved runs for a worker left running by an earlier website process, so no worker is orphaned. The website shutdown handler now cancels active benchmark runs and waits for their saved stopped records before it calls `FinetuneService.shutdown()`.
 

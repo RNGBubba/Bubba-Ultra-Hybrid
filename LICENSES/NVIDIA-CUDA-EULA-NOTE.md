@@ -4,8 +4,8 @@ Checked 2026-12-27 (pass 117). This note replaces the earlier note that said the
 
 The three NVIDIA runtime DLLs in `tools/llama.cpp/b13435/` are:
 
-- `cudart64_13.dll` (539,136 bytes; SHA-256 `16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008`)
-- `cublas64_13.dll` (55,480,832 bytes; SHA-256 `db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da`)
+- `cudart64_13.dll` (551,024 bytes; SHA-256 `16ab35d8150b6105b7e49da264d360db4ece090157ad48d226c1dc7254136008`)
+- `cublas64_13.dll` (55,212,656 bytes; SHA-256 `db5a1d5a0ed0ef126e005fc7449d3584353aaeb8739a18d716fe74be1254a3da`)
 - `cublasLt64_13.dll` (499,102,832 bytes; SHA-256 `ca478e1ea932f883ef4fc284f8f33d910079df4e77f9a2ec38d9b4387795f96f`)
 
 They are part of the llama.cpp b13435 Windows CUDA 13.5 build (the `cudart-llama-bin-win-cuda-13.5-x64.zip` release asset) and are unmodified. Their file version resources show CUDA 13.5.

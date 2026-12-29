@@ -60,3 +60,7 @@ The project's own scripts, website and docs use the MIT License in `LICENSE`. A 
 
 - Confirm the Qwen3-Embedding / Qwen3-Reranker attribution wording and the Ornith Qwen3.5 / Gemma 4 notices (see `MODEL-LICENCES.md`).
 - Decide the revenue cap before publishing.
+
+## Pass 142u: licence doc corrections (2026-12-29)
+
+`LICENSES/README.md` now says files added or checked on 2026-12-27 are dated in their own rows or file headers, gives the Expat 2.7.1 text as 21 lines, and shows the full path for the NVIDIA CUDA EULA PDF row stored under `tools/`. `LICENSES/NVIDIA-CUDA-EULA-NOTE.md` now gives the real sizes: `cudart64_13.dll` 551,024 bytes and `cublas64_13.dll` 55,212,656 bytes. `MODEL-LICENCES.md` is checked 2026-12-29; the two owner TODO items, the revenue-cap question and the NVIDIA EULA read item stay open. The release notes and model card also label owner items.

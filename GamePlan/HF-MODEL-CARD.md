@@ -28,7 +28,8 @@ licence list.
 
 ## How to run with BubbaAI
 
-1. Clone the BubbaAI repo with Git LFS (`git lfs install`, then `git clone <repo-url>`).
+1. Clone the BubbaAI repo with Git LFS (`git lfs install`, then `git clone <repo-url>`;
+   `<repo-url>` is an **[OWNER ITEM]** placeholder until the owner publishes the project repo).
 2. Put these 8 files in the `models` folder with their exact names, or run the project
    download script (`download-bubba.cmd` on Windows, `bash download-bubba.sh` on
    Linux/macOS).
@@ -36,8 +37,9 @@ licence list.
    `bubba-4b` in Chat (or use Modes A to D). llama-swap listens on
    `http://127.0.0.1:8080`.
 
-The model ids and modes are configured by the BubbaAI project; this repository only
-hosts the model files.
+The model ids and modes are configured by the BubbaAI project; this repository hosts
+the model files and the licence/notice files (this `README.md`, `LICENSE`, `NOTICE`,
+`MODEL-LICENCES.md` and the texts under `licences/`).
 
 ## Base models and licences
 
@@ -51,9 +53,11 @@ hosts the model files.
 | Bubba Rerank 0.6B | `Qwen/Qwen3-Reranker-0.6B` | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model `Qwen/Qwen3-0.6B-Base` licence) | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B |
 
 Licence texts are stored in the BubbaAI project under `LICENSES/models/` beside each
-GGUF download source. See `MODEL-LICENCES.md` and `NOTICE` in that project.
+GGUF download source; on this Hugging Face repo the same six texts are under `licences/`,
+with `LICENSE`, `NOTICE` and `MODEL-LICENCES.md` at the repo root. See `MODEL-LICENCES.md`
+and `NOTICE` in that project.
 
-**Owner confirmations still open (from `MODEL-LICENCES.md`):**
+**Owner items: confirmations still open (from `MODEL-LICENCES.md`):**
 
 - The Qwen3-Embedding-0.6B and Qwen3-Reranker-0.6B Hugging Face repos have no `LICENSE`
   file; the stored text is the base model `Qwen/Qwen3-0.6B-Base` Apache-2.0 licence.
@@ -63,13 +67,14 @@ GGUF download source. See `MODEL-LICENCES.md` and `NOTICE` in that project.
   (both Apache-2.0). The owner must confirm with the Ornith publisher which Qwen3.5 and
   Gemma 4 notices, if any, apply to Ornith-1.5-9B.
 
-**Revenue cap:** none is set yet. The owner must decide the revenue-cap terms before
-publishing. The project's own MIT licence sets no revenue cap.
+**Owner item - revenue cap:** none is set yet. The owner must decide the revenue-cap terms
+before publishing. The project's own MIT licence sets no revenue cap.
 
 ## What was tested and what was not tested
 
 **Not measured for quality.** No quality benchmark score exists for the Bubba models.
-No public benchmark score has been measured on the test PC, and no head-to-head
+No completed public benchmark score has been measured on the test PC (four stopped or
+partial public runs exist; none has a score), and no head-to-head
 comparison against base Qwen3.5-4B exists. Numbers published on the base-model cards
 are the base makers' values, not Bubba results. This card gives no quality scores on
 purpose.

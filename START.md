@@ -1,6 +1,6 @@
 # Start BubbaAI
 
-This guide gives the plain steps to run BubbaAI on a Windows PC. Everything stays on this computer. All folders come from one file: `config/paths.json`.
+This guide gives the plain steps to run BubbaAI on a Windows PC. BubbaAI's own models and services stay on this computer; the Browser, marketplace tabs and model download use the internet. All folders come from one file: `config/paths.json`.
 Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.md).
 
 ## 1. Machine requirements
@@ -18,7 +18,7 @@ Plain words for technical terms: [Words List](vault/90%20Reference/Words%20List.
 
 - **Model files (`.gguf`):** not shipped. On first start the setup asks whether to download them with the script in section 4.
 - **Tool programs:** included in this project folder: `llama-server.exe` and its DLLs (llama.cpp b13435, Windows CUDA 13.5 build) and `llama-swap.exe` (llama-swap v284). See section 3 and `LICENSES\`.
-- **Folders left out of the public set:** `BaseResearch/` (research reports), `backups/`, `logs/`, `tmp/` and `private/`.
+- **Folders left out of the public set:** `training/`, `data/`, `website/data/`, `memory/`, `jspace/`, `graph/`, `model/`, `temp/`, `python-packages/`, `benchmarks/vendor/`, `benchmarks/runs/`, `BaseResearch/`, `backups/`, `logs/`, `tmp/`, `private/`, `config/setup.json`, `config/serving-auth.json`, `config/llama-swap.runtime.yaml` and `.obsidian/` (all gitignored local folders or files).
 - **Public-style benchmark samples:** the 6 sample and manifest files under `benchmarks/data/` (`livecodebench_style`, `bfcl_style`, `longctx_style`) ship, so the Quick sample suites work offline.
 - **Official public benchmark data for the Fine-tuner leak check:** not shipped. Fetch it once into `benchmarks\data\` with the command under Settings > Fine-tuner in section 7; the 6 sample files are not enough for the leak check.
 - **Old archive:** the old project archive is not part of this build and is not used.
@@ -40,7 +40,7 @@ The tool programs are included in `tools\` in this project package. The llama.cp
   - The release archive was unpacked into that folder; `llama-swap.exe` and `LICENSE.md` are there.
 - Licence texts: `LICENSES\README.md` lists every source. llama-swap v284 ships MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 is MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repository at tag b13435; copy in `tools\llama.cpp\b13435\LICENSE`) and ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs stay in the build and the full NVIDIA CUDA Toolkit EULA, Release 13.5, is saved as `tools\llama.cpp\b13435\NVIDIA-CUDA-13.5-EULA.pdf`, with quoted terms in `LICENSES\NVIDIA-CUDA-EULA-NOTE.md`.
 - Check a file in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above for a re-downloaded archive.
-- Size and storage (2026-12-29): `tools\` holds 2,307 tracked files in all: the llama.cpp and llama-swap programs hold 150 files and 894,024,202 bytes, and FreeDive's vendored runtime makes up the rest. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (54 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
+- Size and storage (2026-12-29): `tools\` holds 2,307 tracked files in all: the llama.cpp and llama-swap programs hold 150 files and 894,024,202 bytes, and FreeDive's vendored runtime makes up the rest. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (54 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 846,826,200 bytes, about 847 MB).
 
 ## 4. Model files (download these)
 
@@ -91,9 +91,9 @@ The launcher tells you if a required file is missing.
 
 ## 5. Folders and the project root
 
-**The root is the project folder that holds `scripts\` and `config\`.** If you move the whole project folder to another local drive or folder, set `root` in `config/paths.json` to that folder's path. The root must be the local folder that contains `scripts\bubba_paths.py` and `config\paths.json`, or the launcher cannot start. A network (UNC) path is refused. Every other key is a folder name (or a local full path) inside the root: `models`, `tools`, `data`, `memory`, `jspace`, `graph`, `logs`, `backups`, `vault`, `website`, `temp`.
+**The root is the project folder that holds `scripts\` and `config\`.** If you move the whole project folder to another local drive or folder, set `root` in `config/paths.json` to that folder's path. The root must be the local folder that contains `scripts\bubba_paths.py` and `config\paths.json`, or the launcher cannot start. A network (UNC) path is refused. Every other key is a folder name (or a local full path) inside the root or inside the chosen `data_root` folder: `models`, `tools`, `data`, `memory`, `jspace`, `graph`, `logs`, `backups`, `vault`, `website`, `temp`.
 
-You can edit `config/paths.json` by hand, or open the website after the first run and open **Settings > Folders**: type or browse a path, check that it exists and is writable, then save. The section never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder.
+You can edit `config/paths.json` by hand, or open the website after the first run and open **Settings > Folders**: type or browse a path, check that it exists and is writable, then save. The section never writes files while it checks, refuses a network (UNC) path, and does not create folders for you: a folder must already exist and sit inside the main folder or the chosen data folder.
 
 ### One-time step before the first run (now done by first start)
 
@@ -103,15 +103,15 @@ For any fresh copy, clone or moved folder, the first start asks for a folder and
 python -B scripts/phase3_slot_config.py
 ```
 
-It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-swap.yaml` uses relative paths from the project root; this step sets them for your folder and is also needed after any other config change (section 8). It stops with `slot model file does not exist` until the 8 model files are in `models\` (section 4).
+It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-swap.yaml` uses relative paths from the project root; this step sets them for your folder and is also needed after any other config change (section 8). It stops with `slot model file does not exist` until the model files read from the live configs are in place: the drafter slot model (default `Qwen3.5-0.8B-Q4_K_M.gguf`), the MTP head when `drafting.mode` is `draft-mtp` (`mtp-Qwen3.5-4B-Q4_0.gguf`), the Ornith model, and the memory embed and rerank models in `models\` (section 4). It does not check the main 4B file, the image projector or the unused 2B drafter.
 
 ## 6. First run
 
-1. Double-click **`Start-BubbaAI.cmd`** on Windows, or run `bash Start-BubbaAI.sh` on Linux. (`Start-Bubba.cmd` and `Start-Bubba.sh` are kept as the same start.) On the first run with no setup file it asks in plain words:
-   - **Folder:** where to keep models and data, default `model` beside the script. Enter takes the default; any local drive is allowed. Every BubbaAI folder (models, logs, data, memory, jspace, graph, backups, temp and the website data folders) is created inside it; the shipped `tools`, `website` and `vault` folders stay where they are. An existing folder in `config/paths.json` is kept without asking; pass `--models-dir PATH` or `--first-start` to change it.
+1. Double-click **`Start-BubbaAI.cmd`** on Windows. (`Start-Bubba.cmd` is kept as the same start. `Start-BubbaAI.sh` and `Start-Bubba.sh` exist for Linux/macOS but are not tested; Windows is the supported platform.) On the first run with no setup file it asks in plain words:
+   - **Folder:** where to keep models and data, default `model` beside the script. Enter takes the default; any local drive is allowed. Every BubbaAI folder (models, logs, data, memory, jspace, graph, backups, temp and the website data folders) is created inside it; the shipped `tools`, `website` and `vault` folders stay where they are. An existing `data_root` folder in `config/paths.json` is kept without asking; pass `--models-dir PATH` or `--first-start` to change it.
    - **Requirements:** checks Python 3.12+, curl, the bundled tools, an NVIDIA GPU and the Python packages in `requirements.txt`. These packages are optional: the chat and local services work without them. If packages are missing it asks: install them now (`y`, into `<chosen>\python-packages`, then setup resumes by itself) or leave them for you to install later (`n`, with the plain pip command). The pinned CUDA torch wheel supports Python 3.12 to 3.14; on newer Python the install cannot finish, and first start says so plainly and continues, naming the pip command.
    - **Models:** shows free space at the chosen folder, then asks whether to run the download script (`download-bubba.cmd` on Windows, `download-bubba.sh` on Linux) into `<chosen>\models`. Decline and it tells you to run it later.
-   - **Extra questions:** whether the Fine-tuner will be used (then the Hugging Face base folder and datasets folder, both created inside the chosen folder), and a check of the fixed port set. If a port is busy it names the port and program: close it and press Enter to retry, or type `q` to pause with answers saved and continue on the next start.
+   - **Extra questions:** whether the Fine-tuner will be used (then the Hugging Face base folder and datasets folder, defaulted inside the chosen folder but you can pick any local folder), and a check of the fixed port set. If a port is busy it names the port and `pid N`, or `another program`: close it and press Enter to retry, or type `q` to pause with answers saved and continue on the next start.
    - **Write configs:** shows the config files it will update and asks for your yes first. It keeps a copy of old configs in `<chosen>\backups\setup-config-<stamp>`, writes the answers, runs the model config generator when model files are present, saves `config/setup.json`, then starts.
    It reads `config/paths.json` and starts the services in this order:
    - memory on `127.0.0.1:8084`
@@ -122,9 +122,9 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
    - llama-swap on `127.0.0.1:8080` (it loads a model only when a request asks for one)
    Later runs with `config/setup.json` done go straight to the start and ask nothing.
 2. After the website answers, `Start-BubbaAI.cmd` opens **http://127.0.0.1:8089** in your default browser. If no browser opens, open that address yourself. To skip the browser, run `Start-BubbaAI.cmd --no-browser` or set `BUBBA_NO_BROWSER=1`.
-3. To stop everything, double-click **`Stop-Bubba.cmd`** on Windows, or run `bash Stop-Bubba.sh` on Linux. It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
+3. To stop everything, double-click **`Stop-Bubba.cmd`** on Windows. (`Stop-Bubba.sh` exists for Linux/macOS but is not tested; the stop script uses Windows process tools.) It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
 
-Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
+Each service writes its stdout log to the `logs` folder as `bubba-*.stdout.log`; the launcher's own output stays on the console.
 
 ## 7. Check it works
 
@@ -136,22 +136,22 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_save -H "Content-Type: application/json" -d "{\"text\":\"The launch code is cedar-42.\",\"facts\":[\"The launch code is cedar-42.\"]}"`
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_search -H "Content-Type: application/json" -d "{\"query\":\"launch code\",\"k\":1}"`
    - The search reply must contain `cedar-42`.
-6. Double-click **`Stop-Bubba.cmd`** (or run `bash Stop-Bubba.sh`); it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8087, 8088, 8089 and 8090 are closed.
+6. Double-click **`Stop-Bubba.cmd`** (`Stop-Bubba.sh` exists for Linux/macOS but is not tested; the stop script uses Windows process tools); it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8085, 8086, 8087, 8088, 8089 and 8090 are closed.
 
 ### Try the Coding tab (02 Coding)
 
 1. In the site, click **02 Coding**. Press **New project**, pick a parent folder and type a name (or press **Open folder** and pick an existing folder). The folder becomes a project and its file tree shows on the left; the first time, a short memory file `BUBBA.md` is added to the folder.
 2. Click a file in the tree to open it in an editor tab. Edit it, then press **Save** (or Ctrl+S): the tab's unsaved dot disappears and the status bar shows the path, line and column, size and file type. Use **+ File**, **+ Folder**, the row buttons, F2 or Delete to add, rename or remove files. Folders marked **ignored** (node_modules, .git, __pycache__, .venv) are listed but not walked.
 3. Press **Search** on the left strip: search file names, or switch to content search for text inside files. Press **Project memory** to edit `BUBBA.md`; **Save memory** writes the file and one memory row for `project:<project id>` (needs the memory service on 8084).
-4. Pass 111 set the top bar to five tabs: **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview stays the landing panel, and Folders, Fine-tuner and Benchmarks live inside Settings.
+4. The top bar has **Home** plus five numbered tabs: **01 Chat**, **02 Coding**, **03 Models**, **04 Agents**, **05 Settings**. Overview stays the landing panel, and Folders, Fine-tuner and Benchmarks live inside Settings.
 
-### What the site now has (passes 138 to 141c)
+### What the site now has (passes 138 to 142r)
 
-- **Chat and Coding:** both tabs have one compact composer row (Mode, Model, Reasoning, Send) and a closed **More** fold for the rest; Chat keeps its Stop button and linked-project Keep/Undo.
+- **Chat and Coding:** both tabs have one compact composer row (Mode, Model, Reasoning, Send) and a closed **More** fold for the rest; Chat keeps its Stop button and the 02 Coding Change log keeps Keep/Undo; 142f adds edit and resend with reply versions in Chat, 142g adds a message queue in Chat and Coding and pinned folders, and 142q moves model search inside the model dropdown.
 - **03 Models and serving:** the **Serving** box folds advanced settings behind one saved **Advanced serving settings** fold; each model card and front-door row has a context **Scan** and limit picker (per-model context limit); **Swap** swaps any app model id for a local GGUF or an endpoint, and a swapped id follows the served model name with the slot name as an alias.
 - **Bubba Modes A to D as model ids:** each set mode is a pointable id `bubba-a` to `bubba-d` with its own model and context limit, edited from Settings > Modes, 03 Models, the serving section or the mode row.
 - **04 Agents:** the list is editable: **Add agent** (the eight templates stay available in the create screen) and **Delete** with one confirm; saved chat files and the memory store stay.
-- **Settings > MCP and Skills marketplaces:** the MCP Marketplace searches the Official MCP Registry and the mcpHQ list (Get/Setup opens the server page; nothing installs by itself) and the Skills Marketplace saves plain files only after a confirm screen with SHA-256.
+- **Settings > MCP and Skills marketplaces:** the MCP Marketplace searches the Official MCP Registry and the mcpHQ list (Get/Setup opens the server page; nothing installs by itself) and the Skills Marketplace saves plain files only after a confirm screen with SHA-256; 142r adds an Upload skill button (Markdown files only) and a two-click trashcan on skill and MCP server boxes.
 
 ### Try Fine-tuner and Benchmarks inside Settings
 
@@ -163,18 +163,18 @@ python -B scripts/fetch_public_benchmarks.py --only gpqa_diamond,mmlu_pro,mmlu_r
 
 This writes the files under `benchmarks\data\`. The Fine-tuner page says plainly that the leak-check data is not downloaded yet and shows this command until the data is on disk; the Start run error names the same command. Run it in a terminal, then press **Start run** again. With no `--only`, the script fetches all public benchmark data, including LiveCodeBench. The 6 public-style sample files are not enough for the leak check.
 
-1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `website\data\finetune\runs\`.
+1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `<chosen>\data\website\finetune\runs\` after first start (the shipped default is `website\data\finetune\runs\` before first start).
 2. Open **Settings > Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.
-3. Double-click **`Stop-Bubba.cmd`** (or run `bash Stop-Bubba.sh`) when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. Real training needs a local trainer set in `config\finetune.json`; the dry run needs no model or GPU.
+3. Double-click **`Stop-Bubba.cmd`** (`Stop-Bubba.sh` exists for Linux/macOS but is not tested; the stop script uses Windows process tools) when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. The local trainer command is already set in `config\finetune.json`; real training is blocked by the missing `training\` files (see below), while the dry run needs no model or GPU.
 
 ### Real training and export need `training/` (not in git)
 
-The dry run needs no model and no GPU. Real training and export need files in `training\`, which is not shipped. The Fine-tuner page says `folder missing` for each base until you get them:
+The dry run needs no model and no GPU. Real training and export need files in `training\`, which is not shipped. The Fine-tuner page says `weights not downloaded yet` for each base until you get them (`folder missing` is only the internal status):
 
 - **Base weights (safetensors):** the Fine-tuner page lists the base each part needs, its size and download URL. To download with the helper script, run `python -B scripts/fetch_trainer_bases.py --targets main_4b` (or `--targets main_4b embedder_06b reranker_06b drafter_08b drafter_2b sidecar_9b mtp_4b vision_4b` for all eight). It writes to `training\base\<name>\`, checks sizes and hashes, and keeps a log at `logs\trainer-bases-download.log`; `--check-only` verifies files already on disk without the network. This is a large download (the main 4B base is about 9.3 GB); nothing downloads by itself.
 - **llama.cpp converters:** no script copies them. Copy `convert_hf_to_gguf.py`, `convert_lora_to_gguf.py` and the `conversion\` folder from the llama.cpp b13435 source (release page in section 3) into `training\llama.cpp\`. Export needs those files there.
 - **Vision sample:** the 2-image sample under `training\data\vision-sample` is also not shipped; make your own folder with images and `captions.txt` (one line per image: file name, caption).
-- **Python packages:** install `requirements.txt` into Python 3.12 (see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md)); set `trainingPython` in `config\finetune.json` if the trainer should use a different Python.
+- **Python packages:** install `requirements.txt` into Python 3.12 or newer (pins tested with Python 3.12; see [Python Requirements](vault/00%20Start%20here/Python%20Requirements.md)); set `trainingPython` in `config\finetune.json` if the trainer should use a different Python.
 
 ## 8. Change a setting and rebuild the llama-swap config
 
