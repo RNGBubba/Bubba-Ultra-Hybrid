@@ -1718,3 +1718,13 @@ Date: 2026-12-29. Start HEAD `6de7461`. Backup `pre-142m-gate-4` PASS. No model 
 - **Test side effect fixed:** `scripts\no_hardcoded_pc_test.py` check 4 and `scripts\launcher_check.py` now use a temporary copy of `freedive.json` with temp data folders, so their bridge shutdown cannot stop the real FreeDive service on 8090. Both ran with the real stack up; 8090 answered 200 before and after with no restart. `launcher_check.py` 35/35, no-hardcoded 4/4.
 - **Line refs:** `GamePlan\134b-recheck-fixes.md` scanner line refs re-pointed after the scanner edit.
 - **Checks:** vault PASS (67 notes, 619 public files, 1,879 log refs, 0 missing), banned names 1/1, no-hardcoded 4/4, launcher 35/35, notices 16/16, theme 39/39, theme v2 44/44, pass142g 31/31, pass142h 30/30. Stack up on all six ports.
+
+
+## 54. Release gate 5 fixes (pass 142n, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Start HEAD `3cd36a5`. Backup `pre-142n-gate-5` PASS. No model load, no GPU work, no push. Report: `GamePlan/142n-gate-5-fixes.md`.
+
+- **GamePlan README rows:** the seven joined loop-log lines are split into proper 3-cell rows with their full text kept; older adjacent grouped rows merged; file is 80 lines and six sections.
+- **FreeDive shots safety:** when the website config is not the shipped one, `scripts/website_service.py` builds a temporary `freedive.json` under the service's own data folder with every FreeDive data folder inside it, so `WebsiteService.shutdown()` cannot touch the real `data/freedive/shots` or stop the live service on 8090. `scripts/freedive_bridge.py` `clear_all_shots` deletes only shot ids in its own index; the blind `.jpg` sweep is removed.
+- **Stale test slice:** `scripts/walkthrough_fixes_test.py` check `empty_send_shows_prompt` now finds the current `cwSendCodingChat` signature; it was a stale test check, not a product defect.
+- **Checks:** finetune_bench 437/437, walkthrough 18/18, do_not_touch 327/327, settings_v2 48/48, theme 39/39, theme_v2 44/44. Real stack up on all six ports before and after; 8090 answered 200 with no restart; real `config/freedive.json` hash and `data/freedive` files byte-identical before and after; `data/freedive/shots` empty before and after.

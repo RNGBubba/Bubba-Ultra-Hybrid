@@ -429,7 +429,7 @@ def check_f11_preset_note(checks, svc, js, app_path):
 
 def check_f12_empty_send(checks, js):
     chat = _js_between(js, "async function sendChat(", "  if (handleLeadingCommand('chat', text)) return;")
-    coding = _js_between(js, "async function cwSendCodingChat() {", "  if (handleLeadingCommand('coding', text)) return;")
+    coding = _js_between(js, "async function cwSendCodingChat(", "if (handleLeadingCommand('coding', text)) return;")
     agents = _js_between(js, "const form = document.getElementById('agents-chat-form');", "const metaEl = document.getElementById('agents-chat-meta');")
     ok = ("function emptySendPrompt(input)" in js and "'Type a message first.'" in js
           and "emptySendPrompt($('#chat-input'))" in chat

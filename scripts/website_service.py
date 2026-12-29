@@ -2106,7 +2106,7 @@ class WebsiteService:
         # Pass 98: coding workspace records live under data_dir/coding (never served).
         self.coding = cw.CodingWorkspace(self.root, self.data_dir, lambda: self.upstreams["memory"], log=self.log)
         # Pass 104: optional FreeDive computer-use bridge (off by default).
-        self.freedive = fb.FreediveBridge(self.root, self.data_dir, log=self.log)
+        self.freedive = fb.FreediveBridge(self.root, self.data_dir, log=self.log, config_path=_temp_freedive_config(self.root, self.config_path, self.data_dir))
         self.coding.freedive_apply = lambda rec: self._freedive_apply_from_log(rec)
         self.coding.freedive_undo = lambda rec: self.freedive.undo(rec.get("id"))
         self.freedive.record_change_hook = (
@@ -9942,6 +9942,42 @@ def main():
         except Exception:
             pass
         service.log("BubbaAI website stopped")
+
+
+
+
+def _temp_freedive_config(root, config_path, data_dir):
+    """Pass 142n: FreeDive config for a website that does not use the shipped config.
+
+    Returns None for the shipped config/website.json so the real service keeps the
+    real config/freedive.json. For any other website config (tests, alternate data
+    roots) it writes a temporary freedive.json under the service data folder with
+    every FreeDive data folder inside it, so shutdown cannot touch real files or
+    stop the live service on 8090.
+    """
+    root = Path(root)
+    config_path = Path(config_path)
+    if config_path.resolve() == (root / "config" / "website.json").resolve():
+        return None
+    fd_base = Path(data_dir) / "freedive"
+    fd_base.mkdir(parents=True, exist_ok=True)
+    try:
+        fd_cfg = json.loads((root / "config" / "freedive.json").read_text(encoding="utf-8"))
+        if not isinstance(fd_cfg, dict):
+            fd_cfg = {}
+    except Exception:
+        fd_cfg = {}
+    for key, sub in (("dataDir", ""), ("homeDir", "home"), ("cacheDir", "cache"),
+                     ("tempDir", "tmp"), ("modelsDir", "models"), ("shotsDir", "shots")):
+        target = fd_base / sub if sub else fd_base
+        target.mkdir(parents=True, exist_ok=True)
+        fd_cfg[key] = str(target)
+    temp_deny = config_path.parent / "computer-scope.json"
+    fd_cfg["denyListFile"] = str(temp_deny if temp_deny.is_file()
+                                else (root / "config" / "computer-scope.json"))
+    cfg_path = fd_base / "freedive.json"
+    cfg_path.write_text(json.dumps(fd_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return cfg_path
 
 
 if __name__ == "__main__":

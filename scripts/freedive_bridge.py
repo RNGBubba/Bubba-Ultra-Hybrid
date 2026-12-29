@@ -546,19 +546,19 @@ class FreediveBridge:
         return len(ids)
 
     def clear_all_shots(self):
+        # Pass 142n: delete only shot files this bridge recorded in its own index.
+        # No blind *.jpg sweep, so files the app did not record are never deleted.
+        # The index file itself is ours; it is removed after the indexed shots.
         removed = 0
         for rid in list(self._shot_index.keys()):
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", str(rid)):
+                continue
             try:
                 (self.shots_dir / f"{rid}.jpg").unlink(missing_ok=True)
             except Exception:
                 pass
             self._shot_index.pop(rid, None)
             removed += 1
-        try:
-            for f in self.shots_dir.glob("*.jpg"):
-                f.unlink(missing_ok=True)
-        except Exception:
-            pass
         try:
             self.shot_index_file.unlink(missing_ok=True)
         except Exception:
