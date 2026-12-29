@@ -126,9 +126,11 @@ _EXTERNAL_PROTOCOL_REL_RE = re.compile(r"(?<!:)//(?:[a-z0-9-]+\.)+[a-z]{2,}[^\s\
 
 
 # The mcpHQ licence requires a credit link to the repo; the exact repo link and
-# the source JSON URL are allowed. Lookalike hosts or extra path text still fail.
+# the source JSON URL are allowed. Pass 141g adds the exact SkillsLLM credit
+# link needed for the live SkillsLLM marketplace source. Lookalike hosts or
+# extra path text still fail.
 _ALLOWED_SITE_URL_RE = re.compile(
-    r"https://(?:github\.com/mcphq/awesome-mcp-servers|mcphq\.org/api/servers\.json)/?"
+    r"https://(?:github\.com/mcphq/awesome-mcp-servers|mcphq\.org/api/servers\.json|skillsllm\.com)/?"
     r"(?![a-z0-9._~:/?#\[\]@!$&()*+,;=%-])"
 )
 
@@ -4272,14 +4274,22 @@ def main():
             _source_text = "<p>https://mcphq.org/api/servers.json</p>"
             _bad_credit_host = "<a href='https://github.com/mcpHQ/awesome-mcp-servers.example.com/x'>x</a>"
             _bad_credit_path = "<a href='https://github.com/mcpHQ/awesome-mcp-servers/other'>x</a>"
+            _skills_credit_text = ("<p>Skill data from "
+                                   "<a href='https://skillsllm.com'>SkillsLLM</a></p>")
+            _bad_skills_host = "<a href='https://skillsllm.com.example.com/x'>x</a>"
+            _bad_skills_path = "<a href='https://skillsllm.com/skill/pdf'>x</a>"
             ck("kw68_url_check_allows_localhost_rejects_outside",
                site_external_urls(_local_text) == [] and bool(site_external_urls(_ext_text))
                and bool(site_external_urls("<script src='//cdn.example.com/x.js'></script>"))
                and not site_external_urls("<p>127.0.0.1:8080 and localhost:8089</p>")
                and site_external_urls(_credit_text) == [] and site_external_urls(_source_text) == []
-               and bool(site_external_urls(_bad_credit_host)) and bool(site_external_urls(_bad_credit_path)),
+               and site_external_urls(_skills_credit_text) == []
+               and bool(site_external_urls(_bad_credit_host)) and bool(site_external_urls(_bad_credit_path))
+               and bool(site_external_urls(_bad_skills_host)) and bool(site_external_urls(_bad_skills_path)),
                {"local": site_external_urls(_local_text), "ext": site_external_urls(_ext_text),
-                "credit": site_external_urls(_credit_text), "bad_host": site_external_urls(_bad_credit_host)})
+                "credit": site_external_urls(_credit_text), "bad_host": site_external_urls(_bad_credit_host),
+                "skills_credit": site_external_urls(_skills_credit_text),
+                "bad_skills_host": site_external_urls(_bad_skills_host)})
             _proof68 = _p68 / "url_fail_proof.py"
             _proof68.write_text(
                 "import json, sys\n"

@@ -1762,7 +1762,7 @@
           </section>
           </div>
           <div id="skills-panel-market" class="market-panel" role="tabpanel" aria-labelledby="skills-tab-market" hidden>
-            <p class="front-door-plain">Search a small curated list shipped with this app. It works offline. Each card shows its licence, credit, author and what the skill needs. A download saves plain files only: nothing runs, and nothing leaves this PC. The web button opens a public skills directory's own search page in your browser for wider reach.</p>
+            <p class="front-door-plain">Search the small curated list shipped with this app (it works offline) and live results from SkillsLLM, a public skills catalog. One keyword filters the curated list and searches SkillsLLM. Each curated card shows its licence, credit, author and what the skill needs; a download saves plain files only. For SkillsLLM, you finish the install on the SkillsLLM page or the GitHub repo in your own browser: nothing is downloaded, installed or run here. The web button opens a public skills directory's own search page in your browser for wider reach.</p>
             <div class="market-search-row">
               <label for="skills-market-search">Search skills</label>
               <input id="skills-market-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search by name, what it does or tags">
@@ -1770,9 +1770,18 @@
               <button id="skills-market-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
               <button id="skills-market-web" class="btn btn-ghost btn-sm" type="button">Open a public skills directory</button>
             </div>
-            <p id="skills-market-status" class="skills-note" role="status"></p>
-            <div id="skills-market-results" class="market-results" role="list"></div>
-            <p id="skills-market-credit" class="footnote"></p>
+            <section id="skills-curated-section" class="market-sub" aria-label="Curated skills list">
+              <h4>Curated list <span class="market-tag">Shipped with this app</span></h4>
+              <div class="market-count-row"><span class="market-count-for">Curated list:</span><p id="skills-market-status" class="skills-note" role="status"></p></div>
+              <div id="skills-market-results" class="market-results" role="list"></div>
+              <p id="skills-market-credit" class="footnote"></p>
+            </section>
+            <section id="skills-llm-section" class="market-sub" aria-label="SkillsLLM results">
+              <h4>SkillsLLM <span class="market-tag">Live public catalog</span></h4>
+              <div class="market-count-row"><span class="market-count-for">SkillsLLM:</span><p id="skills-llm-status" class="skills-note" role="status"></p></div>
+              <div id="skills-llm-results" class="market-results" role="list"></div>
+              <p id="skills-llm-credit" class="footnote">Skill data from <a href="https://skillsllm.com" target="_blank" rel="noopener noreferrer">SkillsLLM</a>. Each card opens the SkillsLLM listing or the GitHub repo in a new tab. BubbaAI does not download, install or run remote skills from this source.</p>
+            </section>
           </div>
         </div>
         <div id="settings-mcp" class="ledger-card mcp-card" aria-label="MCP tool servers">

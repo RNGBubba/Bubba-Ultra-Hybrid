@@ -3484,6 +3484,15 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
   #skills-market-results, #mcp-market-results { max-height: 60vh; max-height: min(60vh, 520px); }
 }
 
+/* ---------- Pass 141g: SkillsLLM live source inside the Skills Marketplace ---------- */
+.market-count-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin: 2px 0; }
+.market-count-row .skills-note { margin: 0; }
+.market-count-for { font-family: var(--mono); font-size: 10px; color: var(--ink-soft); letter-spacing: .03em; text-transform: uppercase; }
+#skills-llm-results { max-height: 520px; max-height: min(60vh, 520px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-right: 4px; }
+@media (max-width: 640px) {
+  #skills-llm-results { max-height: 60vh; max-height: min(60vh, 520px); }
+}
+
 /* ---------- Pass 139: compact coding chat, More fold, model context controls, usage totals ---------- */
 /* The chat panel scrolls when the More fold opens so every control inside stays reachable at 1366. */
 #cw-side-panel-chat { overflow-y: auto; overflow-x: hidden; }

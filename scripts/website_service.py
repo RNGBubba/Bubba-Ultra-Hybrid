@@ -118,6 +118,7 @@ import token_limits as tl  # noqa: E402
 import agent_concurrency as ac  # noqa: E402
 import skills_store as skl  # noqa: E402
 import skills_market as skillmarket  # noqa: E402
+import skills_llm_market as skillllm  # noqa: E402
 import mcp_client as mc  # noqa: E402
 import mcp_store as mcpst  # noqa: E402
 import mcp_market as mcpmarket  # noqa: E402
@@ -2071,6 +2072,9 @@ class WebsiteService:
         self.skills_market = skillmarket.SkillsMarket(self.root, self.data_dir,
                                                       catalogue_path=skills_cat_path,
                                                       skills_store=self.skills, log=self.log)
+        # Pass 141g: SkillsLLM live search source (read-only, key-less, 60 s cache).
+        self.skills_llm = skillllm.SkillsLlmMarket(self.root, self.data_dir,
+                                                   settings=market_cfg, log=self.log)
         # Pass 109: built-in browser service (fetch mode + debug-port sessions per chat).
         self.browser_svc = brs.BrowserService(self.root, self.data_dir,
                                               config_path=self.config_path.parent / "browser.json",
@@ -3598,6 +3602,9 @@ class WebsiteService:
 
     def skills_market_catalogue(self, query=""):
         return self.skills_market.catalogue(query)
+
+    def skills_market_llm_search(self, query="", limit=20):
+        return self.skills_llm.search(query=query, limit=limit)
 
     def skills_market_this_computer(self):
         return self.skills_market.this_computer()
@@ -8252,6 +8259,12 @@ def make_handler(service):
                     wanted = (q.get("q") or [""])[0]
                     self._send_json(200, service.skills_market_catalogue(wanted),
                                     action="skills_market_catalogue")
+                elif path == "/api/skills-market/llm-search":
+                    q = parse_qs(query)
+                    wanted = (q.get("q") or [""])[0]
+                    lim = (q.get("limit") or ["20"])[0]
+                    self._send_json(200, service.skills_market_llm_search(wanted, lim),
+                                    action="skills_market_llm_search")
                 elif path == "/api/skills-market/this-computer":
                     self._send_json(200, service.skills_market_this_computer(),
                                     action="skills_market_this_computer")
@@ -8525,7 +8538,8 @@ def make_handler(service):
                                       "/api/coding/chat/stop", "/api/coding/chats",
                                       "/api/commands", "/api/commands/delete",
                                       "/api/skills", "/api/skills/delete", "/api/skills/reset",
-                                      "/api/skills-market/catalogue", "/api/skills-market/this-computer",
+                                      "/api/skills-market/catalogue", "/api/skills-market/llm-search",
+                                      "/api/skills-market/this-computer",
                                       "/api/skills-market/prepare", "/api/skills-market/save",
                                       "/api/skills-market/discard", "/api/skills-market/delete",
                                       "/api/mcp", "/api/mcp/delete", "/api/mcp/test", "/api/mcp/keep", "/api/mcp/undo",

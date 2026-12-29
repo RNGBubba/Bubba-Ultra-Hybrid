@@ -70,17 +70,18 @@ function marketFilterList(rows, query) {
   return out;
 }
 
+function marketFormatNum(n) {
+  const s = String(n);
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 === 0) out += ',';
+    out += s[i];
+  }
+  return out;
+}
+
 function marketCountText(shown, total) {
-  const fmt = (n) => {
-    const s = String(n);
-    let out = '';
-    for (let i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 === 0) out += ',';
-      out += s[i];
-    }
-    return out;
-  };
-  return fmt(shown) + ' of ' + fmt(total) + ' result(s).';
+  return marketFormatNum(shown) + ' of ' + marketFormatNum(total) + ' result(s).';
 }
 
 /* ---------------- MCP Marketplace ---------------- */
@@ -364,6 +365,7 @@ function renderSkillsMarket() {
   for (const s of rows) box.append(skillsMarketCard(s));
   renderDownloadedSkills();
   renderLocalSkills();
+  renderSkillsLlm();
 }
 
 function skillsMarketApplyFilter() {
@@ -371,6 +373,15 @@ function skillsMarketApplyFilter() {
   const st = skillsMarketState();
   st.query = input ? String(input.value || '') : '';
   renderSkillsMarket();
+  skillsLlmScheduleSearch(false);
+}
+
+function skillsMarketSearchNow() {
+  const input = document.getElementById('skills-market-search');
+  const st = skillsMarketState();
+  st.query = input ? String(input.value || '') : '';
+  renderSkillsMarket();
+  skillsLlmScheduleSearch(true);
 }
 
 function skillsMarketClearSearch() {
@@ -451,6 +462,166 @@ function renderDownloadedSkills() {
     card.append(el('div', { class: 'market-actions' }, del));
     box.append(card);
   }
+}
+
+/* ---------------- SkillsLLM live source (pass 141g) ---------------- */
+
+function skillsLlmState() {
+  const st = skillsMarketState();
+  if (!st.llm) {
+    st.llm = { query: '', results: [], total: 0, notice: '', loaded: false, busy: false,
+               cached: false, seq: 0, timer: null };
+  }
+  return st.llm;
+}
+
+function skillsLlmLinkOk(url, host) {
+  const m = /^https:\/\/([A-Za-z0-9.-]+)(?::\d+)?(?:[/?#]|$)/.exec(String(url || ''));
+  if (!m) return false;
+  const h = m[1].toLowerCase();
+  return h === host || h.endsWith('.' + host);
+}
+
+function skillsLlmCard(r) {
+  const card = el('article', { class: 'market-card', role: 'listitem' });
+  const stars = marketFormatNum(Number(r.stars) || 0);
+  card.append(el('div', { class: 'market-card-head' },
+    el('strong', {}, r.name || 'Skill'),
+    el('span', { class: 'market-tag' }, 'SkillsLLM'),
+    el('span', { class: 'market-tag' }, stars + ' stars')));
+  card.append(el('p', { class: 'market-card-meta' }, 'Owner: ' + (r.owner || 'Not named')));
+  card.append(el('p', { class: 'market-card-desc' }, r.description || 'No description.'));
+  card.append(el('p', { class: 'market-card-meta' },
+    'Stars: ' + stars + ' \u00b7 Category: ' + (r.category || 'not listed')));
+  card.append(el('p', { class: 'market-card-meta' }, r.security_line || 'SkillsLLM catalog scan'));
+  const listing = skillsLlmLinkOk(r.skillsllm_link, 'skillsllm.com') ? r.skillsllm_link : '';
+  const repo = skillsLlmLinkOk(r.repo_link, 'github.com') ? r.repo_link : '';
+  const actions = el('div', { class: 'market-actions' });
+  if (listing) {
+    actions.append(el('button', {
+      type: 'button', class: 'btn btn-primary btn-sm skills-llm-listing',
+      onclick: () => window.open(listing, '_blank', 'noopener')
+    }, 'Open SkillsLLM listing'));
+  } else {
+    actions.append(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: true }, 'No SkillsLLM listing'));
+  }
+  if (repo) {
+    actions.append(el('button', {
+      type: 'button', class: 'btn btn-ghost btn-sm skills-llm-repo',
+      onclick: () => window.open(repo, '_blank', 'noopener')
+    }, 'Open GitHub repo'));
+  } else {
+    actions.append(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: true }, 'No GitHub repo listed'));
+  }
+  card.append(actions);
+  card.append(el('p', { class: 'market-plain' }, 'You finish the install on the site. BubbaAI does not download, install or run remote skills from here.'));
+  return card;
+}
+
+function renderSkillsLlm() {
+  const box = document.getElementById('skills-llm-results');
+  if (!box) return;
+  const st = skillsMarketState();
+  const llm = skillsLlmState();
+  box.textContent = '';
+  const q = String(st.query || '').replace(/\s+/g, ' ').trim();
+  if (!q) {
+    marketSetNote('skills-llm-status', 'Type a keyword to search SkillsLLM.');
+    box.append(el('p', { class: 'skills-empty' }, 'SkillsLLM is a live public catalog of skills. Type in the search box to search it. Nothing is downloaded, installed or run from here.'));
+    return;
+  }
+  if (llm.busy) {
+    marketSetNote('skills-llm-status', 'Searching SkillsLLM...');
+    box.append(el('p', { class: 'skills-empty' }, 'Searching SkillsLLM...'));
+    return;
+  }
+  if (llm.notice) {
+    marketSetNote('skills-llm-status', llm.notice, true);
+    box.append(el('p', { class: 'skills-empty' }, 'The curated list above still works.'));
+    return;
+  }
+  if (!llm.loaded || llm.query !== q) {
+    marketSetNote('skills-llm-status', 'Waiting for SkillsLLM search...');
+    return;
+  }
+  const rows = Array.isArray(llm.results) ? llm.results : [];
+  marketSetNote('skills-llm-status', marketFormatNum(rows.length) + ' result(s).');
+  if (!rows.length) {
+    box.append(el('p', { class: 'skills-empty' }, 'No SkillsLLM results match that search.'));
+    return;
+  }
+  for (const r of rows) box.append(skillsLlmCard(r));
+}
+
+async function skillsLlmLoad(query) {
+  const box = document.getElementById('skills-llm-results');
+  if (!box) return null;
+  const llm = skillsLlmState();
+  if (llm.timer) { clearTimeout(llm.timer); llm.timer = null; }
+  const q = String(query || '').replace(/\s+/g, ' ').trim();
+  if (!q) {
+    llm.seq += 1;
+    llm.query = ''; llm.results = []; llm.total = 0; llm.notice = '';
+    llm.loaded = false; llm.busy = false; llm.cached = false;
+    renderSkillsLlm();
+    return null;
+  }
+  llm.seq += 1;
+  const seq = llm.seq;
+  llm.query = q; llm.busy = true; llm.notice = ''; llm.results = []; llm.total = 0;
+  llm.loaded = false; llm.cached = false;
+  renderSkillsLlm();
+  try {
+    const params = new URLSearchParams();
+    params.set('q', q);
+    params.set('limit', '20');
+    const res = await fetchJson('/api/skills-market/llm-search?' + params.toString());
+    if (seq !== llm.seq) return res;
+    const rows = Array.isArray(res && res.results) ? res.results : [];
+    llm.results = rows;
+    llm.total = Number(res && res.total) || rows.length;
+    llm.notice = (res && res.notice) || '';
+    llm.cached = !!(res && res.cached);
+    llm.loaded = true;
+    llm.busy = false;
+    renderSkillsLlm();
+    return res;
+  } catch (e) {
+    if (seq !== llm.seq) return null;
+    llm.results = [];
+    llm.total = 0;
+    llm.notice = (e && e.message) ? e.message : 'SkillsLLM is not reachable right now. The curated list still works.';
+    llm.loaded = true;
+    llm.busy = false;
+    renderSkillsLlm();
+    return null;
+  }
+}
+
+function skillsLlmScheduleSearch(immediate) {
+  const box = document.getElementById('skills-llm-results');
+  if (!box) return;
+  const st = skillsMarketState();
+  const llm = skillsLlmState();
+  if (llm.timer) { clearTimeout(llm.timer); llm.timer = null; }
+  const q = String(st.query || '').replace(/\s+/g, ' ').trim();
+  if (!q) {
+    llm.seq += 1;
+    llm.query = ''; llm.results = []; llm.total = 0; llm.notice = '';
+    llm.loaded = false; llm.busy = false; llm.cached = false;
+    renderSkillsLlm();
+    return;
+  }
+  if (immediate) { skillsLlmLoad(q); return; }
+  llm.seq += 1;
+  const seq = llm.seq;
+  llm.query = q; llm.results = []; llm.total = 0; llm.notice = '';
+  llm.loaded = false; llm.busy = true; llm.cached = false;
+  renderSkillsLlm();
+  llm.timer = setTimeout(() => {
+    llm.timer = null;
+    if (seq === llm.seq) skillsLlmLoad(q);
+  }, 350);
 }
 
 function renderLocalSkills() {
@@ -599,10 +770,10 @@ function initSkillsMarket() {
   const clearBtn = document.getElementById('skills-market-clear');
   const webBtn = document.getElementById('skills-market-web');
   if (input) input.addEventListener('input', skillsMarketApplyFilter);
-  if (searchBtn) searchBtn.addEventListener('click', skillsMarketApplyFilter);
+  if (searchBtn) searchBtn.addEventListener('click', skillsMarketSearchNow);
   if (clearBtn) clearBtn.addEventListener('click', skillsMarketClearSearch);
   if (input) input.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') { ev.preventDefault(); skillsMarketApplyFilter(); }
+    if (ev.key === 'Enter') { ev.preventDefault(); skillsMarketSearchNow(); }
     else if (ev.key === 'Escape') { ev.preventDefault(); skillsMarketClearSearch(); }
   });
   if (webBtn) webBtn.addEventListener('click', () => {

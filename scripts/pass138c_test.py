@@ -36,6 +36,7 @@ import sys
 import threading
 import time
 import traceback
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -953,7 +954,7 @@ def main():
            and confirm.get("credit") == "MIT License, Copyright (c) 2026 Test Author"
            and confirm.get("source_page", "").startswith("https://example.org/")
            and confirm.get("version") == "1.0.0" and confirm.get("commit") == "a" * 40
-           and confirm.get("download_date") == time.strftime("%Y-%m-%d")
+           and confirm.get("download_date") == datetime.now(timezone.utc).strftime("%Y-%m-%d")
            and confirm.get("file_count") == 3 and confirm.get("total_size") == sum(
                len(FakeFiles.files["/f/hello-skill/" + p]) for p in expect_hashes)
            and sorted(confirm.get("types") or []) == [".md", ".txt"]
