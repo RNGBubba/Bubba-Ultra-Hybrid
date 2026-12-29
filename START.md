@@ -34,13 +34,13 @@ The tool programs are included in `tools\` in this project package. The llama.cp
   - `llama-b13435-bin-win-cuda-13.5-x64.zip` — 230,106,910 bytes — SHA-256 `87fbc108d57e6aad439463efa6d1753702eae45fecbca133616247e5b6737dde`
   - `cudart-llama-bin-win-cuda-13.5-x64.zip` — 426,314,199 bytes — SHA-256 `c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba`
   - The two release archives were unpacked into that folder; `llama-server.exe`, the DLLs and `LICENSE-LLVM-OpenMP` are there. Pass 117 added `LICENSE` (MIT) and `NVIDIA-CUDA-13.5-EULA.pdf` in that folder.
-- **llama-swap v284** (commit d243996, built 2026-12-17T06:14:48Z) — included at `tools\llama-swap\v284\` (92 files, 47,892,632 bytes):
+- **llama-swap v284** (commit d243996, built 2026-12-17T06:14:48Z) — included at `tools\llama-swap\v284\` (92 files, 47,892,884 bytes):
   - Release page: https://github.com/mostlygeek/llama-swap/releases/tag/v284
   - `llama-swap_284_windows_amd64.zip` — 24,999,209 bytes — SHA-256 `8f9c9ce6a1890f8f9d5d60a313d7f97002a9fd17f2e63c998235dcc5ce2a5d4c`
   - The release archive was unpacked into that folder; `llama-swap.exe` and `LICENSE.md` are there.
 - Licence texts: `LICENSES\README.md` lists every source. llama-swap v284 ships MIT (`LICENSES\llama-swap-v284-LICENSE.md`); llama.cpp b13435 is MIT (`LICENSES\llama.cpp-b13435-LICENSE`, fetched from the upstream repository at tag b13435; copy in `tools\llama.cpp\b13435\LICENSE`) and ships `LICENSE-LLVM-OpenMP` (`LICENSES\llama.cpp-b13435-LICENSE-LLVM-OpenMP`); the NVIDIA CUDA runtime DLLs stay in the build and the full NVIDIA CUDA Toolkit EULA, Release 13.5, is saved as `tools\llama.cpp\b13435\NVIDIA-CUDA-13.5-EULA.pdf`, with quoted terms in `LICENSES\NVIDIA-CUDA-EULA-NOTE.md`.
 - Check a file in PowerShell: `Get-FileHash <file> -Algorithm SHA256` must equal the value above for a re-downloaded archive.
-- Size and storage (2026-12-28): `tools\` holds 2,307 tracked files in all: the llama.cpp and llama-swap programs hold 150 files and 894,023,950 bytes, and FreeDive's vendored runtime makes up the rest. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (54 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
+- Size and storage (2026-12-29): `tools\` holds 2,307 tracked files in all: the llama.cpp and llama-swap programs hold 150 files and 894,024,202 bytes, and FreeDive's vendored runtime makes up the rest. Two CUDA DLLs are over 100 MB: `cublasLt64_13.dll` (499,102,832 bytes) and `ggml-cuda.dll` (218,644,480 bytes). GitHub refuses files over 100 MB, so the tools travel in the repo through **Git LFS** (Git Large File Storage: a Git add-on that keeps big files outside the normal Git store). The rule in `.gitattributes` is `tools/**/*.dll filter=lfs diff=lfs merge=lfs -text` (54 DLLs); all 150 tool files are tracked in the repo (local commit, no remote; the `.git/lfs` store holds 792 MB).
 
 ## 4. Model files (download these)
 
@@ -122,7 +122,7 @@ It writes `config/llama-swap.yaml` for your folder. The shipped `config/llama-sw
    - llama-swap on `127.0.0.1:8080` (it loads a model only when a request asks for one)
    Later runs with `config/setup.json` done go straight to the start and ask nothing.
 2. After the website answers, `Start-BubbaAI.cmd` opens **http://127.0.0.1:8089** in your default browser. If no browser opens, open that address yourself. To skip the browser, run `Start-BubbaAI.cmd --no-browser` or set `BUBBA_NO_BROWSER=1`.
-3. To stop everything, double-click **`Stop-Bubba.cmd`**. It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
+3. To stop everything, double-click **`Stop-Bubba.cmd`** on Windows, or run `bash Stop-Bubba.sh` on Linux. It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped, and checks that the ports are closed.
 
 Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
 
@@ -136,7 +136,7 @@ Logs from the launcher go to the `logs` folder as `bubba-*.stdout.log`.
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_save -H "Content-Type: application/json" -d "{\"text\":\"The launch code is cedar-42.\",\"facts\":[\"The launch code is cedar-42.\"]}"`
    - `curl.exe -s http://127.0.0.1:8084/tools/memory_search -H "Content-Type: application/json" -d "{\"query\":\"launch code\",\"k\":1}"`
    - The search reply must contain `cedar-42`.
-6. Double-click **`Stop-Bubba.cmd`**; it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8087, 8088, 8089 and 8090 are closed.
+6. Double-click **`Stop-Bubba.cmd`** (or run `bash Stop-Bubba.sh`); it stops the saved service processes and running jobs and checks that ports 8080, 8084, 8087, 8088, 8089 and 8090 are closed.
 
 ### Try the Coding tab (02 Coding)
 
@@ -165,7 +165,7 @@ This writes the files under `benchmarks\data\`. The Fine-tuner page says plainly
 
 1. In the site, open **Settings > Fine-tuner**. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (the default; loads no model), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. The run and its checkpoints stay under `website\data\finetune\runs\`.
 2. Open **Settings > Benchmarks**. Pick a model ID, mark the run base or fine-tuned, tick tests and press **Dry run** to see sample scores (marked as sample only, not measurements). A real run needs the GPU and llama-swap, waits for the GPU, and is refused with a plain message while waiting.
-3. Double-click **`Stop-Bubba.cmd`** when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. Real training needs a local trainer set in `config\finetune.json`; the dry run needs no model or GPU.
+3. Double-click **`Stop-Bubba.cmd`** (or run `bash Stop-Bubba.sh`) when you are done. It stops a running fine-tune worker and saves a running benchmark run as stopped with its partial results. Real training needs a local trainer set in `config\finetune.json`; the dry run needs no model or GPU.
 
 ### Real training and export need `training/` (not in git)
 

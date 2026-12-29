@@ -35,6 +35,12 @@ config/phase*-snapshots/
 # Pass 142d: the first-start setup answers stay local to each install.
 config/setup.json
 
+# Pass 142e-b: untracked audit reports and drafts stay out of git (the existing `tmp/`
+# rule above covers tmp scratch files). Older Audit-*.md files that are already tracked
+# stay tracked; these rules stop new ones.
+GamePlan/Audit-*.md
+GamePlan/*draft*.md
+
 # Pass 73: the serving API key store, the runtime llama-swap config and their temp files stay out of git.
 config/serving-auth.json*
 config/llama-swap.runtime.yaml*
