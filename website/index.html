@@ -175,6 +175,7 @@
             <div class="chat-status" id="chat-status"><i class="dot"></i><span>Ready. No conversation yet.</span></div>
             <div class="chat-toolbar-actions">
               <span id="chat-vote-summary" class="chat-vote-summary" role="status">Votes: 0 Good · 0 Bad · 0 total</span>
+              <button id="chat-branch-restore" class="btn btn-ghost btn-xs" type="button" title="Put back the messages saved before an edit" hidden>Restore saved messages</button>
               <button id="chat-new" class="btn btn-ghost btn-xs" type="button" hidden>New chat</button>
               <select id="chat-recent" class="chat-recent" aria-label="Recent chats"><option value="">Recent chats</option></select>
               <button id="chat-clear" class="btn btn-ghost btn-xs" type="button" title="Start a new chat. The old chat stays in History.">New chat</button>
@@ -202,6 +203,10 @@
               </div>
             </div>
             <div id="chat-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
+            <div id="chat-edit-bar" class="edit-bar" role="status" hidden>
+              <span class="edit-bar-text">Editing your message. Send to replace it, or press Esc to cancel.</span>
+              <button id="chat-edit-cancel" class="btn btn-ghost btn-xs" type="button">Cancel edit</button>
+            </div>
             <textarea id="chat-input" rows="2" maxlength="8000" placeholder="Ask Bubba anything... (Enter sends, Shift+Enter makes a new line, / opens commands)" aria-label="Message"></textarea>
             <div id="chat-main-row" class="composer-controls chat-main-row" role="group" aria-label="Chat mode, model, reasoning and send">
               <label class="composer-pick composer-mode" for="chat-mode"><span>Mode</span>
@@ -321,6 +326,7 @@
             <button type="button" class="vote-clear" data-vote="clear" hidden>Clear vote</button>
             <span class="vote-state" role="status"></span>
             <button type="button" class="btn btn-ghost btn-xs reply-copy" aria-label="Copy reply text">Copy</button>
+            <button type="button" class="btn btn-ghost btn-xs reply-regen" aria-label="Regenerate this reply">Regenerate</button>
           </div>
           <div class="vote-box" data-vote-box hidden>
             <p class="vote-box-title">What was wrong? Your Bad vote is already saved. Pick a reason or add a line if you want; Skip keeps the vote as it is.</p>
@@ -512,6 +518,7 @@
           <div class="cw-chat-head">
             <div class="cw-chat-title-row">
               <strong class="cw-chat-title">Coding chat</strong>
+              <button id="cw-branch-restore" class="btn btn-ghost btn-xs" type="button" title="Put back the messages saved before an edit" hidden>Restore saved messages</button>
               <button id="cw-chat-new" class="btn btn-ghost btn-xs" type="button" title="Start a new coding chat">New chat</button>
             </div>
             <div id="cw-chat-mode-badge" class="cw-chat-mode-badge" role="status">Approval: every time · Reasoning: Auto</div>
@@ -553,6 +560,10 @@
               </div>
             </div>
             <div id="cw-cmd-menu" class="cmd-menu" role="listbox" aria-label="Slash commands" hidden></div>
+            <div id="cw-edit-bar" class="edit-bar" role="status" hidden>
+              <span class="edit-bar-text">Editing your message. Send to replace it, or press Esc to cancel.</span>
+              <button id="cw-edit-cancel" class="btn btn-ghost btn-xs" type="button">Cancel edit</button>
+            </div>
             <textarea id="cw-chat-input" rows="2" maxlength="8000" placeholder="Ask about this project... (/ opens commands, Ctrl+Enter sends)" aria-label="Coding chat message"></textarea>
             <div id="cw-main-row" class="composer-controls cw-main-row" role="group" aria-label="Coding mode, model, reasoning and send">
               <label class="composer-pick composer-mode" for="cw-chat-mode"><span>Mode</span>

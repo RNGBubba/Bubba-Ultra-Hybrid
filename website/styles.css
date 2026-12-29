@@ -3637,3 +3637,25 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
   #chat-form .chat-main-row .chat-stop,
   .cw-chat-form .cw-main-row .chat-stop { padding: 3px 6px; }
 }
+/* ---------- Pass 142f: edit and resend, reply version arrows ---------- */
+.msg-head { display: flex; align-items: center; gap: 8px; margin: 0 3px 5px; flex-wrap: wrap; }
+.msg-head .msg-role { margin: 0; }
+.msg-user-actions { display: inline-flex; align-items: center; gap: 4px; }
+.msg-edit-btn { padding: 1px 7px; font-size: 10px; line-height: 1.4; }
+.msg-edited { color: var(--dim); font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; border: 1px solid var(--line); border-radius: 2px; padding: 0 4px; }
+.msg.is-editing .msg-bubble { outline: 1px dashed var(--pine); outline-offset: 1px; }
+.edit-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; padding: 6px 9px; border: 1px solid var(--line-strong); border-left: 3px solid var(--pine); border-radius: 2px; background: var(--assistant-bg); color: var(--ink); font-size: 12px; }
+.edit-bar-text { min-width: 0; }
+.reply-versions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 3px 0; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+.reply-versions .ver-btn { padding: 1px 8px; line-height: 1.3; min-width: 26px; }
+.reply-versions .ver-btn:disabled { opacity: 0.45; cursor: default; }
+.ver-count { color: var(--ink-soft); }
+.ver-newest { border: 1px solid var(--pine); color: var(--pine); border-radius: 2px; padding: 0 5px; }
+.ver-time { color: var(--dim); }
+.reply-regen { padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 11px; cursor: pointer; }
+.reply-regen:hover { border-color: var(--ink); background: var(--paper-2); }
+.reply-regen:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .msg-edit-btn, .reply-regen { padding: 3px 7px; }
+  .reply-versions { gap: 4px; }
+}

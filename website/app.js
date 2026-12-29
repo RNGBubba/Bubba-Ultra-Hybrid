@@ -2769,15 +2769,171 @@ function msgBox(opts) { return (opts && opts.box) || $('#chat-messages'); }
 function hideEmptyIn(box) { const empty = box ? box.querySelector('.chat-empty, .cw-chat-empty') : null; if (empty) empty.remove(); }
 function scrollBox(box) { if (box) box.scrollTop = box.scrollHeight; }
 
+let CHAT_EDIT = null;
+
+function userMsgTab(msg) {
+  return (msg && msg.closest && msg.closest('#cw-chat-messages')) ? 'coding' : 'chat';
+}
+function threadBusy(tab) {
+  return tab === 'coding' ? !!CW.chatBusy : !!state.busy;
+}
+function composerInput(tab) {
+  return tab === 'coding' ? cwEl('cw-chat-input') : $('#chat-input');
+}
+function editBarEls(tab) {
+  return tab === 'coding'
+    ? { bar: cwEl('cw-edit-bar'), cancel: cwEl('cw-edit-cancel') }
+    : { bar: $('#chat-edit-bar'), cancel: $('#chat-edit-cancel') };
+}
+function cancelEditMode(tab, restore) {
+  if (!CHAT_EDIT || (tab && CHAT_EDIT.tab !== tab)) return;
+  const ed = CHAT_EDIT;
+  CHAT_EDIT = null;
+  if (ed.msg) ed.msg.classList.remove('is-editing');
+  const els = editBarEls(ed.tab);
+  if (els.bar) els.bar.hidden = true;
+  const input = composerInput(ed.tab);
+  if (input && restore !== false) {
+    input.value = ed.prevDraft || '';
+    try { input.dispatchEvent(new Event('input')); } catch (e) { /* ok */ }
+    try { input.focus(); } catch (e) { /* ok */ }
+  }
+}
+function startEditMessage(msg) {
+  const tab = userMsgTab(msg);
+  if (threadBusy(tab)) { showToast('Wait for the running reply to finish before you edit.', true); return; }
+  const mid = msg.dataset.messageId || msg._messageId || '';
+  if (!mid) { showToast('This message is not saved yet. Wait for the reply to finish, then edit it.', true); return; }
+  if (CHAT_EDIT) cancelEditMode(CHAT_EDIT.tab);
+  const input = composerInput(tab);
+  if (!input) return;
+  const raw = msg._rawText != null ? String(msg._rawText) : ((msg.querySelector('.msg-bubble') || {}).textContent || '');
+  CHAT_EDIT = { tab, messageId: mid, msg, input, originalText: raw, prevDraft: input.value || '',
+    chatId: tab === 'chat' ? state.chatId : CW.chatId };
+  msg.classList.add('is-editing');
+  const els = editBarEls(tab);
+  if (els.bar) els.bar.hidden = false;
+  input.value = raw;
+  try { input.dispatchEvent(new Event('input')); } catch (e) { /* ok */ }
+  try { input.focus(); } catch (e) { /* ok */ }
+  try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* ok */ }
+  try { msg.scrollIntoView({ block: 'nearest' }); } catch (e) { /* ok */ }
+}
+function editFollowingMessages(msg) {
+  const out = [];
+  let n = msg ? msg.nextElementSibling : null;
+  while (n) {
+    if (n.classList && n.classList.contains('msg')) out.push(n);
+    n = n.nextElementSibling;
+  }
+  return out;
+}
+function editConfirmText(after) {
+  let replies = 0, users = 0;
+  for (const n of after) {
+    if (n.classList.contains('assistant')) replies++;
+    else if (n.classList.contains('user')) users++;
+  }
+  const parts = [];
+  if (replies) parts.push(replies + ' repl' + (replies === 1 ? 'y' : 'ies') + ' from Bubba');
+  if (users) parts.push(users + ' later message' + (users === 1 ? '' : 's') + ' from you');
+  const what = parts.length ? parts.join(' and ') : (after.length + ' later message' + (after.length === 1 ? '' : 's'));
+  return 'Send this edited message? This will replace your message and ' + what + ' after it. Your earlier messages stay saved in history.';
+}
+function truncateHistoryFrom(tab, msg) {
+  const arr = tab === 'coding' ? CW.chatHistory : state.history;
+  if (!Array.isArray(arr)) return;
+  const ref = msg ? msg._histRef : null;
+  const idx = ref ? arr.indexOf(ref) : -1;
+  if (idx >= 0) arr.length = idx;
+}
+function removeThreadFrom(msg) {
+  let node = msg;
+  while (node) {
+    const next = node.nextElementSibling;
+    node.remove();
+    node = next;
+  }
+}
+function assignUserMessageId(msg, id) {
+  if (!msg || !id) return;
+  msg._messageId = String(id);
+  msg.dataset.messageId = String(id);
+  msg.id = 'msg-' + String(id);
+}
+
+function branchRestoreButton(tab) {
+  return tab === 'coding' ? cwEl('cw-branch-restore') : document.getElementById('chat-branch-restore');
+}
+async function refreshBranchRestore(tab) {
+  const btn = branchRestoreButton(tab);
+  if (!btn) return;
+  const chatId = tab === 'coding' ? CW.chatId : state.chatId;
+  const pid = tab === 'coding' && CW.current ? CW.current.id : '';
+  if (!chatId || (tab === 'coding' && !pid)) { btn.hidden = true; return; }
+  try {
+    const q = tab === 'coding'
+      ? ('?tab=coding&project_id=' + encodeURIComponent(pid) + '&chat_id=' + encodeURIComponent(chatId))
+      : ('?chat_id=' + encodeURIComponent(chatId));
+    const data = await fetchJson('/api/chat/branches' + q);
+    const n = Array.isArray(data.branches) ? data.branches.length : 0;
+    btn.hidden = n === 0;
+    btn.textContent = n ? `Restore saved messages (${n})` : 'Restore saved messages';
+  } catch (e) { btn.hidden = true; }
+}
+async function restoreLatestBranch(tab) {
+  if (threadBusy(tab)) { showToast('Wait for the running reply to finish before you restore.', true); return; }
+  const chatId = tab === 'coding' ? CW.chatId : state.chatId;
+  const pid = tab === 'coding' && CW.current ? CW.current.id : '';
+  if (!chatId || (tab === 'coding' && !pid)) { showToast('There are no saved messages to put back yet.'); return; }
+  try {
+    const q = tab === 'coding'
+      ? ('?tab=coding&project_id=' + encodeURIComponent(pid) + '&chat_id=' + encodeURIComponent(chatId))
+      : ('?chat_id=' + encodeURIComponent(chatId));
+    const data = await fetchJson('/api/chat/branches' + q);
+    const branches = Array.isArray(data.branches) ? data.branches : [];
+    if (!branches.length) { await refreshBranchRestore(tab); showToast('There are no saved messages to put back.'); return; }
+    const latest = branches[branches.length - 1];
+    if (!window.confirm('Put back the messages saved before your last edit? Your current messages in this chat will be replaced.')) return;
+    const body = { tab, chat_id: chatId, branch_id: latest.branch_id };
+    if (tab === 'coding') body.project_id = pid;
+    await fetchJson('/api/chat/branch/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (tab === 'coding') await cwLoadCodingChat(chatId);
+    else await loadChatHistory(chatId);
+    await refreshBranchRestore(tab);
+    showToast('Saved messages put back.');
+  } catch (e) { showToast(e.message || 'Could not put the saved messages back', true); }
+}
+
 function appendUserMessage(text, opts = {}) {
   const box = msgBox(opts);
   hideEmptyIn(box);
-  const msg = el('div', { class: 'msg user' },
-    el('div', { class: 'msg-role' }, 'You'),
-    el('div', { class: 'msg-bubble' }, text)
-  );
+  const tab = opts.tab || (box && box.id === 'cw-chat-messages' ? 'coding' : 'chat');
+  const msg = el('div', { class: 'msg user' });
+  const head = el('div', { class: 'msg-head' });
+  head.append(el('div', { class: 'msg-role' }, 'You'));
+  if (opts.edited) {
+    head.append(el('span', { class: 'msg-edited', title: 'You edited this message.' }, 'Edited'));
+  }
+  if (opts.editable !== false) {
+    const editBtn = el('button', {
+      type: 'button', class: 'btn btn-ghost btn-xs msg-edit-btn',
+      'aria-label': 'Edit your message', title: 'Edit this message and send it again'
+    }, 'Edit');
+    editBtn.addEventListener('click', (ev) => {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      startEditMessage(msg);
+    });
+    head.append(editBtn);
+  }
+  msg.append(head, el('div', { class: 'msg-bubble' }, text));
   const mid = opts && opts.messageId ? String(opts.messageId) : '';
-  if (mid) { msg.id = 'msg-' + mid; msg.dataset.messageId = mid; }
+  msg._rawText = String(text == null ? '' : text);
+  msg._tab = tab;
+  if (opts && opts.edited) msg.dataset.edited = '1';
+  if (mid) assignUserMessageId(msg, mid);
   box.append(msg);
   scrollBox(box);
   return msg;
@@ -3062,11 +3218,11 @@ function wireReplyFoot(msg, res, presetVote, ctx) {
   return foot;
 }
 
-function appendAssistantMessage(res, opts = {}) {
-  const box = msgBox(opts);
-  hideEmptyIn(box);
-  const msg = el('div', { class: 'msg assistant' });
+function renderAssistantMessage(msg, res, opts = {}) {
+  if (!msg) return msg;
   const mid = res && res.message_id ? String(res.message_id) : '';
+  msg.textContent = '';
+  msg.classList.toggle('error', !!(res && res.error));
   if (mid) {
     msg.id = 'msg-' + mid;
     msg.dataset.messageId = mid;
@@ -3088,7 +3244,10 @@ function appendAssistantMessage(res, opts = {}) {
   }
   if (res.tools_banner) msg.append(el('div', { class: 'msg-tools-banner', role: 'status' }, res.tools_banner));
   if (!res.error) {
-    const foot = wireReplyFoot(msg, res, opts.vote || res.vote || null, opts.ctx || null);
+    const vctx = opts.ctx || msg._ctx || null;
+    const voteStore = vctx && vctx.votes ? vctx.votes : null;
+    const presetVote = opts.vote || res.vote || (voteStore && mid ? voteStore[mid] : null) || null;
+    const foot = wireReplyFoot(msg, res, presetVote, vctx);
     if (!foot) appendReplyCopyFoot(msg, res.reply || res.content || '');
   }
   if (Array.isArray(res.notices) && res.notices.length) {
@@ -3154,9 +3313,299 @@ function appendAssistantMessage(res, opts = {}) {
   } else if (res.mode_notice) {
     msg.append(el('div', { class: 'msg-mode-notice', role: 'status' }, res.mode_notice));
   }
+  if (!res.error) {
+    const regenBtn = msg.querySelector('.reply-regen');
+    if (regenBtn) regenBtn.addEventListener('click', () => regenerateReply(msg));
+  }
+  renderVersionBar(msg);
+  return msg;
+}
+
+function defaultReplyCtx(box) {
+  const isCoding = !!(box && box.id === 'cw-chat-messages');
+  return {
+    tab: isCoding ? 'coding' : 'chat',
+    votes: isCoding ? CW.chatVotes : state.chatVotes,
+    getChatId: () => (isCoding ? CW.chatId : state.chatId),
+    projectId: isCoding && CW.current ? CW.current.id : ''
+  };
+}
+
+function appendAssistantMessage(res, opts = {}) {
+  const box = msgBox(opts);
+  hideEmptyIn(box);
+  const isCoding = !!(box && box.id === 'cw-chat-messages');
+  const msg = el('div', { class: 'msg assistant' });
+  const versions = (Array.isArray(res && res.versions) && res.versions.length)
+    ? res.versions.slice() : [res || {}];
+  msg._versions = versions;
+  const activeIdx = (typeof opts.activeVersion === 'number')
+    ? opts.activeVersion : (versions.length - 1);
+  msg._versionIndex = Math.max(0, Math.min(versions.length - 1, activeIdx));
+  msg._tab = isCoding ? 'coding' : 'chat';
+  const baseCtx = Object.assign({}, defaultReplyCtx(box), opts.ctx || {});
+  if (isCoding) baseCtx.tab = 'coding';
+  msg._ctx = baseCtx;
+  const shown = versions[msg._versionIndex];
+  const mid = shown && shown.message_id ? String(shown.message_id) : '';
+  if (mid) { msg.id = 'msg-' + mid; msg.dataset.messageId = mid; }
+  renderAssistantMessage(msg, shown, { vote: opts.vote || null, ctx: baseCtx });
   box.append(msg);
   scrollBox(box);
   return msg;
+}
+
+function setReplyVersion(msg, idx, focusSel) {
+  if (!msg || !Array.isArray(msg._versions) || !msg._versions.length) return;
+  if (idx < 0 || idx >= msg._versions.length) return;
+  msg._versionIndex = idx;
+  const shown = msg._versions[idx];
+  renderAssistantMessage(msg, shown, { ctx: msg._ctx || null });
+  if (focusSel) {
+    const b = msg.querySelector(focusSel);
+    if (b && !b.disabled) { try { b.focus(); } catch (e) { /* ok */ } }
+  }
+}
+
+function renderVersionBar(msg) {
+  const versions = msg._versions || [];
+  if (versions.length < 2) return;
+  const idx = msg._versionIndex || 0;
+  const ver = versions[idx] || {};
+  const isNewest = idx === versions.length - 1;
+  const bar = el('div', { class: 'reply-versions', role: 'group', 'aria-label': 'Reply versions' });
+  const left = el('button', {
+    type: 'button', class: 'btn btn-ghost btn-xs ver-btn ver-prev',
+    'aria-label': 'Show older version', title: 'Show the older version'
+  }, '\u2039');
+  const right = el('button', {
+    type: 'button', class: 'btn btn-ghost btn-xs ver-btn ver-next',
+    'aria-label': 'Show newer version', title: 'Show the newer version'
+  }, '\u203A');
+  left.disabled = idx <= 0;
+  right.disabled = idx >= versions.length - 1;
+  left.addEventListener('click', () => setReplyVersion(msg, idx - 1, '.ver-prev'));
+  right.addEventListener('click', () => setReplyVersion(msg, idx + 1, '.ver-next'));
+  const parts = [left,
+    el('span', { class: 'ver-count', role: 'status' }, `${idx + 1} of ${versions.length}`),
+    right,
+    el('span', { class: 'ver-newest' }, isNewest ? 'Newest' : 'Not newest')];
+  if (ver.created) parts.push(el('span', { class: 'ver-time' }, fmtWhen(ver.created)));
+  bar.append(...parts);
+  msg.append(bar);
+}
+
+function replyVersionsOf(msg) {
+  return (msg && Array.isArray(msg._versions) && msg._versions.length) ? msg._versions : [];
+}
+
+function findPrecedingUserText(msg) {
+  let n = msg ? msg.previousElementSibling : null;
+  while (n) {
+    if (n.classList && n.classList.contains('user')) {
+      if (n._rawText != null) return String(n._rawText);
+      const b = n.querySelector('.msg-bubble');
+      return b ? b.textContent : '';
+    }
+    n = n.previousElementSibling;
+  }
+  return '';
+}
+
+function applyRegenerateVersion(msg, res) {
+  if (!msg) return;
+  if (!Array.isArray(msg._versions)) msg._versions = [];
+  msg._versions.push(res);
+  msg._versionIndex = msg._versions.length - 1;
+  msg.hidden = false;
+  renderAssistantMessage(msg, res, { ctx: msg._ctx || null, vote: res.vote || null });
+  if (msg._histRef) msg._histRef.content = res.reply || '';
+  const mid = res && res.message_id ? String(res.message_id) : '';
+  if (mid) { msg.dataset.messageId = mid; msg.id = 'msg-' + mid; }
+}
+
+function regenerateReply(msg) {
+  const tab = msg && msg._tab ? msg._tab
+    : (msg && msg.closest && msg.closest('#cw-chat-messages') ? 'coding' : 'chat');
+  if (threadBusy(tab)) {
+    showToast('Wait for the running reply to finish before you regenerate.', true);
+    return;
+  }
+  const versions = replyVersionsOf(msg);
+  if (!versions.length) return;
+  if (tab === 'coding') regenerateCodingReply(msg);
+  else regenerateChatReply(msg);
+}
+
+async function regenerateChatReply(msg) {
+  if (state.busy) { showToast('Wait for the running reply to finish before you regenerate.', true); return; }
+  const chatId = state.chatId;
+  if (!chatId) { showToast('Send a message first, then regenerate its reply.', true); return; }
+  const versions = replyVersionsOf(msg);
+  const targetId = versions[versions.length - 1].message_id || msg._messageId || '';
+  if (!targetId) return;
+  const prompt = findPrecedingUserText(msg);
+  const model = ($('#chat-model') || {}).value || 'auto';
+  const mode = ($('#chat-mode') || {}).value || 'auto';
+  const toolSel = ($('#chat-tool') || {}).value || 'auto';
+  const reasoning = ($('#chat-reasoning') || {}).value || 'auto';
+  const projectId = ($('#chat-project') || {}).value || '';
+  const acceptance = ($('#chat-acceptance') || {}).value || 'ask';
+  const payload = { message: prompt, model, mode, tool: toolSel, reasoning, project_id: projectId,
+    history: [], acceptance, subagent: ($('#chat-agent') || {}).value || '',
+    skills: pickedSkills('chat').slice(), turn_id: newTurnId(), chat_id: chatId, regenerate_of: targetId };
+  const limEl = $('#chat-token-limit');
+  if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
+  state.busy = true;
+  state.chatHandoff = false;
+  const sendBtn = $('#chat-send'); if (sendBtn) sendBtn.disabled = true;
+  const stopBtn = $('#chat-stop');
+  if (stopBtn) { stopBtn.hidden = false; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
+  setChatStatus('Bubba is writing a new version of this reply...', 'loading');
+  msg.hidden = true;
+  const stream = appendStreamingMessage('');
+  if (msg.parentNode) msg.parentNode.insertBefore(stream, msg);
+  const s = { turnId: payload.turn_id, model: payload.model, mode: payload.mode, userText: prompt,
+    partial: '', stopping: false, switching: false, ctrl: new AbortController(), payload, msg: stream };
+  let resolveDone;
+  s.donePromise = new Promise((resolve) => { resolveDone = resolve; });
+  state.chatStream = s;
+  const rounds = { auto: 8, low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 }[payload.reasoning] || 8;
+  const waitMs = (rounds + 2) * 300000 + 15000;
+  const timer = setTimeout(() => { try { s.ctrl.abort(); } catch (e) { /* ok */ } }, waitMs);
+  let result = null;
+  let streamErr = null;
+  try {
+    const resp = await fetch('/api/chat/stream', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: s.ctrl.signal
+    });
+    if (!resp.ok || !resp.body) {
+      let txt = '';
+      try { txt = await resp.text(); } catch (e) { /* no body */ }
+      let emsg = 'The site did not answer the streaming reply (HTTP ' + resp.status + ').';
+      try {
+        const data = JSON.parse(txt);
+        if (data && data.error) emsg = String(data.error);
+      } catch (e) { emsg += ' ' + txt.slice(0, 300); }
+      throw new Error(emsg);
+    }
+    await readNdjson(resp, (ev) => {
+      if (!ev || !ev.type) return;
+      if (ev.type === 'delta') { s.partial += (ev.text || ''); scheduleStreamRender(s); }
+      else if (ev.type === 'done') { result = ev.result; }
+      else if (ev.type === 'error') { streamErr = ev; }
+    });
+    clearTimeout(timer);
+    stream.remove();
+    if (streamErr) throw new Error(streamErr.error || 'The reply failed.');
+    if (!result) throw new Error('The reply ended without a result. Press Regenerate to try again.');
+    if (result.chat_id) state.chatId = result.chat_id;
+    if (result.auto_pin !== undefined) state.chatPin = result.auto_pin;
+    applyRegenerateVersion(msg, result);
+    if (result.paused) showLimitPause('chat', result); else clearLimitPause('chat');
+    setChatStatus(`New version ready in ${result.elapsed_s} s · ${result.model || ''}`, 'online');
+    updateChatModelNote();
+    loadChatHist(false);
+    loadChatList();
+    loadVoteSummary();
+    loadStatus(true);
+  } catch (e) {
+    clearTimeout(timer);
+    try { stream.remove(); } catch (err) { /* ok */ }
+    msg.hidden = false;
+    if (e && e.name === 'AbortError') {
+      setChatStatus(s.stopping ? 'Stopped. The reply on screen is kept.' : 'The page wait ended and the stream was closed.', s.stopping ? '' : 'offline');
+    } else {
+      const emsg = (e && e.message) || 'Regenerate failed';
+      setChatStatus('Request failed: ' + emsg, 'offline');
+      showToast(emsg, true);
+    }
+  } finally {
+    clearTimeout(timer);
+    state.chatStream = null;
+    state.busy = false;
+    if (sendBtn) sendBtn.disabled = false;
+    if (stopBtn) { stopBtn.hidden = true; stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
+    msg.hidden = false;
+    if (resolveDone) resolveDone();
+  }
+}
+
+async function regenerateCodingReply(msg) {
+  if (CW.chatBusy) { showToast('Wait for the running reply to finish before you regenerate.', true); return; }
+  if (!CW.current) { showToast('Open a project first.', true); return; }
+  const versions = replyVersionsOf(msg);
+  const targetId = versions[versions.length - 1].message_id || msg._messageId || '';
+  if (!targetId) return;
+  const prompt = findPrecedingUserText(msg);
+  const model = (cwEl('cw-chat-model') || {}).value || 'bubba-4b-coding';
+  const tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
+  const acceptance = (cwEl('cw-chat-acceptance') || {}).value || 'ask';
+  const thinking = (cwEl('cw-chat-thinking') || {}).value || 'medium';
+  const mode = (cwEl('cw-chat-mode') || {}).value || 'auto';
+  const tab = cwActiveTab();
+  const sel = cwCurrentSelection();
+  const useContext = !CW.chatContextDismissed;
+  const openFile = useContext && tab ? tab.path : null;
+  const selection = useContext && sel ? { startLine: sel.startLine, endLine: sel.endLine, text: sel.text } : null;
+  const turnId = newTurnId();
+  const payload = { project_id: CW.current.id, message: prompt, model, mode, tool, acceptance, thinking,
+    history: (CW.chatHistory || []).slice(-20), open_file: openFile, selection,
+    subagent: (cwEl('cw-chat-agent') || {}).value || '', skills: [], turn_id: turnId, regenerate_of: targetId };
+  if (CW.chatId) payload.chat_id = CW.chatId;
+  CW.chatBusy = true;
+  CW.chatTurnId = turnId;
+  const sendBtn = cwEl('cw-chat-send'); if (sendBtn) sendBtn.disabled = true;
+  const stopBtn = cwEl('cw-chat-stop'); if (stopBtn) stopBtn.hidden = false;
+  const note = cwEl('cw-chat-note');
+  if (note) { note.textContent = 'Bubba is writing a new version of this reply...'; note.classList.remove('is-error'); }
+  const box = cwEl('cw-chat-messages');
+  msg.hidden = true;
+  const typing = appendTyping({ box, id: 'cw-typing-msg' });
+  if (msg.parentNode) msg.parentNode.insertBefore(typing, msg);
+  const ctrl = new AbortController();
+  CW.chatAbort = ctrl;
+  const roundsByTier = { auto: 4, low: 2, medium: 4, high: 6, ultra: 10, bubba: 16 };
+  const waitRounds = (roundsByTier[thinking] || 4) + 2;
+  const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* ok */ } }, waitRounds * 300000 + 15000);
+  try {
+    const res = await fetchJson('/api/coding/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: ctrl.signal
+    });
+    clearTimeout(timer);
+    typing.remove();
+    if (res.chat_id) CW.chatId = res.chat_id;
+    if (res.auto_pin !== undefined) CW.chatPin = res.auto_pin;
+    if (res.context) CW.chatLastContext = res.context;
+    applyRegenerateVersion(msg, res);
+    if (res.paused) showLimitPause('coding', res); else clearLimitPause('coding');
+    if (note) {
+      note.classList.remove('is-error');
+      note.textContent = 'New version ready in ' + res.elapsed_s + ' s' + (res.model ? ' · ' + res.model : '');
+    }
+    cwRenderContextDetails();
+    loadCwHist(false);
+    refreshBranchRestore('coding');
+  } catch (e) {
+    clearTimeout(timer);
+    typing.remove();
+    msg.hidden = false;
+    if (ctrl.signal.aborted) {
+      if (note) { note.classList.remove('is-error'); note.textContent = 'Stopped by you. The reply on screen is kept.'; }
+    } else {
+      const emsg = e.message || 'Regenerate failed';
+      if (note) { note.classList.add('is-error'); note.textContent = 'Request failed: ' + emsg; }
+      showToast(emsg, true);
+    }
+  } finally {
+    CW.chatBusy = false;
+    CW.chatAbort = null;
+    if (sendBtn) sendBtn.disabled = false;
+    if (stopBtn) stopBtn.hidden = true;
+    msg.hidden = false;
+  }
 }
 
 function appendJoinMarker(text) {
@@ -3288,6 +3737,7 @@ function histApplySelect(id, value, fallback) {
 
 function startNewChat() {
   if (state.busy) return;
+  cancelEditMode('chat', false);
   state.chatId = null;
   state.chatPin = null;
   state.chatVotes = {};
@@ -3307,6 +3757,7 @@ function startNewChat() {
   const recent = $('#chat-recent');
   if (recent) recent.value = '';
   renderChatHist();
+  refreshBranchRestore('chat');
   setChatStatus('Ready. New chat.', '');
   updateChatModelNote();
 }
@@ -3330,6 +3781,7 @@ async function loadChatList() {
 
 async function loadChatHistory(chatId) {
   if (!chatId) return;
+  cancelEditMode('chat', false);
   try {
     const data = await fetchJson('/api/chat/history?chat_id=' + encodeURIComponent(chatId));
     const msgs = Array.isArray(data.messages) ? data.messages : [];
@@ -3350,14 +3802,18 @@ async function loadChatHistory(chatId) {
     let lastModelReq = null;
     for (const m of msgs) {
       if (m.role === 'user') {
-        appendUserMessage(m.content || '', { messageId: m.message_id });
-        state.history.push({ role: 'user', content: m.content || '' });
+        const umsg = appendUserMessage(m.content || '', { messageId: m.message_id, edited: !!m.edited, tab: 'chat' });
+        const uent = { role: 'user', content: m.content || '' };
+        state.history.push(uent);
+        umsg._histRef = uent;
         if (m.model_requested) lastModelReq = m.model_requested;
       } else if (m.role === 'join') {
         appendJoinMarker(m.content || 'Model switched. Continued from the text above.');
       } else if (m.role === 'assistant') {
-        appendAssistantMessage(m, { vote: m.vote || state.chatVotes[m.message_id] || null });
-        state.history.push({ role: 'assistant', content: m.reply || m.content || '' });
+        const amsg = appendAssistantMessage(m, { vote: m.vote || state.chatVotes[m.message_id] || null });
+        const aent = { role: 'assistant', content: m.reply || m.content || '' };
+        state.history.push(aent);
+        if (amsg) amsg._histRef = aent;
       }
     }
     const prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {};
@@ -3386,6 +3842,7 @@ async function loadChatHistory(chatId) {
     updateChatModelNote();
     renderChatHist();
     scrollChat();
+    refreshBranchRestore('chat');
   } catch (e) {
     showToast(e.message || 'Could not load chat history', true);
   }
@@ -4023,10 +4480,13 @@ function finalizeChatResult(res, s) {
   if (res.chat_id) state.chatId = res.chat_id;
   if (res.auto_pin !== undefined) state.chatPin = res.auto_pin;
   clearPickedSkills('chat');
-  appendAssistantMessage(res);
+  if (s && s.userMsg && res.user_message_id) assignUserMessageId(s.userMsg, res.user_message_id);
+  const amsg = appendAssistantMessage(res, { vote: res.vote || null });
+  const aent = { role: 'assistant', content: res.reply || '' };
+  state.history.push(aent);
+  if (amsg) amsg._histRef = aent;
   if (res.paused) showLimitPause('chat', res); else clearLimitPause('chat');
   loadAgentRun();
-  state.history.push({ role: 'assistant', content: res.reply || '' });
   const used = res.tool_calls && res.tool_calls.length ? `${res.tool_calls.length} tool call${res.tool_calls.length === 1 ? '' : 's'}` : 'no tool calls';
   const route = res.route_reason ? ` · ${res.route_reason}` : '';
   const projSel2 = $('#chat-project');
@@ -4039,6 +4499,7 @@ function finalizeChatResult(res, s) {
   loadChatList();
   loadVoteSummary();
   loadStatus(true);
+  refreshBranchRestore('chat');
 }
 
 async function runChatStream(payload, opts = {}) {
@@ -4052,8 +4513,11 @@ async function runChatStream(payload, opts = {}) {
   s.donePromise = new Promise((resolve) => { resolveDone = resolve; });
   state.chatStream = s;
   if (opts.appendUser) {
-    appendUserMessage(payload.message);
-    state.history.push({ role: 'user', content: payload.message });
+    const umsg = appendUserMessage(payload.message, { edited: !!opts.edited, tab: 'chat' });
+    const uent = { role: 'user', content: payload.message };
+    state.history.push(uent);
+    umsg._histRef = uent;
+    s.userMsg = umsg;
   }
   const msg = appendStreamingMessage(opts.displayPrefix || '');
   s.msg = msg;
@@ -4206,16 +4670,36 @@ async function handleChatModelChange(newVal, sel) {
 
 async function sendChat(message, toolOverride) {
   if (state.busy) { showToast('A reply is already running. Press Stop to stop it first.', true); return; }
+  const edit = (CHAT_EDIT && CHAT_EDIT.tab === 'chat') ? CHAT_EDIT : null;
   const text = String(message || '').trim();
   if (!text) { emptySendPrompt($('#chat-input')); return; }
-  if (handleLeadingCommand('chat', text)) return;
+  if (!edit) {
+    if (handleLeadingCommand('chat', text)) return;
+  }
   cmdClose('chat');
   const model = $('#chat-model').value || 'auto';
   const mode = ($('#chat-mode') || {}).value || 'auto';
   const toolSel = toolOverride || $('#chat-tool').value;
   const reasoning = ($('#chat-reasoning') || {}).value || 'auto';
   const projectId = ($('#chat-project') || {}).value || '';
-  const prior = state.history.slice(-8);
+  let prior;
+  let editOf = '';
+  if (edit) {
+    if (edit.chatId && state.chatId && edit.chatId !== state.chatId) {
+      cancelEditMode('chat');
+      showToast('This message belongs to another chat. Open that chat to edit it.', true);
+      return;
+    }
+    const after = editFollowingMessages(edit.msg);
+    if (after.length && !window.confirm(editConfirmText(after))) return;
+    editOf = edit.messageId;
+    truncateHistoryFrom('chat', edit.msg);
+    prior = state.history.slice(-8);
+    removeThreadFrom(edit.msg);
+    cancelEditMode('chat', false);
+  } else {
+    prior = state.history.slice(-8);
+  }
   state.busy = true;
   state.chatHandoff = false;
   $('#chat-send').disabled = true;
@@ -4227,12 +4711,13 @@ async function sendChat(message, toolOverride) {
   const payload = { message: text, model, mode, tool: toolSel, reasoning, project_id: projectId,
     history: prior, acceptance, subagent: ($('#chat-agent') || {}).value || '',
     skills: pickedSkills('chat').slice(), turn_id: newTurnId() };
+  if (editOf) payload.edit_message_id = editOf;
   const limEl = $('#chat-token-limit');
   if (limEl) payload.token_limit = String(limEl.value || '').trim() === '' ? '' : Number(String(limEl.value).trim());
   if (state.chatId) payload.chat_id = state.chatId;
   state.chatLastText = text;
   try {
-    await runChatStream(payload, { appendUser: true, priorHistory: prior, displayPrefix: '' });
+    await runChatStream(payload, { appendUser: true, edited: !!editOf, priorHistory: prior, displayPrefix: '' });
   } finally {
     if (!state.chatHandoff && !(state.chatStream && state.chatStream.switching)) finishChatTurn();
   }
@@ -8254,7 +8739,18 @@ function bindEvents() {
     ev.preventDefault();
     sendChat($('#chat-input').value);
   });
+  const chatEditCancel = document.getElementById('chat-edit-cancel');
+  if (chatEditCancel) chatEditCancel.addEventListener('click', () => cancelEditMode('chat'));
+  const cwEditCancel = document.getElementById('cw-edit-cancel');
+  if (cwEditCancel) cwEditCancel.addEventListener('click', () => cancelEditMode('coding'));
+  const chatBranchBtn = document.getElementById('chat-branch-restore');
+  if (chatBranchBtn) chatBranchBtn.addEventListener('click', () => restoreLatestBranch('chat'));
+  const cwBranchBtn = cwEl('cw-branch-restore');
+  if (cwBranchBtn) cwBranchBtn.addEventListener('click', () => restoreLatestBranch('coding'));
   $('#chat-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && CHAT_EDIT && CHAT_EDIT.tab === 'chat') {
+      ev.preventDefault(); ev.stopPropagation(); cancelEditMode('chat'); return;
+    }
     if (cmdKeyDown('chat', ev)) return;
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
@@ -9964,6 +10460,7 @@ function renderCwHist() {
 
 async function cwLoadCodingChat(chatId) {
   if (!CW.current) { cwResetCodingChatBox(); cwRenderContextDetails(); return; }
+  cancelEditMode('coding', false);
   const box = cwEl('cw-chat-messages');
   try {
     let url = '/api/coding/chat/history?id=' + encodeURIComponent(CW.current.id);
@@ -9979,12 +10476,16 @@ async function cwLoadCodingChat(chatId) {
     let lastModelReq = null;
     for (const m of (data.messages || [])) {
       if (m.role === 'user') {
-        appendUserMessage(m.content || '', { box, messageId: m.message_id });
-        CW.chatHistory.push({ role: 'user', content: m.content || '' });
+        const umsg = appendUserMessage(m.content || '', { box, messageId: m.message_id, edited: !!m.edited, tab: 'coding' });
+        const uent = { role: 'user', content: m.content || '' };
+        CW.chatHistory.push(uent);
+        umsg._histRef = uent;
         if (m.model_requested) lastModelReq = m.model_requested;
       } else if (m.role === 'assistant') {
-        appendAssistantMessage(m, { box, ctx, vote: m.vote || CW.chatVotes[m.message_id] || null });
-        CW.chatHistory.push({ role: 'assistant', content: m.reply || m.content || '' });
+        const amsg = appendAssistantMessage(m, { box, ctx, vote: m.vote || CW.chatVotes[m.message_id] || null });
+        const aent = { role: 'assistant', content: m.reply || m.content || '' };
+        CW.chatHistory.push(aent);
+        if (amsg) amsg._histRef = aent;
         if (m.context) CW.chatLastContext = m.context;
       }
     }
@@ -10012,6 +10513,7 @@ async function cwLoadCodingChat(chatId) {
       note.classList.remove('is-error');
       note.textContent = 'Restored chat · ' + data.messages.length + ' message' + (data.messages.length === 1 ? '' : 's');
     }
+    refreshBranchRestore('coding');
   } catch (e) {
     cwResetCodingChatBox();
     const note = cwEl('cw-chat-note');
@@ -10020,6 +10522,7 @@ async function cwLoadCodingChat(chatId) {
 }
 function cwNewCodingChat() {
   if (CW.chatBusy) return;
+  cancelEditMode('coding', false);
   CW.chatId = null;
   CW.chatPin = null;
   CW.chatVotes = {};
@@ -10027,6 +10530,7 @@ function cwNewCodingChat() {
   CW.chatLastContext = null;
   cwResetCodingChatBox();
   cwRenderContextDetails();
+  refreshBranchRestore('coding');
   const defs = CW.chatPickDefaults || {};
   const sel = cwEl('cw-chat-model');
   if (sel) {
@@ -10143,10 +10647,13 @@ async function cwSendCodingChat() {
     showToast('Press New project or Open folder first.', true);
     return;
   }
+  const edit = (CHAT_EDIT && CHAT_EDIT.tab === 'coding') ? CHAT_EDIT : null;
   const input = cwEl('cw-chat-input');
   const text = String(input ? input.value : '').trim();
   if (!text) { emptySendPrompt(input); return; }
-  if (handleLeadingCommand('coding', text)) return;
+  if (!edit) {
+    if (handleLeadingCommand('coding', text)) return;
+  }
   cmdClose('coding');
   const model = (cwEl('cw-chat-model') || {}).value || 'bubba-4b-coding';
   const tool = (cwEl('cw-chat-tool') || {}).value || 'auto';
@@ -10157,7 +10664,24 @@ async function cwSendCodingChat() {
   const useContext = !CW.chatContextDismissed;
   const openFile = useContext && tab ? tab.path : null;
   const selection = useContext && sel ? { startLine: sel.startLine, endLine: sel.endLine, text: sel.text } : null;
-  const prior = CW.chatHistory.slice(-20);
+  let prior;
+  let editOf = '';
+  if (edit) {
+    if (edit.chatId && CW.chatId && edit.chatId !== CW.chatId) {
+      cancelEditMode('coding');
+      showToast('This message belongs to another chat. Open that chat to edit it.', true);
+      return;
+    }
+    const after = editFollowingMessages(edit.msg);
+    if (after.length && !window.confirm(editConfirmText(after))) return;
+    editOf = edit.messageId;
+    truncateHistoryFrom('coding', edit.msg);
+    prior = CW.chatHistory.slice(-20);
+    removeThreadFrom(edit.msg);
+    cancelEditMode('coding', false);
+  } else {
+    prior = CW.chatHistory.slice(-20);
+  }
   const ctx = cwChatCtx();
   const box = cwEl('cw-chat-messages');
   const sendBtn = cwEl('cw-chat-send');
@@ -10167,8 +10691,10 @@ async function cwSendCodingChat() {
   if (input) input.value = '';
   if (sendBtn) sendBtn.disabled = true;
   if (stopBtn) stopBtn.hidden = false;
-  appendUserMessage(text, { box });
-  CW.chatHistory.push({ role: 'user', content: text });
+  const umsg = appendUserMessage(text, { box, edited: !!editOf, tab: 'coding' });
+  const uent = { role: 'user', content: text };
+  CW.chatHistory.push(uent);
+  umsg._histRef = uent;
   const typing = appendTyping({ box, id: 'cw-typing-msg' });
   if (note) { note.textContent = 'Bubba is working...'; note.classList.remove('is-error'); }
   const ctrl = new AbortController();
@@ -10187,6 +10713,7 @@ async function cwSendCodingChat() {
                       skills: pickedSkills('coding').slice(), turn_id: turnId };
     const cwLimEl = cwEl('cw-chat-token-limit');
     if (cwLimEl) payload.token_limit = String(cwLimEl.value || '').trim() === '' ? '' : Number(String(cwLimEl.value).trim());
+    if (editOf) payload.edit_message_id = editOf;
     if (CW.chatId) payload.chat_id = CW.chatId;
     CW.chatLastText = text;
     const res = await fetchJson('/api/coding/chat', {
@@ -10198,11 +10725,14 @@ async function cwSendCodingChat() {
     if (res.chat_id) CW.chatId = res.chat_id;
     if (res.auto_pin !== undefined) CW.chatPin = res.auto_pin;
     if (res.context) CW.chatLastContext = res.context;
+    if (res.user_message_id) assignUserMessageId(umsg, res.user_message_id);
     clearPickedSkills('coding');
-    appendAssistantMessage(res, { box, ctx });
+    const amsg = appendAssistantMessage(res, { box, ctx });
+    const aent = { role: 'assistant', content: res.reply || '' };
+    CW.chatHistory.push(aent);
+    if (amsg) amsg._histRef = aent;
     if (res.paused) showLimitPause('coding', res); else clearLimitPause('coding');
     loadAgentRun();
-    CW.chatHistory.push({ role: 'assistant', content: res.reply || '' });
     cwRenderContextDetails();
     if (note) {
       note.classList.remove('is-error');
@@ -10219,6 +10749,7 @@ async function cwSendCodingChat() {
       await cwLoadChanges();
     }
     loadCwHist(false);
+    refreshBranchRestore('coding');
   } catch (e) {
     clearTimeout(timer);
     typing.remove();
@@ -10711,6 +11242,9 @@ function initCoding() {
   });
   cwEl('cw-chat-form').addEventListener('submit', (ev) => { ev.preventDefault(); cwSendCodingChat(); });
   cwEl('cw-chat-input').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && CHAT_EDIT && CHAT_EDIT.tab === 'coding') {
+      ev.preventDefault(); ev.stopPropagation(); cancelEditMode('coding'); return;
+    }
     if (cmdKeyDown('coding', ev)) return;
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); cwSendCodingChat(); }
   });
@@ -13119,13 +13653,13 @@ async function orchestrateGoal(tab) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
     if (isChat) {
-      appendUserMessage(goal);
+      appendUserMessage(goal, { editable: false });
       if (input) input.value = '';
       if (res.chat_id) state.chatId = res.chat_id;
       appendDelegationRows($('#chat-messages'), res);
       loadChatList();
     } else {
-      appendUserMessage(goal, { box: cwEl('cw-chat-messages') });
+      appendUserMessage(goal, { box: cwEl('cw-chat-messages'), editable: false });
       if (input) input.value = '';
       appendDelegationRows(cwEl('cw-chat-messages'), res);
     }

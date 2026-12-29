@@ -4813,6 +4813,231 @@ class WebsiteService:
             with open(self._chat_path(chat_id), "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
+    # ---------- Pass 142f: edit and resend, reply versions, saved branches ----------
+
+    def _chat_branch_dir(self, tab, pid=None):
+        if tab == "coding":
+            base = self.data_dir / "coding" / "chat" / "branches"
+            return base / pid if pid else base
+        return self.chat_dir / "branches"
+
+    def _write_chat_records_locked(self, path, records):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + f".tmp-{os.getpid()}-{secrets.token_hex(3)}")
+        with open(tmp, "w", encoding="utf-8") as f:
+            for rec in records:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        os.replace(str(tmp), str(path))
+
+    def _save_chat_branch_locked(self, records, tab, chat_id, pid=None):
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        bid = f"{chat_id}.{stamp}.{secrets.token_hex(3)}"
+        target = self._chat_branch_dir(tab, pid)
+        target.mkdir(parents=True, exist_ok=True)
+        path = target / (bid + ".jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            for rec in records:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return bid
+
+    def _edit_chat_records(self, tab, chat_id, message_id, pid=None):
+        """Drop the edit-point message and everything after it from the live thread.
+
+        The full old chat branch is saved first as a branch file on disk so an
+        edit by mistake can be restored from history.
+        """
+        with self._chat_lock:
+            if tab == "coding":
+                all_recs = self._read_coding_chat_records(pid)
+                scoped = [r for r in all_recs if r.get("chat_id") == chat_id]
+            else:
+                all_recs = self._read_chat_records(chat_id)
+                scoped = list(all_recs)
+            target = None
+            for i, r in enumerate(scoped):
+                if (r.get("type") == "message" and r.get("role") == "user"
+                        and r.get("message_id") == message_id):
+                    target = i
+                    break
+            if target is None:
+                raise ValueError("The message to edit was not found in this chat.")
+            branch_id = self._save_chat_branch_locked(scoped, tab, chat_id, pid)
+            kept = []
+            for i, r in enumerate(scoped):
+                if i < target or r.get("type") not in ("message", "join"):
+                    kept.append(r)
+            if tab == "coding":
+                others = [r for r in all_recs if r.get("chat_id") != chat_id]
+                new_recs = others + kept
+                path = self._coding_chat_path(pid, chat_id)
+            else:
+                new_recs = kept
+                path = self._chat_path(chat_id)
+            self._write_chat_records_locked(path, new_recs)
+        self.log(f"chat edit tab={tab} chat={chat_id} message={message_id} branch={branch_id}")
+        return branch_id
+
+    def _chat_regenerate_context(self, recs, chat_id, assistant_message_id, coding=False):
+        """Find the prompt and history behind one reply so a new version can replace it."""
+        scoped = [r for r in recs if (not coding or r.get("chat_id") == chat_id)]
+        msgs = [r for r in scoped if r.get("type") == "message"]
+        idx = next((i for i, r in enumerate(msgs)
+                    if r.get("role") == "assistant" and r.get("message_id") == assistant_message_id), None)
+        if idx is None:
+            raise ValueError("The reply to regenerate was not found in this chat.")
+        target = msgs[idx]
+        uidx = None
+        for j in range(idx - 1, -1, -1):
+            if msgs[j].get("role") == "user":
+                uidx = j
+                break
+        if uidx is None:
+            raise ValueError("No user message was found before that reply.")
+        user_rec = msgs[uidx]
+        history = []
+        group_best = {}
+        for r in msgs[:uidx]:
+            if r.get("role") == "user":
+                history.append({"role": "user", "content": clip(str(r.get("content") or "").strip(), 4000)})
+            elif r.get("role") == "assistant":
+                key = r.get("reply_group") or r.get("message_id")
+                content = clip(str(r.get("reply") or "").strip(), 4000)
+                if key in group_best:
+                    group_best[key]["content"] = content
+                else:
+                    obj = {"role": "assistant", "content": content}
+                    group_best[key] = obj
+                    history.append(obj)
+        group = target.get("reply_group") or target.get("message_id")
+        existing = [r for r in msgs if r.get("role") == "assistant"
+                    and (r.get("reply_group") or r.get("message_id")) == group]
+        next_index = max([int(r.get("version_index") or 1) for r in existing] or [1]) + 1
+        return {"message": str(user_rec.get("content") or ""), "history": history,
+                "user_message_id": user_rec.get("message_id"), "reply_group": group,
+                "version_index": next_index}
+
+    def _history_messages(self, recs, active, coding=False):
+        """Turn saved records into history items; assistant versions stay one item."""
+        messages = []
+        groups = {}
+        for rec in recs:
+            if rec.get("type") == "join":
+                messages.append({"role": "join", "content": rec.get("content") or "Model switched.",
+                                 "from_model": rec.get("from_model") or "",
+                                 "to_model": rec.get("to_model") or "",
+                                 "created": rec.get("created")})
+                continue
+            if rec.get("type") != "message":
+                continue
+            if rec.get("role") == "user":
+                messages.append({"role": "user", "content": rec.get("content") or "",
+                                 "message_id": rec.get("message_id"), "created": rec.get("created"),
+                                 "model_requested": rec.get("model_requested"),
+                                 "tool_requested": rec.get("tool_requested"),
+                                 "edited": bool(rec.get("edited")),
+                                 "edit_of": rec.get("edit_of") or ""})
+            elif rec.get("role") == "assistant":
+                ver = dict(rec)
+                ver["role"] = "assistant"
+                if coding:
+                    ver["tab"] = "coding"
+                ver["content"] = rec.get("reply") or ""
+                ver["vote"] = active.get(str(rec.get("message_id")))
+                key = rec.get("reply_group") or rec.get("message_id") or ("asst-%d" % len(messages))
+                if key in groups:
+                    groups[key]["versions"].append(ver)
+                else:
+                    item = dict(ver)
+                    item["versions"] = [ver]
+                    item["reply_group"] = key
+                    groups[key] = item
+                    messages.append(item)
+        for key, item in groups.items():
+            versions = sorted(item["versions"],
+                              key=lambda v: (str(v.get("created") or ""), int(v.get("version_index") or 0)))
+            for vi, v in enumerate(versions):
+                v["version_index"] = vi + 1
+                v["reply_group"] = key
+            newest = versions[-1]
+            for k, v in newest.items():
+                if k != "versions":
+                    item[k] = v
+            item["versions"] = versions
+            item["reply_group"] = key
+            item["version_count"] = len(versions)
+            item["version_index"] = len(versions)
+        return messages
+
+    def list_chat_branches(self, tab="chat", chat_id=None, pid=None):
+        if tab not in ("chat", "coding"):
+            raise ValueError("tab must be chat or coding")
+        cid = self._check_chat_id(chat_id)
+        if tab == "coding":
+            if not isinstance(pid, str) or not pid.strip():
+                raise ValueError("project_id is required for coding branches")
+            pid = pid.strip()
+            self.coding.project_record(pid)
+        folder = self._chat_branch_dir(tab, pid if tab == "coding" else None)
+        out = []
+        if folder.is_dir():
+            prefix = cid + "."
+            for p in sorted(folder.glob("*.jsonl")):
+                if not p.name.startswith(prefix):
+                    continue
+                try:
+                    st = p.stat()
+                except Exception:
+                    continue
+                out.append({"branch_id": p.stem,
+                            "created": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+                            "size": st.st_size})
+        return {"ok": True, "tab": tab, "chat_id": cid, "branches": out}
+
+    def restore_chat_branch(self, body):
+        """Put a saved pre-edit chat branch back as the live chat."""
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        tab = body.get("tab") or "chat"
+        if tab not in ("chat", "coding"):
+            raise ValueError("tab must be chat or coding")
+        cid = self._check_chat_id(body.get("chat_id"))
+        bid = body.get("branch_id")
+        if not isinstance(bid, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,160}", bid.strip() or ""):
+            raise ValueError("branch_id is required")
+        bid = bid.strip()
+        if not bid.startswith(cid + "."):
+            raise ValueError("that saved branch does not belong to this chat")
+        pid = None
+        if tab == "coding":
+            pid = body.get("project_id")
+            if not isinstance(pid, str) or not pid.strip():
+                raise ValueError("project_id is required for a coding branch restore")
+            pid = pid.strip()
+            self.coding.project_record(pid)
+        path = self._chat_branch_dir(tab, pid) / (bid + ".jsonl")
+        if not path.is_file():
+            raise ValueError("saved branch not found")
+        branch_recs = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(rec, dict):
+                branch_recs.append(rec)
+        with self._chat_lock:
+            if tab == "coding":
+                all_recs = self._read_coding_chat_records(pid)
+                others = [r for r in all_recs if r.get("chat_id") != cid]
+                self._write_chat_records_locked(self._coding_chat_path(pid, cid), others + branch_recs)
+            else:
+                self._write_chat_records_locked(self._chat_path(cid), branch_recs)
+        self.log(f"chat branch restore tab={tab} chat={cid} branch={bid}")
+        return {"ok": True, "tab": tab, "chat_id": cid, "branch_id": bid}
+
     def _chat_pin_from(self, recs):
         pin = None
         for rec in recs:
@@ -5328,27 +5553,7 @@ class WebsiteService:
                     and row.get("value") in ("good", "bad"):
                 active[str(row["message_id"])] = {"value": row.get("value"), "reason": row.get("reason") or "",
                                                    "comment": row.get("comment") or "", "vote_id": row.get("vote_id")}
-        messages = []
-        for rec in recs:
-            if rec.get("type") == "join":
-                messages.append({"role": "join", "content": rec.get("content") or "Model switched.",
-                                 "from_model": rec.get("from_model") or "",
-                                 "to_model": rec.get("to_model") or "",
-                                 "created": rec.get("created")})
-                continue
-            if rec.get("type") != "message":
-                continue
-            if rec.get("role") == "user":
-                messages.append({"role": "user", "content": rec.get("content") or "",
-                                 "message_id": rec.get("message_id"), "created": rec.get("created"),
-                                 "model_requested": rec.get("model_requested"),
-                                 "tool_requested": rec.get("tool_requested")})
-            elif rec.get("role") == "assistant":
-                item = dict(rec)
-                item["role"] = "assistant"
-                item["content"] = rec.get("reply") or ""
-                item["vote"] = active.get(str(rec.get("message_id")))
-                messages.append(item)
+        messages = self._history_messages(recs, active)
         first_user = next((m for m in messages if m.get("role") == "user"), None)
         title = clip(str((first_user or {}).get("content") or "New chat").replace("\n", " ").strip(), 60)
         custom_title = self._chat_title_from(recs)
@@ -5577,12 +5782,28 @@ class WebsiteService:
     def _chat_impl(self, body, usage_source=None, usage_agent="", control=None, on_event=None):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
-        message = body.get("message")
+        chat_id = self._check_chat_id(body.get("chat_id"), required=False)
+        regenerate_of = body.get("regenerate_of")
+        edit_message_id = body.get("edit_message_id")
+        regen_ctx = None
+        if regenerate_of:
+            if not chat_id:
+                raise ValueError("chat_id is required to regenerate a reply")
+            regen_ctx = self._chat_regenerate_context(self._read_chat_records(chat_id), None,
+                                                      str(regenerate_of))
+            message = regen_ctx["message"]
+        else:
+            message = body.get("message")
         if not isinstance(message, str) or not message.strip():
             raise ValueError("message is required")
         message = message.strip()
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
+        if not chat_id:
+            chat_id = self._new_chat_id()
+        edit_branch_id = ""
+        if edit_message_id:
+            edit_branch_id = self._edit_chat_records("chat", chat_id, str(edit_message_id), None)
         usage_source = usage_source or "Chat"
         usage_agent = usage_agent or ""
         subagent, agent_note = self._pick_subagent(body.get("subagent"))
@@ -5590,7 +5811,6 @@ class WebsiteService:
             if usage_source == "Chat":
                 usage_source = "Sub-agents"
             usage_agent = subagent["name"]
-        chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
         model_in = subagent["model"] if subagent else body.get("model")
         model_requested = str(model_in).strip() if model_in not in (None, "") else self.chat_models[0]
         ui_model_requested = model_requested
@@ -5649,6 +5869,9 @@ class WebsiteService:
                     history.append({"role": role, "content": clip(content.strip(), 4000)})
                     history_count += 1
         history = history[-self.max_history:] if self.max_history > 0 else []
+        if regen_ctx is not None:
+            history = list(regen_ctx["history"])
+            history = history[-self.max_history:] if self.max_history > 0 else []
 
         sel = self.select_tools(body, message)
         project_id = None
@@ -5824,12 +6047,19 @@ class WebsiteService:
                 "created": iso_now(), "from_model": join_from_model, "to_model": model_requested,
                 "content": (f"Model switched from {join_from_model or 'the old model'} to "
                             f"{model_requested}. Continued from the text above.")})
+        elif regen_ctx is not None:
+            user_message_id = regen_ctx.get("user_message_id") or user_message_id
         else:
-            self._append_chat_record(chat_id, {"type": "message", "role": "user", "message_id": user_message_id,
-                                               "created": iso_now(), "content": message,
-                                               "model_requested": ui_model_requested, "tool_requested": sel["requested"],
-                                               "project_id": linked_id, "thinking": bool(thinking),
-                                               "skills": [a["id"] for a in skill_attached]})
+            user_rec = {"type": "message", "role": "user", "message_id": user_message_id,
+                        "created": iso_now(), "content": message,
+                        "model_requested": ui_model_requested, "tool_requested": sel["requested"],
+                        "project_id": linked_id, "thinking": bool(thinking),
+                        "skills": [a["id"] for a in skill_attached]}
+            if edit_message_id:
+                user_rec["edited"] = True
+                user_rec["edit_of"] = str(edit_message_id)
+                user_rec["edit_branch_id"] = edit_branch_id
+            self._append_chat_record(chat_id, user_rec)
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []
@@ -6232,11 +6462,17 @@ class WebsiteService:
         elif fd_changes:
             changes = list(fd_changes)
         model_source = "endpoint" if model_choice["kind"] == "endpoint" else "local"
+        created_ts = now_str()
         out = {
             "ok": True, "reply": final_content or "", "model": route_model,
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
             "tools_banner": tools_banner, "tools_retry": tools_retried,
             "chat_id": chat_id, "user_message_id": user_message_id, "message_id": assistant_message_id,
+            "created": created_ts,
+            "edited": bool(edit_message_id), "edit_branch_id": edit_branch_id,
+            "regenerate": bool(regen_ctx),
+            "reply_group": (regen_ctx["reply_group"] if regen_ctx else assistant_message_id),
+            "version_index": (regen_ctx["version_index"] if regen_ctx else 1),
             "model_requested": ui_model_requested, "route_model": route_model,
             "route_reason": route_reason, "route_role": route_role, "route_pinned": route_pinned,
             "auto_fallback": auto_fallback, "auto_pin": self.chat_pin(chat_id),
@@ -6272,9 +6508,11 @@ class WebsiteService:
         }
         handoff = bool(stopped and control is not None and getattr(control, "handoff", False))
         if not handoff:
-            self._append_chat_record(chat_id, {
+            assistant_rec = {
             "type": "message", "role": "assistant", "message_id": assistant_message_id,
-            "created": now_str(), "reply": out["reply"], "model": route_model,
+            "created": created_ts, "reply": out["reply"], "model": route_model,
+            "reply_group": (regen_ctx["reply_group"] if regen_ctx else assistant_message_id),
+            "version_index": (regen_ctx["version_index"] if regen_ctx else 1),
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
             "model_requested": ui_model_requested, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback, "project_id": linked_id,
@@ -6295,7 +6533,11 @@ class WebsiteService:
             "elapsed_s": elapsed, "thinking": bool(thinking), "max_tokens": max_tokens,
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": out["finished"], "sampling": sampling, "reply_details": reply_details,
-        })
+        }
+            if regen_ctx is not None:
+                assistant_rec["reply_group"] = regen_ctx["reply_group"]
+                assistant_rec["version_index"] = regen_ctx["version_index"]
+            self._append_chat_record(chat_id, assistant_rec)
         self.log(f"chat chat={chat_id} model={route_model} requested={ui_model_requested} "
                  f"source={model_source} tool={tool_service_out or 'none'} "
                  f"tools_called={[e['name'] for e in tool_events]} rounds={len(rounds)} elapsed_s={elapsed}"
@@ -6415,21 +6657,8 @@ class WebsiteService:
                                                        "comment": row.get("comment") or "", "vote_id": row.get("vote_id")}
         messages = []
         if cid:
-            for rec in recs:
-                if rec.get("type") != "message" or rec.get("chat_id") != cid:
-                    continue
-                if rec.get("role") == "user":
-                    messages.append({"role": "user", "content": rec.get("content") or "",
-                                     "message_id": rec.get("message_id"), "created": rec.get("created"),
-                                     "model_requested": rec.get("model_requested"),
-                                     "tool_requested": rec.get("tool_requested")})
-                elif rec.get("role") == "assistant":
-                    item = dict(rec)
-                    item["role"] = "assistant"
-                    item["tab"] = "coding"
-                    item["content"] = rec.get("reply") or ""
-                    item["vote"] = active.get(str(rec.get("message_id")))
-                    messages.append(item)
+            scoped = [r for r in recs if r.get("chat_id") == cid]
+            messages = self._history_messages(scoped, active, coding=True)
         settings = (self._coding_settings_from(recs, cid) if cid else
                     {"acceptance": cw.DEFAULT_ACCEPTANCE_MODE, "thinking": cw.DEFAULT_THINKING_MODE})
         cmeta = self._chat_meta_from(recs, cid) if cid else {"pinned": False, "archived": False}
@@ -6538,13 +6767,28 @@ class WebsiteService:
             raise ValueError("project_id is required")
         pid = pid.strip()
         project_rec = self.coding.project_record(pid)
-        message = body.get("message")
+        chat_id = self._check_chat_id(body.get("chat_id"), required=False)
+        regenerate_of = body.get("regenerate_of")
+        edit_message_id = body.get("edit_message_id")
+        regen_ctx = None
+        if regenerate_of:
+            if not chat_id:
+                raise ValueError("chat_id is required to regenerate a reply")
+            regen_ctx = self._chat_regenerate_context(self._read_coding_chat_records(pid), chat_id,
+                                                      str(regenerate_of), coding=True)
+            message = regen_ctx["message"]
+        else:
+            message = body.get("message")
         if not isinstance(message, str) or not message.strip():
             raise ValueError("message is required")
         message = message.strip()
         if len(message) > self.max_message_chars:
             raise ValueError(f"message is too long (max {self.max_message_chars} chars)")
-        chat_id = self._check_chat_id(body.get("chat_id"), required=False) or self._new_chat_id()
+        if not chat_id:
+            chat_id = self._new_chat_id()
+        edit_branch_id = ""
+        if edit_message_id:
+            edit_branch_id = self._edit_chat_records("coding", chat_id, str(edit_message_id), pid)
         usage_source = "Missions" if str(chat_id).startswith("mission-") else "Coding"
         usage_agent = ""
         subagent, agent_note = self._pick_subagent(body.get("subagent"))
@@ -6600,6 +6844,9 @@ class WebsiteService:
                     history.append({"role": role, "content": clip(content.strip(), 4000)})
         hist_n = int(tier["historyMessages"])
         history = history[-hist_n:] if hist_n > 0 else history
+        if regen_ctx is not None:
+            history = list(regen_ctx["history"])
+            history = history[-hist_n:] if hist_n > 0 else history
 
         sel = self.select_tools(body, message)
         raw_tool = body.get("tool")
@@ -6749,11 +6996,19 @@ class WebsiteService:
         ts_tag = datetime.now().strftime("%Y%m%d-%H%M%S")
         user_message_id = f"cu-{ts_tag}-{secrets.token_hex(2)}"
         assistant_message_id = f"cm-{ts_tag}-{secrets.token_hex(3)}"
-        self._append_coding_chat_record(pid, {"type": "message", "role": "user", "chat_id": chat_id,
-                                              "message_id": user_message_id, "created": iso_now(),
-                                              "content": message, "model_requested": model_requested,
-                                              "tool_requested": sel["requested"], "project_id": pid,
-                                              "skills": [a["id"] for a in skill_attached]})
+        if regen_ctx is not None:
+            user_message_id = regen_ctx.get("user_message_id") or user_message_id
+        else:
+            user_rec = {"type": "message", "role": "user", "chat_id": chat_id,
+                        "message_id": user_message_id, "created": iso_now(),
+                        "content": message, "model_requested": model_requested,
+                        "tool_requested": sel["requested"], "project_id": pid,
+                        "skills": [a["id"] for a in skill_attached]}
+            if edit_message_id:
+                user_rec["edited"] = True
+                user_rec["edit_of"] = str(edit_message_id)
+                user_rec["edit_branch_id"] = edit_branch_id
+            self._append_coding_chat_record(pid, user_rec)
         t0 = time.perf_counter()
         started_at = now_str()
         rounds = []
@@ -7227,14 +7482,20 @@ class WebsiteService:
                            "memoryWidth": int(tier["memoryWidth"]), "graphWidth": int(tier["graphWidth"]),
                            "graphHops": int(tier["graphHops"])}
         model_source = "endpoint" if model_choice["kind"] == "endpoint" else "local"
+        created_ts = now_str()
         out = {
             "ok": True, "reply": final_content or "", "model": route_model, "tab": "coding",
+            "created": created_ts,
             "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
             "reasoning": thinking_mode, "reasoning_note": thinking_note,
             "reasoning_requested": thinking_requested, "reasoning_true_top": reasoning_true_top,
             "reasoning_extras": reasoning_extras, "paused": bool(paused_info),
             "limit_pause": paused_info, "token_limit": limit, "resumed": resume_info,
             "project_id": pid, "chat_id": chat_id, "user_message_id": user_message_id,
+            "edited": bool(edit_message_id), "edit_branch_id": edit_branch_id,
+            "regenerate": bool(regen_ctx),
+            "reply_group": (regen_ctx["reply_group"] if regen_ctx else assistant_message_id),
+            "version_index": (regen_ctx["version_index"] if regen_ctx else 1),
             "message_id": assistant_message_id, "model_requested": ui_model_requested,
             "route_model": route_model, "route_reason": route_reason, "route_role": route_role,
             "route_pinned": route_pinned, "auto_fallback": auto_fallback,
@@ -7266,9 +7527,11 @@ class WebsiteService:
             "finished": now_str(), "sampling": {"temperature": 0, "seed": 42},
             "reply_details": reply_details,
         }
-        self._append_coding_chat_record(pid, {
+        assistant_rec = {
             "type": "message", "role": "assistant", "tab": "coding", "chat_id": chat_id, "project_id": pid,
-            "message_id": assistant_message_id, "created": now_str(), "reply": out["reply"],
+            "message_id": assistant_message_id, "created": created_ts, "reply": out["reply"],
+            "reply_group": (regen_ctx["reply_group"] if regen_ctx else assistant_message_id),
+            "version_index": (regen_ctx["version_index"] if regen_ctx else 1),
             "model": route_model, "model_source": model_source, "endpoint_name": model_choice.get("endpoint_name"),
             "reasoning": thinking_mode, "reasoning_note": thinking_note,
             "reasoning_requested": thinking_requested, "reasoning_true_top": reasoning_true_top,
@@ -7295,7 +7558,11 @@ class WebsiteService:
             "usage_total": usage_total, "session": session, "started": started_at,
             "finished": out["finished"], "sampling": {"temperature": 0, "seed": 42},
             "reply_details": reply_details,
-        })
+        }
+        if regen_ctx is not None:
+            assistant_rec["reply_group"] = regen_ctx["reply_group"]
+            assistant_rec["version_index"] = regen_ctx["version_index"]
+        self._append_coding_chat_record(pid, assistant_rec)
         self.log(f"coding chat project={pid} chat={chat_id} model={route_model} requested={ui_model_requested} "
                  f"acceptance={acceptance} thinking={thinking_mode}" + (" (fallback from bubba)" if thinking_fallback else "")
                  + f" tool={tool_service_out or ('file-only' if not tools_off else 'none')} "
@@ -8250,6 +8517,12 @@ def make_handler(service):
                     q = parse_qs(query)
                     wanted = (q.get("chat_id") or [None])[0]
                     self._send_json(200, service.get_chat(wanted), action="chat_history")
+                elif path == "/api/chat/branches":
+                    q = parse_qs(query)
+                    self._send_json(200, service.list_chat_branches(
+                        (q.get("tab") or ["chat"])[0] or "chat",
+                        (q.get("chat_id") or [None])[0],
+                        (q.get("project_id") or [None])[0]), action="chat_branches")
                 elif path == "/api/commands":
                     self._send_json(200, service.list_commands(), action="commands")
                 elif path == "/api/skills":
@@ -8818,6 +9091,9 @@ def make_handler(service):
                 elif path == "/api/chat/project":
                     action = "chat_project"
                     self._send_json(200, service.set_chat_project(body), action=action)
+                elif path == "/api/chat/branch/restore":
+                    action = "chat_branch_restore"
+                    self._send_json(200, service.restore_chat_branch(body), action=action)
                 elif path == "/api/endpoints":
                     action = "endpoints_save"
                     self._send_json(200, service.save_endpoint(body), action=action)

@@ -96,6 +96,7 @@ DOC_TEST_COUNTS = {
     "stop_tool_cancel_test.py": (6, 6),
     "launcher_check.py": (35, 35), "first_start_test.py": (25, 25),
     "banned_names_scan_test.py": (1, 1), "pass142e_test.py": (24, 24),
+    "pass142f_test.py": (19, 19),
 }
 
 
