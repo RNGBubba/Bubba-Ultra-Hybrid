@@ -1707,3 +1707,14 @@ Date: 2026-12-29. Start HEAD `15668c8`. Backup `pre-142l-gate-3` PASS. No model 
 - **Root data folders ignored:** `.gitignore` now has `/temp/` and `/python-packages/` on lines 6 and 7; `git check-ignore` proves both match.
 - **Personal-path sweep:** every tracked text file was scanned for personal drive paths and the machine name. Real personal paths were cleaned from tracked `GamePlan` reports and audit files; 0 machine-name hits remain. Generic test fixtures and placeholders stay and are listed in the report.
 - **Checks:** vault PASS (67 notes, 616 public files, 1,879 log refs, 0 missing), banned names 1/1, no-hardcoded 4/4, notices 16/16, theme 39/39, theme v2 44/44. README 77 lines, `GamePlan\README.md` 80 lines. Stack left clean on all six ports.
+
+## 53. Release gate 4 fixes (pass 142m, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Start HEAD `6de7461`. Backup `pre-142m-gate-4` PASS. No model load, no GPU work, no push. Report: `GamePlan\142m-gate-4-fixes.md`.
+
+- **Machine name in shipped report and scanner:** `GamePlan\142l-gate-3-fixes.md` lines 21 and 25 now say `the PC's machine name`. `scripts\banned_names_scan_test.py` builds the machine name at run time and fails on it in lines and tracked paths; scratch copy failed 0/1, real tree passed 1/1.
+- **GamePlan README row repair:** the joined 142k and 142l rows are split; the old drive-letter wording now says `on the project drive`; rows 142c+142d and 142g+142h merged; new 142m row added; file is 80 lines and six sections.
+- **Model licence wording:** `MODEL-LICENCES.md` line 8 names the 8 shipped `.gguf` files with sizes and licences and says any other locally added `.gguf` is not part of the download or the licence list. The local test file `models\qwen2.5-0.5b-instruct-q4_k_m.gguf` (491,400,032 bytes) stays untracked and undeleted.
+- **Test side effect fixed:** `scripts\no_hardcoded_pc_test.py` check 4 and `scripts\launcher_check.py` now use a temporary copy of `freedive.json` with temp data folders, so their bridge shutdown cannot stop the real FreeDive service on 8090. Both ran with the real stack up; 8090 answered 200 before and after with no restart. `launcher_check.py` 35/35, no-hardcoded 4/4.
+- **Line refs:** `GamePlan\134b-recheck-fixes.md` scanner line refs re-pointed after the scanner edit.
+- **Checks:** vault PASS (67 notes, 619 public files, 1,879 log refs, 0 missing), banned names 1/1, no-hardcoded 4/4, launcher 35/35, notices 16/16, theme 39/39, theme v2 44/44, pass142g 31/31, pass142h 30/30. Stack up on all six ports.

@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmark_service as bm  # noqa: E402
 import bubba_paths as bp  # noqa: E402
 import finetune_service as ft  # noqa: E402
+import freedive_bridge as fb  # noqa: E402
 import start_bubba as sb  # noqa: E402
 import stop_bubba as stopper  # noqa: E402
 import website_service as web  # noqa: E402
@@ -300,11 +301,38 @@ def main():
         cfg["service"]["request_log"] = str(TEST_DIR / "requests.jsonl")
         cfg_path = TEST_DIR / "website.json"
         cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        # Pass 142m: FreediveBridge reads its service and shots folders from
+        # freedive.json relative to ROOT, so a shutdown would stop the live
+        # FreeDive service on 8090. Give the test an isolated temp copy of that
+        # config (every data folder under TEST_DIR) for both the child website
+        # and the in-process WebsiteService below.
+        fd_iso_dir = TEST_DIR / "freedive-iso"
+        fd_cfg = json.loads((ROOT / "config" / "freedive.json").read_text(encoding="utf-8"))
+        for key in ("dataDir", "homeDir", "cacheDir", "tempDir", "modelsDir", "shotsDir"):
+            fd_cfg[key] = str(fd_iso_dir / key)
+        fd_cfg_path = TEST_DIR / "freedive-iso.json"
+        fd_cfg_path.write_text(json.dumps(fd_cfg, indent=2), encoding="utf-8")
+        site_iso_dir = TEST_DIR / "site_iso"
+        site_iso_dir.mkdir(parents=True, exist_ok=True)
+        (site_iso_dir / "sitecustomize.py").write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str((ROOT / 'scripts').resolve())!r})\n"
+            "import freedive_bridge as fb\n"
+            "_orig_init = fb.FreediveBridge.__init__\n"
+            f"_CFG = {str(fd_cfg_path)!r}\n"
+            f"_DATA = {str(fd_iso_dir)!r}\n"
+            "def _init(self, root, data_dir, log=None, config_path=None):\n"
+            "    _orig_init(self, root, _DATA, log=log, config_path=_CFG)\n"
+            "fb.FreediveBridge.__init__ = _init\n",
+            encoding="utf-8")
         website_script = str((ROOT / web_entry[1]).resolve())
         web_log = TEST_DIR / "website-stdout.log"
+        child_env = dict(os.environ)
+        child_env["PYTHONPATH"] = str(site_iso_dir) + (
+            os.pathsep + child_env["PYTHONPATH"] if child_env.get("PYTHONPATH") else "")
         logf = open(web_log, "ab")
         proc = subprocess.Popen([sys.executable, "-B", website_script, "--config", str(cfg_path)],
-                                cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT)
+                                cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT, env=child_env)
         logf.close()
         client = Client(port)
         healthy = wait_for(lambda: client.req("GET", "/health", timeout=2)[0] == 200, timeout=15)
@@ -449,6 +477,13 @@ def main():
            {"rejected": race_rejected, "runs": race_runs})
 
         # 9. The real WebsiteService.shutdown() path cancels an active benchmark run.
+        # Pass 142m: isolate the FreediveBridge config so shutdown cannot reach 8090.
+        fd_iso_orig_init = fb.FreediveBridge.__init__
+
+        def _fd_iso_init(self, root, data_dir, log=None, config_path=None):
+            fd_iso_orig_init(self, root, fd_iso_dir, log=log, config_path=fd_cfg_path)
+
+        fb.FreediveBridge.__init__ = _fd_iso_init
         web_svc = web.WebsiteService(cfg_path, data_dir=str(TEST_DIR / "data_webstop"),
                                      log_file=str(TEST_DIR / "website-shutdown.log"),
                                      request_log=str(TEST_DIR / "requests-shutdown.jsonl"))
@@ -656,6 +691,7 @@ def main():
            and "Add Model" in _model_block,
            {"note": _model_block.strip()[:200]})
 
+        fb.FreediveBridge.__init__ = fd_iso_orig_init
         live_data_after = _live_snapshot()
         ck("live_website_data_untouched", live_data_after == live_data_before,
            {"before": len(live_data_before), "after": len(live_data_after)})
@@ -664,6 +700,8 @@ def main():
         res["traceback"] = traceback.format_exc()
         checks["no_exception"] = False
     finally:
+        if 'fd_iso_orig_init' in locals() and fb.FreediveBridge.__init__ is not fd_iso_orig_init:
+            fb.FreediveBridge.__init__ = fd_iso_orig_init
         if proc is not None and proc.poll() is None:
             try:
                 proc.kill()

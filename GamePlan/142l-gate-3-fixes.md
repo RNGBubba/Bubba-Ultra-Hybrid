@@ -18,11 +18,11 @@ Pass 142l-gate-3-fixes closes the three blockers in `GamePlan/Audit-release-gate
 
 ## Personal-path sweep (every tracked text file)
 
-Scanned all 2,641 tracked text files for `E:\`, `E:/`, `F:\`, `F:/`, `C:\Users`, `C:/Users` and the machine name `DESKTOP-LBVVUTU`. Initial raw scan had 137 files / 473 lines, including false positives (`CODE:\n` source escapes and `scheme://` URLs) and generic test fixtures. Real personal paths cleaned:
+Scanned all 2,641 tracked text files for `E:\`, `E:/`, `F:\`, `F:/`, `C:\Users`, `C:/Users` and the PC's machine name. Initial raw scan had 137 files / 473 lines, including false positives (`CODE:\n` source escapes and `scheme://` URLs) and generic test fixtures. Real personal paths cleaned:
 
 - Tracked `GamePlan/Audit-*.md` files now scanned by the fixed guard: `GamePlan/Audit-freedive-tests.md` lines 3, 29, 33, 61, 64, 67, 245 (FreeDive folder, local Python and Program Files inventory) and the `E:\\freedive-main` README references in `GamePlan/Audit-freedive-code.md` and `GamePlan/Audit-freedive-docs.md`. `GamePlan/Audit-100a-101-*.md` and `GamePlan/Audit-131c-recheck.md` had no personal paths.
 - Tracked `GamePlan` reports: 132 tracked report files plus `GamePlan/README.md` and the vault log were edited. Personal paths replaced with plain local wording or relative paths: project-root paths, the old archive file, local clone folders, local scratch folders, local Python and venv paths, local app and cache folders, the FreeDive source folder, and the local profile path in `GamePlan/130-release-dryrun-3.md:93`.
-- Result after cleanup: **0** personal `E:`/`F:` drive paths, **0** real `C:\Users` profile paths, **0** `DESKTOP-LBVVUTU` hits.
+- Result after cleanup: **0** personal `E:`/`F:` drive paths, **0** real `C:\Users` profile paths, **0** `the PC's machine name` hits.
 
 Lone drive-letter mentions with no slash (for example `E: 2 TB HDD` in historical notes) were outside the requested slash and `C:\Users` scan and stay as dated history. Remaining generic hits with a slash (kept and listed, not personal):
 

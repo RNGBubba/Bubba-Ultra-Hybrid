@@ -52,6 +52,10 @@ The project's own scripts, website and docs use the MIT License in `LICENSE`. A 
 - OpenSSL 3.0.16 in the embeddable Python runtime: Apache-2.0 licence text, attribution and section 4 duties added. Also added notices for SQLite, Expat, mpdecimal, liblzma, zlib; libffi and bzip2 were already in CPython `LICENSE.txt`; Tcl/Tk is not present.
 - Notices are checked by `scripts/notices_test.py` (every table entry has its licence text on disk; every shipped binary folder has a licence file).
 
+## Pass 142m: model file list made true (2026-12-29)
+
+`MODEL-LICENCES.md` line 8 now names the 8 shipped model files, each with its byte size and licence, and says plainly that any other `.gguf` a user or the developer adds to a local `models\` folder is not part of the download and is not in the licence list. A local test file on this PC is kept out of git and is not in the download set. Report: `GamePlan\142m-gate-4-fixes.md`.
+
 ## Open checks for the owner
 
 - Confirm the Qwen3-Embedding / Qwen3-Reranker attribution wording and the Ornith Qwen3.5 / Gemma 4 notices (see `MODEL-LICENCES.md`).

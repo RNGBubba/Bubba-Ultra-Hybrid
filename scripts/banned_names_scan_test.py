@@ -9,7 +9,9 @@ scanner never contains a banned literal itself. The scan is deliberately broad:
   * every tracked text file, vendor folders included;
   * every tracked file name and folder name;
   * the owner's real first name, checked by SHA-256 word hash (never written in
-    plain text), with camelCase and separator splitting on lines and paths.
+    plain text), with camelCase and separator splitting on lines and paths;
+  * the PC's machine name, joined from short pieces at run time (never written
+    in plain text), checked case-insensitively on lines and tracked paths.
 
 Only an explicit, short, line-level allowlist may pass: three licence notice
 lines that legally must name a copyright party. Each entry matches the SHA-256
@@ -47,6 +49,10 @@ BRAND_RE = re.compile(
     "|".join(re.escape(w) for w in sorted(BRAND_WORDS, key=len, reverse=True)),
     re.I,
 )
+# Machine name is joined from short pieces at run time (no plain literal here).
+_MACHINE_PARTS = ("DESK", "TOP-LBVV", "UTU")
+MACHINE_NAME = "".join(_MACHINE_PARTS)
+MACHINE_RE = re.compile(re.escape(MACHINE_NAME), re.I)
 
 # Explicit line-level allowlist: (relative path, 1-based line, sha256 of the
 # whole trimmed line, reason). A line passes only when its full trimmed text matches.
@@ -123,6 +129,8 @@ def scan_text(rel, txt):
                 problems.append((rel, n, hit.group(0), line.strip()[:160]))
         if owner_hit(line):
             problems.append((rel, n, "owner-name", line.strip()[:100]))
+        if MACHINE_RE.search(line):
+            problems.append((rel, n, "machine-name", line.strip()[:100]))
     return problems, kept
 
 
@@ -133,6 +141,8 @@ def scan_path(rel):
         problems.append((rel, 0, hit.group(0), "tracked path name"))
     if owner_hit(rel):
         problems.append((rel, 0, "owner-name", "tracked path name"))
+    if MACHINE_RE.search(rel):
+        problems.append((rel, 0, "machine-name", "tracked path name"))
     return problems
 
 
@@ -150,6 +160,15 @@ def selftest():
             return False, c
     if not scan_path("src/" + probe.lower() + "_helper.py"):
         return False, "path probe"
+    machine_cases = ["host " + MACHINE_NAME, "prefix" + MACHINE_NAME.upper() + "_end"]
+    for c in machine_cases:
+        if not MACHINE_RE.search(c):
+            return False, "machine probe"
+    p_txt, _ = scan_text("probe.txt", "name " + MACHINE_NAME + "\n")
+    if not any(t == "machine-name" for _, _, t, _ in p_txt):
+        return False, "machine text probe"
+    if not any(t == "machine-name" for _, _, t, _ in scan_path("src/" + MACHINE_NAME.lower() + "/x.py")):
+        return False, "machine path probe"
     return True, "ok"
 
 
@@ -177,14 +196,14 @@ def main():
     lines.append(f"allowlisted exact lines: {len(kept_lines)} line(s) in {len({r for r, _, _, _ in kept_lines})} file(s)")
     for rel, n, reason, line in kept_lines:
         lines.append(f"  KEPT ({reason}) {rel}:{n}: {line}")
-    lines.append(f"self-test (case, identifier, path probes): {'PASS' if st_ok else 'FAIL ' + st_detail}")
+    lines.append(f"self-test (case, identifier, path, machine-name probes): {'PASS' if st_ok else 'FAIL ' + st_detail}")
     if problems:
         lines.append(f"FAIL: {len(problems)} hit(s)")
         for rel, n, token, line in problems:
             where = f"{rel}:{n}" if n else rel
             lines.append(f"  {where} [{token}] {line}")
     else:
-        lines.append("PASS: no banned names in tracked text, file/folder names, and no owner-name hash hit outside the licence allowlist")
+        lines.append("PASS: no banned names or machine name in tracked text and file/folder names, and no owner-name hash hit outside the licence allowlist")
     text = "\n".join(lines) + "\n"
     LOGS.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text, encoding="utf-8")

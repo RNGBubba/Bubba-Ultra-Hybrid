@@ -249,3 +249,7 @@ A fresh `git clone --no-hardlinks` with no models, logs, data, `config\setup.jso
 ## Pass 142l: release gate 3 fixes (2026-12-29)
 
 `temp/` and `python-packages/` are now gitignored at the project root, so a user who picks the project root as the data folder cannot commit them. The hard-coded PC guard test now scans tracked `GamePlan` audit and draft notes and skips only untracked ones. Personal drive paths in the vault log and tracked `GamePlan` reports were replaced with plain local wording; generic test examples stay. Report: `GamePlan\142l-gate-3-fixes.md`.
+
+## Pass 142m: release gate 4 fixes (2026-12-29)
+
+The machine name was removed from the tracked pass 142l report and the banned names scan now fails when any tracked text or path holds it. `GamePlan\README.md` stayed at 80 lines with the joined row split and older rows merged. `MODEL-LICENCES.md` line 8 now lists the 8 shipped model files with sizes and licences and says a locally added `.gguf` file is not in the download or licence list; the local test model on this PC was kept and stays untracked. `scripts\no_hardcoded_pc_test.py` and `scripts\launcher_check.py` now run their FreeDive bridge against a temporary config copy, so they no longer stop the live FreeDive service on 8090. Report: `GamePlan\142m-gate-4-fixes.md`. See [[Fresh Project - Stack]].

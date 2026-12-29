@@ -9,12 +9,12 @@ Scope: fix the 1 blocker and 6 minors in `GamePlan/Audit-LOOP2-recheck.md` (read
 **What was wrong.** At pass 134 HEAD `scripts/banned_names_scan_test.py` failed with 3 hits (this report was not written yet; the hits were the old claim line in the pass-134 report and the scanner's own two literal patterns). The old scan was case-sensitive on most files, used word boundaries only, and never checked file or folder names. It also scanned 2,537 text files, not the 2,535 it claimed. Real occurrences were still present in vendor runtime text, provider module file names, a test fake class name, and vault links.
 
 **What changed.**
-- `scripts/banned_names_scan_test.py` was rewritten. The banned words are built at run time from short pieces (`:46` `BRAND_RE`), so the scanner has no banned literal of its own. The scan is case-insensitive and matches anywhere in a line, including inside identifiers, environment variables, dotted names, hyphen and underscore forms, URLs and file paths (`:111` `scan_text`). It checks every tracked file name and every tracked folder name (`:70` `tracked_files`, path check in `scan_text`), and it covers vendor folders because it reads every tracked text file.
-- Only an exact, short, line-level allowlist can pass (`:53` `ALLOWED_LINES`). Each entry is one file, one line number, a required invariant word, and a reason. There is no pattern or folder allowlist.
-- The owner's real first name is checked by SHA-256 word hash (`:32` `OWNER_NAME_SHA256`, `:104` `owner_hit`) with camelCase and separator splitting, on lines and on file/folder paths. The real name is never written in plain text.
-- A self-test (`:139` `selftest`) checks case, identifier, dotted, hyphen, underscore, path and file-name probes before the real scan.
+- `scripts/banned_names_scan_test.py` was rewritten. The banned words are built at run time from short pieces (`:48` `BRAND_RE`), so the scanner has no banned literal of its own. The scan is case-insensitive and matches anywhere in a line, including inside identifiers, environment variables, dotted names, hyphen and underscore forms, URLs and file paths (`:117` `scan_text`). It checks every tracked file name and every tracked folder name (`:76` `tracked_files`, path check in `scan_text`), and it covers vendor folders because it reads every tracked text file.
+- Only an exact, short, line-level allowlist can pass (`:59` `ALLOWED_LINES`). Each entry is one file, one line number, a required invariant word, and a reason. There is no pattern or folder allowlist.
+- The owner's real first name is checked by SHA-256 word hash (`:34` `OWNER_NAME_SHA256`, `:110` `owner_hit`) with camelCase and separator splitting, on lines and on file/folder paths. The real name is never written in plain text.
+- A self-test (`:149` `selftest`) checks case, identifier, dotted, hyphen, underscore, path and file-name probes before the real scan.
 - All hits were scrubbed from tracked text and file names. The `GamePlan/134-loop2-fixes.md` line 11 claim now says it was false and points here; a "Corrections (pass 134b)" section was added at the bottom of that report.
-- The scan counts are printed truthfully and written to `logs/pass134b-banned-names-scan.txt` by `scripts/banned_names_scan_test.py:156` `main`.
+- The scan counts are printed truthfully and written to `logs/pass134b-banned-names-scan.txt` by `scripts/banned_names_scan_test.py:175` `main`.
 
 **Allowlisted lines (every one, with reason).** The banned party word is not repeated in this report, so each line is given by exact file and line:
 - `THIRD-PARTY-NOTICES.md:51` — licence notice: the `mcp` wheel row legally must name the copyright party.
@@ -43,7 +43,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What was wrong.** The old scanner did not catch case variants, embedded identifiers, env vars, dotted/hyphen/underscore names, file paths, file names or folders, and its only "wiring" was a count-table entry.
 
-**What changed.** Same rewrite as Blocker 1: `scripts/banned_names_scan_test.py:46` `BRAND_RE` is case-insensitive substring matching; `:111` `scan_text` scans lines and file paths; `:70` `tracked_files` includes vendored paths; `:53` `ALLOWED_LINES` is the only allowlist; `:139` `selftest` covers the required forms. `scripts/doc_truth_checks.py:76` records the `public_suites_test.py` count as 10/10.
+**What changed.** Same rewrite as Blocker 1: `scripts/banned_names_scan_test.py:48` `BRAND_RE` is case-insensitive substring matching; `:117` `scan_text` scans lines and file paths; `:76` `tracked_files` includes vendored paths; `:59` `ALLOWED_LINES` is the only allowlist; `:149` `selftest` covers the required forms. `scripts/doc_truth_checks.py:76` records the `public_suites_test.py` count as 10/10.
 
 **Test that proves it.** The clean scan prints the five exact allowlisted lines (three licence lines and two read-only audit notes) with their reasons, all other hits fail, and the injected-probe test fails as described above.
 
@@ -59,7 +59,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What was wrong.** The recheck required the owner first name to be checked with the same case-insensitive, file-name-checking scan, with 0 hits and never printed.
 
-**What changed.** `scripts/banned_names_scan_test.py:32` holds only the SHA-256 hash; `:104` `owner_hit` splits camelCase/separators and hashes each word; `:124` `owner_hit(line)` checks lines and `:134` `owner_hit(rel)` checks tracked paths. Earlier vendor metadata author/handle lines were already neutralized without printing the name.
+**What changed.** `scripts/banned_names_scan_test.py:34` holds only the SHA-256 hash; `:110` `owner_hit` splits camelCase/separators and hashes each word; `:130` `owner_hit(line)` checks lines and `:142` `owner_hit(rel)` checks tracked paths. Earlier vendor metadata author/handle lines were already neutralized without printing the name.
 
 **Test that proves it.** The scan passes with 0 owner-name hits in tracked lines and file/folder names. No file and no reply prints the real name.
 

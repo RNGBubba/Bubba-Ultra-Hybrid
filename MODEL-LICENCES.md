@@ -5,7 +5,16 @@ Checked 2026-12-21. This file covers the six shipped models, their GGUF download
 ## Licence texts now stored
 
 - Every shipped model has its upstream licence text and copyright notice stored under `LICENSES/models/`; `LICENSES/models/README.md` names the GGUF download repo beside each and gives the exact source URL and fetch date (2026-12-21).
-- The `models\` folder on disk holds only the 8 `.gguf` files; no licence file came with them.
+- The model download gives the 8 `.gguf` files listed below; no licence file came with them:
+  - `Qwen3.5-4B-Q4_K_M.gguf`, 3,032,091,584 bytes, Apache-2.0 (Bubba 4B main model)
+  - `mtp-Qwen3.5-4B-Q4_0.gguf`, 436,417,984 bytes, Apache-2.0 (Bubba 4B MTP head)
+  - `mmproj-Qwen3.5-4B-Q8_0.gguf`, 366,894,560 bytes, Apache-2.0 (Bubba 4B vision projector)
+  - `Qwen3.5-0.8B-Q4_K_M.gguf`, 532,517,120 bytes, Apache-2.0 (Bubba 0.8B drafter)
+  - `Qwen3.5-2B-Q4_K_M.gguf`, 1,280,835,840 bytes, Apache-2.0 (Bubba 2B drafter)
+  - `Ornith-1.5-9B-Q4_K_M.gguf`, 5,780,090,816 bytes, MIT (Bubba 9B)
+  - `Qwen3-Embedding-0.6B-Q8_0.gguf`, 639,150,592 bytes, Apache-2.0 (Bubba Embed 0.6B)
+  - `qwen3-reranker-0.6b-q8_0.gguf`, 639,153,184 bytes, Apache-2.0 (Bubba Rerank 0.6B)
+- Any other `.gguf` file that a user or the developer adds to a local `models\` folder is not part of the download and is not in this licence list.
 - The GGUF files are quantized files published by the named Hugging Face repositories. This project uses them as downloaded and did not modify them.
 - The upstream model card licence labels were read 2026-12-17.
 

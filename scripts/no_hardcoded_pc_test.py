@@ -264,9 +264,17 @@ def main():
                   f"service_under_root={svc_under_root} service_nothing_blocked={svc_nothing}")
 
         # 4. Owner PC with the private list present: drive and folder rules still block.
+        # Pass 142m: use a temporary copy of the config with every data path under
+        # TEST_DIR so shutdown() cannot find or stop the live FreeDive service on 8090.
         if private_file.is_file() and private_data:
-            bridge1 = fb.FreediveBridge(ROOT, TEST_DIR / "ownerdata",
-                                        config_path=ROOT / "config" / "freedive.json")
+            owner_cfg = json.loads((ROOT / "config" / "freedive.json").read_text(encoding="utf-8"))
+            owner_cfg_dir = TEST_DIR / "ownerdata"
+            for key in ("dataDir", "homeDir", "cacheDir", "tempDir", "modelsDir", "shotsDir"):
+                owner_cfg[key] = str(owner_cfg_dir / key)
+            owner_cfg_path = TEST_DIR / "owner-freedive.json"
+            owner_cfg_path.write_text(json.dumps(owner_cfg, indent=2), encoding="utf-8")
+            bridge1 = fb.FreediveBridge(ROOT, owner_cfg_dir, config_path=owner_cfg_path)
+            owner_temp_ok = TEST_DIR.resolve() in Path(bridge1.service_dir).resolve().parents
             deny1 = bridge1.load_deny()
             drive_rules = [str(x).strip() for x in (private_data.get("drives") or []) if str(x).strip()]
             blocked_drives = all(bridge1.denied(d.rstrip("\\/") + "\\blocked\\file.txt") for d in drive_rules)
@@ -277,9 +285,11 @@ def main():
                 fs.deny_text(ROOT / "config" / "computer-scope.json", n, private_file) for n in private_names)
             bridge1.shutdown()
             res.check("4 owner private list still blocks its drives and folders",
-                      bool(drive_rules) and blocked_drives and blocked_folders and service_blocks,
+                      bool(drive_rules) and blocked_drives and blocked_folders and service_blocks
+                      and owner_temp_ok,
                       f"drives={len(drive_rules)} folders={len(private_names)} "
-                      f"bridge_drives={blocked_drives} bridge_folders={blocked_folders} service={service_blocks}")
+                      f"bridge_drives={blocked_drives} bridge_folders={blocked_folders} service={service_blocks} "
+                      f"temp_service_dir={owner_temp_ok}")
         else:
             res.check("4 owner private list still blocks its drives and folders", True,
                       "no private list on this install (fresh install): skipped")
