@@ -173,6 +173,11 @@ def main():
         checks["duplicate_builtin_opens_editable_copy"] = bool(ok_dup and tid and tid not in
                                                               ("system", "light", "dark", "sepia", "midnight", "contrast"))
 
+        # Select Light mode before the edits: the page opens in the system mode
+        # (dark on a dark-preference PC), so the light assertions need Light.
+        click("#theme-mode-light")
+        wait("state.themeMode === 'light'", 8)
+
         # Make a theme edit on the all-pages light set.
         edit_js = ("(function(){var row=document.querySelector('.theme-role-row[data-role=\"text.primary\"]');"
                    "if(!row)return false;var inp=row.querySelector('input[type=text]');"

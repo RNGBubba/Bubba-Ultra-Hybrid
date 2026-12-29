@@ -20,7 +20,7 @@ An **engine** is the program that runs a model file on the GPU. In this build th
 
 SHA-256 (a fingerprint of a file: if one byte changes, the fingerprint changes) values and download timings are in `<project folder>\logs\phase1-download.log` and `logs/phase1-sha256-actual.txt`.
 
-**Why a prebuilt release, not a compile here:** the plan says "llama.cpp built or installed with CUDA". This PC has the CUDA 13.5 toolkit (`nvcc`) and Visual Studio Build Tools 18, but CMake is not on the PATH. The official llama.cpp release already ships a CUDA 13.5 Windows build, so it was installed on E: (no long compile).
+**Why a prebuilt release, not a compile here:** the plan says "llama.cpp built or installed with CUDA". This PC has the CUDA 13.5 toolkit (`nvcc`) and Visual Studio Build Tools 18, but CMake is not on the PATH. The official llama.cpp release already ships a CUDA 13.5 Windows build, so it was installed on the local drive (no long compile).
 
 ## Start command (direct engine check)
 

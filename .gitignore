@@ -2,6 +2,7 @@
 private/
 BaseResearch/
 /models/
+/model/
 /training/
 backups/
 __pycache__/
@@ -28,7 +29,7 @@ config/phase*-snapshots/
 
 # Pass 127: the 6 public-style sample and manifest files under benchmarks/data/
 # ship so the Quick sample suites work offline in a clean copy. Vendor packages
-# and run folders stay local (E: only).
+# and run folders stay local.
 /benchmarks/vendor/
 /benchmarks/runs/
 

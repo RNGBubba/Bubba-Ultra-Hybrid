@@ -8,7 +8,7 @@ Phase page: [[Phase 3 - Drafter Slot and Router]]. Results: [[Drafter Slot]], [[
 ## 1. Before edits: backup
 
 - 20:01:04 — read `backups/README.md`, `VaultTeaching.md`, plan and notes.
-- Backed up to **slot 3** (next free slot after slot 2): `E:\Bubba\backups\slot3\2026-12-18\` with 29 vault files, `backups-README.md` and the old `config\llama-swap.yaml`. Copied files were size/hash checked; old `llama-swap.yaml` sha256 `aeea427f…` matched the live file. Log: `logs/phase3-backup.txt`. No existing backup was deleted. All writes stayed inside the project folders.
+- Backed up to **slot 3** (next free slot after slot 2): `<project folder>\backups\slot3\2026-12-18\` with 29 vault files, `backups-README.md` and the old `config\llama-swap.yaml`. Copied files were size/hash checked; old `llama-swap.yaml` sha256 `aeea427f…` matched the live file. Log: `logs/phase3-backup.txt`. No existing backup was deleted. All writes stayed inside the project folders.
 
 ## 2. What was built before the run
 

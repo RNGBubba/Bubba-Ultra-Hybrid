@@ -78,6 +78,11 @@ def public_files():
                            and not d.startswith("phase") or d == "models" and base.name == "LICENSES"]
             for f in filenames:
                 p = Path(dirpath) / f
+                # Gitignored audit reports and drafts under GamePlan are not
+                # part of the shipped tree (.gitignore Audit-*.md, *draft*.md).
+                if base.name == "GamePlan" and p.suffix.lower() == ".md" and (
+                        f.startswith("Audit-") or "draft" in f.lower()):
+                    continue
                 if p.suffix.lower() in TEXT_EXT or p.name == ".gitignore":
                     out.append(p)
     return sorted(set(out))

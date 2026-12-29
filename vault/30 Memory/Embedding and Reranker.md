@@ -43,7 +43,7 @@ Measured in the Phase 5 tests (9-document candidate list; `logs\phase5-recall.tx
 | --- | --- | --- |
 | Embed one short query | 9–71 ms (usually 22–31 ms) | `/v1/embeddings` call time recorded by the service |
 | Rerank 9 facts | 60–77 ms (one 247 ms outlier) | `/v1/rerank` call time |
-| DB read + cosine over chunks + graph expansion | 4.3–5.1 ms | SQLite on E: |
+| DB read + cosine over chunks + graph expansion | 4.3–5.1 ms | SQLite on the local drive |
 | Whole search request, warm | **0.38–0.45 s wall** (0.26–0.32 s inside the service) | Mode A + GPU pair |
 | First search after start | 3.32 s wall | includes loading the reranker (1.3 s) and the embedder on first save |
 | First save | 2.49 s | includes loading the embedder (1.3 s) |

@@ -1,7 +1,7 @@
 # Phase 1 - Log
 
 Date: 2026-12-18 (vault date; timestamps inside the machine logs read 2026-12-17 18:3x–18:4x). Pass: Phase 1 (build engine, download models, start server). Status: done.
-Plan: `E:\Bubba\GamePlan\01-gameplan.md` §7 Phase 1 (draft 4). Rules: [[Vault Rules - HARD]].
+Plan: `<project folder>\GamePlan\01-gameplan.md` §7 Phase 1 (draft 4). Rules: [[Vault Rules - HARD]].
 
 This note records the work, the tests, the real results and the failures of the Phase 1 pass, in teaching style and plain words. The full phase record is [[Phase 1 - Build and Server]].
 
@@ -12,18 +12,18 @@ This note records the work, the tests, the real results and the failures of the 
 - Old project not used: the rebuild is new and the old archive is not part of this build. The plan folder was read only for the plan and not edited.
 - One model load at a time. Every load ran on the GPU with CUDA; no CPU speed numbers. No training.
 - E: free space checked and written down before any download: `E: 1.9T, 249G used, 1.6T free (14%)`.
-- Backups made before editing: `vault\` and `backups\README.md` copied to `E:\Bubba\backups\slot1\2026-12-18\`; baseline vault copy in `E:\Bubba\backups\main\2026-12-18\vault\`. Restore test passed (`logs/phase1-backup.txt`).
+- Backups made before editing: `vault\` and `backups\README.md` copied to `<project folder>\backups\slot1\2026-12-18\`; baseline vault copy in `<project folder>\backups\main\2026-12-18\vault\`. Restore test passed (`logs/phase1-backup.txt`).
 
 ## What I did
 
 1. Read the plan (draft 4, Phase 1 and rules), the vault rules, and the vault notes for server, engine, model, pre-flight and Phase 1.
 2. Backed up the vault and `backups\README.md` (slot1) and kept the baseline vault copy (main). Restore test from slot1: PASS (SHA-256 equal).
-3. Fixed the stale pointer in `E:\Bubba\backups\README.md`: from `vault\Vault Rules - HARD.md` to `vault\90 Reference\Vault Rules - HARD.md`. Updated its "Current state" section with the backups made.
+3. Fixed the stale pointer in `<project folder>\backups\README.md`: from `vault\Vault Rules - HARD.md` to `vault\90 Reference\Vault Rules - HARD.md`. Updated its "Current state" section with the backups made.
 4. Checked E: free space and wrote `logs/phase1-disk-before.txt`.
-5. Downloaded and installed the engine: llama.cpp release **b13435** (Windows CUDA 13.5 x64 build + cudart ZIP) to `E:\Bubba\tools\llama.cpp\b13435\`. Checked sizes and SHA-256. Version: `1.2.0-dev (build 13435, commit 0c93da0d7)`, Clang 22.1.8, release published 2026-12-17T19:03:14Z.
-6. Downloaded and installed **llama-swap v284** (d243996) to `E:\Bubba\tools\llama-swap\v284\`. Checked size and SHA-256 against the release checksums file.
-7. Wrote `E:\Bubba\config\llama-swap.yaml` (draft): port map 8080/8081/8082/8083/8084 frozen; one model entry `bubba-4b` (llama-server on 127.0.0.1:8081, `--ctx-size 4096 --n-gpu-layers 99 -lv 4 --jinja`). Config check passed.
-8. Downloaded the 6 GGUF files to `E:\Bubba\models\` (11.90 GB) and checked size + SHA-256 for each. Deleted the 3 ZIP files after extraction (their hashes stay in the logs).
+5. Downloaded and installed the engine: llama.cpp release **b13435** (Windows CUDA 13.5 x64 build + cudart ZIP) to `<project folder>\tools\llama.cpp\b13435\`. Checked sizes and SHA-256. Version: `1.2.0-dev (build 13435, commit 0c93da0d7)`, Clang 22.1.8, release published 2026-12-17T19:03:14Z.
+6. Downloaded and installed **llama-swap v284** (d243996) to `<project folder>\tools\llama-swap\v284\`. Checked size and SHA-256 against the release checksums file.
+7. Wrote `<project folder>\config\llama-swap.yaml` (draft): port map 8080/8081/8082/8083/8084 frozen; one model entry `bubba-4b` (llama-server on 127.0.0.1:8081, `--ctx-size 4096 --n-gpu-layers 99 -lv 4 --jinja`). Config check passed.
+8. Downloaded the 6 GGUF files to `<project folder>\models\` (11.90 GB) and checked size + SHA-256 for each. Deleted the 3 ZIP files after extraction (their hashes stay in the logs).
 9. Ran the tests (below): engine check direct (a second full run saved all steps in `logs/phase1-engine-check.txt`); llama-swap front; one small chat request through the front; unload and clean stop; one-at-a-time load checks for all 6 GGUFs; VRAM readings; disk check after.
 10. Updated the vault notes in the same pass ([[Engine]], [[Server and Ports]], [[Phase 1 - Build and Server]], [[Llama.cpp Pre-flight]], [[Benchmarks]], [[Fresh Project - Stack]], [[Start Here]], [[Index]], [[Words List]]; this log is new).
 
@@ -31,7 +31,7 @@ This note records the work, the tests, the real results and the failures of the 
 
 | Test | Result | Proof |
 | --- | --- | --- |
-| Free space on E: before download | 1.9T size, 249G used, 1.6T free (14%) — enough for 11.9 GB | `E:\Bubba\logs\phase1-disk-before.txt` |
+| Free space on the local drive before download | 1.9T size, 249G used, 1.6T free (14%) — enough for 11.9 GB | `<project folder>\logs\phase1-disk-before.txt` |
 | Downloads complete, size + SHA-256 | 9 of 9 files pass (3 ZIPs + 6 GGUFs) | `logs/phase1-download.log`, `logs/phase1-sha256-actual.txt` |
 | Engine version + device | exit_code=0 for both; `1.2.0-dev (build 13435, commit 0c93da0d7)`; `CUDA0: NVIDIA GeForce RTX 3060 (12287 MiB, 11250 MiB free)` | `logs/phase1-engine-version.txt`, `logs/phase1-engine-devices.txt` |
 | Engine check: start 4B at 4k on 127.0.0.1:8081 | PASS: log lines `loading model`, `model loaded`, `listening on http://localhost:8081`; `netstat` 127.0.0.1:8081 LISTENING; health 200 `{"status":"ok"}`; VRAM 3896 MiB (3914 MiB on rerun); stop → no process, port closed, VRAM 514 MiB | `logs/phase1-engine-check.txt`, `logs/phase1-llama-server-4b.log`, `logs/phase1-engine-health.txt`, `logs/phase1-vram-idle-before.txt` |
@@ -57,11 +57,11 @@ This note records the work, the tests, the real results and the failures of the 
 
 ## Backups and pointer fix
 
-- Backed up before edits: `E:\Bubba\backups\slot1\2026-12-18\vault\` (whole vault) and `E:\Bubba\backups\slot1\2026-12-18\backups-README.md`.
-- Baseline copy kept: `E:\Bubba\backups\main\2026-12-18\vault\`.
+- Backed up before edits: `<project folder>\backups\slot1\2026-12-18\vault\` (whole vault) and `<project folder>\backups\slot1\2026-12-18\backups-README.md`.
+- Baseline copy kept: `<project folder>\backups\main\2026-12-18\vault\`.
 - Restore test: copied `slot1\2026-12-18\backups-README.md` to a test folder and compared SHA-256 with the original: equal (both `783c0707…a3b`) → PASS. Hashes are in `logs/phase1-backup.txt`.
 - Total backup size after this pass: about 226 KB.
-- `E:\Bubba\backups\README.md`: fixed the vault rules pointer to `E:\Bubba\vault\90 Reference\Vault Rules - HARD.md`; updated the current-state section.
+- `<project folder>\backups\README.md`: fixed the vault rules pointer to `<project folder>\vault\90 Reference\Vault Rules - HARD.md`; updated the current-state section.
 
 ## What was not tested
 
@@ -73,7 +73,7 @@ This note records the work, the tests, the real results and the failures of the 
 
 ## Plan status note
 
-- `E:\Bubba\GamePlan\README.md` still says draft 4 done and "Awaiting audit 4". A file `E:\Bubba\GamePlan\08-audit-4.md` exists with verdict CLEAN (0 FAIL items), dated 2026-12-17. The GamePlan folder is not edited from this vault.
+- `<project folder>\GamePlan\README.md` still says draft 4 done and "Awaiting audit 4". A file `<project folder>\GamePlan\08-audit-4.md` exists with verdict CLEAN (0 FAIL items), dated 2026-12-17. The GamePlan folder is not edited from this vault.
 
 ## Next step
 

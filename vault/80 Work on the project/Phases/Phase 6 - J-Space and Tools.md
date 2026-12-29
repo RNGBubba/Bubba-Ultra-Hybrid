@@ -5,14 +5,14 @@ Part: Work on the project. Folder: `80 Work on the project\Phases\`.
 
 ## Goal
 
-Run J-Space as a local tool service with workspaces saved on E:, wire it into the one config generator and the router, attach the tools by the chosen way, and prove a multi-step task with the real 4B model: save steps, read the workspace back, answer from it. Record the attach way and tool-call count, test thinking on/off and prompt cache on/off, check the re-run memory recall did not regress, and check VRAM and RAM in Modes A–D.
+Run J-Space as a local tool service with workspaces saved on the local drive, wire it into the one config generator and the router, attach the tools by the chosen way, and prove a multi-step task with the real 4B model: save steps, read the workspace back, answer from it. Record the attach way and tool-call count, test thinking on/off and prompt cache on/off, check the re-run memory recall did not regress, and check VRAM and RAM in Modes A–D.
 
 ## Plan item → result
 
 | Plan item (Phase 6) | Result |
 | --- | --- |
 | J-Space runs as a tool service | **Done:** `scripts\jspace_service.py` on `127.0.0.1:8087`, Python standard library, no model weights, no llama-server child; starts in 0.51–0.52 s; 4 tools (`jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`); health, tools, stats, request log and clean shutdown. See [[J-Space]]. |
-| Workspaces saved on E: | **Done:** `E:\Bubba\jspace\`, one JSON file per workspace, atomic temp-file + `os.replace` writes, id validation and caps; 28 test workspaces (16,910 bytes) kept as evidence. |
+| Workspaces saved on the local drive | **Done:** `<project folder>\jspace\`, one JSON file per workspace, atomic temp-file + `os.replace` writes, id validation and caps; 28 test workspaces (16,910 bytes) kept as evidence. |
 | One config file and generator check (Phase 5 pattern) | **Done:** `config\jspace.json`; `scripts\phase3_slot_config.py` validates it (loopback, port no collision, E: paths, required tools), lists it in its JSON summary and in the generated `config\llama-swap.yaml` header; adds 0 models. Regenerated and validated: `config is valid: 7 model(s), 0 peer(s)` (`logs\phase6-config-gen.txt`). |
 | Router address and `available: true` | **Done:** `scripts\router.py` adds `jspace_service` to every decision; rule 3 `flags.jspace_tool` → top-level `address: http://127.0.0.1:8087`, `available: true`; `flags.memory_tool` still → `http://127.0.0.1:8084`; both service objects present. Tested with the real slot model (`logs\phase6-router.txt`). |
 | Attach way recorded | **Client-side tools** over `/v1/chat/completions` through llama-swap on 8080; caller sends `tools`, runs each call against `127.0.0.1:8087`, sends results back as `role: "tool"`. MCP stdio not used. |
@@ -25,7 +25,7 @@ Run J-Space as a local tool service with workspaces saved on E:, wire it into th
 
 | File | Change |
 | --- | --- |
-| `config\jspace.json` | New. Service settings (`bubba-jspace`, 127.0.0.1:8087, data `E:\Bubba\jspace`, limits, logs) and four tool names. |
+| `config\jspace.json` | New. Service settings (`bubba-jspace`, 127.0.0.1:8087, data `<project folder>\jspace`, limits, logs) and four tool names. |
 | `scripts\jspace_service.py` | New. Loopback-only HTTP tool service; JSON workspace store with atomic writes; `/health`, `/tools`, `/stats`, `/`, four tool endpoints with aliases, `/admin/shutdown`; request and service logs. |
 | `scripts\phase3_slot_config.py` | Extended with `--jspace-config`, `load_jspace()` validation, `jspace` summary object and header line; adds no llama-swap models. |
 | `config\llama-swap.yaml` | Regenerated (still 7 models, 4 groups, valid). Header now lists J-Space on 8087. |
@@ -69,7 +69,7 @@ Run J-Space as a local tool service with workspaces saved on E:, wire it into th
 ## What Phase 7 (Graph) needed (done — see [[Phase 7 - Log]])
 
 - Decide: **new port 8088** (free; 8084 memory, 8087 J-Space) or reuse the memory DB graph tables and `graph_lookup` on 8084.
-- Copy the pattern: `config\graph.json`, validation in `scripts\phase3_slot_config.py`, `scripts\graph_service.py`, router service object beside `memory_service` and `jspace_service`, data on `E:\Bubba\graph\`, client-side tools.
+- Copy the pattern: `config\graph.json`, validation in `scripts\phase3_slot_config.py`, `scripts\graph_service.py`, router service object beside `memory_service` and `jspace_service`, data on `<project folder>\graph\`, client-side tools.
 - Plan test: add 3 linked notes, ask a two-hop question, show the answer with the linked path, record attach way and tool-call count.
 - Stay light: no large weights unless reusing the memory pair (then follow its GPU/CPU policy; Mode B RAM peak 17.61 GB, Mode C GPU free 778 MiB).
 

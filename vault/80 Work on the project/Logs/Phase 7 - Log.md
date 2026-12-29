@@ -5,12 +5,12 @@ Folder: `80 Work on the project\Logs\`. Phase note: [[Phase 7 - Graph and Graph 
 
 ## 1. What the plan asked and what happened
 
-The plan (`E:\Bubba\GamePlan\01-gameplan.md` §7 Phase 7) says: Graph service and Graph RAG run in the new build; data on E:. Test that proves it: add 3 linked notes; ask a two-hop question; answer shows the path; data on E:; record the attach way and tool-call count.
+The plan (`<project folder>\GamePlan\01-gameplan.md` §7 Phase 7) says: Graph service and Graph RAG run in the new build; data on the local drive. Test that proves it: add 3 linked notes; ask a two-hop question; answer shows the path; data on the local drive; record the attach way and tool-call count.
 
 Order followed:
 
 1. **Backup** (2026-12-18 10:35:43 machine clock): `backups\slot2\2026-12-18\` reused as the oldest slot per `backups\README.md`; holds pre-Phase-7 `vault\` (38 files), `config\` (18 files), `scripts\` (42 files) and `backups-README.md`; vault/config/scripts matched live; README SHA-256 matched `4bfd6edb…`; 1236 KB; log `logs\phase7-backup.txt`. No restore needed.
-2. **Decision:** port **8088** and a separate graph store `E:\Bubba\graph\graph.db` (not the memory DB graph tables on 8084). Reasons: memory's `graph_nodes`/`graph_edges` link the six memory tiers and are not user-facing notes; the plan wants linked notes and data on `E:\Bubba\graph\`; a separate service leaves `memory.db` untouched and needs no model weights. Memory owns 8084 (children 8085/8086), J-Space owns 8087, port 8088 was free.
+2. **Decision:** port **8088** and a separate graph store `<project folder>\graph\graph.db` (not the memory DB graph tables on 8084). Reasons: memory's `graph_nodes`/`graph_edges` link the six memory tiers and are not user-facing notes; the plan wants linked notes and data on `<project folder>\graph\`; a separate service leaves `memory.db` untouched and needs no model weights. Memory owns 8084 (children 8085/8086), J-Space owns 8087, port 8088 was free.
 3. **Build** (10:36–10:40): `config\graph.json`, `scripts\graph_service.py`, generator validation in `scripts\phase3_slot_config.py`, router wiring in `scripts\router.py`, regenerated `config\llama-swap.yaml` (valid 7 models, 0 peers), snapshots `config\phase7-snapshots\`, test helpers and scripts `scripts\phase7_common.py`, `phase7_smoke.py`, `phase7_plan.py`, `phase7_recall.py`, `phase7_modes.py`, `phase7_clean_stop.py`.
 4. **Smoke** (10:40:09–10:40:54): first run failed one check because the intermediate test note ("Seed archive") matched the query word "archive" so the answer appeared at one hop. Notes renamed ("Hidden store") so only the first note matches; rerun **PASS**.
 5. **Plan test** (10:41:54–10:42:19 attempt 1; 10:42:38–10:43:03 first final; post-audit rerun 11:06:51–11:07:17): attempt 1 answered with the full path in all 3 runs (1 tool call each) but omitted the leaf location fact "west wall" in all 3, so **0/3 runs passed the answer check**. System prompt tightened to ask for the final note's location fact; rerun **3/3 PASS**. Attempt 1 kept in `logs\phase7-plan-attempt1.*`. The post-audit rerun (after the Graph RAG selection fix) also passed **3/3**; the numbers in this log are from that kept rerun.
@@ -22,18 +22,18 @@ Order followed:
 
 ## 2. Entry in `config\llama-swap.yaml` and router
 
-- Generator source header now lists `config\graph.json` as a fifth settings file. Header line: `8088 Graph service (scripts/graph_service.py): bubba-graph; data E:\Bubba\graph\graph.db; no model weights (hosted separately from memory on 8084 and J-Space on 8087)`.
-- Summary JSON from `python -B scripts\phase3_slot_config.py` (`logs\phase7-config-gen.txt`): `graph` object with service `bubba-graph`, host `127.0.0.1`, port 8088, data_dir `E:\Bubba\graph`, database `E:\Bubba\graph\graph.db`, tools four, `models_added: 0`; validate exit 0, `config is valid: 7 model(s), 0 peer(s)`. Generated file 5587 bytes, sha256 `544bc449c1243d122907a6ff45974eddf473d9f8265a6aee9cc8ca1f987ef4f3`; `graph.json` sha256 `48d14fae543821691cb392d71ca2a68b2f7d245fdd9cc96d6dbda0252f0459c3`.
+- Generator source header now lists `config\graph.json` as a fifth settings file. Header line: `8088 Graph service (scripts/graph_service.py): bubba-graph; data <project folder>\graph\graph.db; no model weights (hosted separately from memory on 8084 and J-Space on 8087)`.
+- Summary JSON from `python -B scripts\phase3_slot_config.py` (`logs\phase7-config-gen.txt`): `graph` object with service `bubba-graph`, host `127.0.0.1`, port 8088, data_dir `<project folder>\graph`, database `<project folder>\graph\graph.db`, tools four, `models_added: 0`; validate exit 0, `config is valid: 7 model(s), 0 peer(s)`. Generated file 5587 bytes, sha256 `544bc449c1243d122907a6ff45974eddf473d9f8265a6aee9cc8ca1f987ef4f3`; `graph.json` sha256 `48d14fae543821691cb392d71ca2a68b2f7d245fdd9cc96d6dbda0252f0459c3`.
 - Router (`scripts\router.py`): `load_graph_service()` reads `config\graph.json`; every decision includes `graph_service` (name, address, health, `available`, tools, data_dir). `select_tool_service(flags)` gives deterministic rule 3 precedence: memory > J-Space > graph. `flags.graph_tool` alone → `http://127.0.0.1:8088`, `available: true`; memory+graph and all three → 8084 with reason `(multiple tool flags set; memory wins)`; J-Space+graph → 8087 with `(both tool flags set; J-Space wins)`.
 - Router results (`logs\phase7-router.txt`, post-audit run 11:07:03–04): r03 rule 3 Mode A 8084 `slot_label='chat'`; p6-jspace rule 3 Mode A 8087 `slot_label='chat'`; p7-graph rule 3 Mode A 8088 `slot_label='long_output'` (server rule 3 wins over the slot label); all decisions carry the graph object 8088 available true. All 15 checks true. Decisions are in `logs\router-decisions.jsonl` (107 lines: 89 from Phases 3–6 before Phase 7, plus 6 per plan-test run on attempt 1, the first final run and the post-audit rerun).
 
 ## 3. Build details
 
-- **`config\graph.json`:** service fields (name `bubba-graph`, host 127.0.0.1, port 8088, data_dir `E:\Bubba\graph`, database `E:\Bubba\graph\graph.db`, ram_limit_gb 19.2, max_notes 2000, max_links 8000, max_title_chars 200, max_text_chars 8000, default_hops 2, max_hops 3, max_paths 40, max_search_seeds 5, request_timeout_s 30, log_file `logs\phase7-graph-service.log`, request_log `logs\phase7-graph-requests.jsonl`) and tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`.
+- **`config\graph.json`:** service fields (name `bubba-graph`, host 127.0.0.1, port 8088, data_dir `<project folder>\graph`, database `<project folder>\graph\graph.db`, ram_limit_gb 19.2, max_notes 2000, max_links 8000, max_title_chars 200, max_text_chars 8000, default_hops 2, max_hops 3, max_paths 40, max_search_seeds 5, request_timeout_s 30, log_file `logs\phase7-graph-service.log`, request_log `logs\phase7-graph-requests.jsonl`) and tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`.
 - **`scripts\graph_service.py`** (37,928 bytes after audit fixes): Python standard-library HTTP service; SQLite WAL DB with tables `notes`, `links`, `searches`; lock around writes; slug ids; duplicate title/self-link rejected; note/link caps; path walk in both directions with readable arrows (`-[rel]->` forward, `<-[rel]-` reverse), `best_path` (longest path from the best seed), context block; `/health`, `/tools`, `/stats`, `/`; aliases `/graph/...`; `/admin/shutdown`; service log + JSONL request log. No model weights, no GPU, no child process.
 - **Graph RAG:** token overlap seed search (title weight 3, tags 2, text 1; prefix match for tokens 4+), top `k` seeds (default 3), breadth-first link walk up to `hops` (default 2), paths capped at 40, returns reached notes, paths, `best_path`, context. It is lexical, not embedding-based.
 - **Generator validation (`load_graph`)**: loopback host, port collision against 8080–8086 plus memory and J-Space ports, positive limits, `default_hops <= max_hops <= 4`, E: drive for data/database/logs, four required tools. Adds 0 models/groups.
-- **Data:** `E:\Bubba\graph\graph.db` rebuilt by the post-audit plan test; 3 notes, 2 links, 5 searches; 40,960 bytes after stop (WAL/SHM gone). Recall and mode probes before the reset added search rows; the reset cleared them.
+- **Data:** `<project folder>\graph\graph.db` rebuilt by the post-audit plan test; 3 notes, 2 links, 5 searches; 40,960 bytes after stop (WAL/SHM gone). Recall and mode probes before the reset added search rows; the reset cleared them.
 - **J-Space files:** Phase 7 added 16 workspace JSON files (3 recall cycles + 1 model task + 12 mode cycles) to the existing 28; total 44 files, 23,904 bytes.
 
 ## 4. Plan test: 3 linked notes and two-hop question
@@ -84,7 +84,7 @@ All 15 router checks true: rule 3 + Mode A for r03/p6/p7; addresses 8084/8087/80
 - Graph start 0.519 s; GPU unchanged 5719 MiB; RAM 11.67 GB (+0.03 GB).
 - 3 direct graph search cycles: 0.074 / 0.024 / 0.031 s, 200 each, two-hop path each.
 - J-Space start 0.512 s; RAM 11.68 GB (+0.01 GB vs after graph); 3 direct cycles 0.048 / 0.049 / 0.049 s, 2 steps each.
-- **4B J-Space task with graph live PASS:** workspace `ws-20261218-104434-d468`, 5 write-session tool calls (open, 3 steps, read), 1 read-back tool call in a fresh session, write 3.46 s, read-back 0.86 s, file saved on E:, answers "Final room: Oak Room. Total seats: 36." and "The final room is the Oak Room with a total of 36 seats."
+- **4B J-Space task with graph live PASS:** workspace `ws-20261218-104434-d468`, 5 write-session tool calls (open, 3 steps, read), 1 read-back tool call in a fresh session, write 3.46 s, read-back 0.86 s, file saved on the local drive, answers "Final room: Oak Room. Total seats: 36." and "The final room is the Oak Room with a total of 36 seats."
 - Memory service start 0.581 s; GPU pair loaded on GPU (Mode A free 6569 MiB ≥ 2400).
 - **Recall 18/18 top-1, 18/18 top-3** (6 queries × 3 runs): first search 3.493 s (loads children); warm searches 0.350–0.442 s wall; in-service embed 8–28 ms (28 first), DB+graph 5.44–7.18 ms, rerank 67–95 ms. Device gpu.
 - **4B memory tool regression PASS:** one `memory_search` call, final "The launch code is cedar-42.", 2.54 s, peak 7731 MiB / 15.09 GB.
@@ -131,7 +131,7 @@ All 15 router checks true: rule 3 + Mode A for r03/p6/p7; addresses 8084/8087/80
 - Modes: `logs\phase7-modes.txt` / `.json`; `logs\phase7-swap-modes.log`; `logs\phase7-mode-*-graph.stdout.log`, `-jspace.stdout.log`, `-memory.stdout.log`.
 - Service logs: `logs\phase7-graph-service.log`; `logs\phase7-graph-requests.jsonl`; smoke service log/stdout `logs\phase7-smoke-service.log`, `logs\phase7-smoke-service.stdout.log`.
 - Clean stop: `logs\phase7-clean-stop.txt`.
-- Data: `E:\Bubba\graph\graph.db` (3 notes, 2 links, 5 searches, 40,960 bytes); `E:\Bubba\jspace\` (44 workspace files, 23,904 bytes; 16 added in Phase 7).
+- Data: `<project folder>\graph\graph.db` (3 notes, 2 links, 5 searches, 40,960 bytes); `<project folder>\jspace\` (44 workspace files, 23,904 bytes; 16 added in Phase 7).
 
 ## 10. Audit and fixes
 
@@ -152,7 +152,7 @@ Audit was run once after the build and vault update (read-only `freebuff-auditor
 - Service state: memory `GET :8084/health` and `/stats`; J-Space `GET :8087/health` and `/stats`; graph `GET :8088/health` and `/stats` (notes, links, searches, DB bytes, model weights none).
 - Tool loop: client-side tools over `/v1/chat/completions` through 8080; `GET /tools` on each service for schemas; run calls against the service port; precedence memory > J-Space > graph if several flags; thinking off is fastest for tool calls.
 - Start/stop scripts and config files: `config\memory.json`, `config\jspace.json`, `config\graph.json`; `scripts\memory_service.py`, `jspace_service.py`, `graph_service.py`; clean stop must unload models and stop services.
-- Optional page section to show the graph proof: 3 notes and the two-hop path from `E:\Bubba\graph\graph.db` (read-only via graph `/stats` or `/tools/graph_get`).
+- Optional page section to show the graph proof: 3 notes and the two-hop path from `<project folder>\graph\graph.db` (read-only via graph `/stats` or `/tools/graph_get`).
 
 ## 12. What Phase 9 still needs (short list)
 

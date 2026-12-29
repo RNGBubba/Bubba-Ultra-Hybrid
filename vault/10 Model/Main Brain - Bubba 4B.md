@@ -17,7 +17,7 @@ Bubba 4B is the main brain: the model that answers most requests. Its upstream m
 
 ## What Phase 2 measured on this PC
 
-### Files on E:
+### Files on the local drive
 
 | File | Bytes | Size | Notes |
 | --- | --- | --- | --- |

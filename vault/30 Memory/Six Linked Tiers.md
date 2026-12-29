@@ -59,7 +59,7 @@ Recall result: 6 queries × 3 runs = **18/18 top-1 hits** and 18/18 in the top 3
 
 ## Data location and size
 
-- Folder: `<project folder>\memory\` (plan choice: data on E:). Database: `<project folder>\memory\memory.db` (SQLite, WAL mode).
+- Folder: `<project folder>\memory\` (plan choice: data on the local drive). Database: `<project folder>\memory\memory.db` (SQLite, WAL mode).
 - The database holds all six tiers plus graph, searches and tier descriptions. It started empty in the Phase 5 recall test; the test facts and the two tool-path facts (`maple-77`, `birch-31`) remain as test data (8 facts).
 - The load test gate ran before this database and service were built (gate order per plan).
 

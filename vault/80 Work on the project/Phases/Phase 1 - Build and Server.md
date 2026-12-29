@@ -6,24 +6,24 @@ Pass log with tests and evidence: [[Phase 1 - Log]].
 
 ## What the plan asked (draft 4 §7, Phase 1)
 
-- E: free-space check before downloads (F: only if used).
+- Local drive free-space check before downloads (another local drive only if used).
 - llama.cpp built or installed with CUDA; exact build version and date recorded.
-- Required GGUFs downloaded to E: (F: only if needed) from official GGUF repos: Bubba 4B, 0.8B, 2B, 9B, Bubba Embed 0.6B, Bubba Rerank 0.6B.
+- Required GGUFs downloaded to the models folder (another local drive only if needed) from official GGUF repos: Bubba 4B, 0.8B, 2B, 9B, Bubba Embed 0.6B, Bubba Rerank 0.6B.
 - llama-swap installed.
 - Server starts on `127.0.0.1` with CUDA and the health check answers.
 - Test: disk check before and after; start, health check reply, log line with address and build version, clean stop with VRAM back at baseline; engine check = run the `llama-server` start command and record the output (exit code, version, load line) as pass or fail.
 
 ## What was done
 
-1. Checked free space on E: before any download: `E: 1.9T size, 249G used, 1.6T free (14%)` (`logs/phase1-disk-before.txt`). Enough for the 11.9 GB of models; F: was not used.
-2. Installed llama.cpp prebuilt CUDA 13.5 build **b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, release 2026-12-17T19:03:14Z) to `E:\Bubba\tools\llama.cpp\b13435\`. Details: [[Engine]].
-3. Installed **llama-swap v284** (d243996) to `E:\Bubba\tools\llama-swap\v284\`; wrote the draft config `E:\Bubba\config\llama-swap.yaml` with the frozen port map. Details: [[Server and Ports]].
-4. Downloaded the 6 GGUF files to `E:\Bubba\models\` (11,903,839,136 bytes = 11.90 GB). Every file checked by size and SHA-256. Table below.
+1. Checked free space on the local drive before any download: `E: 1.9T size, 249G used, 1.6T free (14%)` (`logs/phase1-disk-before.txt`). Enough for the 11.9 GB of models; F: was not used.
+2. Installed llama.cpp prebuilt CUDA 13.5 build **b13435** (version 1.2.0-dev, commit 0c93da0d7, Clang 22.1.8, release 2026-12-17T19:03:14Z) to `<project folder>\tools\llama.cpp\b13435\`. Details: [[Engine]].
+3. Installed **llama-swap v284** (d243996) to `<project folder>\tools\llama-swap\v284\`; wrote the draft config `<project folder>\config\llama-swap.yaml` with the frozen port map. Details: [[Server and Ports]].
+4. Downloaded the 6 GGUF files to `<project folder>\models\` (11,903,839,136 bytes = 11.90 GB). Every file checked by size and SHA-256. Table below.
 5. Ran the engine check and the server test; all passed. Ran one-at-a-time load checks for all 6 GGUF files (pre-flight #24737, Phase 1 part); all loaded with CUDA and answered the health check. Stopped everything: no llama processes remain; GPU back to the idle level.
 
-## Models downloaded (all on E:)
+## Models downloaded (all on the local drive)
 
-| Bubba name | Upstream | File in `E:\Bubba\models\` | Bytes | Size | Source repo | SHA-256 (first 12) |
+| Bubba name | Upstream | File in `<project folder>\models\` | Bytes | Size | Source repo | SHA-256 (first 12) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Bubba 4B | Qwen3.5-4B | `Qwen3.5-4B-Q4_K_M.gguf` | 3,032,091,584 | 3.03 GB | `ggml-org/Qwen3.5-4B-GGUF` | 217002fa8008 |
 | Bubba 0.8B | Qwen3.5-0.8B | `Qwen3.5-0.8B-Q4_K_M.gguf` | 532,517,120 | 0.533 GB | `unsloth/Qwen3.5-0.8B-GGUF` | bd258782e35f |
@@ -55,7 +55,7 @@ Sources are Hugging Face repos: `ggml-org` is the llama.cpp org (4B, Reranker), 
 | Clean stop | unload reply `{"msg":"ok"}`; no llama processes; VRAM 520 MiB after unload; after all stops about 500–590 MiB with no llama process (desktop drift; 497 MiB right after the direct 4B and 0.8B stops) | `logs/phase1-clean-stop.txt`, `logs/phase1-engine-check.txt` |
 | GGUF load checks (all 6, #24737) | all load with build 13435, CUDA0, health 200, 0 error lines | `logs/phase1-load-checks.txt`, `logs/phase1-load-*.log` |
 
-"Done looks like" from the plan: engine version and date recorded (b13435, 2026-12-17); GGUFs on E:; llama-swap installed; server starts on 127.0.0.1 with CUDA; health check answers. **Met.**
+"Done looks like" from the plan: engine version and date recorded (b13435, 2026-12-17); GGUFs on the local drive; llama-swap installed; server starts on 127.0.0.1 with CUDA; health check answers. **Met.**
 Engine check verdict: **PASS** (details above; no fail needed a written reason).
 
 ## Not done in Phase 1 (moved to later phases)
@@ -71,7 +71,7 @@ Engine check verdict: **PASS** (details above; no fail needed a written reason).
 - The plan's 2.74 GB for the 4B Q4_K_M is not the size of the ggml-org file (3.03 GB).
 - At default verbosity 3 the server log has no build line; the config sets `-lv 4`.
 - Backups: before this pass the vault and `backups\README.md` were copied to `backups\slot1\2026-12-18\`; the pre-pass vault is also in `backups\main\2026-12-18\vault\`. A restore test passed (SHA-256 equal). See `logs/phase1-backup.txt`.
-- Fixed the stale pointer in `E:\Bubba\backups\README.md`: the vault rules now point to `E:\Bubba\vault\90 Reference\Vault Rules - HARD.md`.
+- Fixed the stale pointer in `<project folder>\backups\README.md`: the vault rules now point to `<project folder>\vault\90 Reference\Vault Rules - HARD.md`.
 - Disk: tools and models are inside the folders from `config/paths.json`.
 - Dates: vault date 2026-12-18; log file timestamps come from the machine clock and read 2026-12-17 18:3x–18:4x.
 

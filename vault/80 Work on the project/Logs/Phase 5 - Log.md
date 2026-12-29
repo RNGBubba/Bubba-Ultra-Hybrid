@@ -5,7 +5,7 @@ Folder: `80 Work on the project\Logs\`. Phase note: [[Phase 5 - Memory Gate and 
 
 ## 1. What the plan asked and what happened
 
-The plan (`E:\Bubba\GamePlan\01-gameplan.md` §7 Phase 5) says: memory service runs with tools; six tiers plus unified graph and Graph RAG; Bubba Embed 0.6B + Bubba Rerank 0.6B load via llama.cpp `--embedding` and `--rerank`; **real load test confirms the budget first**; recall test passes before any tuning; record embedding speed; data file on E:. The gate is a hard stop: if the pair does not fit, stop and report before building.
+The plan (`<project folder>\GamePlan\01-gameplan.md` §7 Phase 5) says: memory service runs with tools; six tiers plus unified graph and Graph RAG; Bubba Embed 0.6B + Bubba Rerank 0.6B load via llama.cpp `--embedding` and `--rerank`; **real load test confirms the budget first**; recall test passes before any tuning; record embedding speed; data file on the local drive. The gate is a hard stop: if the pair does not fit, stop and report before building.
 
 Order followed:
 1. **Backup** (2026-12-17 21:26:30 machine clock): `backups\slot5\2026-12-18\` holds the pre-Phase-5 vault (34 files), the pre-Phase-5 `config\` folder (14 files) and `backups-README.md`; 473 KB; log `logs\phase5-backup.txt`. No restore was needed. `backups\README.md` updated in this pass.
@@ -36,12 +36,12 @@ Script `scripts\phase5_pair_bench.py`; evidence `logs\phase5-pair-bench.txt` / `
 
 ## 3. What was built
 
-- **`config\memory.json`:** service block (name `bubba-memory`, host 127.0.0.1, port 8084, data dir `E:\Bubba\memory`, database `E:\Bubba\memory\memory.db`, `ram_limit_gb` 19.2, `gpu_min_free_mib` 2400, `cpu_pair_reserve_gb` 2.4, `ram_safety_gb` 0.3, `idle_unload_seconds` 120, `request_timeout_s` 180, `ephemeral_modes` `["bubba-9b-long"]`, `gpu_tight_modes` `["bubba-9b", "bubba-9b-long", "bubba-4b-256k", "bubba-4b-coding"]`, `monitor_poll_s` 0.5, retrieval `candidate_k` 12 / `top_k` 5 / `graph_hops` 1 / `chunk_chars` 800) and model blocks for embed (port 8085, `--embedding`, alias `bubba-embed`) and rerank (port 8086, `--rerank`, alias `bubba-rerank`) with shared flags `--ctx-size 4096 -lv 4 -ctk q8_0 -ctv q8_0 -fa on`, GPU flags `--n-gpu-layers 99`, CPU flags `--device none --n-gpu-layers 0`.
+- **`config\memory.json`:** service block (name `bubba-memory`, host 127.0.0.1, port 8084, data dir `<project folder>\memory`, database `<project folder>\memory\memory.db`, `ram_limit_gb` 19.2, `gpu_min_free_mib` 2400, `cpu_pair_reserve_gb` 2.4, `ram_safety_gb` 0.3, `idle_unload_seconds` 120, `request_timeout_s` 180, `ephemeral_modes` `["bubba-9b-long"]`, `gpu_tight_modes` `["bubba-9b", "bubba-9b-long", "bubba-4b-256k", "bubba-4b-coding"]`, `monitor_poll_s` 0.5, retrieval `candidate_k` 12 / `top_k` 5 / `graph_hops` 1 / `chunk_chars` 800) and model blocks for embed (port 8085, `--embedding`, alias `bubba-embed`) and rerank (port 8086, `--rerank`, alias `bubba-rerank`) with shared flags `--ctx-size 4096 -lv 4 -ctk q8_0 -ctv q8_0 -fa on`, GPU flags `--n-gpu-layers 99`, CPU flags `--device none --n-gpu-layers 0`.
 - **Generator (`scripts\phase3_slot_config.py`):** now also reads `config\memory.json`, checks fields, model files and port collisions, prints a memory section, writes the memory lines into the `config\llama-swap.yaml` header, keeps memory models out of groups. Rerun: `config is valid: 7 model(s), 0 peer(s)` (`logs\phase5-config-gen.txt`). Snapshots `config\phase5-snapshots\memory.json` and `llama-swap.yaml`.
 - **Service (`scripts\memory_service.py`):** HTTP server on 8084; SQLite tables `raw`, `episodes`, `facts`, `chunks`, `entities`, `summaries`, `graph_nodes`, `graph_edges`, `searches`, `tier_info`; tools `memory_save`, `memory_search`, `memory_get`, `graph_lookup` (`GET /tools` returns their the cloud API vendor schemas); admin `/admin/unload`, `/admin/shutdown`; `/health`, `/stats`; aliases `/memory/*`, `/save`, `/search`, `/graph/lookup`. It starts and stops the two child `llama-server` processes itself, selects GPU or CPU/RAM per request from live free VRAM and used RAM, runs both on CPU when RAM allows, one at a time when not, unloads after each request in ephemeral modes (Mode C), and has a monitor thread (0.5 s) that unloads GPU children when a tight mode starts or free VRAM drops, plus idle unload after 120 s.
 - **Router (`scripts\router.py`):** `load_memory_service()` reads `config\memory.json`; every decision includes `memory_service` (`name`, `address`, `health`, `available: true`, `tools`); rules 3 and 6 set top-level `address: "http://127.0.0.1:8084"` and `available: true`; rule reasons mention the service.
 - **Tests:** `scripts\phase5_smoke.py`, `scripts\phase5_memory_tests.py` (sections `recall`, `mode_a`, `mode_b`, `mode_d`, `mode_c`), `scripts\phase5_clean_stop.py`.
-- **Data:** `E:\Bubba\memory\memory.db` (SQLite, WAL) created by the service during the recall test; the smoke test used a temporary DB and was removed.
+- **Data:** `<project folder>\memory\memory.db` (SQLite, WAL) created by the service during the recall test; the smoke test used a temporary DB and was removed.
 
 ## 4. Test results
 
@@ -131,7 +131,7 @@ Through llama-swap (`logs\phase5-swap-mode-c.log`):
 
 - 0 `llama-swap.exe`, 0 `llama-server.exe` (tasklist 0 lines each); no listeners on 8080–8086; `nvidia-smi` compute apps lists only desktop apps (explorer, browser, Discord, Freebuff and other Windows apps), no llama.
 - GPU 486 MiB of 12288; RAM 6.6 GB of 31.94 GB.
-- `E:\Bubba\memory\` holds only `memory.db` (434,176 bytes; counts raw 8, episodes 47, facts 8, chunks 8, entities 14, summaries 8, graph_nodes 54, graph_edges 95, searches 39).
+- `<project folder>\memory\` holds only `memory.db` (434,176 bytes; counts raw 8, episodes 47, facts 8, chunks 8, entities 14, summaries 8, graph_nodes 54, graph_edges 95, searches 39).
 - Disk: E: 261G used / 1.6T free; F: 56G used / 183G free (not used by Phase 5). Backups total 1386 KB (main 109, slot1 113, slot2 145, slot3 209, slot4 333, slot5 473).
 - Router decisions for r03/x02 present with address and available true. Generator output: valid 7 models, 0 peers.
 - Note: the clean-stop service shutdown line shows `None` status because the service had already been stopped by each test section; no process or port was left.
@@ -149,7 +149,7 @@ Through llama-swap (`logs\phase5-swap-mode-c.log`):
 
 - Copy the pattern that worked: `config\memory.json` (one settings file), a generator check in `scripts\phase3_slot_config.py`, a small service script (`scripts\jspace_service.py` or similar), and a router service object with address and `available: true`.
 - **Port decision:** memory now owns 8084 (the plan's single "tool services" port). Choose path prefixes on 8084, a tool router on 8084, or new ports (8087+), and record the choice; keep `127.0.0.1` only.
-- **Data on E::** `E:\Bubba\jspace\` for saved workspaces/session files (plan §5 table). No large model weights.
+- **Data on the local drive:** `<project folder>\jspace\` for saved workspaces/session files (plan §5 table). No large model weights.
 - **Attach way:** client-side tools over `/v1/chat/completions` (proven in this phase with 4B and Ornith; `--jinja` on, thinking off for clean tool calls). MCP stdio is experimental here and unused.
 - **RAM:** no weights; keep J-Space light because Mode B RAM is 15.7–17.6 GB and the CPU memory pair may be resident (+~2 GB), limit 19.2 GB.
 - **Plan tests:** a multi-step task uses J-Space with a few simple tools; the saved workspace is read back; 4B answers from it; record the attach way and tool-call count; test with thinking on and prompt cache on/off.

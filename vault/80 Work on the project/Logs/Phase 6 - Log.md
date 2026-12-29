@@ -5,7 +5,7 @@ Folder: `80 Work on the project\Logs\`. Phase note: [[Phase 6 - J-Space and Tool
 
 ## 1. What the plan asked and what happened
 
-The plan (`E:\Bubba\GamePlan\01-gameplan.md` §7 Phase 6) says: J-Space runs as a tool service; workspaces saved on E:; tools attached by the chosen way (§5). Test that proves it: a multi-step task uses J-Space with a few simple tools; the saved workspace is read back; 4B answers from it; record the attach way and the tool-call count; test with thinking on and prompt cache on/off.
+The plan (`<project folder>\GamePlan\01-gameplan.md` §7 Phase 6) says: J-Space runs as a tool service; workspaces saved on the local drive; tools attached by the chosen way (§5). Test that proves it: a multi-step task uses J-Space with a few simple tools; the saved workspace is read back; 4B answers from it; record the attach way and the tool-call count; test with thinking on and prompt cache on/off.
 
 Order followed:
 
@@ -20,19 +20,19 @@ Order followed:
 
 ## 2. What was built
 
-- **`config\jspace.json`** (new): service block (name `bubba-jspace`, host `127.0.0.1`, **port 8087**, data dir `E:\Bubba\jspace`, `ram_limit_gb` 19.2, `max_workspaces` 200, `max_steps_per_workspace` 200, `max_text_chars` 8000, `request_timeout_s` 30, service log `logs\phase6-jspace-service.log`, request log `logs\phase6-jspace-requests.jsonl`) and the four tools `jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`. No model weights.
-- **`scripts\jspace_service.py`** (new, 21,613 bytes): Python standard-library HTTP service on `127.0.0.1:8087`. One JSON workspace file per named workspace under `E:\Bubba\jspace\`; write to temp file in the same folder then `os.replace` (atomic); workspace id regex prevents path escape; lock around store changes; caps on workspaces, steps and text. Endpoints: `GET /health`, `GET /tools` (`/v1/tools`), `GET /stats` (`/jspace/stats`), `GET /` (`/docs`), `POST /tools/jspace_open|jspace_write_step|jspace_read|jspace_list` with aliases `/jspace/...` and `/open`, `/step`, `/read`, `/list`, `POST /admin/shutdown`. Request log in JSONL; service log file. It starts no child process and uses no GPU.
+- **`config\jspace.json`** (new): service block (name `bubba-jspace`, host `127.0.0.1`, **port 8087**, data dir `<project folder>\jspace`, `ram_limit_gb` 19.2, `max_workspaces` 200, `max_steps_per_workspace` 200, `max_text_chars` 8000, `request_timeout_s` 30, service log `logs\phase6-jspace-service.log`, request log `logs\phase6-jspace-requests.jsonl`) and the four tools `jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`. No model weights.
+- **`scripts\jspace_service.py`** (new, 21,613 bytes): Python standard-library HTTP service on `127.0.0.1:8087`. One JSON workspace file per named workspace under `<project folder>\jspace\`; write to temp file in the same folder then `os.replace` (atomic); workspace id regex prevents path escape; lock around store changes; caps on workspaces, steps and text. Endpoints: `GET /health`, `GET /tools` (`/v1/tools`), `GET /stats` (`/jspace/stats`), `GET /` (`/docs`), `POST /tools/jspace_open|jspace_write_step|jspace_read|jspace_list` with aliases `/jspace/...` and `/open`, `/step`, `/read`, `/list`, `POST /admin/shutdown`. Request log in JSONL; service log file. It starts no child process and uses no GPU.
 - **`scripts\phase3_slot_config.py`** (extended): `--jspace-config`, `load_jspace()` validation (loopback, no port collision with 8080–8086, E: paths, required tools), J-Space summary object (`models_added: 0`), J-Space line in the generated `config\llama-swap.yaml` header. Regenerated config valid: `config is valid: 7 model(s), 0 peer(s)` (`logs\phase6-config-gen.txt`).
 - **`scripts\router.py`** (extended): `load_jspace_service()`; every decision includes `jspace_service`; rule 3 sets top-level `address` and `available: true` to `http://127.0.0.1:8087` when `flags.jspace_tool` is true, and to `http://127.0.0.1:8084` for `flags.memory_tool`.
 - **`scripts\phase6_common.py`**: service start/stop handle, GPU/RAM sampler, `get_tools`, client-side `run_tool_chat` loop (records rounds, tool calls, `cache_n`, reasoning chars, peaks), `llm_turn`, `stop_everything`.
 - **`scripts\phase6_smoke.py`**, **`phase6_matrix.py`**, **`phase6_recall.py`**, **`phase6_modes.py`**, **`phase6_clean_stop.py`**: test and check scripts.
-- **Data:** `E:\Bubba\jspace\` holds 28 small workspace JSON files from the tests (16,910 bytes total), kept as evidence. The live `E:\Bubba\memory\memory.db` was not changed.
+- **Data:** `<project folder>\jspace\` holds 28 small workspace JSON files from the tests (16,910 bytes total), kept as evidence. The live `<project folder>\memory\memory.db` was not changed.
 
 ## 3. Test results
 
 ### 3.1 Smoke — PASS
 
-`logs\phase6-smoke.txt` / `.json`: temporary config and data dir `E:\Bubba\jspace\_smoke` (removed after). Health OK, tools list names correct, open 0.002 s (workspace `smoke-plan`), two writes HTTP 200, read returned both steps, list count 1, missing workspace 404, stats 1 workspace / 2 steps / 429 bytes, saved file existed, shutdown HTTP 200 exit 0. GPU 472 MiB (idle level), RAM 6.56–6.58 GB. Rerun after the audit cleanup: still PASS.
+`logs\phase6-smoke.txt` / `.json`: temporary config and data dir `<project folder>\jspace\_smoke` (removed after). Health OK, tools list names correct, open 0.002 s (workspace `smoke-plan`), two writes HTTP 200, read returned both steps, list count 1, missing workspace 404, stats 1 workspace / 2 steps / 429 bytes, saved file existed, shutdown HTTP 200 exit 0. GPU 472 MiB (idle level), RAM 6.56–6.58 GB. Rerun after the audit cleanup: still PASS.
 
 ### 3.2 Router (real slot, Mode A) — PASS
 
@@ -58,7 +58,7 @@ Both decisions carry `memory_service` and `jspace_service` objects with address 
 | on / cache off | 3/3 | 5, 5, 5 | 1, 1, 1 | 8, 8, 8 | 9.49, 14.69, 9.58 (11.25) | 2.39, 2.25, 2.40 (2.35) | 1622, 4203, 1658 | 0, 0, 0 | no |
 | on / cache on | 3/3 | 5, 5, 5 | 1, 1, 1 | 8, 8, 8 | 7.09, 7.22, 7.17 (7.16) | 1.86, 1.85, 1.75 (1.82) | 1679, 1651, 1666 | 1828, 1859, 1870 | yes |
 
-- Every run: workspace saved on E: with 3 steps (off_off run 2 had 4; 7 write calls), saved text had "Oak" and "36", fresh read-back called `jspace_read` with the same id and answered "Oak" and "36". Example answers: "The Oak Room with 36 total seats."; "The final room is the Oak Room with 30 seats, and the total seats needed are 36." (30 is Oak's capacity, extra detail).
+- Every run: workspace saved on the local drive with 3 steps (off_off run 2 had 4; 7 write calls), saved text had "Oak" and "36", fresh read-back called `jspace_read` with the same id and answered "Oak" and "36". Example answers: "The Oak Room with 36 total seats."; "The final room is the Oak Room with 30 seats, and the total seats needed are 36." (30 is Oak's capacity, extra detail).
 - Cache off: `cache_n = 0` every round (no reuse). Cache on: cache reused after round 1 in every run. Read-back `cache_n` 730–731 (off_on) and 674–677 (on_on only); 0 where cache is off (including on_off). `finish_reason` was only `tool_calls` or `stop`; no round hit `max_tokens=1024`.
 - Fastest: thinking off + cache on (3.38 s write / 0.77 s read-back mean). Slowest: thinking on + cache off (11.25 s / 2.35 s; one 14.69 s write).
 
@@ -88,7 +88,7 @@ Both decisions carry `memory_service` and `jspace_service` objects with address 
 
 ### 3.6 Clean stop — PASS
 
-`logs\phase6-clean-stop.txt` (rerun 2026-12-18 10:31:21 after the audit cleanup): 0 `llama-swap.exe`, 0 `llama-server.exe` (tasklist 0 lines each); no listeners on 8080–8087; `nvidia-smi` lists only desktop apps; GPU 471 MiB of 12288; RAM 6.57 GB of 31.94 GB; E: 261G used / 1.6T free; F: unchanged; backups 1845 KB (main 109, slot1 572, slot2 145, slot3 209, slot4 333, slot5 473 KB). `E:\Bubba\jspace\`: 28 JSON files, 16,910 bytes, no stray files. Memory DB 434,176 bytes, counts raw 8 / episodes 47 / facts 8 / chunks 8 / entities 14 / summaries 8 / graph_nodes 54 / graph_edges 95 / searches 39. Router r03 and p6-jspace decisions present with address and available true. Config gen valid 7 models, 0 peers.
+`logs\phase6-clean-stop.txt` (rerun 2026-12-18 10:31:21 after the audit cleanup): 0 `llama-swap.exe`, 0 `llama-server.exe` (tasklist 0 lines each); no listeners on 8080–8087; `nvidia-smi` lists only desktop apps; GPU 471 MiB of 12288; RAM 6.57 GB of 31.94 GB; E: 261G used / 1.6T free; F: unchanged; backups 1845 KB (main 109, slot1 572, slot2 145, slot3 209, slot4 333, slot5 473 KB). `<project folder>\jspace\`: 28 JSON files, 16,910 bytes, no stray files. Memory DB 434,176 bytes, counts raw 8 / episodes 47 / facts 8 / chunks 8 / entities 14 / summaries 8 / graph_nodes 54 / graph_edges 95 / searches 39. Router r03 and p6-jspace decisions present with address and available true. Config gen valid 7 models, 0 peers.
 
 ## 4. FAILs, slow points, deviations
 
@@ -102,8 +102,8 @@ Both decisions carry `memory_service` and `jspace_service` objects with address 
 ## 5. What Phase 7 (Graph) needed (done — see [[Phase 7 - Log]])
 
 - **Port/path:** memory owns 8084, J-Space owns 8087 → **8088 is free** for the graph service. Or reuse the memory DB graph tables (`graph_nodes`, `graph_edges`) and `graph_lookup` on 8084; decide first.
-- **Pattern:** `config\graph.json` + generator validation in `scripts\phase3_slot_config.py` + `scripts\graph_service.py` + router service object beside `memory_service` / `jspace_service` (rule 3) + client-side tools + data on `E:\Bubba\graph\` + light RAM (no weights unless reusing the memory pair, which brings the Phase 5 policy limits: Mode B peak RAM 17.61 GB, Mode C 778 MiB GPU free).
-- **Plan test:** add 3 linked notes, ask a two-hop question, answer shows the path, data on E:, record attach way and tool-call count.
+- **Pattern:** `config\graph.json` + generator validation in `scripts\phase3_slot_config.py` + `scripts\graph_service.py` + router service object beside `memory_service` / `jspace_service` (rule 3) + client-side tools + data on `<project folder>\graph\` + light RAM (no weights unless reusing the memory pair, which brings the Phase 5 policy limits: Mode B peak RAM 17.61 GB, Mode C 778 MiB GPU free).
+- **Plan test:** add 3 linked notes, ask a two-hop question, answer shows the path, data on the local drive, record attach way and tool-call count.
 
 ## 6. What Phase 9 still needs (short list)
 
@@ -123,7 +123,7 @@ Both decisions carry `memory_service` and `jspace_service` objects with address 
 - Modes: `logs\phase6-modes.txt` / `.json`; `logs\phase6-swap-modes.log`; service stdout `logs\phase6-mode-*-jspace.stdout.log`, `logs\phase6-mode-*-memory.stdout.log`.
 - J-Space logs: `logs\phase6-jspace-service.log`; `logs\phase6-jspace-requests.jsonl`.
 - Clean stop: `logs\phase6-clean-stop.txt`.
-- Saved workspaces: `E:\Bubba\jspace\*.json` (28 files).
+- Saved workspaces: `<project folder>\jspace\*.json` (28 files).
 
 ## Links
 

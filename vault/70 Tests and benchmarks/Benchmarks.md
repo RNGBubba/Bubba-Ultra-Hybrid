@@ -137,7 +137,7 @@ These are the GPU buffer lines printed by llama-server at load. They do not incl
 ### Limits check
 
 - **RAM:** highest reading 12.07 GB (256k MTP), under the 19.2 GB limit (60% of 32 GB). 256k plain max 11.49 GB; 128k 11.30 GB; 32k 11.18 GB; 4k 11.14 GB.
-- **Disk:** all new files on E:. Model folder has 8 files, 12.71 GB total (Phase 1's 6 files 11.90 GB + mmproj 0.367 GB + MTP head 0.436 GB). E: shows 261G used, 1.6T free after Phase 2. F: was not used.
+- **Disk:** all new files on the local drive. Model folder has 8 files, 12.71 GB total (Phase 1's 6 files 11.90 GB + mmproj 0.367 GB + MTP head 0.436 GB). E: shows 261G used, 1.6T free after Phase 2. F: was not used.
 - **One model load at a time:** every benchmark and functional test loaded one model set (one 4B plain, one 4B + MTP head, or one 4B + projector), then stopped it before the next.
 
 ### Evidence paths and scripts
@@ -363,7 +363,7 @@ Method (same as the Phase 2/3 long-read rows): direct `llama-server.exe` on `127
 | on / off | 3/3 | 5, 5, 5 | 1, 1, 1 | 8, 8, 8 | 9.49, 14.69, 9.58 | 11.25 | 2.39, 2.25, 2.40 | 2.35 | 1622, 4203, 1658 | 0, 0, 0 |
 | on / on | 3/3 | 5, 5, 5 | 1, 1, 1 | 8, 8, 8 | 7.09, 7.22, 7.17 | 7.16 | 1.86, 1.85, 1.75 | 1.82 | 1679, 1651, 1666 | 1828, 1859, 1870 |
 
-- **All 12 runs PASS:** saved workspace on E: had at least 2 steps (3 in most runs, 4 in off/off run 2) and contained Oak and 36; write answer and fresh read-back answer both gave Oak Room and 36 total seats. Cache off: `cache_n = 0` every round, no reuse. Cache on: reused after round 1 (`cache_n` 1848–1870 write, 674–731 read-back). No round hit `max_tokens=1024`; finish reasons were only `tool_calls` or `stop`.
+- **All 12 runs PASS:** saved workspace on the local drive had at least 2 steps (3 in most runs, 4 in off/off run 2) and contained Oak and 36; write answer and fresh read-back answer both gave Oak Room and 36 total seats. Cache off: `cache_n = 0` every round, no reuse. Cache on: reused after round 1 (`cache_n` 1848–1870 write, 674–731 read-back). No round hit `max_tokens=1024`; finish reasons were only `tool_calls` or `stop`.
 - GPU whole-GPU max during the matrix was 5789 MiB; RAM peak in the last (on/on) group was **17.58 GB** after climbing from 11.96 GB in the first run across the 12 sequential chats (limit 19.2 GB; cause not isolated; RAM returned to 6.54 GB after cleanup). Clean stop: 0 llama processes, no listeners 8080–8087.
 - Evidence: `logs\phase6-matrix.txt` / `.json`; router `logs\phase6-router.txt`.
 
@@ -470,7 +470,7 @@ Setup: each mode loaded through llama-swap; graph on 8088 and J-Space on 8087 li
 | --- | --- | --- | --- | --- |
 | Graph two-hop | 1 (`graph_search`) | 2 | **2.049** | Cabinet 9 on the west wall + linked path |
 | Memory | 1 (`memory_search`) | 2 | **7.276** | "The launch code is cedar-42." (first search loads the GPU memory pair) |
-| J-Space | 7 (open, 3 writes, read, write, read) | 8 | **5.501** | Oak Room (30 seats), total 36; workspace `ws-20261218-123618-c491` saved on E: |
+| J-Space | 7 (open, 3 writes, read, write, read) | 8 | **5.501** | Oak Room (30 seats), total 36; workspace `ws-20261218-123618-c491` saved on the local drive |
 | Plain (`tool: none`) | 0 | 1 | **0.213** | `OK` |
 
 - **Unload control (final plan):** `POST /api/models/unload` returned 200 with `ok: true`, `running: []`, `models_after` all 7 `unloaded`; `unload_s` 0.001 (first poll after the proxy answered). After unload GPU was 2785 MiB / RAM 11.10 GB (desktop + memory pair still loaded; memory service was then shut down with the stack).
@@ -748,7 +748,7 @@ Direct service checks 5/5 PASS: health 200, four tools, stats 200, missing works
 | thinking on, cache on | **3/3** | 5, 5, 5 | 1, 1, 1 | 8, 8, 8 | 11.48, 7.04, 6.59 (8.370) | 1.64, 1.84, 1.79 (1.757) | 1861, 1850, 1864 | 677, 676, 677 | 4230, 1647, 1597 | 365, 454, 462 |
 
 - **11/12 runs pass; 1 FAIL kept:** `off_off` run 2 failed the check `saved_has_36`. The model saved the task lines verbatim (`Step 2: ... Calculate total seats: 3 x 12.`) and did not write the computed total `36` into the workspace; its answer and the fresh read-back answer both gave `36`. The workspace file is `jspace\ws-20261220-163308-ce8c.json`. The other 11 runs saved `36` in the workspace and passed all checks. The check is the same one Phase 6 used; it was not changed.
-- All 12 write answers and all 12 read-back answers gave Oak Room and 36. Workspaces saved on E: (12 new files); in every run the workspace file existed and held at least 2 steps.
+- All 12 write answers and all 12 read-back answers gave Oak Room and 36. Workspaces saved on the local drive (12 new files); in every run the workspace file existed and held at least 2 steps.
 - **Fastest:** thinking off + cache on: 3.883 s write / 0.740 s read-back mean (Phase 6: 3.38 / 0.77). **Slowest:** thinking on + cache off: 9.503 s write / 2.173 s read-back mean (Phase 6: 11.25 / 2.35). Thinking on wrote 1512–4230 reasoning chars in the write session and 361–604 in read-back. Prompt cache on reused cache (`cache_n` 1850–2407 write, 676–677 read-back); cache off gave `cache_n` 0.
 - **Budget:** peak whole GPU **5540 MiB** (5710 under the 11250 mark; 6748 card free) / peak RAM **15.41 GB** (3.79 GB under 19.2 GB). RAM rose across the 12 sequential chats from the 8.95 GB baseline to 15.41 GB (same pattern as Phase 6's 17.58 GB; cause not isolated; no limit breach). J-Space added 0 MiB VRAM and +0.02 GB at start.
 - Evidence: `logs\phase9-jspace-matrix.txt` / `.json`, `logs\phase9-run-jspace-matrix.out`, `logs\phase9-jspace-matrix-service.stdout.log`, server log `logs\phase9-jspace-swap-matrix.log`.
@@ -763,7 +763,7 @@ Log time 16:38:17–16:40:59 (valid rerun; first attempt kept, see section 16). 
 | C (`bubba-9b-long` alone; chat `bubba-9b-long`) | 5.813 | 11107 MiB / 9.60 GB | 0 MiB / +0.02 GB | 16.49, 16.80, 18.04 | 2.73, 2.85, 3.00 | 5+1, 5+1, 5+1 | 12, 15, 18 (cumulative) | **11113 MiB** (1175 free of card; mark 12288) | 10.73 GB | **3/3 PASS** |
 | D (`bubba-4b-256k` + `bubba-slot-256k`; chat `bubba-4b-256k`) | 4.745 + 2.282 | 9929 MiB / 8.68 GB | 0 MiB / +0.03 GB | 11.39, 7.86, 8.20 | 1.72, 1.60, 1.71 | 7+1, 5+1, 5+1 | 4, 3, 3 | **9933 MiB** (1317 / 2355) | 9.63 GB | **3/3 PASS** |
 
-- **9/9 runs PASS.** Every run: `jspace_open`, at least 2 `jspace_write_step` calls, saved file on E: held Oak and 36, `jspace_read` called, write answer and fresh read-back answer had Oak and 36, 0 errors, all tool calls HTTP 200, prompt cache off (`cache_n` 0). Direct service checks 5/5 in each mode.
+- **9/9 runs PASS.** Every run: `jspace_open`, at least 2 `jspace_write_step` calls, saved file on the local drive held Oak and 36, `jspace_read` called, write answer and fresh read-back answer had Oak and 36, 0 errors, all tool calls HTTP 200, prompt cache off (`cache_n` 0). Direct service checks 5/5 in each mode.
 - **Mode C workspace note:** Ornith chose the named workspace id `library-workshop` in all 3 runs; runs 2–3 opened the existing workspace (`created: false`) and added 3 steps each, so the file grew 12 → 15 → 18 steps (the first attempt's 9 steps were already in that file before the rerun). The answers and read-back still gave Oak Room and 36. Modes B and D used new unique workspace ids per run.
 - J-Space costs 0 MiB VRAM and +0.02–0.03 GB RAM in all three modes; every mode stayed inside the GPU mark and the 19.2 GB RAM limit.
 - Evidence: `logs\phase9-jspace-modes.txt` / `.json`, `logs\phase9-run-jspace-modes.out`, `logs\phase9-jspace-mode-B-service.stdout.log`, `logs\phase9-jspace-mode-C-service.stdout.log`, `logs\phase9-jspace-mode-D-service.stdout.log`, `logs\phase9-jspace-swap-modes.log`.
@@ -778,7 +778,7 @@ Log time 16:41:50–16:42:15 (console; JSON start 16:41:47; valid rerun; first a
 | Direct Graph RAG check | `hops=1`: notes Orchid Room, Hidden store (no Cabinet 9); `hops=2`: adds Cabinet 9; `best_path` = `Orchid Room -[keeps]-> Hidden store -[located_in]-> Cabinet 9` (exact match) |
 | Router checks with the real slot model | **20/20 PASS** (see below) |
 | Two-hop chat through real `bubba-4b` (client-side graph tools, 3 runs) | **3/3 PASS**; 1 `graph_search` call per run; 2 rounds; wall 2.03 / 1.99 / 1.99 s; answers gave Cabinet 9 on the west wall and the full linked path; peaks 5531 MiB / 9.55 GB |
-| Data on E: | **PASS**: temp DB `<project folder>\graph\_phase9_plan\graph.db`; after model runs 3 notes, 2 links, 5 searches, 214,056 bytes; removed after the test |
+| Data on the local drive | **PASS**: temp DB `<project folder>\graph\_phase9_plan\graph.db`; after model runs 3 notes, 2 links, 5 searches, 214,056 bytes; removed after the test |
 | Live DBs | unchanged: memory `6356f90e…` 434,176 bytes; graph `03143c71…` 40,960 bytes (3 notes, 2 links, 21 searches) |
 
 Router checks (decisions in `logs\phase9-graph-router.json` and appended to `logs\router-decisions.jsonl`, 138 lines after Part 2B):
@@ -978,7 +978,7 @@ Mode A (`bubba-4b` 4.283 s + `bubba-slot` 2.319 s), graph (temp DB copy), J-Spac
 | --- | --- | --- |
 | Page and assets | PASS | `/` 200 15,431 B 0.013 s; `/styles.css` 200 38,118 B; `/app.js` 200 31,557 B; `/favicon.svg` 200 505 B; no external refs |
 | `/api/status`, `/api/models`, `/api/services`, `/api/graph` | PASS | status 200 in 0.088 s; 7 models, running `bubba-4b` + `bubba-slot`; 3 panels online (memory 8 facts, graph 3 notes / 2 links, J-Space 135 workspaces at start); graph path exact; system telemetry present |
-| Tool-loop chats (Mode A) | PASS | graph 1.841 s (`graph_search`, 2 rounds, Cabinet 9 + path); memory 4.725 s (`memory_search`, `cedar-42`); J-Space 3.089 s (`jspace_open` + 3 `jspace_write_step` + `jspace_read`, workspace `ws-20261220-183306-1fee` on E:, Oak Room / 36); plain 0.137 s (`OK`, no tools) |
+| Tool-loop chats (Mode A) | PASS | graph 1.841 s (`graph_search`, 2 rounds, Cabinet 9 + path); memory 4.725 s (`memory_search`, `cedar-42`); J-Space 3.089 s (`jspace_open` + 3 `jspace_write_step` + `jspace_read`, workspace `ws-20261220-183306-1fee` on the local drive, Oak Room / 36); plain 0.137 s (`OK`, no tools) |
 | Multi-tab: two concurrent sessions | PASS | two chats sent at once in two session ids; both 200 in 0.201 / 0.177 s with replies `one` / `two` |
 | Long session | PASS | 10 turns on one session id, all 200 with a reply, 0.065–0.136 s each; RAM growth +0.03 GB; one chat with 2-message history 200 `OK` 0.133 s |
 | Unload-all control | PASS | POST 200, `ok: true`, running `[]`, all 7 models `unloaded` in both the API reply and a fresh status; website chat requests after unload reload models on demand |

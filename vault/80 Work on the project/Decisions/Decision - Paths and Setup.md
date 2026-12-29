@@ -144,7 +144,7 @@ No GPU work, no model loaded, no stack started. Round 4: fix pass 4A fixed code 
 - Fix pass 10 counts (fresh logs, 2026-12-21 after all edits): guard 74/74, graph 20/20, memory 68/68, config 79/79, paths web 40/40, stop ownership 28/28, logic 20/20, smoke 35/35, vault check 7/7. See [[Phase 9 - Log]] section 29 and `GamePlan\25-fix-pass10.md`.
 - Fix pass 11 counts (fresh logs, 2026-12-21 after all edits): guard 81/81, graph 20/20, memory 68/68, config 79/79, paths web 40/40, stop ownership 28/28, logic 20/20, smoke 35/35, vault check 7/7 (42 notes, live public-file count 227 at that run). See [[Phase 9 - Log]] section 30 and `GamePlan\27-fix-pass11.md`.
 - Fix pass 12 counts (fresh logs, 2026-12-22 after all edits): guard 89/89, graph 20/20, memory 68/68, config 79/79, paths web 40/40, stop ownership 28/28, logic 20/20, smoke 35/35, vault check 7/7 (42 notes, live public-file count in the log); 386 true checks; two-copy load 3 rounds of 18/18. See [[Phase 9 - Log]] section 31 and `GamePlan\29-fix-pass12.md`.
-- Public wording: `.gitignore` uses `/models/` so `LICENSES/models/` is not ignored; `NOTICE` and `README.md` point to the `GGUF download repo` column and the publishing repository; owner backup-rule wording and stale counts were removed from public notes; old `E:\Bubba\...` paths in older notes stay (the reader note explains them).
+- Public wording: `.gitignore` uses `/models/` so `LICENSES/models/` is not ignored; `NOTICE` and `README.md` point to the `GGUF download repo` column and the publishing repository; owner backup-rule wording and stale counts were removed from public notes; old `<project folder>\...` paths in older notes stay (the reader note explains them).
 
 ## Vault check limit
 

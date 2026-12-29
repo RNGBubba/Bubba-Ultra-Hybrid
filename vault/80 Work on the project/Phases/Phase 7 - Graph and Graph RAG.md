@@ -5,14 +5,14 @@ Part: Work on the project. Folder: `80 Work on the project\Phases\`.
 
 ## Goal
 
-Run a knowledge graph with Graph RAG as a local tool service, keep its data on E:, copy the Phase 5/6 pattern (one config file, generator validation, service script, router service object, client-side tools), prove 3 linked notes with a two-hop question whose answer shows the linked path, record the attach way and tool-call count, check memory recall and J-Space still pass with the graph live, and check VRAM and RAM in Modes A–D.
+Run a knowledge graph with Graph RAG as a local tool service, keep its data on the local drive, copy the Phase 5/6 pattern (one config file, generator validation, service script, router service object, client-side tools), prove 3 linked notes with a two-hop question whose answer shows the linked path, record the attach way and tool-call count, check memory recall and J-Space still pass with the graph live, and check VRAM and RAM in Modes A–D.
 
 ## Plan item → result
 
 | Plan item (Phase 7) | Result |
 | --- | --- |
-| Graph service and Graph RAG run in the new build; data on E: | **Done:** `scripts\graph_service.py` on `127.0.0.1:8088`, Python standard library, SQLite `E:\Bubba\graph\graph.db`; no model weights, no llama-server child; tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`. Graph RAG = lexical seed search + link walk up to 3 hops + readable paths + context. See [[Graph and Graph RAG]]. |
-| Port 8088 or reuse memory 8084? | **Chose port 8088 with a separate store.** Memory's graph tables are internal six-tier links, not user-facing notes; a separate service leaves `memory.db` untouched (SHA-256 unchanged) and gives linked notes at `E:\Bubba\graph\`. Port 8088 was free. |
+| Graph service and Graph RAG run in the new build; data on the local drive | **Done:** `scripts\graph_service.py` on `127.0.0.1:8088`, Python standard library, SQLite `<project folder>\graph\graph.db`; no model weights, no llama-server child; tools `graph_add_note`, `graph_add_link`, `graph_search`, `graph_get`. Graph RAG = lexical seed search + link walk up to 3 hops + readable paths + context. See [[Graph and Graph RAG]]. |
+| Port 8088 or reuse memory 8084? | **Chose port 8088 with a separate store.** Memory's graph tables are internal six-tier links, not user-facing notes; a separate service leaves `memory.db` untouched (SHA-256 unchanged) and gives linked notes at `<project folder>\graph\`. Port 8088 was free. |
 | One config file and generator check | **Done:** `config\graph.json`; `scripts\phase3_slot_config.py` validates loopback, port collision, limits, hops, E: paths and tools; lists `graph` in its JSON summary and in the generated `config\llama-swap.yaml` header; adds 0 models. Regenerated: `config is valid: 7 model(s), 0 peer(s)` (`logs\phase7-config-gen.txt`). Snapshots `config\phase7-snapshots\`. |
 | Router wiring | **Done:** `scripts\router.py` adds `graph_service` to every decision; rule 3 `flags.graph_tool` → `http://127.0.0.1:8088`, `available: true`. Precedence memory > J-Space > graph. Real-slot checks: 15/15 PASS (`logs\phase7-router.txt`). |
 | Add 3 linked notes | **Done:** Orchid Room → Hidden store (`keeps`) → Cabinet 9 (`located_in`), added through the HTTP tools; DB counts 3 notes, 2 links. |
@@ -27,27 +27,27 @@ Run a knowledge graph with Graph RAG as a local tool service, keep its data on E
 
 | File | Change |
 | --- | --- |
-| `config\graph.json` | New. Service settings for `bubba-graph` on 127.0.0.1:8088, data `E:\Bubba\graph\`, database `graph.db`, limits/hops/logs, four tools. |
+| `config\graph.json` | New. Service settings for `bubba-graph` on 127.0.0.1:8088, data `<project folder>\graph\`, database `graph.db`, limits/hops/logs, four tools. |
 | `scripts\graph_service.py` | New. Loopback HTTP tool service; SQLite notes/links/searches; lexical Graph RAG + link walk; paths with `best_path`; aliases; health, stats, logs and shutdown. |
 | `scripts\phase3_slot_config.py` | Extended: `--graph-config`, `load_graph()`, `graph` summary object, header line, port collision checks; adds 0 models. |
 | `config\llama-swap.yaml` | Regenerated (still 7 models, 4 groups, valid). Header lists graph on 8088. |
 | `scripts\router.py` | `load_graph_service()`, `select_tool_service()` precedence helper, `graph_service` on every decision, rule 3 `graph_tool` → 8088. |
 | `scripts\phase7_common.py`, `phase7_smoke.py`, `phase7_plan.py`, `phase7_recall.py`, `phase7_modes.py`, `phase7_clean_stop.py` | New tests and helpers. |
-| `E:\Bubba\graph\graph.db` | New SQLite database with the 3 plan-test notes, 2 links and 5 search rows (40,960 bytes after stop; reset and rebuilt by the post-audit plan rerun). |
+| `<project folder>\graph\graph.db` | New SQLite database with the 3 plan-test notes, 2 links and 5 search rows (40,960 bytes after stop; reset and rebuilt by the post-audit plan rerun). |
 | `backups\slot2\2026-12-18\` | Rotated oldest slot for pre-Phase-7 backup: whole vault (38 files), config (18 files), scripts (42 files), `backups-README.md`; 1236 KB; log `logs\phase7-backup.txt`. No restore needed. |
 
 ## Test results (all kept)
 
 | Test | Result | Numbers | Evidence |
 | --- | --- | --- | --- |
-| Smoke (temp data dir) | **PASS** (after fixing test notes) | health 0.539 s; 3 notes, 2 links, 3 searches; 200/400/404 paths; DB on E:; shutdown exit 0; GPU 473 MiB | `logs\phase7-smoke.txt` / `.json` |
+| Smoke (temp data dir) | **PASS** (after fixing test notes) | health 0.539 s; 3 notes, 2 links, 3 searches; 200/400/404 paths; DB on the local drive; shutdown exit 0; GPU 473 MiB | `logs\phase7-smoke.txt` / `.json` |
 | Config generator | **PASS** | 7 models, 0 peers; `graph.json` sha256 `48d14fae…`; `llama-swap.yaml` sha256 `544bc449…` | `logs\phase7-config-gen.txt` |
 | Router (real slot, Mode A) | **15/15 PASS** | r03 → 8084; p6-jspace → 8087; p7-graph → 8088; precedence memory > J-Space > graph | `logs\phase7-router.txt`; `logs\router-decisions.jsonl` |
 | Two-hop plan test (real 4B, Mode A) | **3/3 PASS** after attempt 1 failed its answer check 0/3 | 1 tool call per run; 2 rounds; wall 2.17 / 1.93 / 1.98 s; peaks GPU 5746–5750 MiB, RAM 12.15–12.41 GB; answer + full path; post-audit rerun also 3/3 | `logs\phase7-plan.txt` / `.json`; attempt 1 `logs\phase7-plan-attempt1.*` |
 | Graph selection regression (audit fix) | **PASS 7/7** | best_path from best seed (Alpha, 1 hop) over Gamma's longer 2-hop path; all seeds kept in notes with `max_paths=1`; path cap held; `graph_get` elapsed_ms 0.11 | `logs\phase7-graph-logic-check.txt` / `.json` |
 | Graph direct cycles | **PASS** | recall 0.074 / 0.024 / 0.031 s; modes first 0.099–0.293 s, warm 0.022–0.051 s; two-hop path all | `logs\phase7-recall.*`, `logs\phase7-modes.*` |
 | Memory recall with graph + J-Space live | **PASS** | 18/18 top-1, 18/18 top-3; warm 0.35–0.44 s; 4B memory tool 2.54 s cedar-42; live DB unchanged | `logs\phase7-recall.txt` / `.json` |
-| J-Space with graph live | **PASS** | 3 direct cycles 0.048–0.049 s; 4B task 5 + 1 tool calls, 3.46 s + 0.86 s, Oak Room / 36 seats, file on E: | `logs\phase7-recall.*` |
+| J-Space with graph live | **PASS** | 3 direct cycles 0.048–0.049 s; 4B task 5 + 1 tool calls, 3.46 s + 0.86 s, Oak Room / 36 seats, file on the local drive | `logs\phase7-recall.*` |
 | Mode A budget | **PASS** | baseline 5719 MiB / 11.64 GB; graph 0 MiB / +0.03 GB; peak 7717 MiB / 13.68 GB; margins 3533 MiB to mark, 5.52 GB RAM | `logs\phase7-modes.txt` / `.json` |
 | Mode B budget | **PASS** | baseline 10690 MiB / 15.66 GB; graph 0 MiB / +0.03 GB; peak 10879 MiB / 17.68 GB; margins 371 MiB to mark, 1409 MiB card free, 1.52 GB RAM | `logs\phase7-modes.txt` / `.json` |
 | Mode C budget | **PASS** | baseline 11339 MiB / 12.33 GB; graph 0 MiB / +0.01 GB; peak 11527 MiB / 14.34 GB; 761 MiB card free; pair ephemeral | `logs\phase7-modes.txt` / `.json` |
@@ -93,7 +93,7 @@ A read-only audit ran once (`freebuff-auditor`). Scores: SPEC 8/10, DESIGN 6/10,
 
 - **Graph RAG selection fixed** in `scripts/graph_service.py`: `best_path` now ranks by seed order first, then path length (so a lower-ranked seed's longer path cannot win); `_walk` adds every seed hit to `notes` before the `max_paths` cap stops further path walking; `graph_get` stores a measured `elapsed_ms` instead of 0.0. Unused `secrets` import removed.
 - **Regression script added:** `scripts/phase7_graph_logic_check.py` — 7/7 PASS (multi-seed `best_path`, `max_paths=1` seed hits, measured get timing). Temp data removed.
-- **Test cleanup:** `phase7_smoke.py` puts its temp DB in the `_phase7_smoke` folder under the logs folder instead of inside `E:\Bubba\graph\`; unused `GRAPH_QUESTION` in `phase7_recall.py` and junk `graph_delta_before_swap` field in `phase7_plan.py` removed.
+- **Test cleanup:** `phase7_smoke.py` puts its temp DB in the `_phase7_smoke` folder under the logs folder instead of inside `<project folder>\graph\`; unused `GRAPH_QUESTION` in `phase7_recall.py` and junk `graph_delta_before_swap` field in `phase7_plan.py` removed.
 - **Reruns after fixes:** smoke PASS (14/14 checks, health 0.54 s); plan test with `--reset-db` PASS 3/3 with router 15/15 (wall 2.17 / 1.93 / 1.98 s; DB reset to 3 notes, 2 links, 5 searches); clean stop PASS. Recall and mode budget checks were not rerun because the fix touched only multi-seed path selection, seed hits under a path cap and get timing; their single-seed two-hop cycles and recall results are unchanged from the earlier run.
 - **Vault fixes:** corrected router decision line count (107 = 89 + 18), backup slot2 snapshot list (Phases 3–5 only), attempt 1 wording (0/3 runs passed), and this audit record.
 - **Not changed (design debt):** graph config parsing is still repeated in the generator, service and router; `phase7_common.LocalService` still mirrors `phase6_common.Service`; some test setup is repeated; alias routes and fuzzy title matching are not all covered by the smoke test. These do not change Phase 7 behaviour.

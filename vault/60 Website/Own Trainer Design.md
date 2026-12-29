@@ -39,7 +39,7 @@ The worker reads the last 500 lines of the trainer log after the process ends an
 
 ### 1. Can we fine-tune a GGUF file in place?
 
-No, not with our own trainer. GGUF is an inference format: the weights are packed at a quant type for llama.cpp to run. Standard training programs (PyTorch, Transformers, PEFT) train safetensors weights. Transformers can load a GGUF, but it expands it to 32-bit floats first (about 18.6 GB for this model), which does not fit 12 GB and is not "in place". Unsloth added a packed-GGUF LoRA path in 2026 (the GGUF stays frozen and a LoRA adapter trains on top through Triton kernels), and Unsloth Desktop is installed on E:, but that is Unsloth's stack, not a trainer we write.
+No, not with our own trainer. GGUF is an inference format: the weights are packed at a quant type for llama.cpp to run. Standard training programs (PyTorch, Transformers, PEFT) train safetensors weights. Transformers can load a GGUF, but it expands it to 32-bit floats first (about 18.6 GB for this model), which does not fit 12 GB and is not "in place". Unsloth added a packed-GGUF LoRA path in 2026 (the GGUF stays frozen and a LoRA adapter trains on top through Triton kernels), and Unsloth Desktop is installed on the local drive, but that is Unsloth's stack, not a trainer we write.
 
 What this PC has: only GGUF files in `models\` (`Qwen3.5-4B-Q4_K_M.gguf` 3,032,091,584 B, plus mmproj and MTP files and other models). No Qwen3.5-4B safetensors exist in the project folder, and `<old project folder>` does not exist on this PC. The base weights to download are `Qwen/Qwen3.5-4B` (two shards, 9,319,828,096 B = 9.32 GB, Apache-2.0). Load the text-only head `Qwen3_5ForCausalLM` so the vision tower is not loaded into VRAM.
 
@@ -100,7 +100,7 @@ In `config\finetune.json` (list form, forward slashes):
 
 | Step | Work | State 2026-12-24 |
 | --- | --- | --- |
-| 1 | Folders and cache variables on E: | done (`training\cache\`) |
+| 1 | Folders and cache variables on the local drive | done (`training\cache\`) |
 | 2 | `pip install peft==0.22.0 bitsandbytes==0.51.0` in `<python env>`; import and CUDA check | done; import and CUDA True; real 4-bit step not yet proven on Windows 10 |
 | 3 | Download `Qwen/Qwen3.5-4B` safetensors into `<project folder>\training\base\Qwen3.5-4B` | done; 14 files, 9,342,907,469 B, both shard SHA-256 match |
 | 4 | Smoke run on the 3060: 2 steps, measure VRAM and s/step | cancelled by the owner at step 1 (PC lag); first try loaded 4,313 MiB and reached 11,979 MiB device use, cause fixed; rerun waits for the owner's go |

@@ -4,7 +4,7 @@ Plain words: [[Words List]].
 
 Status: done (2026-12-18 vault date; machine log times 2026-12-17 20:33–21:21). Phase 4 of GamePlan draft 4: Ornith swap. **Phase 9 final-build re-check (Part 1, 2026-12-19):** Ornith rows and pre-flight were measured again on the exact final build. Where numbers differ, the final-build numbers in [[Benchmarks]] (Phase 9 section) and [[Phase 9 - Log]] replace the Phase 4 numbers as the current record. In particular, Ornith 32k plain is **42.32** tok/s median on the final build (FAIL, below 50; Phase 4 mean was 43.31) and 32k MTP is **50.79** (PASS, narrow). Ornith 256k MTP is now measured on the final build: it fits tightly (whole-GPU max 11787 MiB, 501 MiB card free) but is much slower than plain at 256k (7.99 vs 18.00 tok/s median). The Phase 4 numbers below stay as the Phase 4 history.
 Part: Logs. Folder: `80 Work on the project\Logs\`.
-Page: [[Phase 4 - Ornith Swap]]. Evidence: `E:\Bubba\logs\phase4-*`, config snapshots `E:\Bubba\config\phase4-snapshots\`.
+Page: [[Phase 4 - Ornith Swap]]. Evidence: `<project folder>\logs\phase4-*`, config snapshots `<project folder>\config\phase4-snapshots\`.
 
 ## 1. What the plan asked and what happened
 
@@ -35,7 +35,7 @@ Page: [[Phase 4 - Ornith Swap]]. Evidence: `E:\Bubba\logs\phase4-*`, config snap
 
 ## 3. What was found about Ornith (Bubba 9B)
 
-- File `E:\Bubba\models\Ornith-1.5-9B-Q4_K_M.gguf`: 5,780,090,816 bytes, 442 tensors, 33 blocks, 15 `blk.32.*` tensors and `nextn_predict_layers = 1` — the MTP layer is **inside the same GGUF**. No separate draft file is needed. With MTP off, the loader prints 15 `unused tensor blk.32.* ... ignoring` warnings (harmless; load and health pass).
+- File `<project folder>\models\Ornith-1.5-9B-Q4_K_M.gguf`: 5,780,090,816 bytes, 442 tensors, 33 blocks, 15 `blk.32.*` tensors and `nextn_predict_layers = 1` — the MTP layer is **inside the same GGUF**. No separate draft file is needed. With MTP off, the loader prints 15 `unused tensor blk.32.* ... ignoring` warnings (harmless; load and health pass).
 - MTP flags that work: `--spec-type draft-mtp --spec-draft-n-max 2` (no `--spec-draft-model`). Log lines: `creating MTP draft context against the target model '...Ornith-1.5-9B-Q4_K_M.gguf'`, `adding speculative implementation 'draft-mtp'`, `h_nextn buffer size = 32.06 MiB`, draft KV 16.00 MiB at 4k (128.00 MiB at 32k).
 - Buffers at 4k, q8_0 KV, `-fa on` (server log, MiB): plain — model 4812.25 (+545.62 CPU mapped), main KV 68.00, RS 201.00, compute 100.11. MTP — model 4956.24 (+144.0), main KV 68.00, draft KV 16.00, RS 216.82, `h_nextn` 32.06, compute 100.11. Whole GPU after load 5804 MiB plain (idle 501), 6027 MiB in the MTP smoke.
 - Smoke MTP chat (`logs\phase4-smoke-ornith-mtp.log`): `42`, `draft_n=2`, accepted 2, 55.46 tok/s (smoke only, not a row).
@@ -86,7 +86,7 @@ Method: direct `llama-server.exe` on `127.0.0.1:8083`, one model load at a time,
 - **128k:** MTP gives **29.93** tok/s vs 26.74 plain (**+11.9%** output); prompt reading 1045.5 vs 1168.6 tok/s (-10.5%); whole request 128.77 s vs 116.17 s (**+10.8%, longer**); whole GPU 9300 vs 8611 MiB (+689); acceptance 60.0% (115 / 69 in run 1).
 - **256k plain:** 18.11 tok/s (runs 17.64, 18.30, 18.37), prompt 844.1 tok/s, wall 316.77 s, whole GPU 11537 MiB, RAM 14.35 GB.
 - **256k MTP: not run.** The draft KV buffer grows with context (measured 16 MiB at 4k, 128 MiB at 32k, 512 MiB at 128k), so at 262144 it would be 1024 MiB, plus 144 MiB model buffer, 32 MiB `h_nextn` and 16 MiB RS. Mode C plain already uses 11339 MiB whole GPU of 12288 MiB; MTP would not fit on the 12 GB card. Kept off for `bubba-9b-long`.
-- **Final setting (in `config\ornith.json`):** `bubba-9b` MTP **on** (Mode B, 32768): at 32k plain is 43.31 (below the 50 floor) and MTP is 51.56 (passes), and at 4k MTP is +20.0% output with a 6.0% shorter wall. Costs: +219 MiB (4k) to +349 MiB (32k) VRAM and a 6.4% longer wall at 32k long-read. `bubba-9b-long` MTP **off** (Mode C, 262144): MTP would not fit at 256k. This follows the plan rule "keep drafting only if it is faster at 4k and 32k" (output is faster at both, and 32k passes the floor only with MTP). mrbubba can switch either entry in `config\ornith.json` and rerun `python -B E:\Bubba\scripts\phase3_slot_config.py`.
+- **Final setting (in `config\ornith.json`):** `bubba-9b` MTP **on** (Mode B, 32768): at 32k plain is 43.31 (below the 50 floor) and MTP is 51.56 (passes), and at 4k MTP is +20.0% output with a 6.0% shorter wall. Costs: +219 MiB (4k) to +349 MiB (32k) VRAM and a 6.4% longer wall at 32k long-read. `bubba-9b-long` MTP **off** (Mode C, 262144): MTP would not fit at 256k. This follows the plan rule "keep drafting only if it is faster at 4k and 32k" (output is faster at both, and 32k passes the floor only with MTP). mrbubba can switch either entry in `config\ornith.json` and rerun `python -B <project folder>\scripts\phase3_slot_config.py`.
 - Server load times to health: 4.89 s (off 4k), 5.46 s (MTP 4k), 4.81 s (off 32k), 5.52 s (MTP 32k), 5.08 s (off 128k), 5.76 s (MTP 128k).
 
 ## 6. Hard coding task on Ornith

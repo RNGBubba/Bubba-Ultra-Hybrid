@@ -59,7 +59,7 @@ The policy values are live decisions, not fixed modes: in Mode B, the save call 
 | Mode D (256k) + CPU/RAM pair budget | **PASS** | GPU peak 10337 MiB ≤ 11250 mark; RAM 13.32 GB in searches, 13.40 GB after all (≤ 19.2); 5/5 searches top-1; pair stayed loaded; short chat on 256k model 0.345 s | `logs\phase5-mode-d.txt` / `.json` |
 | Sequential CPU branch (forced with low RAM limit) | **PASS** | device cpu, keep_both False; save and 3 searches loaded embed alone then rerank alone, unloaded after each; 3/3 top-1; rerank 0.42–0.43 s (1 candidate); wall 4.17–4.56 s | `logs\phase5-seq-cpu.txt` / `.json` |
 | Mode C + on-demand pair (not resident) | **PASS** | pair unloaded after every search; peak GPU 11526 MiB, RAM 14.30 GB; 3/3 searches top-1; swap from Mode A + GPU pair unloaded the pair before Ornith finished loading | `logs\phase5-mode-c.txt` / `.json` |
-| Clean stop | **PASS** | 0 `llama-swap`, 0 `llama-server`; ports 8080–8086 free; GPU 486 MiB; RAM 6.6 GB; DB 434,176 bytes on E: | `logs\phase5-clean-stop.txt` |
+| Clean stop | **PASS** | 0 `llama-swap`, 0 `llama-server`; ports 8080–8086 free; GPU 486 MiB; RAM 6.6 GB; DB 434,176 bytes on the local drive | `logs\phase5-clean-stop.txt` |
 
 Full speed rows and VRAM/RAM deltas are in [[Benchmarks]] and [[Embedding and Reranker]].
 
