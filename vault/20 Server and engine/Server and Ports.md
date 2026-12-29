@@ -384,3 +384,7 @@ A closed loopback port costs the full timeout of `service_guard.port_open` on Wi
 ## Pass 142w note: saving the Listen port needs a restart
 
 Settings -> General -> Listen port saves the new value into `config\website.json`, but the running site keeps serving on its current port and its Host/Origin check keeps using that port, so the page stays reachable. Restart the website or stack to listen on the new port. The help text now says so (`scripts\website_settings.py`, `scripts\website_service.py`).
+
+## Pass 142w note: one port map owner
+
+`service_guard.port_map_for_base` builds the one 11-port map and `service_guard.apply_port_map` applies it; `phase3_slot_config` now calls `sg.apply_port_map(sg.DEFAULT_PORT_BASE)` instead of writing `sg.PORTS` itself, so the generator, start/stop checks and services share one owner. Fine-tune resume takes the benchmark service lock (`finetune-resume-<run_id>`) and returns 409 while busy. Proof: `scripts/pass142w_test.py` checks `design_notes_single_owners` and `m26_resume_route_busy_lock_refused`.

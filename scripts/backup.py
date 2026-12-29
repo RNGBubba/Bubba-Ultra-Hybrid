@@ -139,6 +139,7 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
     slot_dir = BACKUPS / slot_name
     dest = slot_dir / date
     same_day_rotate = action == "rotate-oldest" and date in old_dates
+
     if dest.exists() and not same_day_rotate:
         return fail(f"{dest} already exists; choose another date or slot")
 
@@ -195,19 +196,57 @@ def make_backup(label, date=None, log_path=None, record_db_hashes=False):
         shutil.rmtree(stage, ignore_errors=True)
         return fail(f"copy failed for {type(e).__name__}: {e}; old slot backups kept")
 
+    # Pass 142w: move the verified copy into the slot before removing the old
+    # backup, and rename the old backup back if the final move fails.
+    slot_dir.mkdir(parents=True, exist_ok=True)
+    incoming = slot_dir / f".incoming-{date}-{os.getpid()}"
+    if incoming.exists():
+        shutil.rmtree(incoming, ignore_errors=True)
+    try:
+        shutil.move(str(stage), str(incoming))
+    except Exception as e:
+        shutil.rmtree(incoming, ignore_errors=True)
+        return fail(f"move into slot {slot_name} failed for {type(e).__name__}: {e}; old slot backups kept")
+    moved_aside = []
     if action == "rotate-oldest":
-        # Reuse the whole slot: remove every child, dated backups and any manually
-        # copied folder alike. old_bytes above counted the whole slot, so the
+        # Reuse the whole slot: move every child aside, including manually copied
+        # folders alike. old_bytes above counted the whole slot, so the
         # total-after estimate matches what remains after rotation.
-        removed = sorted(p.name for p in slot_dir.iterdir())
+        removed = sorted(p.name for p in slot_dir.iterdir() if p != incoming)
         lines.append(f"rotate: clearing oldest slot {slot_name} (old dates {old_dates}; removing {removed}) after verified copy")
-        for p in sorted(slot_dir.iterdir()):
-            if p.is_dir():
-                shutil.rmtree(p)
+        try:
+            for p in sorted(slot_dir.iterdir()):
+                if p == incoming:
+                    continue
+                side = slot_dir / f".old-{p.name}-{os.getpid()}"
+                p.rename(side)
+                moved_aside.append((p, side))
+        except Exception as e:
+            for orig, side in reversed(moved_aside):
+                try:
+                    side.rename(orig)
+                except Exception:
+                    pass
+            shutil.rmtree(incoming, ignore_errors=True)
+            return fail(f"rotate cleanup failed for {type(e).__name__}: {e}; old slot backups restored")
+    try:
+        incoming.rename(dest)
+    except Exception as e:
+        for orig, side in reversed(moved_aside):
+            try:
+                side.rename(orig)
+            except Exception:
+                pass
+        shutil.rmtree(incoming, ignore_errors=True)
+        return fail(f"move into place failed for {type(e).__name__}: {e}; old slot backups restored")
+    for _orig, side in moved_aside:
+        try:
+            if side.is_dir():
+                shutil.rmtree(side)
             else:
-                p.unlink()
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(stage), str(dest))
+                side.unlink()
+        except Exception as e:
+            lines.append(f"rotate cleanup warning: could not remove {side.name}: {e}")
     lines.append(f"destination: {dest}")
     if record_db_hashes:
         for label_db, p in (("live memory DB", ROOT / "memory" / "memory.db"),

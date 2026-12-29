@@ -94,11 +94,8 @@ def _use_default_ports_for_shipped(out_path):
     global WEBSITE_UPSTREAM_PORTS, SLOT_RESERVED_PORTS, ORNITH_RESERVED_PORTS
     if not (sg.PORT_BASE_ACTIVE and Path(out_path).resolve() == DEFAULT_OUT.resolve()):
         return False
-    sg.PORTS = dict(sg.DEFAULT_PORTS)
-    sg.FIXED_PORTS = frozenset(sg.PORTS.values())
-    sg.SERVICE_PORTS = {k: sg.PORTS[k] for k in ("memory", "jspace", "graph", "website", "freedive")}
-    sg.CHILD_PORTS = {"embed": sg.PORTS["memory_embed"], "rerank": sg.PORTS["memory_rerank"]}
-    sg.WEBSITE_PORT = sg.PORTS["website"]
+    # Pass 142w: one port-map owner in service_guard; this module only derives its own views.
+    sg.apply_port_map(sg.DEFAULT_PORT_BASE)
     WEBSITE_UPSTREAM_PORTS = {"llama_swap": sg.PORTS["llama_swap"], "memory": sg.PORTS["memory"],
                               "jspace": sg.PORTS["jspace"], "graph": sg.PORTS["graph"]}
     SLOT_RESERVED_PORTS = set(sg.FIXED_PORTS) - {sg.PORTS["slot"]}

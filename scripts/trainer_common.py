@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import time
 import unicodedata
 import zlib
@@ -48,6 +49,71 @@ def read_json(path, default=None):
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:
         return default
+
+
+def resolve_hf_base(root, cfg, base_hf=None):
+    """Single Hugging Face base-path rule for starts, checks and fetchers.
+
+    An absolute base_hf (what first start writes under the chosen folder) is used
+    as-is. A relative base_hf goes under hf_base_root when that is set, else under
+    the project root. Returns None when no base_hf is set.
+    """
+    raw = str(base_hf if base_hf is not None
+              else ((cfg or {}).get("base_hf") if isinstance(cfg, dict) else "") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    if p.is_absolute():
+        return p.resolve()
+    hf_root = str((cfg or {}).get("hf_base_root") or "").strip() if isinstance(cfg, dict) else ""
+    base = Path(hf_root) if hf_root else Path(root)
+    if not base.is_absolute():
+        base = Path(root) / base
+    return (base / p).resolve()
+
+
+def _norm_path(value):
+    return os.path.normcase(os.path.normpath(str(value))) if value else ""
+
+
+def _contains_path(text, path):
+    """True only when a whole command-line argument is the run folder path."""
+    if not text or not path:
+        return False
+    target = _norm_path(path)
+    try:
+        tokens = shlex.split(str(text), posix=False)
+    except Exception:
+        tokens = str(text).split()
+    for tok in tokens:
+        t = tok.strip().strip('"').strip("'")
+        if t.lower().startswith("--run-dir="):
+            t = t.split("=", 1)[1].strip('"').strip("'")
+        if _norm_path(t) == target:
+            return True
+    return False
+
+
+def worker_owned_by_run(pid, run_dir, python_exe, info):
+    """One ownership check for a fine-tune worker PID before Stop kills it.
+
+    info is {'pid','name','exe','cmd'} from the process lookup, None when the PID
+    is gone, or {'error': ...} when the lookup failed. Returns (ok, why).
+    """
+    if info is None:
+        return False, "process is not running"
+    if info.get("error"):
+        return False, str(info.get("error"))
+    if not python_exe:
+        return False, "no recorded Python image"
+    if _norm_path(info.get("exe") or "") != _norm_path(python_exe):
+        return False, f"image is {info.get('exe')!r}, recorded {python_exe!r}"
+    cmd = info.get("cmd") or ""
+    if "--run-dir" not in cmd.lower():
+        return False, "command line has no --run-dir"
+    if not _contains_path(cmd, run_dir):
+        return False, f"--run-dir does not match {run_dir}"
+    return True, "ok"
 
 
 def session_of(run_dir):

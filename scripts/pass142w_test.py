@@ -27,6 +27,7 @@ import json
 import os
 import shutil
 import socket
+import queue
 import subprocess
 import sys
 import tempfile
@@ -148,6 +149,43 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
                                  "finish_reason": "stop"}],
                     "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}})
             return
+        if mode == "trunc":
+            self._send_sse([{"choices": [{"delta": {"content": "Hello wor"}}]}], done=False)
+            return
+        if mode == "trunc_empty":
+            self._send_sse([{"choices": [{"delta": {"content": ""}}]}], done=False)
+            return
+        if mode == "length":
+            if body.get("stream"):
+                self._send_sse([{"choices": [{"delta": {"content": "Partial cut"}}]},
+                                {"choices": [{"delta": {}, "finish_reason": "length"}]}])
+            else:
+                self._send(200, {
+                    "id": "fake-len", "object": "chat.completion",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "Partial cut"},
+                                 "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}})
+            return
+        if mode == "tool_memory":
+            msgs = body.get("messages") or []
+            if any(isinstance(m, dict) and m.get("role") == "tool" for m in msgs):
+                self._send(200, {
+                    "id": "fake-t2", "object": "chat.completion",
+                    "choices": [{"index": 0, "message": {"role": "assistant",
+                                 "content": "Done after tool failure."},
+                                 "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9}})
+            else:
+                self._send(200, {
+                    "id": "fake-t1", "object": "chat.completion",
+                    "choices": [{"index": 0, "message": {
+                        "role": "assistant", "content": "",
+                        "tool_calls": [{"id": "call_1", "type": "function",
+                                        "function": {"name": "memory_search",
+                                                     "arguments": "{\"query\":\"x\"}"}}]},
+                        "finish_reason": "tool_calls"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}})
+            return
         if mode == "reset":
             import struct
             self.send_response(200)
@@ -190,8 +228,8 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
             return
         self._send(500, {"error": "fake model error"})
 
-    def _send_sse(self, chunks):
-        body = "".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n"
+    def _send_sse(self, chunks, done=True):
+        body = "".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + ("data: [DONE]\n\n" if done else "")
         raw = body.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -664,6 +702,322 @@ console.log('QUEUE_OK');
            proc.returncode == 0 and "QUEUE_OK" in (proc.stdout or ""),
            {"rc": proc.returncode, "out": (proc.stdout or "")[-200:], "err": (proc.stderr or "")[-400:]})
 
+        # ---------- M3: incomplete stream and finish_reason length ----------
+        FakeModel.mode = "trunc"
+        st_t, rt = c.post("/api/chat", dict(base_body, chat_id="chat-m3-trunc", message="trunc"))
+        FakeModel.mode = "trunc_empty"
+        st_te, rte = c.post("/api/chat", dict(base_body, chat_id="chat-m3-trunc-empty", message="trunc empty"))
+        ck(checks, "m3_incomplete_stream_saved_stopped",
+           st_t == 200 and rt.get("stopped") is True and rt.get("stream_lost") is True
+           and rt.get("reply") == "Hello wor"
+           and "connection ended early" in str(rt.get("stopped_marker", "")).lower()
+           and any("before the model finished" in str(n) for n in (rt.get("notices") or []))
+           and st_te == 200 and rte.get("stopped") is True and rte.get("stream_lost") is True
+           and any("before the model finished" in str(n) for n in (rte.get("notices") or [])),
+           {"status": st_t, "reply": rt.get("reply"), "stopped": rt.get("stopped"),
+            "stream_lost": rt.get("stream_lost"), "marker": rt.get("stopped_marker"),
+            "notices": rt.get("notices"), "empty": rte})
+        FakeModel.mode = "length"
+        st_len, rlen = c.post("/api/chat", dict(base_body, chat_id="chat-m3-length", message="length"))
+        ck(checks, "m3_finish_reason_length_surfaced",
+           st_len == 200 and rlen.get("finish_reason") == "length"
+           and rlen.get("reply") == "Partial cut"
+           and any("token limit" in str(n) for n in (rlen.get("notices") or [])),
+           {"status": st_len, "finish_reason": rlen.get("finish_reason"), "reply": rlen.get("reply"),
+            "notices": rlen.get("notices")})
+        FakeModel.mode = "text"
+
+        # ---------- M4: coding enable_thinking follows the thinking tier ----------
+        FakeModel.calls = []
+        st_m4a, r_m4a = c.post("/api/coding/chat", {"project_id": pid, "chat_id": "coding-m4", "message": "hi",
+                                                   "model": "bubba-4b-coding", "tool": "none",
+                                                   "reasoning": "high"})
+        hi_flag = ((FakeModel.calls[-1].get("chat_template_kwargs") or {}).get("enable_thinking")
+                   if FakeModel.calls else None)
+        FakeModel.calls = []
+        st_m4b, r_m4b = c.post("/api/coding/chat", {"project_id": pid, "chat_id": "coding-m4", "message": "hi2",
+                                                   "model": "bubba-4b-coding", "tool": "none",
+                                                   "reasoning": "auto"})
+        auto_flag = ((FakeModel.calls[-1].get("chat_template_kwargs") or {}).get("enable_thinking")
+                     if FakeModel.calls else None)
+        auto_mode = str(r_m4b.get("thinking_mode") or "").lower()
+        auto_expected = False
+        ck(checks, "m4_coding_enable_thinking_follows_tier",
+           st_m4a == 200 and st_m4b == 200 and hi_flag is True and auto_flag is auto_expected,
+           {"status": [st_m4a, st_m4b], "hi_flag": hi_flag, "auto_flag": auto_flag,
+            "auto_mode": auto_mode, "hi_mode": r_m4a.get("thinking_mode")})
+
+        # ---------- M6: failed chat service tool gets a notice and failed label ----------
+        def tool_schema_m6(key):
+            if key != "memory":
+                return []
+            return [{"type": "function", "function": {
+                "name": "memory_search", "description": "search memory",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}},
+                               "required": ["query"]}}}]
+        orig_ts = svc.tool_schemas
+        svc.tool_schemas = tool_schema_m6
+        FakeModel.mode = "tool_memory"
+        try:
+            st_m6, rm6 = c.post("/api/chat", dict(base_body, chat_id="chat-m6-tool", message="search",
+                                                   tool="memory"))
+        finally:
+            svc.tool_schemas = orig_ts
+            FakeModel.mode = "text"
+        notices6 = rm6.get("notices") or []
+        tcs6 = rm6.get("tool_calls") or []
+        app_src_m6 = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+        ck(checks, "m6_chat_failed_service_tool_notice_and_label",
+           st_m6 == 200 and any("memory_search" in str(n) for n in notices6)
+           and any(t.get("name") == "memory_search" and t.get("ok") is False for t in tcs6)
+           and "tc.ok === false ? (tc.error || 'failed')" in app_src_m6,
+           {"status": st_m6, "notices": notices6, "tool_calls": tcs6,
+            "reply": rm6.get("reply")})
+
+        # ---------- M25: compare refuses fake deltas for partial runs ----------
+        runs_cmp = {
+            "base": {"run_id": "base", "kind": "per_part", "state": "stopped", "dry_run": False,
+                     "tests": [{"id": "t1", "title": "T1", "group": "G", "score": 5.0}],
+                     "average_score": 5.0},
+            "fine": {"run_id": "fine", "kind": "per_part", "state": "complete", "dry_run": False,
+                     "tests": [{"id": "t1", "title": "T1", "group": "G", "score": 8.0},
+                               {"id": "t2", "title": "T2", "group": "G", "score": 3.0}],
+                     "average_score": 5.5},
+        }
+        bcmp = object.__new__(bm.BenchmarkService)
+        bcmp.tests = []
+        bcmp.get_run = lambda rid: {"run": runs_cmp[rid]}
+        bcmp.run_kind = lambda rec: "per_part"
+        cmp25 = bcmp.compare("base", "fine")
+        runs_diff = {
+            "base2": {"run_id": "base2", "kind": "per_part", "state": "complete", "dry_run": False,
+                      "tests": [{"id": "t1", "title": "T1", "group": "G", "score": 5.0}],
+                      "average_score": 5.0},
+            "fine2": {"run_id": "fine2", "kind": "per_part", "state": "complete", "dry_run": False,
+                      "tests": [{"id": "t2", "title": "T2", "group": "G", "score": 7.0}],
+                      "average_score": 7.0},
+        }
+        bcmp.get_run = lambda rid: {"run": runs_diff[rid]}
+        cmp_diff = bcmp.compare("base2", "fine2")
+        ck(checks, "m25_compare_partial_runs_no_fake_delta",
+           cmp25.get("partial") is True and cmp25.get("average_delta") is None
+           and all(r.get("delta") is None for r in (cmp25.get("rows") or []))
+           and "partial" in str(cmp25.get("note") or "").lower()
+           and (cmp25.get("base") or {}).get("state") == "stopped"
+           and cmp_diff.get("same_tests") is False and cmp_diff.get("both_complete") is True
+           and cmp_diff.get("average_delta") is None
+           and all(r.get("delta") is None for r in (cmp_diff.get("rows") or [])),
+           {"partial": cmp25.get("partial"), "avg_delta": cmp25.get("average_delta"),
+            "rows": cmp25.get("rows"), "note": cmp25.get("note"), "base": cmp25.get("base"),
+            "diff": {"same": cmp_diff.get("same_tests"), "avg": cmp_diff.get("average_delta"),
+                     "rows": cmp_diff.get("rows"), "note": cmp_diff.get("note")}})
+
+        # ---------- M26: resume route takes the shared GPU service lock ----------
+        got26, why26 = svc.benchmarks.acquire_service_lock("test-other-gpu-job")
+        st26, r26 = c.post("/api/finetune/runs/ft-20261229-000000-abcdef/resume", {})
+        svc.benchmarks.release_service_lock("test-other-gpu-job")
+        lock26 = sorted(svc.benchmarks._active_gpu)
+        ck(checks, "m26_resume_route_busy_lock_refused",
+           got26 and st26 == 409 and r26.get("busy") is True
+           and "Another run is already using the GPU" in str(r26.get("error"))
+           and "test-other-gpu-job" not in lock26,
+           {"got": got26, "why": why26, "status": st26, "body": str(r26)[:240], "lock": lock26})
+
+        # ---------- M24/M27: finetune resume rollback and sync-state errors ----------
+        import finetune_service as ft
+        ft_dir = TEST_DIR / "ft_m"
+        ftsvc = ft.FinetuneService(ROOT, ft_dir / "data", config_path=ROOT / "config" / "finetune.json")
+        rid_m = "ft-20261229-120000-abc123"
+        rdir = ftsvc.runs_dir / rid_m
+        rdir.mkdir(parents=True, exist_ok=True)
+        base_run = {"run_id": rid_m, "state": "stopped", "engine": "dry_run", "target_steps": 10,
+                    "current_session": 1, "target": "main_4b", "name": "m24",
+                    "sessions": [{"session": 1, "started": "2026-12-29T00:00:00", "start_step": 0,
+                                  "target_steps": 10, "state": "stopped"}],
+                    "checkpoints_dir": str(rdir / "checkpoints")}
+        (rdir / "run.json").write_text(json.dumps(base_run, indent=2), encoding="utf-8")
+        prog_before = {"state": "stopped", "step": 5, "target_steps": 10, "percent": 50.0,
+                       "loss": 0.5, "elapsed_s": 1.0, "session": 1,
+                       "updated": "2026-12-29T00:00:00", "message": "stopped", "last_checkpoint": None}
+        (rdir / "progress.json").write_text(json.dumps(prog_before, indent=2), encoding="utf-8")
+        (rdir / "events.jsonl").write_text("", encoding="utf-8")
+
+        def fail_spawn(run_dir, run):
+            raise RuntimeError("fake spawn failure")
+        ftsvc._spawn = fail_spawn
+        err24 = None
+        try:
+            ftsvc.resume(rid_m, {})
+        except Exception as e:
+            err24 = e
+        run_after = json.loads((rdir / "run.json").read_text(encoding="utf-8"))
+        prog_after = json.loads((rdir / "progress.json").read_text(encoding="utf-8"))
+        ev_lines = [json.loads(x) for x in (rdir / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                    if x.strip()]
+        ck(checks, "m24_resume_spawn_failure_restores_state",
+           isinstance(err24, ValueError) and "Could not start the trainer worker" in str(err24)
+           and run_after.get("state") == "stopped" and len(run_after.get("sessions") or []) == 1
+           and prog_after == prog_before
+           and any(e.get("event") == "resume_failed" for e in ev_lines),
+           {"error": str(err24), "state": run_after.get("state"),
+            "sessions": len(run_after.get("sessions") or []), "progress": prog_after,
+            "events": ev_lines[-2:]})
+        rid_s = "ft-20261229-120001-abc124"
+        sdir = ftsvc.runs_dir / rid_s
+        sdir.mkdir(parents=True, exist_ok=True)
+        srun = dict(base_run, run_id=rid_s)
+        (sdir / "run.json").write_text(json.dumps(srun, indent=2), encoding="utf-8")
+        stale_prog = {"state": "running", "step": 2, "target_steps": 10, "updated": "2026-12-29T00:00:00"}
+        (sdir / "progress.json").write_text(json.dumps(stale_prog, indent=2), encoding="utf-8")
+        ftsvc._sync_state(sdir, dict(srun))
+        prog_repaired = json.loads((sdir / "progress.json").read_text(encoding="utf-8"))
+        rid_c = "ft-20261229-120002-abc125"
+        cdir = ftsvc.runs_dir / rid_c
+        cdir.mkdir(parents=True, exist_ok=True)
+        crun = dict(base_run, run_id=rid_c, state="completed")
+        (cdir / "run.json").write_text(json.dumps(crun, indent=2), encoding="utf-8")
+        (cdir / "progress.json").write_text(json.dumps({"state": "completed", "step": 10}), encoding="utf-8")
+
+        def boom_cmp(run_dir, run):
+            raise RuntimeError("cmp boom")
+        ftsvc._record_comparison = boom_cmp
+        ftsvc._sync_state(cdir, dict(crun))
+        crun_disk = json.loads((cdir / "run.json").read_text(encoding="utf-8"))
+        cexp = ftsvc.export_status(crun_disk)
+        ck(checks, "m27_sync_state_repairs_progress_and_records_errors",
+           prog_repaired.get("state") == "stopped" and "stale" in str(prog_repaired.get("message")).lower()
+           and "cmp boom" in str(crun_disk.get("comparison_error"))
+           and cexp.get("status") == "failed" and "cmp boom" in str(cexp.get("error")),
+           {"progress": prog_repaired, "comparison_error": crun_disk.get("comparison_error"),
+            "export": cexp})
+        FakeModel.mode = "text"
+
+        # ---------- M1: reply size caps ----------
+        huge_port = pick_port()
+
+        class HugeHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                return
+
+            def do_GET(self):
+                raw = (b'{"x":"' + b"a" * (8 * 1024 * 1024 + 10) + b'"}')
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                try:
+                    self.wfile.write(raw)
+                except Exception:
+                    pass
+
+        huge_srv = http.server.ThreadingHTTPServer(("127.0.0.1", huge_port), HugeHandler)
+        threading.Thread(target=huge_srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        try:
+            huge_url = f"http://127.0.0.1:{huge_port}/v1/models"
+            hw = web.http_json("GET", huge_url, timeout=5)
+            hm = ms._default_http("GET", huge_url, timeout=5)
+            import mcp_client as mc
+            st_tr = object.__new__(mc._StdioTransport)
+            st_tr.name = "oversize-test"
+            st_tr._queue = queue.Queue()
+            class _OversizeStream:
+                def __init__(self):
+                    self.lines = ["Content-Length: 8388609\n", "\n"]
+                    self.read_called = False
+                def readline(self):
+                    return self.lines.pop(0) if self.lines else ""
+                def read(self, n):
+                    self.read_called = True
+                    return "x" * n
+            class _OversizeProc:
+                def __init__(self):
+                    self.stdout = _OversizeStream()
+            st_tr.proc = _OversizeProc()
+            st_tr._read_stdout()
+            stdio_capped = st_tr._queue.get_nowait() is None and st_tr.proc.stdout.read_called is False
+        finally:
+            huge_srv.shutdown()
+            huge_srv.server_close()
+        mcp_src = (ROOT / "scripts" / "mcp_client.py").read_text(encoding="utf-8")
+        ck(checks, "m1_response_size_caps",
+           hw.get("status") is None and "larger than" in str(hw.get("error"))
+           and hm.get("status") is None and "larger than" in str(hm.get("error"))
+           and "MAX_MCP_MESSAGE_BYTES" in mcp_src
+           and "resp.read(MAX_MCP_MESSAGE_BYTES + 1)" in mcp_src
+           and "MCP stdio frame is too large" in mcp_src and stdio_capped,
+           {"website": hw, "model_sources": hm, "stdio_capped": stdio_capped})
+
+        # ---------- M9/M11/M12/M13: keyboard, modal, poll and tablist sources ----------
+        app_src_ui = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
+        html_ui = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+        ui_ok = ("if (typeof CW !== 'undefined' && CW.chatBusy && !CW.chatStopping)" in app_src_ui
+                 and "tabElement(name)" in app_src_ui
+                 and 'role="tab" href="#overview" aria-controls="overview"' in html_ui
+                 and 'aria-labelledby="home-link"' in html_ui
+                 and "function tabElement(id)" in app_src_ui)
+        modal_ok = ("state.modelAdd.opener = (document.activeElement" in app_src_ui
+                    and "closeModelAddPopup();\n      return;" in app_src_ui
+                    and "pop.addEventListener('keydown'" in app_src_ui
+                    and "if (ev.key !== 'Tab') return;" in app_src_ui)
+        poll_ok = ("if (document.hidden || state.siteClosing || state.siteClosed) return;\n  try {\n    const data = await fetchJson('/api/concurrency');" in app_src_ui
+                  and "list.dataset.sig === sig" in app_src_ui
+                  and "Agent run status failed: " in app_src_ui)
+        ck(checks, "m9_m11_m12_m13_ui_guards",
+           ui_ok and modal_ok and poll_ok,
+           {"ui": ui_ok, "modal": modal_ok, "poll": poll_ok})
+
+        # ---------- M19: skipped checks are not counted as passed ----------
+        import importlib
+        nh = importlib.import_module("no_hardcoded_pc_test")
+        nh_res = nh.Results()
+        nh_res.check("real", True)
+        nh_res.check("optional", True, "fresh install: skipped", skipped=True)
+        ck(checks, "m19_skip_not_counted_as_pass",
+           nh_res.passed() == 1 and nh_res.total() == 1 and nh_res.skipped() == 1,
+           {"passed": nh_res.passed(), "total": nh_res.total(), "skipped": nh_res.skipped()})
+
+        # ---------- Design notes: one port-map owner, one worker-stop check, one HF base rule ----------
+        import trainer_common as tc
+        pm = web.sg.port_map_for_base(8085)
+        port_owner_ok = (len(pm["ports"]) == 11 and len(set(pm["ports"].values())) == 11
+                         and pm["ports"]["llama_swap"] == 8085 and pm["ports"]["freedive"] == 8095
+                         and pm["fixed"] == frozenset(pm["ports"].values()))
+        pyexe = sys.executable
+        fake_runs = TEST_DIR / "fake run"
+        owned_ok, _ = tc.worker_owned_by_run(
+            1234, fake_runs, pyexe,
+            {"pid": 1234, "exe": pyexe, "cmd": f'"{pyexe}" -B finetune_worker.py --run-dir "{fake_runs}"'})
+        owned_bad_exe, _ = tc.worker_owned_by_run(
+            1234, fake_runs, pyexe, {"pid": 1234, "exe": "C:/other/python.exe",
+                                      "cmd": f"python finetune_worker.py --run-dir {fake_runs}"})
+        owned_bad_dir, _ = tc.worker_owned_by_run(
+            1234, fake_runs, pyexe, {"pid": 1234, "exe": pyexe,
+                                      "cmd": "python finetune_worker.py --run-dir E:/other/run"})
+        owned_prefix, _ = tc.worker_owned_by_run(
+            1234, fake_runs, pyexe, {"pid": 1234, "exe": pyexe,
+                                      "cmd": f"python finetune_worker.py --run-dir {fake_runs}0"})
+        hf_root = TEST_DIR / "My HF Base"
+        hf_abs = hf_root / "training" / "base" / "Qwen3.5-4B"
+        hf_rel = tc.resolve_hf_base(TEST_DIR, {"hf_base_root": str(hf_root)}, "training/base/Qwen3.5-4B")
+        hf_absolved = tc.resolve_hf_base(TEST_DIR, {"hf_base_root": str(hf_root)}, str(hf_abs))
+        hf_plain = tc.resolve_hf_base(TEST_DIR, {}, "training/base/Qwen3.5-4B")
+        base_rule_ok = (hf_rel == hf_abs.resolve() and hf_absolved == hf_abs.resolve()
+                        and hf_plain == (TEST_DIR / "training/base/Qwen3.5-4B").resolve())
+        sg_src = (ROOT / "scripts" / "service_guard.py").read_text(encoding="utf-8")
+        p3_src = (ROOT / "scripts" / "phase3_slot_config.py").read_text(encoding="utf-8")
+        ft_src = (ROOT / "scripts" / "finetune_service.py").read_text(encoding="utf-8")
+        sb_src = (ROOT / "scripts" / "stop_bubba.py").read_text(encoding="utf-8")
+        ck(checks, "design_notes_single_owners",
+           port_owner_ok and owned_ok and not owned_bad_exe and not owned_bad_dir and not owned_prefix
+           and base_rule_ok and "sg.PORTS = dict(sg.DEFAULT_PORTS)" not in p3_src
+           and "sg.apply_port_map(sg.DEFAULT_PORT_BASE)" in p3_src
+           and "def port_map_for_base(base)" in sg_src
+           and "tc.worker_owned_by_run" in sb_src and "tc.worker_owned_by_run" in ft_src
+           and "tc.resolve_hf_base" in ft_src
+           and "import trainer_common" in (ROOT / "scripts" / "fetch_trainer_bases.py").read_text(encoding="utf-8"),
+           {"port_owner": port_owner_ok, "owned": [owned_ok, owned_bad_exe, owned_bad_dir, owned_prefix],
+            "base_rule": base_rule_ok})
+
         # ---------- H5/H6/H7 source guards ----------
         def between(name, end_marker):
             a = app_js.index("function " + name + "(")
@@ -712,22 +1066,78 @@ console.log('QUEUE_OK');
         h11_detail = {}
         h11_ok = True
         LOGS.mkdir(parents=True, exist_ok=True)
-        for script in ("pass142e_test.py", "pass142f_test.py", "pass142g_test.py",
-                       "pass142h_test.py", "pass139b_test.py"):
+        browser_scripts = ("pass142e_test.py", "pass142f_test.py", "pass142g_test.py",
+                           "pass142h_test.py", "pass139b_test.py")
+        for script in browser_scripts + ("website_data_check_test.py", "website_mcp_test.py"):
             env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
             p = subprocess.run([sys.executable, str(clean / "scripts" / script)],
                                cwd=str(clean), capture_output=True, text=True, timeout=240, env=env)
             out = (p.stdout or "") + (p.stderr or "")
+            need_skip = script in browser_scripts
             h11_detail[script] = {"rc": p.returncode,
                                   "skip": "[SKIP]" in out,
                                   "tail": out[-220:]}
-            h11_ok = h11_ok and p.returncode == 0 and "[SKIP]" in out
+            h11_ok = h11_ok and p.returncode == 0 and (not need_skip or "[SKIP]" in out)
         (LOGS / "pass142w-h11-debug.json").write_text(json.dumps(h11_detail, indent=2), encoding="utf-8")
         ck(checks, "h11_browser_suites_clean_clone_skip", h11_ok, h11_detail)
         shutil.rmtree(clean, ignore_errors=True)
     except Exception:
         checks["h11_browser_suites_clean_clone_skip"] = False
         print("H11 clean clone test error:", traceback.format_exc()[-800:], flush=True)
+
+    # ---------- M2: backup rotation move failure restores old slot ----------
+    try:
+        import backup as bk
+        import contextlib
+        import io
+        b2 = TEST_DIR.parent / f"_pass142w_m2_{os.getpid()}"
+        if b2.exists():
+            shutil.rmtree(b2, ignore_errors=True)
+        broot = b2 / "root"
+        for name in ("vault", "scripts", "config", "website"):
+            (broot / name).mkdir(parents=True, exist_ok=True)
+            (broot / name / "a.txt").write_text("x", encoding="utf-8")
+        bback = b2 / "backups"
+        (bback / "main" / "2026-01-01").mkdir(parents=True, exist_ok=True)
+        (bback / "README.md").write_text("readme\n", encoding="utf-8")
+        for i in range(1, 6):
+            d = bback / f"slot{i}" / f"2026-01-0{i}"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "old.txt").write_text("old", encoding="utf-8")
+        btemp = b2 / "temp"
+        btemp.mkdir(parents=True, exist_ok=True)
+        saved = (bk.ROOT, bk.BACKUPS, bk.LOGS, bk.DEFAULT_LOG, bk.bp.TEMP)
+        orig_rename = Path.rename
+
+        def flaky_rename(self, target):
+            t = Path(target)
+            if self.name.startswith(".incoming-") and t.parent.name == "slot1" and t.name == "2026-12-30":
+                raise OSError("fake rename failure")
+            return orig_rename(self, target)
+
+        rc2 = None
+        try:
+            bk.ROOT, bk.BACKUPS, bk.LOGS = broot, bback, b2 / "logs"
+            bk.DEFAULT_LOG = b2 / "logs" / "d.txt"
+            bk.bp.TEMP = btemp
+            Path.rename = flaky_rename
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc2 = bk.make_backup("m2 rollback test", date="2026-12-30", log_path=b2 / "logs" / "b2.txt")
+        finally:
+            Path.rename = orig_rename
+            bk.ROOT, bk.BACKUPS, bk.LOGS, bk.DEFAULT_LOG, bk.bp.TEMP = saved
+        log2 = ((b2 / "logs" / "b2.txt").read_text(encoding="utf-8")
+                if (b2 / "logs" / "b2.txt").is_file() else "")
+        slot1_items = sorted(p.name for p in (bback / "slot1").iterdir()) if (bback / "slot1").is_dir() else []
+        ck(checks, "m2_backup_rotation_failure_restores_old_slot",
+           rc2 == 1 and "RESULT: FAIL" in log2 and "old slot backups restored" in log2
+           and (bback / "slot1" / "2026-01-01" / "old.txt").is_file()
+           and slot1_items == ["2026-01-01"],
+           {"rc": rc2, "slot1": slot1_items, "tail": log2[-300:]})
+        shutil.rmtree(b2, ignore_errors=True)
+    except Exception:
+        checks["m2_backup_rotation_failure_restores_old_slot"] = False
+        print("M2 test error:", traceback.format_exc()[-800:], flush=True)
 
     res["passed"] = sum(1 for v in checks.values() if v)
     res["total"] = len(checks)

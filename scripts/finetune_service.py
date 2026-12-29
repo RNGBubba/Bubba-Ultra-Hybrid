@@ -362,10 +362,8 @@ class FinetuneService:
         rel = str((tcfg or {}).get("base_hf") or "").strip()
         if not rel or bp.is_unc_path(rel):
             return None
-        p = Path(rel)
-        if not p.is_absolute():
-            p = self.root / p
-        return p.resolve()
+        # Pass 142w: one base-path rule shared with the fetcher and first start.
+        return tc.resolve_hf_base(self.root, self.cfg, rel)
 
     def _base_status(self, tcfg):
         """Check the recorded base folder under training/base without loading anything."""
@@ -1479,12 +1477,24 @@ class FinetuneService:
                 if run.get("sessions"):
                     run["sessions"][-1]["state"] = "stopped"
                 self._update_run(run_dir, run)
+        elif run.get("state") not in ("running", "completed") and pstate == "running":
+            # Pass 142w: repair progress that still says running while run.json is not running.
+            progress["state"] = run.get("state") or "stopped"
+            progress["message"] = "Run record is not running; stale progress state repaired."
+            progress["updated"] = now_iso()
+            atomic_json(run_dir / "progress.json", progress)
         if run.get("state") == "completed":
             try:
                 self._record_comparison(run_dir, run)
                 self._maybe_auto_export(run_dir, run)
-            except Exception:
-                pass
+            except Exception as e:
+                # Pass 142w: do not hide a failed comparison or auto-export; save the error on the run.
+                msg = f"{type(e).__name__}: {e}"
+                run["comparison_error"] = msg
+                auto = run.get("auto_export") if isinstance(run.get("auto_export"), dict) else {}
+                if auto.get("status") == "running":
+                    run["auto_export"] = dict(auto, status="failed", stage="error", time=now_iso(), error=msg)
+                self._update_run(run_dir, run)
         return run
 
     # ---------- auto-merge, snapshots and rollback (pass 57) ----------
@@ -1570,6 +1580,9 @@ class FinetuneService:
         if run.get("state") == "export_failed" or auto.get("status") == "failed":
             return {"status": "failed", "label": "Trained, export failed",
                     "error": run.get("export_error") or auto.get("error")}
+        if run.get("comparison_error") and not run.get("export_error"):
+            return {"status": "failed", "label": "Comparison or auto-export failed",
+                    "error": run.get("comparison_error")}
         if auto.get("status") == "running":
             return {"status": "running", "label": "Trained, auto-merge running", "error": None}
         if auto.get("status") == "done":
@@ -1688,14 +1701,7 @@ class FinetuneService:
                 except Exception:
                     proc.kill()
         elif pid and pid_alive(pid):
-            try:
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"],
-                                   capture_output=True, timeout=8)
-                else:
-                    os.kill(int(pid), 15)
-            except Exception:
-                pass
+            self._kill_pid(pid, run_dir=run_dir)
         self._procs.pop(run_id, None)
         progress = read_json(run_dir / "progress.json", {}) or {}
         if progress.get("state") not in ("paused", "stopped", "completed", "failed"):
@@ -1747,6 +1753,10 @@ class FinetuneService:
             (run_dir / "control.json").unlink()
         except Exception:
             pass
+        # Pass 142w: save the old records so a failed spawn restores them.
+        prev_run = json.loads(json.dumps(run))
+        prev_progress_raw = ((run_dir / "progress.json").read_text(encoding="utf-8")
+                             if (run_dir / "progress.json").is_file() else None)
         session = int(run.get("current_session") or len(run.get("sessions") or [])) + 1
         run["current_session"] = session
         run["target_steps"] = target
@@ -1766,18 +1776,44 @@ class FinetuneService:
         with open(run_dir / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"event": "resume_requested", "time": now_iso(), "session": session,
                                 "start_step": step, "target_steps": target}, ensure_ascii=False) + "\n")
-        proc = self._spawn(run_dir, run)
+        self._update_run(run_dir, run)
+        try:
+            proc = self._spawn(run_dir, run)
+        except Exception as e:
+            # Pass 142w: a failed spawn restores the previous run and progress files.
+            atomic_json(run_dir / RUN_FILE, prev_run)
+            if prev_progress_raw is not None:
+                (run_dir / "progress.json").write_text(prev_progress_raw, encoding="utf-8")
+            else:
+                try:
+                    (run_dir / "progress.json").unlink()
+                except Exception:
+                    pass
+            with open(run_dir / "events.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "resume_failed", "time": now_iso(),
+                                    "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False) + "\n")
+            raise ValueError(f"Could not start the trainer worker: {type(e).__name__}: {e}") from e
         run["worker_pid"] = proc.pid
         self._update_run(run_dir, run)
         return {"ok": True, "run": self._build_view(run_dir, run)}
 
-    def _kill_pid(self, pid):
+    def _kill_pid(self, pid, run_dir=None):
         try:
             pid = int(pid)
         except Exception:
-            return
+            return False
         if pid <= 0 or not pid_alive(pid):
-            return
+            return False
+        if run_dir is not None:
+            # Pass 142w: one worker-stop ownership check shared with Stop-Bubba.
+            try:
+                import stop_bubba as sb
+                owned, why_own = tc.worker_owned_by_run(pid, run_dir, sys.executable, sb.process_info(pid))
+            except Exception as e:
+                owned, why_own = False, f"ownership check failed: {e}"
+            if not owned:
+                print(f"refuse worker kill pid={pid}: {why_own}", flush=True)
+                return False
         try:
             if os.name == "nt":
                 subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=8)
@@ -1788,6 +1824,7 @@ class FinetuneService:
                     os.kill(pid, 9)
         except Exception:
             pass
+        return not pid_alive(pid)
 
     def shutdown(self):
         """Stop active workers so no child process is left when the site stops.
@@ -1818,6 +1855,6 @@ class FinetuneService:
                 except Exception:
                     pass
                 if pid_before and pid_alive(pid_before):
-                    self._kill_pid(pid_before)
-                    stopped.append(run_id)
+                    if self._kill_pid(pid_before, run_dir=run_dir):
+                        stopped.append(run_id)
         return stopped

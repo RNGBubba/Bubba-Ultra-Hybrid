@@ -29,7 +29,7 @@
       </span>
     </a>
     <div class="tabs" role="tablist" aria-label="Website sections" aria-orientation="horizontal">
-      <a class="tab home-link" id="home-link" href="#overview" title="Overview home"><span>Home</span></a>
+      <a class="tab home-link" id="home-link" role="tab" href="#overview" aria-controls="overview" aria-selected="false" tabindex="-1" title="Overview home"><span>Home</span></a>
       <a class="tab" id="tab-chat" role="tab" href="#chat" aria-controls="chat" aria-selected="true" tabindex="0"><i>01</i><span>Chat</span></a>
       <a class="tab" id="tab-coding" role="tab" href="#coding" aria-controls="coding" aria-selected="false" tabindex="-1"><i>02</i><span>Coding</span></a>
       <a class="tab" id="tab-models" role="tab" href="#models" aria-controls="models" aria-selected="false" tabindex="-1"><i>03</i><span>Models</span></a>
@@ -55,7 +55,7 @@
       <p id="kill-restart" class="kill-restart">The site is closed. You can start it again with Start-Bubba.cmd.</p>
       <p id="kill-log-note" class="kill-log-note">Details are in logs/site-kill.log</p>
     </div>
-    <section id="overview" class="tab-panel tab-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+    <section id="overview" class="tab-panel tab-overview" role="tabpanel" aria-labelledby="home-link" tabindex="0">
       <div class="hero">
         <div class="hero-copy">
           <p class="eyebrow"><span class="eyebrow-line"></span>Field note 00 · 127.0.0.1:8089</p>

@@ -45,6 +45,10 @@ const SERVICE_META = {
 };
 
 const TABS = ['overview', 'chat', 'coding', 'models', 'agents', 'settings'];
+function tabElement(id) {
+  if (id === 'overview') return document.getElementById('tab-overview') || document.getElementById('home-link');
+  return document.getElementById('tab-' + id);
+}
 const LEGACY_PAGES = { folders: 'page-folders', finetune: 'page-finetune', benchmarks: 'page-benchmarks', services: 'page-services', graph: 'page-graph' };
 const DEFAULT_TAB = 'overview';
 const THEME_KEY = 'bubba-theme';
@@ -1077,14 +1081,21 @@ function openModelAddPopup(tab, opts) {
   const url = $('#ma-url'); if (url) url.value = '';
   const tools = $('#ma-tools'); if (tools) tools.value = 'yes';
   updateModelAddFields();
+  state.modelAdd.opener = (document.activeElement && !pop.contains(document.activeElement))
+    ? document.activeElement : null;
   pop.hidden = false;
   const first = $('#ma-source'); if (first) { try { first.focus(); } catch (e) { /* ok */ } }
 }
 function closeModelAddPopup() {
   const pop = $('#model-add-popup');
+  const opener = state.modelAdd.opener;
   if (pop) pop.hidden = true;
   state.modelAdd.pending = null;
   state.modelAdd.returnSwap = null;
+  state.modelAdd.opener = null;
+  if (opener && document.contains(opener) && typeof opener.focus === 'function') {
+    try { opener.focus({ preventScroll: true }); } catch (e) { try { opener.focus(); } catch (e2) { /* ok */ } }
+  }
 }
 async function modelAddPickForAgents(label, value) {
   try {
@@ -1252,6 +1263,19 @@ function initModelAddPopup() {
   if (!pop) return;
   const close = $('#model-add-close'); if (close) close.addEventListener('click', closeModelAddPopup);
   pop.addEventListener('click', (ev) => { if (ev.target === pop) closeModelAddPopup(); });
+  pop.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeModelAddPopup(); return; }
+    if (ev.key !== 'Tab') return;
+    const items = Array.from(pop.querySelectorAll('button, select, input, textarea, a[href]'))
+      .filter(n => !n.disabled && !n.hidden && n.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (ev.shiftKey && (document.activeElement === first || !pop.contains(document.activeElement))) {
+      ev.preventDefault(); last.focus();
+    } else if (!ev.shiftKey && (document.activeElement === last || !pop.contains(document.activeElement))) {
+      ev.preventDefault(); first.focus();
+    }
+  });
   const src = $('#ma-source'); if (src) src.addEventListener('change', () => updateModelAddFields(true));
   const test = $('#ma-test'); if (test) test.addEventListener('click', modelAddTestConnection);
   const scan = $('#ma-scan'); if (scan) scan.addEventListener('click', modelAddScanFolder);
@@ -1498,7 +1522,7 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
   if (!TABS.includes(name)) name = DEFAULT_TAB;
   state.activeTab = name;
   for (const id of TABS) {
-    const tab = document.getElementById('tab-' + id);
+    const tab = tabElement(id);
     const panel = document.getElementById(id);
     const on = id === name;
     if (tab) {
@@ -1524,7 +1548,7 @@ function selectTab(name, { historyMode = 'none', focus = null, scrollTop = false
   else if (historyMode === 'replace') history.replaceState({ tab: name }, '', want);
   if (scrollTop) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   if (focus === 'tab') {
-    const tab = document.getElementById('tab-' + name);
+    const tab = tabElement(name);
     if (tab) tab.focus({ preventScroll: true });
   } else if (focus === 'panel') {
     const panel = document.getElementById(name);
@@ -1540,7 +1564,7 @@ function syncTabFromHash() {
   if (!legacy && state.activeTab === name && location.hash === '#' + name) {
     const panel = document.getElementById(name);
     if (panel && document.activeElement === panel) {
-      const tab = document.getElementById('tab-' + name);
+      const tab = tabElement(name);
       if (tab) tab.focus({ preventScroll: true });
     }
     return;
@@ -1553,7 +1577,7 @@ function syncTabFromHash() {
     (before.getAttribute('role') === 'tab' && before.getAttribute('aria-selected') !== 'true')
   );
   if (lost) {
-    const tab = document.getElementById('tab-' + name);
+    const tab = tabElement(name);
     if (tab) tab.focus({ preventScroll: true });
   }
 }
@@ -1565,7 +1589,7 @@ function initTabs() {
   tablist.addEventListener('keydown', (ev) => {
     const current = ev.target.closest('[role="tab"]');
     if (!current) return;
-    const idx = TABS.indexOf(current.id.replace(/^tab-/, ''));
+    const idx = TABS.indexOf(current.id === 'home-link' ? 'overview' : current.id.replace(/^tab-/, ''));
     if (idx < 0) return;
     let next = null;
     if (ev.key === 'ArrowRight') next = (idx + 1) % TABS.length;
@@ -1882,7 +1906,8 @@ function renderModels(swap, models, runningIds) {
       ? state.contextLimits.targets.map(t => [t.key, t.max, t.context, t.user_set, t.source_text])
       : null
   ]);
-  if (renderModels._sig === modelSig && grid.children.length && !editorDirtyInside(grid)) return;
+  if (grid.children.length && editorDirtyInside(grid)) return;
+  if (renderModels._sig === modelSig && grid.children.length) return;
   renderModels._sig = modelSig;
   grid.textContent = '';
   summary.textContent = '';
@@ -3851,7 +3876,7 @@ function renderAssistantMessage(msg, res, opts = {}) {
       const detail = el('details', { class: 'tool-call' },
         el('summary', {},
           el('span', { class: 'tool-name' }, tc.name || 'tool'),
-          el('span', {}, status === 200 ? 'ok' : `HTTP ${status}`),
+          el('span', {}, tc.ok === false ? (tc.error || 'failed') : (status === 200 ? 'ok' : `HTTP ${status}`)),
           el('span', { class: 'tool-time' }, `${tc.elapsed_s != null ? Number(tc.elapsed_s).toFixed(2) + ' s' : ''}`)
         ),
         el('pre', {}, 'arguments: ' + JSON.stringify(tc.arguments || {}, null, 2) + '\n\n' + (tc.response_preview || tc.response || '(no response)'))
@@ -8626,7 +8651,8 @@ function fillBmRunSelect(sel, variant, kind) {
   sel.textContent = '';
   const label = (variant === 'base' ? 'Pick a base ' : 'Pick a fine-tuned ') + (kind === 'full_system' ? 'full-system ' : '') + 'run';
   sel.append(el('option', { value: '' }, label + '...'));
-  const list = state.bmRuns.filter(r => runKind(r) === kind && r.variant === variant);
+  const list = state.bmRuns.filter(r => runKind(r) === kind && r.variant === variant
+    && (!r.state || r.state === 'complete' || r.state === 'completed'));
   for (const r of list) {
     const bits = [fmtWhen(r.date)];
     bits.push(kind === 'full_system' ? (r.mode_label || ('Mode ' + (r.mode || ''))) : r.model);
@@ -9422,9 +9448,21 @@ function bindEvents() {
   const chatStopBtn = $('#chat-stop');
   if (chatStopBtn) chatStopBtn.addEventListener('click', stopChatTurn);
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && state.chatStream && !state.chatStream.stopping && !state.chatStream.switching) {
+    if (ev.key !== 'Escape') return;
+    const pop = $('#model-add-popup');
+    if (pop && !pop.hidden) {
+      ev.preventDefault();
+      closeModelAddPopup();
+      return;
+    }
+    if (state.chatStream && !state.chatStream.stopping && !state.chatStream.switching) {
       ev.preventDefault();
       stopChatTurn();
+      return;
+    }
+    if (typeof CW !== 'undefined' && CW.chatBusy && !CW.chatStopping) {
+      const btn = cwEl('cw-chat-stop');
+      if (btn && !btn.disabled) { ev.preventDefault(); btn.click(); }
     }
   });
   const chatModeSel = $('#chat-mode');
@@ -14651,8 +14689,15 @@ function renderAgentRun(data) {
       const cwEmpty = document.getElementById('cw-agent-empty');
       if (cwEmpty) cwEmpty.hidden = rows.length > 0;
     }
+    const noteText = rows.length ? (data.waiting_text || (queued.length ? 'Agents are waiting for resources.'
+      : (running.length + ' running · ' + queued.length + ' queued'))) : '';
+    const sig = JSON.stringify({ rows: rows.map(r => [r.task_id, r.agent_name || r.agent || '', r.model || '',
+      r.state || '', r.reason || '']), note: noteText });
+    if (note) note.textContent = noteText;
+    if (list.dataset.sig === sig) continue;
+    list.dataset.sig = sig;
     list.textContent = '';
-    if (!rows.length) { if (note) note.textContent = ''; continue; }
+    if (!rows.length) continue;
     for (const r of rows) {
       const stop = el('button', { type: 'button', class: 'btn btn-ghost btn-xs' }, 'Stop');
       stop.addEventListener('click', async () => {
@@ -14668,12 +14713,22 @@ function renderAgentRun(data) {
         el('span', { class: 'agent-run-state is-' + (r.state || 'queued') }, r.state + (r.reason ? ' · ' + r.reason : '')),
         stop));
     }
-    if (note) note.textContent = data.waiting_text || (queued.length ? 'Agents are waiting for resources.' : (running.length + ' running · ' + queued.length + ' queued'));
+    if (note) note.textContent = noteText;
   }
 }
 
 async function loadAgentRun() {
-  try { const data = await fetchJson('/api/concurrency'); renderAgentRun(data); } catch (e) { /* optional */ }
+  if (document.hidden || state.siteClosing || state.siteClosed) return;
+  try {
+    const data = await fetchJson('/api/concurrency');
+    renderAgentRun(data);
+  } catch (e) {
+    const msg = 'Agent run status failed: ' + (e.message || 'no answer');
+    for (const id of ['chat-agent-run-note', 'cw-agent-run-note']) {
+      const n = document.getElementById(id);
+      if (n) n.textContent = msg;
+    }
+  }
 }
 
 async function stopAllAgents() {
@@ -15244,6 +15299,7 @@ function buildContextControl(t, opts) {
     if (t.max) { body.max = t.max; body.source = t.source; body.source_text = t.source_text; }
     try {
       const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      delete input.dataset.dirty;
       const act = res.front_door_action || {};
       if (note) note.textContent = 'Saved ' + t.label + '.' + (res.warning ? ' ' + res.warning : '') + (act.notice ? ' ' + act.notice : '');
       await loadContextLimits();
@@ -15254,6 +15310,7 @@ function buildContextControl(t, opts) {
     const note = document.getElementById('model-context-note');
     try {
       const res = await fetchJson('/api/context-limits/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: t.key, context: null }) });
+      delete input.dataset.dirty;
       const act = res.front_door_action || {};
       if (note) note.textContent = 'Cleared the saved limit for ' + t.label + '.' + (act.notice ? ' ' + act.notice : '');
       await loadContextLimits();

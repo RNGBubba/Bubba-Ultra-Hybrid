@@ -29,6 +29,9 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import trainer_common as tc  # noqa: E402
+
 DEFAULT_TARGETS = ["embedder_06b", "reranker_06b", "drafter_08b"]
 API = "https://huggingface.co/api/models/{repo}?blobs=true"
 FILE_URL = "https://huggingface.co/{repo}/resolve/{rev}/{path}"
@@ -159,17 +162,10 @@ def check_target(cfg, target_id, root, check_only, log):
     base_rel = str(tcfg.get("base_hf") or "").strip()
     if not base_rel:
         raise RuntimeError(f"target {target_id}: no base_hf folder in config/finetune.json")
-    base_dir = Path(base_rel)
-    if not base_dir.is_absolute():
-        hf_root = str(cfg.get("hf_base_root") or "").strip()
-        if hf_root:
-            hr = Path(hf_root)
-            if not hr.is_absolute():
-                hr = Path(root) / hr
-            base_dir = hr / base_dir
-        else:
-            base_dir = Path(root) / base_dir
-    base_dir = base_dir.resolve()
+    # Pass 142w: one base-path rule shared with finetune_service and first start.
+    base_dir = tc.resolve_hf_base(root, cfg, base_rel)
+    if base_dir is None:
+        raise RuntimeError(f"target {target_id}: no base_hf folder in config/finetune.json")
     log.write(f"target {target_id}: repo={repo} dir={base_dir}")
     if check_only:
         manifest = read_json(base_dir / "manifest.json")

@@ -62,6 +62,25 @@ PORT_OFFSETS = {
 }
 
 
+def port_map_for_base(base):
+    """Single owner for every port map derived from a port base.
+
+    Checks the range and returns the ports plus all derived maps. No other
+    module should build or normalize its own copy of these numbers.
+    """
+    try:
+        base = int(base)
+    except Exception:
+        raise ValueError(f"port base must be a whole number, got {base!r}")
+    if base < 1024 or base + max(PORT_OFFSETS.values()) > 65535:
+        raise ValueError(f"port base must be 1024 to {65535 - max(PORT_OFFSETS.values())}, got {base}")
+    ports = {k: base + off for k, off in PORT_OFFSETS.items()}
+    return {"base": base, "ports": ports, "fixed": frozenset(ports.values()),
+            "service_ports": {k: ports[k] for k in ("memory", "jspace", "graph", "website", "freedive")},
+            "child_ports": {"embed": ports["memory_embed"], "rerank": ports["memory_rerank"]},
+            "website_port": ports["website"]}
+
+
 def _read_port_base():
     """Read BUBBA_PORT_BASE (default 8080) so one copy can run on other ports."""
     raw = os.environ.get("BUBBA_PORT_BASE", "").strip()
@@ -71,15 +90,30 @@ def _read_port_base():
         base = int(raw)
     except Exception:
         raise SystemExit(f"BUBBA_PORT_BASE must be a whole number, got {raw!r}")
-    if base < 1024 or base + max(PORT_OFFSETS.values()) > 65535:
+    try:
+        return port_map_for_base(base)["base"]
+    except ValueError:
         raise SystemExit(f"BUBBA_PORT_BASE must be 1024 to {65535 - max(PORT_OFFSETS.values())}, got {base}")
-    return base
+
+
+def apply_port_map(base):
+    """Apply one normalized port map to this module's globals; returns the map."""
+    global PORT_BASE, PORT_BASE_ACTIVE, PORTS, FIXED_PORTS, SERVICE_PORTS, CHILD_PORTS, WEBSITE_PORT
+    m = port_map_for_base(base)
+    PORT_BASE = m["base"]
+    PORT_BASE_ACTIVE = PORT_BASE != DEFAULT_PORT_BASE
+    PORTS = dict(m["ports"])
+    FIXED_PORTS = m["fixed"]
+    SERVICE_PORTS = dict(m["service_ports"])
+    CHILD_PORTS = dict(m["child_ports"])
+    WEBSITE_PORT = m["website_port"]
+    return m
 
 
 PORT_BASE = _read_port_base()
+DEFAULT_PORTS = port_map_for_base(DEFAULT_PORT_BASE)["ports"]
 PORT_BASE_ACTIVE = PORT_BASE != DEFAULT_PORT_BASE
-DEFAULT_PORTS = {k: DEFAULT_PORT_BASE + off for k, off in PORT_OFFSETS.items()}
-PORTS = {k: PORT_BASE + off for k, off in PORT_OFFSETS.items()}
+PORTS = port_map_for_base(PORT_BASE)["ports"]
 FIXED_PORTS = frozenset(PORTS.values())
 
 
@@ -90,9 +124,7 @@ def port_ok(key, configured):
     except Exception:
         return False
     return configured == PORTS[key] or (PORT_BASE_ACTIVE and configured == DEFAULT_PORTS[key])
-SERVICE_PORTS = {"memory": PORTS["memory"], "jspace": PORTS["jspace"],
-                 "graph": PORTS["graph"], "website": PORTS["website"],
-                 "freedive": PORTS["freedive"]}
+SERVICE_PORTS = {k: PORTS[k] for k in ("memory", "jspace", "graph", "website", "freedive")}
 SERVICE_NAMES = {"memory": "bubba-memory", "jspace": "bubba-jspace",
                  "graph": "bubba-graph", "website": "bubba-website",
                  "freedive": "bubba-freedive"}

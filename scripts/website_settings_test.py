@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
 import website_service as web  # noqa: E402
+import website_settings as wset  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
@@ -333,16 +334,37 @@ def main():
            and by_id.get("lm-studio", {}).get("answering") is False
            and by_id.get("vllm", {}).get("answering") is False,
            {"ollama": oll, "lm-studio": by_id.get("lm-studio")})
-        # llama.cpp 8080 busy rule (live stack uses 8080 on this PC; branch on real state)
-        llama = by_id.get("llamacpp") or {}
-        busy_now = port_open(8080)
-        if busy_now:
-            llama_ok = (llama.get("busy") is True and llama.get("alt_port") == 8093
-                        and "8093" in (llama.get("note") or "")
-                        and str(llama.get("alt_url") or "").startswith("http://127.0.0.1:8093"))
-        else:
-            llama_ok = (llama.get("busy") is False and "free" in (llama.get("note") or "").lower())
-        ck(checks, "llamacpp_8080_busy_offers_8093", llama_ok, {"busy_now": busy_now, "llama": llama})
+        # llama.cpp 8080 rule: simulate both busy and free states, so the result does not depend
+        # on whether the live stack happens to use port 8080 (pass 142w).
+        orig_open = wset._local_port_open
+        flag = {"busy": False}
+        wset._local_port_open = (lambda port, timeout=0.2: flag["busy"] if port == 8080
+                                 else orig_open(port, timeout=timeout))
+        try:
+            st_free, free_scan = c.post("/api/settings/scan", {"ports": {"ollama": fake_port}, "timeout_s": 0.2})
+            free_llama = {p["id"]: p for p in (free_scan.get("presets") or [])}.get("llamacpp") or {}
+            flag["busy"] = True
+            st_busy, busy_scan = c.post("/api/settings/scan", {"ports": {"ollama": fake_port}, "timeout_s": 0.2})
+            busy_llama = {p["id"]: p for p in (busy_scan.get("presets") or [])}.get("llamacpp") or {}
+            ck(checks, "llamacpp_8080_busy_offers_8093",
+               st_free == 200 and st_busy == 200
+               and free_llama.get("busy") is False and "free" in (free_llama.get("note") or "").lower()
+               and busy_llama.get("busy") is True and busy_llama.get("alt_port") == 8093
+               and "8093" in (busy_llama.get("note") or "")
+               and str(busy_llama.get("alt_url") or "").startswith("http://127.0.0.1:8093"),
+               {"free": free_llama, "busy": busy_llama})
+            st_lb, lb = c.post("/api/settings/presets/add", {"preset_id": "llamacpp"})
+            ck(checks, "llamacpp_8080_refused_with_8093_hint",
+               st_lb == 400 and "8093" in (lb.get("error") or ""), {"status": st_lb, "error": lb.get("error")})
+            st_alt, alt = c.post("/api/settings/presets/add", {"preset_id": "llamacpp", "use_alt": True,
+                                                               "model": "llama-local"})
+            alt_ep = alt.get("endpoint") or {}
+            ck(checks, "llamacpp_alt_8093_added",
+               st_alt == 200 and alt_ep.get("base_url") == "http://127.0.0.1:8093/v1"
+               and "llama-local" in (alt_ep.get("models") or []),
+               {"status": st_alt, "error": alt.get("error"), "endpoint": alt_ep})
+        finally:
+            wset._local_port_open = orig_open
         st_add, added = c.post("/api/settings/presets/add", {"preset_id": "ollama",
                                                             "base_url": f"http://127.0.0.1:{fake_port}/v1"})
         ep = added.get("endpoint") or {}
@@ -358,17 +380,6 @@ def main():
            st_ep == 200 and ep.get("id") in ep_ids
            and any(v.startswith(f"endpoint:{ep.get('id')}:fake-local-a") for v in model_vals),
            {"ids": ep_ids, "models": model_vals})
-        if busy_now:
-            st_lb, lb = c.post("/api/settings/presets/add", {"preset_id": "llamacpp"})
-            ck(checks, "llamacpp_8080_refused_with_8093_hint",
-               st_lb == 400 and "8093" in (lb.get("error") or ""), {"status": st_lb, "error": lb.get("error")})
-            st_alt, alt = c.post("/api/settings/presets/add", {"preset_id": "llamacpp", "use_alt": True,
-                                                               "model": "llama-local"})
-            alt_ep = alt.get("endpoint") or {}
-            ck(checks, "llamacpp_alt_8093_added",
-               st_alt == 200 and alt_ep.get("base_url") == "http://127.0.0.1:8093/v1"
-               and "llama-local" in (alt_ep.get("models") or []),
-               {"status": st_alt, "error": alt.get("error"), "endpoint": alt_ep})
         st_cu, custom = c.post("/api/settings/presets/add", {"preset_id": "custom", "name": "My Local Box",
                                                              "base_url": f"http://127.0.0.1:{fake_port}/v1",
                                                              "model": "custom-m1"})
@@ -381,7 +392,7 @@ def main():
         ep_doc = json.loads(ep_file.read_text(encoding="utf-8")) if ep_file.is_file() else {}
         store_by_id = {e.get("id"): e for e in ep_doc.get("endpoints") or []}
         preset_ids = [ep.get("id"), (custom.get("endpoint") or {}).get("id"),
-                      (alt.get("endpoint") or {}).get("id") if busy_now else ep.get("id")]
+                      (alt.get("endpoint") or {}).get("id")]
         ck(checks, "local_presets_need_no_key",
            len(store_by_id) >= 2
            and all(store_by_id.get(i, {}).get("key", "x") == "" for i in preset_ids if i)

@@ -50,7 +50,7 @@ All checks are real runs on 2026-12-28; no model was loaded and no GPU work was 
 | `scripts/pass140_test.py` | 25/25 checks passed |
 | `scripts/modes_test.py` | 37/37 checks passed |
 | `scripts/website_settings_v2_test.py` | 48/48 checks passed |
-| `scripts/coding_workspace_test.py` | 128/128 checks passed |
+| `scripts/coding_workspace_test.py` | 129/129 checks passed |
 | `scripts/website_commands_test.py` | 51/51 checks passed (superseded chat-form marker updated to `#chat-main-row` + `#chat-more`) |
 | `scripts/website_history_test.py` | 44/44 checks passed |
 | `scripts/website_reasoning_test.py` | 13/13 checks passed |

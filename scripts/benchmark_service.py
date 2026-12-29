@@ -3024,6 +3024,8 @@ class BenchmarkService:
                     order.append(t["id"])
         fine_by = {t["id"]: t for t in (fine.get("tests") or [])}
         base_by = {t["id"]: t for t in (base.get("tests") or [])}
+        both_complete = base.get("state") == "complete" and fine.get("state") == "complete"
+        same_tests = set(base_by) == set(fine_by)
         for tid in order:
             b = base_by.get(tid)
             f = fine_by.get(tid)
@@ -3031,7 +3033,8 @@ class BenchmarkService:
                 continue
             bs = b.get("score") if b else None
             fs = f.get("score") if f else None
-            delta = round(fs - bs, 1) if isinstance(bs, (int, float)) and isinstance(fs, (int, float)) else None
+            delta = (round(fs - bs, 1)
+                     if both_complete and same_tests and isinstance(bs, (int, float)) and isinstance(fs, (int, float)) else None)
             rows.append({
                 "test_id": tid, "title": (f or b).get("title") or tid,
                 "group": (f or b).get("group") or "",
@@ -3039,7 +3042,8 @@ class BenchmarkService:
             })
         avg_b = base.get("average_score")
         avg_f = fine.get("average_score")
-        avg_delta = round(avg_f - avg_b, 2) if isinstance(avg_b, (int, float)) and isinstance(avg_f, (int, float)) else None
+        avg_delta = (round(avg_f - avg_b, 2) if both_complete and same_tests
+                     and isinstance(avg_b, (int, float)) and isinstance(avg_f, (int, float)) else None)
 
         def head(rec):
             return {"run_id": rec["run_id"], "kind": self.run_kind(rec), "model": rec.get("model"),
@@ -3048,15 +3052,22 @@ class BenchmarkService:
                     "variant": rec.get("variant"), "variant_label": rec.get("variant_label"),
                     "date": rec.get("date"), "dry_run": rec.get("dry_run"),
                     "engine": rec.get("engine"), "average_score": rec.get("average_score"),
-                    "label": rec.get("label")}
+                    "label": rec.get("label"), "state": rec.get("state"),
+                    "partial": rec.get("state") != "complete"}
         any_dry = bool(base.get("dry_run") or fine.get("dry_run"))
         note = ("At least one run is a dry run: sample scores only, no model was loaded."
                 if any_dry else "Both runs are live GPU scores from llama-swap.")
+        if not both_complete:
+            note = ("One or both runs are stopped or failed partial results, so no average difference is "
+                    "shown. Pick completed runs to compare.")
+        elif not same_tests:
+            note = note + " The runs cover different tests, so no average difference is shown."
         if self.run_kind(base) == FULL_KIND:
             note = ("Full-system runs: " + note +
                     " Peak VRAM, peak RAM, output tok/s and swap time are sample data in a dry run.")
         return {"ok": True, "kind": self.run_kind(base), "base": head(base), "fine_tuned": head(fine),
-                "rows": rows,
+                "rows": rows, "partial": not both_complete,
+                "both_complete": both_complete, "same_tests": same_tests,
                 "average_base": avg_b, "average_fine_tuned": avg_f, "average_delta": avg_delta,
                 "any_dry_run": any_dry, "note": note}
 

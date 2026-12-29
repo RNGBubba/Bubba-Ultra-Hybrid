@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PROTOCOL_VERSION = "2024-11-05"
 CLIENT_INFO = {"name": "bubba-website", "version": "1.0"}
 DEFAULT_TIMEOUT_S = 30
+MAX_MCP_MESSAGE_BYTES = 8 * 1024 * 1024
 TOOL_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -214,6 +215,9 @@ class _StdioTransport:
                         n = int(s.split(":", 1)[1].strip())
                     except ValueError:
                         continue
+                    if n < 0 or n > MAX_MCP_MESSAGE_BYTES:
+                        # Pass 142w: a huge or invalid frame ends the transport; never clamp and read on.
+                        raise ValueError("MCP stdio frame is too large")
                     while True:
                         head = stream.readline()
                         if head in ("", "\n", "\r\n"):
@@ -391,7 +395,10 @@ class _HttpTransport:
                 if sid:
                     self.session_id = sid
                 ctype = (resp.getheader("Content-Type") or "").lower()
-                body = resp.read().decode("utf-8", errors="replace")
+                raw_b = resp.read(MAX_MCP_MESSAGE_BYTES + 1)
+                if len(raw_b) > MAX_MCP_MESSAGE_BYTES:
+                    raise McpError(f"Tool server {self.name!r} sent a reply larger than 8 MB")
+                body = raw_b.decode("utf-8", errors="replace")
                 if resp.status >= 400:
                     box["http"] = (resp.status, body[:300])
                 else:

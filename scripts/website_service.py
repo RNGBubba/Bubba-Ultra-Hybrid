@@ -552,6 +552,9 @@ def ram_status():
             "used_gb": out["used_gb"], "error": out.get("error")}
 
 
+HTTP_JSON_MAX_BYTES = 8 * 1024 * 1024
+
+
 def http_json(method, url, body=None, timeout=30, headers=None, cancel=None):
     """Return dict: status (None on connection error), body, elapsed_ms, error.
 
@@ -624,7 +627,9 @@ def _http_json_call(method, url, body=None, timeout=30, headers=None, held=None)
     try:
         conn.request(method, path, body=data, headers=hdrs)
         r = conn.getresponse()
-        raw = r.read()
+        raw = r.read(HTTP_JSON_MAX_BYTES + 1)
+        if len(raw) > HTTP_JSON_MAX_BYTES:
+            raise ValueError(f"reply is larger than the {HTTP_JSON_MAX_BYTES // (1024 * 1024)} MB limit")
         status = r.status
     except Exception as e:  # noqa: BLE001 - mapped to the same dict as before
         try:
@@ -794,6 +799,8 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
         reasoning_parts = []
         tool_calls = {}
         finish = None
+        saw_done = False
+        saw_finish = False
         usage = {}
         if raw_lines is not None:
             line_iter = iter(raw_lines)
@@ -810,6 +817,7 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
                 continue
             chunk = text[5:].strip()
             if chunk == "[DONE]":
+                saw_done = True
                 break
             try:
                 obj = json.loads(chunk)
@@ -846,6 +854,7 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
                         slot["function"]["arguments"] += fn["arguments"]
                 if ch.get("finish_reason"):
                     finish = ch["finish_reason"]
+                    saw_finish = True
         # Pass 142w: a Stop that closes the socket and ends the read must count as stopped.
         if control is not None and control.cancel.is_set():
             raise TurnStopped()
@@ -858,7 +867,8 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
                               "finish_reason": finish or ("tool_calls" if tool_calls else "stop")}],
                  "usage": usage}
         return {"status": 200, "body": built,
-                "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2), "error": None}
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2), "error": None,
+                "stream_incomplete": not (saw_done or saw_finish)}
     except TurnStopped:
         raise
     except Exception as e:
@@ -6536,6 +6546,16 @@ class WebsiteService:
             content = msg.get("content") or ""
             reasoning = msg.get("reasoning_content") or ""
             tcs = msg.get("tool_calls") or []
+            if res.get("stream_incomplete"):
+                stream_lost = True
+                stopped = True
+                final_content = content
+                notices.append("The reply ended before the model finished streaming. The text so far was kept.")
+                rounds.append({"round": r, "status": res["status"], "finish_reason": choice.get("finish_reason"),
+                               "elapsed_s": round(res["elapsed_ms"] / 1000, 3), "content_chars": len(content),
+                               "reasoning_chars": len(reasoning), "tool_calls": [],
+                               "usage": resp.get("usage") or {}, "stream_incomplete": True})
+                break
             timings = resp.get("timings") or {}
             usage = resp.get("usage") or {}
             for k in usage_total:
@@ -6554,6 +6574,10 @@ class WebsiteService:
                   "prompt_n": timings.get("prompt_n"), "predicted_n": timings.get("predicted_n"),
                   "tool_calls": [((tc.get("function") or {}).get("name")) for tc in tcs],
                   "usage": usage}
+            if choice.get("finish_reason") == "length":
+                length_note = "The reply hit the token limit, so the answer may be cut short."
+                if length_note not in notices:
+                    notices.append(length_note)
             if limit is not None and usage_total["total_tokens"] >= int(limit):
                 paused_info = tl.check_limit(limit, usage_total["total_tokens"],
                                              usage_total["prompt_tokens"], usage_total["completion_tokens"])
@@ -6684,8 +6708,13 @@ class WebsiteService:
                         tool_result = tr["body"]
                     ev = {"round": r, "name": name, "arguments": call_args, "http_status": tr["status"],
                           "elapsed_s": round(tr["elapsed_ms"] / 1000, 3),
-                          "ok": tool_result.get("ok") if isinstance(tool_result, dict) else None,
+                          "ok": bool(isinstance(tool_result, dict) and tool_result.get("ok") is True),
                           "response_preview": clip(json.dumps(tool_result, ensure_ascii=False), 3500)}
+                    if not (isinstance(tool_result, dict) and tool_result.get("ok") is True):
+                        err = tool_result.get("error") if isinstance(tool_result, dict) else None
+                        ev["error"] = (f"tool service did not answer: {tr['error']}"
+                                       if tr["status"] is None else (err or "tool failed"))
+                        notices.append(f"{name}: {ev['error']}")
                 if (control is not None and control.cancel.is_set()) or (
                         isinstance(tool_result, dict) and tool_result.get("stopped") is True):
                     # Stop during a tool call: the tool runner saw the cancel and the step is dropped.
@@ -6824,6 +6853,8 @@ class WebsiteService:
             "joined_from": join_from_model or None,
             "stopped": bool(stopped),
             "stream_lost": bool(stream_lost),
+            "finish_reason": next((x.get("finish_reason") for x in reversed(rounds)
+                                   if x.get("finish_reason")), None),
             "stopped_marker": (
                 ("The connection ended early. The text so far is kept." if stream_lost
                  else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
@@ -6867,6 +6898,8 @@ class WebsiteService:
             "joined_from": join_from_model or None,
             "stopped": bool(stopped),
             "stream_lost": bool(stream_lost),
+            "finish_reason": next((x.get("finish_reason") for x in reversed(rounds)
+                                   if x.get("finish_reason")), None),
             "stopped_marker": (
                 ("The connection ended early. The text so far is kept." if stream_lost
                  else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
@@ -7180,6 +7213,8 @@ class WebsiteService:
         rres = self._resolve_reasoning(model_choice, raw_thinking, model_requested)
         thinking_requested = rres["requested"]
         thinking_mode = rres["effective"]
+        enable_thinking = bool(thinking_mode and str(thinking_requested).lower() not in ("auto", "none", "off", "false")
+                                and str(thinking_mode).lower() not in ("auto", "none", "off", "false"))
         thinking_fallback = bool(thinking_requested == "bubba" and not rres["bubba"])
         thinking_note = rres["note"]
         reasoning_true_top = rres["true_top"]
@@ -7422,7 +7457,7 @@ class WebsiteService:
                 "seed": 42,
                 "max_tokens": call_max_tokens,
                 "cache_prompt": self.cache_prompt,
-                "chat_template_kwargs": {"enable_thinking": False},
+                "chat_template_kwargs": {"enable_thinking": enable_thinking},
             }
             if tools and not tools_blocked_by_capability:
                 payload["tools"] = tools
@@ -7520,6 +7555,16 @@ class WebsiteService:
             content = msg.get("content") or ""
             reasoning = msg.get("reasoning_content") or ""
             tcs = msg.get("tool_calls") or []
+            if res.get("stream_incomplete"):
+                stream_lost = True
+                stopped = True
+                final_content = content
+                notices.append("The reply ended before the model finished streaming. The text so far was kept.")
+                rounds.append({"round": r, "status": res["status"], "finish_reason": choice.get("finish_reason"),
+                               "elapsed_s": round(res["elapsed_ms"] / 1000, 3), "content_chars": len(content),
+                               "reasoning_chars": len(reasoning), "tool_calls": [],
+                               "usage": resp.get("usage") or {}, "stream_incomplete": True})
+                break
             timings = resp.get("timings") or {}
             usage = resp.get("usage") or {}
             for k in usage_total:
@@ -7538,6 +7583,10 @@ class WebsiteService:
                   "prompt_n": timings.get("prompt_n"), "predicted_n": timings.get("predicted_n"),
                   "tool_calls": [((tc.get("function") or {}).get("name")) for tc in tcs],
                   "usage": usage}
+            if choice.get("finish_reason") == "length":
+                length_note = "The reply hit the token limit, so the answer may be cut short."
+                if length_note not in notices:
+                    notices.append(length_note)
             if limit is not None and usage_total["total_tokens"] >= int(limit):
                 paused_info = tl.check_limit(limit, usage_total["total_tokens"],
                                              usage_total["prompt_tokens"], usage_total["completion_tokens"])
@@ -7730,7 +7779,7 @@ class WebsiteService:
                 "temperature": 0, "seed": 42,
                 "max_tokens": min(int(tier["maxTokens"]), 1024 if check_kind == "review_pass" else 512),
                 "cache_prompt": self.cache_prompt,
-                "chat_template_kwargs": {"enable_thinking": False},
+                "chat_template_kwargs": {"enable_thinking": enable_thinking},
             }
             t_check = time.perf_counter()
             if deadline_ts is not None:
@@ -7792,7 +7841,7 @@ class WebsiteService:
                          "missing parts, then write the final answer only."}],
                     "temperature": 0, "seed": 42, "max_tokens": min(int(tier["maxTokens"]), 512),
                     "cache_prompt": self.cache_prompt,
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    "chat_template_kwargs": {"enable_thinking": enable_thinking},
                 }
                 cres_m = _cpost(check_payload, call_timeout)
                 if cres_m.get("stopped"):
@@ -7821,7 +7870,7 @@ class WebsiteService:
                      "Fix mistakes or missing parts, then write the final answer only."}],
                 "temperature": 0, "seed": 42, "max_tokens": min(int(tier["maxTokens"]), 512),
                 "cache_prompt": self.cache_prompt,
-                "chat_template_kwargs": {"enable_thinking": False},
+                "chat_template_kwargs": {"enable_thinking": enable_thinking},
             }
             sres_m = _cpost(sub_payload, call_timeout)
             if sres_m.get("stopped"):
@@ -7875,6 +7924,8 @@ class WebsiteService:
             "mode_notice": (mode_info or {}).get("fallback_line") or "",
             "stopped": bool(stopped),
             "stream_lost": bool(stream_lost),
+            "finish_reason": next((x.get("finish_reason") for x in reversed(rounds)
+                                   if x.get("finish_reason")), None),
             "stopped_marker": (
                 ("The connection ended early. The text so far is kept." if stream_lost
                  else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
@@ -7919,6 +7970,8 @@ class WebsiteService:
             "mode_notice": (mode_info or {}).get("fallback_line") or "",
             "stopped": bool(stopped),
             "stream_lost": bool(stream_lost),
+            "finish_reason": next((x.get("finish_reason") for x in reversed(rounds)
+                                   if x.get("finish_reason")), None),
             "stopped_marker": (
                 ("The connection ended early. The text so far is kept." if stream_lost
                  else ("Stopped by you. The text so far is kept." if final_content else "Stopped by you."))
@@ -9913,7 +9966,19 @@ def make_handler(service):
                             finally:
                                 service.benchmarks.release_service_lock(lock_owner)
                     else:
-                        res = service.finetune.resume(run_id, body)
+                        # Pass 142w: a resume starts GPU work, so it takes the shared service lock too.
+                        lock_owner = f"finetune-resume-{run_id}"
+                        got, why = service.benchmarks.acquire_service_lock(lock_owner)
+                        if not got:
+                            self._send_json(409, {"ok": False, "busy": True,
+                                                  "error": "Another run is already using the GPU: " + why
+                                                           + ". Wait for it to finish, then resume again."},
+                                            action=action, extra={"run_id": run_id})
+                        else:
+                            try:
+                                res = service.finetune.resume(run_id, body)
+                            finally:
+                                service.benchmarks.release_service_lock(lock_owner)
                     if res is not None:
                         self._send_json(200, res, action=action, extra={"run_id": run_id})
                         try:

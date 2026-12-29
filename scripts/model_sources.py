@@ -495,6 +495,9 @@ def public_endpoint(rec):
     }
 
 
+HTTP_JSON_MAX_BYTES = 8 * 1024 * 1024
+
+
 def _default_http(method, url, body=None, timeout=5, headers=None):
     data = None
     hdrs = dict(headers or {})
@@ -504,11 +507,15 @@ def _default_http(method, url, body=None, timeout=5, headers=None):
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            raw = r.read()
+            raw = r.read(HTTP_JSON_MAX_BYTES + 1)
+            if len(raw) > HTTP_JSON_MAX_BYTES:
+                raise ValueError(f"reply is larger than the {HTTP_JSON_MAX_BYTES // (1024 * 1024)} MB limit")
             status = r.status
     except urllib.error.HTTPError as e:
         try:
-            raw = e.read()
+            raw = e.read(HTTP_JSON_MAX_BYTES + 1)
+            if len(raw) > HTTP_JSON_MAX_BYTES:
+                raw = b""
         except Exception:
             raw = b""
         status = e.code

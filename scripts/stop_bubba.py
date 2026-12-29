@@ -26,6 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
+import trainer_common as tc  # noqa: E402
 
 ROOT, DIRS, RAW = bp.load_paths()
 PID_FILE = DIRS["logs"] / "bubba-pids.json"
@@ -420,12 +421,9 @@ def stop_saved_finetune_workers(log=print):
                 log(f"[refuse] fine-tune worker pid {pid_int}: {info['error']}")
                 result["refused"].append({"name": "finetune_worker", "pid": pid_int, "why": info["error"]})
                 continue
-            exe_ok = _norm(info.get("exe") or "") == _norm(sys.executable)
-            cmd = info.get("cmd") or ""
-            run_flag = "--run-dir" in cmd.lower()
-            dir_ok = _contains_path(cmd, run_dir)
-            if not (exe_ok and run_flag and dir_ok):
-                log(f"[refuse] pid {pid_int} is not the recorded fine-tune worker for {run_dir.name}; not killed")
+            owned, why_own = tc.worker_owned_by_run(pid_int, run_dir, sys.executable, info)
+            if not owned:
+                log(f"[refuse] pid {pid_int} is not the recorded fine-tune worker for {run_dir.name}: {why_own}; not killed")
                 result["refused"].append({"name": "finetune_worker", "pid": pid_int,
                                           "why": "image or --run-dir does not match the saved run"})
                 continue

@@ -69,7 +69,7 @@ DOC_TEST_COUNTS = {
     "no_hardcoded_pc_test.py": (4, 4),
     "freedive_test.py": (20, 20),
     "computer_use_extras_test.py": (18, 18),
-    "coding_workspace_test.py": (128, 128),
+    "coding_workspace_test.py": (129, 129),
     "website_settings_v2_test.py": (48, 48),
     "website_settings_test.py": (27, 27),
     "notices_test.py": (16, 16),
@@ -98,7 +98,7 @@ DOC_TEST_COUNTS = {
     "banned_names_scan_test.py": (1, 1), "pass142e_test.py": (24, 24),
     "pass142f_test.py": (19, 19),
     "pass142g_test.py": (31, 31), "pass142h_test.py": (30, 30), "website_attachments_test.py": (27, 27),
-    "pass142w_test.py": (17, 17),
+    "pass142w_test.py": (30, 30),
 }
 
 

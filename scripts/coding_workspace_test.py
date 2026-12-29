@@ -737,6 +737,13 @@ def main():
         sif_re = ws.run_file_tool(pid, "search_in_file", {"path": "paged.txt", "pattern": r"line 9\d\d$", "regex": True})
         ck(checks, "tool_search_in_file_regex", sif_re.get("ok") is True and sif_re.get("count") == 100,
            {"count": sif_re.get("count"), "error": sif_re.get("error")})
+        cancel_search = threading.Event()
+        cancel_search.set()
+        sf_cancel = ws.run_file_tool(pid, "search_files", {"query": "line 500"},
+                                     cancel=cancel_search)
+        ck(checks, "tool_search_files_honors_cancel",
+           sf_cancel.get("ok") is False and sf_cancel.get("stopped") is True,
+           {"result": sf_cancel})
         big_edit_text = "HEAD\n" + ("row\n" * 300_000) + "NEEDLE_MARK\n" + ("tail\n" * 10)
         (proj_dir / "bigedit.txt").write_bytes(big_edit_text.encode("utf-8"))
         ed = ws.run_file_tool(pid, "edit_file", {"path": "bigedit.txt", "old_text": "NEEDLE_MARK",

@@ -144,4 +144,4 @@ Details and screenshots: `GamePlan/142a-user-test.md`.
 
 ## Pass 142w note
 
-Owner-only key files now pass on folders that carry explicit System/Administrator access entries; see the owner-only paragraph above. Proof: `scripts\pass142w_test.py`.
+Owner-only key files now pass on folders that carry explicit System/Administrator access entries; see the owner-only paragraph above. Pass 142w also caps upstream JSON and MCP replies (8 MB HTTP, bounded MCP stdio/HTTP), shows failed memory/J-Space/graph service tool calls as failed with a notice in Chat, and makes the Models grid keep focus and typed context/mode input across the 5 s status poll. The grid guard now skips a rebuild whenever an editor inside is focused or dirty, even if the status signature changed. Proof: `scripts\pass142w_test.py`; live browser walk `scripts\qa_142w_browser.py` 7/7 (H5 reload picker and H6 Models input across the poll).

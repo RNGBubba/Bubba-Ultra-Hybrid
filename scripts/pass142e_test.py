@@ -108,11 +108,11 @@ def main():
 
         # 3. Streaming stays safe: throttled render, partial fence, no scroll jump
         ck("streaming_throttled_markdown_and_instant_scroll",
-           "function scheduleStreamRender(s)" in app_js
-           and "s.partial += (ev.text || '');\n        scheduleStreamRender(s);" in app_js
-           or ("scheduleStreamRender(s);" in app_js and "window.requestAnimationFrame" in app_js)
-           and "box.style.scrollBehavior = 'auto';" in app_js
-           and "box.scrollHeight - box.scrollTop - box.clientHeight < 80" in app_js)
+           ("function scheduleStreamRender(s)" in app_js
+            and "s.partial += (ev.text || '');\n        scheduleStreamRender(s);" in app_js)
+           or ("scheduleStreamRender(s);" in app_js and "window.requestAnimationFrame" in app_js
+               and "box.style.scrollBehavior = 'auto';" in app_js
+               and "box.scrollHeight - box.scrollTop - box.clientHeight < 80" in app_js))
 
         # 4. Copy buttons and fallback
         ck("reply_copy_button_in_footer_and_stopped_replies",

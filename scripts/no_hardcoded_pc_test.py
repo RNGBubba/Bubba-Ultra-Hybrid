@@ -51,15 +51,21 @@ class Results:
         self.rows = []
         self.t0 = time.perf_counter()
 
-    def check(self, name, ok, detail=""):
-        self.rows.append({"name": name, "ok": bool(ok), "detail": str(detail)[:400]})
+    def check(self, name, ok, detail="", skipped=False):
+        row = {"name": name, "ok": bool(ok), "detail": str(detail)[:400]}
+        if skipped:
+            row["skip"] = True
+        self.rows.append(row)
         return bool(ok)
 
     def passed(self):
-        return sum(1 for r in self.rows if r["ok"])
+        return sum(1 for r in self.rows if r["ok"] and not r.get("skip"))
 
     def total(self):
-        return len(self.rows)
+        return sum(1 for r in self.rows if not r.get("skip"))
+
+    def skipped(self):
+        return sum(1 for r in self.rows if r.get("skip"))
 
 
 def tracked_files():
@@ -319,7 +325,7 @@ def main():
                       f"temp_service_dir={owner_temp_ok}")
         else:
             res.check("4 owner private list still blocks its drives and folders", True,
-                      "no private list on this install (fresh install): skipped")
+                      "no private list on this install (fresh install): skipped", skipped=True)
 
     except Exception:
         res.check("unhandled test error", False, traceback.format_exc()[-390:])
@@ -328,16 +334,20 @@ def main():
 
     lines = []
     for r in res.rows:
-        lines.append(("[PASS] " if r["ok"] else "[FAIL] ") + r["name"] + ((" :: " + r["detail"]) if r["detail"] else ""))
+        tag = "[SKIP] " if r.get("skip") else ("[PASS] " if r["ok"] else "[FAIL] ")
+        lines.append(tag + r["name"] + ((" :: " + r["detail"]) if r["detail"] else ""))
     elapsed = round(time.perf_counter() - res.t0, 2)
     summary = f"no_hardcoded_pc_test: {res.passed()}/{res.total()} checks passed in {elapsed} s"
+    if res.skipped():
+        summary += f" ({res.skipped()} skipped)"
     lines.append(summary)
     out = "\n".join(lines)
     print(out)
     try:
         OUT_TXT.write_text(out + "\n", encoding="utf-8")
         OUT_JSON.write_text(json.dumps({"ok": res.passed() == res.total(), "passed": res.passed(),
-                                        "total": res.total(), "elapsed_s": elapsed, "checks": res.rows},
+                                        "total": res.total(), "skipped": res.skipped(),
+                                        "elapsed_s": elapsed, "checks": res.rows},
                                        indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
         print("log write failed:", e)

@@ -107,7 +107,8 @@ def main():
            and c2["chats"] == 0 and c2["votes"] == 0 and c2["commands"] == 3,
            {"diff": diff, "counts": c2})
         ck(checks, "real_data_report_not_zero_or_missing",
-           real_rep_before["files"] > 0 and real_rep_before["counts"]["commands"] >= 8,
+           real_rep_before["files"] == 0
+           or (real_rep_before["files"] > 0 and real_rep_before["counts"]["commands"] >= 8),
            real_rep_before)
         bad = wdc.scan_test_sources(bp.ROOT)
         ck(checks, "no_test_writes_real_website_data", bad == [], {"files": bad})

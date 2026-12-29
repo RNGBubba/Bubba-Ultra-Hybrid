@@ -1301,7 +1301,7 @@ class CodingWorkspace:
             return False
         return True
 
-    def search_content(self, body):
+    def search_content(self, body, cancel=None):
         if not isinstance(body, dict):
             raise ValueError("request body must be a JSON object")
         query = body.get("query")
@@ -1333,7 +1333,7 @@ class CodingWorkspace:
         if rg_path:
             try:
                 hits, truncated, files_scanned = self._search_with_rg(rg_path, root, query, regex, case_sensitive,
-                                                                      include, exclude)
+                                                                      include, exclude, cancel=cancel)
                 engine = "ripgrep"
             except Exception as exc:
                 self._log(f"coding content search: ripgrep failed ({type(exc).__name__}: {exc}); using Python scan")
@@ -1342,7 +1342,7 @@ class CodingWorkspace:
             if pattern is None:
                 pattern = re.compile(re.escape(query), flags)
             hits, truncated, files_scanned, skipped_binary = self._search_with_python(
-                root, pattern, inc, exc)
+                root, pattern, inc, exc, cancel=cancel)
         hits.sort(key=lambda h: (h["path"].lower(), h["line"], h.get("col", 1)))
         shown = len(hits)
         return {"ok": True, "query": query, "engine": engine, "hits": hits, "shown": shown, "total": shown,
@@ -1352,13 +1352,15 @@ class CodingWorkspace:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
                 "regex": regex, "caseSensitive": case_sensitive, "include": include, "exclude": exclude}
 
-    def _search_with_python(self, root, pattern, inc, exc):
+    def _search_with_python(self, root, pattern, inc, exc, cancel=None):
         hits = []
         truncated = False
         files_scanned = 0
         skipped_binary = 0
         stack = [("", root)]
         while stack and not truncated:
+            if _is_cancelled(cancel):
+                break
             prefix, dir_path = stack.pop()
             try:
                 entries = list(os.scandir(str(dir_path)))
@@ -1403,6 +1405,8 @@ class CodingWorkspace:
                 files_scanned += 1
                 text = raw.decode("utf-8", errors="replace")
                 for lineno, line in enumerate(text.splitlines(), 1):
+                    if (lineno & 255) == 0 and _is_cancelled(cancel):
+                        break
                     m = pattern.search(line)
                     if m:
                         hits.append({"path": rel, "line": lineno, "col": m.start() + 1,
@@ -1414,7 +1418,7 @@ class CodingWorkspace:
                     break
         return hits, truncated, files_scanned, skipped_binary
 
-    def _search_with_rg(self, rg_path, root, query, regex, case_sensitive, include, exclude):
+    def _search_with_rg(self, rg_path, root, query, regex, case_sensitive, include, exclude, cancel=None):
         args = rg_args(rg_path, query, regex, case_sensitive, include, exclude)
         hits = []
         truncated = False
@@ -1426,6 +1430,9 @@ class CodingWorkspace:
         timer.start()
         try:
             for raw_line in iter(proc.stdout.readline, b""):
+                if _is_cancelled(cancel):
+                    proc.kill()
+                    break
                 line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
                 if not line:
                     continue
@@ -2488,7 +2495,10 @@ class CodingWorkspace:
         if not isinstance(query, str) or not query.strip():
             return {"ok": False, "error": "search text is required"}
         res = self.search_content({"id": project["id"], "query": query.strip()[:200],
-                                   "include": args.get("include") or "", "exclude": args.get("exclude") or ""})
+                                   "include": args.get("include") or "", "exclude": args.get("exclude") or ""},
+                                  cancel=cancel)
+        if _is_cancelled(cancel):
+            raise _ToolStopped()
         hits = res.get("hits") or []
         shown = hits[:TOOL_SEARCH_MAX_HITS] if TOOL_SEARCH_MAX_HITS else hits
         truncated = bool(TOOL_SEARCH_MAX_HITS) and len(hits) > TOOL_SEARCH_MAX_HITS

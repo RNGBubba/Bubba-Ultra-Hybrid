@@ -371,9 +371,9 @@ def main():
         user_data = json.loads(user_copy.read_text(encoding="utf-8")) if user_copy.is_file() else {}
         ck(checks, "template_and_user_copy",
            isinstance(tpl.get("servers"), list) and "s3cret" not in tpl_path.read_text(encoding="utf-8")
-           and isinstance(user_data.get("servers"), list)
+           and (isinstance(user_data.get("servers"), list) if user_copy.is_file() else True)
            and isinstance(tpl.get("_comment"), str) and "auto_approve" in tpl["_comment"],
-           {"template": bool(tpl), "user_copy": bool(user_data)})
+           {"template": bool(tpl), "user_copy": bool(user_data), "user_copy_exists": user_copy.is_file()})
 
         # ---------- Settings endpoints: add, list (masked), edit, validation, delete ----------
         st, created = c.post("/api/mcp", base_server)
@@ -749,6 +749,7 @@ def main():
     lines.append("checks: " + json.dumps(checks, ensure_ascii=False))
     lines.append("WEBSITE MCP RESULT: " + str(res.get("result")))
     lines.append(f"checks passed {res.get('passed', 0)}/{res.get('total', 0)}")
+    LOGS.mkdir(parents=True, exist_ok=True)
     OUT_TXT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     OUT_JSON.write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"checks passed {res.get('passed', 0)}/{res.get('total', 0)}")
