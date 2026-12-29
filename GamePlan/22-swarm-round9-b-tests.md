@@ -8,7 +8,7 @@ This audit found no FAIL item and no WARN item. Findings: **FAIL 0, WARN 0, NOTE
 
 **CLEAN: 0 FAIL / 0 WARN / 5 NOTE.**
 
-All nine no-GPU suites pass, run one at a time with `python -B` from `E:\Bubba`. Every count matches `21-fix-pass8.md` (guard 49) and the docs (`vault\Start Here.md` line 49; `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 27). Each run exited 0; each JSON copy has `pass: true` and only true boolean checks (346 true checks in total). JSON copies were taken right after each run and have the same started/finished times as the table.
+All nine no-GPU suites pass, run one at a time with `python -B` from `the project root`. Every count matches `21-fix-pass8.md` (guard 49) and the docs (`vault\Start Here.md` line 49; `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 27). Each run exited 0; each JSON copy has `pass: true` and only true boolean checks (346 true checks in total). JSON copies were taken right after each run and have the same started/finished times as the table.
 
 | Suite | Result | Time (machine clock) | Pass-8 claim | Match | Console copy | JSON copy |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -189,5 +189,5 @@ Carried from `21-fix-pass8.md` section 3 and `20-swarm-round8-b-tests.md` sectio
 - No model was loaded and no stack was started; no listener on 8080-8089; no Python or llama process is left.
 - Live DB hashes unchanged with no sidecars; live memory logs unchanged at 14:05:46 / 14:05:51 with the hashes in section 5.
 - `git status --short` shows the untracked round-9 reports `GamePlan/22-swarm-round9-a-code.md`, `22-swarm-round9-b-tests.md` and `22-swarm-round9-c-docs.md`; nothing was committed by this audit.
-- Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`, 17:27): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (size mutable, in `logs\phase2-vault-check.json`); backup bytes 39,154,651; 218 public files scanned (215 + the three round-9 reports `22-swarm-round9-a-code.md`, `22-swarm-round9-b-tests.md` and `22-swarm-round9-c-docs.md`); 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 40/190/1400 with a 10% drop limit. Output: `logs
+- Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`, 17:27): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (size mutable, in `logs\phase2-vault-check.json`); backup bytes 39,154,651; 218 public files scanned (215 + the three round-9 reports `22-swarm-round9-a-code.md`, `22-swarm-round9-b-tests.md` and `22-swarm-round9-c-docs.md`); 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 40/190/1400 with a 10% drop limit. Output: `logs
 ound9-final-vault.out`; it rewrote `logs\phase2-vault-check.json`.

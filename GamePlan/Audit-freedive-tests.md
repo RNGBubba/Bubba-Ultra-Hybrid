@@ -1,6 +1,6 @@
 # Audit of FreeDive: tests and run (SWARM audit, part TESTS and RUN)
 
-Date: 2026-12-27. Read-only audit of the FreeDive source at `E:/freedive-main` (GitHub `lucaslessapacheco/freedive`, version 0.6.2 in pyproject.toml). The copy is a zip snapshot: it has no `.git` folder. Nothing in the FreeDive folder was edited. Nothing in `E:/Bubba` was edited except this one report. No install, no model load, no GPU work, no admin, no GUI automation, no real mouse or keyboard input. Temp files went only to `logs/tmp-audit/` and were deleted at the end. Chat 1 audits code; Chat 2 audits docs, licence and safety; Chat 10 is writing in `E:/Bubba` now. This report covers tests, what runs on this PC, speed claims, failure modes and how to test FreeDive inside our site.
+Date: 2026-12-27. Read-only audit of the FreeDive source at `the FreeDive source folder` (GitHub `lucaslessapacheco/freedive`, version 0.6.2 in pyproject.toml). The copy is a zip snapshot: it has no `.git` folder. Nothing in the FreeDive folder was edited. Nothing in `the project root` was edited except this one report. No install, no model load, no GPU work, no admin, no GUI automation, no real mouse or keyboard input. Temp files went only to `logs/tmp-audit/` and were deleted at the end. Chat 1 audits code; Chat 2 audits docs, licence and safety; Chat 10 is writing in `the project root` now. This report covers tests, what runs on this PC, speed claims, failure modes and how to test FreeDive inside our site.
 
 Short answer: FreeDive is MIT, well tested on paper (1,397 Python test functions, 183 Rust tests, 59 Swift test files), but I could not run any of its test suites on this PC. This PC has no pytest, none of the pinned Python packages, no Rust, no Swift and no `make`. On top of that, Microsoft Edge is not installed on this PC and the FreeDive Windows app needs Edge to open its window. The Windows installer also downloads the core Python runtime and libraries at install time. These two points block "works out of the box on this PC" today.
 
@@ -26,7 +26,7 @@ Short answer: FreeDive is MIT, well tested on paper (1,397 Python test functions
 
 ### 1.2 What I ran (real numbers)
 
-All commands ran from `E:/freedive-main` with `python -B` and `PYTHONDONTWRITEBYTECODE=1`, so no byte-code or cache files were written. Python was 3.15.2 (`C:\Python315`, the default `python`). No `__pycache__`, `.pytest_cache` or `.pyc` file existed in the FreeDive folder after the runs.
+All commands ran from `the FreeDive source folder` with `python -B` and `PYTHONDONTWRITEBYTECODE=1`, so no byte-code or cache files were written. Python was 3.15.2 (`C:\Python315`, the default `python`). No `__pycache__`, `.pytest_cache` or `.pyc` file existed in the FreeDive folder after the runs.
 
 | Check | Command (exact) | Exit | Real result |
 | --- | --- | --- | --- |
@@ -242,7 +242,7 @@ Clean-stop contract our wrapper must implement: (1) send `/api/stop`; (2) wait u
 ### Exact commands that ran clean (exit 0)
 
 ```
-cd E:/freedive-main   (all with PYTHONDONTWRITEBYTECODE=1, python = 3.15.2 unless noted)
+cd the FreeDive source folder   (all with PYTHONDONTWRITEBYTECODE=1, python = 3.15.2 unless noted)
 python -B - <<'EOF'   # ast.parse over all 296 .py files (3.15.2 and 3.12) -> 0 errors
 python -B /e/Bubba/logs/tmp-audit/scan.py   # inventory -> 158 files, 1397 test functions
 PYTHONPATH=src python -B -c "<pkgutil import scan>"   # 71 modules, 48 OK, 23 missing-dep

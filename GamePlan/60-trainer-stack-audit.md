@@ -31,7 +31,7 @@ Hard rules kept: no training run, no GPU test, no model load, no torch-heavy imp
 
 ## NOTE
 
-- **N1 (fixed):** the vision trainer docstring still said Pillow is "not installed in `E:\venvs\bubba` at pass 54"; pass 55 installed Pillow 13.0.0. Docstring updated.
+- **N1 (fixed):** the vision trainer docstring still said Pillow is "not installed in `{python}` at pass 54"; pass 55 installed Pillow 13.0.0. Docstring updated.
 - **N2:** `finetune_service._validate_settings` allows `batch_size` up to 32 for the main 4B. A large batch can run out of VRAM, but the trainers catch `torch.OutOfMemoryError`, free the cache and write a plain failure message; nothing unsafe runs.
 - **N3:** `sidecar_9b` has `runs_on_pc: false` yet `can_start: true`. This is the pass 55 design (QLoRA at 512 to 1024 tokens can start; bf16 and normal merges cannot). The export route offers only the LoRA adapter or the sharded merge, never a normal bf16 merge.
 - **N4:** the reranker export quantizes to Q8_0 and has a `gguf-dump.exe` verify step, but whether `llama-quantize.exe` keeps the classifier output tensor intact for the yes/no head is not proven until the first real reranker export.

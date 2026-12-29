@@ -1,6 +1,6 @@
 # Pass 142e b-release-gate: stop path, docs truth and git ignore
 
-Date: 2026-12-29. Repo: `E:\Bubba`, branch `main`, start HEAD `d411c8a`, local only, never pushed. Commit stays on `main` as MrBubba; pushed: no.
+Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `d411c8a`, local only, never pushed. Commit stays on `main` as MrBubba; pushed: no.
 
 ## Outcome
 

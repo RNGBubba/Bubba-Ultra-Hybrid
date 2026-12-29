@@ -1,6 +1,6 @@
 # 30. Swarm audit round 13 - docs and vault (read-only)
 
-Date: 2026-12-22. Audited fix pass 12 (`GamePlan/29-fix-pass12.md`, commit `4c7a0b6478c673be1b8953f7e0c091f58d1e0cd9`). Work folder `E:\Bubba`.
+Date: 2026-12-22. Audited fix pass 12 (`GamePlan/29-fix-pass12.md`, commit `4c7a0b6478c673be1b8953f7e0c091f58d1e0cd9`). Work folder `the project root`.
 Read-only audit: wrote only this report; no code, config, vault note or existing report was changed; no commit or push. The vault check rewrote only `logs/phase2-vault-check.json` (gitignored).
 
 ## Verdict
@@ -52,7 +52,7 @@ Read-only audit: wrote only this report; no code, config, vault note or existing
 
 ## Checked and passed (with evidence)
 
-- **Backup:** `logs/fix-pass12-backup.txt` says `RESULT: PASS`, `destination: E:\Bubba\backups\slot1\2026-12-22`, `195 files / 4013103 bytes`; `backups/slot1/2026-12-22` exists and sums to 4,013,103 bytes. Report `:31` matches except the live total note above.
+- **Backup:** `logs/fix-pass12-backup.txt` says `RESULT: PASS`, `destination: backups\slot1\2026-12-22`, `195 files / 4013103 bytes`; `backups/slot1/2026-12-22` exists and sums to 4,013,103 bytes. Report `:31` matches except the live total note above.
 - **Pass-12 items 1-9 and 11 (spot checks at current lines):**
   - Item 1: `service_guard.py:513` `_claim_test_base`, `:574` `_OWNED_CLAIMS`, `:577` `_unlink_claim_if_mine`, `:592` `_atexit_release_claim`, `:597` `_release_test_base`, `:472` `_reclaim_stale_claim`; guard check at `phase9_service_guard_test.py:665`; `logs/fix-pass12-probe.json` checks all true, details show 3 batches of 24 unique bases, `two_live_bases` [41440, 20320], survived claim text, `claim_dir_left: []`.
   - Item 2: `stop_bubba.py:45` (port_open timeout 1.5), `:53` (POST 20), `:80,94,97` (process_info 45, retry), `:189,198`; `phase9_stop_ownership_test.py:59-70` has `wait_marker` and the 1.23 s / margins note.
@@ -76,6 +76,6 @@ Read-only audit: wrote only this report; no code, config, vault note or existing
 
 - It did not rerun the nine suites or the two-copy load; it read their saved logs and summaries. It did not load a model, start the stack, use the GPU, or open a browser.
 - It could not verify the historical shell exit code of the pass-12 negative proof because the `.fail` JSON and console `.out` do not store it.
-- It did not inspect paths outside `E:\Bubba` or private machine rules; it used the vault check's own forbidden-name and drive-letter checks plus separate count-only scans.
+- It did not inspect paths outside `the project root` or private machine rules; it used the vault check's own forbidden-name and drive-letter checks plus separate count-only scans.
 
 Report location: `GamePlan/30-swarm-round13-c-docs.md`.

@@ -1,8 +1,8 @@
 # Audit of FreeDive docs, licence and safety
 
-Date: 2026-12-27. Scope: `E:\freedive-main` (snapshot of FreeDive v0.6.2, tag `f9f348f`, no `.git` folder) and `E:\Bubba` at HEAD `9b477e3` (other passes are writing in `E:\Bubba` at the same time). This is the DOCS, LICENCE and SAFETY part of the FreeDive SWARM audit. The CODE part and the TESTS/RUN part belong to other chats.
+Date: 2026-12-27. Scope: `the FreeDive source folder` (snapshot of FreeDive v0.6.2, tag `f9f348f`, no `.git` folder) and `the project root` at HEAD `9b477e3` (other passes are writing in `the project root` at the same time). This is the DOCS, LICENCE and SAFETY part of the FreeDive SWARM audit. The CODE part and the TESTS/RUN part belong to other chats.
 
-Method: read-only. I read the docs, licences, notices, workflows and comments in `E:\freedive-main` that bear on docs, licence or safety, plus the code paths that decide what FreeDive captures, stores, sends and leaves behind. I read the GitHub repository page, LICENSE, releases page and REST API on 2026-12-27. I did not run FreeDive, did not install it, did not load a model, did not start its servers, did not run its tests and did not run `scripts/phase2_vault_check.py` (that script writes logs). The only file I wrote is this report; I created no temp files. The behaviour notes come from reading the docs and source, not from a live run.
+Method: read-only. I read the docs, licences, notices, workflows and comments in `the FreeDive source folder` that bear on docs, licence or safety, plus the code paths that decide what FreeDive captures, stores, sends and leaves behind. I read the GitHub repository page, LICENSE, releases page and REST API on 2026-12-27. I did not run FreeDive, did not install it, did not load a model, did not start its servers, did not run its tests and did not run `scripts/phase2_vault_check.py` (that script writes logs). The only file I wrote is this report; I created no temp files. The behaviour notes come from reading the docs and source, not from a live run.
 
 Rank meaning: **Blocker** = close before FreeDive goes into the site or the package. **Major** = fix in our docs, wording or checks. **Minor** = small doc truth fix. **Note** = fact to record.
 
@@ -19,7 +19,7 @@ Rank meaning: **Blocker** = close before FreeDive goes into the site or the pack
 
 ### 1.1 What the repo contains (quoted lines)
 
-`E:\freedive-main\LICENSE` is 46 lines. It has two MIT blocks separated by a line of three hyphens (line 23).
+`the FreeDive source folder\LICENSE` is 46 lines. It has two MIT blocks separated by a line of three hyphens (line 23).
 
 - Lines 1-3: "MIT License" / "Copyright (c) 2026 FreeDive contributors".
 - Lines 5-9: "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:"
@@ -41,14 +41,14 @@ Other licence facts:
 
 | Duty | Does MIT require it? | What we do |
 | --- | --- | --- |
-| Keep the copyright and permission notice | Yes, for all copies or substantial portions of the software (lines 12-13). | Copy `E:\freedive-main\LICENSE` byte-for-byte to `LICENSES/FreeDive-LICENSE.txt` (46 lines, SHA-256 `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb`). It carries both notices. Add the table row in `LICENSES/README.md` and the section in `NOTICE` (section 5). Add one line in `README.md`. |
+| Keep the copyright and permission notice | Yes, for all copies or substantial portions of the software (lines 12-13). | Copy `the FreeDive source folder\LICENSE` byte-for-byte to `LICENSES/FreeDive-LICENSE.txt` (46 lines, SHA-256 `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb`). It carries both notices. Add the table row in `LICENSES/README.md` and the section in `NOTICE` (section 5). Add one line in `README.md`. |
 | Separate notice file | Not by name. The notice must travel with the copy. | `NOTICE` plus `LICENSES/FreeDive-LICENSE.txt` do this. |
 | Source offer | No. That is a GPL duty, not an MIT duty. | None. |
 | Share-alike | No. | Our own code stays MIT under our `LICENSE`; we can keep the site and bridge code MIT. |
 | Patent grant | None. | None. |
 | Trademark rights | None. Attribution is allowed; do not use FreeDive's name or logo as our brand and do not suggest endorsement. | Credit line only. |
 | Modifications | Allowed; no duty to publish them. Keep the notices. | If we modify a copied FreeDive file, add a short "changed by BubbaAI" note. |
-| Other notices if we copy more than `LICENSE` | Yes: icons (Phosphor Icons, MIT, "Copyright (c) 2023 Phosphor Icons"), flags (MIT; the copyright holder is a private person, so leave the flags out unless the owner approves that name), the Windows key-map port credit, dependency licences. | Cleanest: **do not copy FreeDive code, icons, flags or the installer into `E:\Bubba`.** Link to the official release, pin v0.6.2 and the SHA-256, and ship only our own bridge code and the 46-line licence copy. If any FreeDive file is ever copied, add its notice first. |
+| Other notices if we copy more than `LICENSE` | Yes: icons (Phosphor Icons, MIT, "Copyright (c) 2023 Phosphor Icons"), flags (MIT; the copyright holder is a private person, so leave the flags out unless the owner approves that name), the Windows key-map port credit, dependency licences. | Cleanest: **do not copy FreeDive code, icons, flags or the installer into `the project root`.** Link to the official release, pin v0.6.2 and the SHA-256, and ship only our own bridge code and the 46-line licence copy. If any FreeDive file is ever copied, add its notice first. |
 | Models and AI service terms | Not covered by FreeDive's MIT licence. | Speech models are downloaded by FreeDive from Hugging Face on the user's PC; their licences are not in the repo. The AI service terms are between the user and that service. Add the note to `MODEL-LICENCES.md` (section 5). |
 
 **Does this fit BubbaAI's release?** Yes, if the notices ship. Our repo is MIT, and MIT code can be combined with MIT code and redistributed on GitHub and Hugging Face. Private local hosting on users' PCs is fine: MIT has no network-use condition. The only limits: (a) the notices must go with any copy we distribute, (b) the unsigned Windows installer and its uncollected dependency notices make it a bad idea to host the FreeDive binary in our repo, and (c) our local-only promise needs an exception when FreeDive is on (B3).
@@ -223,7 +223,7 @@ Not covered by this notice and not copied into this project: FreeDive's icon set
 
 ### 5.4 `LICENSES/FreeDive-LICENSE.txt` and `LICENSES/README.md`
 
-- Copy `E:\freedive-main\LICENSE` to `LICENSES/FreeDive-LICENSE.txt` without changes (46 lines, SHA-256 above). Do not retype it.
+- Copy `the FreeDive source folder\LICENSE` to `LICENSES/FreeDive-LICENSE.txt` without changes (46 lines, SHA-256 above). Do not retype it.
 - In `LICENSES/README.md`, add a new heading after the tools table and this row:
 
 ```text
@@ -231,7 +231,7 @@ Not covered by this notice and not copied into this project: FreeDive's icon set
 
 | File here | Source | Tool and version | What it is | SHA-256 |
 | --- | --- | --- | --- | --- |
-| `FreeDive-LICENSE.txt` | copied from `E:\freedive-main\LICENSE` (FreeDive v0.6.2, tag f9f348f, https://github.com/lucaslessapacheco/freedive/blob/v0.6.2/LICENSE) | FreeDive v0.6.2 (optional computer-use helper) | MIT License, Copyright (c) 2026 FreeDive contributors; second part: Freefall, MIT, Copyright (c) 2026 Freefall contributors (46 lines) | `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb` |
+| `FreeDive-LICENSE.txt` | copied from `the FreeDive source folder\LICENSE` (FreeDive v0.6.2, tag f9f348f, https://github.com/lucaslessapacheco/freedive/blob/v0.6.2/LICENSE) | FreeDive v0.6.2 (optional computer-use helper) | MIT License, Copyright (c) 2026 FreeDive contributors; second part: Freefall, MIT, Copyright (c) 2026 Freefall contributors (46 lines) | `4a94ff2b78478e348d7d3b6e34c4c780e23e9f53fbeb572bb71aa3c7d77f54fb` |
 ```
 
 - In the last section (`## Missing or replaced separate licence files`), add:
@@ -354,12 +354,12 @@ Matches confirmed (no mismatch): version 0.6.2 in `pyproject.toml` equals the la
 - **Fix:** follow section 4.5: private list → local API route → runtime text in the page; bridge screens every request and refuses protected names; default to In app or Dry run; wording says "rule, not a lock". Test the fallback page without the private file and with it.
 
 **B3. The public "local-only; nothing goes to the internet" promise becomes false when FreeDive is on.**
-- **Where:** `E:\Bubba\README.md` lines 3-4 and 17; `E:\Bubba\NOTICE` and `START.md` messaging; FreeDive `README.md` lines 346-359; `freedive_core.py` lines 621-627.
+- **Where:** `README.md` lines 3-4 and 17; `NOTICE` and `START.md` messaging; FreeDive `README.md` lines 346-359; `freedive_core.py` lines 621-627.
 - **What is wrong:** BubbaAI says every model and service stays on `127.0.0.1` and nothing goes to the internet. When FreeDive is on, screen frames, requests, the last 15 minutes of conversation, notes (and voice if cloud voice is chosen) go to the AI service chosen in FreeDive; when a safety-check vendor key is saved, the action and screen go there too. With a local model in FreeDive nothing leaves except the opt-in update check, but the site cannot assume a local model.
 - **Fix:** apply the README edits from section 5.2; use the section 4.2 warning; write the data-flow table into the vault note. Do not describe FreeDive as local-only anywhere.
 
 **B4. Our package has no FreeDive licence notice or attribution yet.**
-- **Where:** `E:\Bubba\NOTICE`, `LICENSES/`, `LICENSES/README.md`, `MODEL-LICENCES.md`, `README.md` line 68; FreeDive `LICENSE` lines 1-46; GitHub API licence `other` / `NOASSERTION`.
+- **Where:** `NOTICE`, `LICENSES/`, `LICENSES/README.md`, `MODEL-LICENCES.md`, `README.md` line 68; FreeDive `LICENSE` lines 1-46; GitHub API licence `other` / `NOASSERTION`.
 - **What is wrong:** MIT requires the copyright and permission notice in all copies or substantial portions (lines 12-13). We are about to mention, drive and possibly copy or link FreeDive in a public MIT release, and no notice exists yet. GitHub mislabels the licence as "Other", so readers may think it is not MIT. Copying more than `LICENSE` (icons, flags, installer, code) would need extra notices that are not in one place in the repo.
 - **Fix:** do section 5.3-5.5 and 5.2: copy the 46-line `LICENSE` to `LICENSES/FreeDive-LICENSE.txt`, add the `LICENSES/README.md` row, the `NOTICE` section, the `MODEL-LICENCES.md` note and the `README.md` line. Prefer linking to the official release over bundling the installer; never copy the icons or flags.
 

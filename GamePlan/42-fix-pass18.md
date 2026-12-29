@@ -1,6 +1,6 @@
 # Fix pass 18: round-18 audit closure (2026-12-23, no GPU)
 
-Date: 2026-12-23. Project: Bubba at `E:\Bubba`. This report closes the two round-18 audits: `GamePlan\41-swarm-round18-a-code.md` (Chat 1, totals FAIL 2 / WARN 1 / NOTE 5) and `GamePlan\41-swarm-round18-b-tests-docs.md` (Chat 3, totals FAIL 2 / WARN 3 / NOTE 4). Pooled totals: FAIL 4 / WARN 4 / NOTE 9. No model was loaded, no GPU work was done, no live stack was started and nothing was pushed. Work order: backup, fix, prove, fresh suites, broken-copy proofs, ten two-copy rounds, vault update, commit.
+Date: 2026-12-23. Project: Bubba at `the project root`. This report closes the two round-18 audits: `GamePlan\41-swarm-round18-a-code.md` (Chat 1, totals FAIL 2 / WARN 1 / NOTE 5) and `GamePlan\41-swarm-round18-b-tests-docs.md` (Chat 3, totals FAIL 2 / WARN 3 / NOTE 4). Pooled totals: FAIL 4 / WARN 4 / NOTE 9. No model was loaded, no GPU work was done, no live stack was started and nothing was pushed. Work order: backup, fix, prove, fresh suites, broken-copy proofs, ten two-copy rounds, vault update, commit.
 
 **Result: all 4 FAIL, all 4 WARN and all 9 NOTE items are closed in code, report or vault text; every proof and limit is listed below.**
 
@@ -30,7 +30,7 @@ Date: 2026-12-23. Project: Bubba at `E:\Bubba`. This report closes the two round
 
 ## B. Pooled findings: what it was, what changed, proof command, exit code
 
-Every command runs from `E:\Bubba` with `python -B`. The proof harness is `logs\fix-pass18-proofs.py`; old-state probes read the pass-17 commit `340cec9b3066e7c07b9936ddeca128f5ace37daa`, so the harness stays reproducible after later commits. Its summary is `logs\fixpass18-proofs\summary.json`, and each expected-failure run has a saved `.fail` JSON in `logs\fixpass18-proofs\`. Harness exit code is 0 when every case matches its expected outcome. Each probe runs on the scratch copy `E:\Bubba_r18fix_scratch` outside the repository.
+Every command runs from `the project root` with `python -B`. The proof harness is `logs\fix-pass18-proofs.py`; old-state probes read the pass-17 commit `340cec9b3066e7c07b9936ddeca128f5ace37daa`, so the harness stays reproducible after later commits. Its summary is `logs\fixpass18-proofs\summary.json`, and each expected-failure run has a saved `.fail` JSON in `logs\fixpass18-proofs\`. Harness exit code is 0 when every case matches its expected outcome. Each probe runs on the scratch copy `<local scratch folder>` outside the repository.
 
 | Item | What it was | What changed | Proof command | Exit code |
 | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ Every command runs from `E:\Bubba` with `python -B`. The proof harness is `logs\
 
 ## C. F1 proof matrix (scratch copy outside the repo)
 
-The scratch copy `E:\Bubba_r18fix_scratch` is made fresh from the live tree by the proof harness: it skips only `.git`, `models`, `tools`, `private`, `BaseResearch`, `tmp` and `__pycache__`, so it copies the live `logs` and `backups` folders and hidden folders such as `.freebuff`, and it creates empty `logs` and `tmp` folders only when they are absent (a copy built without `logs` and `backups` fails the clean baseline with 2 misses). Each probe appends one line to a checked document, runs the scratch `phase2_vault_check.py`, reads `logs\phase2-vault-check.json`, copies the new `.fail` JSON into the project evidence folder, then restores the document. `exit` is the checker process exit code. `fail JSON` means the saved copy has `pass: false`, `exit_code: 1`, a non-empty `failure_summary`, no `traceback` key, and the failure summary names `report_line_refs` only. Console output has no Python traceback.
+The scratch copy `<local scratch folder>` is made fresh from the live tree by the proof harness: it skips only `.git`, `models`, `tools`, `private`, `BaseResearch`, `tmp` and `__pycache__`, so it copies the live `logs` and `backups` folders and hidden folders such as `.freebuff`, and it creates empty `logs` and `tmp` folders only when they are absent (a copy built without `logs` and `backups` fails the clean baseline with 2 misses). Each probe appends one line to a checked document, runs the scratch `phase2_vault_check.py`, reads `logs\phase2-vault-check.json`, copies the new `.fail` JSON into the project evidence folder, then restores the document. `exit` is the checker process exit code. `fail JSON` means the saved copy has `pass: false`, `exit_code: 1`, a non-empty `failure_summary`, no `traceback` key, and the failure summary names `report_line_refs` only. Console output has no Python traceback.
 
 | Case | Probe shape | Expect | Checker exit | Result |
 | --- | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ The scratch copy `E:\Bubba_r18fix_scratch` is made fresh from the live tree by t
 
 ## F. Fresh solo suites (nine suites, one at a time)
 
-Run fresh from `E:\Bubba` in the live tree with `python -B`; console and JSON logs are saved under `logs\fix-pass18-fresh-*` and `logs\fix-pass18-fresh-summary.json`.
+Run fresh from `the project root` in the live tree with `python -B`; console and JSON logs are saved under `logs\fix-pass18-fresh-*` and `logs\fix-pass18-fresh-summary.json`.
 
 | Suite | Checks | Result |
 | --- | --- | --- |

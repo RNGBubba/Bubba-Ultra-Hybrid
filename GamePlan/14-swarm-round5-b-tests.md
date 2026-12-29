@@ -1,6 +1,6 @@
 # 14 — Swarm Audit B, Round 5: Tests and Evidence
 
-Date: 2026-12-21 (machine clock 2026-12-20 23:41–23:51). Read-only audit. No GPU work, no model load, no stack start. The only project file written is this note. No project source, config, vault note or Git tracked file was edited; `git status --short` is empty after the audit. Scratch copies lived in `E:\Bubba\tmp\_audit5` (not the system temp folder, because that is on the C: drive, which the owner forbids) and were deleted at the end.
+Date: 2026-12-21 (machine clock 2026-12-20 23:41–23:51). Read-only audit. No GPU work, no model load, no stack start. The only project file written is this note. No project source, config, vault note or Git tracked file was edited; `git status --short` is empty after the audit. Scratch copies lived in `tmp\_audit5` (not the system temp folder, because that is on the C: drive, which the owner forbids) and were deleted at the end.
 
 Log note: this audit reran the nine suites at 23:41:28–23:42:23, which rewrote the nine JSON logs. A second full run not started by this audit (23:45:40–23:46:55) then rewrote the same nine logs and `logs/phase9-download-test.txt` with the same counts. The numbers below matched both runs. No process or port was left open after either run.
 
@@ -12,7 +12,7 @@ All nine no-GPU suites pass their fresh run and every claimed number matches the
 
 ## 2. Claimed numbers against measured output
 
-All nine suites were run with `python -B <script>` from `E:\Bubba` (exit 0 for all). The download harness was run with `--log E:\Bubba\tmp\_audit5\download-rerun.txt` so the kept log was not overwritten by this audit, then the kept log was read.
+All nine suites were run with `python -B <script>` from `the project root` (exit 0 for all). The download harness was run with `--log tmp\_audit5\download-rerun.txt` so the kept log was not overwritten by this audit, then the kept log was read.
 
 | Claim | Measured (fresh) | Exit | Log | Result |
 | --- | --- | --- | --- | --- |

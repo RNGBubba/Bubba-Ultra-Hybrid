@@ -1137,7 +1137,7 @@ Plain words: [[Words List]]. Scope: docs, root files, vault and config only (`co
 **Vault and doc corrections (round-4 FAIL 2/4, WARN, NOTE)**
 
 - Stale status fixed in [[Start Here]] line 3 and [[Fresh Project - Stack]] line 4 (Phase 9 complete: Parts 1, 2A, 2B and 3).
-- Owner-machine rules neutralised in [[Phase 0 - Log]] (lines 9, 18, 26, 28, 34 and the old-archive rows), [[Decision - New Build Only]], [[Fresh Project - Stack]] line 57, `GamePlan/00-END-GOAL.md` (B2 line 71, and line 5 path), [[Phase 1 - Log]] lines 11, 12, 63, [[Phase 2 - Log]] line 94, [[Phase 3 - Log]] line 128 and [[Phase 9 - Log]] line 29. Public text now says folders come from `config/paths.json` and may be on any local folder or drive; the owner's copy runs on `E:` as a fact, not a rule.
+- Owner-machine rules neutralised in [[Phase 0 - Log]] (lines 9, 18, 26, 28, 34 and the old-archive rows), [[Decision - New Build Only]], [[Fresh Project - Stack]] line 57, `GamePlan/00-END-GOAL.md` (B2 line 71, and line 5 path), [[Phase 1 - Log]] lines 11, 12, 63, [[Phase 2 - Log]] line 94, [[Phase 3 - Log]] line 128 and [[Phase 9 - Log]] line 29. Public text now says folders come from `config/paths.json` and may be on any local folder or drive; the owner's copy runs on the project drive as a fact, not a rule.
 - Counts: `Decision - Paths and Setup.md` line 53 no longer quotes mutable vault-note/log-ref totals (the stale 41 notes / 561 refs claim is gone; totals are in `logs/phase2-vault-check.json`). [[Trainer Website]] lines 115 and 123 mark smoke 31/31 as old (log overwritten; current 34/34, 2026-12-21) and line 163 names `scripts\phase8_logic_check.py` with current logs (logic 20/20, smoke 34/34); [[Benchmarks]] line 1024 marks 31/31 as old; placeholder log names in vault notes were replaced with the exact file names.
 - `START.md`: 8-file source citation fixed (6 files in `logs/phase1-models-sha256.txt` + 2 in `logs/phase2-extra-models-sha256.txt`); Words List link added; dated test-PC sources added (Python 3.15.2 checked 2026-12-21; GPU/RAM lines from 2026-12-17 logs; driver 621.40 / CUDA 13.5 recorded in section 15, with TODO (owner) for a raw nvidia-smi line).
 - `vault/70 Tests and benchmarks/Benchmarks.md`: new source block with links and dates for the README scoreboard and the test-PC numbers.
@@ -1222,7 +1222,7 @@ Fix pass 5 answers the three round-5 audit reports: `GamePlan\14-swarm-round5-a-
 - **Code WARN 2:** `memory_service.split_facts` raises `ValueError` when text would split into more than 50 facts; `POST /tools/memory_save` returns 400 with no side effect. Tests: HTTP save with 55 sentences gives 400, a 51-sentence save is in the over-cap list, direct split check (memory test 63/63).
 - **Code WARN 3 and NOTE 3:** `website_service.unload_models()` requires the llama-swap `/health` status ok and the `/running` list shape before the POST, confirms an empty `/running` list afterwards, sets `ok` only when the POST returned 200 and running is confirmed empty, and returns `running: null` plus `error` when the state is unknown; the `POST /api/models/unload` route returns 502 when not ok and 200 only when confirmed; `chat()` requires the llama-swap health and `/running` shape; the website checks `res.ok` and shows "not confirmed" when `running` is null; the button and footnote say "Unload llama-swap models" (paths web test 40/40).
 - **Code NOTEs and round-4 residue:** the five Phase 9 clean-stop helpers call `stop_bubba.other_python_processes()` (excludes the caller and its Python parent) and `backup.dir_bytes()` for the backups folder size instead of whole-drive used space; `memory_service._cleanup_stale_children()` and `stop_bubba.stop_memory_children()` require the exact `tools\llama.cpp\b13435\llama-server.exe` image path and a non-empty recorded model; `phase3_common.py` and `phase2_common.py` take ports from `service_guard.PORTS`; `phase3_common.health_ok()` requires real health (JSON `status: ok`, plus the `/running` shape on 8080); generated memory flags and alias reject newlines and double quotes; `phase4_clean_stop.py` lists drives from the root anchors (stop ownership 25/25, config test 79/79).
-- **Docs FAIL, WARN and NOTE:** current counts fixed in [[Start Here]], [[Index]], [[Memory Overview]], [[Graph and Graph RAG]] and [[Decision - Paths and Setup]]; owner backup-rule wording and stale `E:` root wording removed from public notes; NVIDIA DLL sentence corrected; `.gitignore` `models/` changed to `/models/`; `NOTICE` and `README.md` licence wording fixed; pass lists and `GamePlan\README.md` rows updated; `GamePlan\13-fix-pass4-b-docs.md` no longer claims 198 files / 1,436 refs as current; history notes added to dated sections; the round-5 docs report line with a drive-restriction phrase was reworded. Old `<project folder>\...` paths in older vault notes stay (the reader note explains them).
+- **Docs FAIL, WARN and NOTE:** current counts fixed in [[Start Here]], [[Index]], [[Memory Overview]], [[Graph and Graph RAG]] and [[Decision - Paths and Setup]]; owner backup-rule wording and stale the project drive root wording removed from public notes; NVIDIA DLL sentence corrected; `.gitignore` `models/` changed to `/models/`; `NOTICE` and `README.md` licence wording fixed; pass lists and `GamePlan\README.md` rows updated; `GamePlan\13-fix-pass4-b-docs.md` no longer claims 198 files / 1,436 refs as current; history notes added to dated sections; the round-5 docs report line with a drive-restriction phrase was reworded. Old `<project folder>\...` paths in older vault notes stay (the reader note explains them).
 - **Tests FAIL, WARN and NOTE:** live memory DB opened with `mode=ro&immutable=1` and a new check that no sidecar is created; the dummy-parent check now calls `stop_bubba.python_process_lines()` and `other_python_processes()` from a child Python process; mocked refusal checks for a wrong memory-child image path and a missing recorded model; vault check drift floors (at least 20 notes, 50 public files, 1 log ref).
 
 **Fresh numbers (machine time 2026-12-21; vault date 2026-12-21)**
@@ -1340,7 +1340,7 @@ Fix pass 8 answers the three round-8 audit reports, all CLEAN: `GamePlan\20-swar
 
 **Fresh logs, counts and checks**
 
-All nine no-GPU suites were run one at a time with `python -B` from `E:\Bubba` after all edits (machine clock 2026-12-21, 17:01:25-17:02:41). Console copies are `logs\fix-pass8-*.out`.
+All nine no-GPU suites were run one at a time with `python -B` from `the project root` after all edits (machine clock 2026-12-21, 17:01:25-17:02:41). Console copies are `logs\fix-pass8-*.out`.
 
 | No-GPU suite | Result | Log |
 | --- | --- | --- |
@@ -1361,7 +1361,7 @@ All nine no-GPU suites were run one at a time with `python -B` from `E:\Bubba` a
 - **Left open:** round-8 code NOTE 2 (rejected bodies over 64 KB and chunked bodies are not drained), code NOTE 5 (test-port race and single smoke poll), round-4 N1/N7/N8/N18, N14 and N17 PARTLY, the round-7 tests history report, the live/GPU/browser list and the owner decisions; reasons in `GamePlan\21-fix-pass8.md` section 3.
 - **Git:** pass commit `568f88c1a422f76683075287616799aeab9f6076` (code, tests, docs, vault and round-8 reports plus `GamePlan\21-fix-pass8.md`); a follow-up record commit adds this hash to the log and report; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 
-Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 39,154,651; 215 public files scanned; 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 40/190/1400 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
+Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 39,154,651; 215 public files scanned; 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 40/190/1400 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
 
 ## 28. Fix pass 9 (2026-12-21): round-9 audit fixes (code, tests, docs)
 
@@ -1382,7 +1382,7 @@ Backup before edits: `scripts\backup.py --label "fix pass 9 before edits"` exite
 - **Vault drift guard (round-9 code WARN 3):** floors (the minimum counts that always fail the check) are now 20 vault notes, 120 public files and 500 log references; the 10% drop limit against the previous recorded run stays as the real guard. A new documented command, `python -B scripts/phase2_vault_check.py --reset-baseline "short reason"`, skips the 10% drop check for that run only, still enforces the floors, records `baseline_reset` in the run JSON (`previous_totals`, `new_totals`, `reason`, `time`), prints `BASELINE RESET:` and appends one JSON line to `logs\phase2-vault-baseline-resets.jsonl` so the drop cannot hide. The empty reset log file was created; no real reset was run (the real baseline is unchanged). A missing reason is a `SystemExit` caught by `run_guarded`.
 - **Docs and reports (round-9 docs WARN 1 to 3, NOTE 1 to 3 and 5; tests NOTE 2 to 5):** `Start Here.md` now says current smoke 35/35 (line 3), lists pass 8 and pass 9 and "sections 13 to 28" in the reading list (line 26), uses single backslashes for `GamePlan\21-fix-pass8.md` and `GamePlan\19-fix-pass7.md`, and labels the pass-8 and pass-6 count bullets as dated (lines 49 to 52); `Phase 8 - Log.md:120` says current smoke 35/35 PASS; `19-fix-pass7.md` softens the 14:31:17 correction claim (line 63), labels 211 as history (line 87) and fixes the `phase6_common.py:21-23` reference (line 20); `21-fix-pass8.md` item 3 points at the real drift and fail-copy lines; `Graph and Graph RAG.md` and `Memory Overview.md` have their own `## Fix pass 8` and `## Fix pass 9` sections; `GamePlan\README.md` lists `22-swarm-round9-*.md` and `23-fix-pass9.md`.
 
-**Fresh counts (one at a time, `python -B` from `E:\Bubba`, machine clock 18:17:35-18:18:58 after all edits including the auditor follow-up; console copies `logs\fix-pass9-*.out`)**
+**Fresh counts (one at a time, `python -B` from `the project root`, machine clock 18:17:35-18:18:58 after all edits including the auditor follow-up; console copies `logs\fix-pass9-*.out`)**
 
 | Suite | Result | Time | Log |
 | --- | --- | --- | --- |
@@ -1407,7 +1407,7 @@ Backup before edits: `scripts\backup.py --label "fix pass 9 before edits"` exite
 
 **Git:** pass commit `17dcb366792a7ab81fe0fe5be3f3bb14f16f5e98` (code, tests, docs, vault and round-9 reports plus `GamePlan\23-fix-pass9.md`); record commit `d7c34cc7ce30c4c6279663a52761201b21a41c67` adds this hash to the log and report; one read-only auditor pass reported 0 FAIL / 1 WARN / 3 NOTE, and the stale vault pointers (WARN 1) plus the report line refs and small wording notes (NOTE 1 and 2) were fixed in the auditor follow-up commit `2484c7e7f5afb1ae8a914d7be7272b6991efb260` (the NOTE 3 residuals are listed in the report); a second record commit adds that hash and the final vault check line; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 
-Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 42,921,316; 219 public files scanned; 0 unresolved wikilinks; 1,542 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
+Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 42,921,316; 219 public files scanned; 0 unresolved wikilinks; 1,542 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
 
 ## 29. Fix pass 10 (2026-12-21): round-10 audit fixes (code, tests, docs)
 
@@ -1427,7 +1427,7 @@ Backup before edits: `scripts\backup.py --label "fix pass 10 before edits"` exit
 - **Test-port helper (round-10 code NOTE 5):** new shared `sg.pick_free_port` (PID-derived base via `test_port_base`); the smoke test, stop ownership suite and manual J-Space check use it, and the plain explanation of the probe/start window now lives once in `sg.test_port_base`'s docstring.
 - **Docs and reports (round-10 code NOTE 4, tests NOTE 3, docs NOTE 1 to 3):** new vault teaching section `Why the vault floors are low` in `Decision - Paths and Setup.md`, linked from the script docstring and comment; `Phase 9 - Log.md` section 27 stop-test line corrected; `Graph and Graph RAG.md` headings now run Fix pass 1, 7, 8, 9, 10; `GamePlan\README.md` lists `24-swarm-round10-*.md` and `25-fix-pass10.md`; `23-fix-pass9.md` console name fixed and item 8 port-line ref removed; the guard-test refs written then (old range 232-304) were wrong and are corrected in section 30 (fix pass 11).
 
-**Fresh counts (one at a time, `python -B` from `E:\Bubba`, clock 2026-12-21 19:03:16-19:04:51; console copies `logs\fix-pass10-*.out`)**
+**Fresh counts (one at a time, `python -B` from `the project root`, clock 2026-12-21 19:03:16-19:04:51; console copies `logs\fix-pass10-*.out`)**
 
 | Suite | Result | Time | Log |
 | --- | --- | --- | --- |
@@ -1450,7 +1450,7 @@ Backup before edits: `scripts\backup.py --label "fix pass 10 before edits"` exit
 
 **Git:** pass commit `88bd28f5da3cc6bc38243b08603c50d064962c70` (code, tests, docs, vault and round-10 reports plus `GamePlan\25-fix-pass10.md`; 24 files, 1,075 insertions, 85 deletions); this record commit records that hash in this section and the report; author `MrBubba <mrbubba@localhost>`; nothing pushed; no remote.
 
-Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 45,879,196; 223 public files scanned; 0 unresolved wikilinks; 1,560 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
+Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 45,879,196; 223 public files scanned; 0 unresolved wikilinks; 1,560 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
 
 ## 30. Fix pass 11 (2026-12-21): round-11 audit fixes (code, tests, docs)
 
@@ -1469,7 +1469,7 @@ Date: 2026-12-21. No model was loaded, no stack was started, no GPU work. Decisi
 
 **Backup:** `backup.py --label "fix pass 11 before edits"` refused on the duplicate date `backups\slot1\2026-12-21` (`logs\fix-pass11-backup-attempt.out`). Manual verified copy `backups\slot1\2026-12-21-pass11` (oldest slot; main backup untouched): 195 files / 3,917,082 bytes (vault 46, scripts 118, config 26, website 4, README copy); backups total 45,879,196 -> 49,796,278 bytes, under the 400 GB cap. Log `logs\fix-pass11-backup.txt` PASS.
 
-**Fresh checks (one at a time, `python -B` from `E:\Bubba`):**
+**Fresh checks (one at a time, `python -B` from `the project root`):**
 
 | Suite | Result | Log |
 | --- | --- | --- |
@@ -1493,7 +1493,7 @@ Every new check shown able to fail: seven scratch copies of the guard suite with
 
 **Git:** pass commit `923089b76794b86c19856502af02b9e2ae9461f3` (code, tests, docs, vault, round-11 reports and `GamePlan\27-fix-pass11.md`); audit follow-up commit `06a1769a6d59e14bb4f3d0ed7e48cba154b37baf` (8 files, 127 insertions, 30 deletions); the record commit records both hashes here.
 
-Final vault check after this section was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes; backup bytes 49,796,278; live public-file count 227 scanned at that run; 1,613 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
+Final vault check after this section was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes; backup bytes 49,796,278; live public-file count 227 scanned at that run; 1,613 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/120/500 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
 
 
 ## 31. Fix pass 12 (2026-12-22, no GPU)
@@ -1506,7 +1506,7 @@ Round 12 reported 0 FAIL / 5 WARN / 13 NOTE (code 0/1/7 in `GamePlan\28-swarm-ro
 
 **Probe and negative proofs:** `logs\fix-pass12-probe.json` 9/9 true (3 batches of 24 unique low bases, two live processes never share a base, released-then-reclaimed claim survives atexit, trickled-body 1 s refusal, negative `Content-Length` 400 close linger, `+A`/`0xA` chunk sizes rejected, claim dir empty at end). Round-12 real-traceback negative proofs stay in `logs\round12-neg-*`; a pass-12 scratch check raised a real `RuntimeError` (exit 1, `.fail` copy `fix-pass12-neg-jspace-seq.fail-20261222-153631-10092.json` (removed in the fix pass 14 cleanup; see `logs\fix-pass14-cleanup.txt`) with `pass: false` and a traceback).
 
-**Fresh checks (one at a time, `python -B` from `E:\Bubba`):** service guard **PASS 89/89** (was 81), graph **20/20**, memory **68/68**, config **79/79**, paths web **40/40**, stop ownership **28/28**, logic **20/20**, smoke **35/35**, vault check **7/7** (42 notes, live count in the log) = **386 true checks**, 0 false (`logs\fix-pass12-fresh-summary.json`; consoles `logs\fix-pass12-*.out`). Two-copy load: 3 rounds of 18/18 processes passed (55.9 s, 56.9 s, 56.8 s), claim dir empty after each (`logs\fix-pass12-iso-summary.json`). `llama-swap -validate` exit 0: `config is valid: 7 model(s), 0 peer(s)` (`logs\fix-pass12-llama-swap-validate.out`).
+**Fresh checks (one at a time, `python -B` from `the project root`):** service guard **PASS 89/89** (was 81), graph **20/20**, memory **68/68**, config **79/79**, paths web **40/40**, stop ownership **28/28**, logic **20/20**, smoke **35/35**, vault check **7/7** (42 notes, live count in the log) = **386 true checks**, 0 false (`logs\fix-pass12-fresh-summary.json`; consoles `logs\fix-pass12-*.out`). Two-copy load: 3 rounds of 18/18 processes passed (55.9 s, 56.9 s, 56.8 s), claim dir empty after each (`logs\fix-pass12-iso-summary.json`). `llama-swap -validate` exit 0: `config is valid: 7 model(s), 0 peer(s)` (`logs\fix-pass12-llama-swap-validate.out`).
 
 **Left over:** round-4 N1, N7, N8, N18, "N14 PARTLY", "N17 PARTLY", round-2 W3 and round-8 tests NOTE 3 are re-scoped or history in `GamePlan\29-fix-pass12.md` section 5 with covering lines; the test-port probe/start window stays by design; `.trash` stays by recorded decision; GPU, live-stack, browser and owner-decision items remain open. Round 13 is not needed for the round-12 findings. The final vault check after this section was written gave `RESULT: PASS`, exit 0, 7/7, 42 notes, live public-file count in `logs\phase2-vault-check.json`, 0 missing log refs, 0 forbidden-name hits, 0 drive-letter hits.
 
@@ -1531,7 +1531,7 @@ Round 14 reported FAIL 5 / WARN 9 / NOTE 16 (docs 2/5/3 in `GamePlan\32-swarm-ro
 
 **Backup and cleanup:** backup `logs\fix-pass14-backup.txt` used slot3, date folder 2026-12-22, 195 files / 4,104,142 bytes, PASS; main backup untouched. Cleanup under the log rule: 49 pre-pass-13 `.fail` JSON copies without `exit_code`, 90 old `phase8-smoke-website-*.stdout.log` files under `logs\` and 12 files in `tmp\round13_neg\` were removed (151 files); exact list in `logs\fix-pass14-cleanup.txt`. Older `.fail` copies without `exit_code` are all from before fix pass 13.
 
-**Fresh checks (one at a time, `python -B` from `E:\Bubba`):** service guard **PASS 111/111** (was 105), graph 20/20, memory tools 68/68, config 79/79, paths web 40/40, stop ownership 33/33, logic 20/20, smoke 36/36, vault check **11/11** (was 8) = **418 true checks** (was 409).
+**Fresh checks (one at a time, `python -B` from `the project root`):** service guard **PASS 111/111** (was 105), graph 20/20, memory tools 68/68, config 79/79, paths web 40/40, stop ownership 33/33, logic 20/20, smoke 36/36, vault check **11/11** (was 8) = **418 true checks** (was 409).
 
 ## 34. Fix pass 15 (2026-12-22, no GPU): round-15 audit fixes
 
@@ -1697,3 +1697,13 @@ Date: 2026-12-27. Start HEAD `6aab71c`. Backup: `backups/slot1/2026-12-27/pass11
 - **New test:** `scripts/notices_test.py` checks every `THIRD-PARTY-NOTICES.md` table entry has an on-disk licence path, every backticked licence path exists, NVIDIA and OpenSSL/embedded notices are present with recorded hashes, and every shipped binary folder has a licence file (direct or vendored wheel dist-info). Result 16/16.
 - **Vault:** [[Licences in Plain Words]] updated (NVIDIA and OpenSSL items closed, remaining owner items kept); Start Here bullet added.
 - **Checks:** `do_not_touch_test.py` 327/327, `no_hardcoded_pc_test.py` 4/4, `freedive_test.py` 14/14, `computer_use_extras_test.py` 18/18, `coding_workspace_test.py` 128/128, `website_settings_v2_test.py` 35/35, `website_settings_test.py` 27/27, `notices_test.py` 16/16. `phase2_vault_check.py` FAIL only on `report_line_refs` for `GamePlan/98-coding-workspace.md` because another chat changed `scripts/coding_workspace.py` line numbers while this pass ran; 0 forbidden-name hits, 0 drive-letter hits, 0 control hits, 0 unresolved links, 0 missing log refs, 64 notes, 480 public files. No website JS changed.
+
+## 52. Release gate 3 fixes (pass 142l, 2026-12-29, no GPU)
+
+Date: 2026-12-29. Start HEAD `15668c8`. Backup `pre-142l-gate-3` PASS. No model load, no GPU work, no push. Report: `GamePlan\142l-gate-3-fixes.md`.
+
+- **Vault log lines fixed:** ten lines in this log now say `from the project root`; line count 1,699 unchanged. Vault check PASS.
+- **Guard test skip scope fixed:** `scripts/no_hardcoded_pc_test.py` now reads the tracked file list from git and skips a `GamePlan` audit or draft note only when it is untracked. The 7 tracked `GamePlan/Audit-*.md` files are scanned; the test passes 4/4 with `skipped_shipped=0`, `scanned_audit_draft=7`, `skipped_untracked=14`.
+- **Root data folders ignored:** `.gitignore` now has `/temp/` and `/python-packages/` on lines 6 and 7; `git check-ignore` proves both match.
+- **Personal-path sweep:** every tracked text file was scanned for personal drive paths and the machine name. Real personal paths were cleaned from tracked `GamePlan` reports and audit files; 0 machine-name hits remain. Generic test fixtures and placeholders stay and are listed in the report.
+- **Checks:** vault PASS (67 notes, 616 public files, 1,879 log refs, 0 missing), banned names 1/1, no-hardcoded 4/4, notices 16/16, theme 39/39, theme v2 44/44. README 77 lines, `GamePlan\README.md` 80 lines. Stack left clean on all six ports.

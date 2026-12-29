@@ -63,7 +63,7 @@ Other probes: `logs\fix-pass12-probe.json` and `.out` (9/9 checks true: 3 batche
 | Test-port probe/start window | Kept by design | Reason written once in `scripts\service_guard.py` `test_port_base` docstring; W1 and dynamic-range parts are closed in this pass. |
 | J-Space `.trash` orphan after hard kill | Closed by recorded decision | No startup sweep; reason recorded in `scripts\jspace_service.py` docstring and `vault\40 J-Space\J-Space.md` "Fix pass 12" (item 11 above). |
 
-## 6. Fresh checks (one at a time, `python -B` from `E:\Bubba`)
+## 6. Fresh checks (one at a time, `python -B` from `the project root`)
 
 Summary `logs\fix-pass12-fresh-summary.json`; console copies `logs\fix-pass12-<suite>.out`.
 

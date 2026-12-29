@@ -19,8 +19,8 @@ On any failure after step 4 (stop failure, re-embed failure, count/dim mismatch,
 
 Both new commands sit next to `embedder_reembed_command` and `embedder_recall_command` in `config\finetune.json`:
 
-- `memory_service_stop_command`: `E:/venvs/bubba/Scripts/python.exe -B E:/Bubba/scripts/auto_merge.py --memory-service-stop`
-- `memory_service_start_command`: `E:/venvs/bubba/Scripts/python.exe -B E:/Bubba/scripts/auto_merge.py --memory-service-start`
+- `memory_service_stop_command`: `{python} -B scripts/auto_merge.py --memory-service-stop`
+- `memory_service_start_command`: `{python} -B scripts/auto_merge.py --memory-service-start`
 
 The helpers act only on the verified memory service: stop posts `/admin/shutdown` to the recorded, verified PID (same checks as `scripts\stop_bubba.py`) and falls back to a verified `taskkill /T`; start launches `scripts\memory_service.py` detached with `config\memory.json`, writes the new PID into `logs\bubba-pids.json` so `Stop-Bubba.cmd` can still stop it, and never touches the site or llama-swap. `memory_service_port` (8084), `memory_service_stop_timeout_s` (60) and `memory_service_start_timeout_s` (180) are configurable.
 

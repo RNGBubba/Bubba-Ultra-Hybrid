@@ -1,6 +1,6 @@
 # Round 19 tests and documentation verification audit: fix pass 18
 
-Date: 2026-12-23. Read-only audit of Bubba at `E:\Bubba`. No model was loaded, no GPU work was done, no stack was started, no tracked file was changed by me except this report, and nothing was pushed. Work stayed on `E:`; my scratch trees (`E:\round19-b-*`, `E:\Bubba_r18fix_scratch`) were removed at the end. New evidence is under `logs\round19-b-*` (ignored by Git). The parallel round-19-a audit ran at the same time: it ran fresh suites in the live tree while my fresh run was active, and it committed its own report `GamePlan\43-swarm-round19-a-code.md` as `1c1bc6e` at 18:00:54. I did not touch its files. State at my start: HEAD `47bacd613af6be6ee7f2991c06421973f6a82325` (author MrBubba <mrbubba@localhost>, 47 commits, tracked tree clean, no remote). State before my report commit: HEAD `1c1bc6e`, parent `47bacd6`, tracked tree clean.
+Date: 2026-12-23. Read-only audit of Bubba at `the project root`. No model was loaded, no GPU work was done, no stack was started, no tracked file was changed by me except this report, and nothing was pushed. Work stayed on the project drive; my scratch trees (`<local scratch folder>*`, `<local scratch folder>`) were removed at the end. New evidence is under `logs\round19-b-*` (ignored by Git). The parallel round-19-a audit ran at the same time: it ran fresh suites in the live tree while my fresh run was active, and it committed its own report `GamePlan\43-swarm-round19-a-code.md` as `1c1bc6e` at 18:00:54. I did not touch its files. State at my start: HEAD `47bacd613af6be6ee7f2991c06421973f6a82325` (author MrBubba <mrbubba@localhost>, 47 commits, tracked tree clean, no remote). State before my report commit: HEAD `1c1bc6e`, parent `47bacd6`, tracked tree clean.
 
 **Totals: FAIL 4 / WARN 4 / NOTE 3.**
 
@@ -48,14 +48,14 @@ The code and test counts of pass 18 hold: nine fresh suites 425/425; ten two-cop
 `GamePlan\42-fix-pass18.md:87` says the failures showed `[note] owned shutdown HTTP None` and that `marker_lines(marker) == 1` later showed the helper received the POST. The saved partial evidence (`logs\fix-pass18-iso-before-helper-fix-partial.json`/`.out`) has only round totals and the failed check name. The claim is supported indirectly: the fail JSONs (`logs\phase9-stop-ownership-test.fail-20261223-162151-7536.json`, `...162614-7472.json`) list only `recorded_good_entry_posts_shutdown` false, so the later checks that require `marker_lines(marker) == 1` (`scripts\phase9_stop_ownership_test.py:246,255`) passed. The quoted note itself is not verifiable from disk.
 
 **N2. The proof harness does not remove its scratch tree although its docstring says it does.**
-`logs\fix-pass18-proofs.py:7` says `E:/Bubba_r18fix_scratch` "is removed at the end"; `main()` (`:455`) never removes it. The tree was absent at my start, recreated by my rerun at 17:45 and present until I removed it at 18:18. Proof: `ls /e` before and after.
+`logs\fix-pass18-proofs.py:7` says `<local scratch folder>` "is removed at the end"; `main()` (`:455`) never removes it. The tree was absent at my start, recreated by my rerun at 17:45 and present until I removed it at 18:18. Proof: `ls /e` before and after.
 
 **N3. Small traceability slips in reports and commit text.**
 `47bacd6` changes only `GamePlan\42-fix-pass18.md` (3 lines) but its message says "The proof harness now reads the pass-17 commit for old-state probes"; the harness is in gitignored `logs\`, so that edit is not in the commit. Older reports keep pass-era "current lines" wording (for example `GamePlan\29-fix-pass12.md:19`), which is history but reads stale next to pass 18.
 
 ## 2. Fresh solo suite run (nine suites, one at a time)
 
-Run from `E:\Bubba` with `python -B` by `logs\round19-b-run-fresh.py`; logs `logs\round19-b-fresh-*` and `logs\round19-b-fresh-summary.json`. Every suite exit code 0, no false check, no traceback, total 425/425; all counts match the expected 425 and pass 18's table.
+Run from `the project root` with `python -B` by `logs\round19-b-run-fresh.py`; logs `logs\round19-b-fresh-*` and `logs\round19-b-fresh-summary.json`. Every suite exit code 0, no false check, no traceback, total 425/425; all counts match the expected 425 and pass 18's table.
 
 | Suite | Checks | True | Exit | Seconds |
 | --- | --- | --- | --- | --- |
@@ -101,7 +101,7 @@ Both guard copies in every round reported 116/116; both stop copies reported 33/
 
 ## 4. Broken-copy proofs and the proof harness
 
-My own proofs: `python -B logs/round19-b-proofs.py` (`logs\round19-b-proofs.json`, console `logs\round19-b-proofs-run.out`, fail copies under `logs\round19-b-proofs\`), scratch `E:\round19-b-scratch`, exit 0, 10/10 cases ok.
+My own proofs: `python -B logs/round19-b-proofs.py` (`logs\round19-b-proofs.json`, console `logs\round19-b-proofs-run.out`, fail copies under `logs\round19-b-proofs\`), scratch `<local scratch folder>`, exit 0, 10/10 cases ok.
 
 | Case | Exit | Only false check | `.fail` JSON | Result |
 | --- | --- | --- | --- | --- |
@@ -157,7 +157,7 @@ From `logs\round19-b-final-state.json` and `logs\round19-b-appendix-check.json`:
 - DB: `memory\memory.db` 434,176 bytes sha256 `6356f90ec758a688c2517d890c98c5faeead7e5a677e60c8c5d04613f1451eac`; `graph\graph.db` 40,960 bytes sha256 `03143c7154ba9a0fa6210d63bd706bcedb0fe2a8f14fab453d6662215347fdc3`; no `-wal`, `-shm` or `-journal` files. Both match pass 18.
 - Backups: slot2 and slot3 readable (195 files each, totals above); live `backups` folder 33,933,340 bytes; all remaining backup copies of the Phase 9 log have 0 control characters.
 - Git: at start HEAD `47bacd6`, tracked tree clean (47 commits, author MrBubba); before my commit HEAD `1c1bc6e` (parallel audit report), parent `47bacd6`, tracked tree clean, 403 tracked files, author MrBubba <mrbubba@localhost>, no remote. My report commit adds only `GamePlan\43-swarm-round19-b-tests-docs.md`.
-- Scratch: no `E:\round19-b-*` or `E:\Bubba_r18fix_scratch` tree left.
+- Scratch: no `<local scratch folder>*` or `<local scratch folder>` tree left.
 
 ## 8. Could not check
 

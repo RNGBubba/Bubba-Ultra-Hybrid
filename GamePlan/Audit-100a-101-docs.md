@@ -1,6 +1,6 @@
 # Audit of docs and vault: passes 100a, 100b and 101
 
-Date: 2026-12-27. Repo: `E:\Bubba`. HEAD: `9b477e3`. Scope: docs and vault only.
+Date: 2026-12-27. Repo: `the project root`. HEAD: `9b477e3`. Scope: docs and vault only.
 
 This audit is read-only. I did not run `scripts/phase2_vault_check.py`, because it writes `logs/phase2-vault-check.json`. I used the last run saved in that file (finished 2026-12-26 23:15, FAIL) and `logs/pass101-vault-check.txt` (RESULT: FAIL). I also checked the claims against the code and the git history at HEAD. The only file I wrote is this report.
 

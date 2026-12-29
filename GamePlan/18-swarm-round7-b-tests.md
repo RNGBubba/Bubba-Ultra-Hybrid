@@ -8,7 +8,7 @@ Two other audits ran suites in this workspace during this pass (about 12:56 and 
 
 **CLEAN: no FAIL items. New findings: FAIL 0, WARN 3, NOTE 4.**
 
-All nine no-GPU suites pass, run one at a time with `python -B` from `E:\Bubba`. Every count matches the fix pass 6 table, the console output and the JSON log. Run C is the clean evidence after the isolation tests (run B at 13:48:45-13:49:50 had the same result).
+All nine no-GPU suites pass, run one at a time with `python -B` from `the project root`. Every count matches the fix pass 6 table, the console output and the JSON log. Run C is the clean evidence after the isolation tests (run B at 13:48:45-13:49:50 had the same result).
 
 | Suite | Result | Time (machine clock) | Fix pass 6 count | Match | Log |
 | --- | --- | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ No FAIL item was found in this round for tests and evidence.
 
 ## 5. Negative proof: broken copies fail and name the check
 
-Copies lived in the system temp folder with `sys.path` pointing at `E:\Bubba\scripts` and JSON evidence redirected to scratch. The 5 new J-Space/memory/graph/clean-stop breaks are code-side regressions (the suite runs against a broken copy of the service or helper), not just changed expectations. Every copy exited 1 and named the broken check. Scratch outputs were deleted at the end; the project JSON logs from run C were not touched by these runs.
+Copies lived in the system temp folder with `sys.path` pointing at `scripts` and JSON evidence redirected to scratch. The 5 new J-Space/memory/graph/clean-stop breaks are code-side regressions (the suite runs against a broken copy of the service or helper), not just changed expectations. Every copy exited 1 and named the broken check. Scratch outputs were deleted at the end; the project JSON logs from run C were not touched by these runs.
 
 | Broken copy | Deliberate break | Failing check(s) | Exit |
 | --- | --- | --- | --- |

@@ -39,7 +39,7 @@ Checks run:
 | FAIL 1 CSRF hole on memory, J-Space, graph | **CLOSED** | `memory_service.py:1206-1260`; `jspace_service.py:396-448`; `graph_service.py:915-969`; `website_service.py:984-1063` all check Host on GET and POST, Origin on GET and POST (website 8089 only for tool services), JSON Content-Type on POST and the 2,000,000-byte body cap. `service_guard.py:16-90`. Guard test 38/38 PASS. |
 | FAIL 2 Memory loopback and inside-root check; generator check | **CLOSED** | `memory_service.py:244-285` checks host `127.0.0.1`, database, data folder, model paths and service log inside root; `jspace_service.py:136-170`, `graph_service.py:253-286`, `website_service.py:201-245` do the same. Generator: `phase3_slot_config.py:56-69,152-196,197-233,234-276,277-341`. Guard test proves a `0.0.0.0` bind and an outside path are refused. |
 | FAIL 3 Generator writes live config before validation | **CLOSED** | `phase3_slot_config.py:576-598`: writes `*.tmp-<pid>.yaml`, runs `llama-swap -config <tmp> -validate`, removes the temp in `finally`, copies the old file to `backups/config-history`, then `os.replace`. Config test proves invalid output keeps the old file and removes the temp. |
-| FAIL 4 Hardcoded `E:/Bubba` and no fresh-install guide | **PARTLY CLOSED** | Runtime scripts and configs use `bubba_paths.py`; `START.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `start_bubba.py` and `stop_bubba.py` exist. The live generated config holds quoted absolute paths built from the root in `paths.json` (`config/llama-swap.yaml:61-164`), as intended. Still open: old phase scripts keep `E:` checks and `df`/`du` (Round 1 WARN 5/NOTE 16 below), several shared helpers ignore the `tools`, `logs`, `models` and `memory` keys (new W7), and `GamePlan/README.md` is stale (new N10). |
+| FAIL 4 Hardcoded `the project root` and no fresh-install guide | **PARTLY CLOSED** | Runtime scripts and configs use `bubba_paths.py`; `START.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `start_bubba.py` and `stop_bubba.py` exist. The live generated config holds quoted absolute paths built from the root in `paths.json` (`config/llama-swap.yaml:61-164`), as intended. Still open: old phase scripts keep the project drive checks and `df`/`du` (Round 1 WARN 5/NOTE 16 below), several shared helpers ignore the `tools`, `logs`, `models` and `memory` keys (new W7), and `GamePlan/README.md` is stale (new N10). |
 | WARN 5 Clean stop does not fail closed; kills by image name | **PARTLY CLOSED** | New `stop_bubba.py:251-296` uses recorded PIDs, `/admin/shutdown`, waits for all seven ports and returns 1 if one stays open. Test 11/11 PASS. Still open: `phase3_common.py:123-131` `kill_all()` still force-kills every `llama-server.exe`/`llama-swap.exe` by image for old scripts, and `phase8_clean_stop.py:43` calls it (new W8). |
 | WARN 6 Memory stats/manager state without lock | **CLOSED** | `memory_service.py:597-612` `manager_state()` takes `self.lock`; `stats()` calls it (`:1153-1173`); `/health` copies `procs` keys under the lock (`:1221-1223`). |
 | WARN 7 Unbounded bodies and weak input checks | **CLOSED** | `service_guard.py:67-90` caps bodies and requires a JSON object on all four services. `memory_service.py:233-240` `bounded_int` rejects wrong types and clamps 1-50; `search` uses it for `k` and `candidate_k` (`:821-823`); `save` requires list `triples` of three non-empty strings and list `entities` of non-empty strings (`:684-711`). Memory test 32/32 PASS. A new size gap in `save` is W6. |
@@ -239,7 +239,7 @@ None. All four Round 1 FAIL items are closed or (for item 4) closed for the runt
 
 ## Part 3 — What the no-GPU test suite says (run for this audit)
 
-All nine scripts were run with `python -B` from `E:\Bubba`. No listener was open on 8080, 8084–8089 or the test ports 18084/18087/18088/18089 before or after. No model was loaded; `phase8_smoke.py` only reads GPU/RAM telemetry (`nvidia-smi`, `GlobalMemoryStatusEx`). The scripts rewrote their own JSON logs in `logs/` at 21:07–21:12 on 2026-12-20.
+All nine scripts were run with `python -B` from `the project root`. No listener was open on 8080, 8084–8089 or the test ports 18084/18087/18088/18089 before or after. No model was loaded; `phase8_smoke.py` only reads GPU/RAM telemetry (`nvidia-smi`, `GlobalMemoryStatusEx`). The scripts rewrote their own JSON logs in `logs/` at 21:07–21:12 on 2026-12-20.
 
 | Script | Log | Result (what the log says) |
 | --- | --- | --- |
@@ -262,7 +262,7 @@ All nine scripts were run with `python -B` from `E:\Bubba`. No listener was open
 - I did not run `scripts/backup.py` because it would create a backup; I checked it by reading the code and the existing `logs/phase9-fixpass2-backup.txt` PASS record. The 400 GB cap path when hit was not run with real data.
 - I did not open the Folders tab or any page in a browser; the paths checks are through the HTTP API and the test log.
 - I did not test a real UNC path, a dead mapped drive, a Windows ACL read-only folder, or a symlink/junction.
-- I did not re-audit every old phase test script beyond the `E:`/`df`/`taskkill` references found by search.
+- I did not re-audit every old phase test script beyond the the project drive/`df`/`taskkill` references found by search.
 
 ---
 

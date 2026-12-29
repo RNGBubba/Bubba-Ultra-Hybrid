@@ -30,11 +30,11 @@ Stdlib only. Runs the recall retest the project already uses against the live me
 
 ```json
 "embedder_reembed_command": [
-  "E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/reembed_memory.py",
+  "{python}", "-B", "scripts/reembed_memory.py",
   "--db", "{db}", "--backup", "{backup}", "--model", "{model}", "--batch-size", "8"
 ],
 "embedder_recall_command": [
-  "E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/recall_check.py",
+  "{python}", "-B", "scripts/recall_check.py",
   "--url", "http://127.0.0.1:8084", "--set", "18", "--top1-baseline", "18", "--top3-baseline", "18"
 ]
 ```

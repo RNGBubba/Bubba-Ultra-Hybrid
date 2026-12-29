@@ -1,6 +1,6 @@
 # 21. Fix pass 8 report (2026-12-21): round-8 audit fixes
 
-No GPU work, no model load, no stack start. Work folder `E:\Bubba`. Local commits only, no remote, nothing pushed. Line numbers below are after the edits in this pass (machine clock 2026-12-21, 16:47-17:10). "Guard test" is `scripts\phase9_service_guard_test.py`; "J-Space" is the workspace tool service.
+No GPU work, no model load, no stack start. Work folder `the project root`. Local commits only, no remote, nothing pushed. Line numbers below are after the edits in this pass (machine clock 2026-12-21, 16:47-17:10). "Guard test" is `scripts\phase9_service_guard_test.py`; "J-Space" is the workspace tool service.
 
 Backup before edits: manual verified slot copy `backups\slot1\2026-12-21-pass8` (every rotation slot already held `2026-12-21`, so `scripts\backup.py` would refuse the duplicate date; slot1 is the oldest slot it would rotate; the main backup `backups\main\2026-12-18` was not touched). Copy: vault 46 files / 1,288,257 B, scripts 118 / 2,270,755 B, config 26 / 68,257 B, website 4 / 94,830 B, `backups-README.md` 2,256 B; destination 195 files / 3,724,355 B; trees matched; backups total 35,430,296 -> 39,154,651 B, under the 400 GB cap in `scripts\backup.py`; log `logs\fix-pass8-backup.txt`, RESULT: PASS.
 
@@ -24,7 +24,7 @@ Other round-8 NOTEs closed in the same edits: stale docstrings in `scripts\phase
 
 ## 2. Fresh logs, counts and checks
 
-All nine no-GPU suites were run one at a time with `python -B` from `E:\Bubba` after all edits (machine clock 2026-12-21, 17:01:25-17:02:41). Console copies are `logs\fix-pass8-*.out`. Every run exited 0; every JSON log has `pass: true` and only true checks (346 true checks in total).
+All nine no-GPU suites were run one at a time with `python -B` from `the project root` after all edits (machine clock 2026-12-21, 17:01:25-17:02:41). Console copies are `logs\fix-pass8-*.out`. Every run exited 0; every JSON log has `pass: true` and only true checks (346 true checks in total).
 
 | Suite | Result | Time (machine clock) | Log |
 | --- | --- | --- | --- |
@@ -62,4 +62,4 @@ All nine no-GPU suites were run one at a time with `python -B` from `E:\Bubba` a
 
 - Only project files written in this pass: the code, test and doc edits listed above, this report, the new section 27 in `vault\80 Work on the project\Logs\Phase 9 - Log.md`, and the vault sync notes. My run logs are under `logs\fix-pass8-*`; the shared nine JSON logs hold the fresh sequential run. Scratch copies and wrappers were deleted; no broken copy remains.
 - Local commits by `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. Pass commit: `568f88c1a422f76683075287616799aeab9f6076` ("Fix pass 8: round-8 audit fixes for code, tests and docs"). A follow-up record commit adds this hash to `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 27 and to this section. Logs and backups are ignored and stay untracked.
-- Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 39,154,651; 215 public files scanned; 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 40/190/1400 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
+- Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (mutable size in `logs\phase2-vault-check.json`); backup bytes 39,154,651; 215 public files scanned; 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 40/190/1400 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.

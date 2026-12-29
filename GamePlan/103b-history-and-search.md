@@ -1,6 +1,6 @@
 # Pass 103b: history and search
 
-Date: 2026-12-27. Repo: `E:\Bubba`. Status: done. Committed locally, nothing pushed. The live stack on ports 8080, 8084, 8087, 8088 and 8089 was not stopped, restarted or called. No model was loaded and no GPU work ran. Backup first: `logs\pass103b-backup.txt`, PASS, `backups\slot1\2026-12-27`, 306 files / 17,519,551 bytes, total backups 241,391,467 bytes (main backup kept, under the 400 GB cap). Temp QA files lived under `tmp\qa103b\` and were removed after the run.
+Date: 2026-12-27. Repo: `the project root`. Status: done. Committed locally, nothing pushed. The live stack on ports 8080, 8084, 8087, 8088 and 8089 was not stopped, restarted or called. No model was loaded and no GPU work ran. Backup first: `logs\pass103b-backup.txt`, PASS, `backups\slot1\2026-12-27`, 306 files / 17,519,551 bytes, total backups 241,391,467 bytes (main backup kept, under the 400 GB cap). Temp QA files lived under `tmp\qa103b\` and were removed after the run.
 
 Sources read first: `GamePlan\103a-composer-and-commands.md`, `website\index.html`, `website\app.js`, `website\styles.css`, `scripts\website_service.py`, `scripts\coding_workspace.py`, `scripts\coding_mission.py`, `scripts\memory_service.py` and the existing chat tests. Build base: HEAD `85c720c` (pass 103a).
 

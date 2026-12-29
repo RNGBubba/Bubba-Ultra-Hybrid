@@ -1,6 +1,6 @@
 # Pass 136: N7, N8 and N11 fixes
 
-Date: 2026-12-28. No model was loaded, no GPU work, no training. Branch `main`, not pushed. All scratch copies and clones were on `E:`.
+Date: 2026-12-28. No model was loaded, no GPU work, no training. Branch `main`, not pushed. All scratch copies and clones were on the same drive.
 
 **Verdict: READY.** The three open gaps from pass 135 are closed: N7 (blocker, owner first name in git history), N8 (major, clean-clone launcher check) and N11 (major, fine-tune bench with no services). Gap count after this pass: 0 open blockers, 0 open majors, 0 open minors from these three gaps. Owner tasks outside these gaps are listed in section 9.
 
@@ -13,7 +13,7 @@ Date: 2026-12-28. No model was loaded, no GPU work, no training. Branch `main`, 
 | HEAD after N7, N8 and N11 fixes (before this report commit) | `20598076a90cf44aa0766d519f8ae9ca7e31895d` |
 | Final HEAD with this report and vault updates | the last commit on `main`, reported in the final reply and by `git log -1` |
 
-The proof runs for N8 and N11 used a real `git clone --no-hardlinks E:/Bubba E:/Bubba-136` at commit `20598076a90cf44aa0766d519f8ae9ca7e31895d` (2,834 tracked files, 54 real Git LFS DLLs, 0 pointer files, no official Fine-tuner benchmark data).
+The proof runs for N8 and N11 used a real `git clone --no-hardlinks the project root <local clone folder>` at commit `20598076a90cf44aa0766d519f8ae9ca7e31895d` (2,834 tracked files, 54 real Git LFS DLLs, 0 pointer files, no official Fine-tuner benchmark data).
 
 ## 2. Backup result
 
@@ -83,9 +83,9 @@ owner-name hits: raw objects 0 (commits/tags 0, blobs/trees 0); paths 0; refs 0;
 RESULT: PASS (5/5)
 ```
 
-The same script in `E:\Bubba` at commit `cb72ba07` (before the three fix commits) reported 264 commits, 5,184 blobs, 1,760 trees, 375,957,417 bytes scanned, 6,944 paths, 1 ref, 0 hits and `RESULT: PASS (5/5)`.
+The same script in `the project root` at commit `cb72ba07` (before the three fix commits) reported 264 commits, 5,184 blobs, 1,760 trees, 375,957,417 bytes scanned, 6,944 paths, 1 ref, 0 hits and `RESULT: PASS (5/5)`.
 
-Direct pickaxe and cleanup checks in `E:\Bubba` (the word passed to `-S` is built from character codes; no literal is stored):
+Direct pickaxe and cleanup checks in `the project root` (the word passed to `-S` is built from character codes; no literal is stored):
 
 ```
 pickaxe_p_rc 0 stdout_bytes 0
@@ -127,12 +127,12 @@ In `scripts/launcher_check.py` only:
 
 Before the check, ports 8080, 8084, 8087, 8088, 8089, 8090 and 18080–18090 were all closed: `open_ports_before []`.
 
-Command: `python -B scripts/launcher_check.py` (run in `E:\Bubba-136` at commit `20598076`).
+Command: `python -B scripts/launcher_check.py` (run in `<local clone folder>` at commit `20598076`).
 
 ```
 RESULT: PASS (35/35)
 launcher_rc=0
-pass True passed 35 total 35 guard_fixture {'used': True, 'dir': 'E:\\Bubba-136\\tmp\\_launcher_check_5280\\bench_data'}
+pass True passed 35 total 35 guard_fixture {'used': True, 'dir': '<local clone folder>\\tmp\\_launcher_check_5280\\bench_data'}
 ```
 
 The full 35-line check list and PASS line are saved in `logs/136-evidence/launcher-clone.txt`.
@@ -165,7 +165,7 @@ In `scripts/finetune_bench_test.py` only:
 
 Before the run, ports 8080, 8084, 8087, 8088, 8089, 8090 and 18080–18090 were all closed.
 
-Command: `python -B scripts/finetune_bench_test.py` (run in `E:\Bubba-136` at commit `20598076`).
+Command: `python -B scripts/finetune_bench_test.py` (run in `<local clone folder>` at commit `20598076`).
 
 ```
 RESULT: PASS (405/405)
@@ -180,7 +180,7 @@ All 12 `sa73_*` checks are True. The 18 skipped checks are local-only training c
 
 ### Proof 2: a stub service already on a temporary port
 
-Started a standalone stub HTTP service on `127.0.0.1:18080` (no live stack; all other checked ports closed: `open_before [18080]`). Then ran the same command in `E:\Bubba-136`.
+Started a standalone stub HTTP service on `127.0.0.1:18080` (no live stack; all other checked ports closed: `open_before [18080]`). Then ran the same command in `<local clone folder>`.
 
 ```
 RESULT: PASS (405/405)
@@ -298,6 +298,6 @@ No gap from N7, N8 or N11 is open: 0 blockers, 0 majors, 0 minors. The following
 
 ## 10. Cleanup and verdict
 
-- The clean clone `E:\Bubba-136` and scratch folder `E:\Bubba-136-work` were deleted after the results above were recorded. Proof text copies remain in ignored `logs/136-evidence/`.
+- The clean clone `<local clone folder>` and scratch folder `<local scratch folder>` were deleted after the results above were recorded. Proof text copies remain in ignored `logs/136-evidence/`.
 - Ports 18080–18090 and all live stack ports were closed before and after every proof run; no live stack was started or stopped. One external temporary stub on port 18080 was started and stopped for Proof 2.
 - **Verdict: READY.** N7, N8 and N11 are closed with real runs; no blocker, major or minor from these gaps remains.

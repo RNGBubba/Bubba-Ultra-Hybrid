@@ -1,6 +1,6 @@
 # Pass 140: exposed model ids, serving fold and Bubba Mode ids
 
-Date: 2026-12-28. Owner: E:\Bubba (one writer), main at `fe6d675056929f8a0a5e0861d727d7a9ab624a6f`, local only, no remotes.
+Date: 2026-12-28. Owner: the project root (one writer), main at `fe6d675056929f8a0a5e0861d727d7a9ab624a6f`, local only, no remotes.
 
 ## Backup
 

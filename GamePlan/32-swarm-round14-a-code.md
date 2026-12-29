@@ -1,6 +1,6 @@
 # 32. Swarm audit round 14: code (2026-12-22)
 
-Read-only audit of `E:\Bubba` at HEAD `4052fd52eabd6fdfc6fb1fb7bfdaa72565d67b19` ("Fix pass 13: round-13 audit fixes (docs, code, tests)"; author `MrBubba <mrbubba@localhost>`). Fix pass 13 report: `GamePlan\31-fix-pass13.md`. Vault record `Phase 9 - Log` section 32 is the docs side and is not re-audited here. No source, config, test, data or vault file was changed by this audit; no commit, no push. The project files written are this report and logs under `logs\round14-*`; probe scratch was under `tmp\_r14_*` and is deleted. No model was loaded and no stack was started. Probes used temp J-Space and graph copies with private claim folders and temp data/config copies.
+Read-only audit of `the project root` at HEAD `4052fd52eabd6fdfc6fb1fb7bfdaa72565d67b19` ("Fix pass 13: round-13 audit fixes (docs, code, tests)"; author `MrBubba <mrbubba@localhost>`). Fix pass 13 report: `GamePlan\31-fix-pass13.md`. Vault record `Phase 9 - Log` section 32 is the docs side and is not re-audited here. No source, config, test, data or vault file was changed by this audit; no commit, no push. The project files written are this report and logs under `logs\round14-*`; probe scratch was under `tmp\_r14_*` and is deleted. No model was loaded and no stack was started. Probes used temp J-Space and graph copies with private claim folders and temp data/config copies.
 
 **Result: 0 FAIL / 1 WARN / 4 NOTE.**
 
@@ -67,7 +67,7 @@ Short list:
 
 ## 3. Checks and state
 
-**Nine suites, fresh, one at a time, `python -B` from `E:\Bubba`, 2026-12-22 17:30:52 to 17:33:38** (`logs\round14-suites.txt`; consoles `logs\round14-<name>.out`; JSON copies `logs\round14-<script>.json`):
+**Nine suites, fresh, one at a time, `python -B` from `the project root`, 2026-12-22 17:30:52 to 17:33:38** (`logs\round14-suites.txt`; consoles `logs\round14-<name>.out`; JSON copies `logs\round14-<script>.json`):
 
 | Suite | Result | Time |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ That is **409/409 true checks**, 0 false, every suite exit 0 and `pass: true`, `
 
 **State:** HEAD `4052fd52eabd6fdfc6fb1fb7bfdaa72565d67b19`, author `MrBubba <mrbubba@localhost>`, no commit and no push by this audit; tracked tree clean. Untracked at the final check: this report and the sibling `GamePlan\32-swarm-round14-c-docs.md` (not mine). `memory\memory.db` is 434,176 B with sha256 `6356f90ec758a688c2517d890c98c5faeead7e5a677e60c8c5d04613f1451eac` and `graph\graph.db` is 40,960 B with sha256 `03143c7154ba9a0fa6210d63bd706bcedb0fe2a8f14fab453d6662215347fdc3`, unchanged before and after the probes and suites, with no `-wal` or `-shm` sidecars. Ports 8080 and 8084 to 8089 were closed, no Python or llama process was left, no claim from this audit remained in `tmp\_test_port_claims` (shared folder used by parallel audits), and `tmp\_r14_*` scratch was deleted. The parallel audit's `logs\round14-fresh-*` files are not mine and were not touched.
 
-**Final vault check after this report was written:** `python -B scripts\phase2_vault_check.py` from `E:\Bubba`, exit 0, `RESULT: PASS`, 8/8, with 0 forbidden-name, drive-letter and control-character hits and the memory and graph DB hashes and closed ports above unchanged (`logs\round14-final-vault.out`).
+**Final vault check after this report was written:** `python -B scripts\phase2_vault_check.py` from `the project root`, exit 0, `RESULT: PASS`, 8/8, with 0 forbidden-name, drive-letter and control-character hits and the memory and graph DB hashes and closed ports above unchanged (`logs\round14-final-vault.out`).
 
 ## 4. What I checked and what I could not check
 

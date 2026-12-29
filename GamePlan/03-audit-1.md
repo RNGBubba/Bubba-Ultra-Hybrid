@@ -3,12 +3,12 @@
 Status: audit 1. Read-only pass. No draft file was edited. No GPU, no model load, no download.
 Related: [[00-END-GOAL]], [[01-gameplan]], [[02-names]], [[README]], [[VaultTeaching]], [[SuggestedBase]].
 
-This audit checks the four GamePlan files against the reports in `E:\Bubba\BaseResearch\`.
+This audit checks the four GamePlan files against the reports in `BaseResearch\`.
 Each item gets **PASS** or **FAIL**. A FAIL lists the file and line of every problem.
 
 Short words used here:
-- **Report:** one research file in `E:\Bubba\BaseResearch\`.
-- **Brief:** the owner's machine brief that the plan cites at `01-gameplan.md` lines 51–58, 66, 68, 77, 80, 81, 282, 283. **No file called "brief" exists in `E:\Bubba\`** (only `BaseResearch`, `GamePlan`, `VaultTeaching.md`). These claims cannot be checked from the repo.
+- **Report:** one research file in `BaseResearch\`.
+- **Brief:** the owner's machine brief that the plan cites at `01-gameplan.md` lines 51–58, 66, 68, 77, 80, 81, 282, 283. **No file called "brief" exists in ``** (only `BaseResearch`, `GamePlan`, `VaultTeaching.md`). These claims cannot be checked from the repo.
 
 ---
 
@@ -18,7 +18,7 @@ Almost all model numbers match their reports: params, context, VRAM totals, tok/
 
 | # | Problem | File and line | Value in plan | Value in report | Report file |
 | --- | --- | --- | --- | --- | --- |
-| 1.1 | "sum in brief" / "brief" used as the only source for hardware and for five sums | `01-gameplan.md` 51–58, 66, 68, 77, 80, 81; `01-gameplan.md` 282–283 | "brief" | No brief file exists in `E:\Bubba\`. Not verifiable. | none |
+| 1.1 | "sum in brief" / "brief" used as the only source for hardware and for five sums | `01-gameplan.md` 51–58, 66, 68, 77, 80, 81; `01-gameplan.md` 282–283 | "brief" | No brief file exists in ``. Not verifiable. | none |
 | 1.2 | Runtime overhead stated as "0.7–0.8 GB per report" | `01-gameplan.md` 60 | 0.7–0.8 GB for every report | E4B uses ~0.5 GB; Falcon uses 0.8 GiB; other reports 0.5–0.8 GB | `google_gemma-4-E4B-it.md` §5; `tiiuae_Falcon-H1R-7B.md` §5 |
 | 1.3 | 0.8B scores listed after "MMLU-Pro 29.7 non-thinking" but the next three are thinking-mode only | `01-gameplan.md` 113 | BFCL-V4 25.3, TAU2 11.6, LongBench v2 26.1 (no mode said) | These three are in the **thinking** column only; non-thinking is "not listed" | `Qwen_Qwen3.5-0.8B.md` §3 |
 | 1.4 | Units mix GB and GiB with no note | `01-gameplan.md` 106 | "5.38 GiB (about 128k fits)" | 4k is 5.38 GiB; 128k total is 10.71 GiB (report §5). The plan does not give the 128k number. | `tiiuae_Falcon-H1R-7B.md` §5 |
@@ -123,7 +123,7 @@ Present: docs updated every pass, README about 70 lines (in the rules), files st
 | # | Problem | File and line | Detail |
 | --- | --- | --- | --- |
 | 9.1 | **No backup-before-edit rule** | `01-gameplan.md` §6, §7; `README.md` 33–41 | The plan never says to back up a file or the vault before each edit. "backups" appears only as a storage location (`01-gameplan.md` 218). |
-| 9.2 | Restore steps are too thin | `01-gameplan.md` 219, 242 | No check that `E:\bubba.rar` exists, no backup of the rar, no extract command or tool, no test that the extracted copy opens before moving parts. |
+| 9.2 | Restore steps are too thin | `01-gameplan.md` 219, 242 | No check that `the old archive file` exists, no backup of the rar, no extract command or tool, no test that the extracted copy opens before moving parts. |
 | 9.3 | No phase or step to **download the model files** and install the llama.cpp build | `01-gameplan.md` 239–252 | Phase 2 says server starts with CUDA and Phase 3 loads 4B, but no phase covers the GGUFs, the llama.cpp build, or a disk-space check on F: (256 GB). |
 | 9.4 | No stop/shutdown and rollback steps | `01-gameplan.md` §4.2, §7 | The swap steps cover load. No explicit clean restore if a phase fails or the server hangs. |
 | 9.5 | "One model load at a time" is ambiguous | `01-gameplan.md` 257, 261 | "One model load at a time during tests" reads as one model loaded at a time, but §8 (257) and §4.2 mode B hold two models loaded at once. Say clearly: test points load one model at a time when measuring its own speed, and paired loads are only for the paired-row test. |
@@ -159,7 +159,7 @@ Present: docs updated every pass, README about 70 lines (in the rules), files st
 5. **END GOAL proofs (6.1–6.6):** add a Proof line to E1, E3, E4, E5. Replace "explains its words" and "connect with WikiLinks" with checks a reader can repeat. Tighten A5, C3 and F3 pass conditions.
 6. **Glosses (7.1–7.3):** add a plain-meaning line for VRAM, CUDA, KV cache, q8_0, tok/s, MoE, Graph RAG, J-Space, LoRA/QLoRA, YaRN, mmproj and SMs; link `00-END-GOAL.md` and `02-names.md` to the glossary.
 7. **Names that break the rule (8.4, 8.5):** settle the Bubba E4B name and the two 7B helper names before draft 2, or mark every use as "draft tag" in the plan, not only in `02-names.md`.
-8. **Backup and restore rules (9.1, 9.2, 9.4):** add a hard rule to back up before any edit and before merging the old vault. Add restore steps: check `E:\bubba.rar` exists, keep a copy, extract, open, then move. Add a clean stop/rollback step.
+8. **Backup and restore rules (9.1, 9.2, 9.4):** add a hard rule to back up before any edit and before merging the old vault. Add restore steps: check `the old archive file` exists, keep a copy, extract, open, then move. Add a clean stop/rollback step.
 9. **Model download and build phase (9.3):** add a phase (before load) for the llama.cpp build and GGUF downloads, with a disk-space check on F: 256 GB.
 10. **One-load rule wording (9.5):** state clearly what "one model load at a time" applies to (measurement runs) and that paired loads are the planned running modes.
 11. **Fix contradictory phase tests (10.1–10.7):** define the Phase 2 engine check; change Phase 6 to a VRAM-delta check; add a `BaseResearch` baseline to Phase 1; fix `benchmarks.md` start (Phase 3 vs README 16); add the project start README to a phase; make Phase 5 32k required; limit Phase 10 to the configs the phases actually test.

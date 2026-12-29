@@ -1,6 +1,6 @@
 # 20. Swarm audit round 8: code (2026-12-21)
 
-Read-only audit of `E:\Bubba` at HEAD `8247856` (fix pass 7 commits `aa82414` and `8247856`; tree clean, no remote, nothing pushed). No GPU work, no model load, no stack start. The only project file written is this report.
+Read-only audit of `the project root` at HEAD `8247856` (fix pass 7 commits `aa82414` and `8247856`; tree clean, no remote, nothing pushed). No GPU work, no model load, no stack start. The only project file written is this report.
 
 This audit did not run the nine suites. A parallel round-8 audit was running them during this pass (its `tmp\` folders and its `python.exe` processes were visible at 16:27-16:28), and every claim below is shown in code and in the retained fix pass 7 logs. I read every cited line and log in this pass.
 
@@ -113,7 +113,7 @@ Live DB hashes before and after (nothing was started by this audit; the two hash
 - **Ports and processes:** no listener on 8080-8089 at the start or the end of this pass; this audit started no process. Two `python.exe` processes and temp folders under `tmp\` seen at 16:27-16:28 belonged to the parallel audit.
 - **Live logs:** `logs\phase5-memory-service.log` 14:05:46 and `logs\phase5-memory-requests.jsonl` 14:05:51, `logs\phase8-website-service.log` and `logs\phase8-website-requests.jsonl` 14:06:40; all older than the fix pass 7 suite runs (14:30-14:43), which confirms the temp memory and website log paths.
 - **Git:** HEAD `8247856`, tree clean, no remote, only `MrBubba <mrbubba@localhost>` authors and committers.
-- **Vault check after this report was written:** `python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`: exit 0, `RESULT: PASS`, 7/7; 42 vault notes (1,280,832 bytes); backup bytes 35,430,296; 213 public files scanned at the check right after this report was written, and 214 at the last re-run after another parallel round-8 report appeared (both include this report); 1,503 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/50/1. It rewrote `logs\phase2-vault-check.json`.
+- **Vault check after this report was written:** `python -B scripts/phase2_vault_check.py`, run from `the project root`: exit 0, `RESULT: PASS`, 7/7; 42 vault notes (1,280,832 bytes); backup bytes 35,430,296; 213 public files scanned at the check right after this report was written, and 214 at the last re-run after another parallel round-8 report appeared (both include this report); 1,503 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/50/1. It rewrote `logs\phase2-vault-check.json`.
 
 ## 7. What is still open
 

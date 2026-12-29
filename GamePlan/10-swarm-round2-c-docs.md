@@ -1,7 +1,7 @@
 # 10 — Swarm audit round 2, part C of 3: Docs, vault and start guide re-audit after fix pass 1
 
 Date: 2026-12-21. Read-only audit. No GPU, no model load, no service start or stop, no edit except this file.
-Rule used: `E:\Bubba\VaultTeaching.md` (hard rule for every doc).
+Rule used: `VaultTeaching.md` (hard rule for every doc).
 Sources read: `START.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `scripts/start_bubba.py`, `scripts/stop_bubba.py`, `scripts/bubba_paths.py`, `scripts/phase2_vault_check.py`, `config/paths.json`, `config/*.json`, `config/llama-swap.yaml`, `vault/` (41 notes), `GamePlan/` (all docs), `website/` (4 files), git state. All findings come from reading files.
 
 ## Verdict
@@ -18,7 +18,7 @@ NOT CLEAN. FAIL 8, WARN 7, NOTE 6. The fix pass 1 launcher, paths file and new n
 
 | Round 1 item | Status | What must change |
 | --- | --- | --- |
-| F1 Root `README.md` | **OPEN** | `E:\Bubba\README.md` does not exist. Root has only `START.md` and `VaultTeaching.md`. |
+| F1 Root `README.md` | **OPEN** | `README.md` does not exist. Root has only `START.md` and `VaultTeaching.md`. |
 | F2 Install and requirements note | **PARTLY CLOSED** | `START.md` exits (55 lines) with Python 3.11, tools and model list. Still missing: GPU/driver/hardware requirements, sizes and hashes, 2 model files, 6-step check, "not included" list. See F2 below. |
 | F3 LICENSE, NOTICE, model licences, changes statement, revenue cap | **OPEN** | No `LICENSE`, `NOTICE` or model licence file anywhere at root. Still no revenue-cap text or publish targets. See F5 below. |
 | F4 Ten stale "Part 3 open" lines + Benchmarks header | **OPEN** | None of the 12 lines changed. New edits added no fix. See F4 below. |
@@ -27,13 +27,13 @@ NOT CLEAN. FAIL 8, WARN 7, NOTE 6. The fix pass 1 launcher, paths file and new n
 
 ## FAIL items
 
-### F1. Root public README `E:\Bubba\README.md` still does not exist (round 1 F1, OPEN)
+### F1. Root public README `README.md` still does not exist (round 1 F1, OPEN)
 - **Where:** Root listing: `START.md`, `VaultTeaching.md` only. `START.md` is 55 lines but it is a setup guide, not the 6-section project README named by `GamePlan/00-END-GOAL.md:127` F3.
 - **Why it matters:** END GOAL F3 and the task name the root README as the public entry page. A fresh reader has no page that says what BubbaAI is, its licence and revenue cap, and links the vault notes.
-- **Exact edit:** Create `E:\Bubba\README.md`, 50–70 lines, 6 sections (what it is, what you need, install, run, check, stop), one idea per line, a link to `START.md` and to the vault notes, one plain sentence on the licence and one on the revenue cap. Then count lines and record it in the Phase 9 log.
+- **Exact edit:** Create `README.md`, 50–70 lines, 6 sections (what it is, what you need, install, run, check, stop), one idea per line, a link to `START.md` and to the vault notes, one plain sentence on the licence and one on the revenue cap. Then count lines and record it in the Phase 9 log.
 
 ### F2. `START.md` misses the machine requirements a fresh Windows PC needs; the install note is still incomplete (round 1 F2, PARTLY CLOSED)
-- **Where:** `START.md:5-13` ("What to install") lists Python 3.11+, tools and a browser only. It does not state: an **NVIDIA GPU** (RTX 3060 12 GB or close), an **NVIDIA CUDA driver** (the bundled `llama-server.exe` is the Windows CUDA 13.5 build; without a driver it cannot start), **Windows 10/11** (the `.cmd` files and `taskkill`/`tasklist` are Windows-only), **RAM** (32 GB, limit 19.2 GB) and **disk** (8 model files = 12.71 GB, plus logs/data). `START.md:14-27` lists 6 model bullets, not the 8 files in `models\`, and gives no sizes or hashes. No 6-step fresh-start check (END GOAL F3 steps 1–6) is written. No "what is not included" list (BaseResearch, backups, logs, the old `E:\bubba.rar`).
+- **Where:** `START.md:5-13` ("What to install") lists Python 3.11+, tools and a browser only. It does not state: an **NVIDIA GPU** (RTX 3060 12 GB or close), an **NVIDIA CUDA driver** (the bundled `llama-server.exe` is the Windows CUDA 13.5 build; without a driver it cannot start), **Windows 10/11** (the `.cmd` files and `taskkill`/`tasklist` are Windows-only), **RAM** (32 GB, limit 19.2 GB) and **disk** (8 model files = 12.71 GB, plus logs/data). `START.md:14-27` lists 6 model bullets, not the 8 files in `models\`, and gives no sizes or hashes. No 6-step fresh-start check (END GOAL F3 steps 1–6) is written. No "what is not included" list (BaseResearch, backups, logs, the old `the old archive file`).
 - **Why it matters:** A reader on a clean Windows machine without the NVIDIA driver follows `START.md` and `llama-swap` or `llama-server` fails at load. A reader cannot check they downloaded the right files.
 - **Exact edit:** In `START.md` §1 add: "Windows 10 or 11, an NVIDIA GPU with the NVIDIA driver installed, 32 GB RAM (19.2 GB limit), about 15 GB free disk". In §2 add sizes (total 12.71 GB) and the hash source (`logs/phase1-sha256-actual.txt`, `logs/phase2-extra-models-sha256.txt`), and move them into a public note in `vault\`. Add a short "Check it works" list with the 6 END GOAL F3 steps (start, `/health` on 8080, load `bubba-4b`, one chat, one memory recall, clean stop). Add a "Not included" line (models, `BaseResearch\`, `backups\`, `logs\`, `tmp\`, old archive).
 
@@ -69,7 +69,7 @@ NOT CLEAN. FAIL 8, WARN 7, NOTE 6. The fix pass 1 launcher, paths file and new n
 - **Exact edit:** Update lines 6–7 to the current state (audit 4 CLEAN; next is Phase 10 publishing close-out), line 19 to "rows exist in the vault note [[Benchmarks]]", and add rows for 06, 07, 08. Keep 69 lines or fewer (70 max).
 
 ### F7. Git repo is still the old project; no `.gitignore` on disk (round 1 F6, OPEN)
-- **Where:** `git -C E:\Bubba log -1` = `d93933b 2026-12-15` "Adopt optim.overlap_master_read after the F: SSD overlap pass". `git ls-files` = 411 old files. `git status` shows old vault files deleted and `BaseResearch/`, `GamePlan/`, `config/`, `scripts/`, `models/`, `backups/`, `logs/`, `tools/`, `vault/` untracked. `.gitignore` is not on disk (`git status` shows it as `D`). The new root `START.md` is the old tracked file (status `M`), not a new untracked file.
+- **Where:** `git -C the project root log -1` = `d93933b 2026-12-15` "Adopt optim.overlap_master_read after the F: SSD overlap pass". `git ls-files` = 411 old files. `git status` shows old vault files deleted and `BaseResearch/`, `GamePlan/`, `config/`, `scripts/`, `models/`, `backups/`, `logs/`, `tools/`, `vault/` untracked. `.gitignore` is not on disk (`git status` shows it as `D`). The new root `START.md` is the old tracked file (status `M`), not a new untracked file.
 - **Why it matters:** A Phase 10 push would carry old project history and old vault notes, and a plain `git add -A` would add 12.7 GB of models, logs, backups, tmp and `BaseResearch/` (which contains the personal name, F8).
 - **Exact edit:** Rebuild the repo for Phase 10: new `.git` (or orphan branch) plus a fresh `.gitignore` (`models/`, `tools/`, `backups/`, `logs/`, `tmp/`, `BaseResearch/`, `memory/*.db`, `graph/*.db`, `jspace/`, `website/data/`, `vault/.obsidian/`, `*.rar`, `config/phase*-snapshots/`). Commit only source, configs, docs, static website files and vault notes. Do this after F1–F5.
 
@@ -105,7 +105,7 @@ NOT CLEAN. FAIL 8, WARN 7, NOTE 6. The fix pass 1 launcher, paths file and new n
 - **Exact edit:** Change "60 Website" to "70 Tests and benchmarks" and add "Tests and benchmarks: `70 Tests and benchmarks\` ([[Benchmarks]])".
 
 ### W5. `Vault Rules - HARD.md` still carries private machine rules in the public vault (round 1 W2, open)
-- **Where:** `vault\90 Reference\Vault Rules - HARD.md:44-52` lists private folders to avoid (redacted here, see the private list), `E:\bubba.rar`, backup slot rules and "Do not edit `E:\Bubba\BaseResearch\` or `E:\Bubba\GamePlan\`".
+- **Where:** `vault\90 Reference\Vault Rules - HARD.md:44-52` lists private folders to avoid (redacted here, see the private list), `the old archive file`, backup slot rules and "Do not edit `BaseResearch\` or `GamePlan\`".
 - **Why it matters:** These are owner-machine facts in a public teaching note. They also repeat the private drive rule (F8).
 - **Exact edit:** Covered by F8 item (4): keep only the quoted rule and the plain-words table in the public note; keep the owner list in one private note.
 
@@ -126,7 +126,7 @@ NOT CLEAN. FAIL 8, WARN 7, NOTE 6. The fix pass 1 launcher, paths file and new n
 - **Fix:** None.
 
 ### N2. Paths, ports, names and numbers match between code and the new/edited notes
-- **Where:** `config\paths.json` has `root` plus the 11 keys `models`, `tools`, `data`, `memory`, `jspace`, `graph`, `logs`, `backups`, `vault`, `website`, `temp`; `scripts\bubba_paths.py` `DIR_KEYS` and `DEFAULTS` match exactly; `START.md:29` lists the same 11 keys. Errors are absent: grep for `E:\Bubba` / `E:/Bubba` in `scripts\` and `config\*.json` plus `config\llama-swap.yaml` finds only `config\paths.json:3`. Live `config\llama-swap.yaml` is 5,565 bytes with 0 `E:` occurrences, matching `Decision - Paths and Setup`. Backup file `backups\config-history\llama-swap-20261220-194442.yaml` exists. Ports match the code: memory 8084 with children 8085/8086, J-Space 8087, graph 8088, website 8089, llama-swap 8080; start order in `START.md:37-42` matches `SERVICES` and the llama-swap block in `scripts\start_bubba.py:26-31,100-113`. Tool paths `tools\llama.cpp\b13435\llama-server.exe` and `tools\llama-swap\v284\llama-swap.exe` exist (`START.md:9-11`, `start_bubba.py:63-64`, `bubba_paths`/generator `LLAMA_SWAP`). No third-party Python package is imported by the launcher, generator or 4 services (only standard library), so `START.md:8` "No extra Python packages are needed" is true. `Stop-Bubba.cmd` ports list matches the map. Website files: 4 files, no external URLs, no old drive-rule text.
+- **Where:** `config\paths.json` has `root` plus the 11 keys `models`, `tools`, `data`, `memory`, `jspace`, `graph`, `logs`, `backups`, `vault`, `website`, `temp`; `scripts\bubba_paths.py` `DIR_KEYS` and `DEFAULTS` match exactly; `START.md:29` lists the same 11 keys. Errors are absent: grep for `the project root` / `the project root` in `scripts\` and `config\*.json` plus `config\llama-swap.yaml` finds only `config\paths.json:3`. Live `config\llama-swap.yaml` is 5,565 bytes with 0 the project drive occurrences, matching `Decision - Paths and Setup`. Backup file `backups\config-history\llama-swap-20261220-194442.yaml` exists. Ports match the code: memory 8084 with children 8085/8086, J-Space 8087, graph 8088, website 8089, llama-swap 8080; start order in `START.md:37-42` matches `SERVICES` and the llama-swap block in `scripts\start_bubba.py:26-31,100-113`. Tool paths `tools\llama.cpp\b13435\llama-server.exe` and `tools\llama-swap\v284\llama-swap.exe` exist (`START.md:9-11`, `start_bubba.py:63-64`, `bubba_paths`/generator `LLAMA_SWAP`). No third-party Python package is imported by the launcher, generator or 4 services (only standard library), so `START.md:8` "No extra Python packages are needed" is true. `Stop-Bubba.cmd` ports list matches the map. Website files: 4 files, no external URLs, no old drive-rule text.
 - **Fix:** None.
 
 ### N3. `config\website.json:2` comment inconsistency
@@ -157,7 +157,7 @@ NOT CLEAN. FAIL 8, WARN 7, NOTE 6. The fix pass 1 launcher, paths file and new n
 
 ## Phase 10 / next fix pass checklist
 
-1. [ ] Write `E:\Bubba\README.md` (F1): 6 sections, 50–70 lines, licence + revenue cap, link to `START.md` and vault notes.
+1. [ ] Write `README.md` (F1): 6 sections, 50–70 lines, licence + revenue cap, link to `START.md` and vault notes.
 2. [ ] Finish `START.md` (F2, W1, W7): GPU + NVIDIA driver + Windows + RAM + disk, 8 model files with sizes/hashes, 6-step check, not-included list, folder save rule.
 3. [ ] Fix the root claim (F3): either state root = project folder in `START.md` and the Folders tab, or make launcher/generator use `INSTALL_ROOT` for `scripts\`, `config\`, `tools\`.
 4. [ ] Fix the 12 stale "Part 3 open" lines and the `Benchmarks.md:3` header (F4).

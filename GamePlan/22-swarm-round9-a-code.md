@@ -1,6 +1,6 @@
 # 22. Swarm audit round 9: code (2026-12-21)
 
-Read-only audit of `E:\Bubba` at HEAD `d228135` (fix pass 8 commits `568f88c` and `d228135`; fix pass 7 commits `8247856` and `aa82414`; tree clean except the untracked round-9 reports, no remote, nothing pushed). No GPU work, no model load, no stack start. The only project file written by this audit is this report. The only checks run were the read-only vault check and `llama-swap -validate`.
+Read-only audit of `the project root` at HEAD `d228135` (fix pass 8 commits `568f88c` and `d228135`; fix pass 7 commits `8247856` and `aa82414`; tree clean except the untracked round-9 reports, no remote, nothing pushed). No GPU work, no model load, no stack start. The only project file written by this audit is this report. The only checks run were the read-only vault check and `llama-swap -validate`.
 
 **Model and counts.** DeepSeek V4.1 Flash is my model. Any older model label in older reports is wrong, and this audit works on these numbers. Round-8 suite counts before pass 8 were guard 48, stop 28, smoke 35; after pass 8 guard is 49 (stop 28 and smoke 35 are unchanged). Older reports with 43/26/34 are round-7 history.
 
@@ -162,6 +162,6 @@ This audit did not run the nine suites. A parallel round-9 audit was running the
 
 **What I could not verify without a GPU, the live stack or the owner:** any real model load, llama-swap request, GPU or RAM budget and benchmark; real-embed memory edit/delete/search parity and recall (round-4 N7 and N8); live stack start and stop, launchers and crash/restart; live error paths and concurrency; the browser checks; the Ornith edge prompt; graph capacity; the owner decisions listed in section 7; and the locked-file over-cap J-Space path and the `SystemExit` config path above, which are shown from the code and not run here (the nine suites were run by the parallel round-9 audit, not by this one).
 
-**Final vault check after this report was written** (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): exit 0, `RESULT: PASS`, 7/7; 42 vault notes; 218 public files scanned (includes this report and both sibling round-9 reports present at that moment); 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden name hits; 0 drive-restriction hits; floors 40/190/1400 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
+**Final vault check after this report was written** (`python -B scripts/phase2_vault_check.py`, run from `the project root`): exit 0, `RESULT: PASS`, 7/7; 42 vault notes; 218 public files scanned (includes this report and both sibling round-9 reports present at that moment); 0 unresolved wikilinks; 1,519 log refs checked, 0 missing; 0 forbidden name hits; 0 drive-restriction hits; floors 40/190/1400 with a 10% drop limit. It rewrote `logs\phase2-vault-check.json`.
 
 The report is `GamePlan\22-swarm-round9-a-code.md`.

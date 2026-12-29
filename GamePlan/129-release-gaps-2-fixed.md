@@ -1,6 +1,6 @@
 # Pass 129: release gaps 2 fixed
 
-Date: 2026-12-28. Base HEAD: `5009ead87e06e977528d0f23681c69ca07d2a82c`. Pass edits are local only; nothing was pushed. Work used `E:` only; no file was written outside the project and its `E:` clone/temp folders. No model was loaded, no training ran and no GPU work was done. The pass pre-edit backup ran first and returned PASS (`logs/pass129-backup*`).
+Date: 2026-12-28. Base HEAD: `5009ead87e06e977528d0f23681c69ca07d2a82c`. Pass edits are local only; nothing was pushed. Work used the project drive only; no file was written outside the project and its the project drive clone/temp folders. No model was loaded, no training ran and no GPU work was done. The pass pre-edit backup ran first and returned PASS (`logs/pass129-backup*`).
 
 **Verdict: all pass 128 gaps are closed.** N1 to N5 and G11 are fixed and proved. G4 needed no code change: our own files have 0 vendor words, and the 52 unchanged third-party files under `tools/` keep 851 words because their licence requires keeping those files intact; the report and vault now say plainly that the scan covers our files and never claim zero everywhere.
 
@@ -88,7 +88,7 @@ Full repo logs are in `logs/pass129-suite-repo/` and `logs/pass129-suite-repo/su
 
 ## 3. Clean clone proof and counts
 
-Clone: `git clone -c core.autocrlf=true E:/Bubba E:/bubba-release-dryrun` with `TMP` and `TEMP` under `E:\Bubba\tmp`; the clone was deleted at the end. It contains no `logs/`, `backups/`, `training/`, `models/`, official benchmark data or `benchmarks/vendor`.
+Clone: `git clone -c core.autocrlf=true the project root <local clone folder>` with `TMP` and `TEMP` under `tmp`; the clone was deleted at the end. It contains no `logs/`, `backups/`, `training/`, `models/`, official benchmark data or `benchmarks/vendor`.
 
 | Suite (clone) | Clone result |
 | --- | --- |

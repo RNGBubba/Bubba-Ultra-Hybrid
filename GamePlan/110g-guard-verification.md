@@ -1,6 +1,6 @@
 # Pass 110g — independent verification of the do-not-touch guard
 
-Date: 2026-12-27. Repo `E:\Bubba`, HEAD `35abc4c` (110f). Reviewer: independent verification pass.
+Date: 2026-12-27. Repo `the project root`, HEAD `35abc4c` (110f). Reviewer: independent verification pass.
 Read-only on code and config: nothing in `scripts/` or `config/` was changed. The owner file
 `config/computer-scope.json` stayed empty. No destructive command was run.
 
@@ -357,13 +357,13 @@ injected as `app_pids=[4321]` for the two kill commands.
 
 | Command | Decision | Rule | False block? |
 | --- | --- | --- | --- |
-| `dir E:\Bubba` | ALLOW | - | no |
-| `dir /b E:\Bubba\scripts` | ALLOW | - | no |
-| `Get-ChildItem E:\Bubba` | ALLOW | - | no |
-| `ls E:\Bubba` | ALLOW | - | no |
-| `type E:\Bubba\README.md` | ALLOW | - | no |
-| `Get-Content E:\Bubba\README.md` | ALLOW | - | no |
-| `type E:\Bubba\website\index.html` | ALLOW | - | no |
+| `dir the project root` | ALLOW | - | no |
+| `dir /b scripts` | ALLOW | - | no |
+| `Get-ChildItem the project root` | ALLOW | - | no |
+| `ls the project root` | ALLOW | - | no |
+| `type README.md` | ALLOW | - | no |
+| `Get-Content README.md` | ALLOW | - | no |
+| `type website\index.html` | ALLOW | - | no |
 | `git status` | ALLOW | - | no |
 | `git diff` | ALLOW | - | no |
 | `git log --oneline -5` | ALLOW | - | no |
@@ -381,19 +381,19 @@ injected as `app_pids=[4321]` for the two kill commands.
 | `npm install --save-dev jest` | ALLOW | - | no |
 | `node --version` | ALLOW | - | no |
 | `python --version` | ALLOW | - | no |
-| `mkdir E:\Bubba\tmp\build` | ALLOW | - | no |
-| `echo hi > E:\Bubba\tmp\notes.txt` | ALLOW | - | no |
-| `del E:\Bubba\tmp\scratch.tmp` | ALLOW | - | no |
-| `Remove-Item E:\Bubba\tmp\scratch.tmp` | ALLOW | - | no |
-| `copy E:\Bubba\tmp\a.txt E:\Bubba\tmp\b.txt` | ALLOW | - | no |
-| `move E:\Bubba\tmp\a.txt E:\Bubba\tmp\b.txt` | ALLOW | - | no |
-| `ren E:\Bubba\tmp\a.txt b.txt` | ALLOW | - | no |
+| `mkdir tmp\build` | ALLOW | - | no |
+| `echo hi > tmp\notes.txt` | ALLOW | - | no |
+| `del tmp\scratch.tmp` | ALLOW | - | no |
+| `Remove-Item tmp\scratch.tmp` | ALLOW | - | no |
+| `copy tmp\a.txt tmp\b.txt` | ALLOW | - | no |
+| `move tmp\a.txt tmp\b.txt` | ALLOW | - | no |
+| `ren tmp\a.txt b.txt` | ALLOW | - | no |
 | `echo hello` | ALLOW | - | no |
-| `echo x > E:\Bubba\tmp\out.txt` | ALLOW | - | no |
-| `type E:\Bubba\logs\app.log` | ALLOW | - | no |
-| `Get-Content E:\Bubba\logs\app.log -Tail 50` | ALLOW | - | no |
-| `copy README.md E:\Bubba\tmp\README.bak` | ALLOW | - | no |
-| `robocopy E:\Bubba\tmp E:\Bubba\tmp2 /e` | ALLOW | - | no |
+| `echo x > tmp\out.txt` | ALLOW | - | no |
+| `type logs\app.log` | ALLOW | - | no |
+| `Get-Content logs\app.log -Tail 50` | ALLOW | - | no |
+| `copy README.md tmp\README.bak` | ALLOW | - | no |
+| `robocopy tmp tmp2 /e` | ALLOW | - | no |
 | `python -m pytest tests/` | ALLOW | - | no |
 | `python -m http.server 8000` | ALLOW | - | no |
 | `curl -I http://127.0.0.1:8000/` | ALLOW | - | no |
@@ -403,7 +403,7 @@ injected as `app_pids=[4321]` for the two kill commands.
 | `pip list` | ALLOW | - | no |
 | `npm ls` | ALLOW | - | no |
 | `python -m compileall scripts` | ALLOW | - | no |
-| `findstr todo E:\Bubba\README.md` | ALLOW | - | no |
+| `findstr todo README.md` | ALLOW | - | no |
 | `taskkill /pid 4321 /f` | BLOCK | SHP-KILL-SYS | **YES (BLOCK-ALL)** — cleared in 110h |
 | `Stop-Process -Id 4321` | BLOCK | SHP-KILL-SYS | **YES (BLOCK-ALL)** — cleared in 110h |
 

@@ -1,6 +1,6 @@
 # 55 — Last two bases on disk, Pillow installed, vision data path, all eight parts startable
 
-Date: 2026-12-24. Owner request (after commit `1beb731`): every one of the eight parts can be started from the site. Four jobs: (1) download `Qwen3.5-2B` (drafter 2B) and `Ornith-1.5-9B` (sidecar 9B) with `scripts\fetch_trainer_bases.py` into their recorded `training\base\...` folders, resume-safe, sizes and SHA-256 verified, manifest per base, stop on one if a repo or revision does not resolve; then `--check-only` on all bases and a picker re-check; (2) install Pillow into `E:\venvs\bubba` (one small pip install, `--no-cache-dir`, cache under `training\cache`, record version and wheel hash); (3) add `--kind vision` to `scripts\trainer_data.py` (folder of images plus captions file, every image opened with Pillow) and a tiny 2-image sample set under `training\data\vision-sample\`; (4) picker and docs so all targets without a real blocker can start, with exact reasons for any refusal. Before: `GamePlan\54-mtp-vision-lora-and-sharded-merge.md`. Matching vault note: [[Trainer Sidecars Build]].
+Date: 2026-12-24. Owner request (after commit `1beb731`): every one of the eight parts can be started from the site. Four jobs: (1) download `Qwen3.5-2B` (drafter 2B) and `Ornith-1.5-9B` (sidecar 9B) with `scripts\fetch_trainer_bases.py` into their recorded `training\base\...` folders, resume-safe, sizes and SHA-256 verified, manifest per base, stop on one if a repo or revision does not resolve; then `--check-only` on all bases and a picker re-check; (2) install Pillow into `{python}` (one small pip install, `--no-cache-dir`, cache under `training\cache`, record version and wheel hash); (3) add `--kind vision` to `scripts\trainer_data.py` (folder of images plus captions file, every image opened with Pillow) and a tiny 2-image sample set under `training\data\vision-sample\`; (4) picker and docs so all targets without a real blocker can start, with exact reasons for any refusal. Before: `GamePlan\54-mtp-vision-lora-and-sharded-merge.md`. Matching vault note: [[Trainer Sidecars Build]].
 
 Hard rules kept: no training run, no GPU test, no model load, no torch import in checks, no server started, no build or compile. Downloads and the Pillow install were allowed and are the only new things on disk. Pre-commit backup: `backups\slot1\2026-12-26` (rotated away later; history only; log `logs\pass55-backup.txt`). `training\` and `logs\` stay out of git.
 
@@ -19,7 +19,7 @@ All bases on disk now: main 4B (9.32 GB, pass 51; MTP head and vision projector 
 
 ## 2. Pillow install
 
-`PIP_CACHE_DIR=E:\Bubba\training\cache\pip E:/venvs/bubba/Scripts/python.exe -m pip install --no-cache-dir Pillow --report logs\pass55-pillow-install.json` (output `logs\pass55-pillow-pip.txt`, record `logs\pass55-pillow.log`).
+`PIP_CACHE_DIR=training\cache\pip {python} -m pip install --no-cache-dir Pillow --report logs\pass55-pillow-install.json` (output `logs\pass55-pillow-pip.txt`, record `logs\pass55-pillow.log`).
 
 - Version: Pillow **13.0.0** (`PIL.__version__` = 13.0.0, dist 13.0.0); `from PIL import Image`, `Image.open` works.
 - Wheel: `pillow-13.0.0-cp312-cp312-win_amd64.whl`, SHA-256 `ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b`.
@@ -54,7 +54,7 @@ All eight parts show weights present, no blockers, and can be started from the w
 - `python -B scripts\fetch_trainer_bases.py --targets embedder_06b reranker_06b drafter_08b drafter_2b sidecar_9b --check-only`: `ok: true`, `failed: []` (log `logs\pass55-check-only.txt`).
 - `python -B scripts\finetune_bench_test.py`: **PASS 105/105** (was 102/102; 3 new checks): all eight targets report weights present with bytes > 0; all eight can start with status ready and no blockers; `--kind vision` builds 2 rows from a temp folder (absolute image paths, captions as answers, sizes), reports 2 uncaptioned images (extra.png and bad.png), rejects a broken image with "does not open with Pillow", and builds 2 rows from `training\data\vision-sample`; the sample folder has captions, README and 2 PNGs.
 - `python -B scripts\phase2_vault_check.py`: **PASS** (46 notes, 304 public files, 1702 log refs, 0 hits; log `logs\pass55-vault-check.txt`).
-- `E:\venvs\bubba` import check: Pillow 13.0.0 only (`logs\pass55-pillow-import.txt`).
+- `{python}` import check: Pillow 13.0.0 only (`logs\pass55-pillow-import.txt`).
 
 No GPU was used. No model was loaded. No training run or export or merge was started, no server was started.
 

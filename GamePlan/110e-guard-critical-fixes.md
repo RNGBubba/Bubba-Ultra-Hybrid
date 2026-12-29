@@ -1,6 +1,6 @@
 # Pass 110e — close critical and high do-not-touch guard bypasses
 
-Date: 2026-12-27. Repo `E:\Bubba`. Backup before edits:
+Date: 2026-12-27. Repo `the project root`. Backup before edits:
 `backups/slot1/2026-12-27/pass110e/` (backup rotated out in pass 127).
 
 This pass fixes the critical and high FAILs from

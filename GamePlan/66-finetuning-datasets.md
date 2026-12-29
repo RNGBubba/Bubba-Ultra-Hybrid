@@ -34,7 +34,7 @@ Notes per set:
 - **commitpackft-python**: real GitHub commit edits in Python. Each row has the commit message and the old and new file contents. The raw Python file has 56,025 rows, with 1,317 duplicate edits on the whole file; the converter skips duplicates and rows over `--max-chars` (default 12,000). The first 4,000 clean rows are used.
 - **xlam-tool-calling**: query plus tools list plus assistant tool call. 60,000 rows, all have a query, a tools list and at least one call; the first 5,000 clean rows are used (10 duplicates skipped). The Salesforce page is gated and returned HTTP 401 without a login; the public mirror has the same revision hash and CC-BY-4.0 licence.
 - **memory-notes-sft**: explicit facts recall. The user message holds dated memory notes (ids, dates, subjects), the system prompt says to use only the notes, and the assistant reasons and ends with `Answer: ...`. The card says the data is synthetic (invented people and chats), with no real user data, 0 exact duplicates and no overlap with LongMemEval or LoCoMo. Row sources include single-hop, temporal, multi-hop, inference, knowledge update, preference and unanswerable cases. The raw train split is 20,432 rows; the first 3,000 clean rows are used.
-- **s1k-reasoning**: 1,000 hard math and science questions with a short verifiable final answer, the DeepSeek R1 reasoning trace and the attempt. The parquet file is kept and its 1,000 rows were extracted to `raw\rows.jsonl` with pyarrow from `E:\venvs\bubba` (no torch); all 1,000 rows are converted.
+- **s1k-reasoning**: 1,000 hard math and science questions with a short verifiable final answer, the DeepSeek R1 reasoning trace and the attempt. The parquet file is kept and its 1,000 rows were extracted to `raw\rows.jsonl` with pyarrow from `{python}` (no torch); all 1,000 rows are converted.
 - **agent-trajectories**: 403 real agent turns from one developer's Windows workspace, each a chat with assistant tool calls (`shell_command`, `apply_patch`, `update_plan` and others) and tool results, including 4.7% failed calls and recoveries. The held-out test split was not downloaded. Some rows are long; at `--max-seq 2048` they will be cut to the first 2,048 tokens.
 - **subagent-pairs**: 284 real parent-to-sub-agent briefs and the sub-agent final reports from the same sessions. The test split (30 pairs) was not downloaded. Smallest set in the pass.
 
@@ -74,10 +74,10 @@ Every downloaded `train.jsonl` was checked for exact duplicate text and empty te
 
 All six sets are text rows for `main_4b`, `mtp_4b` and `sidecar_9b`. They do not fit `embedder_06b` or `reranker_06b` (need triples), `drafter_08b` or `drafter_2b` (need router labels), or `vision_4b` (needs image rows).
 
-Converted `train.jsonl` paths are relative to `E:\Bubba\training\data\<folder>\`. For the 07 Fine-tuner, pick the `train.jsonl` file in the dataset box and the part **Main model (Bubba 4B)**; the site fills the settings. For a direct command line, the main 4B command pattern is:
+Converted `train.jsonl` paths are relative to `training\data\<folder>\`. For the 07 Fine-tuner, pick the `train.jsonl` file in the dataset box and the part **Main model (Bubba 4B)**; the site fills the settings. For a direct command line, the main 4B command pattern is:
 
 ```
-E:/venvs/bubba/Scripts/python.exe -B E:/Bubba/scripts/bubba_trainer.py --base E:/Bubba/training/base/Qwen3.5-4B --dataset E:/Bubba/training/data/<folder>/train.jsonl --context 4096 --max-seq 2048 --rank 16 --lr 0.0002 --batch 1 --grad-accum 8 --steps <N> --step 0 --checkpoint-every 20 --checkpoint-dir E:/Bubba/training/runs/<folder>/checkpoints --run-dir E:/Bubba/training/runs/<folder> --ram-pct 60 --method qlora --site-model none
+{python} -B scripts/bubba_trainer.py --base training/base/Qwen3.5-4B --dataset training/data/<folder>/train.jsonl --context 4096 --max-seq 2048 --rank 16 --lr 0.0002 --batch 1 --grad-accum 8 --steps <N> --step 0 --checkpoint-every 20 --checkpoint-dir training/runs/<folder>/checkpoints --run-dir training/runs/<folder> --ram-pct 60 --method qlora --site-model none
 ```
 
 Start with a 2-step smoke run on the same dataset before any longer run.

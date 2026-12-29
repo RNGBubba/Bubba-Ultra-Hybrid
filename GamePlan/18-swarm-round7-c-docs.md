@@ -1,6 +1,6 @@
 # 18 - Swarm audit round 7, part C: Docs, vault, package and publishing
 
-Date: 2026-12-21. Read-only audit of `E:\Bubba`. New files written: this file only, plus the vault-check log `logs/phase2-vault-check.json` (rewritten by the required vault check; gitignored). No commit, no push, no GPU work, no model load, no stack start, no port opened.
+Date: 2026-12-21. Read-only audit of `the project root`. New files written: this file only, plus the vault-check log `logs/phase2-vault-check.json` (rewritten by the required vault check; gitignored). No commit, no push, no GPU work, no model load, no stack start, no port opened.
 
 Audited: fix pass 6 (`GamePlan/17-fix-pass6.md`), which answered `GamePlan/16-swarm-round6-c-docs.md` (round 6 docs: 2 FAIL / 3 WARN / 4 NOTE). Git at start: branch `main`, HEAD `a1068a4b2606782258066ca63d1ce3749891c778` ("Record the fix pass 6 commit hash in the report and Phase 9 log"), pass commit `18479bacc7d3c463c5b616c12ba67992b6344436`, earlier `75749196e4f75d509764c0d3d3c5715f460a601f`; author and committer `MrBubba <mrbubba@localhost>`; no remote, nothing pushed; tree clean. No partial `18-swarm-round7-c-docs.md` existed at start.
 
@@ -88,7 +88,7 @@ Audited: fix pass 6 (`GamePlan/17-fix-pass6.md`), which answered `GamePlan/16-sw
 | 6 | Publish target | No remote (`git remote -v` empty), no destination or handles chosen. | **Yes** for publishing; no for local work. |
 | 7 | Fresh-start F2 / F3 proof | `GamePlan/00-END-GOAL.md:125` F2 `[ ]`, `:127` F3 `[ ]`; no fresh-start proof log (`logs/*fresh*` none). F2 needs decisions 2, 3 and 4; F3 needs the real 6-step run on a clean copy. | **Yes** for finish and publish sign-off. |
 
-Do not block publishing: the WARNs and NOTEs in section 2, old `E:` paths in historical notes (reader note at `Start Here.md:7`), and live-stack-only checks in section 5.
+Do not block publishing: the WARNs and NOTEs in section 2, old the project drive paths in historical notes (reader note at `Start Here.md:7`), and live-stack-only checks in section 5.
 
 ## 4. Checks that passed (counts and sources compared)
 
@@ -124,6 +124,6 @@ Do not block publishing: the WARNs and NOTEs in section 2, old `E:` paths in his
 
 ---
 
-Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): RESULT: PASS, exit 0, 7/7; 42 vault notes (1,268,014 bytes); 208 public files scanned; log refs checked: 1485 missing: 0; unresolved wikilinks: 0; forbidden personal name hits: 0; drive-letter restriction hits: 0; floors 20/50/1. It rewrote `logs/phase2-vault-check.json`.
+Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`): RESULT: PASS, exit 0, 7/7; 42 vault notes (1,268,014 bytes); 208 public files scanned; log refs checked: 1485 missing: 0; unresolved wikilinks: 0; forbidden personal name hits: 0; drive-letter restriction hits: 0; floors 20/50/1. It rewrote `logs/phase2-vault-check.json`.
 
 Files written by this audit: `GamePlan/18-swarm-round7-c-docs.md` (this report) and `logs/phase2-vault-check.json` (rewritten by the required check; gitignored). No commit, no push. No other project file changed, and no past report was edited.

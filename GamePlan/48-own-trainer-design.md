@@ -7,12 +7,12 @@ Date: 2026-12-24. Owner request: "we might need to make our own trainer for the 
 | Question | Answer |
 | --- | --- |
 | Can a trainer fine-tune a GGUF file in place? | No, not with a standard trainer and not in place. GGUF is an inference format. Transformers can load a GGUF but expands it to 32-bit floats, so it is not trained as a GGUF and is far too big for this card. Unsloth added a packed-GGUF LoRA path in 2026 (keeps the GGUF frozen, trains a LoRA adapter through Triton kernels), and Unsloth Desktop is already installed on E:, but that is Unsloth's stack, not our own trainer. Our own trainer needs the Hugging Face safetensors base. |
-| What base weights do we have here? | Only the GGUF files in `models\`. `Qwen3.5-4B-Q4_K_M.gguf` is 3,032,091,584 bytes. No Qwen3.5-4B safetensors exist on E: or F:, and `E:\BubbaAIv2` does not exist on this PC. |
+| What base weights do we have here? | Only the GGUF files in `models\`. `Qwen3.5-4B-Q4_K_M.gguf` is 3,032,091,584 bytes. No Qwen3.5-4B safetensors exist on E: or F:, and `<local BubbaAIv2 folder>` does not exist on this PC. |
 | Recommended method for the RTX 3060 12 GB | QLoRA: 4-bit NF4 base with double quantization, bf16 compute, LoRA rank 16 on 12 target modules, gradient checkpointing, batch 1 x gradient accumulation 8, AdamW fp32, sequence 2048 first then 4096, bf16 LoRA only as an optional short-context mode. |
-| Windows and Python 3.15 | Python 3.15 works on paper (torch 2.16 has cp315 Windows CUDA wheels, bitsandbytes 0.51.0 has a Windows wheel, triton-windows 3.9 lists 3.15), but the packages are new and bitsandbytes lists Windows 11, not Windows 10. The safer fallback already exists: `E:\venvs\bubba` (Python 3.12.10) already has torch 2.11.0+cu128, transformers 5.27.1, safetensors, pyarrow, tokenizers and numpy; it only needs `peft` and `bitsandbytes`. |
+| Windows and Python 3.15 | Python 3.15 works on paper (torch 2.16 has cp315 Windows CUDA wheels, bitsandbytes 0.51.0 has a Windows wheel, triton-windows 3.9 lists 3.15), but the packages are new and bitsandbytes lists Windows 11, not Windows 10. The safer fallback already exists: `{python}` (Python 3.12.10) already has torch 2.11.0+cu128, transformers 5.27.1, safetensors, pyarrow, tokenizers and numpy; it only needs `peft` and `bitsandbytes`. |
 | Checkpoint to chat model | Merge the adapter into the bf16 base on CPU (PEFT `merge_and_unload`), convert with llama.cpp `convert_hf_to_gguf.py` (`--no-mtp`, `--mtp`, `--mmproj` as separate files), quantize with `llama-quantize.exe` to Q4_K_M, copy to `models\`, add a model entry in `scripts\phase3_slot_config.py` and `config\website.json`, regenerate `config\llama-swap.yaml`. |
 | Pause and stop | The trainer must poll `{run_dir}\control.json` at each step, save a checkpoint, and exit. The current worker calls `proc.terminate()` at once (on Windows that is a hard kill), so `scripts\finetune_worker.py` needs a short grace wait in `run_local` before it terminates; without that change only the interval checkpoints protect the run. |
-| Main blocker to check first | Install `peft` and `bitsandbytes` in `E:\venvs\bubba` and run one QLoRA step on the 3060 under 12 GB on this Windows 10 PC. Official bitsandbytes support starts at Windows 11. |
+| Main blocker to check first | Install `peft` and `bitsandbytes` in `{python}` and run one QLoRA step on the 3060 under 12 GB on this Windows 10 PC. Official bitsandbytes support starts at Windows 11. |
 | Rough download | 9.4 GB with the existing Python 3.12 venv (Qwen3.5-4B base 9.32 GB + `bitsandbytes` 44 MB + `peft`); about 12 GB if a fresh Python 3.15 stack is installed (adds the CUDA torch wheel and its NVIDIA runtime packages). |
 
 ## What the fine-tuner already gives the trainer
@@ -41,15 +41,15 @@ Facts:
 What this PC has (checked 2026-12-24):
 
 - `models\`: `Qwen3.5-4B-Q4_K_M.gguf` (3,032,091,584 B), `mmproj-Qwen3.5-4B-Q8_0.gguf` (366,894,560 B), `mtp-Qwen3.5-4B-Q4_0.gguf` (436,417,984 B), `Qwen3.5-2B-Q4_K_M.gguf`, `Qwen3.5-0.8B-Q4_K_M.gguf`, `Ornith-1.5-9B-Q4_K_M.gguf`, `Qwen3-Embedding-0.6B-Q8_0.gguf`, `qwen3-reranker-0.6b-q8_0.gguf`. All GGUF.
-- `E:\BubbaAIv2` does not exist on this PC. A search for `*.safetensors` under `E:\Bubba` and `E:\BubbaAIv2` found none. A search of E: to depth 6 found only a 41-shard donor checkpoint under `E:\donors\cache\nex\` (not Qwen3.5-4B).
+- `<local BubbaAIv2 folder>` does not exist on this PC. A search for `*.safetensors` under `the project root` and `<local BubbaAIv2 folder>` found none. A search of the local drives to depth 6 found only a 41-shard donor checkpoint under `<local donor cache folder>` (not Qwen3.5-4B).
 - System Python 3.15.2: no `torch`, `transformers`, `peft`, `datasets`, `numpy`, `accelerate`, `safetensors`, `gguf`, `sentencepiece`, `bitsandbytes`, `triton` or `huggingface_hub` (importlib check).
-- `E:\venvs\bubba` (Python 3.12.10): `torch` 2.11.0+cu128, `transformers` 5.27.1, `safetensors` 0.8.0, `tokenizers` 0.23.3, `pyarrow` 26.0.1, `numpy` 2.5.5, `huggingface_hub` 2.7.0. No `peft`, `datasets`, `bitsandbytes`, `triton`, `accelerate`, `unsloth`, `trl`, `gguf`.
-- `E:\Unsloth Desktop app\Unsloth\studio` exists (Unsloth Desktop, with `bin\unsloth.exe` and bundled venvs); the old `E:\bubba-1_785b-256k-non-moe_qlora_TinyStories_2026-12-07-02-12-26.yaml` is a QLoRA training config from earlier work. Nothing was run.
+- `{python}` (Python 3.12.10): `torch` 2.11.0+cu128, `transformers` 5.27.1, `safetensors` 0.8.0, `tokenizers` 0.23.3, `pyarrow` 26.0.1, `numpy` 2.5.5, `huggingface_hub` 2.7.0. No `peft`, `datasets`, `bitsandbytes`, `triton`, `accelerate`, `unsloth`, `trl`, `gguf`.
+- `<local app folder>` exists (Unsloth Desktop, with `bin\unsloth.exe` and bundled venvs); the old `<local training config file>` is a QLoRA training config from earlier work. Nothing was run.
 - GPU: NVIDIA GeForce RTX 3060, 12288 MiB, driver 621.40. System RAM 31.94 GB. Free space: E: 1.6 TB, F: 182 GB. Machine OS: Windows 10.
 
 The base model on Hugging Face is `Qwen/Qwen3.5-4B` (instruction-tuned, the same family as the GGUF we serve; Apache-2.0, fine-tuned from `Qwen/Qwen3.5-4B-Base`). Its files: `model.safetensors-00001-of-00002.safetensors` 5,329,398,688 B and `model.safetensors-00002-of-00002.safetensors` 3,990,429,408 B, total **9,319,828,096 B (9.32 GB)**, BF16, 4,659,865,248 parameters; `Qwen/Qwen3.5-4B-Base` has the same two sizes ([Qwen3.5-4B API](https://huggingface.co/api/models/Qwen/Qwen3.5-4B?blobs=true), [Qwen3.5-4B-Base](https://huggingface.co/Qwen/Qwen3.5-4B-Base)). The model is a vision-language wrapper (`Qwen3_5ForConditionalGeneration`, 3 Gated DeltaNet layers per 1 full-attention layer); for text-only training load the text-only head `Qwen3_5ForCausalLM`, or the vision tower sits in VRAM for nothing (measured tutorial, and [Transformers Qwen3.5 docs](https://huggingface.co/docs/transformers/main/model_doc/qwen3_5)).
 
-Answer: not in place, and not from the GGUF with our own trainer. Download the Qwen3.5-4B safetensors base (9.32 GB) once into `E:\Bubba\training\base\Qwen3.5-4B`. If the owner accepts Unsloth's stack, Unsloth Desktop's packed-GGUF LoRA path could train from the existing Q4_K_M file (its docs show Qwen3.5-4B Q4_K_M peak 9.29 GB unoptimized and 4.36 GB with packed weights on an A100); that is a separate route to test later, not part of this design.
+Answer: not in place, and not from the GGUF with our own trainer. Download the Qwen3.5-4B safetensors base (9.32 GB) once into `training\base\Qwen3.5-4B`. If the owner accepts Unsloth's stack, Unsloth Desktop's packed-GGUF LoRA path could train from the existing Q4_K_M file (its docs show Qwen3.5-4B Q4_K_M peak 9.29 GB unoptimized and 4.36 GB with packed weights on an A100); that is a separate route to test later, not part of this design.
 
 ## 2. Which method fits 12 GB for a 4B model
 
@@ -88,19 +88,19 @@ Facts found (December 2026):
 | unsloth | Windows 10/11 supported without WSL, but requires Python 3.11 up to (not including) 3.14, plus triton and bitsandbytes. Cannot run on system Python 3.15. | [Unsloth requirements](https://unsloth.ai/docs/get-started/fine-tuning-for-beginners/unsloth-requirements) |
 | causal-conv1d / fla | Optional fast kernels for the Gated DeltaNet layers; without them Transformers falls back to slower, more memory-hungry PyTorch ops. The measured 12 GB run deliberately skipped them. | [Transformers Qwen3.5 docs](https://huggingface.co/docs/transformers/main/model_doc/qwen3_5) |
 
-Decision: **do not build on system Python 3.15.** The website keeps running on system Python 3.15 (standard library only). The trainer runs in a separate virtual environment on the same machine, and `local_trainer_command` names that interpreter. Use the existing `E:\venvs\bubba` (Python 3.12.10, already has torch 2.11.0+cu128 and transformers 5.27.1). Add only `peft` (0.22.0) and `bitsandbytes` (0.51.0). If a cleaner pinned stack is wanted, the measured tutorial stack is torch 2.13.0+cu130, transformers 5.19.0, peft 0.21.2, bitsandbytes 0.50.2; the installed newer versions are in the same line. Fallback order if bitsandbytes fails on Windows 10: (1) bf16 LoRA at sequence 512 to 1024 (no bitsandbytes), (2) a fresh Python 3.12 venv with pinned versions from the measured run, (3) Unsloth Desktop's packed-GGUF path on its own environment, (4) Linux or WSL is not an option here (WSL is broken on this PC).
+Decision: **do not build on system Python 3.15.** The website keeps running on system Python 3.15 (standard library only). The trainer runs in a separate virtual environment on the same machine, and `local_trainer_command` names that interpreter. Use the existing `{python}` (Python 3.12.10, already has torch 2.11.0+cu128 and transformers 5.27.1). Add only `peft` (0.22.0) and `bitsandbytes` (0.51.0). If a cleaner pinned stack is wanted, the measured tutorial stack is torch 2.13.0+cu130, transformers 5.19.0, peft 0.21.2, bitsandbytes 0.50.2; the installed newer versions are in the same line. Fallback order if bitsandbytes fails on Windows 10: (1) bf16 LoRA at sequence 512 to 1024 (no bitsandbytes), (2) a fresh Python 3.12 venv with pinned versions from the measured run, (3) Unsloth Desktop's packed-GGUF path on its own environment, (4) Linux or WSL is not an option here (WSL is broken on this PC).
 
 Do not install `datasets`, `accelerate` or `trl`: the trainer can read the site's dataset with the site's own `load_dataset_text()` (import from `scripts\finetune_service.py`) and run a plain PyTorch loop. That removes three dependencies that would need cp315 wheels or add API churn.
 
-Cache locations: all caches go on E: or F:, under `E:\Bubba\training\cache\` (or the chosen output drive). Set these before any `pip` or `hf` call:
+Cache locations: all caches go on E: or F:, under `training\cache\` (or the chosen output drive). Set these before any `pip` or `hf` call:
 
 ```
-set HF_HOME=E:\Bubba\training\cache\hf
-set HF_HUB_CACHE=E:\Bubba\training\cache\hf\hub
-set PIP_CACHE_DIR=E:\Bubba\training\cache\pip
-set TORCH_HOME=E:\Bubba\training\cache\torch
-set TRITON_CACHE_DIR=E:\Bubba\training\cache\triton
-set XDG_CACHE_HOME=E:\Bubba\training\cache\xdg
+set HF_HOME=training\cache\hf
+set HF_HUB_CACHE=training\cache\hf\hub
+set PIP_CACHE_DIR=training\cache\pip
+set TORCH_HOME=training\cache\torch
+set TRITON_CACHE_DIR=training\cache\triton
+set XDG_CACHE_HOME=training\cache\xdg
 ```
 
 The trainer sets the same variables inside the process before importing torch or transformers, so the website worker does not rely on shell settings.
@@ -109,14 +109,14 @@ The trainer sets the same variables inside the process before importing torch or
 
 Tools: PEFT for merge, llama.cpp Python converters, `tools\llama.cpp\b13435\llama-quantize.exe` for quantization, then the project generator for the model list.
 
-1. **Merge the adapter into the bf16 base (not the 4-bit one).** Load `E:\Bubba\training\base\Qwen3.5-4B` with `Qwen3_5ForCausalLM.from_pretrained(..., dtype=torch.bfloat16, device_map="cpu")`, attach the adapter with `PeftModel.from_pretrained`, then `merged = model.merge_and_unload(safe_merge=True)`, save with `save_pretrained` to `E:\Bubba\training\merged\<name>`, and save the tokenizer. Memory: about 9.3 GB for the base plus 9.3 GB for the merged copy on 32 GB RAM. Merging into a 4-bit or 8-bit base adds rounding error; do not do it ([merge and convert notes](https://hubdatai.com/posts/convert-a-fine-tuned-hugging-face-model-to-gguf-merge-lora-quantize-and-check-quality)). A faster, smaller alternative is `convert_lora_to_gguf.py --base <base> --outtype f16 --outfile adapter.gguf <adapter>` and `llama-server --lora adapter.gguf`, which keeps the base GGUF untouched (42 to 85 MB adapter); but the current llama-swap generator has no `--lora` option, so the merged route is the one for the website.
+1. **Merge the adapter into the bf16 base (not the 4-bit one).** Load `training\base\Qwen3.5-4B` with `Qwen3_5ForCausalLM.from_pretrained(..., dtype=torch.bfloat16, device_map="cpu")`, attach the adapter with `PeftModel.from_pretrained`, then `merged = model.merge_and_unload(safe_merge=True)`, save with `save_pretrained` to `training\merged\<name>`, and save the tokenizer. Memory: about 9.3 GB for the base plus 9.3 GB for the merged copy on 32 GB RAM. Merging into a 4-bit or 8-bit base adds rounding error; do not do it ([merge and convert notes](https://hubdatai.com/posts/convert-a-fine-tuned-hugging-face-model-to-gguf-merge-lora-quantize-and-check-quality)). A faster, smaller alternative is `convert_lora_to_gguf.py --base <base> --outtype f16 --outfile adapter.gguf <adapter>` and `llama-server --lora adapter.gguf`, which keeps the base GGUF untouched (42 to 85 MB adapter); but the current llama-swap generator has no `--lora` option, so the merged route is the one for the website.
 
-2. **Convert to GGUF in 16-bit.** The project's `tools\llama.cpp\b13435` holds release binaries only (no `convert_hf_to_gguf.py`). Copy the converter scripts for the matching llama.cpp tag (b13435) from the llama.cpp repository into `E:\Bubba\training\llama.cpp\`, with the `gguf-py` package on the path. The converter needs Python with torch, numpy, safetensors, transformers and gguf; the 3.12 venv has the first four. Commands for Qwen3.5 follow the official ggml-org conversion script ([ggml-org convert.sh](https://github.com/ggml-org/convert/blob/master/models/qwen3.5-4b/convert.sh)):
+2. **Convert to GGUF in 16-bit.** The project's `tools\llama.cpp\b13435` holds release binaries only (no `convert_hf_to_gguf.py`). Copy the converter scripts for the matching llama.cpp tag (b13435) from the llama.cpp repository into `training\llama.cpp\`, with the `gguf-py` package on the path. The converter needs Python with torch, numpy, safetensors, transformers and gguf; the 3.12 venv has the first four. Commands for Qwen3.5 follow the official ggml-org conversion script ([ggml-org convert.sh](https://github.com/ggml-org/convert/blob/master/models/qwen3.5-4b/convert.sh)):
 
 ```
-python convert_hf_to_gguf.py E:\Bubba\training\merged\<name> --outtype bf16 --outfile E:\Bubba\training\gguf\<name>-BF16.gguf --no-mtp
-python convert_hf_to_gguf.py E:\Bubba\training\merged\<name> --outtype bf16 --outfile E:\Bubba\training\gguf\mmproj-<name>-BF16.gguf --mmproj
-python convert_hf_to_gguf.py E:\Bubba\training\merged\<name> --outtype bf16 --outfile E:\Bubba\training\gguf\mtp-<name>-BF16.gguf --mtp
+python convert_hf_to_gguf.py training\merged\<name> --outtype bf16 --outfile training\gguf\<name>-BF16.gguf --no-mtp
+python convert_hf_to_gguf.py training\merged\<name> --outtype bf16 --outfile training\gguf\mmproj-<name>-BF16.gguf --mmproj
+python convert_hf_to_gguf.py training\merged\<name> --outtype bf16 --outfile training\gguf\mtp-<name>-BF16.gguf --mtp
 ```
 
    Limits: the converter is version-bound to the llama.cpp build; a wrong converter version gives missing or unknown tensors. Converting 9.3 GB of bf16 weights runs on CPU in about 10 to 20 minutes and needs about 9.4 GB for the BF16 GGUF. `--outtype bf16` keeps the source precision; do not use f16 on a bf16 base.
@@ -124,7 +124,7 @@ python convert_hf_to_gguf.py E:\Bubba\training\merged\<name> --outtype bf16 --ou
 3. **Quantize with `llama-quantize.exe`.** Input must be a mostly 16-bit GGUF; a quantized file cannot be re-quantized. `llama-quantize` writes Q4_K_M at about 4.85 bits per weight; the published Q4_K_M for this model is 3.03 GB, the same size as our current `Qwen3.5-4B-Q4_K_M.gguf` ([llama.cpp quantize README](https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md)).
 
 ```
-tools\llama.cpp\b13435\llama-quantize.exe E:\Bubba\training\gguf\<name>-BF16.gguf E:\Bubba\training\gguf\<name>-Q4_K_M.gguf Q4_K_M
+tools\llama.cpp\b13435\llama-quantize.exe training\gguf\<name>-BF16.gguf training\gguf\<name>-Q4_K_M.gguf Q4_K_M
 ```
 
    The ggml-org script keeps sensitive tensors at q8_0 with `--pure --tensor-type ^output.weight=q8_0 --tensor-type attn_=q8_0 --tensor-type ssm_=q8_0`; match the flags used for the current served file so the new model behaves like the old one. Optional: `llama-imatrix.exe` with calibration text first for a better quant; `--imatrix` then. Quantizing 9.4 GB to 3 GB takes about 5 to 15 minutes on CPU. Quantize the MTP head separately (Q4_0) and the mmproj to Q8_0, or keep the existing MTP and mmproj files only if the text fine-tune did not change them (reconvert all three to be safe).
@@ -132,7 +132,7 @@ tools\llama.cpp\b13435\llama-quantize.exe E:\Bubba\training\gguf\<name>-BF16.ggu
 4. **Test the file before the site sees it.** `llama-cli.exe -m <name>-Q4_K_M.gguf -p "..."`: check the model loads on the 3060, answers in the tuned style, and does not break the chat template. `llama-bench.exe` gives a speed row to compare with the base.
 
 5. **Update the model list.**
-   - Copy the quantized files into `E:\Bubba\models\` with a new name (for example `Bubba-4B-FT-<tag>-Q4_K_M.gguf`, `mtp-Bubba-4B-FT-<tag>-Q4_0.gguf`, `mmproj-Bubba-4B-FT-<tag>-Q8_0.gguf`); never overwrite the base model.
+   - Copy the quantized files into `models\` with a new name (for example `Bubba-4B-FT-<tag>-Q4_K_M.gguf`, `mtp-Bubba-4B-FT-<tag>-Q4_0.gguf`, `mmproj-Bubba-4B-FT-<tag>-Q8_0.gguf`); never overwrite the base model.
    - `scripts\phase3_slot_config.py` hard-codes the model IDs (`bubba-4b`, `bubba-4b-256k`, `bubba-4b-coding`, `bubba-slot`, `bubba-slot-256k`, plus the two Ornith entries) and the model table (`load_drafter`, `MODEL_4B = bp.MODELS / bp.MODEL_4B_FILENAME`). Add a `bubba-4b-ft` YAML model block in `render()` that points at the new GGUF and can reuse the `sg.PORTS["model_4b"]` port like the other 4B variants, or add a proper entry if it needs its own port. Add the new ID to `valid_models` in `main()`.
    - Add the new ID to `chat_models` in `config\website.json` (the generator rejects unknown IDs).
    - Run `python -B scripts\phase3_slot_config.py` -> expects `config is valid: 7 model(s), 0 peer(s)` (becomes 8 with the new entry); it writes `config\llama-swap.yaml` after validating. Start llama-swap and check `/v1/models`.
@@ -164,9 +164,9 @@ Ordered; sizes are downloads, times are estimates except where marked measured.
 
 | Step | What | Size / time | Risk to watch |
 | --- | --- | --- | --- |
-| 1 | Prepare folders and caches on E: (`E:\Bubba\training\{base,merged,gguf,cache,llama.cpp}`), set the cache variables. | 0 B | Caches must stay on E:/F:; check with a pip download dry run. |
-| 2 | In `E:\venvs\bubba`: `pip install peft==0.22.0 bitsandbytes==0.51.0` (no other package). Check `import peft, bitsandbytes; torch.cuda.is_available()`. | 45 MB | bitsandbytes on Windows 10 is not in the official support table; this is the first go/no-go gate. |
-| 3 | Download `Qwen/Qwen3.5-4B` (2 safetensors shards + tokenizer/config) to `E:\Bubba\training\base\Qwen3.5-4B` with `E:\venvs\bubba\Scripts\hf.exe download Qwen/Qwen3.5-4B --local-dir ...`. Verify SHA-256 against the Hub. | 9.32 GB; 10 to 30 min on a normal connection | Disk space (1.6 TB free) and download resume; do not put it in `models\` (that folder is scanned as GGUF bases). |
+| 1 | Prepare folders and caches in the project folder (`training\{base,merged,gguf,cache,llama.cpp}`), set the cache variables. | 0 B | Caches must stay on any local drive; check with a pip download dry run. |
+| 2 | In `{python}`: `pip install peft==0.22.0 bitsandbytes==0.51.0` (no other package). Check `import peft, bitsandbytes; torch.cuda.is_available()`. | 45 MB | bitsandbytes on Windows 10 is not in the official support table; this is the first go/no-go gate. |
+| 3 | Download `Qwen/Qwen3.5-4B` (2 safetensors shards + tokenizer/config) to `training\base\Qwen3.5-4B` with `{python}\Scripts\hf.exe download Qwen/Qwen3.5-4B --local-dir ...`. Verify SHA-256 against the Hub. | 9.32 GB; 10 to 30 min on a normal connection | Disk space (1.6 TB free) and download resume; do not put it in `models\` (that folder is scanned as GGUF bases). |
 | 4 | Smoke run: load the text-only head 4-bit NF4, attach LoRA r=16 on the 12 target modules, train 2 steps at 512 then 2 steps at 2048 and 4096 with batch 1 x accum 8 on the 3060 (llama-swap stopped). Measure peak VRAM and s/step. | ~10 min | OOM at 4k; Windows desktop VRAM use; reference GatedDeltaNet is slower without `fla`. If 4k OOMs, cap `--max-seq` at 2048 and say so in the UI. |
 | 5 | Write `scripts\bubba_trainer.py`: CLI as in the command below; reuses `load_dataset_text`; own PyTorch loop; writes `progress.json` each step; polls `control.json`; saves `.pt` checkpoints; resume; VRAM guard; final adapter folder. | ~400 lines; 1 pass | Correct loss masking, step/session accounting, atomic checkpoint writes, resume restores optimizer and step. |
 | 6 | Patch `scripts\finetune_worker.py` `run_local` (grace wait on control, final step from progress) and set `local_trainer_command` in `config\finetune.json`. Prove: dry run still 68/68; local engine 3-step run; pause saves a checkpoint; stop saves; resume continues from the saved step; site progress moves live. | 1 pass + test run | `step=max(step,target)` on exit 0; `resume_checkpoint` must be the `.pt` file, not a directory. |
@@ -182,8 +182,8 @@ In `config\finetune.json` (list form, forward slashes, no quoting problems on Wi
 
 ```json
 "local_trainer_command": [
-  "E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_trainer.py",
-  "--base", "E:/Bubba/training/base/Qwen3.5-4B",
+  "{python}", "-B", "scripts/bubba_trainer.py",
+  "--base", "training/base/Qwen3.5-4B",
   "--site-model", "{model}",
   "--dataset", "{dataset}",
   "--context", "{context}",
@@ -208,7 +208,7 @@ Trainer contract summary: exit 0 on completed, paused or stopped; exit 1 on erro
 ## Not done and what to check first
 
 - Nothing was installed, downloaded, loaded or trained; no GPU job ran. All VRAM and speed numbers for the RTX 3060 are estimates; the only measured 12 GB number quoted is the RTX 3080 Ti QLoRA run from aiml.training (6.70 GB peak, 3.0 s/step at 512 tokens).
-- `E:\BubbaAIv2` does not exist on this PC, so its `Start-TrainWebsite.cmd` list of packages could not be re-read here; it appears only in the task background.
+- `<local BubbaAIv2 folder>` does not exist on this PC, so its `Start-TrainWebsite.cmd` list of packages could not be re-read here; it appears only in the task background.
 - Unsloth Desktop is installed on E: but was not run; its packed-GGUF training path is documented on the web, not tested on this PC.
 - The Windows 10 support of bitsandbytes 0.51.0 is not documented (the platform table starts at Windows 11). That is the main blocker to check first: step 2 and step 4 above.
 - The project tree already had uncommitted edits in `scripts\benchmark_service.py`, `scripts\start_bubba.py`, `scripts\stop_bubba.py`, `scripts\website_service.py` and an untracked `scripts\launcher_check.py` before this design pass; they were not touched and are not part of this commit.

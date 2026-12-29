@@ -1,6 +1,6 @@
 # Pass 142i: live user-test walk, rows 12 to 27
 
-Date: 2026-12-29. Repo: `E:\Bubba`, branch `main`, start HEAD `e2a80fb`. Local only, never pushed.
+Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `e2a80fb`. Local only, never pushed.
 
 Scope: live user-test walk of the release build in a real headless Chromium browser at 1366x768 and 390x844 against the running stack on `http://127.0.0.1:8089`. Rows 19 to 21 and 23 to 25 were walked fully. Rows 12, 13, 15, 16 and 18 were walked in their read-only parts only. Rows 14 and 17 were skipped (they need a model). Rows 22, 26 and 27 were done last with one real stop and start. No product code was changed. No model was loaded and no GPU work ran. The backup was taken before any delete or import test: `python -B scripts/backup.py --label "pre-142i-usertest"` PASS (606 files, 30,785,573 bytes, backup under `backups/slot1/2026-12-29/`).
 
@@ -32,17 +32,17 @@ Also `row19-26-server-log-lines.txt` holds the matching request log, service log
 ## What was seen, row by row
 
 ### Row 12 (read-only 12a): FAIL
-- Settings > Services > Memory card: ONLINE, Facts 22, Episodes 71, Chunks 22, DB size 832.0 KB, tools `memory_save`, `memory_search`, `memory_get`, `memory_update`, `memory_delete`, `graph_lookup`. Foot line: `health 200 · 3.85 ms · E:\Bubba\memory\memory.db`.
+- Settings > Services > Memory card: ONLINE, Facts 22, Episodes 71, Chunks 22, DB size 832.0 KB, tools `memory_save`, `memory_search`, `memory_get`, `memory_update`, `memory_delete`, `graph_lookup`. Foot line: `health 200 · 3.85 ms · memory\memory.db`.
 - Expected `memory models idle` is missing. `/stats` returns `manager` as `{"loaded": {}, "load_history": [], "config": {...}}`. The page checks `mgr.loaded` (array) and then `mgr.gpu_pair_loaded === false`; the manager has no `gpu_pair_loaded` key. Console errors 0; server log shows no error line for this step.
 - 12b store/recall and 12c restart-recall were not run (need a model).
 
 ### Row 13 (read-only parts): PASS
-- J-Space card online: Workspaces 147, Steps 409, Data 95.8 KB, Requests 21, tools `jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`, foot `health 200 · 25 ms · E:\Bubba\jspace · weights: none`. Graph card online: Notes 3, Links 2, Searches 43, DB size 80.0 KB.
-- Graph page summary: `read-only snapshot / 3 notes / 2 links / 80.0 KB / E:\Bubba\graph\graph.db`; path `HOP 0 Orchid Room ... HOP 2 · END Cabinet 9`; 3 note cards with title, text and tags.
+- J-Space card online: Workspaces 147, Steps 409, Data 95.8 KB, Requests 21, tools `jspace_open`, `jspace_write_step`, `jspace_read`, `jspace_list`, foot `health 200 · 25 ms · jspace · weights: none`. Graph card online: Notes 3, Links 2, Searches 43, DB size 80.0 KB.
+- Graph page summary: `read-only snapshot / 3 notes / 2 links / 80.0 KB / graph\graph.db`; path `HOP 0 Orchid Room ... HOP 2 · END Cabinet 9`; 3 note cards with title, text and tags.
 - Evidence files exist: 147 J-Space JSON files, `logs/phase6-jspace-service.log`, `logs/phase6-jspace-requests.jsonl`. Console errors 0.
 
 ### Row 15 (read-only part): PASS
-- Coding > New project: created `qa142i-mem` (id `qa142i-mem-283e74`) under own `E:\Bubba\tmp\qa142i\projects\qa142i-mem`. Toast `Project created: qa142i-mem`; tree shows `BUBBA.md`.
+- Coding > New project: created `qa142i-mem` (id `qa142i-mem-283e74`) under own `tmp\qa142i\projects\qa142i-mem`. Toast `Project created: qa142i-mem`; tree shows `BUBBA.md`.
 - Project memory dialog text matches; note `No memory row saved yet. Session label: project:qa142i-mem-283e74`; `GET /api/coding/memory?id=qa142i-mem-283e74` returns exists, content, `memoryFactId: null`, session label. Save memory was not pressed because the memory service loads the embed model to save. Console errors 0.
 
 ### Row 16 (read-only empty Change log): PASS
@@ -55,7 +55,7 @@ Also `row19-26-server-log-lines.txt` holds the matching request log, service log
 
 ### Row 19 MCP Marketplace: PASS
 - Initial list `1,989 of 1,989 result(s).`; search `weather` gives `28 of 1,989 result(s).`; first card `Precip` (`ai.precip/weather`, tags Official MCP Registry, No key needed, No command to run); Get/Setup opens `https://api-docs.precip.ai/mcp`; Clear and Escape return to the full list; inner list scrolls (11307/461), no sideways scroll.
-- Current tab: added own server `QA 142i fake` (stdio, command `python`, args `E:\Bubba\scripts\mcp_fake_server.py`, Enabled, Auto off, timeout 30): `Saved tool server QA 142i fake.` / `Tool server saved.` Test gives `Server: fake-tools version 1.2.3 · 2 tools`, `Resources offered: 1`, tools echo/add. Delete confirm `Delete tool server QA 142i fake?` and the long text; delete gives `Tool server deleted.`; `servers.json` back to `{"servers": []}`.
+- Current tab: added own server `QA 142i fake` (stdio, command `python`, args `scripts\mcp_fake_server.py`, Enabled, Auto off, timeout 30): `Saved tool server QA 142i fake.` / `Tool server saved.` Test gives `Server: fake-tools version 1.2.3 · 2 tools`, `Resources offered: 1`, tools echo/add. Delete confirm `Delete tool server QA 142i fake?` and the long text; delete gives `Tool server deleted.`; `servers.json` back to `{"servers": []}`.
 - Private tab: saved own `QA 142i private` (`Saved private server QA 142i private. It stays on this PC and is never uploaded.`), wrote `private-mcps.json`, then deleted. Own test files removed after the walk. Console errors 0.
 
 ### Row 20 Skills Marketplace: PASS

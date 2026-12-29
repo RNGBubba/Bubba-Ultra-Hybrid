@@ -29,7 +29,7 @@ No model loaded, no stack started, no GPU work. Decisions come from the code, th
 
 `scripts\backup.py --label "fix pass 11 before edits"` refused: `backups\slot1\2026-12-21 already exists` (log `logs\fix-pass11-backup-attempt.out`). Manual verified copy: `backups\slot1\2026-12-21-pass11` (slot1 is the oldest rotation slot; the main backup was not touched): 195 files / 3,917,082 bytes (vault 46 / 1,336,297; scripts 118 / 2,415,442; config 26 / 68,257; website 4 / 94,830; `backups-README.md` 2,256), live and copy trees matched. Backups total 45,879,196 -> 49,796,278 bytes, under the 400 GB cap in `scripts\backup.py`. Log `logs\fix-pass11-backup.txt` PASS.
 
-## Fresh checks (one at a time, `python -B` from `E:\Bubba`)
+## Fresh checks (one at a time, `python -B` from `the project root`)
 
 | Suite | Result | Time (machine) | Log |
 | --- | --- | --- | --- |

@@ -8,7 +8,7 @@ Plain words used here:
 - **Phase table:** the table in `01-gameplan.md` §7 (lines 357–369).
 - **Proof line:** the line under an END GOAL item that says how a reader checks it.
 
-Files read: `VaultTeaching.md`; `GamePlan/README.md`, `00-END-GOAL.md`, `01-gameplan.md`, `02-names.md`, `03-audit-1.md`, `04-research-1.md`, `06-audit-2.md`, `07-audit-3.md`; folder lists and `git status` in `E:\Bubba`; `E:\Bubba\backups\README.md`; `E:\Bubba\vault` list.
+Files read: `VaultTeaching.md`; `GamePlan/README.md`, `00-END-GOAL.md`, `01-gameplan.md`, `02-names.md`, `03-audit-1.md`, `04-research-1.md`, `06-audit-2.md`, `07-audit-3.md`; folder lists and `git status` in `the project root`; `backups\README.md`; `vault` list.
 
 Each item gets **PASS** or **FAIL**. A FAIL names the file and line of each problem.
 
@@ -17,12 +17,12 @@ Each item gets **PASS** or **FAIL**. A FAIL names the file and line of each prob
 ## 1. Old project fully gone — PASS
 
 - **No restore phase:** the phase table (`01-gameplan.md` 359–369) runs 0 to 10. Phase 0 is workspace and vault start; Phase 1 is build engine, download models, start server. No phase restores or reviews old parts.
-- **No extraction of the old archive:** `01-gameplan.md` 333 says: "It is left packed and not used. Do not extract it or copy it." The archive exists at `E:\Bubba.rar` (74,086,424,584 bytes, dated 2026-12-17 17:01) and is not extracted in `E:\Bubba`.
+- **No extraction of the old archive:** `01-gameplan.md` 333 says: "It is left packed and not used. Do not extract it or copy it." The archive exists at `the old archive file` (74,086,424,584 bytes, dated 2026-12-17 17:01) and is not extracted in `the project root`.
 - **No OldProject and no old inventory:** grep of the draft set finds no "OldProject" or "inventory". No old file list is in the draft set.
 - **No vault merge:** `01-gameplan.md` 341 says "The vault starts new with the new build; the old archive is not used (no old vault merge)."
 - **No old server or engine restore text:** `01-gameplan.md` 76 says the server, engine, memory, J-Space, graph, website and vault "are built new in this plan". No draft line says to reuse old server, engine or data files.
 - **History lines are not leftovers:** `README.md` 69, `00-END-GOAL.md` 6, `01-gameplan.md` 436 and `01-gameplan.md` 201 ("draft 1 planned one; replaced by llama-swap") record what changed. None assumes the old project is used.
-- **On disk:** `E:\Bubba` holds `.freebuff`, `.git`, `BaseResearch`, `GamePlan`, `VaultTeaching.md`, `backups`, `tmp`, `vault`. `git status` shows 411 tracked old files as deleted from the working tree and all four new folders/files as untracked. The old project is gone from the folder.
+- **On disk:** `the project root` holds `.freebuff`, `.git`, `BaseResearch`, `GamePlan`, `VaultTeaching.md`, `backups`, `tmp`, `vault`. `git status` shows 411 tracked old files as deleted from the working tree and all four new folders/files as untracked. The old project is gone from the folder.
 
 One wording point goes to minor notes (line 323, "from mrbubba's project"). It names the source of the part descriptions; it does not say the old files are used.
 
@@ -52,8 +52,8 @@ One wording point goes to minor notes (line 323, "from mrbubba's project"). It n
 - **Every item has a Proof line:** 32 items (A1–A7, B1–B6, D1–D9, E1–E7, F1–F3) and 32 "Proof:" lines (lines 52–128). No item without a proof.
 - **New items exist and are checkable:**
   - **B6 Website** (79–80): page opens on `127.0.0.1`, API call returns model state, file path list shows all files inside the project folders. Checkable.
-  - **E6 Workspace and vault start** (116–117): folder list of `E:\Bubba\backups\` and `E:\Bubba\vault`, plus the index note with its links. Checkable.
-  - **E7 Backups** (118–119): dated backup files in `E:\Bubba\backups\` and a restore test log with date and result. Checkable.
+  - **E6 Workspace and vault start** (116–117): folder list of `backups\` and `vault`, plus the index note with its links. Checkable.
+  - **E7 Backups** (118–119): dated backup files in `backups\` and a restore test log with date and result. Checkable.
 - **No item refers to a removed phase:** END GOAL phase references are Phase 3 for the drafter test (56) and Phase 2 for `benchmarks` (110); both exist in the phase table. No END GOAL item refers to a restore phase or to old section C.
 
 ## 4. Rules updated — PASS
@@ -78,7 +78,7 @@ One wording point goes to minor notes (line 323, "from mrbubba's project"). It n
 
 - **Untested things still marked:** "No model has been loaded on this PC yet" (`01-gameplan.md` 90); 256k Ornith "tight, estimate, untested" (73, 108); 4B + Ornith "tight" (106); MTP extra VRAM "not measured" (190); embedding speed "not found" (132, 159–161, 176); swap and cold load "outside measurement, not this PC" (203); "No 256k speed figure exists on a 12 GB card" (375, `00-END-GOAL.md` 99); drafter gain "not published" (188); Unsloth support for Ornith "not confirmed" (170); `benchmarks.md` "Not written yet (no GPU run yet)" (`README.md` 19).
 - **Known gaps still marked:** `01-gameplan.md` §9 risks and gaps table (386–426) is intact with the same rows and phase columns; `00-END-GOAL.md` D6 keeps the 200–300 tok/s goal marked as a stretch goal with no estimate; §10 open decisions (427–436) still lists the open questions.
-- **No invented proof:** `E:\Bubba\backups\` and `E:\Bubba\vault` now exist on disk (new files, 18:11–18:21), but no draft line claims a test result or ticked box; all END GOAL boxes are still empty.
+- **No invented proof:** `backups\` and `vault` now exist on disk (new files, 18:11–18:21), but no draft line claims a test result or ticked box; all END GOAL boxes are still empty.
 - **Cite check:** `01-gameplan.md` 372 and 399 cite `SuggestedBase.md` by its opening paragraph name and §2, not §0. No `§0` remains in the draft set.
 
 ## 7. New minor errors from the renumbering — PASS
@@ -110,9 +110,9 @@ None.
 2. `README.md` is 69 lines, one line under the 70 limit (`README.md` 50). Adding the draft 4 log row (or more) in draft 5 needs a matching trim.
 3. `README.md` "Files in this folder" table (lines 13–19) does not list `06-audit-2.md` or `07-audit-3.md`, and will not list `08-audit-4.md`. The loop log does cite them (67). Add them or say "audits are in the loop log".
 4. `01-gameplan.md` 323 table heading says "What it is (from mrbubba's project)". It describes the parts from mrbubba's project notes; it does not say old files are used. Draft 5 wording such as "from mrbubba's brief" would avoid the old-project reading.
-5. A newer owner rule is on disk that draft 4 does not mention: `E:\Bubba\backups\README.md` (owner decision, 2026-12-18) sets one `main\` backup that is never deleted plus five rotating slots (`slot1\`–`slot5\`), oldest deleted when full, and a 400 GB cap. `00-END-GOAL.md` E7 (118–119) and `01-gameplan.md` §6 (348) still say only "a dated copy in `E:\Bubba\backups\`". Draft 5 should align E7 and §6 with the slots rule.
-6. `E:\Bubba\backups\README.md` points to `E:\Bubba\vault\Vault Rules - HARD.md`. `E:\Bubba\vault\Start Here.md` (14) and `Index.md` (11, 52) link `[[Vault Rules - HARD]]`, but no file with that name is in the top level of `E:\Bubba\vault`. Check that the note exists before the vault is cited as proof.
-7. `E:\Bubba\tmp\rar-list-err.txt` and `rar-list-slt.txt` (0 bytes, 2026-12-17 18:11) are leftovers from an archive listing. The archive `E:\Bubba.rar` itself is unchanged (74,086,424,584 bytes, 2026-12-17 17:01) and not extracted. Clean up `tmp\` when convenient; not a draft edit.
+5. A newer owner rule is on disk that draft 4 does not mention: `backups\README.md` (owner decision, 2026-12-18) sets one `main\` backup that is never deleted plus five rotating slots (`slot1\`–`slot5\`), oldest deleted when full, and a 400 GB cap. `00-END-GOAL.md` E7 (118–119) and `01-gameplan.md` §6 (348) still say only "a dated copy in `backups\`". Draft 5 should align E7 and §6 with the slots rule.
+6. `backups\README.md` points to `vault\Vault Rules - HARD.md`. `vault\Start Here.md` (14) and `Index.md` (11, 52) link `[[Vault Rules - HARD]]`, but no file with that name is in the top level of `vault`. Check that the note exists before the vault is cited as proof.
+7. `tmp\rar-list-err.txt` and `rar-list-slt.txt` (0 bytes, 2026-12-17 18:11) are leftovers from an archive listing. The archive `the old archive file` itself is unchanged (74,086,424,584 bytes, 2026-12-17 17:01) and not extracted. Clean up `tmp\` when convenient; not a draft edit.
 8. `04-research-1.md` and `03-audit-1.md` keep old phase numbers (for example `04-research-1.md` 19, 95, 101 say "Phase 6"). They are history files; do not rewrite them. A reader should know the phase table in `01-gameplan.md` §7 is the current one.
-9. `E:\Bubba\vault` and `E:\Bubba\backups` already hold new notes (18:20–18:21) before Phase 0 runs. Not a draft error, but the Phase 0 "start-note stub and index note" check (E6) is already partly met and should be checked against the new files when Phase 0 is recorded.
+9. `vault` and `backups` already hold new notes (18:20–18:21) before Phase 0 runs. Not a draft error, but the Phase 0 "start-note stub and index note" check (E6) is already partly met and should be checked against the new files when Phase 0 is recorded.
 10. `07-audit-3.md` 71 says draft 3 was dated 2026-12-18, while the draft 4 files and `07-audit-3.md` line 1 say 2026-12-17. Draft 4 uses 2026-12-17 everywhere, as asked. The audit 3 line is history; leave it.

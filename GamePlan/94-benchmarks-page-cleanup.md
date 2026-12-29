@@ -6,7 +6,7 @@ Date: 2026-12-26. Pass 94. No GPU, no model load, no training and no real benchm
 
 - Standing rule: one main backup never deleted, 5 rotating slots, hard cap 400 GB.
 - Command: `python -B scripts/backup.py --label pass94-pre-edit --log logs/pass94-pre-edit-backup.txt`.
-- First attempt failed rotating slot1 because the old slot1 held the 50 GB `.git` history backup with Windows read-only object files. Fixed with `cmd //c "attrib -R E:\\Bubba\\backups\\slot1\\* /S /D"` and rerun.
+- First attempt failed rotating slot1 because the old slot1 held the 50 GB `.git` history backup with Windows read-only object files. Fixed with `cmd //c "attrib -R backups\\slot1\\* /S /D"` and rerun.
 - Result: PASS. Slot1 `2026-12-26`: 276 files, 14,488,334 bytes. Backups total after: 238,358,434 bytes (cap 429,496,729,600 bytes, 429,258,371,166 bytes left). Vault, scripts, config and website trees match the live copies by SHA-256. Log: `logs\\pass94-pre-edit-backup.txt`.
 
 ## 2. Layout: three blocks on the 08 Benchmarks tab

@@ -130,7 +130,7 @@ Minor part of the same item: `00-END-GOAL.md` 5 and `02-names.md` 3 link [[Vault
 
 ## 10. Stray edits — PASS (cannot fully verify)
 
-- `E:\Bubba\` has no new files or folders besides the existing `BaseResearch`, `GamePlan`, `VaultTeaching.md` (and hidden `.freebuff`, `.git`).
+- `` has no new files or folders besides the existing `BaseResearch`, `GamePlan`, `VaultTeaching.md` (and hidden `.freebuff`, `.git`).
 - Dates: `VaultTeaching.md` 2026-12-15 12:26 (unchanged); `BaseResearch` folder 2026-12-17 13:56 (before draft 2); `GamePlan` files changed 17:40–17:54 on 2026-12-17. All six existing files (README, 00, 01, 02, 03-audit-1, 04-research-1) are in the expected set. No other file was changed.
 - Caveat: git does not track `GamePlan/`, `BaseResearch/` or `VaultTeaching.md` (they are untracked), so there is no content history to compare. This check is from the file list and dates only.
 
@@ -166,4 +166,4 @@ All others PASS: 1, 2, 3, 4, 5, 6, 8, 9, 10, 11.
 - `01-gameplan.md` 129: the 32k cell says "61–75 est" and also "68.1 measured". Source `Qwen_Qwen3.5-4B.md` §6 gives the 61–75 formula band, 68.1 measured inside it, and a 60–75 summary line. The cell is accurate; "est, 68.1 measured inside" would read cleaner.
 - `01-gameplan.md` 4 defines "measured" as a cited third-party RTX 3060 run. That is fine, but "measured" alone can be read as "measured on this PC". "measured (third-party)" in the roster header would be safer.
 - `04-research-1.md` file time (17:40:29) is 43 s before `03-audit-1.md` (17:41:12). This is only a write-order fact and not a problem; noted because dates were checked.
-- `E:\Bubba\backups\` does not exist yet. The plan creates it in Phase 0 (`01-gameplan.md` 339), so this is expected, not a stray edit.
+- `backups\` does not exist yet. The plan creates it in Phase 0 (`01-gameplan.md` 339), so this is expected, not a stray edit.

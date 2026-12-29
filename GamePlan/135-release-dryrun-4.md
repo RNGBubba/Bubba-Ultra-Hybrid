@@ -1,6 +1,6 @@
 # Pass 135: final clean-copy release dry run (round 4)
 
-Date: 2026-12-28. Base HEAD: `c56fea2ece49d68fb4296fb270a84f41b7bf7cb7` (pass 134c, branch `main`, not pushed). Two fresh clones on `E:` only (`E:\Bubba-dryrun-135-a` with Git LFS, `E:\Bubba-dryrun-135-b` with `GIT_LFS_SKIP_SMUDGE=1`); both deleted at the end. No product model was loaded, no GPU work ran, no training ran, nothing was pushed. Evidence copy: `logs/135-release-dryrun/`.
+Date: 2026-12-28. Base HEAD: `c56fea2ece49d68fb4296fb270a84f41b7bf7cb7` (pass 134c, branch `main`, not pushed). Two fresh clones on one local drive only (`<local clone folder>` with Git LFS, `<local clone folder>` with `GIT_LFS_SKIP_SMUDGE=1`); both deleted at the end. No product model was loaded, no GPU work ran, no training ran, nothing was pushed. Evidence copy: `logs/135-release-dryrun/`.
 
 **Verdict: NOT READY for publishing.** The clean clone works as a stranger can follow README and START, and pass 134's blocker holds. Three open gaps remain: **N7 (blocker)** the owner's first name is in git history (one own-file commit), **N8 (major)** `launcher_check` fails 3 of 35 checks in a clean clone without the official benchmark data, and **N11 (major)** `finetune_bench_test` fails in a clean clone when the tool services are not running (and talks to fixed ports when they are). Two small faults found and fixed in this pass: **N9** (stale tracked tools count in README and START) and **N10** (stale "Kill website" wording in one test).
 
@@ -11,7 +11,7 @@ Date: 2026-12-28. Base HEAD: `c56fea2ece49d68fb4296fb270a84f41b7bf7cb7` (pass 13
 
 ## 2. Clone A (normal clone with Git LFS)
 
-- Command: `git clone E:/Bubba E:/Bubba-dryrun-135-a`; HEAD `c56fea2...`.
+- Command: `git clone the project root <local clone folder>`; HEAD `c56fea2...`.
 - Tracked files **2,832**; present on disk **2,832**; missing **0**.
 - Git LFS: **54 listed, 54 real files, 0 pointer text, 0 missing** (33 under `tools/llama.cpp/b13435/`, 21 under `tools/freedive/vendor/`). `cublasLt64_13.dll` = 499,102,832 bytes (starts `MZ`); `ggml-cuda.dll` = 218,644,480 bytes; `tools/freedive/vendor/python/python312.dll` = 6,945,272 bytes.
 - Download launchers: `bash download-bubba.sh --dry-run` exit 0 and `download-bubba.cmd --dry-run` exit 0; both show all 8 files `PENDING`, `Total bytes: 12707151680`, `Verified bytes (OK + SKIPPED): 0`, `RESULT: PASS`; no network. `scripts/test_download_scripts.py` **SUMMARY: PASS** (both `.sh` and `.cmd` cases: free-space stop, full download, skip complete, resume `.part`, SHA-256 mismatch, HTTP 404).
@@ -20,7 +20,7 @@ Date: 2026-12-28. Base HEAD: `c56fea2ece49d68fb4296fb270a84f41b7bf7cb7` (pass 13
 
 ## 3. Clone B (clone without Git LFS)
 
-- Command: `GIT_LFS_SKIP_SMUDGE=1 git clone E:/Bubba E:/Bubba-dryrun-135-b`; HEAD `c56fea2...`.
+- Command: `GIT_LFS_SKIP_SMUDGE=1 git clone the project root <local clone folder>`; HEAD `c56fea2...`.
 - Git LFS: **54 listed, 0 real files, 54 pointer files** (for example `tools/llama.cpp/b13435/cublasLt64_13.dll` starts `version https://git-lfs.github.com/spec/v1`).
 - `python -B scripts/start_bubba.py --no-browser` in clone B: **exit 1**, no service started, no port open in 18080–18090. Message:
   - `[FAIL] some required tool files are Git LFS pointer files, not the real files. Fetch Git LFS with \`git lfs install\` and clone again, or use the release download (the release archives listed in START.md).`
@@ -92,7 +92,7 @@ Notes for a stranger with no models:
 
 ## 7. Suite counts in the clean clone
 
-Run inside clone A with `TMP/TEMP` on `E:`; evidence in `logs/135-release-dryrun/clone-suite/`. Stack was stopped during the first pass; fine-tune was rerun with the dry-run stack up (18080–18090) and stopped afterwards.
+Run inside clone A with `TMP/TEMP` on the project drive; evidence in `logs/135-release-dryrun/clone-suite/`. Stack was stopped during the first pass; fine-tune was rerun with the dry-run stack up (18080–18090) and stopped afterwards.
 
 | Suite | Result |
 | --- | --- |
@@ -141,5 +141,5 @@ Ports 18080–18090 were closed after every start/stop and after the final stack
 
 ## 10. Cleanup and verdict
 
-- Both clones (`E:\Bubba-dryrun-135-a`, `E:\Bubba-dryrun-135-b`) and the E: scratch folder `E:\Bubba-dryrun-135-work` were deleted after recording the results. Ports 18080–18090 and the stopped stack left no processes; the live stack was not started or stopped.
+- Both clones (`<local clone folder>`, `<local clone folder>`) and the local scratch folder `<local scratch folder>` were deleted after recording the results. Ports 18080–18090 and the stopped stack left no processes; the live stack was not started or stopped.
 - **Verdict: NOT READY.** Fixed in this pass: README/START tools count (2,307) and the stale Stop-all-services test wording. Open: N7 (blocker, history owner-name leak), N8 (major, `launcher_check` clean-clone failure), N11 (major, `finetune_bench` depends on running tool services). All other earlier gaps G1–G11 and N1–N6 are PASS; N3 is FAIL because of N11.

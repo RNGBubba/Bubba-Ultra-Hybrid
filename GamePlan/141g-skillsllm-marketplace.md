@@ -6,7 +6,7 @@ Date: 2026-12-28. Branch `main`, local only, no remotes, not pushed.
 
 `python -B scripts/backup.py --label "pre-141g"` -> **RESULT: PASS**.
 
-- Destination: `E:\Bubba\backups\slot1\2026-12-28` (rotated oldest slot `slot1`, old date `2026-12-28` removed after verified copy).
+- Destination: `backups\slot1\2026-12-28` (rotated oldest slot `slot1`, old date `2026-12-28` removed after verified copy).
 - Backup size: 578 files / 29,790,709 bytes.
 - Trees matched: vault 71 files / 2,193,621 bytes, scripts 397 files / 21,203,778 bytes, config 41 files / 194,522 bytes, website 68 files / 6,179,676 bytes.
 - Backups total before: 253,648,489 bytes; after: 253,667,904 bytes; hard cap 429,496,729,600 bytes (429,243,061,696 bytes left).

@@ -1,6 +1,6 @@
 # 53 — Trainer bases on disk and the embed, rerank and 9B export routes
 
-Date: 2026-12-24. Owner request (after commit `cdb45e9`): make the trainer parts real, not just pickable. Four jobs, in order: download the three small bases into their recorded `training\base\...` folders under `E:\Bubba`; wire the embedder and reranker conversion path in `scripts\export_trainer_target.py` as plan plus code that runs without torch; add the `--lora` route for the Ornith 9B sidecar to the export code and the picker text; write the docs. Build record before this pass: `GamePlan\52-trainer-sidecars-build.md` (extended at the top with a pass 53 pointer). Matching vault note: [[Trainer Sidecars Build]].
+Date: 2026-12-24. Owner request (after commit `cdb45e9`): make the trainer parts real, not just pickable. Four jobs, in order: download the three small bases into their recorded `training\base\...` folders under `the project root`; wire the embedder and reranker conversion path in `scripts\export_trainer_target.py` as plan plus code that runs without torch; add the `--lora` route for the Ornith 9B sidecar to the export code and the picker text; write the docs. Build record before this pass: `GamePlan\52-trainer-sidecars-build.md` (extended at the top with a pass 53 pointer). Matching vault note: [[Trainer Sidecars Build]].
 
 Pass 53 rules kept: no training run, no GPU test, no model load, no torch import, no pip install, no server started for a UI check; only the owner starts training, from the website. Every check was light. Pre-pass backup: `backups\slot3\2026-12-27` (log `logs\pass53-backup.txt`, RESULT: PASS, 214 files). A second backup was taken right before the commits (`backups\slot4\2026-12-26` (rotated out later; history), log `logs\pass53-backup2.txt`).
 
@@ -88,7 +88,7 @@ No GPU was used. No model was loaded. No training run or export run was started.
 ## Waits for the owner
 
 - Every real training run (first GPU smoke per trainer, started from the website by the owner only).
-- Any tool build or install: copying the llama.cpp converter scripts into `training\llama.cpp`, adding the `--lora` option to the config generator, and the `peft`/`transformers` merge for embed/rerank (already in `E:\venvs\bubba`, used only at export time).
+- Any tool build or install: copying the llama.cpp converter scripts into `training\llama.cpp`, adding the `--lora` option to the config generator, and the `peft`/`transformers` merge for embed/rerank (already in `{python}`, used only at export time).
 - The two larger downloads: drafter 2B (`Qwen3.5-2B`, 4.55 GB) and Ornith 9B (`Ornith-1.5-9B`, 19.31 GB); the downloader can fetch them with `python -B scripts\fetch_trainer_bases.py --targets drafter_2b sidecar_9b`.
 - The embedder switch: backup and re-embed of `memory\memory.db`.
 

@@ -1,6 +1,6 @@
 # Round 18 tests and documentation verification audit: fix pass 17
 
-Date: 2026-12-23. Branch `main`. State found: HEAD `340cec9b3066e7c07b9936ddeca128f5ace37daa` ("Add power-cut damage check report"); the brief says HEAD is `a2fd0c2`, but `a2fd0c2` is its parent and the check-start HEAD named in `GamePlan\40-power-cut-check.md:7,24`. Tracked tree was clean at start. No model loaded, no GPU work, no stack started, no tracked file changed, no commit, no push. New outputs only: this report and `logs\round18-b-*`. Scratch copy `E:\round18-b-scratch` was removed after the proofs. Parallel round-18 audits wrote their own `logs\round18-a-*`, `logs\round18-c-*` and reports (`GamePlan\41-swarm-round18-a-code.md` appeared during this audit); I did not touch them.
+Date: 2026-12-23. Branch `main`. State found: HEAD `340cec9b3066e7c07b9936ddeca128f5ace37daa` ("Add power-cut damage check report"); the brief says HEAD is `a2fd0c2`, but `a2fd0c2` is its parent and the check-start HEAD named in `GamePlan\40-power-cut-check.md:7,24`. Tracked tree was clean at start. No model loaded, no GPU work, no stack started, no tracked file changed, no commit, no push. New outputs only: this report and `logs\round18-b-*`. Scratch copy `<local scratch folder>` was removed after the proofs. Parallel round-18 audits wrote their own `logs\round18-a-*`, `logs\round18-c-*` and reports (`GamePlan\41-swarm-round18-a-code.md` appeared during this audit); I did not touch them.
 
 **Totals: FAIL 2 / WARN 3 / NOTE 4.**
 
@@ -47,7 +47,7 @@ The report says the check "now requires pass 17 and section 36 in Start Here, De
 
 ## 2. Fresh solo suite run (nine suites, one at a time)
 
-Run from `E:\Bubba` with `python -B` from `logs\round18-b-run-fresh.py`; consoles `logs\round18-b-fresh-<suite>.out`, JSON copies `logs\round18-b-fresh-<suite>.json`, summary `logs\round18-b-fresh-summary.json`.
+Run from `the project root` with `python -B` from `logs\round18-b-run-fresh.py`; consoles `logs\round18-b-fresh-<suite>.out`, JSON copies `logs\round18-b-fresh-<suite>.json`, summary `logs\round18-b-fresh-summary.json`.
 
 | Suite | Checks | True | Exit | Note |
 | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ Method: each round launched 18 processes (two copies of each of the nine suites)
 
 Every copy of every suite reported full counts and PASS in every round: graph 20/20, memory 68/68, config 79/79, paths 40/40, stop 33/33, logic 20/20 and smoke PASS (its printed check map has 35 keys; the fresh JSON has 36 checks, 36 true); both vault copies PASS 12/12. Total 180/180 processes PASS. No guard copy ever failed `test_port_base_seed_in_range`; the seed flake is closed for this sample (20 concurrent guard copies over 10 rounds plus the two follow-up probes). The claim-file leftovers are W1.
 
-## 4. Broken-copy proofs (scratch copy `E:\round18-b-scratch`, outside the repo)
+## 4. Broken-copy proofs (scratch copy `<local scratch folder>`, outside the repo)
 
 The scratch copy held all live files except `.git`, `backups` (only `backups\README.md` was added so a tracked ref in `GamePlan\15-fix-pass5.md` resolves), `models`, `tools`, `private`, `BaseResearch` and `tmp`. A clean run passed 12/12. Each break was applied to the scratch file, run with the real entry point, then restored. Proofs: `logs\round18-b-vault-proofs.json`, consoles `logs\round18-b-proof-*.out`, JSON copies `logs\round18-b-proof-*.json`, fail copies `logs\round18-b-proofs\*.fail.json`.
 

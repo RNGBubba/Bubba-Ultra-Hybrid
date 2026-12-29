@@ -1,7 +1,7 @@
 # 01 — GamePlan: Bubba 4B Ultra Hybrid (draft 4)
 
 Date: 2026-12-17. Status: **draft 4** (revision after [[03-audit-1]], [[04-research-1]], [[06-audit-2]] and [[07-audit-3]]; mrbubba's draft 4 decision: the build is new). Related: [[00-END-GOAL]], [[02-names]], [[VaultTeaching]], [[SuggestedBase]], [[benchmarks]].
-This is the working plan. The end target is in [[00-END-GOAL]]. Every number is labelled **measured** (a cited third-party RTX 3060 12 GB run), **estimate**, or **mrbubba machine fact** (given by mrbubba for this PC on 2026-12-17). Estimates come from the reports in `E:\Bubba\BaseResearch\` or from `04-research-1.md`. Where a source has no number, this plan says **no estimate**.
+This is the working plan. The end target is in [[00-END-GOAL]]. Every number is labelled **measured** (a cited third-party RTX 3060 12 GB run), **estimate**, or **mrbubba machine fact** (given by mrbubba for this PC on 2026-12-17). Estimates come from the reports in `BaseResearch\` or from `04-research-1.md`. Where a source has no number, this plan says **no estimate**.
 
 ## 1. What we are building
 
@@ -9,7 +9,7 @@ This is the working plan. The end target is in [[00-END-GOAL]]. Every number is 
 
 **mrbubba's rule, quoted (2026-12-17):** "keep 4b and a small drafter loaded, and swap ornith in when you need heavy coding. same for your memory, j-space and graph systems, they work over the model through the server, so they cost no extra weights."
 
-**mrbubba's decision (draft 4), quoted:** "dont worry about anything in the old one, We are making a completely new". So the build is new. `E:\bubba.rar` is the old archive: it is left packed and not used. No old part, file or data is restored.
+**mrbubba's decision (draft 4), quoted:** "dont worry about anything in the old one, We are making a completely new". So the build is new. `the old archive file` is the old archive: it is left packed and not used. No old part, file or data is restored.
 
 **Wanted:** coding, agentic workflow and tool usage as the main skills. Memory, J-Space and graph systems on top. A 256k context option. The most tokens per second that fits the RTX 3060 12 GB. Sidecars allowed.
 
@@ -61,7 +61,7 @@ This is the working plan. The end target is in [[00-END-GOAL]]. Every number is 
 | Embedding model, reranker | An embedding model turns text into number lists so similar text can be found. A reranker re-orders the found text by relevance. |
 | J-Space | The project's workspace service. The model writes steps and scratch reasoning there and can reuse them in later steps. |
 | Six linked tiers | The six storage layers of the memory system. The new build implements them in Phase 5. |
-| Old archive | `E:\bubba.rar`: one file that holds the old project packed together. It is left packed and not used (the build is new). |
+| Old archive | `the old archive file`: one file that holds the old project packed together. It is left packed and not used (the build is new). |
 | Graph RAG | Search that follows the links in the knowledge graph to gather context for the model. |
 | LoRA / QLoRA | Light training that updates a small set of extra weights instead of the whole model. QLoRA is the 4-bit low-memory form. Not part of this plan's phases. |
 | Benchmark names | LiveCodeBench = coding test. SWE-bench Verified / Pro = real-world repo coding tasks. Terminal-Bench = terminal tasks. GPQA = hard science questions. MMLU-Pro = general knowledge. TAU2-Bench = tool and agent tasks. BFCL = tool-calling test. AIME24 = math contest. HLE = hard general questions. AA-LCR and LongBench v2 = long-context reading tests. MTEB = embedding quality test. |
@@ -73,7 +73,7 @@ This is the working plan. The end target is in [[00-END-GOAL]]. Every number is 
 - **Swaps in:** Bubba 9B (Ornith-1.5-9B) for heavy coding. It loads either beside Bubba 4B at short context (10.36 GB estimate, tight) or alone for long context (128k 10.83 GB tight estimate; 256k with `q8_0` KV 10.83 GB tight estimate, untested). Swapping is run by **llama-swap** with groups (§4.2).
 - **Over the server, no model weights:** memory, J-Space, graph, the swap manager (llama-swap) and the website use RAM and disk, not VRAM weights.
 - **256k option:** Bubba 4B at 256k with `q8_0` KV (7.9 GB estimate) + the slot model (Bubba 0.8B) at short context as router only (1.4 GB estimate) = **9.3 GB estimate**. Separate drafting does not fit at 256k (4B 7.9 + 0.8B at 256k 4.6 = 12.5 GB estimate), because a separate drafter must read the same context as the main model. At 256k, drafting uses Qwen3.5's built-in MTP head (`--spec-type draft-mtp`) if the build supports it, or runs plain. The memory pair runs on CPU/RAM at 256k (9.3 + 1.3 = 10.6 GB estimate is tight on GPU).
-- **Services (new build):** the server (llama-swap + llama-server) and engine (llama.cpp with CUDA), memory (six linked tiers, unified graph, Graph RAG), J-Space, graph knowledge, trainer website and vault are built new in this plan (see §7, Phases 0–8). The old archive `E:\bubba.rar` is left packed and not used.
+- **Services (new build):** the server (llama-swap + llama-server) and engine (llama.cpp with CUDA), memory (six linked tiers, unified graph, Graph RAG), J-Space, graph knowledge, trainer website and vault are built new in this plan (see §7, Phases 0–8). The old archive `the old archive file` is left packed and not used.
 
 ## 2. Hardware and VRAM budget
 
@@ -280,7 +280,7 @@ The router is the **drafter slot model** (Bubba 0.8B by default, or the model se
 
 **Default start: Bubba 0.8B** (mrbubba's decision, 2026-12-17). The slot must stay interchangeable: **Bubba 2B** or another small model with the Qwen3.5 tokenizer can take its place.
 
-**One setting:** `drafter.model` in one config file (created in Phase 3; draft path `E:\Bubba\config\drafter.json`). Changing that one value needs no other edit. The config file also holds the model table for the slot: slot key -> Bubba name, GGUF path, port and launch flags (for example `"bubba-0.8b"` and `"bubba-2b"`). The load script, the llama-swap config, the server flags (`--spec-draft-model`, `-md`), the health check and the router rule all read the slot from this one setting. No other file hardcodes a drafter name or path. Tests read `drafter.model` too. The small load script (written in Phase 3) reads `drafter.json` and builds the llama-swap YAML entry for the slot (model path, port, `--spec-draft-model` flag) from it; llama-swap starts the slot model from that generated entry.
+**One setting:** `drafter.model` in one config file (created in Phase 3; draft path `config\drafter.json`). Changing that one value needs no other edit. The config file also holds the model table for the slot: slot key -> Bubba name, GGUF path, port and launch flags (for example `"bubba-0.8b"` and `"bubba-2b"`). The load script, the llama-swap config, the server flags (`--spec-draft-model`, `-md`), the health check and the router rule all read the slot from this one setting. No other file hardcodes a drafter name or path. Tests read `drafter.model` too. The small load script (written in Phase 3) reads `drafter.json` and builds the llama-swap YAML entry for the slot (model path, port, `--spec-draft-model` flag) from it; llama-swap starts the slot model from that generated entry.
 
 **Costs next to each other:**
 
@@ -322,33 +322,33 @@ Qwen3.5-4B BFCL-V4 is 50.3, which is mid-range (`Qwen_Qwen3.5-4B.md` §3). Estim
 
 | Part | What it is (from mrbubba's project) | Runs as | Needs | Data on (draft choice) |
 | --- | --- | --- | --- | --- |
-| Memory | Six linked tiers, unified graph, Graph RAG | Local service on `127.0.0.1` + tools the model can call | A datastore; Bubba Embed 0.6B + Bubba Rerank 0.6B (about 1.3 GB estimate; llama.cpp `--embedding` and `--rerank`); RAM inside 19.2 GB; a worker for summaries; tool definitions | `E:\Bubba\memory\` |
-| J-Space | Workspace for steps and scratch reasoning | Tool service | Bubba 4B thinking mode (on by default); a tool loop; saved session files | `E:\Bubba\jspace\` |
-| Graph | Knowledge graph (nodes and links) + Graph RAG | Local service + tools | A graph store; tool definitions | `E:\Bubba\graph\` |
-| Server | Hosts models and tool endpoints | Local server on `127.0.0.1` behind llama-swap | GPU; llama-swap; log folder | `E:\Bubba\logs\` |
+| Memory | Six linked tiers, unified graph, Graph RAG | Local service on `127.0.0.1` + tools the model can call | A datastore; Bubba Embed 0.6B + Bubba Rerank 0.6B (about 1.3 GB estimate; llama.cpp `--embedding` and `--rerank`); RAM inside 19.2 GB; a worker for summaries; tool definitions | `memory\` |
+| J-Space | Workspace for steps and scratch reasoning | Tool service | Bubba 4B thinking mode (on by default); a tool loop; saved session files | `jspace\` |
+| Graph | Knowledge graph (nodes and links) + Graph RAG | Local service + tools | A graph store; tool definitions | `graph\` |
+| Server | Hosts models and tool endpoints | Local server on `127.0.0.1` behind llama-swap | GPU; llama-swap; log folder | `logs\` |
 | Website | Trainer website (new build) | Local web app | Server API; fixed port | E: |
-| Vault | Obsidian knowledge base | Folder | Updated every pass | `E:\Bubba\vault` |
+| Vault | Obsidian knowledge base | Folder | Updated every pass | `vault` |
 
 - **Folder layout (draft 4):** all app folders (models, tools, vault, memory, J-Space, graph, logs, website data, backups) come from `config/paths.json`; the default layout keeps everything inside the project folder. Check free space on the chosen drive before downloads in Phase 1.
-- **Old archive:** `E:\bubba.rar` is the old archive. It is left packed and not used. Do not extract it or copy it. Do not touch `E:\Bubba\BaseResearch\`.
+- **Old archive:** `the old archive file` is the old archive. It is left packed and not used. Do not extract it or copy it. Do not touch `BaseResearch\`.
 - All services bind to `127.0.0.1` only.
 - **Memory phase gate:** Phase 5 is blocked until a real load test confirms the VRAM budget for Bubba Embed 0.6B + Bubba Rerank 0.6B beside Bubba 4B + the slot model.
 
 ## 6. Docs rule
 
-`E:\Bubba\VaultTeaching.md` is a **HARD rule** for every doc. In plain words:
+`VaultTeaching.md` is a **HARD rule** for every doc. In plain words:
 
-- The Obsidian vault at `E:\Bubba\vault` is the permanent knowledge base. Phase 0 puts a new start-note stub and an index note there. The vault starts new with the new build; the old archive is not used (no old vault merge). After that, the vault is updated after **every** pass, not only at milestones.
+- The Obsidian vault at `vault` is the permanent knowledge base. Phase 0 puts a new start-note stub and an index note there. The vault starts new with the new build; the old archive is not used (no old vault merge). After that, the vault is updated after **every** pass, not only at milestones.
 - Write as a teacher. Assume the next reader has zero knowledge. Explain ideas, data flow, dependencies and code paths.
 - Record what changed, why, what was tested with the real result, what failed and why, other options, open issues and next steps.
 - Use `[[WikiLinks]]` so notes form a linked knowledge graph.
 - Accuracy: never invent code, test results or numbers. Source code is the authority on what exists. Real test results decide what works.
 - Keep old knowledge. Keep failed experiments. Fix or flag outdated and contradictory notes.
 - Before a session, read the relevant notes. After it, update them.
-- **Back up before every edit (hard rule):** before you edit a plan file, a config file or a vault note, save a dated copy in `E:\Bubba\backups\` (for example `filename.2026-12-17.bak`). If an edit or a phase fails, restore the backup and record why.
+- **Back up before every edit (hard rule):** before you edit a plan file, a config file or a vault note, save a dated copy in `backups\` (for example `filename.2026-12-17.bak`). If an edit or a phase fails, restore the backup and record why.
 - **Clean stop and rollback:** stop llama-swap and its child servers, check `nvidia-smi` VRAM is back at the idle baseline, and log it. If a phase fails, stop servers, restore the backup, write the reason in the vault, and update the README loop line.
 - This folder: README stays 50–80 lines with six `##` sections and shows the loop state. The owner's standing rule is "about 70 lines"; 50–80 is the accepted band around that target (final in fix passes 13 and 14), not a loosened rule. Every new number is measured (date, build, config) or marked estimate with its source file. Missing numbers say "no estimate". Numbers from mrbubba say "mrbubba machine fact".
-- **Draft 4 rules (mrbubba):** the build is new. The old archive `E:\bubba.rar` is left packed and not used. All app folders come from `config/paths.json`.
+- **Draft 4 rules (mrbubba):** the build is new. The old archive `the old archive file` is left packed and not used. All app folders come from `config/paths.json`.
 
 ## 7. Work plan in phases (smallest first)
 
@@ -356,7 +356,7 @@ Work setup: 3 Ultra chats (big work, visuals, coding) and 3 High chats (research
 
 | Phase | Goal | Done looks like | Test that proves it |
 | --- | --- | --- | --- |
-| 0 | Workspace and vault start | This folder exists; `E:\Bubba\backups\` exists; `E:\Bubba\vault` exists with a new start-note stub and an index note | Files and folder exist and open; README is 50–80 lines with six `##` sections (`wc -l`) |
+| 0 | Workspace and vault start | This folder exists; `backups\` exists; `vault` exists with a new start-note stub and an index note | Files and folder exist and open; README is 50–80 lines with six `##` sections (`wc -l`) |
 | 1 | Build engine, download models, start server | Free-space check on the chosen drive before downloads; llama.cpp built or installed with CUDA (exact build version and date recorded); required GGUFs downloaded into the models folder from `config/paths.json` from official GGUF repos (Bubba 4B, 0.8B, 2B, 9B, Bubba Embed 0.6B, Bubba Rerank 0.6B; about 11.6 GB estimate, simple sum 2.74 + 0.533 + 1.28 + 5.78 + 0.64 + 0.64; optional sidecars only after mrbubba picks them); llama-swap installed; server starts on `127.0.0.1` with CUDA; health check answers | Disk check before and after; start, health check reply, log line with address and build version, clean stop with VRAM back at baseline; engine check = run the `llama-server` start command and record the output (exit code, version, load line) as pass or fail (a fail is allowed with a written reason) |
 | 2 | Load Bubba 4B | 4B answers chat, thinking, one tool call (thinking on and off, prompt cache on and off) and one image question; llama.cpp bug pre-flight run (§8); 256k with `q8_0` KV loads; 128k and 256k speeds measured; MTP option tested at 256k | Measure tok/s and VRAM at 4k, 32k, 128k, 256k; create `benchmarks.md` with the first rows; compare with the 50 tok/s floor; long prompt at 256k (tokenizer crash #21919); bug pre-flight table with build version, issue links and pass/fail in vault note `llama-cpp-preflight` |
 | 3 | Drafter slot and router | One config file with `drafter.model`; load script reads it and generates the llama-swap slot entry; llama-swap groups; slot model loads beside 4B; `draft-simple` works; `draft-mtp` tested; router rule set works; speed with draft off, `draft-simple`, `draft-mtp` at 4k and 32k; slot acceptance test with 0.8B and 2B; swap load time from disk measured | Same drafter test with `drafter.model = bubba-0.8b` then `bubba-2b`, only that setting changed; both pass or the failing one is recorded with the reason; VRAM sums; 10 fixed prompts routed as expected; cold load times from disk; config diff shows only `drafter.model` |
@@ -433,29 +433,29 @@ Work setup: 3 Ultra chats (big work, visuals, coding) and 3 High chats (research
 
 Settled by mrbubba on 2026-12-17: system name **Bubba 4B Ultra Hybrid**; drafter starts with **Bubba 0.8B** in an interchangeable slot. Drafter choice is no longer an open decision: the slot uses one setting, `drafter.model`, and the Phase 3 acceptance test runs 0.8B and 2B.
 
-Settled by mrbubba in draft 4: the build is new. The old archive `E:\bubba.rar` is left packed and not used; no old part is restored (the old "Restore and review old parts" phase and the old END GOAL section C are removed). All app folders come from `config/paths.json` (the old disk-split question is closed).
+Settled by mrbubba in draft 4: the build is new. The old archive `the old archive file` is left packed and not used; no old part is restored (the old "Restore and review old parts" phase and the old END GOAL section C are removed). All app folders come from `config/paths.json` (the old disk-split question is closed).
 
 ## 11. Sources (files read for this draft)
 
-- `E:\Bubba\VaultTeaching.md`
-- `E:\Bubba\BaseResearch\SuggestedBase.md`
-- `E:\Bubba\BaseResearch\Qwen_Qwen3.5-4B.md`
-- `E:\Bubba\BaseResearch\Qwen_Qwen3.5-0.8B.md`
-- `E:\Bubba\BaseResearch\Qwen_Qwen3.5-2B.md`
-- `E:\Bubba\BaseResearch\ornith-ai_Ornith-1.5-9B.md`
-- `E:\Bubba\BaseResearch\google_gemma-4-E4B-it.md`
-- `E:\Bubba\BaseResearch\google_gemma-4-12B-it.md` (opened for draft 2; numbers checked)
-- `E:\Bubba\BaseResearch\ibm-granite_granite-4.0-h-tiny.md`
-- `E:\Bubba\BaseResearch\Qwen_Qwen2.5-Coder-7B-Instruct.md`
-- `E:\Bubba\BaseResearch\tiiuae_Falcon-H1R-7B.md`
-- `E:\Bubba\BaseResearch\tencent_Hy-MT3-7B.md`
-- `E:\Bubba\GamePlan\03-audit-1.md`
-- `E:\Bubba\GamePlan\04-research-1.md` (web source links are inside it: llama.cpp docs/PRs/issues, HF model cards, llama-swap, third-party tests)
-- `E:\Bubba\GamePlan\06-audit-2.md` (independent audit of draft 2)
-- `E:\Bubba\GamePlan\07-audit-3.md` (independent audit of draft 3)
+- `VaultTeaching.md`
+- `BaseResearch\SuggestedBase.md`
+- `BaseResearch\Qwen_Qwen3.5-4B.md`
+- `BaseResearch\Qwen_Qwen3.5-0.8B.md`
+- `BaseResearch\Qwen_Qwen3.5-2B.md`
+- `BaseResearch\ornith-ai_Ornith-1.5-9B.md`
+- `BaseResearch\google_gemma-4-E4B-it.md`
+- `BaseResearch\google_gemma-4-12B-it.md` (opened for draft 2; numbers checked)
+- `BaseResearch\ibm-granite_granite-4.0-h-tiny.md`
+- `BaseResearch\Qwen_Qwen2.5-Coder-7B-Instruct.md`
+- `BaseResearch\tiiuae_Falcon-H1R-7B.md`
+- `BaseResearch\tencent_Hy-MT3-7B.md`
+- `GamePlan\03-audit-1.md`
+- `GamePlan\04-research-1.md` (web source links are inside it: llama.cpp docs/PRs/issues, HF model cards, llama-swap, third-party tests)
+- `GamePlan\06-audit-2.md` (independent audit of draft 2)
+- `GamePlan\07-audit-3.md` (independent audit of draft 3)
 
 Sources for machine facts:
 - Report headers: `SuggestedBase.md` (RTX 3060 12 GB, 28 SMs, i5-6600K, 32 GB RAM); `ibm-granite_granite-4.0-h-tiny.md` (Windows 10, i5-6600K, 32 GB RAM, CUDA 13.5).
-- **mrbubba machine facts (2026-12-17):** Windows 10; E: 2 TB HDD; F: 256 GB SSD; RAM cap 60% = 19.2 GB; 3 Ultra + 3 High chats; 1-hour session cap; `E:\bubba.rar` path. All app folders come from `config/paths.json`; `E:\bubba.rar` is the old archive, left packed and not used.
+- **mrbubba machine facts (2026-12-17):** Windows 10; E: 2 TB HDD; F: 256 GB SSD; RAM cap 60% = 19.2 GB; 3 Ultra + 3 High chats; 1-hour session cap; `the old archive file` path. All app folders come from `config/paths.json`; `the old archive file` is the old archive, left packed and not used.
 
 Note: draft 1 cited a "brief" file that is not in the repository. Draft 2 removed those citations. The five paired VRAM sums in draft 1 (5.1, 5.9, 10.36, 9.3, 12.5) are simple sums of the report rows cited in §2; the new sums (6.4, 7.2, 8.2, 10.1, 10.6, 12.4, 18.73, 10.9) are the same kind of simple sum and are marked estimate. Gemma 4 12B numbers now come from the report itself (`google_gemma-4-12B-it.md`), not from `SuggestedBase.md`.

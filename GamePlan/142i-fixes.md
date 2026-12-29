@@ -1,6 +1,6 @@
 # Pass 142i-fixes: five breaks from the user-test walk
 
-Date: 2026-12-29. Repo: `E:\Bubba`, branch `main`, start HEAD `600833c`. Local only, never pushed. Commit on `main` as MrBubba; pushed: no.
+Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `600833c`. Local only, never pushed. Commit on `main` as MrBubba; pushed: no.
 
 ## Outcome
 

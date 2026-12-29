@@ -9,7 +9,7 @@ The fix-pass 15 code and test behavior is mostly real: every target check I brok
 
 ## 1. Fresh suite counts (item 6) - PASS
 
-All nine suites ran fresh, one at a time, `python -B` from `E:\Bubba`. Consoles: `logs\round16-fresh-<suite>.out`; summary: `logs\round16-fresh-summary.json`.
+All nine suites ran fresh, one at a time, `python -B` from `the project root`. Consoles: `logs\round16-fresh-<suite>.out`; summary: `logs\round16-fresh-summary.json`.
 
 | Suite | Result | Checks |
 | --- | --- | --- |

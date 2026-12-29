@@ -1,6 +1,6 @@
 # Round 16 code verification audit: fix pass 15 (commit `9c9d29c`)
 
-Date: 2026-12-22. Scope: read-only code audit of fix pass 15 at HEAD `9c9d29c4af282717dd510273b537df22024612fb` in `E:\Bubba`. Inputs: `GamePlan\35-fix-pass15.md` (not trusted), round-15 code report `GamePlan\34-swarm-round15-a-code.md`, and `34-swarm-round15-b-tests.md` / `34-swarm-round15-c-docs.md`. Only written by this audit: this report and its logs (`logs\round16-a-*`, `logs\round16-case-*`, `logs\round16-probe-*`, `logs\round16-cases.txt`), plus the ignored shared suite outputs that the fresh runs rewrote (`logs\phase2-vault-check.json` and the eight other suite logs; fresh counts saved to `logs\round16-a-fresh-summary.json` and `logs\round16-a-suites.txt`, full JSON copies for guard and vault only in `logs\round16-a-guard.json` and `logs\round16-a-vault.json`). Scratch copies were under `tmp\_r16` (removed after the checks). No model loaded, no GPU work, no live model stack, no commit, no push. A parallel round-16 audit wrote `GamePlan\36-swarm-round16-c-docs.md` and sibling `logs\round16-*` files; I did not touch them.
+Date: 2026-12-22. Scope: read-only code audit of fix pass 15 at HEAD `9c9d29c4af282717dd510273b537df22024612fb` in `the project root`. Inputs: `GamePlan\35-fix-pass15.md` (not trusted), round-15 code report `GamePlan\34-swarm-round15-a-code.md`, and `34-swarm-round15-b-tests.md` / `34-swarm-round15-c-docs.md`. Only written by this audit: this report and its logs (`logs\round16-a-*`, `logs\round16-case-*`, `logs\round16-probe-*`, `logs\round16-cases.txt`), plus the ignored shared suite outputs that the fresh runs rewrote (`logs\phase2-vault-check.json` and the eight other suite logs; fresh counts saved to `logs\round16-a-fresh-summary.json` and `logs\round16-a-suites.txt`, full JSON copies for guard and vault only in `logs\round16-a-guard.json` and `logs\round16-a-vault.json`). Scratch copies were under `tmp\_r16` (removed after the checks). No model loaded, no GPU work, no live model stack, no commit, no push. A parallel round-16 audit wrote `GamePlan\36-swarm-round16-c-docs.md` and sibling `logs\round16-*` files; I did not touch them.
 
 **Totals: 2 FAIL / 2 WARN / 4 NOTE**
 
@@ -111,7 +111,7 @@ The five code changes themselves work: the seq counter save failure fails loudly
 
 ### 7. Fresh state - PASS with NOTE 2
 
-- Nine suites, one at a time, `python -B` from `E:\Bubba`, all exit 0 (`logs\round16-a-suites.txt`, `logs\round16-a-fresh-summary.json`, consoles `logs\round16-<suite>.out`; full JSON copies for guard and vault only: `logs\round16-a-guard.json`, `logs\round16-a-vault.json`, because the other shared suite JSONs were rewritten by the parallel audit after my copies):
+- Nine suites, one at a time, `python -B` from `the project root`, all exit 0 (`logs\round16-a-suites.txt`, `logs\round16-a-fresh-summary.json`, consoles `logs\round16-<suite>.out`; full JSON copies for guard and vault only: `logs\round16-a-guard.json`, `logs\round16-a-vault.json`, because the other shared suite JSONs were rewritten by the parallel audit after my copies):
 
 | Suite | Fresh | Pass-15 claim | Seconds |
 | --- | --- | --- | --- |

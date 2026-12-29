@@ -1,6 +1,6 @@
 # 22. Swarm audit round 9 - docs, vault and licence (read-only)
 
-Audited: fix pass 8 (`GamePlan/21-fix-pass8.md`), pass commit `568f88c1a422f76683075287616799aeab9f6076`, record commit `d228135b935e6d3ad4f22c47167f6308b04e20ea`. Work folder `E:\Bubba`.
+Audited: fix pass 8 (`GamePlan/21-fix-pass8.md`), pass commit `568f88c1a422f76683075287616799aeab9f6076`, record commit `d228135b935e6d3ad4f22c47167f6308b04e20ea`. Work folder `the project root`.
 Read-only audit: no project file was changed except this report. No model was loaded, no stack was started, no GPU work was done. No path outside the project was read. Git at start: branch `main`, HEAD `d228135`, tree clean, 25 commits, all by `MrBubba <mrbubba@localhost>`; no remote, nothing pushed. No partial round-9 docs report existed at start.
 Line numbers are current at audit time (machine clock 2026-12-21, 17:06-17:14).
 
@@ -80,11 +80,11 @@ None.
 - **Counts against real logs** (fresh JSON logs read 17:09, all `pass: true`): guard 49/49, graph 20/20, memory 68/68, config 79/79, paths web 40/40, stop 28/28, logic 20/20, smoke 35/35, vault 7/7. Current vault lines match (`Decision - Paths and Setup.md:45-53,140`; `Start Here.md:49`; `Index.md:103,106`; `Phase 9 - Log.md` section 27 at `:1322`). Old counts are kept as labelled history.
 - **README:** `README.md` = 70 lines, six `##` sections at `:7,14,20,26,31,39`; install order download first (`:21`) then generator (`:22`); memory check points to `START.md` section 7 step 5 (`:36`); revenue cap line `:69`.
 - **Vault:** 42 `.md` notes; root holds only `Start Here.md` and `Index.md`; numbered folders `00 Start here` to `90 Reference`; the only extra folder is hidden ignored `.obsidian/`. `VaultTeaching.md` (19 lines) teaching-style rules are followed in the updated notes: zero-knowledge wording, terms defined at first use (for example `.fail` copy, traceback, drift floor, Obsidian in the pass-8 bullets), `[[WikiLinks]]` resolve.
-- **Vault links and scans** (vault check run alone by this audit from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,293,178 bytes); backup bytes 39,154,651; 215 public files scanned before this report; 1,519 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden personal-name hits; 0 drive-letter restriction hits; floors 40/190/1400 met with the 10% drop limit. It rewrote `logs/phase2-vault-check.json`.
+- **Vault links and scans** (vault check run alone by this audit from `the project root`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,293,178 bytes); backup bytes 39,154,651; 215 public files scanned before this report; 1,519 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden personal-name hits; 0 drive-letter restriction hits; floors 40/190/1400 met with the 10% drop limit. It rewrote `logs/phase2-vault-check.json`.
 - **Licences and notices:** licence files unchanged since commit `c3166f7` (`git diff c3166f7 HEAD -- LICENSE LICENSES` empty). SHA-256 on disk match the tables: `LICENSES/README.md:9-11` (llama-swap `59dd6928...`, llama.cpp `94f29bbe...`, LLVM/OpenMP `fdad1758...`) and `LICENSES/models/README.md:7-12` (Qwen3.5 three files `bbedc3fd...`, Ornith `ba0b4cc4...`, embedding/reranker `832dd9e0...`). `NOTICE` and `MODEL-LICENCES.md` name all six shipped models, their licence text and the GGUF download repo; open owner confirmations remain at `MODEL-LICENCES.md:34,36`, `LICENSES/README.md:32`, `LICENSES/models/README.md:18,21`, `NOTICE:29`.
 - **Package:** 362 tracked files (tools 148, 33 LFS DLLs, all 148 tool files tracked); website 4 files / 94,830 bytes (index 16,710 + styles 40,164 + app.js 37,451 + favicon 505); tools 148 files; no doc quotes a stale tracked-file total; `git remote -v` empty.
 - **Forbidden personal name:** 0 hits in tracked text, configs, notes, scripts, vault, GamePlan and commit identities; the only hit is the upstream MIT notice inside `tools/llama.cpp/b13435/llama-connect.exe` (binary, existing owner decision). Vault check 0 hits.
-- **Drive restriction:** 0 hits in vault, public notes, configs and scripts; old `E:` paths in dated notes stay (reader note `Start Here.md:7`).
+- **Drive restriction:** 0 hits in vault, public notes, configs and scripts; old the project drive paths in dated notes stay (reader note `Start Here.md:7`).
 - **Running state:** ports 8080-8089 closed; no Python or llama process left by this audit; `tmp/` not examined beyond process check.
 
 ### Earlier open items (unchanged in pass 8)
@@ -96,7 +96,7 @@ None.
 | Round-4 N8 launcher logs | PARTLY | `Stop-Bubba.cmd:10-15` passes the exit code; `scripts/start_bubba.py:184,231` still open the launcher logs with mode `"w"` (old log overwritten each start; optional). |
 | Round-4 N1, N7, N8, N18 (code side) | OPEN | Router availability config-only; `memory_delete`/`memory_update` recall parity needs the real embed model; no retention policy; old Phase 3-6 helper literals. Recorded open in `21-fix-pass8.md` section 3. |
 | Round-4 N14, N17 | PARTLY | Vault check scans a fixed suffix set line by line by design; old pass record is history and is not rewritten. |
-| Round-4 W6, N4, N5, N10; round-5 NOTE 5 | OPEN (optional/documented) | Raw `nvidia-smi` line not saved (`START.md:11`); `Words List.md:12-13` measured rows; old closure pointer in `Phase 1 - Log.md:76`; old `E:` paths in 37 dated notes stay. |
+| Round-4 W6, N4, N5, N10; round-5 NOTE 5 | OPEN (optional/documented) | Raw `nvidia-smi` line not saved (`START.md:11`); `Words List.md:12-13` measured rows; old closure pointer in `Phase 1 - Log.md:76`; old the project drive paths in 37 dated notes stay. |
 
 ## 4. Owner decisions still blocking publishing
 
@@ -125,7 +125,7 @@ State at this audit; none was changed by pass 8.
 - Git: HEAD `d228135`; 25 commits, all `MrBubba <mrbubba@localhost>`; no remote; tree clean before this report; 362 tracked files; 33 LFS DLLs.
 - Suite logs (read at 17:09, rewritten by the concurrent round-9 runner with the same PASS counts): guard 49/49, graph 20/20, memory 68/68, config 79/79, paths web 40/40, stop 28/28, logic 20/20, smoke 35/35, vault 7/7.
 - Fail-copy checks: pass-8 negative proof copy has `pass: false`, one false check and a traceback; pass-7 fail copies at 14:30:42 and 14:40:25 exist and lack traceback (older mechanism); `logs/fix-pass8-drift-test.out` shows `run_guarded` and drift trips.
-- Vault check (run alone from `E:\Bubba` at 17:10-17:11): `RESULT: PASS`, exit 0, 7/7; 42 vault notes, 1,293,178 bytes; 39,154,651 backup bytes; 215 public files before this report; 1,519 log refs, 0 missing; 0 unresolved links; 0 forbidden-name hits; 0 drive hits; floors 40/190/1400, 10% drop limit. Re-run after this report was written: `RESULT: PASS`, exit 0, 7/7; 216 public files (215 plus this report); 42 notes; 1,519 log refs; 0 hits; 0 drive hits. It rewrote `logs\phase2-vault-check.json`.
+- Vault check (run alone from `the project root` at 17:10-17:11): `RESULT: PASS`, exit 0, 7/7; 42 vault notes, 1,293,178 bytes; 39,154,651 backup bytes; 215 public files before this report; 1,519 log refs, 0 missing; 0 unresolved links; 0 forbidden-name hits; 0 drive hits; floors 40/190/1400, 10% drop limit. Re-run after this report was written: `RESULT: PASS`, exit 0, 7/7; 216 public files (215 plus this report); 42 notes; 1,519 log refs; 0 hits; 0 drive hits. It rewrote `logs\phase2-vault-check.json`.
 - State: ports 8080-8089 closed; no Python or llama process left.
 
 ## 7. What this audit wrote

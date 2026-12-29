@@ -32,7 +32,7 @@ Partly. `Start-Bubba.cmd` already called `scripts\start_bubba.py %*`, and that s
 
 ## Owner steps (double-click)
 
-1. Double-click **`Start-Bubba.cmd`** in `E:\Bubba`. Wait for the `[ok]` lines for memory, J-Space, graph, website and llama-swap. When the website answers, your default browser opens **http://127.0.0.1:8089**; if it does not open, type that address yourself. To skip the browser, run `Start-Bubba.cmd --no-browser`.
+1. Double-click **`Start-Bubba.cmd`** in `the project root`. Wait for the `[ok]` lines for memory, J-Space, graph, website and llama-swap. When the website answers, your default browser opens **http://127.0.0.1:8089**; if it does not open, type that address yourself. To skip the browser, run `Start-Bubba.cmd --no-browser`.
 2. **07 Fine-tuner:** click the **07 Fine-tuner** tab. Pick a base model (from the list or a local `.gguf` path), pick or paste a dataset, keep the engine on **Dry run** (default; no model load), and press **Start run**. Watch progress; try **Pause**, **Resume** and **Stop**. Files stay under `website\data\finetune\runs\`.
 3. **08 Benchmarks:** click the **08 Benchmarks** tab. Pick a model ID, mark the run **base** or **fine-tuned**, tick tests and press **Dry run** to see sample scores (marked as sample only). A real run waits for the GPU and llama-swap and is refused with a plain message while waiting. Use **Compare** to put a base run and a fine-tuned run side by side.
 4. When done, double-click **`Stop-Bubba.cmd`**. It stops the services, stops a running fine-tune worker, saves a running benchmark run as stopped with its partial results, and checks that the ports are closed.

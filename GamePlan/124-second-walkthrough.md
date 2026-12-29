@@ -1,6 +1,6 @@
 # 124 — Second full walkthrough (read-only)
 
-- Repo: `E:\Bubba`, HEAD `c487f9376a14f99c4cbd95981153cd037141c33b` (branch `main`).
+- Repo: `the project root`, HEAD `c487f9376a14f99c4cbd95981153cd037141c33b` (branch `main`).
 - Started 2026-12-27. No product code was changed in this pass. The only tracked changes left by this pass are this report, the website vault note and the screenshots under `logs/124-walkthrough/`.
 - The site was already running at `http://127.0.0.1:8089` (PID 2972) and was left running. `bubba-4b` and `bubba-slot` were loaded when the walk began. The public benchmark Stop control unloaded them near the end of the walk; no model was loaded by this pass. `/running` was empty when the pass ended.
 - Another chat had uncommitted changes in `scripts/finetune_bench_test.py`, `scripts/finetune_service.py` and `scripts/website_service.py`. Those files were never edited or staged here.

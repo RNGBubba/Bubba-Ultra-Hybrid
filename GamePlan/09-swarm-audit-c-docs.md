@@ -1,8 +1,8 @@
 # 09 — Swarm audit, part C of 3: Docs, vault and publishing readiness
 
 Date: 2026-12-21. Read-only audit. No GPU, no model load, no service start, no edit except this file.
-Rule used: `E:\Bubba\VaultTeaching.md` (read first; treated as a hard rule).
-Sources checked: `E:\Bubba\vault\` (40 notes in 10 numbered folders + 2 root notes), `E:\Bubba\README.md` (missing), `E:\Bubba\GamePlan\` (plan, END GOAL, 4 audits, README), `E:\Bubba\config\*.json`, `E:\Bubba\config\llama-swap.yaml`, `E:\Bubba\models\`, `E:\Bubba\website\`, `E:\Bubba\scripts\`, `E:\Bubba\tools\`, git state, file greps for names, paths and licences.
+Rule used: `VaultTeaching.md` (read first; treated as a hard rule).
+Sources checked: `vault\` (40 notes in 10 numbered folders + 2 root notes), `README.md` (missing), `GamePlan\` (plan, END GOAL, 4 audits, README), `config\*.json`, `config\llama-swap.yaml`, `models\`, `website\`, `scripts\`, `tools\`, git state, file greps for names, paths and licences.
 Out of scope: speed tests and code edits. All numbers and claims below come from reading files; no model or service was started.
 
 ## Verdict
@@ -17,15 +17,15 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 
 ## FAIL items
 
-### F1. Root public README `E:\Bubba\README.md` does not exist
-- **Where:** `E:\Bubba\` root has only `VaultTeaching.md` (`ls -la /e/Bubba`); the only README is `E:\Bubba\GamePlan\README.md` (69 lines).
+### F1. Root public README `README.md` does not exist
+- **Where:** `` root has only `VaultTeaching.md` (`ls -la /e/Bubba`); the only README is `GamePlan\README.md` (69 lines).
 - **Why it matters:** The task and `GamePlan/00-END-GOAL.md:127` (F3) name "the root project README, not this GamePlan folder README" as the public start guide. A fresh reader has no 50–70 line, six-section entry page, and the "one idea per line, detail in linked vault notes" rule cannot be checked.
-- **Smallest fix:** Write `E:\Bubba\README.md` (6 sections: what it is, what you need, install, run, check, stop; plus licence/revenue-cap lines), 50–70 lines, one idea per line, linking vault notes. Check with `wc -l` and record it.
+- **Smallest fix:** Write `README.md` (6 sections: what it is, what you need, install, run, check, stop; plus licence/revenue-cap lines), 50–70 lines, one idea per line, linking vault notes. Check with `wc -l` and record it.
 
 ### F2. No plain install-and-run note for a normal person; no requirements anywhere
 - **Where:** Search of `vault/` for install / git clone / pip / requirements / download steps returns 0 notes. No `requirements.txt` and no Python version in the repo. `scripts/phase1-download.sh` is a dev script tied to `/e/Bubba` and bash. `GamePlan/00-END-GOAL.md:127` F3 (6-step fresh-start proof) has no target.
 - **Why it matters:** END GOAL F3 and the task require a plain note: (1) start server, (2) health OK, (3) load Bubba 4B, (4) one chat, (5) one memory recall, (6) clean stop. Today a reader cannot find the 8 files, their sizes/hashes, or what is not included.
-- **Smallest fix:** Add one vault note (for example `00 Start here/Install and Run.md`) and link it from the root README: Python version needed (find it from the scripts), llama.cpp b13435 and llama-swap v284 download names + hashes (already in `vault/20 Server and engine/Server and Ports.md:15-17` and Phase 1 Log), the 8 model files with sizes (12.71 GB total, `vault/00 Start here/Fresh Project - Stack.md` "Models on E:" bullet), start/stop commands, and a "not included" list (models, BaseResearch, backups, logs, the old `E:\bubba.rar`).
+- **Smallest fix:** Add one vault note (for example `00 Start here/Install and Run.md`) and link it from the root README: Python version needed (find it from the scripts), llama.cpp b13435 and llama-swap v284 download names + hashes (already in `vault/20 Server and engine/Server and Ports.md:15-17` and Phase 1 Log), the 8 model files with sizes (12.71 GB total, `vault/00 Start here/Fresh Project - Stack.md` "Models on E:" bullet), start/stop commands, and a "not included" list (models, BaseResearch, backups, logs, the old `the old archive file`).
 
 ### F3. No licence files, no NOTICE, no statement of changes, no revenue cap
 - **Where:** No `LICENSE` or `NOTICE` file in the project root (`find . -maxdepth 2 -iname "*licen*" -o -iname "NOTICE*"` finds only `backups/README.md` and `GamePlan/README.md`). Vault mentions: `vault/10 Model/Sidecars/Ornith - Bubba 9B.md:19` (Ornith MIT, "keep the notice"), `vault/20 Server and engine/Server and Ports.md:12` (llama-swap MIT). `vault/10 Model/Main Brain - Bubba 4B.md`, `vault/30 Memory/Embedding and Reranker.md` and `vault/30 Memory/Six Linked Tiers.md` contain no licence word at all, although upstream licences are Apache 2.0 (`GamePlan/01-gameplan.md:149` Qwen3.5-4B; `:159` Qwen3-Embedding-0.6B; `:160` Qwen3-Reranker-0.6B). Search of vault + `00-END-GOAL.md` + `01-gameplan.md` for revenue / commercial found no revenue-cap text. No vault note or `00-END-GOAL.md` names the publish targets (GitHub `RNGBubba/Bubba1.7b`, Hugging Face `MrBubbaJ`).
@@ -47,12 +47,12 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 - **Smallest fix:** One edit pass: change the 10 status lines to "Parts 1, 2A, 2B and 3 complete (2026-12-20); Phase 9 complete", add Phase 9 to the Benchmarks line 3 header, and mark the J-Space/Graph Part 3 lines and the two "still open" lines as done with a pointer to Phase 9 Log section 12.
 
 ### F5. `GamePlan/README.md` does not show the current loop state (END GOAL E5 fails)
-- **Where:** `E:\Bubba\GamePlan\README.md:6-7` says "Loop state: draft 4 done (2026-12-17). Awaiting audit 4. Next loop steps: audit 4 -> research 4 ... -> draft 5." The file `GamePlan/08-audit-4.md` exists with verdict CLEAN (also noted in `vault/Start Here.md:52`). `GamePlan/README.md:19` says `[[benchmarks]]` "Created in Phase 2 ... Not written yet (no GPU run yet)" — stale, `vault/70 Tests and benchmarks/Benchmarks.md` has rows through Phase 9.
+- **Where:** `GamePlan\README.md:6-7` says "Loop state: draft 4 done (2026-12-17). Awaiting audit 4. Next loop steps: audit 4 -> research 4 ... -> draft 5." The file `GamePlan/08-audit-4.md` exists with verdict CLEAN (also noted in `vault/Start Here.md:52`). `GamePlan/README.md:19` says `[[benchmarks]]` "Created in Phase 2 ... Not written yet (no GPU run yet)" — stale, `vault/70 Tests and benchmarks/Benchmarks.md` has rows through Phase 9.
 - **Why it matters:** `GamePlan/00-END-GOAL.md:114` E5 requires 50–70 lines **and** the current loop state. Line count passes (69); loop state fails.
 - **Smallest fix:** Update lines 6–7 (audit 4 CLEAN; next step is Phase 10 / doc close-out) and line 19 (link the vault `Benchmarks` note and say rows exist). Keep 50–70 lines.
 
 ### F6. The git repo is the old project; no `.gitignore` on disk
-- **Where:** `git -C E:\Bubba log -1` = `d93933b Tue Dec 15 19:29:50 2026`, commit "Adopt optim.overlap_master_read after the F: SSD overlap pass" touching `trainer/...`. `git ls-files` = 411 tracked old files (`.gitignore`, `START.md`, `docs/...`). `git status` shows many old vault files as deleted and all new folders (`BaseResearch/`, `backups/`, `logs/`, `models/`, `scripts/`, `tools/`, `vault/`, `website/`, `GamePlan/`) untracked. `.gitignore` is not on disk (`cat`: NO_GITIGNORE).
+- **Where:** `git -C the project root log -1` = `d93933b Tue Dec 15 19:29:50 2026`, commit "Adopt optim.overlap_master_read after the F: SSD overlap pass" touching `trainer/...`. `git ls-files` = 411 tracked old files (`.gitignore`, `START.md`, `docs/...`). `git status` shows many old vault files as deleted and all new folders (`BaseResearch/`, `backups/`, `logs/`, `models/`, `scripts/`, `tools/`, `vault/`, `website/`, `GamePlan/`) untracked. `.gitignore` is not on disk (`cat`: NO_GITIGNORE).
 - **Why it matters:** Phase 10 publishes to a public repo. As-is, a commit would carry old project history and old vault notes, and an `add -A` would include 12.7 GB of model files, logs, backups, tmp and BaseResearch (which contains the personal name, W1). The task says the repo "may be rebuilt".
 - **Smallest fix:** Rebuild the repo for Phase 10: new `.git` (or orphan branch) with a fresh `.gitignore` (models/, tools/, backups/, logs/, tmp/, BaseResearch/, memory/*.db, graph/*.db, jspace/, website/data/, vault/.obsidian/, `*.rar`) and commit only source, configs, docs, website static files and vault notes. Do this after F1–F4.
 
@@ -64,9 +64,9 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 - **Smallest fix:** Exclude `BaseResearch/` from the public repo (F6), replace the literal in `phase2_vault_check.py` with a config/env check or drop the line, and reword the four audit sentences to "the owner's personal name does not appear".
 
 ### W2. Internal machine rules and paths in the public vault
-- **Where:** `vault/90 Reference/Vault Rules - HARD.md:47-51` lists the private folders to avoid (redacted here, see the private list), `E:\bubba.rar`, backup slot rules and "Do not edit E:\Bubba\BaseResearch\ or E:\Bubba\GamePlan\". Many notes hard-code `E:\Bubba\...` paths, log file names and "mrbubba machine facts" (`vault/90 Reference/Words List.md`).
-- **Why it matters:** The vault is described as public teaching documentation. Private machine rules and game-folder names are noise or personal detail for a public reader, and fixed `E:\Bubba` paths will not match a reader's install folder.
-- **Smallest fix:** Before publish, split `Vault Rules - HARD.md` into the quoted `VaultTeaching.md` rule (public) and an "owner machine rules" section (kept local), and add one sentence at the top of Start Here: "Paths like `E:\Bubba\` are the author's machine; replace with your install folder."
+- **Where:** `vault/90 Reference/Vault Rules - HARD.md:47-51` lists the private folders to avoid (redacted here, see the private list), `the old archive file`, backup slot rules and "Do not edit BaseResearch\ or GamePlan\". Many notes hard-code `...` paths, log file names and "mrbubba machine facts" (`vault/90 Reference/Words List.md`).
+- **Why it matters:** The vault is described as public teaching documentation. Private machine rules and game-folder names are noise or personal detail for a public reader, and fixed `the project root` paths will not match a reader's install folder.
+- **Smallest fix:** Before publish, split `Vault Rules - HARD.md` into the quoted `VaultTeaching.md` rule (public) and an "owner machine rules" section (kept local), and add one sentence at the top of Start Here: "Paths like `` are the author's machine; replace with your install folder."
 
 ### W3. `GamePlan/README.md` file table is incomplete
 - **Where:** `GamePlan/README.md:13-20` lists 00, 01, 02, 03-audit-1, 04-research-1, benchmarks. It misses `06-audit-2.md`, `07-audit-3.md` and `08-audit-4.md`, although the loop log at `:67-69` links 06 and 07.
@@ -116,7 +116,7 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 
 ## Checked and consistent (no finding)
 
-- **Model file names:** `config/drafter.json` (`Qwen3.5-0.8B-Q4_K_M.gguf`, `Qwen3.5-2B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf`), `config/ornith.json` (`Ornith-1.5-9B-Q4_K_M.gguf`), `config/memory.json` (`Qwen3-Embedding-0.6B-Q8_0.gguf`, `qwen3-reranker-0.6b-q8_0.gguf`) match the 8 files in `E:\Bubba\models\` and the names in the vault notes.
+- **Model file names:** `config/drafter.json` (`Qwen3.5-0.8B-Q4_K_M.gguf`, `Qwen3.5-2B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf`), `config/ornith.json` (`Ornith-1.5-9B-Q4_K_M.gguf`), `config/memory.json` (`Qwen3-Embedding-0.6B-Q8_0.gguf`, `qwen3-reranker-0.6b-q8_0.gguf`) match the 8 files in `models\` and the names in the vault notes.
 - **Service count and ports:** llama-swap front 8080, 4B 8081, slot 8082, Ornith 8083, memory 8084 with children 8085/8086, J-Space 8087, graph 8088, website 8089; 7 llama-swap entries, 4 groups; 3 tool services + memory pair + website. Matches `Server and Ports.md`, `Trainer Website.md`, `J-Space.md`, `Graph and Graph RAG.md` and the generated `llama-swap.yaml` header.
 - **Sizes:** models 8 files / 12.71 GB (sum of `ls -l` = 12.707 GB); website 4 files / 85,611 bytes = 31,557 + 15,431 + 38,118 + 505 (`ls -l website`); both match the notes.
 - **Speeds only where they belong:** raw speed rows live in `Benchmarks.md`; model notes state measured numbers with a Phase and point to Benchmarks; no speed row in Start Here or Index.
@@ -129,13 +129,13 @@ NOT READY to publish. 6 FAIL, 6 WARN, 6 NOTE. The vault itself is clean on links
 - **Hardware (from `Fresh Project - Stack.md` / `GamePlan/README.md`):** Windows 10, RTX 3060 12 GB (11.0 GB usable, 11,250 MiB free at idle), 32 GB RAM (limit 19.2 GB), about 2 TB disk (the author uses E:).
 - **Software:** llama.cpp build b13435 (CUDA build, release 2026-12-17), llama-swap v284 (Windows amd64, SHA-256 `8f9c9ce6...a5d4c`), Python (standard library only for the tool services and website; version must be stated in the new install note), an NVIDIA CUDA driver.
 - **Model download:** 8 GGUF files, 12.71 GB total: Bubba 4B Q4_K_M 3.03 GB, Bubba 0.8B Q4_K_M 0.53 GB, Bubba 2B Q4_K_M 1.28 GB, Bubba 9B (Ornith) Q4_K_M 5.78 GB, Embed 0.6B Q8_0 0.64 GB, Rerank 0.6B Q8_0 0.64 GB, mmproj 0.37 GB, 4B MTP head 0.44 GB. Hashes exist in `logs/phase1-sha256-actual.txt` and `logs/phase2-extra-models-sha256.txt` (not yet in a public doc).
-- **Not included in the repo:** model files, tools binaries (if excluded), logs, backups, BaseResearch, tmp, the old `E:\bubba.rar`. State this in the install note.
-- **Config edit for a reader's own install:** every `E:\Bubba\...` path in `config/*.json` must be changed to the reader's folder and the config regenerated with `python -B scripts/phase3_slot_config.py`.
+- **Not included in the repo:** model files, tools binaries (if excluded), logs, backups, BaseResearch, tmp, the old `the old archive file`. State this in the install note.
+- **Config edit for a reader's own install:** every `...` path in `config/*.json` must be changed to the reader's folder and the config regenerated with `python -B scripts/phase3_slot_config.py`.
 
 ## Phase 10 publishing checklist (finish before publish)
 
-1. [ ] Write `E:\Bubba\README.md` (F1): 6 sections, 50–70 lines, licence + revenue cap in plain words, links to vault notes.
-2. [ ] Write the install/run note (F2, W4): requirements, Python version, 8-file download list with sizes and hashes, 6-step check, what is not included, how to change `E:\Bubba` paths.
+1. [ ] Write `README.md` (F1): 6 sections, 50–70 lines, licence + revenue cap in plain words, links to vault notes.
+2. [ ] Write the install/run note (F2, W4): requirements, Python version, 8-file download list with sizes and hashes, 6-step check, what is not included, how to change `the project root` paths.
 3. [ ] Add `LICENSE`, `NOTICE`, `MODEL-LICENCES.md` and the licence/revenue-cap statement (F3); add licence rows to Main Brain and Embedding/Reranker notes.
 4. [ ] Fix all stale "Part 3 open" lines and the J-Space/Graph open lists (F4); update the Benchmarks status header.
 5. [ ] Update `GamePlan/README.md` loop state, `[[benchmarks]]` row and missing audit rows (F5, W3); keep 50–70 lines.

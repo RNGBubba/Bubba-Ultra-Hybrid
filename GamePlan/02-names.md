@@ -2,7 +2,7 @@
 
 Date: 2026-12-17. Status: draft 4. Related: [[00-END-GOAL]], [[01-gameplan]], [[SuggestedBase]], [[VaultTeaching]].
 
-[[VaultTeaching]] (`E:\Bubba\VaultTeaching.md`) is a HARD rule for every doc.
+[[VaultTeaching]] (`VaultTeaching.md`) is a HARD rule for every doc.
 Plain meanings for the words used here are in [[01-gameplan]] §1 ("Words used in this plan").
 Short forms: **sidecar** = an extra model loaded only when a task needs it. **PLE** = per-layer embeddings: extra lookup tables that add file size but little work per token. **MoE** = mixture of experts: many expert blocks exist, only a few run per token.
 
@@ -40,7 +40,7 @@ It follows the rule best: it starts with the exact dense-core name "Bubba 4B" an
 
 ## Helper and sidecar names
 
-These follow the rule. Numbers come from the reports in `E:\Bubba\BaseResearch\` and from `04-research-1.md` §1.
+These follow the rule. Numbers come from the reports in `BaseResearch\` and from `04-research-1.md` §1.
 
 | Bubba name | Upstream model | Type | Rule note |
 | --- | --- | --- | --- |

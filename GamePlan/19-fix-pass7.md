@@ -1,6 +1,6 @@
 # 19. Fix pass 7 report (2026-12-21): round-7 audit fixes
 
-No GPU work, no model load, no stack start. Work folder `E:\Bubba`. Local commits only, no remote, nothing pushed. Backup before edits: manual slot copy `backups\slot2\2026-12-21-pass7` (every rotation slot already held `2026-12-21`, so `scripts\backup.py` would refuse the duplicate date; the main backup `backups\main\2026-12-18` was not touched). Copy: vault 46 files / 1,275,439 B, scripts 95 / 1,423,501 B, config 26 / 68,257 B, website 4 / 94,830 B, `backups-README.md` 2,256 B; destination 172 files / 2,864,283 B; trees matched; backup total 32,566,013 -> 35,430,296 B, under the 400 GB cap in `scripts\backup.py`; log `logs\fix-pass7-backup.txt`, RESULT: PASS.
+No GPU work, no model load, no stack start. Work folder `the project root`. Local commits only, no remote, nothing pushed. Backup before edits: manual slot copy `backups\slot2\2026-12-21-pass7` (every rotation slot already held `2026-12-21`, so `scripts\backup.py` would refuse the duplicate date; the main backup `backups\main\2026-12-18` was not touched). Copy: vault 46 files / 1,275,439 B, scripts 95 / 1,423,501 B, config 26 / 68,257 B, website 4 / 94,830 B, `backups-README.md` 2,256 B; destination 172 files / 2,864,283 B; trees matched; backup total 32,566,013 -> 35,430,296 B, under the 400 GB cap in `scripts\backup.py`; log `logs\fix-pass7-backup.txt`, RESULT: PASS.
 
 Inputs (round-7 read-only reports, kept as written):
 - `GamePlan\18-swarm-round7-a-code.md` (CLEAN, 0 FAIL / 1 WARN / 4 NOTE)
@@ -46,7 +46,7 @@ Vault sync (VaultTeaching style, counts and sizes from this run): `Start Here.md
 
 ## 4. Fresh logs, counts and checks
 
-All nine no-GPU suites were run after all edits with `python -B` from `E:\Bubba` (machine clock 2026-12-21): first the two-copy isolation run (14:32-14:34), then the negative proof (14:40), then one sequential pass of all nine suites (14:42-14:43). Console copies are `logs\fix-pass7-*.out`.
+All nine no-GPU suites were run after all edits with `python -B` from `the project root` (machine clock 2026-12-21): first the two-copy isolation run (14:32-14:34), then the negative proof (14:40), then one sequential pass of all nine suites (14:42-14:43). Console copies are `logs\fix-pass7-*.out`.
 
 | Suite | Result | Log |
 | --- | --- | --- |
@@ -84,4 +84,4 @@ With round-7 tests N4 listed above, no round-7 WARN or NOTE from the listed item
 
 Local commits by `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. Pass commit: `aa82414a265a5717e35692ba30e1e4d989a7f4d3` ("Fix pass 7: round-7 audit fixes for code, tests and docs"), including the three round-7 audit reports, this report, the code/tests/docs/vault edits. A follow-up record commit adds this hash to `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 26 and to this section. Logs and backups are ignored and stay untracked.
 
-Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,280,832 bytes; mutable, see `logs\phase2-vault-check.json`); backup bytes 35,430,296; 214 public files scanned (211 at the time this report was first written, kept as history; plus the three round-8 reports); 1,503 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/50/1 at the time (floors after fix pass 8 were 40/190/1400; after fix pass 9 they are 20/120/500 with a 10% drop limit). It rewrote `logs\phase2-vault-check.json`.
+Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,280,832 bytes; mutable, see `logs\phase2-vault-check.json`); backup bytes 35,430,296; 214 public files scanned (211 at the time this report was first written, kept as history; plus the three round-8 reports); 1,503 log refs checked, 0 missing; 0 unresolved wikilinks; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/50/1 at the time (floors after fix pass 8 were 40/190/1400; after fix pass 9 they are 20/120/500 with a 10% drop limit). It rewrote `logs\phase2-vault-check.json`.

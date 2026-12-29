@@ -6,7 +6,7 @@ Machine log times below are 2026-12-20 (the PC clock); the vault date is 2026-12
 
 ## 1. Fresh run of the nine no-GPU suites
 
-I ran every script from `E:/Bubba` with `python -B`. Console output, JSON log and exit code match for all nine. The count quoted in the vault matches the log for all eight code suites. The vault-check count does not match (see section 2).
+I ran every script from `the project root` with `python -B`. Console output, JSON log and exit code match for all nine. The count quoted in the vault matches the log for all eight code suites. The vault-check count does not match (see section 2).
 
 | Script | Console | JSON checks | `pass` | Exit | Log | Vault quote |
 | --- | --- | --- | --- | --- | --- | --- |

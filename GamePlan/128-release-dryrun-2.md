@@ -1,6 +1,6 @@
 # Pass 128: clean copy release dry run 2
 
-Date: 2026-12-28. HEAD: `c041aa75e96490cfd49c85dc4b50d60a213b3efd`. Copy folder: `E:\bubba-release-dryrun` (outside the repo, on `E:` only; deleted at the end). No byte was written to `C:`. No model was loaded, no training ran and no GPU work was done. The owner's live stack on 8080/8084/8087/8088/8089 was left running and was not changed. No push.
+Date: 2026-12-28. HEAD: `c041aa75e96490cfd49c85dc4b50d60a213b3efd`. Copy folder: `<local clone folder>` (outside the repo, on one local drive only; deleted at the end). No byte was written to `C:`. No model was loaded, no training ran and no GPU work was done. The owner's live stack on 8080/8084/8087/8088/8089 was left running and was not changed. No push.
 
 Evidence kept: `logs/128-release-dryrun/` (`static-gaps.out`, `docs-static.out`, `generator.out`, `runtime-checks.out`, `runtime-checks.json`, `start-bubba.out`, `stop-bubba-direct-freedive.out`, `freedive-before-direct-stop.out`, `stop-verify-direct-freedive.out`, `stop-bubba-live-freedive.out`, `stop-bubba-first-run-idle-freedive.out`, `drive-rules.out`, `lfs-check.out`, `g5-g7-g8.out`, `vault-check-copy.out`, `vault-check-copy-summary.out`, `named-files-targeted.out`, `download-bubba-cmd-dryrun.out`, `download-bubba-sh-dryrun.out`, `suite-copy/summary.txt` and the per-test outputs).
 
@@ -8,7 +8,7 @@ Evidence kept: `logs/128-release-dryrun/` (`static-gaps.out`, `docs-static.out`,
 
 ## 1. Shipped set tested
 
-Built with `git clone -q E:/Bubba E:/bubba-release-dryrun` (with `TMP` and `TEMP` set under `E:\Bubba\tmp`), not a hand-picked copy. Git LFS was installed, so the clone got the real LFS files.
+Built with `git clone -q the project root <local clone folder>` (with `TMP` and `TEMP` set under `tmp`), not a hand-picked copy. Git LFS was installed, so the clone got the real LFS files.
 
 - Tracked files: **2,804**; present after clone: **2,804**; missing: **0**.
 - `git ls-files logs` = 0 and `git ls-files BaseResearch` = 0; neither folder exists in the fresh clone.

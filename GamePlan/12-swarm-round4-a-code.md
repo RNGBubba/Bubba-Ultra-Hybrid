@@ -1,6 +1,6 @@
 # 12 — Swarm Audit Round 4 A of 3: Code Re-audit After Fix Pass 3 (2026-12-21)
 
-Status: read-only code re-audit of the current tree (HEAD `45f5489`). No code, config or data was changed by me. No model was loaded, no GPU work ran, no stack was started. The only new project file written is this one. The nine no-GPU test scripts were run with `python -B` from `E:\Bubba`; they rewrote their own evidence logs under `logs/` and used temp folders under `tmp/` (all removed on a normal run). No stack or test port was open before or after.
+Status: read-only code re-audit of the current tree (HEAD `45f5489`). No code, config or data was changed by me. No model was loaded, no GPU work ran, no stack was started. The only new project file written is this one. The nine no-GPU test scripts were run with `python -B` from `the project root`; they rewrote their own evidence logs under `logs/` and used temp folders under `tmp/` (all removed on a normal run). No stack or test port was open before or after.
 Related: [[09-swarm-audit-a-code]], [[10-swarm-round2-a-code]], [[11-swarm-round3-a-code]], [[Decision - Paths and Setup]], [[Server and Ports]], [[Memory Overview]], [[J-Space]], [[Graph and Graph RAG]], [[Trainer Website]].
 
 Plain words used here:
@@ -206,7 +206,7 @@ None.
 
 ## Part 4 — No-GPU suites: what the logs really say
 
-All nine scripts were run with `python -B` from `E:\Bubba`. No listener was open on 8080–8089 or 18084/18087/18088/18089 before or after (checked with `service_guard.port_open`). No model load, no GPU work, no stack start. Log times are the machine clock in the logs; the console output matched the JSON log for every suite.
+All nine scripts were run with `python -B` from `the project root`. No listener was open on 8080–8089 or 18084/18087/18088/18089 before or after (checked with `service_guard.port_open`). No model load, no GPU work, no stack start. Log times are the machine clock in the logs; the console output matched the JSON log for every suite.
 
 | Script | Log | Started–finished (log) | Checks true | Pass | Exit | What the log says |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -245,7 +245,7 @@ Post-write vault check: after this file was written, `phase2_vault_check.py` was
 - Round 3 tests status: F1–F4, W1–W3, N1–N5 CLOSED (docs items spot-checked; docs audit is the full check).
 - Verdict: **CLEAN — 0 FAIL, 3 WARN, 18 NOTE** (the code has no blocking fault; fix the three WARN items before publishing if time allows).
 
-File written: `E:\Bubba\GamePlan\12-swarm-round4-a-code.md` (only new file).
+File written: `GamePlan\12-swarm-round4-a-code.md` (only new file).
 
 Top fixes for the next pass:
 1. `scripts/phase3_slot_config.py`, `scripts/phase5_common.py`, `scripts/phase7_common.py`, `scripts/phase8_common.py`, `scripts/router.py`, `scripts/memory_service.py` — build every port/URL and reserved set from `service_guard.PORTS`/`FIXED_PORTS` (W1).

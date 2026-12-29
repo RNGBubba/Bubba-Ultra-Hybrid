@@ -1,10 +1,10 @@
 # Pass 142k-fresh-clone: fresh clone first start proof
 
-Date: 2026-12-29. Repo: `E:\Bubba`, branch `main`, start HEAD `0ee0cdc`. Local only, never pushed. Commit on `main` as MrBubba; pushed: no.
+Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `0ee0cdc`. Local only, never pushed. Commit on `main` as MrBubba; pushed: no.
 
 ## Outcome
 
-Pass 142k proves that a stranger can take a fresh clone of the repo and start it. `git clone --no-hardlinks` into a new folder on `E:` gave a clean `git status` and no models, logs, data, `config/setup.json`, `private/`, `BaseResearch/`, `tmp/`, `jspace/`, `memory/*.db` or `graph/*.db`. Running `Start-BubbaAI.cmd --first-start` in the clone asked the plain questions, created every writable folder inside the chosen folder inside the clone, wrote the config files with no hand edit, and started all six services on the default ports. `Stop-Bubba.cmd` closed every port, the second start asked no questions and brought all six ports back to 200. In a real headless browser the site opened on the Home overview, the Chat tab opened as `01 Chat`, a theme switch loaded, all seven Settings pages opened, and there were 0 console, page or script errors. The clone was deleted and the real stack was started again; all six real ports answer 200, and the owner's real `config/setup.json` was not touched. No model was loaded and no GPU work ran.
+Pass 142k proves that a stranger can take a fresh clone of the repo and start it. `git clone --no-hardlinks` into a new folder on the project drive gave a clean `git status` and no models, logs, data, `config/setup.json`, `private/`, `BaseResearch/`, `tmp/`, `jspace/`, `memory/*.db` or `graph/*.db`. Running `Start-BubbaAI.cmd --first-start` in the clone asked the plain questions, created every writable folder inside the chosen folder inside the clone, wrote the config files with no hand edit, and started all six services on the default ports. `Stop-Bubba.cmd` closed every port, the second start asked no questions and brought all six ports back to 200. In a real headless browser the site opened on the Home overview, the Chat tab opened as `01 Chat`, a theme switch loaded, all seven Settings pages opened, and there were 0 console, page or script errors. The clone was deleted and the real stack was started again; all six real ports answer 200, and the owner's real `config/setup.json` was not touched. No model was loaded and no GPU work ran.
 
 ## Backup
 
@@ -12,17 +12,17 @@ Pass 142k proves that a stranger can take a fresh clone of the repo and start it
 
 ## Fresh clone proof (baseline and after the fix)
 
-Clone command: `git clone --no-hardlinks E:\Bubba E:\Bubba-fresh-clone`, on `E:` only. A clone with `git-lfs 3.8.0` on PATH fetched the 54 LFS DLLs (821.74 MiB) and checked out real files; `Start-BubbaAI.cmd` found every tool file present. Clone 1 (HEAD `0ee0cdc`) proved the first-start flow and exposed the requirements-install failure below. Clone 2 (HEAD with the pass 142k fix) reran the same first-start path and confirmed the fixed wording and the plain message. Evidence logs: `logs/142k-fresh-clone-first-start.txt`, `logs/142k-fresh-clone-second-start.txt`, `logs/142k-fresh-clone-stop.txt`.
+Clone command: `git clone --no-hardlinks the project root <local clone folder>`, on one local drive only. A clone with `git-lfs 3.8.0` on PATH fetched the 54 LFS DLLs (821.74 MiB) and checked out real files; `Start-BubbaAI.cmd` found every tool file present. Clone 1 (HEAD `0ee0cdc`) proved the first-start flow and exposed the requirements-install failure below. Clone 2 (HEAD with the pass 142k fix) reran the same first-start path and confirmed the fixed wording and the plain message. Evidence logs: `logs/142k-fresh-clone-first-start.txt`, `logs/142k-fresh-clone-second-start.txt`, `logs/142k-fresh-clone-stop.txt`.
 
 ### Every question a beginner sees (final wording after the fix)
 
-1. Folder: `Where should BubbaAI keep its model and data folders? Enter = E:\Bubba-fresh-clone\model: `
-   - Answer in the test: `E:\Bubba-fresh-clone\bubba-data` (the default `model` is also inside the clone and is gitignored).
+1. Folder: `Where should BubbaAI keep its model and data folders? Enter = <local clone folder>\model: `
+   - Answer in the test: `<local clone folder>\bubba-data` (the default `model` is also inside the clone and is gitignored).
    - No personal name or owner path appears. The default is the clone path and `model`.
 2. Requirements check output, then: `Do you want to download and install the missing requirements now (the optional Python packages for the Fine-tuner and benchmarks), or leave them for you to install later? (y = install now, n = leave to me) [Y/n] `
    - Answer: `y`. On this PC (Python 3.15.2) the automatic install still cannot finish because CUDA torch 2.11.0+cu128 has wheels for Python 3.10 to 3.14 only. Before the fix this printed a raw `ERROR: Could not find a version ...` and `No matching distribution found`; after the fix it prints: `The automatic requirement install did not finish. These packages are optional: they are only for the Fine-tuner and public benchmarks, and BubbaAI chat and the local services work without them. They are pinned for Python 3.12 to 3.14 and need internet access. The full pip output is in the setup log under logs.` and `  This PC has Python 3.15.2. To install them later, use Python 3.12 to 3.14 and run: python -m pip install -r requirements.txt`.
    - Wording flag: the word "requirements" can make a beginner think the app cannot run without these optional packages. The fix now names them as optional and for the Fine-tuner and benchmarks.
-3. Models: `Download the BubbaAI model files (about 12.71 GB) into E:\Bubba-fresh-clone\bubba-data\models now using the download script? [Y/n] `
+3. Models: `Download the BubbaAI model files (about 12.71 GB) into <local clone folder>\bubba-data\models now using the download script? [Y/n] `
    - Answer: `n`. Then: `Model download skipped. Run download-bubba.cmd or download-bubba.sh later, then Start again.`
    - Wording flag: the default is yes, so Enter starts a 12.71 GB download; the original wording did not name the size beside the question. The fix adds `(about 12.71 GB)`.
 4. Fine-tuner: `Will you use the Fine-tuner with real training? It needs Hugging Face base files and a datasets folder. Choose n if you only want to chat. [y/N] `
@@ -30,7 +30,7 @@ Clone command: `git clone --no-hardlinks E:\Bubba E:\Bubba-fresh-clone`, on `E:`
 5. Ports: `Port check OK: the BubbaAI port set is free.` (no question when free). On a busy port the wording is `Close that program, then press Enter to check the ports again. Type q to quit: ` (not shown because all default ports were free; covered by `first_start_test.py` 25/25).
 6. Config write: `Setup will update these config files: paths.json, drafter.json, ornith.json, memory.json, jspace.json, graph.json, website.json, freedive.json, finetune.json` then `A copy of each existing config file is kept first in the chosen folder under backups.` then `Write these answers into the config files? [Y/n] `.
    - Answer: `y`. Wording flag: naming nine config files is technical; the preceding lines explain the backup and the step is automatic, so no manual edit is needed.
-   - End lines: `Setup complete. Config saved in E:/Bubba-fresh-clone/config/paths.json.` and `Starting BubbaAI now...`, then `[ok]` for memory 8084, jspace 8087, graph 8088, website 8089, freedive 8090 and llama-swap 8080.
+   - End lines: `Setup complete. Config saved in <local clone folder>/config/paths.json.` and `Starting BubbaAI now...`, then `[ok]` for memory 8084, jspace 8087, graph 8088, website 8089, freedive 8090 and llama-swap 8080.
 
 Personal wording: none of the questions names a person, an owner folder, a personal drive or a machine name. The only path shown is the clone's own path and the chosen folder inside it. No step needed a manual edit of a file: the wizard created all folders, wrote all configs, and saved `config/setup.json`. Before this pass `README.md:29` and `START.md:100` still implied a hand edit for a fresh clone; both now say no file edit is needed for a fresh clone.
 
@@ -94,7 +94,7 @@ Tab note: the top bar has `Home`, `01 Chat`, `02 Coding`, `03 Models`, `04 Agent
 - No physical default-browser window was opened: the first and second starts used `BUBBA_NO_BROWSER=1` to avoid disturbing the desktop, and the site was checked in headless Brave (Chromium) at 1366x768. No phone width or second browser engine was tested.
 - The first start was driven with piped answers through `cmd.exe /c Start-BubbaAI.cmd --first-start`, not by a physical Explorer double-click. A first run whose stdout is redirected to a file returns from `cmd` before the re-exec'd start prints its `[ok]` lines; the services still came up a few seconds later and all six ports answered 200.
 - The requirements install was tested live only on Python 3.15.2, where the pinned CUDA torch wheel cannot install; the successful install path on Python 3.12 was not run live (the unit test mocks it 25/25).
-- The clone was made on `E:` on this PC with Git LFS installed. No clone on another drive, no clone without Git LFS, and no Linux/macOS start was tested.
+- The clone was made on the project drive on this PC with Git LFS installed. No clone on another drive, no clone without Git LFS, and no Linux/macOS start was tested.
 - Choosing a custom folder inside the clone leaves that folder untracked in the clone; the default `model` folder is ignored. No code change was made for custom folder names.
 - `scripts/launcher_check.py` starts a temporary WebsiteService and calls its shutdown; that shutdown calls the FreeDive bridge `/admin/shutdown`, which stopped the real FreeDive service on 8090 while the real stack was up. This is existing test behavior and was not changed in this pass. The real stack was stopped and started cleanly again after all checks and all six real ports answered 200; the owner's `config/setup.json` was not changed.
 - No push was done.

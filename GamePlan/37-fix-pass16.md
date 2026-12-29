@@ -38,7 +38,7 @@ Item details:
 
 ## 2. Fresh suite counts
 
-Fresh suites, one at a time, `python -B` from `E:\\Bubba`, after all edits; consoles `logs\\fix-pass16-<suite>.out`, JSON copies `logs\\fix-pass16-<suite>.json`.
+Fresh suites, one at a time, `python -B` from `the project root`, after all edits; consoles `logs\\fix-pass16-<suite>.out`, JSON copies `logs\\fix-pass16-<suite>.json`.
 
 | Suite | Result | Checks |
 | --- | --- | --- |

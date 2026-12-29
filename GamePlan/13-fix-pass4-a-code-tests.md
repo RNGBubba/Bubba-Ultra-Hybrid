@@ -50,7 +50,7 @@ Backup before edits: `backups/slot1/2026-12-21` (oldest slot rotated; log `logs/
 
 ## 4. Fresh no-GPU suite numbers
 
-All run with `python -B` from `E:\Bubba` after the final code/test edits. Machine log times 2026-12-20 23:35–23:38 (vault date 2026-12-21). No GPU, no model, no stack start. Ports 8080–8089 and 18084/18087–18089 closed before and after.
+All run with `python -B` from `the project root` after the final code/test edits. Machine log times 2026-12-20 23:35–23:38 (vault date 2026-12-21). No GPU, no model, no stack start. Ports 8080–8089 and 18084/18087–18089 closed before and after.
 
 | Suite | Log | Started–finished (log) | Checks | Exit |
 | --- | --- | --- | --- | --- |

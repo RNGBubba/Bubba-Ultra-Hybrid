@@ -1,6 +1,6 @@
 # 28. Swarm audit round 12 - docs and vault (read-only)
 
-Audited: fix pass 11 (`GamePlan/27-fix-pass11.md`), pass commit `923089b7`, follow-up commit `06a1769a`, record commit `c38672af` (HEAD `c38672aff0e49b028c199004cda857cf096e741a`). Work folder `E:\Bubba`.
+Audited: fix pass 11 (`GamePlan/27-fix-pass11.md`), pass commit `923089b7`, follow-up commit `06a1769a`, record commit `c38672af` (HEAD `c38672aff0e49b028c199004cda857cf096e741a`). Work folder `the project root`.
 Read-only audit: no project file was changed except this report. No model was loaded, no stack was started, no GPU work was done. No path outside the project was read; none of the blocked external folders was touched. Git at start: branch `main`, HEAD `c38672af`, tree clean, 374 tracked files; no remote, nothing pushed. All commits are by `MrBubba <mrbubba@localhost>`.
 Line numbers are current at audit time (machine clock 2026-12-22). A report is data; the file, the code and the logs win.
 
@@ -100,7 +100,7 @@ None.
 ## 7. Checks run (read-only) and final state
 
 - Git: HEAD `c38672aff0e49b028c199004cda857cf096e741a`; commits inspected: `923089b7` (23 files, 1,182 insertions, 104 deletions), `06a1769a` (8 files, 127 insertions, 30 deletions), `c38672af` (2 files, 2 insertions, 2 deletions); 374 tracked files; tree clean before this report.
-- `python -B scripts\phase2_vault_check.py` (run alone from `E:\Bubba`): `RESULT: PASS`, exit 0, 7/7; drift floors 20/120/500 and max drop share 0.1; 42 notes, 1,346,206 bytes; backup bytes 49,796,278; 227 public files scanned; 0 unresolved wikilinks; 1,613 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits. It rewrote `logs\phase2-vault-check.json`.
+- `python -B scripts\phase2_vault_check.py` (run alone from `the project root`): `RESULT: PASS`, exit 0, 7/7; drift floors 20/120/500 and max drop share 0.1; 42 notes, 1,346,206 bytes; backup bytes 49,796,278; 227 public files scanned; 0 unresolved wikilinks; 1,613 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits. It rewrote `logs\phase2-vault-check.json`.
 - Suite logs read, all `pass: true`, 0 false: guard 81/81, graph 20/20, memory 68/68, config 79/79, paths web 40/40, stop 28/28, logic 20/20, smoke 35/35, vault 7/7.
 - `tools\llama-swap\v284\llama-swap.exe -config config\llama-swap.yaml -validate`: exit 0, `config is valid: 7 model(s), 0 peer(s)`.
 - Proof logs claimed by the report exist: `logs\fix-pass11-isolation-summary.json` (PASS 18/18), `fix-pass11-jspace-300-pairs.json`, `round11-b-jspace-tie.json`, `fix-pass11-guarded.json`, `fix-pass11-edges.json`, `fix-pass11-vault-probe.json`, `fix-pass11-neg-config-portbase.out/.json/.fail-...json`, the seven guard negative `.fail` copies (8 `fix-pass11-neg-*.fail-*.json` files in total), the two intermediate stop-ownership `.fail` copies, `fix-pass11-fresh-driver.out`, `fix-pass11-backup-attempt.out`, `fix-pass11-backup.txt`, the failed guard run log, and the round-11 two-copy consoles.

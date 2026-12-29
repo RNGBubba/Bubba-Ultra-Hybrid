@@ -30,7 +30,7 @@ No model loaded, no stack started, no GPU work. Inputs: the three round-14 repor
 ## 3. Backup, fresh checks and proofs
 
 - Backup before any edit: `python -B scripts\backup.py --label "fix pass 14 before edits" --log logs/fix-pass14-backup.txt`, exit 0 PASS. Slot **slot3 / 2026-12-22**, **195 files / 4,104,142 bytes**; old slot3 2026-12-21 copies rotated; main backup untouched; backups total 30,534,342 bytes in the log; live walk 30,534,488 bytes (146 bytes more; same display difference as earlier passes), cap 429,496,729,600 bytes, under the cap.
-- Fresh suites (one at a time, `python -B` from `E:\Bubba`; consoles `logs\fix-pass14-<suite>.out`, summary `logs\fix-pass14-fresh-summary.json`):
+- Fresh suites (one at a time, `python -B` from `the project root`; consoles `logs\fix-pass14-<suite>.out`, summary `logs\fix-pass14-fresh-summary.json`):
 
 | Suite | Fresh | Old |
 | --- | --- | --- |

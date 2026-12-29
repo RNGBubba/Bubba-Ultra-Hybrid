@@ -20,10 +20,10 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 - `private/computer-scope.json` and `private/machine-rules.md` — owner-only, private, unchanged, not tracked.
 
 ### 1b. Other hard-coded drive paths and drive assumptions (case b)
-- `config/finetune.json:2,9,11,22,24,36,38,42,44,67,69,425,427,460,462,495,497,536,538,577,579,618,620,653,655` — `E:/venvs/bubba/Scripts/python.exe` and `E:/Bubba/scripts/...` in every trainer, export, re-embed and recall command.
+- `config/finetune.json:2,9,11,22,24,36,38,42,44,67,69,425,427,460,462,495,497,536,538,577,579,618,620,653,655` — `{python}` and `scripts/...` in every trainer, export, re-embed and recall command.
 - `config/freedive.json:17-22` — `C:/Program Files...` browser candidates.
-- `scripts/bubba_vision_trainer.py:147` — error text `E:\venvs\bubba`.
-- `scripts/export_finetune_model.py:10` — docstring `E:/venvs/bubba/Scripts/python.exe`.
+- `scripts/bubba_vision_trainer.py:147` — error text `{python}`.
+- `scripts/export_finetune_model.py:10` — docstring `{python}`.
 - `scripts/diagnostic_bench.py:5948` — benchmark prompt `open C:\Bubba\logs\run.txt`; `:4891` read `local_trainer_command[0]` as a drive path.
 - `scripts/fetch_public_benchmarks.py:313,327` — "on E:" wording.
 - `scripts/bubba_trainer.py:48` — comment "never the system drive".
@@ -31,9 +31,9 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 - `scripts/finetune_bench_test.py:671,1099,1212,1247` — read `local_trainer_command[0]` as the training Python path; `:1706-1713` required `venvs` in the first command token; `:2521,2524,2527,3843` are test fixtures that use C: paths to test parsing/refusal (kept as fixtures).
 - `scripts/finetune_worker.py:209` — docstring example with a drive path.
 - Other test fixtures that use C: on purpose to prove drive-relative path refusal: `scripts/coding_chat_test.py:608`, `scripts/coding_workspace_test.py:495`, `scripts/phase9_config_validate_test.py:138,154`, `scripts/phase9_service_guard_test.py:2149`, `scripts/phase9_stop_ownership_test.py:391`.
-- `LICENSES/README.md:20` — provenance path `E:\freedive-main\LICENSE`.
-- `vault/60 Website/Own Trainer Design.md:44,60`, `vault/60 Website/Trainer Sidecars Design.md:90`, `GamePlan/49-trainer-sidecars-design.md:222,261`, `GamePlan/52-trainer-sidecars-build.md:86`, `GamePlan/66-finetuning-datasets.md:5`, `GamePlan/48-own-trainer-design.md:10,95` — historical design notes that assumed E:/F: or a system-drive ban.
-- Historical vault notes under `vault/00 Start here/`, `vault/20 Server and engine/`, `vault/Start Here.md` list `E:\Bubba\...` as the author's install folder; `vault/Start Here.md:7` already carries the reader note that these are the author's folder and readers use `config\paths.json`.
+- `LICENSES/README.md:20` — provenance path `the FreeDive source folder\LICENSE`.
+- `vault/60 Website/Own Trainer Design.md:44,60`, `vault/60 Website/Trainer Sidecars Design.md:90`, `GamePlan/49-trainer-sidecars-design.md:222,261`, `GamePlan/52-trainer-sidecars-build.md:86`, `GamePlan/66-finetuning-datasets.md:5`, `GamePlan/48-own-trainer-design.md:10,95` — historical design notes that assumed any local drive or a system-drive ban.
+- Historical vault notes under `vault/00 Start here/`, `vault/20 Server and engine/`, `vault/Start Here.md` list `...` as the author's install folder; `vault/Start Here.md:7` already carries the reader note that these are the author's folder and readers use `config\paths.json`.
 - Private folder names in public tree: `GamePlan/09-swarm-audit-c-docs.md:67` and `GamePlan/10-swarm-round2-c-docs.md:108` quoted the owner's private folder list. `GamePlan/04-research-1.md:46` has the vendor URL `lmstudio.ai` (not a path rule).
 - Not public or not ours: `config/phase*-snapshots/` (ignored snapshots with old E: paths), `website/data/benchmarks/runs/...` (real historical run data with E: paths, untouched), `tools/freedive` upstream source and vendored wheels (external code; `C:\Windows` fallback in its own provider), `tmp/` (ignored).
 
@@ -48,7 +48,7 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 
 ### Finetune and trainer commands are relative to the install folder
 - New `scripts/command_paths.py`: resolves `{python}` to `config/finetune.json` `trainingPython` (empty means a venv inside the install folder if present, else the Python running the site) and resolves relative script tokens such as `scripts/bubba_trainer.py` against the install root.
-- `config/finetune.json`: new `trainingPython` setting (empty by default); all `E:/venvs/...` changed to `{python}`; all `E:/Bubba/scripts/...` changed to `scripts/...`. Commands stay portable on any drive.
+- `config/finetune.json`: new `trainingPython` setting (empty by default); all `fixed Python paths` changed to `{python}`; all `scripts/...` changed to `scripts/...`. Commands stay portable on any drive.
 - `scripts/finetune_service.py`, `scripts/auto_merge.py`, `scripts/export_trainer_target.py`, `scripts/diagnostic_bench.py` resolve commands through `command_paths` before running. `scripts/finetune_bench_test.py` resolves the training Python the same way instead of reading a drive path from the command.
 - Removed drive and system-drive wording from `scripts/bubba_vision_trainer.py`, `scripts/export_finetune_model.py`, `scripts/diagnostic_bench.py`, `scripts/fetch_public_benchmarks.py`, `scripts/bubba_trainer.py`, `LICENSES/README.md`.
 
@@ -79,5 +79,5 @@ Not run: no model load, no GPU, no stack start, no real FreeDive runtime, no rea
 
 1. Restart the website service (and the FreeDive service if it is running) to load the new code and config: `Stop-Bubba.cmd`, then `Start-Bubba.cmd`.
 2. Nothing is needed for his own deny list: `private/computer-scope.json` stays in place and is still loaded at run time, so C: and his F: folders stay blocked on his PC. `config/computer-scope.json` stays empty and is now visible and editable in Settings > Advanced.
-3. If he runs real local training, set `trainingPython` in `config/finetune.json` (via Settings or by hand) to his training Python path (for example the old `E:/venvs/bubba/Scripts/python.exe` on his PC). It is no longer hard-coded in the shipped config; empty uses a venv in the install folder or the site Python.
+3. If he runs real local training, set `trainingPython` in `config/finetune.json` (via Settings or by hand) to his training Python path (for example the old `{python}` on his PC). It is no longer hard-coded in the shipped config; empty uses a venv in the install folder or the site Python.
 4. Commit is local only with identity MrBubba (no push).

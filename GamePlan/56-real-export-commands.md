@@ -1,6 +1,6 @@
 # 56 — Real export commands with no build (llama.cpp b13435 scripts, gguf, quantizer)
 
-Date: 2026-12-24. Owner request (after commit `ddb7fae`): make the export path real without compiling anything, so a trained part can become a chat model on this PC; only the owner runs training and exports. Four jobs: (1) put the llama.cpp conversion scripts that match the installed build (`tools\llama.cpp\b13435`) into `training\llama.cpp\`, with a manifest of versions, files and SHA-256; (2) find and install only the small missing Python packages into `E:\venvs\bubba` and prove the scripts start with `--help` without reading weights; (3) find the quantizer and other binaries already in the installed build and record their version strings; (4) rewire `scripts\export_finetune_model.py` and `scripts\export_trainer_target.py` so every target has a complete real command with real paths, and a `--plan-only` that prints it and imports no torch. Before: `GamePlan\55-all-bases-pillow-vision-data.md`. Matching vault note: [[Trainer Sidecars Build]].
+Date: 2026-12-24. Owner request (after commit `ddb7fae`): make the export path real without compiling anything, so a trained part can become a chat model on this PC; only the owner runs training and exports. Four jobs: (1) put the llama.cpp conversion scripts that match the installed build (`tools\llama.cpp\b13435`) into `training\llama.cpp\`, with a manifest of versions, files and SHA-256; (2) find and install only the small missing Python packages into `{python}` and prove the scripts start with `--help` without reading weights; (3) find the quantizer and other binaries already in the installed build and record their version strings; (4) rewire `scripts\export_finetune_model.py` and `scripts\export_trainer_target.py` so every target has a complete real command with real paths, and a `--plan-only` that prints it and imports no torch. Before: `GamePlan\55-all-bases-pillow-vision-data.md`. Matching vault note: [[Trainer Sidecars Build]].
 
 Hard rules kept: no training run, no GPU test, no model load, no server started, no compile or build (no cmake, no MSVC), no torch import in checks. Only downloads and small pip installs were done. All files stayed on the project drive. Pre-edit backup: `logs\pass56-backup.txt`; pre-commit backup: `logs\pass56-predeploy-backup.txt` (see checks).
 
@@ -24,9 +24,9 @@ Only the Python files needed for conversion were fetched from GitHub at the tag 
 
 The MTP head and vision projector use the same converter: `convert_hf_to_gguf.py` has `--mtp`, `--no-mtp` and `--mmproj` flags in this release, and `conversion\qwen.py` shows `Qwen3_5TextModel` (with the MTP mixin, `supports_mtp_export = True`) and `Qwen3Model` (reranker detection from the folder name `Qwen3-Reranker-...` or the README). `--mmproj` maps `Qwen3_5ForConditionalGeneration` to `conversion\qwen3vl.py`. No separate mmproj or MTP script is needed.
 
-## 2. Python packages installed in `E:\venvs\bubba`
+## 2. Python packages installed in `{python}`
 
-The scripts import `torch`, `transformers`, `numpy` and `gguf` at start; only `gguf` was missing. Installed with `--no-cache-dir` and `PIP_CACHE_DIR=E:\Bubba\training\cache\pip` (`logs\pass56-gguf-pip.txt`, report `logs\pass56-gguf-install.json`):
+The scripts import `torch`, `transformers`, `numpy` and `gguf` at start; only `gguf` was missing. Installed with `--no-cache-dir` and `PIP_CACHE_DIR=training\cache\pip` (`logs\pass56-gguf-pip.txt`, report `logs\pass56-gguf-install.json`):
 
 | Package | Version | SHA-256 of wheel |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ The scripts import `torch`, `transformers`, `numpy` and `gguf` at start; only `g
 | `urllib3` | 2.8.1 | `12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435` |
 | `certifi` | 2026.11.20 | `7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488` |
 
-Already in the training Python: torch 2.11.0+cu128, transformers 5.27.1, peft 0.22.0, numpy, safetensors 0.8.0, Pillow 13.0.0. Nothing else was installed. The `gguf` package also installs small tools into `E:\venvs\bubba\Scripts\`, including `gguf-dump.exe` (used for the GGUF metadata check in the export plan).
+Already in the training Python: torch 2.11.0+cu128, transformers 5.27.1, peft 0.22.0, numpy, safetensors 0.8.0, Pillow 13.0.0. Nothing else was installed. The `gguf` package also installs small tools into `{python}\Scripts\`, including `gguf-dump.exe` (used for the GGUF metadata check in the export plan).
 
 ### Proof the scripts start (`--help`, no model read)
 
@@ -60,7 +60,7 @@ All in `tools\llama.cpp\b13435\`:
 | `llama-mtmd-cli.exe` | `version: 1.2.0-dev (build 13435, commit 0c93da0d7)` | image test tool for the projector |
 | `llama-imatrix.exe` | `version: 1.2.0-dev (build 13435, commit 0c93da0d7)` | optional (not used by export) |
 | `llama-gguf-split.exe` | `version: 1.2.0-dev (build 13435, commit 0c93da0d7)` | optional (sharded files) |
-| `E:\venvs\bubba\Scripts\gguf-dump.exe` | pip `gguf` 0.19.0 (`usage: gguf-dump [-h] [--no-tensors] [--json] ... model`) | metadata verify step after quantize |
+| `{python}\Scripts\gguf-dump.exe` | pip `gguf` 0.19.0 (`usage: gguf-dump [-h] [--no-tensors] [--json] ... model`) | metadata verify step after quantize |
 
 The export plan records the `llama-server.exe` and `llama-mtmd-cli.exe` version strings in its `tools` block.
 

@@ -23,7 +23,7 @@ This is research and design only. Nothing was installed, downloaded, loaded, tra
 | Vision projector (`mmproj`) | Yes, optional | included in the base safetensors | 0 GB extra | multimodal SFT, freeze the LLM, train the projector | 8 (needs image data) |
 | Memory, J-Space, Graph, Router rules, Website, llama-swap | No weights | none | 0 GB | settings, data, tool text and tests only | n/a |
 
-Total safetensors download if every model part is trained once: **37.31 GB** (9.32 + 1.19 + 1.19 + 1.75 + 19.31 + 4.55), plus about 45 MB of Python packages from report 48. Temporary export space is extra (about 22 GB for 4B merge and GGUF, more for 9B if merged). All caches must stay on E: or F: (the project uses `E:\Bubba\training\cache\`; the system drive must not be used). The 4B base is now present at `E:\Bubba\training\base\Qwen3.5-4B` (safetensors, 9.34 GB folder, verified, both shard SHA-256 match; the two shards alone are 9.32 GB); this design does not touch it.
+Total safetensors download if every model part is trained once: **37.31 GB** (9.32 + 1.19 + 1.19 + 1.75 + 19.31 + 4.55), plus about 45 MB of Python packages from report 48. Temporary export space is extra (about 22 GB for 4B merge and GGUF, more for 9B if merged). All caches must stay on E: or F: (the project uses `training\cache\`; the system drive must not be used). The 4B base is now present at `training\base\Qwen3.5-4B` (safetensors, 9.34 GB folder, verified, both shard SHA-256 match; the two shards alone are 9.32 GB); this design does not touch it.
 
 **One biggest risk:** the 12 GB card and 32 GB system RAM limit the 9B sidecar. bf16 LoRA needs 22 to 24 GB (does not fit); QLoRA at 4,096 tokens is likely out of memory, so it must train at 512 to 1,024 tokens; and a normal CPU merge of 9B needs about 38.6 GB RAM for base plus merged copy, which is more than this PC has. The 9B target needs the LoRA-GGUF route (`llama-server --lora`) or a sharded merge script before it is safe to offer. The next risk is the embedder: a new embedding space makes every stored vector in `memory\memory.db` stale until a full re-embed, so a backup and a re-embed step are mandatory.
 
@@ -66,7 +66,7 @@ Sources: `models\` listing, `config\llama-swap.yaml`, `config\drafter.json`, `co
 
 #### Main Bubba 4B (reference: report 48)
 
-- Base weights: `Qwen/Qwen3.5-4B`, two safetensors shards 5,329,398,688 + 3,990,429,408 = **9,319,828,096 B (9.32 GB)**, Apache-2.0; text-only head `Qwen3_5ForCausalLM`. Verified from the Hugging Face API metadata 2026-12-24; also in report 48. Present locally at `E:\Bubba\training\base\Qwen3.5-4B` (safetensors, 9.34 GB folder, verified; not touched in this pass).
+- Base weights: `Qwen/Qwen3.5-4B`, two safetensors shards 5,329,398,688 + 3,990,429,408 = **9,319,828,096 B (9.32 GB)**, Apache-2.0; text-only head `Qwen3_5ForCausalLM`. Verified from the Hugging Face API metadata 2026-12-24; also in report 48. Present locally at `training\base\Qwen3.5-4B` (safetensors, 9.34 GB folder, verified; not touched in this pass).
 - Method on 12 GB: QLoRA (4-bit NF4 base, double quant, bf16 compute; LoRA rank 16, alpha 32, 12 target modules; gradient checkpointing; batch 1 x gradient accumulation 8; AdamW fp32; sequence 2048 first, then 4096). Report 48 measured 6.70 GB and 3.0 s/step at 512 tokens on an RTX 3080 Ti 12 GB; the 3060 estimates are 8 to 10 GB at 4096 and 20 to 30 s/step at 2048 (not measured). Unsloth warns QLoRA loses more quality on Qwen3.5 than other families, while bf16 LoRA needs about 10 GB minimum and did not fit 4k on 12 GB.
 - Data: the Fine-tuner's text datasets (`scripts\finetune_service.py` `load_dataset_text`: `.txt`, `.md`, `.jsonl`, `.json`); chat/instruction blocks formatted with the Qwen template; future sources are memory facts/raw episodes, website chat logs, code tasks and owner documents.
 - Time: about 1.2 to 1.7 hours for 120 steps at 4k on the 3060 (estimate from 48); export merge/convert/quantize is 10 to 30 minutes CPU.
@@ -187,11 +187,11 @@ Keep the existing keys for compatibility, and add target data:
   "sidecar_9b": { "...": "kind causal_lm, base Ornith-1.5-9B, method qlora, context 512 to 1024, dataset_format text, export lora_gguf_or_gguf, update ornith.json" }
 },
 "target_trainer_commands": {
-  "main_4b": ["E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_trainer.py", "--base", "E:/Bubba/training/base/Qwen3.5-4B", "--site-model", "{model}", "--dataset", "{dataset}", "...": "the exact arguments from report 48"],
-  "embedder_06b": ["E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_embed_trainer.py", "--base", "E:/Bubba/training/base/Qwen3-Embedding-0.6B", "--dataset", "{dataset}", "--output-dir", "{run_dir}", "...": "same progress/control/checkpoint flags"],
-  "reranker_06b": ["E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_rerank_trainer.py", "...": "same contract"],
-  "drafter_08b": ["E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_trainer.py", "--base", "E:/Bubba/training/base/Qwen3.5-0.8B", "...": "same contract"],
-  "sidecar_9b": ["E:/venvs/bubba/Scripts/python.exe", "-B", "E:/Bubba/scripts/bubba_trainer.py", "--base", "E:/Bubba/training/base/Ornith-1.5-9B", "...": "same contract"]
+  "main_4b": ["{python}", "-B", "scripts/bubba_trainer.py", "--base", "training/base/Qwen3.5-4B", "--site-model", "{model}", "--dataset", "{dataset}", "...": "the exact arguments from report 48"],
+  "embedder_06b": ["{python}", "-B", "scripts/bubba_embed_trainer.py", "--base", "training/base/Qwen3-Embedding-0.6B", "--dataset", "{dataset}", "--output-dir", "{run_dir}", "...": "same progress/control/checkpoint flags"],
+  "reranker_06b": ["{python}", "-B", "scripts/bubba_rerank_trainer.py", "...": "same contract"],
+  "drafter_08b": ["{python}", "-B", "scripts/bubba_trainer.py", "--base", "training/base/Qwen3.5-0.8B", "...": "same contract"],
+  "sidecar_9b": ["{python}", "-B", "scripts/bubba_trainer.py", "--base", "training/base/Ornith-1.5-9B", "...": "same contract"]
 }
 ```
 
@@ -231,7 +231,7 @@ Do not edit `scripts\bubba_trainer.py` while the other chat is building it. Add 
 
 | Script | Purpose | Contract |
 | --- | --- | --- |
-| `scripts\trainer_common.py` | Shared helpers: cache env vars (`HF_HOME`, `HF_HUB_CACHE`, `PIP_CACHE_DIR`, `TORCH_HOME`, `TRITON_CACHE_DIR`, `XDG_CACHE_HOME` under `E:\Bubba\training\cache`), local dataset loader (reuse `load_dataset_text` or a copy for JSONL triples/classification), chat formatting, VRAM guard, atomic `progress.json`, `control.json` pause/stop hook, `.pt` checkpoint save/resume, `step=N loss=X` logging. | Imported by every trainer, no CLI of its own. |
+| `scripts\trainer_common.py` | Shared helpers: cache env vars (`HF_HOME`, `HF_HUB_CACHE`, `PIP_CACHE_DIR`, `TORCH_HOME`, `TRITON_CACHE_DIR`, `XDG_CACHE_HOME` under `training\cache`), local dataset loader (reuse `load_dataset_text` or a copy for JSONL triples/classification), chat formatting, VRAM guard, atomic `progress.json`, `control.json` pause/stop hook, `.pt` checkpoint save/resume, `step=N loss=X` logging. | Imported by every trainer, no CLI of its own. |
 | `scripts\bubba_trainer.py` (existing from other chat, not edited here) | Causal LM QLoRA/LoRA SFT for `main_4b`, `drafter_08b`, `drafter_2b`, `sidecar_9b`. Existing flags: `--base --site-model --dataset --context --max-seq --rank --lr --batch --grad-accum --steps --step --checkpoint-every --checkpoint-dir --resume --run-dir --ram-pct --method qlora|lora --keep-checkpoints --seed --loss-chunk --min-free-mb`. | Works for `main_4b` now (`--method` already exists). Needs classification data handling for `drafter_*` (prompt "label only"; train on the label), per-target defaults and `--target` when the passes merge. |
 | `scripts\bubba_embed_trainer.py` | Embedder contrastive InfoNCE training on Qwen3-Embedding-0.6B: load safetensors, tokenize query/positive/negatives, encode with last-token pooling + normalization, in-batch + hard negatives, temperature 0.01–0.05 (Qwen SWIFT default 0.01; sentence-transformers scale 20 = temperature 0.05), save adapter and merged safetensors, eval top-1/top-3. | Same CLI/progress/control/checkpoint contract; `--output-dir` adapter folder; does not touch `memory\memory.db` (export/eval use a temp copy). |
 | `scripts\bubba_rerank_trainer.py` | Reranker pointwise BCE (yes/no logits) or listwise cross-entropy on Qwen3-Reranker-0.6B; saves adapter/merged; eval NDCG/MRR/top-1 on held-out triples. | Same CLI contract; `--loss pointwise|listwise`, `--output-dir`. |
@@ -256,7 +256,7 @@ All trainers keep the same contract: exit 0 on completed, paused or stopped; exi
 | Ornith 9B | `ornith-ai/Ornith-1.5-9B` | 4 shards, 19.31 GB | MIT | same venv; 9B QLoRA uses bitsandbytes |
 | MTP head 4B | included in `Qwen/Qwen3.5-4B` | 0 GB extra | Apache-2.0 | converter scripts + `gguf` package (small) |
 | Vision/mmproj | included in 4B / Ornith base | 0 GB extra | Apache-2.0 / MIT | same |
-| Converter | llama.cpp tag b13435 scripts copied from the llama.cpp repo into `E:\Bubba\training\llama.cpp` | small (few MB) | MIT | `gguf` Python package |
+| Converter | llama.cpp tag b13435 scripts copied from the llama.cpp repo into `training\llama.cpp` | small (few MB) | MIT | `gguf` Python package |
 
 **Total bases if all are trained once: 37.31 GB.** Separate temporary disk: 4B export about 22 GB (merged 9.3 + bf16 GGUF 9.4 + quant 3.0), Ornith export about 40 GB if merged (use LoRA GGUF route), embedder/reranker merge/GGUF a few GB each. E: has about 1.6 TB free and F: about 182 GB (from report 48); all caches and training folders stay inside the project folder or another chosen folder.
 

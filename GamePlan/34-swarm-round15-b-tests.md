@@ -6,7 +6,7 @@ Verdict: **FAIL 3 / WARN 3 / NOTE 3**. Fresh counts match 418/418 exactly. All r
 
 ## 1. Fresh counts (step 4) - PASS
 
-All nine suites were run fresh, one at a time, `python -B` from `E:\Bubba`. Outputs: consoles `logs\round15-fresh-<suite>.out`, summary `logs\round15-fresh-summary.json`.
+All nine suites were run fresh, one at a time, `python -B` from `the project root`. Outputs: consoles `logs\round15-fresh-<suite>.out`, summary `logs\round15-fresh-summary.json`.
 
 | Suite | Fresh | Claimed in `33-fix-pass14.md` | Match | JSON |
 | --- | --- | --- | --- | --- |

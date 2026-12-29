@@ -30,7 +30,7 @@ No model loaded, no stack started, no GPU work. Inputs: the three round-13 repor
 
 `python -B scripts\backup.py --label "fix pass 13 before edits" --log logs\fix-pass13-backup.txt` exited 0, `RESULT: PASS`, before any edit. It chose `slot2` (rotate-oldest; it cleared the old `slot2\2026-12-21` copies after the verified copy; `backups\main` was not touched), copied 195 files / 4,059,172 bytes (vault 46 / 1,367,054; scripts 118 / 2,526,629; config 26 / 68,257; website 4 / 94,830; `backups-README.md` 2,402), trees matched, destination `backups\slot2\2026-12-22`. Live backups total before this pass was 31,003,275 bytes (the real sum; the pass-12 log line printed 31,003,129). After the backup the live walk is **29,700,815 bytes** (the backup log's running total line prints 29,700,669), far under the 400 GB cap.
 
-## 4. Fresh checks (one at a time, `python -B` from `E:\Bubba`)
+## 4. Fresh checks (one at a time, `python -B` from `the project root`)
 
 Summary `logs\fix-pass13-fresh-summary.json`; consoles `logs\fix-pass13-<suite>.out`; each run wrote `exit_code: 0` into its log JSON.
 

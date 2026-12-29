@@ -20,7 +20,7 @@ Read for this design: `GamePlan\72-public-benchmark-compare.md`, `GamePlan\74-fu
 - **Two configurations**: "Full BubbaAI stack" (the site's own chat path `WebsiteService.chat` with a serving mode, system prompt, auto tool pick and tool loop) and "Model only" (bare model through llama-swap, the fair base line for published cards). Every run records which one it used, the mode, settings, tool use and per-item stack details.
 - **Both Bubba bars live only in card E**, "Compare to published models". This chart is for public benchmarks only and must stay clean: the new diagnostic suites must never be drawn on it or averaged into it.
 - **Progress (pass 71)**: `RunProgress` writes `progress.json` in the run folder; the page polls `GET /api/benchmarks/progress` every 1.5 s while the Benchmarks tab is open. View carries `items_done` / `items_total`, current line, elapsed, ETA after 2 timed checks ("estimating..." before that), stall line after 60 s, terminal states, mode steps with "unload + load" markers. Resume skips answered item ids in `responses.jsonl`.
-- **Run folder shape**: `E:\Bubba\benchmarks\runs\<run-id>\` (public runs use `pb-YYYYMMDD-HHMMSS-xxxxxx`) with `run.json`, `run.md`, `responses.jsonl`, `progress.json`. Datasets under `E:\Bubba\benchmarks\data\`, vendored official code under `E:\Bubba\benchmarks\vendor\`. `.gitignore` ignores those three roots.
+- **Run folder shape**: `benchmarks\runs\<run-id>\` (public runs use `pb-YYYYMMDD-HHMMSS-xxxxxx`) with `run.json`, `run.md`, `responses.jsonl`, `progress.json`. Datasets under `benchmarks\data\`, vendored official code under `benchmarks\vendor\`. `.gitignore` ignores those three roots.
 - **One GPU job at a time**: a single-run lock is shared by per-part, full-system and public runs; a fine-tune run in `running` or `queued` also blocks. Refusals are HTTP 409 `busy` or `stack_not_ready` with plain reasons.
 
 ### 1.2 The internal system checks (passes 46 to 59, retitled in 72)
@@ -57,7 +57,7 @@ Five design rules. Each new suite must satisfy all five.
 3. **Not memorizable.**
    - **Generated rows**: most items are produced fresh from a local generator with a run seed (random names, numbers, identifiers, file names), so the answer changes every run and no training corpus can contain it. The generator is checked by a self-test on a seed, the same way the public Quick sample is deterministic per seed.
    - **Hidden variants**: a fixed public "example" item shows the shape; the scored items are held-out variants with different values, kept in the repo but not published in any README, prompt or vault note.
-   - **Temporal / private**: a small set of items written after the base model cards' cut-off (the Qwen3.5 cards are dated 2026-12 in pass 72) and kept private in `E:\Bubba\benchmarks\diagnostic\`.
+   - **Temporal / private**: a small set of items written after the base model cards' cut-off (the Qwen3.5 cards are dated 2026-12 in pass 72) and kept private in `benchmarks\diagnostic\`.
    - Rationale from the sources: LiveCodeBench avoids contamination by only scoring problems tagged with a release date after the model cut-off ([LiveCodeBench repo](https://github.com/livecodebench/livecodebench)); the cloud API vendor stopped reporting SWE-bench Verified because frontier models reproduced gold patches and contaminated tasks scored higher ([the cloud API vendor, Feb 2026]((link removed))); BFCL is static and an audit found defects in 48% of a 50-item sample ([Epoch AI BFCL review](https://epoch.ai/benchmarks/berkeley-function-calling-leaderboard/review)).
 4. **Attributable failures.** Every failed item stores a structured `failure` record naming the component and the evidence: which stage broke, which observed value differed from the expected value. Section 4 defines the attribution model and mapping table.
 5. **Separate from public scores.** A new page card and a new run kind. Never added to `public_bench_state` measured scores, never drawn on card E, never mixed into an "overall" that includes public benchmarks. Per-skill and overall scores are computed inside the diagnostic family only.
@@ -262,8 +262,8 @@ Proposed, modeled on the existing all-four full-system run (`start_full_run`, pa
 
 ### 7.1 Storage
 
-- Suites live in `E:\Bubba\benchmarks\diagnostic\` (datasets/generators/hidden variants; `E:\Bubba\benchmarks\` is already git-ignored so private items stay uncommitted). Generators are small Python files in `scripts\diagnostic_bench.py` (proposed new file); hidden static items stay in the `diagnostic` folder with a manifest (sha256, count, created date) like the pass-72 dataset manifests.
-- Runs go under `E:\Bubba\benchmarks\runs\dg-YYYYMMDD-HHMMSS-xxxxxx\` with `run.json`, `run.md`, `responses.jsonl`, `progress.json`. `run.json` format `bubba-diagnostic-benchmark-run-v1` with `kind: "diagnostic"` or `"diagnostic_sweep"`.
+- Suites live in `benchmarks\diagnostic\` (datasets/generators/hidden variants; `benchmarks\` is already git-ignored so private items stay uncommitted). Generators are small Python files in `scripts\diagnostic_bench.py` (proposed new file); hidden static items stay in the `diagnostic` folder with a manifest (sha256, count, created date) like the pass-72 dataset manifests.
+- Runs go under `benchmarks\runs\dg-YYYYMMDD-HHMMSS-xxxxxx\` with `run.json`, `run.md`, `responses.jsonl`, `progress.json`. `run.json` format `bubba-diagnostic-benchmark-run-v1` with `kind: "diagnostic"` or `"diagnostic_sweep"`.
 - Each `responses.jsonl` row: item id, suite, mode, turn count, answer (clipped), `passed`, `checks` (list), `failure` (object or null), `attribution` (stage/component), elapsed ms, tool calls (name, args, http status), `stack` block as in pass 74 for full-stack rows.
 - `.gitignore` already covers `benchmarks/runs`; nothing new needed for run data.
 
@@ -300,7 +300,7 @@ Proposed, modeled on the existing all-four full-system run (`start_full_run`, pa
 ## 9. Anti-gaming and "not benchmaxed" checks
 
 - **Fresh seed per run**: generated suites change values every run; the seed is stored so a failure can be reproduced.
-- **Held-out variants**: public example items in docs show the format only; scored variants are private in `E:\Bubba\benchmarks\diagnostic\` and not in the repo or vault.
+- **Held-out variants**: public example items in docs show the format only; scored variants are private in `benchmarks\diagnostic\` and not in the repo or vault.
 - **Post-cutoff private items**: a small static subset written now (after the Qwen3.5 card date in pass 72) and kept private, borrowed from LiveCodeBench's release-date rule.
 - **Content tied to form**: S5 fails an answer that keeps the format but gets the content wrong (closed IFEval gap).
 - **Two-sided honesty**: S8 reports false answers and false refusals together, so refusing everything cannot score well (closed LoCoMo adversarial gap).

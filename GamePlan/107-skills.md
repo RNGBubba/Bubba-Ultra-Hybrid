@@ -25,7 +25,7 @@ Date: 2026-12-27. Start HEAD: `e32a18f` (pass 106a). Light checks only: no GPU, 
 - Coding prompt moved to `config/website-prompts.json` field `coding_system`; new `load_coding_prompt()` in `scripts/website_service.py`; `CODING_SYSTEM_PROMPT` removed from source. The config check now passes honestly (no word list weakened).
 
 ### Real website/data state now (read-only check)
-- Folder: `E:\Bubba\website\data` — **16 files, 586,834 bytes**.
+- Folder: `website\data` — **16 files, 586,834 bytes**.
 - Counts: chats 0, votes 0, coding projects 0, coding chats 0, commands 8, agents 0, usage rows 0.
 - Snapshot hash: `8933e1c576b02cda161d7de9719e7e6faa89e18f8ea63065af2b0f297ddf8f2d`.
 - Same 16 files as before this pass (benchmark records, 8 command markdown files, `freedive/state.json`), matching `backups/slot1`. Nothing was restored.

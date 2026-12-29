@@ -1,11 +1,11 @@
 # Pass 110j — guard home verification
 
-Date: 2026-12-27. Repo `E:\Bubba`, HEAD `01d85088de8ae6ec2ca2664bfa3952b04538b156` (110i).
+Date: 2026-12-27. Repo `the project root`, HEAD `01d85088de8ae6ec2ca2664bfa3952b04538b156` (110i).
 Read-only on code and config: no code, rule or test was changed. No destructive command
 was run. Only this report was written and committed.
 
 Method: guards were built as in `scripts/do_not_touch_test.py` —
-`DoNotTouchGuard(root=E:\Bubba, defaults_path=..., owner_path=<empty temp>, log_path=<temp>,
+`DoNotTouchGuard(root=the project root, defaults_path=..., owner_path=<empty temp>, log_path=<temp>,
 os_name=..., home=/home/tester or /Users/tester, cwd=home, env={HOME, USER})`. The Windows
 guard ran on the Windows host. Logging was off. Each attempt was checked with
 `check_path` or `check_command`. `block` means a `BLOCK-ALL` refusal is required;

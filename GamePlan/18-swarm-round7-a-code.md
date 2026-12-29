@@ -1,6 +1,6 @@
 # 18. Swarm audit round 7 — code (2026-12-21)
 
-Read-only audit of `E:\Bubba` at HEAD `a1068a4` (fix pass 6 commits `18479ba`, `a1068a4`; tree clean, no remote, nothing pushed). No GPU work, no model load, no stack start. The one file written is this report. Suites ran one at a time with `python -B`.
+Read-only audit of `the project root` at HEAD `a1068a4` (fix pass 6 commits `18479ba`, `a1068a4`; tree clean, no remote, nothing pushed). No GPU work, no model load, no stack start. The one file written is this report. Suites ran one at a time with `python -B`.
 
 **Verdict: CLEAN — 0 FAIL / 1 WARN / 4 NOTE (new).**
 Previous round-6 code findings are all fixed. Round-4 items N1, N7, N8 and N18 stay OPEN; N9, N14 and N17 stay PARTLY; the `ConnectionAbortedError` item stays OPEN (not isolated).

@@ -28,7 +28,7 @@ No model loaded, no stack started, no GPU work. Decisions come from the code, th
 
 `scripts\backup.py --label "fix pass 10 before edits"` exited 1: `backups\slot1\2026-12-21 already exists` (every rotation slot held today's date). Manual verified copy: `backups\slot1\2026-12-21-pass10` (slot1 is the oldest slot; the main backup was not touched): 168 files / 2,957,880 bytes (vault 42 / 1,313,073; scripts 95 / 1,479,464; config 26 / 68,257; website 4 / 94,830; `backups-README.md` 2,256), trees matched. Backups total 42,921,316 -> 45,879,196 bytes, under the 400 GB cap in `scripts\backup.py`. Log `logs\fix-pass10-backup.txt` PASS.
 
-## Fresh checks (one at a time, `python -B` from `E:\Bubba`)
+## Fresh checks (one at a time, `python -B` from `the project root`)
 
 | Suite | Result | Log |
 | --- | --- | --- |

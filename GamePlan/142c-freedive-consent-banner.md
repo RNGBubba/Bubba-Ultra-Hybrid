@@ -1,6 +1,6 @@
 # Pass 142c: FreeDive saved consent and friendly reminder
 
-Date: 2026-12-29. Repo: `E:\Bubba`, branch `main`, start HEAD `f3ca22a`. No push. Landing commit stays on `main` as MrBubba; pushed: no.
+Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `f3ca22a`. No push. Landing commit stays on `main` as MrBubba; pushed: no.
 
 ## Outcome
 

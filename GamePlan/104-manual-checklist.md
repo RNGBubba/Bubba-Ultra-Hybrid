@@ -15,6 +15,6 @@ Run this only on a PC with FreeDive installed and the vendored runtime in place,
 11. Turn it on, start a step, then press Esc twice within one second. It stops the same way; one Esc does nothing.
 12. Move the mouse or type during a Whole screen step. It stops at once (Whole screen only).
 13. With a window running as administrator focused, press Esc twice; record whether it stops. Then click `Stop now` and record the result.
-14. Check `data/freedive` holds the helper files and shots, and that no new FreeDive folder appeared under the real user profile (`%USERPROFILE%\.freedive`, `AppData\Roaming\FreeDive`, `AppData\Local\FreeDive`). Search `C:\Users` for `freedive` and record what, if anything, is there.
+14. Check `data/freedive` holds the helper files and shots, and that no new FreeDive folder appeared under the real user profile (`%USERPROFILE%\.freedive`, `AppData\Roaming\FreeDive`, `AppData\Local\FreeDive`). Search the user profile folders for `freedive` and record what, if anything, is there.
 
 Record each step as pass or fail with the date, and attach the log lines.

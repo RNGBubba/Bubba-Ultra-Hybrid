@@ -21,7 +21,7 @@ No model loaded, no stack started, no GPU work. Inputs: the three round-15 repor
 
 ## 2. Fresh suite counts
 
-Fresh suites, one at a time, `python -B` from `E:\Bubba`; consoles `logs\fix-pass15-<suite>.out`, summary `logs\fix-pass15-fresh-summary.json`.
+Fresh suites, one at a time, `python -B` from `the project root`; consoles `logs\fix-pass15-<suite>.out`, summary `logs\fix-pass15-fresh-summary.json`.
 
 | Suite | Result | Checks |
 | --- | --- | --- |

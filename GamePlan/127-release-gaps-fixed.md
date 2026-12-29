@@ -73,7 +73,7 @@ Date: 2026-12-27. Start HEAD: `9aaa3500d9f9b3be4149e04531df41e33e34d7b0` (pass 1
 
 ## Suite run (no model, no GPU)
 
-Run from `E:\Bubba` with `python -B scripts/<name>.py`; outputs kept under `logs/127-suite/` (untracked, on E:).
+Run from `the project root` with `python -B scripts/<name>.py`; outputs kept under `logs/127-suite/` (untracked, on E:).
 
 | Check | Result |
 | --- | --- |

@@ -1,6 +1,6 @@
 # 118 — Walkthrough fixes (pass 113 follow-up)
 
-- Repo: `E:\Bubba`, started 2026-12-27 after pass 117, working tree had the pass 113 report and logs.
+- Repo: `the project root`, started 2026-12-27 after pass 117, working tree had the pass 113 report and logs.
 - Source list: `GamePlan/113-user-walkthrough.md` (0 blocker, 4 major, 11 minor, 7 polish in its counts table; 22 counted items plus item 20, which the 113 counts table missed, and item 3 which was an observation).
 - Backup first: `backups/slot1/2026-12-27/pass118/` (backup rotated out in pass 127) holds `website/`, `scripts/`, `vault/`, `config/`, and `GamePlan/113-user-walkthrough.md` plus `GamePlan/README.md` as they were before this pass.
 - Scope kept: website page files (`website/index.html`, `website/app.js`, `website/styles.css`), the coding workspace and tool-client services used by those fixes (`scripts/coding_workspace.py`, `scripts/website_service.py`, `scripts/website_settings.py`, `scripts/mcp_client.py`), my new test, this report and the website vault note. `LICENSES/`, `THIRD-PARTY-NOTICES.md`, `llama-connect.exe` and the licence chat's files were not touched.

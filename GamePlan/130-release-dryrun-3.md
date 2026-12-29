@@ -1,12 +1,12 @@
 # Pass 130: clean-copy release dry run 3
 
-Date: 2026-12-28. Base HEAD: `519760b97dc43c4c6b01bb00549cdcf7af9be616` (pass 129). Clone: `E:\dryrun-130` (outside the repo, on `E:` only; deleted at the end). Pre-edit backup ran first: `logs/130-release-dryrun/backup.out`, `RESULT: PASS`, slot `backups/slot1/2026-12-27`, backups total 246,954,688 bytes (cap 400 GB). No product code was changed. No model was loaded, no training ran and no GPU work was done. Nothing was pushed. Evidence: `logs/130-release-dryrun/`.
+Date: 2026-12-28. Base HEAD: `519760b97dc43c4c6b01bb00549cdcf7af9be616` (pass 129). Clone: `<local clone folder>` (outside the repo, on one local drive only; deleted at the end). Pre-edit backup ran first: `logs/130-release-dryrun/backup.out`, `RESULT: PASS`, slot `backups/slot1/2026-12-27`, backups total 246,954,688 bytes (cap 400 GB). No product code was changed. No model was loaded, no training ran and no GPU work was done. Nothing was pushed. Evidence: `logs/130-release-dryrun/`.
 
 **Verdict: NOT READY for the Hugging Face upload step — one LOW wording gap is open (N6).** Every pass 129 fix claim (G1-G11, N1-N5, G11 clone vault check) holds on a brand-new clone: 16 checks PASS and the full suite passes in the clone. The one open item is new: `Start-Bubba.cmd` and `Stop-Bubba.cmd` still tell the user to install "Python 3.11 or newer", while `START.md` and `README.md` say Python 3.12 or newer. The `.cmd` check in step 6 therefore fails. The fix is two text lines in two wrapper files; no logic change.
 
 ## 1. Clone as a user receives it
 
-Command: `git clone -q -c core.autocrlf=true E:/Bubba E:/dryrun-130` (Git LFS installed).
+Command: `git clone -q -c core.autocrlf=true the project root <local clone folder>` (Git LFS installed).
 
 - `core.autocrlf=true`; HEAD `519760b97dc43c4c6b01bb00549cdcf7af9be616`.
 - Tracked files: **2,807**; present: **2,807**; missing: **0**.
@@ -40,7 +40,7 @@ Guide friction and things a new user must do or guess:
 
 ## 3. Suite counts in the clean clone
 
-All tests were run inside `E:/dryrun-130` with `TMP`/`TEMP` on `E:`. Logs: `logs/130-release-dryrun/clone-suite/`; summary: `clone-suite/summary.txt`.
+All tests were run inside `<local clone folder>` with `TMP`/`TEMP` on the same drive. Logs: `logs/130-release-dryrun/clone-suite/`; summary: `clone-suite/summary.txt`.
 
 | Check | Clone result |
 | --- | --- |
@@ -90,7 +90,7 @@ Repo vault check (kept green): `logs/130-release-dryrun/vault-check-repo.out`, `
 
 | Check | Result | Evidence |
 | --- | --- | --- |
-| No write under `C:\Users` | **PASS**: scan after the run for files modified since 23:30 shows 239 files, all under `C:\Users\MrBub\.config\freebuff-desktop` (the agent tool's own state, not project output); **0 files** from the clone, tests, download scripts or stack. All test temp files went to `E:\Bubba\logs\130-release-dryrun\tmp`. | `profile-after-run.out` |
+| No write under the user profile | **PASS**: scan after the run for files modified since 23:30 shows 239 files, all under `<user profile>\.config\freebuff-desktop` (the agent tool's own state, not project output); **0 files** from the clone, tests, download scripts or stack. All test temp files went to `logs\130-release-dryrun\tmp`. | `profile-after-run.out` |
 | No banned vendor names in our own shipped files | **PASS** (see G4): 0 product-name uses; 5 literal words in required licence/test/filename text; third-party `tools/` 847 words in 54 files, allowed and unchanged. | `own-vendor-scan.out` |
 | README 70–80 lines and six sections | **PASS**: 73 lines, 6 `##` sections (What BubbaAI is; What you need; Install; Run; Check it works; Results, licence and links). | `static-checks.out` |
 | Licence and notice files byte-for-byte | **PASS**: all 32 own licence/notice files equal to HEAD byte for byte in the clone; `notices_test` 16/16. | `personal-licence-check.out` |
@@ -108,5 +108,5 @@ Observations (not counted in the pass 129 claims):
 ## 6. Cleanup and verdict
 
 - Clone stopped: `stop_bubba.py` exit 0; ports 18080, 18084, 18085, 18086, 18087, 18088, 18089, 18090 closed; recorded PIDs gone (`stop-bubba.out`).
-- Clone folder `E:\dryrun-130` deleted after the stop check.
+- Clone folder `<local clone folder>` deleted after the stop check.
 - **Verdict: NOT READY for the Hugging Face upload step.** All pass 126/128 gaps and all pass 129 fixes are proved on a clean clone. One LOW gap remains: **N6**, the Python minimum in `Start-Bubba.cmd` and `Stop-Bubba.cmd` says 3.11 instead of 3.12. Fix those two lines and re-run the guide start check; no other blocker was found.

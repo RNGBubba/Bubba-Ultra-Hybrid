@@ -1,6 +1,6 @@
 # 113 — User walkthrough of the BubbaAI website (read-only test)
 
-- Repo: `E:\Bubba`, HEAD `449b1376bbfe894a432f90a06feb87f62de1b09c`
+- Repo: `the project root`, HEAD `449b1376bbfe894a432f90a06feb87f62de1b09c`
 - Date: 2026-12-27, about 14:37 to 15:10 local time
 - Site: `http://127.0.0.1:8089` (already running when the test started; all services up: 8080, 8084, 8087, 8088, 8089)
 - Tools: Playwright (Node) driving Chromium 1255, headless. Light and dark theme. Desktop 1440x900 and 1366x768, tablet 768x1024, phone 390x844.
@@ -33,7 +33,7 @@
   - Benchmarks, card E: "Qwen3.5-4B (its base), Qwen3.5-9B, Qwen3.5-2B, Qwen3.5-0.8B, Ornith-1.5-9B and Qwen3-4B-2507" (`website/index.html:1275`, `website/app.js:4357-4358`, `4519-4520`).
   - Benchmarks, judge endpoint placeholder: "e.g. bubba-9b or gpt-5-mini" (`website/index.html:1483`).
   - Settings, Add a local server buttons: "Ollama · 11434", "LM Studio · 1234", "llama.cpp · 8080", "vLLM · 8000" (`website/index.html:1582-1585`).
-  - Fine-tuner: target card "E:\Bubba\training\base\Qwen3.5-4B" and "8.68 GB listed for https://huggingface.co/Qwen/Qwen3.5-4B" (`website/app.js:2953`), model list "mmproj-Qwen3.5-4B…, Ornith-1.5-9B-Q4_K_M.gguf…, Qwen3-Embedding-0.6B…, qwen3-reranker…, Qwen3.5-0.8B…, Qwen3.5-2B…".
+  - Fine-tuner: target card "training\base\Qwen3.5-4B" and "8.68 GB listed for https://huggingface.co/Qwen/Qwen3.5-4B" (`website/app.js:2953`), model list "mmproj-Qwen3.5-4B…, Ornith-1.5-9B-Q4_K_M.gguf…, Qwen3-Embedding-0.6B…, qwen3-reranker…, Qwen3.5-0.8B…, Qwen3.5-2B…".
   - Models page cards: "Plain 4B beside Ornith" and group "ORNITH-LONG" (`website/app.js:8-13`); `MODEL_INFO` labels "(Ornith)" (`website/app.js:12-13`).
   - FreeDive consent text: "Download it only from the FreeDive GitHub release page" (`website/index.html:1629`).
   - Also "chat-completions compatible" / "compatible API" on the Models page (`website/index.html:736,741`).
@@ -90,7 +90,7 @@
 
 ### 9. Empty computer log is still written to disk (polish)
 - Did: opened Computer Use with 0 actions and clicked "Save log".
-- Saw: toast "Action log saved to a text file: E:\Bubba\website\data\freedive\action-logs\action-log-all.txt".
+- Saw: toast "Action log saved to a text file: website\data\freedive\action-logs\action-log-all.txt".
 - Expected: refuse or say "No actions to save" when the log is empty; do not show a full local path in a toast.
 - Where: `website/index.html:271`, handler in `website/app.js` (`chat-computer-log-save`).
 - Severity: polish.

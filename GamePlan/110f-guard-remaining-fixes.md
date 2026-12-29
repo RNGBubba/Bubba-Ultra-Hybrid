@@ -1,6 +1,6 @@
 # Pass 110f — close the remaining guard review items
 
-Date: 2026-12-27. Repo `E:\Bubba`. Backup before edits:
+Date: 2026-12-27. Repo `the project root`. Backup before edits:
 `backups/slot1/2026-12-27/pass110f/` (backup rotated out in pass 127).
 
 This pass closes the last four items from `GamePlan/110d-guard-security-review.md`.

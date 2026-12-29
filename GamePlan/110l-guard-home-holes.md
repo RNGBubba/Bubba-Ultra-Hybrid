@@ -1,6 +1,6 @@
 # Pass 110l — close the home verification holes
 
-Date: 2026-12-27. Repo `E:\Bubba`, HEAD `1dbf8b6` (110j). This pass closes the
+Date: 2026-12-27. Repo `the project root`, HEAD `1dbf8b6` (110j). This pass closes the
 27 FAIL rows from `GamePlan/110j-guard-home-verification.md` (Linux 14, macOS 12,
 Windows 1). Blocks only get stricter: no rule was removed, weakened or renamed, and
 the owner file still only adds entries. Backup before edits:

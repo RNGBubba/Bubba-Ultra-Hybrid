@@ -27,7 +27,7 @@ Checks run: read-only file reads, `code_search`, `grep` and `ls`. Nothing was st
 | FAIL 1 CSRF hole on memory, J-Space, graph | **CLOSED** | `scripts/memory_service.py:1103, 1144-1150`; `jspace_service.py:391, 437-443`; `graph_service.py:910, 958-964` check Host on GET and POST, Origin on POST (website 8089 only), JSON Content-Type, body cap. Website re-exports and uses the same guard (`website_service.py:54, 930, 1048-1054`). `Origin: null`, IPv6 `::1` and wrong-port Host are rejected by `service_guard.py:19-58`. Unsupported methods fall to the 501 default handler. |
 | FAIL 2 Memory loopback and inside-root check; generator check | **CLOSED** | `memory_service.py:245` refuses host other than `127.0.0.1`; `:249-264` checks database, data folder, model paths and log are inside root. Generator checks host and paths in `phase3_slot_config.py:132-165` (`load_memory`). J-Space, graph and website also check. |
 | FAIL 3 Generator writes live config before validation | **CLOSED** | `phase3_slot_config.py:567-592`: writes `*.tmp-<pid>.yaml`, runs `llama-swap -config <tmp> -validate`, removes the temp on failure, backs up the old file to `backups/config-history` (name has timestamp + pid), then `os.replace`. Old file stays when validation fails. Small new faults are WARN 11. |
-| FAIL 4 Hardcoded `E:/Bubba` and no fresh-install guide | **PARTLY CLOSED** | Runtime scripts and active configs now use `bubba_paths.py`; no source file or active config hardcodes `E:/Bubba` (only `config/paths.json`, the user's root). `START.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `start_bubba.py` and `stop_bubba.py` exist. Still open: old test/clean-stop scripts keep `E:` checks and `df /e /f` (NOTE 2), generator relative paths depend on the start folder (WARN 7), and config vs root folder split (WARN 10, NOTE 6). |
+| FAIL 4 Hardcoded `the project root` and no fresh-install guide | **PARTLY CLOSED** | Runtime scripts and active configs now use `bubba_paths.py`; no source file or active config hardcodes `the project root` (only `config/paths.json`, the user's root). `START.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `start_bubba.py` and `stop_bubba.py` exist. Still open: old test/clean-stop scripts keep the project drive checks and `df /e /f` (NOTE 2), generator relative paths depend on the start folder (WARN 7), and config vs root folder split (WARN 10, NOTE 6). |
 | WARN 5 Clean stop does not fail closed; kills by image name | **PARTLY CLOSED** | New `scripts/stop_bubba.py` uses saved PIDs, `/admin/shutdown`, waits for ports and returns 1 if a port stays open (`:60-108`). But it trusts the PID file, misses memory children on 8085/8086 and `phase3_common.kill_all()` (`:123-131`) still kills by image name. See WARN 1. |
 | WARN 6 Memory stats/manager state without lock | **CLOSED** | `memory_service.py:518-529` `manager_state()` now takes `self.lock`; `stats()` calls it (`:1049`). Remaining `/health` read of `manager.procs` is NOTE 8. |
 | WARN 7 Unbounded bodies and weak input checks | **PARTLY CLOSED** | 2,000,000-byte cap and JSON-object check now apply on all services via `service_guard.read_json_object` (`service_guard.py:69-90`). Still open: memory `k` and `candidate_k` have no clamp (`memory_service.py:716, 719`); `entities`/`triples` have no type check (`:605-606`). See WARN 2. |
@@ -97,7 +97,7 @@ None. The four round 1 FAIL items are closed or (for item 4) closed for the runt
 #### 7. WARN — Generator misses slot host and slot/Ornith ports; relative commands depend on the start folder
 
 - **What and where:** `scripts/phase3_slot_config.py:82-108` (`load_drafter`) never checks `data["slot"]["host"]`, `slot["port"]` range or collision with 8080-8089; `render` (`:380`) copies `slot.host` into the proxy URL unchecked. `load_ornith` (`:109-133`) does not check `ornith["port"]` range or collision with the service ports (memory/jspace/graph/website ports are only reserved after `load_ornith` runs, so an Ornith port of 8084 would pass). `server_cmd` (`:360-369`) and `yaml_path` write paths unquoted and `slot_name`/`ent["name"]` into double-quoted YAML without escaping. `yaml_path` now writes paths relative to root; llama-swap resolves them against its working folder, so a manual start from another folder breaks (the launcher sets `cwd=ROOT`, so `Start-Bubba` works).
-- **Why it matters:** a bad `drafter.json`/`ornith.json` host or port passes the generator and `-validate`; a model file in a folder with spaces breaks the generated command; `llama-swap.exe -config E:\Bubba\config\llama-swap.yaml` run from another folder cannot find the model or binary.
+- **Why it matters:** a bad `drafter.json`/`ornith.json` host or port passes the generator and `-validate`; a model file in a folder with spaces breaks the generated command; `llama-swap.exe -config config\llama-swap.yaml` run from another folder cannot find the model or binary.
 - **Smallest fix:** check `slot.host == "127.0.0.1"` and that slot/Ornith ports are integers 1-65535 and not in `{8080..8089}` plus each other; quote paths in the generated command (or use YAML quoted list args); escape `"` in names; document that llama-swap must run from the root, or use absolute paths from `paths.json` at generate time, or set the config's working folder if llama-swap supports it.
 
 #### 8. WARN — Backup rotation is still manual and hardcoded; the 400 GB cap is not enforced in code
@@ -109,7 +109,7 @@ None. The four round 1 FAIL items are closed or (for item 4) closed for the runt
 #### 9. WARN — llama-swap still has no file log; only the new launcher redirects it
 
 - **What and where:** `config/llama-swap.yaml:23-26` and the generator (`phase3_slot_config.py:435-438`) have no file log path. `start_bubba.py` redirects stdout/stderr to `logs/bubba-llama-swap.stdout.log`. The manual start command in `Server and Ports` (`:41`) has no redirect.
-- **Why it matters:** the plan says "log every load and unload on E:\". A user who follows the manual command keeps no server log after the window closes.
+- **Why it matters:** the plan says "log every load and unload on the project drive". A user who follows the manual command keeps no server log after the window closes.
 - **Smallest fix:** if llama-swap v284 supports a log file setting, add it to the generated config; otherwise change the documented start command to `Start-Bubba.cmd` or add `> logs\bubba-llama-swap.stdout.log 2>&1`.
 
 #### 10. WARN — Folders browse and save do not restrict UNC paths or other drives
@@ -142,7 +142,7 @@ None. The four round 1 FAIL items are closed or (for item 4) closed for the runt
 
 - **What and where:** `scripts/phase8_clean_stop.py:92, 114` still open the databases read-write, `:123` runs `df -h /e /f`, `:153` runs `du`, `:78` checks `startswith('E:')`, and the port check matches the English word `LISTENING`. The new `stop_bubba.py` is separate and does not have these faults.
 - **Why it matters:** the old script fails quietly on a normal Windows PC without Git Bash tools and still has hardcoded E: checks. It is an old phase script, not the new stop path.
-- **Smallest fix:** retire the old script or mark it test-only; use `mode=ro`, `shutil.disk_usage()` and Python file counts, and drop the `E:` check.
+- **Smallest fix:** retire the old script or mark it test-only; use `mode=ro`, `shutil.disk_usage()` and Python file counts, and drop the the project drive check.
 
 #### 15. NOTE — Chat failure still removes history but leaves the user bubble; no client timeout
 
@@ -189,7 +189,7 @@ None. The four round 1 FAIL items are closed or (for item 4) closed for the runt
 - I did not test a real browser, a UNC path, a symlink/junction, or `Origin: null` against a running service; the guard and browse findings are from the code paths.
 - I did not test the launcher or stop script on Windows; the PID-file and child-process findings are from the code paths.
 - I did not click the new Folders tab in a browser or check its small-screen layout (same open item as the fix pass note).
-- I did not re-read every old phase test script; the hardcoded `E:` checks found by search are noted, not audited in detail.
+- I did not re-read every old phase test script; the hardcoded the project drive checks found by search are noted, not audited in detail.
 
 ## Summary
 

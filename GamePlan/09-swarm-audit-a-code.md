@@ -15,7 +15,7 @@ Severity:
 - **WARN:** real risk or gap. Fix before publishing if time allows.
 - **NOTE:** small issue, stale text or observation.
 
-Files read: `GamePlan/README.md`, `01-gameplan.md`, `08-audit-4.md`; vault notes `Fresh Project - Stack`, `Server and Ports`, `Memory Overview`, `J-Space`, `Graph and Graph RAG`, `Trainer Website`; `backups/README.md`; `scripts/website_service.py`, `jspace_service.py`, `graph_service.py`, `memory_service.py`, `phase3_slot_config.py`, `router.py`, `phase8_clean_stop.py`, `phase3_common.py`, `phase5_common.py`, `phase8_common.py`, `phase9_part3_backup.py`, `phase9_memory_backup.py`, `phase9_jspace_fix_backup.py`; `config/llama-swap.yaml`, `drafter.json`, `ornith.json`, `memory.json`, `jspace.json`, `graph.json`, `website.json`, `router-fixed-prompts.json`; `website/app.js`, `index.html`, `styles.css`; folder list of `E:\Bubba`; file sizes of the four website files (`wc -c`).
+Files read: `GamePlan/README.md`, `01-gameplan.md`, `08-audit-4.md`; vault notes `Fresh Project - Stack`, `Server and Ports`, `Memory Overview`, `J-Space`, `Graph and Graph RAG`, `Trainer Website`; `backups/README.md`; `scripts/website_service.py`, `jspace_service.py`, `graph_service.py`, `memory_service.py`, `phase3_slot_config.py`, `router.py`, `phase8_clean_stop.py`, `phase3_common.py`, `phase5_common.py`, `phase8_common.py`, `phase9_part3_backup.py`, `phase9_memory_backup.py`, `phase9_jspace_fix_backup.py`; `config/llama-swap.yaml`, `drafter.json`, `ornith.json`, `memory.json`, `jspace.json`, `graph.json`, `website.json`, `router-fixed-prompts.json`; `website/app.js`, `index.html`, `styles.css`; folder list of `the project root`; file sizes of the four website files (`wc -c`).
 
 Checks run: read-only file reads, `code_search`, and one `wc -c` on the website files. Website sizes match the docs: 15,431 + 31,557 + 38,118 + 505 = 85,611 bytes. Nothing was started or executed.
 
@@ -35,7 +35,7 @@ Checks run: read-only file reads, `code_search`, and one `wc -c` on the website 
 
 - **What and where:** `scripts/memory_service.py:205-206` takes `database` and `data_dir` from config and creates them without an E: drive check. `scripts/memory_service.py:1073-1075` takes `host` from config and binds it without a `127.0.0.1` check. `scripts/phase3_slot_config.py:101-137` (`load_memory`) checks fields, file existence and ports, but does not check `service.host == 127.0.0.1` or that `data_dir`, `database` and log paths are on E:. J-Space (`phase3_slot_config.py:167`), graph (`:212`) and website (`:258`) do check E:. The other services also refuse a non-loopback host at startup.
 - **Why it matters:** the hard rules are "all services bind to 127.0.0.1 only" and "all paths stay inside the root from `config/paths.json`". A small config edit (or `--host`) can expose memory on the LAN or point `memory.db` outside the root, and both the service and the generator will accept it. Current `config/memory.json` is correct, so this is an unguarded rule, not a current misconfiguration.
-- **Smallest fix:** in `MemoryManager.__init__` raise `SystemExit` if host is not `127.0.0.1` or if `data_dir`/`database`/log drive is not `E:`. Add the same checks to `load_memory()` in the generator.
+- **Smallest fix:** in `MemoryManager.__init__` raise `SystemExit` if host is not `127.0.0.1` or if `data_dir`/`database`/log drive is not the project drive. Add the same checks to `load_memory()` in the generator.
 
 #### 3. FAIL — The generator overwrites the live llama-swap config before it validates it
 
@@ -45,9 +45,9 @@ Checks run: read-only file reads, `code_search`, and one `wc -c` on the website 
 
 #### 4. FAIL — A fresh install on another path or PC breaks; there is no start guide or launcher
 
-- **What and where:** `ROOT` is hardcoded to `E:/Bubba` in `scripts/phase3_slot_config.py:43`, `phase3_common.py:13`, `router.py:26`, `jspace_service.py:43`, `graph_service.py:43`, `website_service.py:47` and every phase test/backup script. The tool and model paths (`tools/llama.cpp/b13435/...`, `tools/llama-swap/v284/...`, `models/...`) are also fixed under that root. `E:\Bubba` has no root project README, start script or installer (the root holds only `VaultTeaching.md` plus folders). Phase 10 of the plan lists the project start guide as a publish item, but it does not exist yet.
+- **What and where:** `ROOT` is hardcoded to `the project root` in `scripts/phase3_slot_config.py:43`, `phase3_common.py:13`, `router.py:26`, `jspace_service.py:43`, `graph_service.py:43`, `website_service.py:47` and every phase test/backup script. The tool and model paths (`tools/llama.cpp/b13435/...`, `tools/llama-swap/v284/...`, `models/...`) are also fixed under that root. `the project root` has no root project README, start script or installer (the root holds only `VaultTeaching.md` plus folders). Phase 10 of the plan lists the project start guide as a publish item, but it does not exist yet.
 - **Why it matters:** a normal person who installs to `F:\Bubba` or `D:\Bubba` must edit source code before anything starts. The plan allows F: when needed. There is also no single documented start command for the full stack; the vault notes list separate `python` commands per service.
-- **Smallest fix:** read the root from one place (for example an environment variable `BUBBA_ROOT` with default `E:/Bubba`, or a `config/root.json`), use it in all services and scripts, and add one root README and start script that checks Python, binaries, model files and ports.
+- **Smallest fix:** read the root from one place (for example an environment variable `BUBBA_ROOT` with default `the project root`, or a `config/root.json`), use it in all services and scripts, and add one root README and start script that checks Python, binaries, model files and ports.
 
 ---
 
@@ -98,8 +98,8 @@ Checks run: read-only file reads, `code_search`, and one `wc -c` on the website 
 #### 12. WARN — Generator does not check drafter and Ornith paths, ports or host
 
 - **What and where:** `scripts/phase3_slot_config.py:60-82` (`load_drafter`) checks that the selected slot model file exists, but not its drive, port range, port collision or `slot.host`. `load_ornith` at lines 84-99 checks the model exists and entry fields, but not the drive or port collision. `server_cmd` writes paths unquoted into the YAML command.
-- **Why it matters:** an E:/F:-only violation in `drafter.json` or `ornith.json` passes both the generator and `llama-swap -validate`. A slot or Ornith port that collides with 8080-8089 also passes. A path with spaces or YAML-breaking characters breaks the command or config.
-- **Smallest fix:** apply the same drive (`E:`), port-range and reserved-port checks used for J-Space/graph/website to `drafter.json` and `ornith.json`. Quote paths in generated commands and escape names in YAML strings.
+- **Why it matters:** an drive-only violation in `drafter.json` or `ornith.json` passes both the generator and `llama-swap -validate`. A slot or Ornith port that collides with 8080-8089 also passes. A path with spaces or YAML-breaking characters breaks the command or config.
+- **Smallest fix:** apply the same drive (the project drive), port-range and reserved-port checks used for J-Space/graph/website to `drafter.json` and `ornith.json`. Quote paths in generated commands and escape names in YAML strings.
 
 #### 13. WARN — Backup rotation is manual, does not pick the oldest slot, and never enforces the 400 GB cap
 
@@ -111,7 +111,7 @@ Checks run: read-only file reads, `code_search`, and one `wc -c` on the website 
 
 - **What and where:** `config/llama-swap.yaml:23-26` sets `logLevel` and `logToStdout` but no log file. The documented start command in `Server and Ports` runs `llama-swap.exe` in a console with no redirect.
 - **Why it matters:** the plan says "log every load and unload on E:". Test scripts redirect logs, but a normal user who starts llama-swap from the documented command keeps no server log on disk if the window closes. That loses the load/unload history and crash evidence.
-- **Smallest fix:** configure llama-swap file logging if the build supports it, or change the documented start command and add a launcher that redirects stdout/stderr to a dated file under `E:\Bubba\logs\`.
+- **Smallest fix:** configure llama-swap file logging if the build supports it, or change the documented start command and add a launcher that redirects stdout/stderr to a dated file under `logs\`.
 
 ---
 

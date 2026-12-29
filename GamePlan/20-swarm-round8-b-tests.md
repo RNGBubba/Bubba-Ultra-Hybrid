@@ -8,7 +8,7 @@ This audit found no FAIL item. Findings: **FAIL 0, WARN 1, NOTE 4**.
 
 **CLEAN: 0 FAIL / 1 WARN / 4 NOTE.**
 
-All nine no-GPU suites pass, run one at a time with `python -B` from `E:\Bubba`. Every count matches the fix pass 7 claim and the docs (`vault\Start Here.md` line 49; `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 26). Each run exited 0; each JSON log has `pass: true` and only true boolean checks (345 true checks in total).
+All nine no-GPU suites pass, run one at a time with `python -B` from `the project root`. Every count matches the fix pass 7 claim and the docs (`vault\Start Here.md` line 49; `vault\80 Work on the project\Logs\Phase 9 - Log.md` section 26). Each run exited 0; each JSON log has `pass: true` and only true boolean checks (345 true checks in total).
 
 | Suite | Result | Time (machine clock) | Fix pass 7 claim | Match | Console copy |
 | --- | --- | --- | --- | --- | --- |
@@ -153,4 +153,4 @@ Carried from `19-fix-pass7.md` section 5 and `18-swarm-round7-b-tests.md` sectio
 - No model was loaded and no stack was started; no listener on 8080-8089; no Python or llama process is left.
 - Live DB hashes unchanged with no sidecars; live memory logs unchanged at 14:05:46 / 14:05:51 with the hashes in section 2.
 - `git status --short` shows the two sibling untracked reports (`GamePlan/20-swarm-round8-a-code.md`, `GamePlan/20-swarm-round8-c-docs.md`) and this report.
-- Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `E:\Bubba`, 16:40): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,280,832 bytes; mutable); backup bytes 35,430,296; 214 public files scanned (211 + the two sibling round-8 reports + this report); 0 unresolved wikilinks; 1,503 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/50/1. It rewrote `logs\phase2-vault-check.json`.
+- Final vault check after this report was written (`python -B scripts/phase2_vault_check.py`, run from `the project root`, 16:40): `RESULT: PASS`, exit 0, 7/7; 42 vault notes (1,280,832 bytes; mutable); backup bytes 35,430,296; 214 public files scanned (211 + the two sibling round-8 reports + this report); 0 unresolved wikilinks; 1,503 log refs checked, 0 missing; 0 forbidden personal name hits; 0 drive-letter restriction hits; floors 20/50/1. It rewrote `logs\phase2-vault-check.json`.

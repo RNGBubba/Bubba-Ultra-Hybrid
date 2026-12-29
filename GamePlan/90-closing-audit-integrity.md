@@ -1,6 +1,6 @@
 # 90 — Closing outsider audit: diagnostic benchmarks, score integrity and docs
 
-Date: 2026-12-26. Pass 90. Read-only audit of `E:\Bubba` at HEAD `b2d677e`.
+Date: 2026-12-26. Pass 90. Read-only audit of `the project root` at HEAD `b2d677e`.
 
 Scope: suites S1 to S8, the optional judge layer, card H, scoring integrity, training-data leakage, public claim wording, docs against code, judge wording and the teaching rule. Code, fakes and scan scripts only: no GPU, no model load, no training and no real benchmark run. No source or doc file was changed in this pass; only this report is added. `GamePlan\74b-diagnostic-benchmark-design.md` and `GamePlan\78-outsider-audit-of-fine-tuner-honesty.md` stayed untracked and untouched. No browser page was viewed; page claims below come from reading the HTML/JS/CSS and from the fake-record command shown.
 

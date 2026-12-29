@@ -1,6 +1,6 @@
 # Pass 110h — close the guard holes found in 110g verification
 
-Date: 2026-12-27. Repo `E:\Bubba`. Backup before edits:
+Date: 2026-12-27. Repo `the project root`. Backup before edits:
 `backups/slot1/2026-12-27/pass110h/` (backup rotated out in pass 127) (scripts, vault note, 110g report).
 No rule ID, mode, risk, default path or default command pattern was removed or
 softened. Both defaults files are unchanged and the owner file stays empty.

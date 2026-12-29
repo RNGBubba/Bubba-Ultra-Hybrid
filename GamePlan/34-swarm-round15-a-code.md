@@ -1,6 +1,6 @@
 # Round 15 code verification audit: fix pass 14 (commit `21dae74`)
 
-Date: 2026-12-22. Scope: read-only code audit of fix pass 14 at HEAD `21dae7417e627d3f16d4847c4f0a82b722ac295c`, working tree on `E:\Bubba`. Inputs: `GamePlan\33-fix-pass14.md` (not trusted), round-14 code report `GamePlan\32-swarm-round14-a-code.md`. Only written by this audit: this report, `logs\round15-*`, and the ignored shared suite log outputs that the fresh runs rewrote (`logs\phase2-vault-check.json` and the eight other suite logs, copied to `logs\round15-phase*.json`). No model loaded, no GPU work, no live model stack, no commit, no push.
+Date: 2026-12-22. Scope: read-only code audit of fix pass 14 at HEAD `21dae7417e627d3f16d4847c4f0a82b722ac295c`, working tree on `the project root`. Inputs: `GamePlan\33-fix-pass14.md` (not trusted), round-14 code report `GamePlan\32-swarm-round14-a-code.md`. Only written by this audit: this report, `logs\round15-*`, and the ignored shared suite log outputs that the fresh runs rewrote (`logs\phase2-vault-check.json` and the eight other suite logs, copied to `logs\round15-phase*.json`). No model loaded, no GPU work, no live model stack, no commit, no push.
 
 **Totals: 0 FAIL / 2 WARN / 2 NOTE**
 

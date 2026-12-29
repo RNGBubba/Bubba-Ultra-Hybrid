@@ -6,7 +6,7 @@ Date: 2026-12-21. Read-only code audit of HEAD `e223734` (with docs commit `c316
 
 Plain words:
 - **Guard:** `scripts/service_guard.py`, the shared port map and health helpers.
-- **Root:** the main folder from `config/paths.json` key `root` (`"."` now resolves to `E:\Bubba`).
+- **Root:** the main folder from `config/paths.json` key `root` (`"."` now resolves to `the project root`).
 - **PID:** the number Windows gives one running process.
 
 Files read for this audit: `GamePlan/12-swarm-round4-a-code.md`, `12-swarm-round4-b-tests.md`, `12-swarm-round4-c-docs.md` (summarised from the fix-pass report where large), `13-fix-pass4-a-code-tests.md`, `13-fix-pass4-b-docs.md`; `scripts/service_guard.py`, `bubba_paths.py`, `stop_bubba.py`, `start_bubba.py`, `memory_service.py`, `website_service.py`, `phase3_slot_config.py`, `phase3_common.py`, `phase2_common.py`, `phase5_common.py`, `phase7_common.py`, `phase8_common.py`, `phase8_clean_stop.py`, `router.py`, `backup.py`, the five `phase9_clean_stop_*` helpers, the six `phase9_*_test.py` suites, `phase8_logic_check.py`, `phase8_smoke.py`, `phase2_vault_check.py`, `test_download_scripts.py`, `website/app.js`, `website/index.html`, `config/paths.json`, `config/llama-swap.yaml`, `config/drafter.json`, `config/ornith.json`, `config/memory.json`, `config/jspace.json`, `config/graph.json`, `config/website.json`, `backups/README.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `.gitignore`, and `tools/llama-swap/v284/README.md`.
@@ -121,7 +121,7 @@ Files read for this audit: `GamePlan/12-swarm-round4-a-code.md`, `12-swarm-round
 
 ## Part 4 — No-GPU suites run (counts from fresh logs)
 
-All run with `python -B` from `E:\Bubba`. Ports 8080–8089 and 18084/18087/18088/18089 were closed before (`[]`) and after (`[]`). No model or GPU work. The suites rewrote their own logs under `logs/`.
+All run with `python -B` from `the project root`. Ports 8080–8089 and 18084/18087/18088/18089 were closed before (`[]`) and after (`[]`). No model or GPU work. The suites rewrote their own logs under `logs/`.
 
 | Suite | Log | Started–finished (log) | Checks | Exit |
 | --- | --- | --- | --- | --- |

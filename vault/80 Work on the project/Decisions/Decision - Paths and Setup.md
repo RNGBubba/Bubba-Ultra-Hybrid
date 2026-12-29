@@ -245,3 +245,7 @@ A fresh `git clone --no-hardlinks` with no models, logs, data, `config\setup.jso
 
 
 - [[Words List]]
+
+## Pass 142l: release gate 3 fixes (2026-12-29)
+
+`temp/` and `python-packages/` are now gitignored at the project root, so a user who picks the project root as the data folder cannot commit them. The hard-coded PC guard test now scans tracked `GamePlan` audit and draft notes and skips only untracked ones. Personal drive paths in the vault log and tracked `GamePlan` reports were replaced with plain local wording; generic test examples stay. Report: `GamePlan\142l-gate-3-fixes.md`.

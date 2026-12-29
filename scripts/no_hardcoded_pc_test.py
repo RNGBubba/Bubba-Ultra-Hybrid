@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -61,8 +62,20 @@ class Results:
         return len(self.rows)
 
 
-def public_files():
+def tracked_files():
+    try:
+        raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=str(ROOT))
+    except Exception:
+        return set()
+    return {x.decode("utf-8", "replace") for x in raw.split(b"\0") if x}
+
+
+def public_files(tracked=None):
+    if tracked is None:
+        tracked = tracked_files()
     out = []
+    skipped_untracked = 0
+    scanned_audit_draft = 0
     for p in ROOT.iterdir():
         if p.is_file() and (p.suffix.lower() in TEXT_EXT or p.name == ".gitignore"):
             out.append(p)
@@ -80,12 +93,18 @@ def public_files():
                 p = Path(dirpath) / f
                 # Gitignored audit reports and drafts under GamePlan are not
                 # part of the shipped tree (.gitignore Audit-*.md, *draft*.md).
+                # A file that is already tracked still ships, so scan it.
                 if base.name == "GamePlan" and p.suffix.lower() == ".md" and (
                         f.startswith("Audit-") or "draft" in f.lower()):
-                    continue
+                    rel_gp = os.path.relpath(str(p), str(ROOT)).replace("\\", "/")
+                    if rel_gp in tracked:
+                        scanned_audit_draft += 1
+                    else:
+                        skipped_untracked += 1
+                        continue
                 if p.suffix.lower() in TEXT_EXT or p.name == ".gitignore":
                     out.append(p)
-    return sorted(set(out))
+    return sorted(set(out)), skipped_untracked, scanned_audit_draft
 
 
 def strip_quoted(line):
@@ -139,8 +158,15 @@ def main():
 
         # 2. Public tree holds no drive-block rule and no owner-private folder name.
         pats = deny_rule_patterns()
+        tf = tracked_files()
+        scan_files, skipped_untracked, scanned_audit_draft = public_files(tf)
+        git_ok = bool(tf)
+        tracked_candidates = sum(
+            1 for t in tf if t.startswith("GamePlan/") and t.lower().endswith(".md")
+            and (os.path.basename(t).startswith("Audit-") or "draft" in os.path.basename(t).lower()))
+        skipped_shipped = max(0, tracked_candidates - scanned_audit_draft)
         rule_hits = []
-        for p in public_files():
+        for p in scan_files:
             rel = os.path.relpath(str(p), str(ROOT)).replace("\\", "/")
             try:
                 text = p.read_text(encoding="utf-8", errors="replace")
@@ -160,7 +186,7 @@ def main():
         private_names = [str(x) for x in (private_data.get("folders") or []) + (private_data.get("paths") or []) if str(x).strip()]
         name_hits = []
         if private_names:
-            for p in public_files():
+            for p in scan_files:
                 rel = os.path.relpath(str(p), str(ROOT)).replace("\\", "/")
                 try:
                     low = re.sub(r"https?://\S+|www\.\S+|\S+\.(?:ai|com|org|net|io)\S*", " ",
@@ -180,8 +206,12 @@ def main():
             except Exception:
                 continue
         res.check("2 public tree has no drive-block rule or private folder name",
-                  not rule_hits and not name_hits and not live_doc_hits,
-                  f"rule_hits={rule_hits[:6]} name_hits={name_hits[:6]} live_doc_hits={live_doc_hits[:6]}")
+                  not rule_hits and not name_hits and not live_doc_hits and git_ok
+                  and skipped_shipped == 0 and tracked_candidates == scanned_audit_draft,
+                  f"rule_hits={rule_hits[:6]} name_hits={name_hits[:6]} live_doc_hits={live_doc_hits[:6]} "
+                  f"git_ok={git_ok} tracked_audit_draft={tracked_candidates} "
+                  f"skipped_shipped={skipped_shipped} scanned_audit_draft={scanned_audit_draft} "
+                  f"skipped_untracked={skipped_untracked} tracked={len(tf)} scanned={len(scan_files)}")
 
         # 3. Fresh install on a fake root with no private file: nothing blocked or redirected.
         fake_root = TEST_DIR / "fake_install_root"

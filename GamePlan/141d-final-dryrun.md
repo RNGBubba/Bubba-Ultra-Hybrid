@@ -1,6 +1,6 @@
 # Pass 141d: final clean-copy release dry run and suggestion triage
 
-Date: 2026-12-28. Base HEAD: `60da6c8036ac372f2d59c097f268e8343ed615ef` (`main`, not pushed). Two fresh clones on the E: drive only (`E:\Bubba-dryrun-141d-a` with Git LFS, `E:\Bubba-dryrun-141d-b` with `GIT_LFS_SKIP_SMUDGE=1`); both deleted at the end. Work evidence was kept in a temp folder on E: and deleted. No product model was loaded, no GPU work ran, no training ran, nothing was pushed. The owner's live stack on ports 8080–8090 was not stopped, started or restarted.
+Date: 2026-12-28. Base HEAD: `60da6c8036ac372f2d59c097f268e8343ed615ef` (`main`, not pushed). Two fresh clones on one local drive only (`<local clone folder>` with Git LFS, `<local clone folder>` with `GIT_LFS_SKIP_SMUDGE=1`); both deleted at the end. Work evidence was kept in a temp folder on E: and deleted. No product model was loaded, no GPU work ran, no training ran, nothing was pushed. The owner's live stack on ports 8080–8090 was not stopped, started or restarted.
 
 **Verdict: NOT READY for publishing (open test gaps only, no product blocker found).** The clean clone starts with no models, serves the site on the dry-run ports, and stops clean. Earlier gaps G1–G11 and N1–N11 are closed, including history (N7), `launcher_check` in a clean clone (N8) and the `finetune_bench_test` port/service fix (N11). Three test gaps remain at this HEAD: **N12 (major)** `finetune_bench_test` fails 22 of 408 checks in a clean clone (2 stale external-URL checks after the required mcpHQ credit link was added in pass 138c; full-system readiness checks that need the author model files; some checks not diagnosed), **N13 (minor)** the pass 139/139b/140/141 test suites depend on local `logs/` browser evidence that is not shipped, and **N14 (minor)** `pass138b_test` fails 2 checks that read the real GGUF model files. Three small doc fixes were made in this pass (missing report lines in `GamePlan/README.md`, START feature summary, this report).
 
@@ -11,7 +11,7 @@ Date: 2026-12-28. Base HEAD: `60da6c8036ac372f2d59c097f268e8343ed615ef` (`main`,
 
 ## 2. Clone A (normal clone with Git LFS)
 
-- Command: `git clone E:/Bubba E:/Bubba-dryrun-141d-a`; HEAD `60da6c8...`; `python -V` = 3.15.2.
+- Command: `git clone the project root <local clone folder>`; HEAD `60da6c8...`; `python -V` = 3.15.2.
 - Tracked files **2,860**; present **2,860**; missing **0**.
 - Git LFS: **54 listed, 54 real files, 0 pointer, 0 missing**. `cublasLt64_13.dll` = 499,102,832 bytes (`MZ`); `ggml-cuda.dll` = 218,644,480 bytes (`MZ`); `tools/freedive/vendor/python/python312.dll` = 6,945,272 bytes (`MZ`).
 - Download dry runs (no network): `bash download-bubba.sh --dry-run` exit 0 and `download-bubba.cmd --dry-run` exit 0; both show `Total bytes: 12707151680`, `Verified bytes (OK + SKIPPED): 0`, `RESULT: PASS`. `scripts/test_download_scripts.py` **SUMMARY: PASS**.
@@ -20,7 +20,7 @@ Date: 2026-12-28. Base HEAD: `60da6c8036ac372f2d59c097f268e8343ed615ef` (`main`,
 
 ## 3. Clone B (clone without Git LFS)
 
-- Command: `GIT_LFS_SKIP_SMUDGE=1 git clone E:/Bubba E:/Bubba-dryrun-141d-b`; HEAD `60da6c8...`.
+- Command: `GIT_LFS_SKIP_SMUDGE=1 git clone the project root <local clone folder>`; HEAD `60da6c8...`.
 - Git LFS: **54 listed, 0 real, 54 pointer files** (`cublasLt64_13.dll` starts `version https://git-lfs.github.com/spec/`).
 - `python -B scripts/start_bubba.py --no-browser`: **exit 1**, no service started. Message: `[FAIL] some required tool files are Git LFS pointer files, not the real files. Fetch Git LFS with \`git lfs install\` and clone again, or use the release download (the release archives listed in START.md).`, then one line per affected file marked `(Git LFS pointer file, not the real file)`.
 
@@ -161,5 +161,5 @@ Sources: the 15 suggestions in `GamePlan/Audit-SWARM-1-code.md`, the 3 in `GameP
 
 ## 10. Cleanup and verdict
 
-- Both clones and the E: scratch folder were deleted after recording results; copy ports 18080–18092 stayed closed; the live stack ports stayed as found (untouched).
+- Both clones and the local scratch folder were deleted after recording results; copy ports 18080–18092 stayed closed; the live stack ports stayed as found (untouched).
 - **Verdict: NOT READY** for publishing on test gaps alone: N12 (major, `finetune_bench_test` 386 of 408 in a clean clone, including 2 stale external-URL checks caused by the required mcpHQ credit link), N13 (minor, four browser QA suites need local `logs/` evidence) and N14 (minor, two GGUF checks need real model files). All gap IDs G1–G11 and N1–N11 are PASS. No code change is needed for the site itself; the next pass should fix those test checks.

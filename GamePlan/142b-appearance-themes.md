@@ -1,6 +1,6 @@
 # Pass 142b: appearance and themes live user walk
 
-Date: 2026-12-29. Repo: `E:\Bubba`, branch `main`, start HEAD `c4fdd68`. No push. Landing commit stays on `main` as MrBubba; pushed: no.
+Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `c4fdd68`. No push. Landing commit stays on `main` as MrBubba; pushed: no.
 Backup before work: `python -B scripts/backup.py --label "pre-142b-appearance"` — RESULT PASS, 584 files / 30,035,802 bytes, backups total after 253,913,267 bytes (253.9 MB), slot1/2026-12-28.
 
 ## What is in this repo

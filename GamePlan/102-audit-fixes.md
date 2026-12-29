@@ -1,6 +1,6 @@
 # Pass 102: audit fixes for passes 100a, 100b and 101
 
-Date: 2026-12-27. Repo: `E:\Bubba`. Status: done. Committed locally, nothing pushed. The live stack on ports 8080, 8084, 8087, 8088 and 8089 was not stopped, restarted or called. No model was loaded and no GPU work ran. Backup first: `logs\pass102-backup.txt`, PASS, slot1/2026-12-26, 296 files / 17,158,411 bytes, total backups 241,030,037 bytes (main backup kept, under the 400 GB cap). Temp QA and patch files lived under `tmp\` and in the system temp folder (browser profile) and were removed after the run.
+Date: 2026-12-27. Repo: `the project root`. Status: done. Committed locally, nothing pushed. The live stack on ports 8080, 8084, 8087, 8088 and 8089 was not stopped, restarted or called. No model was loaded and no GPU work ran. Backup first: `logs\pass102-backup.txt`, PASS, slot1/2026-12-26, 296 files / 17,158,411 bytes, total backups 241,030,037 bytes (main backup kept, under the 400 GB cap). Temp QA and patch files lived under `tmp\` and in the system temp folder (browser profile) and were removed after the run.
 
 Sources read first: `GamePlan\Audit-100a-101-code.md` (1 blocker, 4 major, 11 minor, 6 note), `GamePlan\Audit-100a-101-tests.md` (2 blockers, 9 major, 9 minor, 5 note) and `GamePlan\Audit-100a-101-docs.md` (1 blocker, 5 major, 13 minor, 1 note), then the code they name.
 

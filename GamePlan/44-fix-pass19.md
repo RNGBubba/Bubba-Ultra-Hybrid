@@ -1,6 +1,6 @@
 # Fix pass 19: round-19 audit closure (2026-12-23, no GPU)
 
-Date: 2026-12-23. Project: Bubba at `E:\Bubba`. This report closes the two round-19 audits: `GamePlan\43-swarm-round19-a-code.md` (Chat 1, totals FAIL 1 / WARN 1 / NOTE 3) and `GamePlan\43-swarm-round19-b-tests-docs.md` (Chat 3, totals FAIL 4 / WARN 4 / NOTE 3). Pooled totals: FAIL 5 / WARN 5 / NOTE 6. No model was loaded, no GPU work was done, no live stack was started and nothing was pushed. Work order: backup, fix, prove, fresh suites, broken-copy proofs, ten two-copy rounds, vault update, commit.
+Date: 2026-12-23. Project: Bubba at `the project root`. This report closes the two round-19 audits: `GamePlan\43-swarm-round19-a-code.md` (Chat 1, totals FAIL 1 / WARN 1 / NOTE 3) and `GamePlan\43-swarm-round19-b-tests-docs.md` (Chat 3, totals FAIL 4 / WARN 4 / NOTE 3). Pooled totals: FAIL 5 / WARN 5 / NOTE 6. No model was loaded, no GPU work was done, no live stack was started and nothing was pushed. Work order: backup, fix, prove, fresh suites, broken-copy proofs, ten two-copy rounds, vault update, commit.
 
 **Result: all 5 FAIL, all 5 WARN and all 6 NOTE items are closed in code, report or vault text; every proof and limit is listed below.**
 
@@ -29,7 +29,7 @@ Date: 2026-12-23. Project: Bubba at `E:\Bubba`. This report closes the two round
 
 ## B. Pooled findings: what it was, what changed, proof command, exit code
 
-Every command runs from `E:\Bubba` with `python -B`. The pass-18 proof harness is `logs\fix-pass18-proofs.py` (rerun, ALL_OK); new pass-19 proof cases are in `logs\fix-pass19-proofs.py` and run on the scratch copy `E:\Bubba_r19fix_scratch` outside the repository. New summary: `logs\fixpass19-proofs\summary.json`; each expected-failure run has a saved `.fail` JSON there. Harness exit code is 0 when every case matches its expected outcome.
+Every command runs from `the project root` with `python -B`. The pass-18 proof harness is `logs\fix-pass18-proofs.py` (rerun, ALL_OK); new pass-19 proof cases are in `logs\fix-pass19-proofs.py` and run on the scratch copy `<local scratch folder>` outside the repository. New summary: `logs\fixpass19-proofs\summary.json`; each expected-failure run has a saved `.fail` JSON there. Harness exit code is 0 when every case matches its expected outcome.
 
 | Item | What it was | What changed | Proof command | Exit code |
 | --- | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ Every command runs from `E:\Bubba` with `python -B`. The pass-18 proof harness i
 
 ## C. Pass-19 proof matrix (scratch copy outside the repo)
 
-Harness `logs\fix-pass19-proofs.py` rebuilds `E:\Bubba_r19fix_scratch` from the live tree (same skip list as the pass-18 harness: `.git`, `models`, `tools`, `private`, `BaseResearch`, `tmp`, `__pycache__`; live `logs` and `backups` are copied) and removes it at the end. Each probe changes one checked document on the scratch copy, runs the scratch `scripts\phase2_vault_check.py`, reads `logs\phase2-vault-check.json`, saves the new `.fail` JSON into `logs\fixpass19-proofs\`, then restores the document. `exit` is the checker process exit code. `fail JSON` means the saved copy has `pass: false`, `exit_code: 1`, a non-empty `failure_summary`, no `traceback` key, and the failure summary names the expected check only; console output has no Python traceback and ends `RESULT: FAIL`.
+Harness `logs\fix-pass19-proofs.py` rebuilds `<local scratch folder>` from the live tree (same skip list as the pass-18 harness: `.git`, `models`, `tools`, `private`, `BaseResearch`, `tmp`, `__pycache__`; live `logs` and `backups` are copied) and removes it at the end. Each probe changes one checked document on the scratch copy, runs the scratch `scripts\phase2_vault_check.py`, reads `logs\phase2-vault-check.json`, saves the new `.fail` JSON into `logs\fixpass19-proofs\`, then restores the document. `exit` is the checker process exit code. `fail JSON` means the saved copy has `pass: false`, `exit_code: 1`, a non-empty `failure_summary`, no `traceback` key, and the failure summary names the expected check only; console output has no Python traceback and ends `RESULT: FAIL`.
 
 | Case | Probe shape on scratch | Expect | Checker exit | Result |
 | --- | --- | --- | --- | --- |
@@ -127,8 +127,8 @@ Harness `logs\fix-pass19-proofs.py` rebuilds `E:\Bubba_r19fix_scratch` from the 
 
   Vault details: 272 public files scanned, 42 vault notes, 69 docs checked by the line-ref check, 1135 line refs, 693 unpaired refs, 0 misses, 0 statement issues, 0 missing backup paths, 0 control/forbidden/drive hits, 0 unresolved wikilinks; README 74 lines, 6 sections, loop rows 17, 18 and 19 present.
 
-- **Pass-19 proof harness:** command `python -B logs\fix-pass19-proofs.py` exits 0; `ALL_OK=True`, 25/25 cases true (`logs\fix-pass19-proofs-run.out`, `logs\fix-pass19-proofs-run.rc` = 0, summary `logs\fixpass19-proofs\summary.json`); scratch `E:\Bubba_r19fix_scratch` removed at the end.
-- **Pass-18 proof harness rerun:** command `python -B logs\fix-pass18-proofs.py` exits 0; `ALL_OK=True`, 26/26 cases true (`logs\fix-pass19-proofs18-run.out`, `logs\fix-pass19-proofs18-run.rc` = 0, summary `logs\fixpass18-proofs\summary.json`); scratch `E:\Bubba_r18fix_scratch` removed at the end. The pass-18 harness needed these pass-19 updates: clean baseline 13 -> 14 checks, stale section-pointer anchor 41 -> 42, stale-ref GOOD line 1049 -> 1138, claim-cleanup patch anchor now includes the release call, report-40 rotated-citation checks, historical docs checks pinned to commit `47bacd6`, and a false-check allowance for the extra `vault_current_pass_statements` failure on stale Index probes.
+- **Pass-19 proof harness:** command `python -B logs\fix-pass19-proofs.py` exits 0; `ALL_OK=True`, 25/25 cases true (`logs\fix-pass19-proofs-run.out`, `logs\fix-pass19-proofs-run.rc` = 0, summary `logs\fixpass19-proofs\summary.json`); scratch `<local scratch folder>` removed at the end.
+- **Pass-18 proof harness rerun:** command `python -B logs\fix-pass18-proofs.py` exits 0; `ALL_OK=True`, 26/26 cases true (`logs\fix-pass19-proofs18-run.out`, `logs\fix-pass19-proofs18-run.rc` = 0, summary `logs\fixpass18-proofs\summary.json`); scratch `<local scratch folder>` removed at the end. The pass-18 harness needed these pass-19 updates: clean baseline 13 -> 14 checks, stale section-pointer anchor 41 -> 42, stale-ref GOOD line 1049 -> 1138, claim-cleanup patch anchor now includes the release call, report-40 rotated-citation checks, historical docs checks pinned to commit `47bacd6`, and a false-check allowance for the extra `vault_current_pass_statements` failure on stale Index probes.
 - **Audit record check:** command `python -B logs\fix-pass19-audit-record-check.py` exits 0, all four checks true (`logs\fix-pass19-audit-record-check.json`).
 - **Running state:** `llama-swap -validate` exits 0 with `config is valid: 7 model(s), 0 peer(s)` (`logs\fix-pass19-llama-validate.out`; no server or model started); memory DB SHA-256 `6356f90e...` and graph DB SHA-256 `03143c71...` match the pass-18 fresh guard result, with no WAL or SHM files; `tmp\_test_port_claims` is empty; the 19 older `tmp\` items are present untouched; ports 8080 to 8089 closed; no Python or llama process left; both scratch trees absent; working tree clean after the pass-19 commit.
 

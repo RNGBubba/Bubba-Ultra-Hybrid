@@ -1,6 +1,6 @@
 # Pass 142d: first start setup questions
 
-Date: 2026-12-29. Repo: `E:\Bubba`, branch `main`, start HEAD `1c1f30e`. No push. Local commit stays on `main` as MrBubba; pushed: no.
+Date: 2026-12-29. Repo: `the project root`, branch `main`, start HEAD `1c1f30e`. No push. Local commit stays on `main` as MrBubba; pushed: no.
 
 ## Outcome
 
@@ -70,7 +70,7 @@ The "leave to me" answer is covered by the fresh cmd and fresh sh runs (requirem
 - The `.sh` twin was run under Git Bash on this Windows PC, not on a real Linux or macOS machine.
 - The download step was tested with real scripts in `--dry-run`, and with a stub download script writing small files; no full 12.71 GB network download was run.
 - The automatic requirement install was tested with a local dummy wheel; the full `requirements.txt` packages (torch, transformers and the rest) were not downloaded live on this PC. The unit test covers the missing-package parsing and install/resume flow.
-- No live test used a `C:` target folder; `data_root` accepts any local drive (the `E:` chosen folder and a non-default folder were tested) and the no-hardcoded test passes.
+- No live test used a `C:` target folder; `data_root` accepts any local drive (the the project drive chosen folder and a non-default folder were tested) and the no-hardcoded test passes.
 - The Windows launcher was run with `cmd /c` and stdin lines, not by a real Explorer double-click.
 - Owner normal starts are marked complete with a local ignored `config\setup.json` (`first_start_done: true`, empty `data_root`), so the owner's existing stack skips the wizard; the marker is not committed.
 - A declined download followed by a later download and Start is covered by unit check `pending_generator_updates_on_later_start`; it was not repeated live after the review fixes.

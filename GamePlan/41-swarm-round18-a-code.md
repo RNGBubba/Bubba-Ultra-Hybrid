@@ -1,6 +1,6 @@
 # Round 18 code verification audit (fix pass 17)
 
-Date: 2026-12-23. Read-only audit of the Bubba project at `E:\Bubba`. No model loaded, no GPU work, no live model stack, no push. Writes stayed on E: and F:; no file was written on the system drive. Only this report and evidence files under `logs\round18-a-*` are new in the project. Scratch work for attacks was on `E:\Bubba_r18_scratch` and was removed after the probes.
+Date: 2026-12-23. Read-only audit of the Bubba project at `the project root`. No model loaded, no GPU work, no live model stack, no push. Writes stayed on E: and F:; no file was written on the system drive. Only this report and evidence files under `logs\round18-a-*` are new in the project. Scratch work for attacks was on `<local scratch folder>` and was removed after the probes.
 
 State found: actual HEAD is `340cec9b3066e7c07b9936ddeca128f5ace37daa` ("Add power-cut damage check report"), tracked tree clean, no remote, 45 commits. The brief says HEAD is `a2fd0c2`; `a2fd0c2` is the parent commit and the check-start HEAD named in `GamePlan\40-power-cut-check.md:7,24`. The pass-17 commits `c889ef3`, `dd0e7f9`, `9210196` and `a2fd0c2` are present.
 
@@ -56,5 +56,5 @@ State found: actual HEAD is `340cec9b3066e7c07b9936ddeca128f5ace37daa` ("Add pow
 - I did not re-run disk-health PowerShell queries or reproduce the power-cut time window and historical 10,031-file count from report 40; I checked the report's current claims, logs, lists, counts and hashes instead.
 - Power-cut report 40's historical timeline before its commit and the "44 commits / 398 tracked files" counts at its start were checked from git history and totals, not by rewinding the repo.
 - The pass-17 proof scratch trees are gone; I verified the kept proof logs and fail JSONs, not the removed scratch copies. I did not recount the "about 94" pass-17 replacement edits; I verified the live scan has 0 misses and the named corrected lines from source.
-- To avoid changing the live tree before the fresh run, all checker attack probes and the broken-seed guard copy ran on a scratch copy under `E:\Bubba_r18_scratch`; the temporary scratch copy and helper scratch files are deleted.
+- To avoid changing the live tree before the fresh run, all checker attack probes and the broken-seed guard copy ran on a scratch copy under `<local scratch folder>`; the temporary scratch copy and helper scratch files are deleted.
 - A separate audit session (`logs\round18-b-iso.py 10`) was running test copies during part of this audit, including my four parallel guard rounds and fresh suites; its processes ended before the final clean-state check, which found no Python or llama process.

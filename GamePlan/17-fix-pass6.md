@@ -1,6 +1,6 @@
 # 17. Fix pass 6 report (2026-12-21): round-6 audit fixes
 
-No GPU work, no model load, no stack start. Work folder `E:\Bubba`. Local commits only, no remote, nothing pushed. Backup before edits: `backups\slot1\2026-12-21-pass6` (manual slot copy: `scripts\backup.py` refuses a second date folder named `2026-12-21` while every rotation slot already holds `2026-12-21`, the same reason fix pass 5 used a manual copy; the main backup `backups\main\2026-12-18` was not touched). Copy: vault 46 files / 1,265,970 B, scripts 95 / 1,414,398 B, config 26 / 68,257 B, website 4 / 94,830 B, `backups-README.md` 2,256 B; destination 172 files / 2,845,711 B; trees matched; backup total 29,720,302 -> 32,566,013 B, under the limit in `scripts/backup.py`; log `logs\fix-pass6-backup.txt`, RESULT: PASS.
+No GPU work, no model load, no stack start. Work folder `the project root`. Local commits only, no remote, nothing pushed. Backup before edits: `backups\slot1\2026-12-21-pass6` (manual slot copy: `scripts\backup.py` refuses a second date folder named `2026-12-21` while every rotation slot already holds `2026-12-21`, the same reason fix pass 5 used a manual copy; the main backup `backups\main\2026-12-18` was not touched). Copy: vault 46 files / 1,265,970 B, scripts 95 / 1,414,398 B, config 26 / 68,257 B, website 4 / 94,830 B, `backups-README.md` 2,256 B; destination 172 files / 2,845,711 B; trees matched; backup total 29,720,302 -> 32,566,013 B, under the limit in `scripts/backup.py`; log `logs\fix-pass6-backup.txt`, RESULT: PASS.
 
 Inputs (round-6 read-only reports, kept as written):
 - `GamePlan\16-swarm-round6-a-code.md` (CLEAN, 0 FAIL / 3 WARN / 4 NOTE)
@@ -51,7 +51,7 @@ Line numbers below are after the edits in this pass. "Memory update" means `POST
 
 ## 4. Fresh logs, counts and checks
 
-All nine no-GPU suites were run **sequentially** with `python -B` from `E:\Bubba` on 2026-12-21 after all edits (machine clock). Console copies are `logs\fix-pass6-*.out`.
+All nine no-GPU suites were run **sequentially** with `python -B` from `the project root` on 2026-12-21 after all edits (machine clock). Console copies are `logs\fix-pass6-*.out`.
 
 | Suite | Result | Time (started–finished) | Log |
 | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ Code and test items that need a GPU, a real embed/rerank model, the live stack o
 - **Round-4 N9 PARTLY** (WAL read-only handling — the one residual `phase8_clean_stop.py` open is fixed here; the larger policy stays PARTLY), **N14 PARTLY** (vault check still skips unknown suffixes and scans line-by-line), **N17 PARTLY** (old pass record is history and is not rewritten).
 - **Graph service live checks**: model-driven `graph_add_note`/`graph_add_link`/update/delete calls, graph tool chats in Modes B/C/D on the final build, and near-capacity graph storage were not run here.
 - **Round-6 tests report live/GPU list** stays open: real-embed memory checks; model-driven tool calls; crash/restart and interrupted writes; Folders tab and six-tab browser checks at all widths; live error paths and concurrency; RAM soak; Mode B budget rerun (kept FAIL against 11250 MiB); Ornith edge prompt live rerun; graph chats in Modes B/C/D; graph capacity; launchers live start/stop run; optional 261k J-Space task.
-- **Round-4/round-1 docs items not in this pass's fix list**: fresh-start 6-step proof (N6), `Words List` measurement rows (N4), old closure pointers (N5), raw `nvidia-smi` line (W6), old `E:` paths in historical notes (round-5 NOTE 5), round-1 live items C2/C3/G1–G15 except the doc rows C1/C4/C5 fixed above.
+- **Round-4/round-1 docs items not in this pass's fix list**: fresh-start 6-step proof (N6), `Words List` measurement rows (N4), old closure pointers (N5), raw `nvidia-smi` line (W6), old the project drive paths in historical notes (round-5 NOTE 5), round-1 live items C2/C3/G1–G15 except the doc rows C1/C4/C5 fixed above.
 - **Owner decisions**: revenue cap; embedding/reranker attribution wording; Ornith Qwen3.5 / Gemma 4 notices; NVIDIA CUDA EULA terms; upstream `llama-connect.exe` copyright string; publish targets and handles; fresh-start proof and licence sign-off.
 
 No new FAIL or WARN was left from the round-6 lists in sections 1–3. The only deferred new item is the single unreproduced guard `ConnectionAbortedError` noted above (three guard runs this pass: the first new-code run failed once, then it passed twice, including the final 43/43 run).

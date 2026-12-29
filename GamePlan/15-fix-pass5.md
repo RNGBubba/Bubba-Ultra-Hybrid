@@ -1,6 +1,6 @@
 # 15. Fix pass 5 report (2026-12-21): round-5 audit fixes
 
-No GPU work, no model load, no stack start. Work folder `E:\Bubba`. Local commits only, no remote, nothing pushed. Backup before edits: `backups\slot1\2026-12-21-pass5` (manual copy; every rotation slot already held `2026-12-21`, so `scripts/backup.py` would refuse a duplicate date; the main backup was not touched; vault 46 files / 1,252,276 B, scripts 95 / 1,398,843 B, config 26 / 68,257 B, website 4 / 94,601 B, `backups-README.md` 10,486 B; trees matched; log `logs\fix-pass5-backup.txt`; backups total 29,728,532 bytes, inside the limit in `scripts/backup.py`).
+No GPU work, no model load, no stack start. Work folder `the project root`. Local commits only, no remote, nothing pushed. Backup before edits: `backups\slot1\2026-12-21-pass5` (manual copy; every rotation slot already held `2026-12-21`, so `scripts/backup.py` would refuse a duplicate date; the main backup was not touched; vault 46 files / 1,252,276 B, scripts 95 / 1,398,843 B, config 26 / 68,257 B, website 4 / 94,601 B, `backups-README.md` 10,486 B; trees matched; log `logs\fix-pass5-backup.txt`; backups total 29,728,532 bytes, inside the limit in `scripts/backup.py`).
 
 Inputs (round-5 read-only reports, kept as written except one wording line noted under docs NOTE 5):
 - `GamePlan\14-swarm-round5-a-code.md` (CLEAN, 0 FAIL / 3 WARN / 4 NOTE)
@@ -72,11 +72,11 @@ Round-4 tests items: T1, T2, T3, T4, T6 and T7 stay CLOSED; T5 is now CLOSED (th
 | NOTE 2 | `NOTICE:10` said "last column"; `README.md:8` said "quantizer is named" | **Fixed.** `NOTICE` says the `GGUF download repo` column; `README.md` says "used as downloaded; the publishing repository is named in NOTICE"; README stays 70 lines and six sections | `NOTICE:10`; `README.md:8` |
 | NOTE 3 | Old phase helper hard-coded two drive letters | **Fixed.** Drives are listed from `c.ROOT.anchor` and `c.MODELS.anchor` | `scripts\phase4_clean_stop.py:62-64` |
 | NOTE 4 | Historical tables point to logs whose counts changed | **Done.** History notes added in the dated sections pointing to `Phase 9 - Log.md` section 24; old tables keep their pass-dated counts | `Phase 9 - Log.md:812,914,1202`; `Decision - Paths and Setup.md:83` |
-| NOTE 5 | Old `E:\Bubba\...` paths remain in older vault notes | **Left (optional).** The reader notes at `Start Here.md:7` and `Index.md:5` explain them; history is kept. One wording line in the new round-5 docs report (`14-swarm-round5-c-docs.md:141`) was reworded so the public drive-letter check passes; its findings are unchanged. | `Start Here.md:7`; `Index.md:5` |
+| NOTE 5 | Old `...` paths remain in older vault notes | **Left (optional).** The reader notes at `Start Here.md:7` and `Index.md:5` explain them; history is kept. One wording line in the new round-5 docs report (`14-swarm-round5-c-docs.md:141`) was reworded so the public drive-letter check passes; its findings are unchanged. | `Start Here.md:7`; `Index.md:5` |
 
 ## 4. Fresh logs, counts and checks
 
-All nine no-GPU suites and the download harness were rerun on the final files after the audit fixes, with `python -B` from `E:\Bubba` on 2026-12-21 (machine clock; started times are in each JSON log); console copies are `logs\fix-pass5-*.out`.
+All nine no-GPU suites and the download harness were rerun on the final files after the audit fixes, with `python -B` from `the project root` on 2026-12-21 (machine clock; started times are in each JSON log); console copies are `logs\fix-pass5-*.out`.
 
 | Suite | Result | Log |
 | --- | --- | --- |

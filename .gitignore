@@ -3,6 +3,8 @@ private/
 BaseResearch/
 /models/
 /model/
+/temp/
+/python-packages/
 /training/
 backups/
 __pycache__/

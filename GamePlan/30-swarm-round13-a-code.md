@@ -1,6 +1,6 @@
 # 30. Swarm audit round 13: code (2026-12-22)
 
-Read-only audit of `E:\Bubba` at HEAD `4c7a0b6478c673be1b8953f7e0c091f58d1e0cd9` ("Fix pass 12: close round-12 code, test and doc findings"; author `MrBubba <mrbubba@localhost>`). Fix pass 12 report: `GamePlan\29-fix-pass12.md`. Inputs: `GamePlan\28-swarm-round12-a-code.md`, `28-swarm-round12-b-tests.md`, `29-fix-pass12.md`. No source, config, test, data or vault file was changed by this audit; no commit, no push. The only project file written is this report. Probes used private temp claim folders and temp data/config copies under `tmp\_r13_*` (since deleted); logs are kept under `logs\r13-code-*`. No model was loaded and no stack was started.
+Read-only audit of `the project root` at HEAD `4c7a0b6478c673be1b8953f7e0c091f58d1e0cd9` ("Fix pass 12: close round-12 code, test and doc findings"; author `MrBubba <mrbubba@localhost>`). Fix pass 12 report: `GamePlan\29-fix-pass12.md`. Inputs: `GamePlan\28-swarm-round12-a-code.md`, `28-swarm-round12-b-tests.md`, `29-fix-pass12.md`. No source, config, test, data or vault file was changed by this audit; no commit, no push. The only project file written is this report. Probes used private temp claim folders and temp data/config copies under `tmp\_r13_*` (since deleted); logs are kept under `logs\r13-code-*`. No model was loaded and no stack was started.
 
 **Result: 0 FAIL / 0 WARN / 5 NOTE.**
 
@@ -79,7 +79,7 @@ Item 12 (docs and vault wording) is outside this code-side audit; the parallel d
 
 ## 3. Checks and state
 
-**Nine suites, fresh, one at a time, `python -B` from `E:\Bubba`, 2026-12-22 15:48:45-15:51:19** (`logs\r13-code-suites.txt`; console `logs\r13-code-<script>.out`; JSON copies `logs\r13-code-<script>.json`):
+**Nine suites, fresh, one at a time, `python -B` from `the project root`, 2026-12-22 15:48:45-15:51:19** (`logs\r13-code-suites.txt`; console `logs\r13-code-<script>.out`; JSON copies `logs\r13-code-<script>.json`):
 
 | Suite | Result | Time | Log |
 | --- | --- | --- | --- |
@@ -110,7 +110,7 @@ That is **386/386 true checks** (89 + 20 + 68 + 79 + 40 + 28 + 20 + 35 + 7), 0 f
 
 **Git:** HEAD `4c7a0b6478c673be1b8953f7e0c091f58d1e0cd9`, author `MrBubba <mrbubba@localhost>`, no remote, nothing pushed. This audit changed no tracked file and made no commit.
 
-**Final vault check after this report was written:** `python -B scripts\phase2_vault_check.py` from `E:\Bubba`, exit 0, `RESULT: PASS`, 7/7 (`logs\r13-code-final-vault.out`): 42 notes, 1,358,693 B; backup bytes 31,003,275; 233 public files scanned (the 231 at the suite run plus this report and the new round-13 report files); 0 unresolved wikilinks; 1,616 log refs, 0 missing; 0 forbidden personal name hits; 0 drive-letter hits; floors 20/120/500, max drop 0.10; real reset log 0 bytes. Memory and graph DB hashes stayed at the values given above and ports 8080 and 8084-8089 stayed closed at the check; tracked tree clean, with `GamePlan\30-swarm-round13-a-code.md` and the sibling `GamePlan\30-swarm-round13-c-docs.md` untracked.
+**Final vault check after this report was written:** `python -B scripts\phase2_vault_check.py` from `the project root`, exit 0, `RESULT: PASS`, 7/7 (`logs\r13-code-final-vault.out`): 42 notes, 1,358,693 B; backup bytes 31,003,275; 233 public files scanned (the 231 at the suite run plus this report and the new round-13 report files); 0 unresolved wikilinks; 1,616 log refs, 0 missing; 0 forbidden personal name hits; 0 drive-letter hits; floors 20/120/500, max drop 0.10; real reset log 0 bytes. Memory and graph DB hashes stayed at the values given above and ports 8080 and 8084-8089 stayed closed at the check; tracked tree clean, with `GamePlan\30-swarm-round13-a-code.md` and the sibling `GamePlan\30-swarm-round13-c-docs.md` untracked.
 
 ## 4. What I checked and what I could not check
 

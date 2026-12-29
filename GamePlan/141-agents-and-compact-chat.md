@@ -1,6 +1,6 @@
 # Pass 141: editable agents list, templates in create, compact normal chat
 
-Date: 2026-12-28. Owner: E:\Bubba (one writer), main at `81db42772e3e35aace29426df5a8763279009be8`, local only, no remotes.
+Date: 2026-12-28. Owner: the project root (one writer), main at `81db42772e3e35aace29426df5a8763279009be8`, local only, no remotes.
 
 ## Backup
 
