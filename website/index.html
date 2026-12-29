@@ -236,7 +236,6 @@
               </label>
               <label class="composer-pick" for="chat-model"><span>Model</span>
                 <select id="chat-model" aria-label="Model"><option value="auto" selected>Auto</option></select>
-                <input id="chat-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models">
               </label>
               <label class="composer-pick" for="chat-reasoning"><span>Reasoning</span>
                 <select id="chat-reasoning" aria-label="Reasoning">
@@ -607,7 +606,6 @@
               </label>
               <label class="composer-pick" for="cw-chat-model"><span>Model</span>
                 <select id="cw-chat-model" aria-label="Coding chat model"><option value="auto">Auto</option></select>
-                <input id="cw-chat-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models">
               </label>
               <label class="composer-pick" for="cw-chat-thinking"><span>Reasoning</span>
                 <select id="cw-chat-thinking" aria-label="Coding chat reasoning">
@@ -964,7 +962,7 @@
                 <label for="agents-new-role">Role<input id="agents-new-role" type="text" list="agents-role-list" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Pick a role or type your own"></label>
                 <label for="agents-new-job">Job<input id="agents-new-job" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="What this agent does"></label>
                 <div class="agents-model-field">
-                  <label for="agents-new-model">Default model<select id="agents-new-model" aria-label="Default model for the new agent"></select><input id="agents-new-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models"></label>
+                  <label for="agents-new-model">Default model<select id="agents-new-model" aria-label="Default model for the new agent"></select></label>
                 </div>
                 <label for="agents-new-reasoning">Default reasoning<select id="agents-new-reasoning" aria-label="Default reasoning for the new agent"></select></label>
               </div>
@@ -992,7 +990,7 @@
                 <label for="agents-role-input">Role<input id="agents-role-input" type="text" list="agents-role-list" maxlength="80" spellcheck="false" autocomplete="off" placeholder="Pick a role or type your own" aria-label="Agent role"></label>
                 <datalist id="agents-role-list"></datalist>
                 <div class="agents-model-field">
-                  <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select><input id="agents-model-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models"></label>
+                  <label for="agents-model">Model pick<select id="agents-model" aria-label="Agent model pick"></select></label>
                   <button id="agents-add-model" class="btn btn-ghost btn-xs" type="button" title="Add a local GGUF by file or folder, or an endpoint. This opens the same Add a model form the Model pickers use.">Add a model…</button>
                 </div>
                 <label for="agents-reasoning">Reasoning tier<select id="agents-reasoning" aria-label="Agent reasoning tier"></select></label>
@@ -2024,7 +2022,6 @@
         <form id="swap-form" class="swap-form" autocomplete="off">
           <label for="swap-target">Model to use in place of the shipped one</label>
           <select id="swap-target"></select>
-          <input id="swap-target-search" class="model-search" type="search" spellcheck="false" autocomplete="off" placeholder="Search models" aria-label="Search models">
           <p class="footnote">Use Add a model to add a local GGUF by file or folder, or an endpoint. It is saved to your models and picked here for this swap.</p>
           <p id="swap-note" class="serving-note" role="status"></p>
           <div class="swap-actions">

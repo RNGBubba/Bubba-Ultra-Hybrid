@@ -3586,10 +3586,32 @@ button.cw-result:hover, button.cw-result.is-sel { background: var(--paper-2); }
 /* ---------- Pass 142e: Markdown replies, copy buttons, Stop visible, model picker search ---------- */
 #chat-form .chat-main-row .chat-stop,
 .cw-chat-form .cw-main-row .chat-stop { min-height: 26px; padding: 3px 8px; font-size: 10px; white-space: nowrap; align-self: end; flex: 0 0 auto; }
-.composer-pick .model-search,
-.swap-dialog .model-search { display: block; width: 100%; max-width: 100%; min-width: 0; margin-top: 3px; padding: 2px 5px; min-height: 24px; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 10px; }
-.composer-pick .model-search::placeholder,
-.swap-dialog .model-search::placeholder { color: var(--dim); }
+/* Pass 142q: model picker search lives inside the dropdown */
+select.model-pick-native { display: none !important; }
+.model-pick { position: relative; display: block; min-width: 0; max-width: 100%; }
+.model-pick-btn { display: block; width: 100%; max-width: 150px; min-width: 74px; padding: 4px 6px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--sans); font-size: 11px; line-height: 1.3; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.model-pick-btn:hover { border-color: var(--ink); }
+.model-pick-btn:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 1px; }
+.model-pick-panel { position: fixed; z-index: 2000; box-sizing: border-box; padding: 4px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--paper); color: var(--ink); box-shadow: 3px 3px 0 var(--shadow-2); }
+.model-pick-panel[hidden] { display: none; }
+.model-pick-search { display: block; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; margin: 0 0 4px; padding: 3px 6px; min-height: 26px; border: 1px solid var(--line-strong); border-radius: 2px; background: var(--field); color: var(--ink); font-family: var(--mono); font-size: 11px; }
+.model-pick-search::placeholder { color: var(--dim); }
+.model-pick-search:focus-visible { outline: 2px solid var(--vermilion); outline-offset: 1px; }
+.model-pick-list { max-height: 240px; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 1px; }
+.model-pick-group { padding: 4px 6px 2px; color: var(--dim); font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; }
+.model-pick-option { padding: 4px 7px; border: 1px solid transparent; border-radius: 2px; font-family: var(--mono); font-size: 10.5px; line-height: 1.35; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
+.model-pick-option:hover { background: var(--field); }
+.model-pick-option.is-active { border-color: var(--vermilion); background: var(--accent-soft); }
+.model-pick-option[aria-selected="true"] { font-weight: 700; }
+.model-pick-option[aria-disabled="true"] { color: var(--dim); cursor: default; }
+.model-pick-empty { padding: 6px 7px; color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+#chat-form .chat-main-row .composer-pick .model-pick-btn { width: 100%; max-width: none; min-width: 0; padding: 2px 4px; min-height: 26px; font-size: 10px; }
+.swap-dialog .model-pick { width: 100%; }
+.swap-dialog .model-pick-btn { width: 100%; max-width: none; padding: 8px 10px; border-color: var(--ink); background: var(--field); color: var(--ink); font: inherit; }
+.swap-dialog .model-pick-search { font-size: 12px; padding: 5px 7px; }
+.swap-dialog .model-pick-option { font-size: 11.5px; padding: 5px 8px; }
+.agents-fields .model-pick { width: 100%; }
+.agents-fields .model-pick-btn { max-width: 100%; }
 .chat-messages .msg,
 .cw-chat-messages .msg { min-width: 0; }
 .msg-bubble { max-width: 100%; box-sizing: border-box; }

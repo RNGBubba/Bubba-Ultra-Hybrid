@@ -1761,6 +1761,8 @@ function openSwapDialog(appId, preselect) {
   }
   const sel = $('#swap-target');
   if (!sel) return;
+  const swapSearch = document.getElementById('swap-target-filter');
+  if (swapSearch) swapSearch.value = '';
   sel.textContent = '';
   sel.append(el('option', { value: 'shipped' }, 'Swap back to shipped · ' + shippedLabel));
   const locals = (sources.pairs || []).filter(p => p.kind === 'local');
@@ -1782,8 +1784,6 @@ function openSwapDialog(appId, preselect) {
   const pickedNew = !!(preselect && vals.includes(preselect));
   if (pickedNew) want = preselect;
   sel.value = vals.includes(want) ? want : 'shipped';
-  const swapSearch = document.getElementById('swap-target-search');
-  if (swapSearch) swapSearch.value = '';
   modelSearchSync('swap-target');
   const note = $('#swap-note');
   if (note) {
@@ -2669,82 +2669,307 @@ function scheduleStreamRender(s) {
   });
 }
 
-/* Model picker search: filter by model name, keep the picked model visible. */
+/* Model picker: search lives inside the dropdown and filters by model name or value. */
 const MODEL_SEARCH_IDS = ['chat-model', 'cw-chat-model', 'agents-model', 'agents-new-model', 'swap-target'];
+
+function modelPickMatch(text, value, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  return String(text || '').toLowerCase().includes(q) || String(value || '').toLowerCase().includes(q);
+}
+
+function modelPickFilterGroups(groups, query) {
+  const out = [];
+  for (const g of (groups || [])) {
+    const opts = (g.options || []).filter(o => modelPickMatch(o.text, o.value, query));
+    if (opts.length) out.push({ label: g.label || '', options: opts });
+  }
+  return out;
+}
 
 function modelSearchSnapshot(sel) {
   if (!sel) return;
-  sel._modelSearchBase = Array.from(sel.children).map(n => n.cloneNode(true));
+  const groups = [];
+  for (const node of Array.from(sel.children)) {
+    if (node.tagName === 'OPTGROUP') {
+      groups.push({
+        label: node.getAttribute('label') || '',
+        options: Array.from(node.children).filter(o => o.tagName === 'OPTION')
+          .map(o => ({ value: o.value, text: String(o.textContent || ''), disabled: !!o.disabled }))
+      });
+    } else if (node.tagName === 'OPTION') {
+      groups.push({
+        label: '',
+        options: [{ value: node.value, text: String(node.textContent || ''), disabled: !!node.disabled }]
+      });
+    }
+  }
+  sel._modelSearchBase = groups;
+}
+
+function modelPickRefresh(selId) {
+  const sel = document.getElementById(selId);
+  if (!sel) return;
+  const btn = document.getElementById(selId + '-pick');
+  if (!btn) return;
+  const opt = sel.options && sel.options.length ? sel.options[sel.selectedIndex] : null;
+  const txt = opt ? String(opt.textContent || opt.value || '') : '';
+  btn.textContent = txt || 'Auto';
+  btn.title = txt || '';
+}
+
+function modelPickSetActive(sel, row) {
+  if (!sel || !sel._modelPickList) return;
+  for (const r of Array.from(sel._modelPickList.querySelectorAll('.model-pick-option'))) r.classList.remove('is-active');
+  sel._modelPickActive = row || null;
+  if (!row) {
+    if (sel._modelPickBtn) sel._modelPickBtn.removeAttribute('aria-activedescendant');
+    return;
+  }
+  row.classList.add('is-active');
+  if (sel._modelPickBtn) sel._modelPickBtn.setAttribute('aria-activedescendant', row.id || '');
+  if (row.scrollIntoView) { try { row.scrollIntoView({ block: 'nearest' }); } catch (e) { /* optional */ } }
 }
 
 function modelSearchApply(selId) {
   const sel = document.getElementById(selId);
-  if (!sel || !sel._modelSearchBase) return;
-  const input = document.getElementById(selId + '-search');
+  if (!sel || !sel._modelPickList) return;
+  if (!sel._modelSearchBase) modelSearchSnapshot(sel);
+  const input = sel._modelPickInput;
   const q = input ? String(input.value || '').trim().toLowerCase() : '';
+  const list = sel._modelPickList;
+  list.textContent = '';
+  const groups = modelPickFilterGroups(sel._modelSearchBase, q);
   const current = sel.value;
-  if (!q) {
-    if (sel._modelSearchFiltered) {
-      sel.textContent = '';
-      const full = document.createDocumentFragment();
-      for (const node of sel._modelSearchBase) full.appendChild(node.cloneNode(true));
-      sel.append(full);
-      if (Array.from(sel.options).some(o => o.value === current)) sel.value = current;
-      sel._modelSearchFiltered = false;
+  let shown = 0;
+  let idx = 0;
+  let firstRow = null;
+  let selectedRow = null;
+  const addRow = (o) => {
+    const row = el('div', {
+      class: 'model-pick-option', role: 'option', 'data-value': o.value,
+      id: selId + '-opt-' + idx
+    }, o.text);
+    idx++;
+    if (o.disabled) row.setAttribute('aria-disabled', 'true');
+    row.setAttribute('aria-selected', o.value === current ? 'true' : 'false');
+    if (o.value === current) selectedRow = row;
+    list.append(row);
+    row.addEventListener('mouseenter', () => modelPickSetActive(sel, row));
+    row.addEventListener('click', (ev) => { ev.preventDefault(); modelPickChoose(sel, o.value); });
+    return row;
+  };
+  for (const g of groups) {
+    if (g.label) list.append(el('div', { class: 'model-pick-group', role: 'presentation' }, g.label));
+    for (const o of g.options) {
+      const row = addRow(o);
+      shown++;
+      if (!firstRow) firstRow = row;
     }
+  }
+  if (!shown) {
+    list.append(el('div', { class: 'model-pick-empty', role: 'status' }, 'No models match'));
+    sel._modelPickActive = null;
+    if (sel._modelPickBtn) sel._modelPickBtn.removeAttribute('aria-activedescendant');
     return;
   }
-  const matchesQuery = (o) => !q || String(o.textContent || '').toLowerCase().includes(q)
-    || String(o.value || '').toLowerCase().includes(q);
-  const alwaysKeep = (o) => o.value === 'auto' || o.value === ADD_MODEL_VALUE;
-  const frag = document.createDocumentFragment();
-  let shownModels = 0;
-  for (const node of sel._modelSearchBase) {
-    if (node.nodeType !== 1) continue;
-    if (node.tagName === 'OPTGROUP') {
-      const g = node.cloneNode(false);
-      for (const o of Array.from(node.children)) {
-        const keep = alwaysKeep(o) || matchesQuery(o) || o.value === current;
-        if (!keep) continue;
-        g.appendChild(o.cloneNode(true));
-        if (!alwaysKeep(o) && matchesQuery(o)) shownModels++;
-      }
-      if (g.children.length) frag.appendChild(g);
-    } else if (node.tagName === 'OPTION') {
-      const keep = alwaysKeep(node) || matchesQuery(node) || node.value === current;
-      if (!keep) continue;
-      frag.appendChild(node.cloneNode(true));
-      if (!alwaysKeep(node) && matchesQuery(node)) shownModels++;
-    }
-  }
-  if (shownModels === 0) frag.appendChild(el('option', { value: '', disabled: true }, 'No models match'));
-  sel.textContent = '';
-  sel.append(frag);
-  if (Array.from(sel.options).some(o => o.value === current)) sel.value = current;
-  else if (sel.options.length) sel.selectedIndex = 0;
-  sel._modelSearchFiltered = true;
+  const prev = sel._modelPickActive && sel._modelPickActive.isConnected && list.contains(sel._modelPickActive)
+    ? sel._modelPickActive : null;
+  modelPickSetActive(sel, prev || selectedRow || firstRow);
 }
 
 function modelSearchSync(selId) {
   const sel = document.getElementById(selId);
   if (!sel) return;
-  sel._modelSearchFiltered = false;
+  modelPickEnsure(sel);
   modelSearchSnapshot(sel);
+  modelPickRefresh(selId);
   modelSearchApply(selId);
 }
 
+function modelPickPosition(sel) {
+  const panel = sel._modelPickPanel;
+  const btn = sel._modelPickBtn;
+  if (!panel || !btn) return;
+  const r = btn.getBoundingClientRect();
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+  const width = Math.min(Math.max(r.width, 220), Math.max(160, vw - 16));
+  panel.style.width = width + 'px';
+  panel.style.left = Math.min(Math.max(8, r.left), Math.max(8, vw - width - 8)) + 'px';
+  let top = r.bottom + 2;
+  panel.style.top = top + 'px';
+  const ph = panel.offsetHeight || 0;
+  if (top + ph > vh - 8 && r.top - ph - 2 >= 8) top = r.top - ph - 2;
+  panel.style.top = top + 'px';
+}
+
+function closeModelPick(selId, returnFocus) {
+  const sel = document.getElementById(selId);
+  if (!sel || !sel._modelPickPanel) return;
+  sel._modelPickPanel.hidden = true;
+  if (sel._modelPickBtn) sel._modelPickBtn.setAttribute('aria-expanded', 'false');
+  if (sel._modelPickInput) sel._modelPickInput.value = '';
+  sel._modelPickActive = null;
+  if (returnFocus && sel._modelPickBtn) { try { sel._modelPickBtn.focus(); } catch (e) { /* optional */ } }
+}
+
+function openModelPick(selId, initialChar) {
+  const sel = document.getElementById(selId);
+  if (!sel || !sel._modelPickPanel) return;
+  for (const other of MODEL_SEARCH_IDS) if (other !== selId) closeModelPick(other, false);
+  modelSearchSnapshot(sel);
+  const panel = sel._modelPickPanel;
+  const input = sel._modelPickInput;
+  const btn = sel._modelPickBtn;
+  input.value = initialChar ? String(initialChar) : '';
+  panel.hidden = false;
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  modelSearchApply(selId);
+  modelPickPosition(sel);
+  try { input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length); }
+  catch (e) { try { input.focus(); } catch (e2) { /* optional */ } }
+}
+
+function toggleModelPick(selId) {
+  const sel = document.getElementById(selId);
+  if (!sel || !sel._modelPickPanel) return;
+  if (sel._modelPickPanel.hidden) openModelPick(selId);
+  else closeModelPick(selId, true);
+}
+
+function modelPickMove(sel, delta) {
+  if (!sel || !sel._modelPickList) return;
+  const rows = Array.from(sel._modelPickList.querySelectorAll('.model-pick-option'));
+  if (!rows.length) return;
+  let i = rows.indexOf(sel._modelPickActive);
+  if (i < 0) i = delta > 0 ? -1 : rows.length;
+  i = (i + delta + rows.length) % rows.length;
+  modelPickSetActive(sel, rows[i]);
+}
+
+function modelPickChoose(sel, value) {
+  if (!sel) return;
+  const selId = sel.id;
+  const addValue = ADD_MODEL_VALUE;
+  if (Array.from(sel.options).some(o => o.value === value)) {
+    sel.value = value;
+  }
+  closeModelPick(selId, false);
+  try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) { /* optional */ }
+  modelPickRefresh(selId);
+  if (sel._modelPickBtn && value !== addValue) { try { sel._modelPickBtn.focus(); } catch (e) { /* optional */ } }
+}
+
+function modelPickPickActive(sel) {
+  if (!sel || !sel._modelPickActive) return;
+  const value = sel._modelPickActive.getAttribute('data-value');
+  if (value === null) return;
+  modelPickChoose(sel, value);
+}
+
+function modelPickEnsure(sel) {
+  if (!sel || sel._modelPickInited) return;
+  const selId = sel.id;
+  if (!selId) return;
+  sel._modelPickInited = true;
+  sel.classList.add('model-pick-native');
+  sel.setAttribute('hidden', '');
+  sel.setAttribute('tabindex', '-1');
+  const label = sel.getAttribute('aria-label') || 'Model';
+  const wrap = el('div', { class: 'model-pick', 'data-model-pick': selId });
+  const btn = el('button', {
+    type: 'button', class: 'model-pick-btn', id: selId + '-pick',
+    role: 'combobox', 'aria-haspopup': 'listbox', 'aria-expanded': 'false',
+    'aria-controls': selId + '-list', 'aria-label': label
+  }, 'Auto');
+  const panel = el('div', { class: 'model-pick-panel', id: selId + '-panel', hidden: '' });
+  const input = el('input', {
+    type: 'search', class: 'model-pick-search', id: selId + '-filter',
+    placeholder: 'Search models', 'aria-label': 'Search models',
+    'aria-controls': selId + '-list', autocomplete: 'off', spellcheck: 'false'
+  });
+  const list = el('div', { class: 'model-pick-list', id: selId + '-list', role: 'listbox', 'aria-label': label });
+  panel.append(input, list);
+  wrap.append(btn, panel);
+  sel.insertAdjacentElement('afterend', wrap);
+  sel._modelPickBtn = btn;
+  sel._modelPickPanel = panel;
+  sel._modelPickInput = input;
+  sel._modelPickList = list;
+  btn.addEventListener('click', (ev) => { ev.preventDefault(); toggleModelPick(selId); });
+  btn.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      if (sel._modelPickPanel.hidden) openModelPick(selId);
+    } else if (ev.key && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      openModelPick(selId, ev.key);
+    }
+  });
+  input.addEventListener('input', () => modelSearchApply(selId));
+  input.addEventListener('search', () => modelSearchApply(selId));
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault(); ev.stopPropagation(); closeModelPick(selId, true);
+    } else if (ev.key === 'ArrowDown') {
+      ev.preventDefault(); modelPickMove(sel, 1);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault(); modelPickMove(sel, -1);
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault(); modelPickPickActive(sel);
+    } else if (ev.key === 'Tab') {
+      closeModelPick(selId, false);
+    }
+  });
+  if (sel.parentElement && sel.parentElement.tagName === 'LABEL') {
+    sel.parentElement.addEventListener('click', (ev) => {
+      if (ev.target === btn || (btn.contains && btn.contains(ev.target))) return;
+      if (panel.contains && panel.contains(ev.target)) return;
+      ev.preventDefault();
+      try { btn.focus(); } catch (e) { /* optional */ }
+      if (panel.hidden) openModelPick(selId);
+    });
+  }
+  modelPickRefresh(selId);
+}
+
 function initModelSearch() {
-  if (state.modelSearchInited) return;
-  state.modelSearchInited = true;
   for (const selId of MODEL_SEARCH_IDS) {
     const sel = document.getElementById(selId);
-    if (sel && !sel._modelSearchBase) modelSearchSnapshot(sel);
-    const input = document.getElementById(selId + '-search');
-    if (!input) continue;
-    if (sel) sel.addEventListener('change', () => { sel.dataset.prev = sel.value; });
-    input.addEventListener('input', () => modelSearchApply(selId));
-    input.addEventListener('search', () => modelSearchApply(selId));
+    if (!sel) continue;
+    if (sel._modelPickInited) { modelSearchSync(selId); continue; }
+    modelPickEnsure(sel);
+    sel.addEventListener('change', () => {
+      sel.dataset.prev = sel.value;
+      modelPickRefresh(selId);
+    });
+    modelSearchSync(selId);
   }
+  if (state.modelSearchInited) return;
+  state.modelSearchInited = true;
+  document.addEventListener('mousedown', (ev) => {
+    for (const selId of MODEL_SEARCH_IDS) {
+      const sel = document.getElementById(selId);
+      if (!sel || !sel._modelPickPanel || sel._modelPickPanel.hidden) continue;
+      const t = ev.target;
+      if (sel._modelPickPanel.contains(t) || (sel._modelPickBtn && sel._modelPickBtn.contains(t))) continue;
+      closeModelPick(selId, false);
+    }
+  });
+  window.addEventListener('resize', () => {
+    for (const selId of MODEL_SEARCH_IDS) {
+      const sel = document.getElementById(selId);
+      if (sel && sel._modelPickPanel && !sel._modelPickPanel.hidden) modelPickPosition(sel);
+    }
+  });
+  window.addEventListener('scroll', (ev) => {
+    if (ev.target && ev.target.nodeType === 1 && ev.target.closest && ev.target.closest('.model-pick-panel')) return;
+    for (const selId of MODEL_SEARCH_IDS) {
+      const sel = document.getElementById(selId);
+      if (sel && sel._modelPickPanel && !sel._modelPickPanel.hidden) modelPickPosition(sel);
+    }
+  }, true);
 }
 
 /* ---------------- Chat ---------------- */
@@ -4088,6 +4313,7 @@ function histApplySelect(id, value, fallback) {
   if (!sel) return;
   const opts = Array.from(sel.options).map(o => o.value);
   sel.value = opts.includes(value) ? value : fallback;
+  if (sel.id) modelPickRefresh(sel.id);
 }
 
 function startNewChat() {
@@ -11036,6 +11262,7 @@ function cwSetSelectValue(id, value) {
   if (!sel) return;
   const opts = Array.from(sel.options).map(o => o.value);
   if (opts.includes(value)) sel.value = value;
+  if (sel.id) modelPickRefresh(sel.id);
 }
 function cwUpdateReasoningHint() {
   const sel = cwEl('cw-chat-thinking');

@@ -46,25 +46,32 @@ def main():
         app_js = (ROOT / "website" / "app.js").read_text(encoding="utf-8")
         css = (ROOT / "website" / "styles.css").read_text(encoding="utf-8")
 
-        # 1. Model search boxes in every picker
+        # 1. Model picker search lives inside the dropdown in every picker
         ck("model_search_inputs_in_all_pickers",
-           all(x in html for x in ('id="chat-model-search"', 'id="cw-chat-model-search"',
-                                   'id="agents-model-search"', 'id="agents-new-model-search"',
-                                   'id="swap-target-search"'))
+           all(x not in html for x in ('id="chat-model-search"', 'id="cw-chat-model-search"',
+                                       'id="agents-model-search"', 'id="agents-new-model-search"',
+                                       'id="swap-target-search"'))
            and all(('id="%s"' % sid) in html for sid in
-                   ("chat-model", "cw-chat-model", "agents-model", "agents-new-model", "swap-target")))
+                   ("chat-model", "cw-chat-model", "agents-model", "agents-new-model", "swap-target"))
+           and "function modelPickEnsure(sel)" in app_js
+           and "class: 'model-pick-search'" in app_js
+           and "['chat-model', 'cw-chat-model', 'agents-model', 'agents-new-model', 'swap-target']" in app_js)
         ck("model_search_filters_by_name_and_restores",
            "function modelSearchApply(selId)" in app_js
            and "function modelSearchSnapshot(sel)" in app_js
            and "function modelSearchSync(selId)" in app_js
            and "function initModelSearch()" in app_js
-           and "String(o.textContent || '').toLowerCase().includes(q)" in app_js
-           and "String(o.value || '').toLowerCase().includes(q)" in app_js
-           and "if (Array.from(sel.options).some(o => o.value === current)) sel.value = current;" in app_js
+           and "function modelPickMatch(text, value, query)" in app_js
+           and "function modelPickFilterGroups(groups, query)" in app_js
+           and "String(text || '').toLowerCase().includes(q)" in app_js
+           and "String(value || '').toLowerCase().includes(q)" in app_js
+           and "sel.dispatchEvent(new Event('change', { bubbles: true }))" in app_js
            and "modelSearchSync(selId);" in app_js
            and "if (sel.id) modelSearchSync(sel.id);" in app_js
+           and "if (sel.id) modelPickRefresh(sel.id);" in app_js
            and "modelSearchSync('swap-target');" in app_js
-           and "No models match" in app_js)
+           and "No models match" in app_js
+           and "aria-activedescendant" in app_js)
         ck("context_size_in_agents_and_swap_pickers",
            "m + ctxSuffixForSelect(m)" in app_js
            and "m + ctxSuffixForSelect('endpoint:' + ep.id + ':' + m)" in app_js
@@ -189,10 +196,26 @@ def main():
         ck("browser_walk_model_search_and_context_all_four_pickers",
            all(qchecks.get(k) is True for k in (
                "chat_model_search_filters_and_restores", "coding_model_search_filters_and_restores",
-               "agents_model_search_filters_and_restores", "swap_model_search_filters_and_restores",
+               "agents_model_search_filters_and_restores", "agents_new_model_search_filters_and_restores",
+               "swap_model_search_filters_and_restores",
                "chat_picker_shows_context", "coding_picker_shows_context",
                "agents_picker_shows_context", "swap_picker_shows_context",
-               "agents_model_search_boxes_exist", "swap_model_search_box_exists")))
+               "agents_model_search_boxes_exist", "swap_model_search_box_exists",
+               "inside_dropdown_search_all_pickers",
+               "chat_picker_opens_with_cursor_in_filter",
+               "chat_picker_typing_filters_immediately",
+               "chat_picker_arrows_enter_picks_without_loading",
+               "chat_picker_no_match_and_clear",
+               "chat_picker_escape_closes_and_focus",
+               "chat_picker_no_layout_jump",
+               "chat_picker_reopen_after_no_match_fits_viewport",
+               "agents_picker_typing_escape_real",
+               "swap_picker_typing_escape_in_dialog",
+               "coding_picker_typing_filters_immediately",
+               "coding_picker_arrows_enter_picks_without_loading",
+               "coding_picker_no_match_and_clear",
+               "coding_picker_escape_closes_and_focus",
+               "reasoning_picker_has_no_search_box")))
         ck("browser_walk_screenshots_both_tabs_both_widths",
            all(any(Path(s.get("file", "")).name == f"{tab}-{w}-rich.png" for s in (qa.get("shots") or []))
                for w in WIDTHS for tab in ("chat", "coding")))

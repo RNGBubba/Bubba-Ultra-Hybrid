@@ -345,6 +345,21 @@ def main():
             cdp._send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y,
                                                    "button": "left", "clickCount": 1})
 
+        def key_press(key_name, code=None, vk=0, modifiers=0):
+            code = code or key_name
+            args = {"key": key_name, "code": code, "windowsVirtualKeyCode": vk,
+                    "nativeVirtualKeyCode": vk, "modifiers": modifiers}
+            cdp._send("Input.dispatchKeyEvent", dict({"type": "keyDown"}, **args))
+            cdp._send("Input.dispatchKeyEvent", dict({"type": "keyUp"}, **args))
+
+        def type_text(text):
+            cdp._send("Input.insertText", {"text": text})
+
+        def click_pick(sel_id):
+            real_click("JSON.stringify((function(){var el=document.getElementById(%s);"
+                       "el.scrollIntoView({block:'center'}); var r=el.getBoundingClientRect();"
+                       "return {x:r.left,y:r.top,w:r.width,h:r.height};})())" % json.dumps(sel_id + "-pick"))
+
         INSPECT = r"""JSON.stringify((function(sel){
           var msgs = [].slice.call(document.querySelectorAll(sel + ' .msg.assistant:not(.streaming) .msg-bubble.md'));
           var b = msgs[msgs.length - 1];
@@ -596,20 +611,46 @@ def main():
         chat_ready()
         time.sleep(0.8)
 
+        def pick_state(sel_id):
+            return json.loads(ev("JSON.stringify((function(){var s=document.getElementById(%s); var t=document.getElementById(%s);"
+                                 "var p=document.getElementById(%s); var l=document.getElementById(%s); var f=document.getElementById(%s);"
+                                 "var rows=l?[].slice.call(l.querySelectorAll('.model-pick-option')):[];"
+                                 "var empty=l?l.querySelector('.model-pick-empty'):null;"
+                                 "return {open: !!(p && !p.hidden), expanded: t?t.getAttribute('aria-expanded'):null,"
+                                 "focused: document.activeElement && document.activeElement.id,"
+                                 "filterValue: f?f.value:null, triggerText: t?t.textContent:null,"
+                                 "rowCount: rows.length, selectedCount: s?s.options.length:0,"
+                                 "shown: rows.map(function(r){return {v:r.getAttribute('data-value'), t:r.textContent,"
+                                 "active:r.classList.contains('is-active'), selected:r.getAttribute('aria-selected')};}),"
+                                 "hasEmpty: !!(empty && empty.getBoundingClientRect().height > 0),"
+                                 "empty: empty?empty.textContent:null, selectValue: s?s.value:null};})())"
+                                 % tuple(json.dumps(x) for x in (sel_id, sel_id + '-pick', sel_id + '-panel',
+                                                                 sel_id + '-list', sel_id + '-filter'))))
+
         def search_state(sel_id, query):
-            return json.loads(ev("JSON.stringify((function(){var s=document.getElementById(%s); var i=document.getElementById(%s);"
-                                 "var before=s.value; i.value=%s; i.dispatchEvent(new Event('input'));"
-                                 "var opts=[].slice.call(s.options).map(function(o){return {v:o.value,t:o.textContent};});"
-                                 "var shown=opts.filter(function(o){return o.v!=='auto' && o.v!=='__add_model__' && o.v!=='';});"
-                                 "var res={count:opts.length, shown:shown, value:s.value, before:before};"
+            return json.loads(ev("JSON.stringify((function(){var s=document.getElementById(%s);"
+                                 "openModelPick(%s); var i=document.getElementById(%s); var before=s.value;"
+                                 "i.value=%s; i.dispatchEvent(new Event('input'));"
+                                 "var rows=[].slice.call(document.querySelectorAll('#'+%s+' .model-pick-option'));"
+                                 "var shown=rows.map(function(r){return {v:r.getAttribute('data-value'), t:r.textContent};});"
+                                 "var res={count:s.options.length, shown:shown, value:s.value, before:before};"
                                  "i.value=''; i.dispatchEvent(new Event('input'));"
+                                 "closeModelPick(%s, false);"
                                  "res.afterCount=s.options.length; res.afterValue=s.value; return res;})())"
-                                 % (json.dumps(sel_id), json.dumps(sel_id + '-search'), json.dumps(query))))
+                                 % (json.dumps(sel_id), json.dumps(sel_id), json.dumps(sel_id + '-filter'),
+                                    json.dumps(query), json.dumps(sel_id + '-list'), json.dumps(sel_id))))
         p = out["pick"]
-        st = search_state("chat-model", "bubba-9b")
-        p["chat"] = st
+
+        # ---- Inside-dropdown search: old separate fields must be gone ----
+        p["old_search_inputs"] = json.loads(ev("JSON.stringify(['chat-model','cw-chat-model','agents-model','agents-new-model','swap-target'].map(function(id){return !!document.getElementById(id+'-search');}))"))
+        p["inside_filters"] = json.loads(ev("JSON.stringify(['chat-model','cw-chat-model','agents-model','agents-new-model','swap-target'].map(function(id){var p=document.getElementById(id+'-panel'); var f=document.getElementById(id+'-filter'); return !!(p && f && p.querySelector('.model-pick-search')===f && document.getElementById(id+'-pick'));}))"))
+        ck("inside_dropdown_search_all_pickers",
+           p["old_search_inputs"] == [False, False, False, False, False]
+           and p["inside_filters"] == [True, True, True, True, True], p)
+
         def _match(o, q):
             return q in (o.get("t") or "").lower() or q in (o.get("v") or "").lower()
+
         def _filtered_ok(st, q):
             before = st.get("before")
             shown = st.get("shown", [])
@@ -618,15 +659,179 @@ def main():
                     and any(_match(o, q) for o in shown)
                     and st.get("value") == before
                     and st.get("afterValue") == before)
+
+        # ---- Real user flow in Chat: click, type, arrows, Enter, no match, clear, Escape ----
+        ev("document.getElementById('chat-model-pick').scrollIntoView({block:'center'}); 1")
+        time.sleep(0.2)
+        form_before = json.loads(ev("JSON.stringify((function(){var r=document.getElementById('chat-form').getBoundingClientRect(); return {h:Math.round(r.height), top:Math.round(r.top)};})())"))
+        orig_chat = ev("document.getElementById('chat-model').value")
+        msg_before = ev("document.querySelectorAll('#chat-messages .msg').length")
+        click_pick("chat-model")
+        wait_js("!document.getElementById('chat-model-panel').hidden", 5)
+        time.sleep(0.2)
+        st_open = pick_state("chat-model")
+        form_after = json.loads(ev("JSON.stringify((function(){var r=document.getElementById('chat-form').getBoundingClientRect(); return {h:Math.round(r.height), top:Math.round(r.top)};})())"))
+        p["chat_open"] = st_open
+        ck("chat_picker_no_layout_jump",
+           form_before == form_after and st_open.get("open") is True,
+           {"before": form_before, "after": form_after})
+        ck("chat_picker_opens_with_cursor_in_filter",
+           st_open.get("open") is True and st_open.get("expanded") == "true"
+           and st_open.get("focused") == "chat-model-filter" and (st_open.get("rowCount") or 0) > 4
+           and st_open.get("triggerText") == ev("document.getElementById('chat-model-pick').textContent"), st_open)
+        type_text("bubba")
+        time.sleep(0.2)
+        st_typed = pick_state("chat-model")
+        p["chat_typed"] = st_typed
+        ck("chat_picker_typing_filters_immediately",
+           st_typed.get("filterValue") == "bubba" and bool(st_typed.get("shown"))
+           and all(_match(o, "bubba") for o in st_typed.get("shown", []))
+           and len(st_typed.get("shown", [])) < (st_typed.get("selectedCount") or 0)
+           and st_typed.get("selectValue") == orig_chat, st_typed)
+        rows_now = st_typed.get("shown", [])
+        if len(rows_now) >= 2:
+            key_press("ArrowDown", "ArrowDown", 40)
+            time.sleep(0.1)
+            st_arrow = pick_state("chat-model")
+            active_after_down = [o["v"] for o in st_arrow.get("shown", []) if o.get("active")]
+            key_press("ArrowUp", "ArrowUp", 38)
+            time.sleep(0.1)
+            key_press("ArrowDown", "ArrowDown", 40)
+            time.sleep(0.1)
+            st_target = pick_state("chat-model")
+        else:
+            active_after_down = [rows_now[0]["v"]] if rows_now else []
+            st_target = st_typed
+        active_rows = [o["v"] for o in st_target.get("shown", []) if o.get("active")]
+        target = active_rows[0] if active_rows else (rows_now[0]["v"] if rows_now else None)
+        key_press("Enter", "Enter", 13)
+        time.sleep(0.2)
+        st_picked = pick_state("chat-model")
+        msg_after = ev("document.querySelectorAll('#chat-messages .msg').length")
+        p["chat_picked"] = {"target": target, "state": st_picked, "active_after_down": active_after_down}
+        ck("chat_picker_arrows_enter_picks_without_loading",
+           bool(active_after_down) and bool(st_target.get("shown"))
+           and any(o.get("active") for o in st_target.get("shown", []))
+           and st_picked.get("open") is False and st_picked.get("selectValue") == target
+           and st_picked.get("expanded") == "false"
+           and st_picked.get("focused") == "chat-model-pick"
+           and msg_before == msg_after,
+           {"target": target, "picked": st_picked, "down": active_after_down, "msgs": [msg_before, msg_after]})
+        ev("(function(){var s=document.getElementById('chat-model'); s.value=%s; s.dispatchEvent(new Event('change')); return 1;})()" % json.dumps(orig_chat))
+        time.sleep(0.1)
+        click_pick("chat-model")
+        wait_js("!document.getElementById('chat-model-panel').hidden", 5)
+        type_text("zzzz-no-model")
+        time.sleep(0.2)
+        st_none = pick_state("chat-model")
+        key_press("a", "KeyA", 65, modifiers=2)
+        key_press("Backspace", "Backspace", 8)
+        time.sleep(0.2)
+        st_cleared = pick_state("chat-model")
+        key_press("Escape", "Escape", 27)
+        time.sleep(0.2)
+        st_esc = pick_state("chat-model")
+        p["chat_nomatch"] = {"none": st_none, "cleared": st_cleared, "escaped": st_esc}
+        ck("chat_picker_no_match_and_clear",
+           st_none.get("rowCount") == 0 and st_none.get("hasEmpty") is True
+           and st_none.get("empty") == "No models match"
+           and st_none.get("selectValue") == orig_chat
+           and st_cleared.get("filterValue") == ""
+           and st_cleared.get("rowCount") == st_cleared.get("selectedCount")
+           and st_cleared.get("hasEmpty") is False,
+           {"none": st_none, "cleared": st_cleared})
+        ck("chat_picker_escape_closes_and_focus",
+           st_esc.get("open") is False and st_esc.get("expanded") == "false"
+           and st_esc.get("focused") == "chat-model-pick", st_esc)
+        # reopen after a no-match close: full list must render before placement
+        click_pick("chat-model")
+        wait_js("!document.getElementById('chat-model-panel').hidden", 5)
+        type_text("zzzz-no-model")
+        time.sleep(0.15)
+        key_press("Escape", "Escape", 27)
+        time.sleep(0.15)
+        click_pick("chat-model")
+        wait_js("!document.getElementById('chat-model-panel').hidden", 5)
+        time.sleep(0.15)
+        st_reopen = pick_state("chat-model")
+        reopen_rect = json.loads(ev("JSON.stringify((function(){var p=document.getElementById('chat-model-panel'); var r=p.getBoundingClientRect(); return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,w:innerWidth,h:innerHeight};})())"))
+        p["chat_reopen"] = {"state": st_reopen, "rect": reopen_rect}
+        ck("chat_picker_reopen_after_no_match_fits_viewport",
+           st_reopen.get("open") is True
+           and st_reopen.get("rowCount") == st_reopen.get("selectedCount")
+           and reopen_rect.get("top", -1) >= 0
+           and reopen_rect.get("bottom", 9999) <= reopen_rect.get("h", 0) + 1
+           and reopen_rect.get("left", -1) >= 0
+           and reopen_rect.get("right", 9999) <= reopen_rect.get("w", 0) + 1,
+           p["chat_reopen"])
+        key_press("Escape", "Escape", 27)
+        time.sleep(0.15)
+
+        st = search_state("chat-model", "bubba-9b")
+        p["chat"] = st
         ck("chat_model_search_filters_and_restores",
            _filtered_ok(st, "bubba-9b") and len(st.get("shown", [])) < 10, st)
         ctx_texts = json.loads(ev("JSON.stringify([].slice.call(document.getElementById('chat-model').options).map(function(o){return o.textContent;}))"))
         p["chat_ctx"] = [t for t in ctx_texts if "tokens" in t]
         ck("chat_picker_shows_context", any("max 149,897 tokens" in t for t in ctx_texts), p["chat_ctx"])
+        p["reasoning_search"] = ev("!!document.getElementById('chat-reasoning-search') || !!document.querySelector('#chat-reasoning + .model-pick')")
+        ck("reasoning_picker_has_no_search_box", p["reasoning_search"] is False, p["reasoning_search"])
 
+        # ---- Real user flow in Coding ----
         cdp.open(BASE + "/?qa=142e#coding")
         wait_js("document.getElementById('cw-chat-form') && document.getElementById('cw-chat-model').options.length > 4", 25)
         time.sleep(0.6)
+        orig_cw = ev("document.getElementById('cw-chat-model').value")
+        click_pick("cw-chat-model")
+        wait_js("!document.getElementById('cw-chat-model-panel').hidden", 5)
+        time.sleep(0.2)
+        cw_open = pick_state("cw-chat-model")
+        type_text("bubba")
+        time.sleep(0.2)
+        cw_typed = pick_state("cw-chat-model")
+        p["coding_open"] = cw_open
+        p["coding_typed"] = cw_typed
+        ck("coding_picker_typing_filters_immediately",
+           cw_open.get("open") is True and cw_open.get("focused") == "cw-chat-model-filter"
+           and cw_typed.get("filterValue") == "bubba" and bool(cw_typed.get("shown"))
+           and all(_match(o, "bubba") for o in cw_typed.get("shown", []))
+           and len(cw_typed.get("shown", [])) < (cw_typed.get("selectedCount") or 0)
+           and cw_typed.get("selectValue") == orig_cw, {"open": cw_open, "typed": cw_typed})
+        cw_rows = cw_typed.get("shown", [])
+        if len(cw_rows) >= 2:
+            key_press("ArrowDown", "ArrowDown", 40)
+            time.sleep(0.1)
+        cw_target_state = pick_state("cw-chat-model")
+        cw_active = [o["v"] for o in cw_target_state.get("shown", []) if o.get("active")]
+        cw_target = cw_active[0] if cw_active else (cw_rows[0]["v"] if cw_rows else None)
+        key_press("Enter", "Enter", 13)
+        time.sleep(0.2)
+        cw_picked = pick_state("cw-chat-model")
+        ck("coding_picker_arrows_enter_picks_without_loading",
+           cw_picked.get("open") is False and cw_picked.get("selectValue") == cw_target
+           and cw_picked.get("focused") == "cw-chat-model-pick",
+           {"target": cw_target, "picked": cw_picked})
+        ev("(function(){var s=document.getElementById('cw-chat-model'); s.value=%s; s.dispatchEvent(new Event('change')); return 1;})()" % json.dumps(orig_cw))
+        time.sleep(0.1)
+        click_pick("cw-chat-model")
+        wait_js("!document.getElementById('cw-chat-model-panel').hidden", 5)
+        type_text("zzzz-no-model")
+        time.sleep(0.2)
+        cw_none = pick_state("cw-chat-model")
+        key_press("a", "KeyA", 65, modifiers=2)
+        key_press("Backspace", "Backspace", 8)
+        time.sleep(0.2)
+        cw_cleared = pick_state("cw-chat-model")
+        key_press("Escape", "Escape", 27)
+        time.sleep(0.2)
+        cw_esc = pick_state("cw-chat-model")
+        ck("coding_picker_no_match_and_clear",
+           cw_none.get("rowCount") == 0 and cw_none.get("empty") == "No models match"
+           and cw_cleared.get("filterValue") == ""
+           and cw_cleared.get("rowCount") == cw_cleared.get("selectedCount"),
+           {"none": cw_none, "cleared": cw_cleared})
+        ck("coding_picker_escape_closes_and_focus",
+           cw_esc.get("open") is False and cw_esc.get("focused") == "cw-chat-model-pick", cw_esc)
         st = search_state("cw-chat-model", "bubba-9b")
         p["coding"] = st
         ck("coding_model_search_filters_and_restores",
@@ -637,7 +842,7 @@ def main():
         cdp.open(BASE + "/?qa=142e#agents")
         wait_js("document.getElementById('agents-model') && document.getElementById('agents-new-model') && document.getElementById('agents-model').options.length > 1", 25)
         time.sleep(0.6)
-        p["agents_model_inputs"] = json.loads(ev("JSON.stringify({pick: !!document.getElementById('agents-model-search'), create: !!document.getElementById('agents-new-model-search')})"))
+        p["agents_model_inputs"] = json.loads(ev("JSON.stringify({pick: !!document.getElementById('agents-model-filter') && !!document.getElementById('agents-model-panel'), create: !!document.getElementById('agents-new-model-filter') && !!document.getElementById('agents-new-model-panel')})"))
         ck("agents_model_search_boxes_exist", p["agents_model_inputs"].get("pick") is True and p["agents_model_inputs"].get("create") is True, p["agents_model_inputs"])
         aopts = json.loads(ev("JSON.stringify([].slice.call(document.getElementById('agents-model').options).map(function(o){return o.textContent;}))"))
         p["agents_opts"] = aopts
@@ -646,6 +851,31 @@ def main():
         p["agents"] = st
         ck("agents_model_search_filters_and_restores",
            _filtered_ok(st, "bubba-9b"), st)
+        ev("openAgentCreate(true); 1")
+        time.sleep(0.2)
+        stn = search_state("agents-new-model", "bubba-9b")
+        p["agents_new"] = stn
+        ck("agents_new_model_search_filters_and_restores",
+           _filtered_ok(stn, "bubba-9b"), stn)
+        ev("openAgentCreate(false); 1")
+        time.sleep(0.2)
+        click_pick("agents-model")
+        wait_js("!document.getElementById('agents-model-panel').hidden", 5)
+        time.sleep(0.15)
+        type_text("bubba")
+        time.sleep(0.15)
+        ag_typed = pick_state("agents-model")
+        key_press("Escape", "Escape", 27)
+        time.sleep(0.15)
+        ag_esc = pick_state("agents-model")
+        p["agents_real"] = {"typed": ag_typed, "escaped": ag_esc}
+        ck("agents_picker_typing_escape_real",
+           ag_typed.get("open") is True and ag_typed.get("focused") == "agents-model-filter"
+           and ag_typed.get("filterValue") == "bubba" and bool(ag_typed.get("shown"))
+           and all(_match(o, "bubba") for o in ag_typed.get("shown", []))
+           and len(ag_typed.get("shown", [])) < (ag_typed.get("selectedCount") or 0)
+           and ag_esc.get("open") is False and ag_esc.get("focused") == "agents-model-pick",
+           p["agents_real"])
 
         cdp.open(BASE + "/?qa=142e#models")
         wait_js("typeof openSwapDialog === 'function' && document.getElementById('swap-target')", 25)
@@ -653,7 +883,7 @@ def main():
         ev("openSwapDialog('bubba-4b'); 1")
         wait_js("document.getElementById('swap-dialog') && document.getElementById('swap-dialog').open", 10)
         time.sleep(0.4)
-        p["swap_search"] = ev("!!document.getElementById('swap-target-search')")
+        p["swap_search"] = ev("!!document.getElementById('swap-target-filter') && !!document.getElementById('swap-target-panel')")
         ck("swap_model_search_box_exists", p["swap_search"] is True)
         sopts = json.loads(ev("JSON.stringify([].slice.call(document.getElementById('swap-target').options).map(function(o){return o.textContent;}))"))
         p["swap_opts"] = sopts
@@ -663,6 +893,24 @@ def main():
         p["swap"] = st
         ck("swap_model_search_filters_and_restores",
            _filtered_ok(st, "qa 142e"), st)
+        click_pick("swap-target")
+        wait_js("!document.getElementById('swap-target-panel').hidden", 5)
+        time.sleep(0.15)
+        type_text("QA 142e")
+        time.sleep(0.15)
+        sw_typed = pick_state("swap-target")
+        key_press("Escape", "Escape", 27)
+        time.sleep(0.15)
+        sw_esc = pick_state("swap-target")
+        sw_dialog_open = ev("!!(document.getElementById('swap-dialog') && document.getElementById('swap-dialog').open)")
+        p["swap_real"] = {"typed": sw_typed, "escaped": sw_esc, "dialog_open": sw_dialog_open}
+        ck("swap_picker_typing_escape_in_dialog",
+           sw_typed.get("open") is True and sw_typed.get("focused") == "swap-target-filter"
+           and sw_typed.get("filterValue") == "QA 142e" and bool(sw_typed.get("shown"))
+           and all(_match(o, "qa 142e") or o.get("v") == sw_typed.get("selectValue") for o in sw_typed.get("shown", []))
+           and sw_esc.get("open") is False and sw_esc.get("focused") == "swap-target-pick"
+           and sw_dialog_open is True,
+           p["swap_real"])
         ev("(function(){var d=document.getElementById('swap-dialog'); if(d && d.open) d.close(); return 1;})()")
 
         # console errors from page hooks and CDP events
