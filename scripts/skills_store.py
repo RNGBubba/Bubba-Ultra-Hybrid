@@ -532,10 +532,19 @@ class SkillsStore:
         if sid in BUILTINS or (existing and existing.get("builtin")):
             raise ValueError(f"A built-in skill with the name {name!r} already exists. Change the skill name in the file and upload again.")
         overwrite = _parse_bool(body.get("overwrite"), False)
-        if existing is not None and not overwrite:
-            raise SkillExistsError(
-                f"A skill named {name!r} already exists. Confirm Overwrite to replace it, or change the name in the file.",
-                skill_id=sid, existing_name=existing.get("name") or sid)
+        if existing is not None:
+            if not overwrite:
+                raise SkillExistsError(
+                    f"A skill named {name!r} already exists. Confirm Overwrite to replace it, or change the name in the file.",
+                    skill_id=sid, existing_name=existing.get("name") or sid)
+            # Pass 142s: a plain overwrite true is not enough on the server.
+            # The request must carry the explicit confirmation value the page
+            # sends only after the user presses Overwrite skill.
+            confirm = body.get("confirm")
+            if not (isinstance(confirm, str) and confirm.strip() == "OVERWRITE"):
+                raise ValueError(
+                    "Overwriting an existing skill needs an explicit confirmation. "
+                    "Send overwrite true with confirm set to OVERWRITE.")
         payload = {"name": name, "description": desc, "keywords": keywords,
                    "enabled": bool(rec.get("enabled", True)), "instructions": instructions}
         if existing is not None:

@@ -216,6 +216,7 @@ def main():
                "trashArmed", "is-armed", "Click the red trashcan again",
                "closest('.trash-btn')", "ev.key === 'Escape'",
                "function skillsUploadSend(", "Overwrite skill", "skillsUploadNote(",
+               "confirm: overwrite ? 'OVERWRITE' : ''",
                "Number(file && file.size) > 64 * 1024", "function fileToBase64(",
                "trashApply({ type: 'leave'", "trashApply({ type: 'escape' })",
                "addEventListener('pointerdown'")),
@@ -394,8 +395,27 @@ def main():
            and other_hash == other_hash2,
            {"status": st_no, "error": no.get("error"), "same_hash": hash_v1 == hash_still})
 
-        st_ow, ow = c.post("/api/skills/upload", {
+        # Pass 142s: a plain overwrite true is refused on the server; the
+        # confirm value is needed for an existing own skill.
+        st_plain, plain = c.post("/api/skills/upload", {
             "name": "shared-skill.md", "overwrite": True,
+            "data": b64(skill_text(name="Shared Skill", desc="Version plain.", instructions="Rules plain."))
+        })
+        st_wrong, wrong = c.post("/api/skills/upload", {
+            "name": "shared-skill.md", "overwrite": True, "confirm": "yes",
+            "data": b64(skill_text(name="Shared Skill", desc="Version wrong.", instructions="Rules wrong."))
+        })
+        hash_after_guard = hashlib.sha256(f_shared.read_bytes()).hexdigest() if f_shared.is_file() else ""
+        ck("upload_overwrite_needs_explicit_confirm",
+           st_plain == 400 and "confirm" in (plain.get("error") or "").lower()
+           and st_wrong == 400 and "confirm" in (wrong.get("error") or "").lower()
+           and hash_after_guard == hash_v1 and "Rules v1." in f_shared.read_text(encoding="utf-8"),
+           {"plain": {"status": st_plain, "error": plain.get("error")},
+            "wrong": {"status": st_wrong, "error": wrong.get("error")},
+            "same_hash": hash_after_guard == hash_v1})
+
+        st_ow, ow = c.post("/api/skills/upload", {
+            "name": "shared-skill.md", "overwrite": True, "confirm": "OVERWRITE",
             "data": b64(skill_text(name="Shared Skill", desc="Version two.", instructions="Rules v2."))
         })
         other_hash3 = hashlib.sha256((skills_dir / "bedtime-story" / "SKILL.md").read_bytes()).hexdigest()

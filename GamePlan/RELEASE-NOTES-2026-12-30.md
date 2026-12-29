@@ -1,8 +1,8 @@
 # BubbaAI — first public release (2026-12-30)
 
 These are the release notes for the first public release of BubbaAI, from repo state at
-commit `f37f0d9` on `main`. Every number here comes from this repo or from the test PC;
-no number is invented.
+the `main` release commit. The HEAD hash is filled in at release time. Every number here
+comes from this repo or from the test PC; no number is invented.
 
 ## What BubbaAI is
 
@@ -110,10 +110,10 @@ a guarantee for other hardware.
   second start asks nothing.
 - The website opens on `http://127.0.0.1:8089`; a headless browser walk at 1366x768
   passed with 0 page errors.
-- The read-only release gate at commit `f37f0d9` returned PASS with no blocker
-  (release gates 6 and 7 in a row returned PASS). In this pass, `phase2_vault_check.py`
-  returned PASS, `banned_names_scan_test.py` passed 1/1, and `notices_test.py` passed
-  16/16.
+- The read-only release gate is rerun at the release commit; release gates 6 and 7
+  returned PASS, the gate 8 blockers are fixed in pass 142s, and the owner items stay
+  open. In this pass, `phase2_vault_check.py` returned PASS,
+  `banned_names_scan_test.py` passed 1/1, and `notices_test.py` passed 16/16.
 
 **Not proven:**
 - **Linux and macOS start and stop are not tested.** The scripts exist, and
@@ -147,10 +147,14 @@ a guarantee for other hardware.
 - **Reasoning:** reasoning levels per model with a plain meta note, token limits with a
   choice to continue, and thinking tiers Low to Bubba with round and token settings.
 - **Tools:** MCP tool servers with an MCP Marketplace; Skills (six built-in instruction
-  packs) with a Skills Marketplace; a built-in browser (read a page, or click and type
-  with your approval); J-Space saved steps on port 8087; a linked graph on port 8088;
-  and the optional FreeDive computer-use helper on port 8090, off by default with a
-  consent step and a do-not-touch list.
+  packs) with a Skills Marketplace; Settings > Skills has an Upload skill button that
+  takes one Markdown file (.md), checks it before saving, and asks for Overwrite skill
+  before replacing an own skill; every skill box and every MCP server box has a small
+  trashcan that deletes on the second click (the first click turns it red and asks for
+  a second click; built-in skills cannot be deleted; a backup is written first); a
+  built-in browser (read a page, or click and type with your approval); J-Space saved
+  steps on port 8087; a linked graph on port 8088; and the optional FreeDive computer-use
+  helper on port 8090, off by default with a consent step and a do-not-touch list.
 
 ## Licence line
 

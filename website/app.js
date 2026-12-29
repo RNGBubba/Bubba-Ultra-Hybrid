@@ -13722,7 +13722,7 @@ async function skillsUploadSend(file, overwrite) {
   try {
     const res = await fetchJson('/api/skills/upload', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, data, overwrite: !!overwrite })
+      body: JSON.stringify({ name, data, overwrite: !!overwrite, confirm: overwrite ? 'OVERWRITE' : '' })
     });
     state.skills = Array.isArray(res.skills) ? res.skills : [];
     if (res.dir) state.skillsDir = res.dir;
