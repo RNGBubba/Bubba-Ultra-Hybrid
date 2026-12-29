@@ -162,7 +162,12 @@ function themeApplyPreview(clean) {
   if (!schema || !clean || !clean.modes) return;
   const mode = state.themeMode;
   const eff = Object.assign({}, clean.modes[mode] || {});
-  if (state.themePage) {
+  // Pass 142b: a page override is previewed only while that page (or this
+  // Settings editor) is the visible page. Otherwise the preview values would
+  // leak to every other tab until the page is reloaded.
+  const shownPage = (typeof themePageName === 'function') ? themePageName() : 'settings';
+  const showPage = state.themePage && (shownPage === state.themePage || (shownPage === 'settings' && themeIsDirty()));
+  if (showPage) {
     const cfg = (clean.pages || {})[state.themePage] || {};
     Object.assign(eff, cfg[mode] || {});
   }
@@ -362,8 +367,7 @@ function renderThemeList() {
             const res = await themeApi('/api/themes/delete', { id: t.id });
             state.customThemes = Array.isArray(res.themes) ? res.themes : state.customThemes;
             if (active) {
-              try { window.localStorage.setItem(THEME_KEY, 'system'); window.localStorage.removeItem(THEME_CUSTOM_KEY); } catch (e) { /* optional */ }
-              applyTheme('system');
+              try { await themeApplyActive('system'); } catch (e) { applyTheme('system'); }
             }
             await themeLoadList();
             if (state.themeEditingId === t.id) await loadThemeIntoEditor('system');
@@ -911,11 +915,29 @@ function themeResetAll() {
       try {
         themeClearPreview();
         const res = await themeApplyActive('system');
-        themeNote((res && res.note) || 'Active theme is now System.');
         await themeLoadList();
         await loadThemeIntoEditor('system');
+        themeNote((res && res.note) || 'Active theme is now System.');
       } catch (e) { themeNote(e.message || 'Reset failed.', true); }
     }
+  });
+}
+
+function themeFileExt(name) {
+  const low = String(name || '').toLowerCase();
+  const i = low.lastIndexOf('.');
+  return i >= 0 ? low.slice(i + 1) : '';
+}
+
+function themeFileHead(file, count) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result || new ArrayBuffer(0));
+      resolve(Array.from(bytes.slice(0, count)));
+    };
+    reader.onerror = () => reject(new Error('The file could not be read.'));
+    reader.readAsArrayBuffer(file.slice(0, count));
   });
 }
 
@@ -940,8 +962,51 @@ async function themeUploadAsset(kind, file) {
     return;
   }
   const name = file.name || '';
+  const ext = themeFileExt(name);
+  // Pass 142b: refuse a wrong file type or content in the page first, so the
+  // user gets the same plain message without a failed request in the console.
+  if (kind === 'image') {
+    if (ext === 'svg') {
+      themeUploadNote('SVG images are not allowed. Use PNG, JPEG or WebP.', true);
+      themeNote('SVG images are not allowed. Use PNG, JPEG or WebP.', true);
+      return;
+    }
+    if (ext !== 'png' && ext !== 'jpg' && ext !== 'jpeg' && ext !== 'webp') {
+      themeUploadNote('Images must be PNG, JPEG or WebP files.', true);
+      themeNote('Images must be PNG, JPEG or WebP files.', true);
+      return;
+    }
+  } else {
+    if (ext === 'svg') {
+      const msg = 'SVG files are not allowed. Use PNG, JPEG or WebP for images and WOFF2 for fonts.';
+      themeUploadNote(msg, true); themeNote(msg, true);
+      return;
+    }
+    if (ext !== 'woff2') {
+      themeUploadNote('Fonts must be WOFF2 files (.woff2).', true);
+      themeNote('Fonts must be WOFF2 files (.woff2).', true);
+      return;
+    }
+  }
   themeUploadNote('Uploading ' + name + '...');
   try {
+    const head = await themeFileHead(file, 12);
+    let magicOk = false;
+    if (kind === 'font') {
+      magicOk = head.length >= 4 && head[0] === 0x77 && head[1] === 0x4f && head[2] === 0x46 && head[3] === 0x32;
+    } else if (ext === 'png') {
+      magicOk = head.length >= 8 && head[0] === 137 && head[1] === 80 && head[2] === 78 && head[3] === 71 && head[4] === 13 && head[5] === 10 && head[6] === 26 && head[7] === 10;
+    } else if (ext === 'jpg' || ext === 'jpeg') {
+      magicOk = head.length >= 3 && head[0] === 255 && head[1] === 216 && head[2] === 255;
+    } else if (ext === 'webp') {
+      magicOk = head.length >= 12 && head[0] === 82 && head[1] === 73 && head[2] === 70 && head[3] === 70 && head[8] === 87 && head[9] === 69 && head[10] === 66 && head[11] === 80;
+    }
+    if (!magicOk) {
+      const bad = kind === 'font' ? 'That file is not a real WOFF2 font.' : ('That file is not a real ' + ext.toUpperCase() + ' image.');
+      themeUploadNote(bad, true);
+      themeNote(bad, true);
+      return;
+    }
     const b64 = await themeFileB64(file);
     const res = await themeApi('/api/themes/upload-asset', { id: state.themeDraft.id, kind: kind, name: name, data_b64: b64 });
     // The server saves the uploaded file into the theme at once. Keep the saved
@@ -985,6 +1050,10 @@ async function themeImportZip(file) {
   if (!file) return;
   try {
     themeNote('Importing zip pack ' + file.name + '...');
+    const zipHead = await themeFileHead(file, 4);
+    const zipOk = zipHead.length >= 4 && zipHead[0] === 0x50 && zipHead[1] === 0x4b
+      && ((zipHead[2] === 0x03 && zipHead[3] === 0x04) || (zipHead[2] === 0x05 && zipHead[3] === 0x06));
+    if (!zipOk) throw new Error('That file is not a valid zip pack.');
     const b64 = await themeFileB64(file);
     const res = await themeApi('/api/themes/import', { zip_b64: b64 });
     await themeLoadList();
@@ -1124,6 +1193,11 @@ function initThemes() {
     const files = Array.from(ev.target.files || []);
     ev.target.value = '';
     if (files.length) themeImportFolder(files);
+  });
+  window.addEventListener('hashchange', () => {
+    if (state.themeDraft && state.themeValidation && state.themeValidation.ok && state.themeValidation.theme) {
+      themeApplyPreview(state.themeValidation.theme);
+    }
   });
   renderImageRoleOptions();
   // Pass 138b: Advanced section starts closed, opens on click, and the open or

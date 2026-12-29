@@ -85,7 +85,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What changed.** Every string now says "Stop all services": `website/app.js:7146` refused title, `:7185` and `:7200` button restore text, `:7201` no-answer message, `:7203` refused item, `:7220` fallback confirm. `website/index.html:1805` dialog title and `:1809` confirm button are also "Stop all services".
 
-**Test that proves it.** `scripts/website_settings_v2_test.py:529` `stop_all_services_wording_and_plain_plate` checks no old wording in HTML or JS, checks the new refused/error/fallback strings exist, and checks the plain overview plate. Browser check confirmed the confirm dialog and the simulated refused error state show "Stop all services" and contain no old wording (20/20 browser checks, below).
+**Test that proves it.** `scripts/website_settings_v2_test.py:545` `stop_all_services_wording_and_plain_plate` checks no old wording in HTML or JS, checks the new refused/error/fallback strings exist, and checks the plain overview plate. Browser check confirmed the confirm dialog and the simulated refused error state show "Stop all services" and contain no old wording (20/20 browser checks, below).
 
 ## Minor 3 — Settings restart button did not exist: FIXED
 
@@ -93,7 +93,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What changed.** `website/index.html:1065` adds the real **Restart all services** button in the Settings toolbar, with the existing `#settings-restart-all` binding at `website/app.js:7259` reusing the stop handler. `GamePlan/134-loop2-fixes.md` item 8 and its corrections section now state the truth.
 
-**Test that proves it.** `scripts/website_settings_v2_test.py:521` `settings_restart_all_button_exists_and_bound` checks the real button exists inside Settings and the click binding is present; the old code had no element and would fail it. Browser check: clicking **Restart all services** opened the confirm dialog; with a stubbed fetch, confirming posted `POST /api/site/kill` and showed the closed result; in the simulated refusal state it showed "Stop all services refused" and restored the button text (20/20 checks, no page script errors).
+**Test that proves it.** `scripts/website_settings_v2_test.py:537` `settings_restart_all_button_exists_and_bound` checks the real button exists inside Settings and the click binding is present; the old code had no element and would fail it. Browser check: clicking **Restart all services** opened the confirm dialog; with a stubbed fetch, confirming posted `POST /api/site/kill` and showed the closed result; in the simulated refusal state it showed "Stop all services refused" and restored the button text (20/20 checks, no page script errors).
 
 ## Minor 4 — Server and Ports 8089/8090 rows were broken: FIXED
 
@@ -117,7 +117,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What changed.** The same plate at `website/index.html:97` now says "4B + small helper that drafts", matching the other plain glosses.
 
-**Test that proves it.** `scripts/website_settings_v2_test.py:529` `stop_all_services_wording_and_plain_plate` requires the plain phrase in HTML and rejects the old phrase; the old code would fail it. Settings v2 passes 44/44.
+**Test that proves it.** `scripts/website_settings_v2_test.py:545` `stop_all_services_wording_and_plain_plate` requires the plain phrase in HTML and rejects the old phrase; the old code would fail it. Settings v2 passes 44/44.
 
 ## Checks run
 

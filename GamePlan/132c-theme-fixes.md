@@ -8,7 +8,7 @@ Scope: every blocker, major, minor and suggestion in `GamePlan/Audit-132-themes.
 
 - **What was wrong:** `POST /api/themes/import` with `{"folder": "<any path>"}` resolved and walked any folder on the PC through `_read_pack_folder`, reading `theme.json` and `assets/...` from outside the themes folder.
 - **What changed:** `import_pack` passes the raw string to `_read_pack_folder` (`scripts/theme_store.py:1766`, `_read_pack_folder`). The folder path must now be relative, must not hold `..`, a drive letter, a leading slash or a backslash, must not follow a symbolic link or junction on any part, must resolve inside the themes folder, must not be the themes folder itself, and every file must resolve inside that same folder. Browser folder import still sends the picked-file map (`scripts/theme_store.py:1605`, `_read_pack_files_map`).
-- **Proof:** `folder_import_refuses_escape_and_symlinks` (`scripts/website_theme_v2_test.py:534`) covers absolute paths inside and outside the root, `..`, nested `..`, a junction that points outside the root, a junction inside a pack folder, and no folder created. The old folder test now uses a relative folder inside the themes folder. Server test also in `folder_import_escape_refused_and_mode_head` (`scripts/website_settings_v2_test.py:441`). **FIXED**
+- **Proof:** `folder_import_refuses_escape_and_symlinks` (`scripts/website_theme_v2_test.py:534`) covers absolute paths inside and outside the root, `..`, nested `..`, a junction that points outside the root, a junction inside a pack folder, and no folder created. The old folder test now uses a relative folder inside the themes folder. Server test also in `folder_import_escape_refused_and_mode_head` (`scripts/website_settings_v2_test.py:457`). **FIXED**
 
 ## Major 1: duplicate quota bypass
 
@@ -38,13 +38,13 @@ Scope: every blocker, major, minor and suggestion in `GamePlan/Audit-132-themes.
 
 - **What was wrong:** only `localStorage` drove `data-theme`; `themeApplyActive` stored `theme:<id>` and dropped the old custom key, so a fresh browser fell back to the OS colour scheme and a theme saved in Light on an OS-dark machine turned dark after Save.
 - **What changed:** `active.json` now stores `mode` (`light`, `dark` or `system`) beside the id. `set_active` (`scripts/theme_store.py:1324`, `set_active`) validates and saves the mode; `get_active_mode` (`scripts/theme_store.py:1018`, `get_active_mode`) reads it; `head_link` (`scripts/theme_store.py:2016`, `head_link`) returns it. `_send_index` (`scripts/website_service.py:8134`, `_send_index`) renders `data-theme-active` and `data-theme-mode` on `<html>` and on the head link; `GET /api/themes/active` returns the mode (`scripts/website_service.py:7452`). `themeApplyActive` (`website/app.js:154`, `themeApplyActive`) sends the mode; `themeSwapHeadCss` (`website/app.js:134`, `themeSwapHeadCss`) and `applyTheme` read it; `themeSave` passes the editor mode. `theme-boot.js` reads the saved mode (`website/theme-boot.js:27`, `activeInfo`; `website/theme-boot.js:48`, `apply`) and clears the legacy custom key.
-- **Proof:** `active_theme_mode_saved_and_in_page_head` (`scripts/website_theme_v2_test.py:843`), `folder_import_escape_refused_and_mode_head` (`scripts/website_settings_v2_test.py:441`), and browser checks `save_writes_theme_and_head_mode_light`, `save_writes_dark_mode`, `fresh_browser_uses_saved_dark_mode` (empty localStorage reload shows dark). **FIXED**
+- **Proof:** `active_theme_mode_saved_and_in_page_head` (`scripts/website_theme_v2_test.py:843`), `folder_import_escape_refused_and_mode_head` (`scripts/website_settings_v2_test.py:457`), and browser checks `save_writes_theme_and_head_mode_light`, `save_writes_dark_mode`, `fresh_browser_uses_saved_dark_mode` (empty localStorage reload shows dark). **FIXED**
 
 ## Major 6: docs claimed sliders that did not exist
 
 - **What was wrong:** three docs said lengths, weights, radii, spacing, shadows and layers get a number box with a slider, but the editor has no range input.
 - **What changed:** slider wording removed from `vault/60 Website/Themes.md`, `vault/60 Website/Trainer Website.md` and `GamePlan/132b-theme-editor.md`; the text now names the real controls (colour picker plus text, number box with unit dropdown for lengths, number box for numbers/layers, dropdown for weights and font/shadow/image enums).
-- **Proof:** `appearance_docs_do_not_claim_sliders` (`scripts/website_settings_v2_test.py:240`). **FIXED**
+- **Proof:** `appearance_docs_do_not_claim_sliders` (`scripts/website_settings_v2_test.py:256`). **FIXED**
 
 ## Minors
 

@@ -142,7 +142,7 @@ function applyThemePage() {
 
 function themeSwapHeadCss(href, id, mode) {
   if (!/^\/theme-css\/[0-9a-f]{64}\.css$/.test(String(href || ''))) return;
-  const m = (mode === 'light' || mode === 'dark') ? mode : 'light';
+  const m = (mode === 'light' || mode === 'dark' || mode === 'system') ? mode : 'light';
   try {
     const root = document.documentElement;
     if (root) { root.setAttribute('data-theme-active', id); root.setAttribute('data-theme-mode', m); }

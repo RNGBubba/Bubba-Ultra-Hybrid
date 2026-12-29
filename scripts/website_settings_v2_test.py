@@ -237,6 +237,22 @@ def main():
            {"saved_assign": "state.themeSaved.assets = themeClone" in editor_js,
             "old_role_line": "state.themeDraft.modes[state.themeMode][roleName] = res.asset.id" in editor_js,
             "wallpaper_picker": "theme-page-wallpaper" in html})
+        ck(checks, "theme_system_mode_kept_on_page",
+           "themeSwapHeadCss" in app_js
+           and "(mode === 'light' || mode === 'dark' || mode === 'system') ? mode : 'light'" in app_js)
+        ck(checks, "theme_preview_page_scope_and_hashchange",
+           "shownPage === state.themePage" in editor_js
+           and "shownPage === 'settings' && themeIsDirty()" in editor_js
+           and "window.addEventListener('hashchange'" in editor_js)
+        ck(checks, "theme_active_delete_and_reset_note",
+           "await themeApplyActive('system')" in editor_js
+           and editor_js.find("themeNote((res && res.note) || 'Active theme is now System.');")
+           > editor_js.find("await loadThemeIntoEditor('system');"))
+        ck(checks, "theme_bad_file_early_refusal",
+           all(x in editor_js for x in ("themeFileExt", "themeFileHead",
+                                         "SVG images are not allowed. Use PNG, JPEG or WebP.",
+                                         "That file is not a valid zip pack.",
+                                         "Fonts must be WOFF2 files (.woff2).")))
         ck(checks, "appearance_docs_do_not_claim_sliders",
            "number box with a slider" not in (ROOT / "vault" / "60 Website" / "Themes.md").read_text(encoding="utf-8")
            and "number box with a slider" not in (ROOT / "vault" / "60 Website" / "Trainer Website.md").read_text(encoding="utf-8")
