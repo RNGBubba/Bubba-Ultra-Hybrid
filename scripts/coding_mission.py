@@ -469,9 +469,10 @@ class CodingMissionService:
                 rec["steps_used"] = int(cp.get("steps_used", rec.get("steps_used", 0)))
                 counters = cp.get("counters")
                 if isinstance(counters, dict):
-                    rec["counters"] = {"rounds_used": int(counters.get("rounds_used", 0)),
-                                       "wall_time_s": float(counters.get("wall_time_s", 0.0)),
-                                       "actions_applied": int(counters.get("actions_applied", 0))}
+                    old_counters = rec.get("counters") if isinstance(rec.get("counters"), dict) else {}
+                    rec["counters"] = {"rounds_used": max(int(counters.get("rounds_used", 0)), int(old_counters.get("rounds_used", 0) or 0)),
+                                       "wall_time_s": max(float(counters.get("wall_time_s", 0.0)), float(old_counters.get("wall_time_s", 0.0) or 0.0)),
+                                       "actions_applied": max(int(counters.get("actions_applied", 0)), int(old_counters.get("actions_applied", 0) or 0))}
                 if cp.get("resume_prompt"):
                     rec["resume_prompt"] = cp["resume_prompt"]
                 rec["pending_changes"] = list(cp.get("pending_changes") or [])
@@ -904,7 +905,7 @@ class CodingMissionService:
                 try:
                     res = self._chat({"project_id": pid, "message": self._plan_prompt(rec),
                                       "model": rec["model"], "tool": "auto", "read_only": True,
-                                      "thinking": "low", "acceptance": "auto", "chat_id": rec["chat_id"],
+                                      "thinking": rec.get("thinking") or "low", "acceptance": "auto", "chat_id": rec["chat_id"],
                                       "subagent": rec.get("subagent") or "",
                                       "history": []}, timeout, time.time() + max(0.0, self._time_left(rec)))
                 except Exception as e:

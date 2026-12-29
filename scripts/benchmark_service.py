@@ -2018,7 +2018,7 @@ class BenchmarkService:
     def _busy_response(self, why, full=False):
         dry = "Dry run full system" if full else "Dry run"
         return {"ok": False, "busy": True,
-                "error": f"Another run is already using the GPU: {why}. Wait for it to finish; nothing ran and no run record was made.",
+                "error": f"{why}. Wait for it to finish; nothing ran and no run record was made.",
                 "reasons": [why], "dry_run_available": True,
                 "note": f"Nothing ran and no run record was made. Press {dry} to check the flow with sample data."}
 
@@ -3227,11 +3227,6 @@ class BenchmarkService:
             m = measured.get(b["id"]) or {}
             b["measured"] = m.get("model_only")
             b["measured_configs"] = {"full_stack": m.get("full_stack"), "model_only": m.get("model_only")}
-            b["measured_modes"] = pb.pick_measured_by_mode(runs, b["id"])
-        for b in ref.get("suites") or []:
-            b["measured"] = pb.pick_measured(runs, b["id"], "model_only")
-            b["measured_configs"] = {"full_stack": pb.pick_measured(runs, b["id"], "full_stack"),
-                                     "model_only": b["measured"]}
             b["measured_modes"] = pb.pick_measured_by_mode(runs, b["id"])
         for b in ref.get("suites") or []:
             b["measured"] = pb.pick_measured(runs, b["id"], "model_only")
@@ -4538,7 +4533,7 @@ class BenchmarkService:
                     self._register_run(key, False)
                 except BenchmarkBusy as e:
                     return {"ok": False, "busy": True,
-                            "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                            "error": f"{e}. Wait for it to finish; "
                                      "the judge did not run and the code score is unchanged.",
                             "reasons": [str(e)]}
             record = self._judge_saved_run_on_disk(run_dir, judge_cfg)
@@ -4771,7 +4766,7 @@ class BenchmarkService:
             self._register_run(run_id, False)
         except BenchmarkBusy as e:
             return {"ok": False, "busy": True,
-                    "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                    "error": f"{e}. Wait for it to finish; "
                              "nothing ran and no run record was made.",
                     "reasons": [str(e)], "dry_run_available": False,
                     "note": "Nothing ran and no run record was made."}
@@ -6012,7 +6007,7 @@ class BenchmarkService:
             self._register_run(run_id, False)
         except BenchmarkBusy as e:
             return {"ok": False, "busy": True,
-                    "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                    "error": f"{e}. Wait for it to finish; "
                              "nothing ran and no run record was made.",
                     "reasons": [str(e)], "dry_run_available": False,
                     "note": "Nothing ran and no run record was made."}

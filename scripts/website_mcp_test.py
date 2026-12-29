@@ -625,7 +625,7 @@ def main():
                                                      "command": sys.executable,
                                                      "args": [str(FAKE_SERVER), "dead"]})
         ck(checks, "test_connection_dead_server",
-           st_tt == 200 and test_dead.get("ok") is False and "Dead Form" in (test_dead.get("error") or ""),
+           st_tt == 502 and test_dead.get("ok") is False and "Dead Form" in (test_dead.get("error") or ""),
            test_dead)
 
         # ---------- namespacing ----------

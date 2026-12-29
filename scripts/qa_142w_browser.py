@@ -305,6 +305,21 @@ def main():
             out["h6_note"] = "no Models context number input present with fake upstream"
             ck("h6_models_context_input_survives_poll", False, out["h6_note"])
 
+        # ---------- M8: settings page source of truth drives benchmark poll ----------
+        ev("document.getElementById('tab-settings').click()")
+        time.sleep(0.3)
+        ev("openSettingsPage('page-benchmarks')")
+        time.sleep(0.2)
+        m8_state = json.loads(ev("JSON.stringify({active: state.activeTab, page: state.settingsPage,"
+                                  " open: document.getElementById('page-benchmarks').open})"))
+        ck("m8_settings_page_source_of_truth",
+           m8_state.get("active") == "settings" and m8_state.get("page") == "page-benchmarks"
+           and m8_state.get("open") is True, m8_state)
+        # ---------- M12: agent run poll talks to /api/concurrency ----------
+        m12_ok = ev("(async function(){ await loadAgentRun(); const d = await fetchJson('/api/concurrency');"
+                    " return !!(d && Array.isArray(d.running) && typeof renderAgentRun === 'function'); })()")
+        ck("m12_agent_run_poll", m12_ok is True, m12_ok)
+
         errs = ev("window.__qaErrors || []")
         out["console_errors"] = errs if isinstance(errs, list) else []
         ck("no_page_errors", not out["console_errors"], out["console_errors"])

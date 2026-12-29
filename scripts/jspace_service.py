@@ -818,7 +818,7 @@ def make_handler(store):
                 else:
                     self._send(404, {"ok": False, "error": "not found"})
                     return
-                self._send(200, res, action=action, workspace=ws)
+                self._send(200 if res.get("ok") is True else 400, res, action=action, workspace=ws)
             except sg.BodyTooLarge as e:
                 sg.drain_body(self)
                 self._send(413, {"ok": False, "error": str(e)}, action=action, workspace=ws)

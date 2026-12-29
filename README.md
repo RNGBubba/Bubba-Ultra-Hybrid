@@ -67,7 +67,7 @@ Plain words for technical terms are in [Words List](vault/90%20Reference/Words%2
 
 ## 6. Results, licence and links
 - No completed public benchmark score for Bubba 4B exists yet; base-model card scores are the makers' values, not Bubba results.
-- Speed numbers from one test PC and full tables are in [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md).
+- Speed numbers from one test PC and full tables are in [Benchmarks](vault/70%20Tests%20and%20benchmarks/Benchmarks.md). Test and browser checks also need Node.js 20 or newer on PATH (`node --check website/app.js`).
 - 05 Settings > Benchmarks runs system checks, public benchmarks and diagnostic benchmarks; runs are saved on disk.
 - Licence: our scripts, website and docs use the MIT License ([LICENSE](LICENSE)).
 - Third-party notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); tool licences are in [LICENSES/README.md](LICENSES/README.md).

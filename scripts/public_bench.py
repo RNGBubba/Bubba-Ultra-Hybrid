@@ -573,6 +573,9 @@ def sample_items(bench_id, items, size, seed=QUICK_SEED):
     if size not in ("quick", "full"):
         raise ValueError("size must be quick or full")
     if size == "full":
+        expected = bench.get("full_expected")
+        if expected and len(items) != int(expected):
+            raise ValueError(f"{bench['title']} has {len(items)} items but a full set needs {expected}; re-fetch the dataset before a full-set run.")
         picked = list(items)
     else:
         n = min(int(bench.get("quick_n") or 100), len(items))

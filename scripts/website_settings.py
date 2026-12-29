@@ -1035,11 +1035,12 @@ class SettingsStore:
         if cross:
             raise ValueError(_sentence_case(cross))
         self._write_doc(file, trial)
+        apply_error = None
         if self.service is not None:
             try:
                 self.service.apply_config_change(file, key, value)
-            except Exception:
-                pass
+            except Exception as e:
+                apply_error = f"{type(e).__name__}: {e}"
         rebuild = self._rebuild_swap_config(file)
         rows = [r for r in self.catalog() if r["id"] == rid]
         note = restart_note(file)
@@ -1047,9 +1048,12 @@ class SettingsStore:
             note += " llama-swap.yaml was rebuilt."
         elif file in GENERATOR_FILES and rebuild.get("note"):
             note += " " + rebuild["note"]
+        saved_note = "Saved to config/" + file + "."
+        if apply_error:
+            saved_note += " The change was saved but did not apply live: " + apply_error
         return {"ok": True, "id": rid, "setting": rows[0] if rows else None,
-                "note": "Saved to config/" + file + ".", "restart_note": note,
-                "rebuild": rebuild}
+                "note": saved_note, "restart_note": note,
+                "apply_error": apply_error, "rebuild": rebuild}
 
     def reset_setting(self, body):
         if not isinstance(body, dict):
@@ -1078,11 +1082,12 @@ class SettingsStore:
             raise ValueError("Saved default is not valid: " + err)
         _set_path(doc, key, default)
         self._write_doc(file, doc)
+        apply_error = None
         if self.service is not None:
             try:
                 self.service.apply_config_change(file, key, default)
-            except Exception:
-                pass
+            except Exception as e:
+                apply_error = f"{type(e).__name__}: {e}"
         rebuild = self._rebuild_swap_config(file)
         rows = [r for r in self.catalog() if r["id"] == rid]
         note = restart_note(file)
@@ -1090,9 +1095,12 @@ class SettingsStore:
             note += " llama-swap.yaml was rebuilt."
         elif file in GENERATOR_FILES and rebuild.get("note"):
             note += " " + rebuild["note"]
+        reset_note = "Reset to the shipped default."
+        if apply_error:
+            reset_note += " The change was saved but did not apply live: " + apply_error
         return {"ok": True, "id": rid, "setting": rows[0] if rows else None,
-                "note": "Reset to the shipped default.", "restart_note": note,
-                "rebuild": rebuild}
+                "note": reset_note, "restart_note": note,
+                "apply_error": apply_error, "rebuild": rebuild}
 
     def _rebuild_swap_config(self, file):
         """Rebuild config/llama-swap.yaml from the config files after a save."""
@@ -1195,14 +1203,19 @@ class SettingsStore:
         if do_apply:
             for file, doc in docs.items():
                 self._write_doc(file, doc)
+            apply_errors = []
             if self.service is not None:
                 for ch in changes:
                     if ch["status"] == "change":
                         try:
                             self.service.apply_config_change(_split_id(ch["id"])[0],
                                                              ch["key"], ch["new"])
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            apply_errors.append(f"{ch.get('key')}: {type(e).__name__}: {e}")
+            else:
+                apply_errors = []
+        else:
+            apply_errors = []
         counts = {"change": sum(1 for c in changes if c["status"] == "change"),
                   "same": sum(1 for c in changes if c["status"] == "same"),
                   "error": sum(1 for c in changes if c["status"] == "error")}
@@ -1213,8 +1226,10 @@ class SettingsStore:
             "would_change": counts["change"],
             "changes": changes,
             "counts": counts,
+            "apply_errors": apply_errors,
             "note": ("Preview only. Nothing was written." if not do_apply else
-                     f"Applied {counts['change']} change(s); {counts['error']} row(s) were refused."),
+                     f"Applied {counts['change']} change(s); {counts['error']} row(s) were refused."
+                     + ((" Some changes did not apply live: " + "; ".join(apply_errors)) if apply_errors else "")),
         }
 
     # ---------- local server presets and scan ----------

@@ -57,10 +57,8 @@ def _now_iso():
 
 
 def _atomic_write(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp{os.getpid()}-{secrets.token_hex(4)}")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    import model_sources as ms
+    ms.atomic_write(path, text, owner_only=True)
 
 
 def read_auth(config_dir):

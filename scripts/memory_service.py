@@ -432,12 +432,17 @@ class MemoryManager:
             return {}
 
     def _write_children(self, data):
+        self.children_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.children_file.with_name(self.children_file.name + ".tmp-" + str(os.getpid()))
         try:
-            tmp = self.children_file.with_name(self.children_file.name + ".tmp-" + str(os.getpid()))
             tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
             os.replace(tmp, self.children_file)
         except Exception:
-            pass
+            try:
+                tmp.unlink()
+            except Exception:
+                pass
+            raise
 
     def _record_child(self, pid, key, port, model):
         data = self._read_children()
@@ -575,8 +580,20 @@ class MemoryManager:
         ram_before = p.ram_status()
         creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         t0 = time.perf_counter()
-        proc = subprocess.Popen(args, cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT, creationflags=creation)
-        self._record_child(proc.pid, key, m["port"], m["path"])
+        try:
+            proc = subprocess.Popen(args, cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT, creationflags=creation)
+        except Exception:
+            logf.close()
+            raise
+        try:
+            self._record_child(proc.pid, key, m["port"], m["path"])
+        except Exception as e:
+            try:
+                p.stop_pid(proc.pid)
+            except Exception:
+                pass
+            logf.close()
+            raise RuntimeError(f"could not record {key} child pid {proc.pid}: {e}") from e
         deadline = t0 + float(self.svc.get("request_timeout_s", 180))
         while time.perf_counter() < deadline:
             if proc.poll() is not None:
@@ -1511,7 +1528,7 @@ def make_handler(manager):
                 else:
                     self._send(404, {"ok": False, "error": "not found"})
                     return
-                self._send(200, res)
+                self._send(200 if res.get("ok") is True else 400, res)
             except sg.BodyTooLarge as e:
                 sg.drain_body(self)
                 self._send(413, {"ok": False, "error": str(e)})

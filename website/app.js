@@ -232,9 +232,15 @@ function openSettingsPage(hashName) {
   const id = LEGACY_PAGES[hashName] || hashName;
   const det = document.getElementById(id);
   if (!det) return;
+  state.settingsPage = id;
   det.open = true;
   try { det.scrollIntoView({ block: 'start', behavior: 'instant' }); } catch (e) { /* scroll is optional */ }
 }
+document.addEventListener('toggle', (ev) => {
+  const det = ev.target;
+  if (!det || !det.classList || !det.classList.contains('settings-page')) return;
+  if (det.open) state.settingsPage = det.id;
+}, true);
 
 const state = {
   status: null,
@@ -250,6 +256,7 @@ const state = {
   unloadTimer: null,
   toastTimer: null,
   activeTab: null,
+  settingsPage: null,
   folders: null,
   commands: [],
   mcpServers: [],
@@ -261,7 +268,7 @@ const state = {
   localModels: [],
   modelSources: null,
   swapAppId: null,
-  modelAdd: { tab: 'chat', pending: null, lastTest: null, returnSwap: null },
+  modelAdd: { tab: 'chat', pending: null, lastTest: null, returnSwap: null, busy: false },
   browserKey: null,
   ftOptions: null,
   ftRuns: [],
@@ -1060,6 +1067,7 @@ function updateModelAddFields(forceUrl) {
   const warn = $('#ma-running-warning'); if (warn) warn.hidden = true;
   state.modelAdd.pending = null;
   state.modelAdd.lastTest = null;
+  state.modelAdd.busy = false;
   const note = $('#ma-note'); if (note) { note.textContent = ''; note.className = 'serving-note'; }
 }
 function openModelAddPopup(tab, opts) {
@@ -1110,7 +1118,16 @@ async function modelAddPickForAgents(label, value) {
   }
   showToast('Model added: ' + (label || value));
 }
+function setModelAddBusyUi(on) {
+  for (const sel of ['#ma-save', '#ma-test', '#ma-scan']) { const b = $(sel); if (b) b.disabled = !!on; }
+  for (const b of document.querySelectorAll('#ma-preview button')) b.disabled = !!on;
+}
 async function modelAddTestConnection() {
+  if (state.modelAdd.busy) return;
+  state.modelAdd.busy = true; setModelAddBusyUi(true);
+  try { return await _modelAddTestConnection(); } finally { state.modelAdd.busy = false; setModelAddBusyUi(false); }
+}
+async function _modelAddTestConnection() {
   const note = $('#ma-note');
   const body = {
     base_url: $('#ma-url').value.trim(),
@@ -1133,6 +1150,11 @@ async function modelAddTestConnection() {
   }
 }
 async function modelAddScanFolder() {
+  if (state.modelAdd.busy) return;
+  state.modelAdd.busy = true; setModelAddBusyUi(true);
+  try { return await _modelAddScanFolder(); } finally { state.modelAdd.busy = false; setModelAddBusyUi(false); }
+}
+async function _modelAddScanFolder() {
   const note = $('#ma-note');
   const preview = $('#ma-preview');
   const folder = $('#ma-path').value.trim();
@@ -1171,6 +1193,11 @@ async function modelAddScanFolder() {
   }
 }
 async function addLocalFromPopup(path, context, tools, unloadFirst, mmproj, nameOverride) {
+  if (state.modelAdd.busy) return;
+  state.modelAdd.busy = true; setModelAddBusyUi(true);
+  try { return await _addLocalFromPopup(path, context, tools, unloadFirst, mmproj, nameOverride); } finally { state.modelAdd.busy = false; setModelAddBusyUi(false); }
+}
+async function _addLocalFromPopup(path, context, tools, unloadFirst, mmproj, nameOverride) {
   const note = $('#ma-note');
   const warn = $('#ma-running-warning');
   const body = { path, context, tools: !!tools };
@@ -4413,8 +4440,10 @@ async function loadChatList() {
 async function loadChatHistory(chatId) {
   if (!chatId) return;
   cancelEditMode('chat', false);
+  const mySeq = (loadChatHistory._seq = (loadChatHistory._seq || 0) + 1);
   try {
     const data = await fetchJson('/api/chat/history?chat_id=' + encodeURIComponent(chatId));
+    if (mySeq !== loadChatHistory._seq) return;
     const msgs = Array.isArray(data.messages) ? data.messages : [];
     state.chatId = data.chat_id || chatId;
     state.chatPin = data.auto_pin || null;
@@ -14378,13 +14407,13 @@ function presetStatusText(msg) {
 
 async function addPreset(id, extra) {
   const note = document.getElementById('preset-note');
-  if (note) note.textContent = 'Adding local server...';
+  if (note) { note.textContent = 'Adding local server...'; note.className = 'serving-note'; }
   try {
     const res = await fetchJson('/api/settings/presets/add', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign({ preset_id: id }, extra || {}))
     });
-    if (note) note.textContent = res.note || 'Local server added.';
+    if (note) { note.textContent = res.note || 'Local server added.'; note.className = 'serving-note'; }
     showToast('Local server added.');
     await loadEndpoints();
     if (state.activeTab === 'settings') await loadSettings(($('#settings-search') || {}).value || '');
@@ -14567,7 +14596,8 @@ function fillReasoningSelect(sel, data, preferred) {
 async function refreshReasoning(selId, model, preferred) {
   const sel = document.getElementById(selId);
   if (!sel) return null;
-  const noteEl = selId === 'chat-reasoning' ? document.getElementById('chat-reasoning-note') : null;
+  const noteEl = selId === 'chat-reasoning' ? document.getElementById('chat-reasoning-note') :
+    (selId === 'cw-chat-thinking' ? document.getElementById('cw-chat-reasoning-hint') : null);
   if (noteEl) { noteEl.hidden = true; noteEl.textContent = ''; }
   try {
     const data = await fetchJson('/api/reasoning?model=' + encodeURIComponent(model || 'auto'));
@@ -15165,7 +15195,7 @@ async function init() {
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;
     loadStatus();
-    if (state.activeTab === 'benchmarks' && bmKind() === 'full' && state.bmLoaded && !state.bmStarting && !state.bmOptsBusy) {
+    if (state.activeTab === 'settings' && state.settingsPage === 'page-benchmarks' && bmKind() === 'full' && state.bmLoaded && !state.bmStarting && !state.bmOptsBusy) {
       loadBenchmarksOptions();
     }
   }, 5000);
@@ -15174,13 +15204,13 @@ async function init() {
   }, 30000);
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;
-    if (state.activeTab !== 'finetune' && state.activeTab !== 'settings') return;
+    if (state.activeTab !== 'finetune' && !(state.activeTab === 'settings' && state.settingsPage === 'page-finetune')) return;
     loadFtRuns();
     if (state.ftSelected) loadFtRunDetail(state.ftSelected, true);
   }, 1400);
   setInterval(() => {
     if (document.hidden || state.siteClosing || state.siteClosed) return;
-    if (state.activeTab !== 'benchmarks' && state.activeTab !== 'settings') return;
+    if (state.activeTab !== 'benchmarks' && !(state.activeTab === 'settings' && state.settingsPage === 'page-benchmarks')) return;
     loadBmProgress();
   }, 1500);
   setInterval(() => {

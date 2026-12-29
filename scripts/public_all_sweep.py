@@ -179,7 +179,7 @@ def start_public_all(service, body):
         service._register_run(run_id, False)
     except BenchmarkBusy as e:
         return {"ok": False, "busy": True,
-                "error": f"Another run is already using the GPU: {e}. Wait for it to finish; "
+                "error": f"{e}. Wait for it to finish; "
                          "nothing ran and no run record was made.",
                 "reasons": [str(e)], "dry_run_available": False,
                 "note": "Nothing ran and no run record was made."}

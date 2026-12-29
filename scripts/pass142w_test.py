@@ -1139,6 +1139,16 @@ console.log('QUEUE_OK');
         checks["m2_backup_rotation_failure_restores_old_slot"] = False
         print("M2 test error:", traceback.format_exc()[-800:], flush=True)
 
+    try:
+        qa_path = Path(__file__).resolve().with_name("qa_142w_browser.py")
+        qa = subprocess.run([sys.executable, "-B", str(qa_path)], capture_output=True, text=True, timeout=180)
+        checks["m21_browser_qa_runs_in_suite"] = qa.returncode == 0 and "result PASS" in (qa.stdout or "")
+        if qa.returncode != 0:
+            print("QA browser walk failed:", (qa.stdout or "")[-600:], (qa.stderr or "")[-400:], flush=True)
+    except Exception as e:
+        checks["m21_browser_qa_runs_in_suite"] = False
+        print("QA browser walk error:", repr(e), flush=True)
+
     res["passed"] = sum(1 for v in checks.values() if v)
     res["total"] = len(checks)
     res["result"] = "PASS" if res["passed"] == res["total"] else "FAIL"

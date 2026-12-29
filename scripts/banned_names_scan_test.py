@@ -74,8 +74,20 @@ ALLOWED_LINES = {
 
 
 def tracked_files():
-    out = subprocess.run(["git", "ls-files"], cwd=str(ROOT), capture_output=True, text=True, check=True).stdout
-    return [f for f in out.splitlines() if f]
+    try:
+        out = subprocess.run(["git", "ls-files"], cwd=str(ROOT), capture_output=True, text=True, check=True).stdout
+        return [f for f in out.splitlines() if f]
+    except Exception:
+        skip = {".git", "logs", "tmp", "backups", "models", "memory", "graph", "jspace"}
+        out = []
+        for p in ROOT.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(ROOT)
+            if any(part in skip for part in rel.parts) or rel.as_posix().startswith("website/data/"):
+                continue
+            out.append(rel.as_posix())
+        return sorted(out)
 
 
 def read_text(path):

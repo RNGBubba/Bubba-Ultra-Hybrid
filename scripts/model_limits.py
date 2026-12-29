@@ -502,6 +502,7 @@ def apply_window(messages, limit, max_tokens):
     rest = [m for m in msgs if not (isinstance(m, dict) and m.get("role") == "system")]
     kept_system = []
     used = 0
+    clipped = False
     for m in system:
         text = str(m.get("content") or "")
         room = max(0, budget_chars // 2 - used)
@@ -509,6 +510,7 @@ def apply_window(messages, limit, max_tokens):
             if room > 0:
                 item = dict(m)
                 item["content"] = text[:room]
+                clipped = True
                 kept_system.append(item)
                 used += room
             break
@@ -522,6 +524,7 @@ def apply_window(messages, limit, max_tokens):
         if used + len(text) > budget_chars and not kept_rest:
             item = dict(m)
             item["content"] = text[:max(0, budget_chars - used)]
+            clipped = True
             kept_rest.insert(0, item)
             used += len(item["content"])
             break
@@ -530,4 +533,5 @@ def apply_window(messages, limit, max_tokens):
     out = kept_system + kept_rest
     trimmed = len(msgs) - len(out)
     return out, new_max, {"applied": True, "limit": int(limit), "trimmed": trimmed,
+                          "clipped": clipped, "truncated_message": bool(trimmed or clipped),
                           "kept": len(out), "max_tokens": new_max}

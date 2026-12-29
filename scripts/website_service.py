@@ -848,8 +848,13 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
                     if tcd.get("id"):
                         slot["id"] = tcd["id"]
                     fn = tcd.get("function") or {}
-                    if fn.get("name") and not slot["function"]["name"]:
-                        slot["function"]["name"] = fn["name"]
+                    if fn.get("name"):
+                        part = str(fn["name"])
+                        cur_name = slot["function"]["name"]
+                        if not cur_name:
+                            slot["function"]["name"] = part
+                        elif part != cur_name and not cur_name.endswith(part):
+                            slot["function"]["name"] = cur_name + part
                     if fn.get("arguments"):
                         slot["function"]["arguments"] += fn["arguments"]
                 if ch.get("finish_reason"):
@@ -885,6 +890,9 @@ def http_model_call(url, payload, timeout, headers=None, control=None, stream=Fa
                 conn.close()
             except Exception:
                 pass
+
+
+_BROWSE_GATE = threading.Lock()
 
 
 def run_with_timeout(fn, timeout=2.0):
@@ -2317,8 +2325,8 @@ class WebsiteService:
             lim = tl.normalize_limit(body.get("token_limit"))
             try:
                 self.limit_store.set(default_scope, str(default_id), lim)
-            except Exception:
-                pass
+            except Exception as e:
+                raise ValueError(f"The token limit could not be saved: {type(e).__name__}: {e}") from e
             return lim
         scope, ident = default_scope, str(default_id)
         if isinstance(scope_override, dict) and scope_override.get("scope") in tl.SCOPES:
@@ -2503,7 +2511,10 @@ class WebsiteService:
                 raise ValueError(f"network paths (UNC) are not allowed; pick a local folder: {raw_path}")
             p = bp.resolve_value(raw_path, self.root)
 
-        def scan_folder():
+        if not _BROWSE_GATE.acquire(blocking=False):
+            raise ValueError("folder browse is busy: another folder scan is still waiting on a drive. Try again.")
+
+        def scan_folder_inner():
             if not p.exists():
                 raise FileNotFoundError(str(p))
             if not p.is_dir():
@@ -2521,6 +2532,12 @@ class WebsiteService:
                 except Exception:
                     continue
             return found
+
+        def scan_folder():
+            try:
+                return scan_folder_inner()
+            finally:
+                _BROWSE_GATE.release()
 
         try:
             folders = run_with_timeout(scan_folder, timeout=2.0)
@@ -2566,6 +2583,9 @@ class WebsiteService:
 
     def session_log(self, entry):
         try:
+            if isinstance(entry, dict):
+                entry = dict(entry)
+                entry["path"] = str(entry.get("path") or "").split("?", 1)[0]
             with self._log_lock:
                 with open(self.request_log, "a", encoding="utf-8") as f:
                     f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -3373,6 +3393,8 @@ class WebsiteService:
                             "Stop requested. The turn is still winding down.")}
 
     def stop_chat_turn(self, body):
+        if isinstance(body, dict) and body.get("task_id"):
+            self.concurrency.stop(str(body.get("task_id")))
         return self.stop_turn(body, "chat")
 
     def stop_coding_turn(self, body):
@@ -6067,8 +6089,10 @@ class WebsiteService:
     def _turn_key(self, tab, pid, chat_id):
         return f"{tab}:{pid or ''}:{chat_id}"
 
-    def _begin_turn(self, key):
+    def _begin_turn(self, key, reject_existing=False):
         with self._active_lock:
+            if reject_existing and self._active_turns.get(key, 0) > 0:
+                raise ValueError("A reply is already running for this chat. Wait for it to finish or press Stop first.")
             self._active_turns[key] = self._active_turns.get(key, 0) + 1
 
     def _end_turn(self, key):
@@ -6097,10 +6121,10 @@ class WebsiteService:
         key = self._turn_key("chat", None, cid) if cid else None
         control = TurnControl(key or "chat", chat_id=cid or "", tab="chat",
                               turn_id=str((body or {}).get("turn_id") or "")) if isinstance(body, dict) else None
+        if key:
+            self._begin_turn(key, reject_existing=True)
         if control is not None:
             self._register_control(control)
-        if key:
-            self._begin_turn(key)
         try:
             return self._chat_impl(body, usage_source=usage_source, usage_agent=usage_agent,
                                    control=control, on_event=on_event)
@@ -6454,6 +6478,8 @@ class WebsiteService:
                     break
                 call_max_tokens = max(1, min(call_max_tokens, remaining))
             send_messages, call_max_tokens, _win = mlim.apply_window(messages, ctx_limit, call_max_tokens)
+            if _win.get("truncated_message") and not any("shortened to fit" in str(n) for n in notices):
+                notices.append("The message was shortened to fit the model context limit.")
             payload = {
                 "model": model,
                 "messages": send_messages,
@@ -6702,7 +6728,11 @@ class WebsiteService:
                     tr = http_json("POST", tool_paths[name], call_args,
                                    timeout=180 if name.startswith("memory_") else 60,
                                    cancel=(control.cancel if control is not None else None))
-                    if tr["status"] is None:
+                    if tr.get("cancelled"):
+                        tool_result = {"ok": False, "stopped": True,
+                                       "error": "stopped by you; the service call may still finish on the server"}
+                        notices.append(f"{name}: Stop stopped waiting for this call. The service may still finish the request and save its change.")
+                    elif tr["status"] is None:
                         tool_result = {"ok": False, "error": f"tool service did not answer: {tr['error']}"}
                     else:
                         tool_result = tr["body"]
@@ -7118,10 +7148,10 @@ class WebsiteService:
         key = self._turn_key("coding", pid if isinstance(pid, str) else None, cid) if cid else None
         control = TurnControl(key or "coding", chat_id=cid or "", tab="coding",
                               turn_id=str((body or {}).get("turn_id") or "")) if isinstance(body, dict) else None
+        if key:
+            self._begin_turn(key, reject_existing=True)
         if control is not None:
             self._register_control(control)
-        if key:
-            self._begin_turn(key)
         try:
             return self._coding_chat_impl(body, timeout_override=timeout_override, control=control)
         finally:
@@ -7450,6 +7480,8 @@ class WebsiteService:
                     break
                 call_max_tokens = max(1, min(call_max_tokens, remaining))
             send_messages, call_max_tokens, _win = mlim.apply_window(messages, ctx_limit, call_max_tokens)
+            if _win.get("truncated_message") and not any("shortened to fit" in str(n) for n in notices):
+                notices.append("The message was shortened to fit the model context limit.")
             payload = {
                 "model": model,
                 "messages": send_messages,
@@ -7718,7 +7750,11 @@ class WebsiteService:
                     tr = http_json("POST", service_paths[name], call_args,
                                    timeout=180 if name.startswith("memory_") else 60,
                                    cancel=(control.cancel if control is not None else None))
-                    if tr["status"] is None:
+                    if tr.get("cancelled"):
+                        tool_result = {"ok": False, "stopped": True,
+                                       "error": "stopped by you; the service call may still finish on the server"}
+                        notices.append(f"{name}: Stop stopped waiting for this call. The service may still finish the request and save its change.")
+                    elif tr["status"] is None:
                         tool_result = {"ok": False, "error": f"tool service did not answer: {tr['error']}"}
                     else:
                         tool_result = tr["body"]
@@ -8260,6 +8296,8 @@ class WebsiteService:
 
         res = self.concurrency.run_sync(task_id, source=source, agent=aid, model=pick,
                                         fn=work, agent_name=agent["name"])
+        if isinstance(res, dict):
+            res["task_id"] = task_id
         if isinstance(res, dict) and res.get("queued") and res.get("ok") is False:
             res["agent"] = {"id": agent["id"], "name": agent["name"], "role": agent["role"],
                             "model": agent["model"], "reasoning": agent["reasoning"]}
@@ -8804,8 +8842,8 @@ def make_handler(service):
             self.wfile.write(raw)
             self.wfile.flush()
 
-        def _send_bytes(self, ctype, raw, cache="no-store"):
-            self.send_response(200)
+        def _send_bytes(self, ctype, raw, cache="no-store", code=200):
+            self.send_response(code)
             self._headers(ctype, len(raw), cache=cache)
             self.end_headers()
             self.wfile.write(raw)
@@ -9057,9 +9095,14 @@ def make_handler(service):
                     try:
                         wl = Path(service.root) / "vault" / "90 Reference" / "Words List.md"
                         text = wl.read_text(encoding="utf-8")
-                    except Exception:
+                        code = 200
+                    except FileNotFoundError:
                         text = "The Words List file was not found in the vault folder."
-                    self._send_bytes("text/plain; charset=utf-8", text.encode("utf-8"), cache="no-cache")
+                        code = 200
+                    except Exception as e:
+                        text = f"The Words List file could not be read: {type(e).__name__}: {e}"
+                        code = 500
+                    self._send_bytes("text/plain; charset=utf-8", text.encode("utf-8"), cache="no-cache", code=code)
                 elif path == "/api/themes":
                     self._send_json(200, service.themes.list_themes(), action="themes")
                 elif path == "/api/themes/active":
@@ -9521,7 +9564,8 @@ def make_handler(service):
                     self._send_json(200, service.delete_mcp_server(body), action=action)
                 elif path == "/api/mcp/test":
                     action = "mcp_test"
-                    self._send_json(200, service.test_mcp_server(body), action=action)
+                    res = service.test_mcp_server(body)
+                    self._send_json(200 if res.get("ok") else 502, res, action=action)
                 elif path == "/api/mcp/keep":
                     action = "mcp_keep"
                     res = service.mcp_keep(body)
@@ -9565,7 +9609,7 @@ def make_handler(service):
                 elif path == "/api/chat/delete":
                     action = "chat_delete"
                     res = service.delete_chat(body)
-                    self._send_json(200, res, action=action,
+                    self._send_json(200 if res.get("ok") else 404, res, action=action,
                                     extra={"tab": res.get("tab"), "chat_id": res.get("chat_id")})
                 elif path == "/api/chat/project":
                     action = "chat_project"
@@ -9584,7 +9628,8 @@ def make_handler(service):
                     self._send_json(200, service.fetch_endpoint_models(body), action=action)
                 elif path == "/api/endpoints/test":
                     action = "endpoints_test"
-                    self._send_json(200, service.test_endpoint_connection(body), action=action)
+                    res = service.test_endpoint_connection(body)
+                    self._send_json(200 if res.get("ok") else 502, res, action=action)
                 elif path == "/api/model-sources/scan":
                     action = "model_sources_scan"
                     res = service.scan_model_folder(body)
@@ -9700,8 +9745,8 @@ def make_handler(service):
                                     extra={"model": res.get("model"), "chat_id": res.get("chat_id")})
                 elif path == "/api/limits":
                     action = "limits_save"
-                    self._send_json(200, service.limit_store.set(body.get("scope"), body.get("id"),
-                                                                 body.get("token_limit")), action=action)
+                    res = service.limit_store.set(body.get("scope"), body.get("id"), body.get("token_limit"))
+                    self._send_json(200 if res.get("ok") else 400, res, action=action)
                 elif path == "/api/limits/action":
                     action = "limits_action"
                     self._send_json(200, service.limit_action(body), action=action)
@@ -9722,7 +9767,8 @@ def make_handler(service):
                                     extra={"step_count": res.get("step_count"), "stopped": res.get("stopped")})
                 elif path == "/api/settings/save":
                     action = "settings_save"
-                    self._send_json(200, service.settings.save_setting(body), action=action)
+                    res = service.settings.save_setting(body)
+                    self._send_json(200 if res.get("ok") else 400, res, action=action)
                 elif path == "/api/settings/reset":
                     action = "settings_reset"
                     self._send_json(200, service.settings.reset_setting(body), action=action)
@@ -9764,7 +9810,8 @@ def make_handler(service):
                     self._send_json(200, service.coding.read_file(body), action=action)
                 elif path == "/api/coding/write":
                     action = "coding_write"
-                    self._send_json(200, service.coding.write_file(body), action=action)
+                    res = service.coding.write_file(body)
+                    self._send_json(200 if res.get("ok") else 400, res, action=action)
                 elif path == "/api/coding/create":
                     action = "coding_create"
                     self._send_json(200, service.coding.create_entry(body), action=action)

@@ -51,6 +51,8 @@ def upstream_target(base_url, path):
 class BridgeHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "BubbaEndpointBridge/1.0"
+    timeout = 30
+    MAX_BODY_BYTES = 8 * 1024 * 1024
     base_url = ""
     upstream_key = ""
 
@@ -72,9 +74,10 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         self.close_connection = True
 
     def _read_body(self):
-        te = str(self.headers.get("Transfer-Encoding") or "").lower()
+        te = str(self.headers.get("Transfer-Encoding") or "").lower().strip()
         if "chunked" in te:
             chunks = []
+            total = 0
             while True:
                 line = self.rfile.readline(65536)
                 if not line:
@@ -82,20 +85,34 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     size = int(line.split(b";", 1)[0].strip() or b"0", 16)
                 except ValueError:
-                    break
+                    raise ValueError("invalid chunked request body")
+                if size < 0:
+                    raise ValueError("invalid chunked request body")
                 if size == 0:
                     while True:
                         trailer = self.rfile.readline(65536)
                         if trailer in (b"\r\n", b"\n", b""):
                             break
                     break
-                chunks.append(self.rfile.read(size))
+                total += size
+                if total > self.MAX_BODY_BYTES:
+                    raise ValueError("request body is too large")
+                chunk = self.rfile.read(size)
+                if len(chunk) != size:
+                    raise ValueError("request body ended early")
+                chunks.append(chunk)
                 self.rfile.read(2)
             return b"".join(chunks)
+        if te:
+            raise ValueError("unsupported Transfer-Encoding")
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            n = 0
+            raise ValueError("invalid Content-Length")
+        if n < 0:
+            raise ValueError("invalid Content-Length")
+        if n > self.MAX_BODY_BYTES:
+            raise ValueError("request body is too large")
         return self.rfile.read(n) if n > 0 else b""
 
     def _proxy(self, method):
@@ -107,7 +124,11 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json(502, {"error": {"message": str(e), "type": "upstream_unreachable"}})
             return
-        body = self._read_body() if method in ("POST", "PUT", "PATCH", "DELETE") else b""
+        try:
+            body = self._read_body() if method in ("POST", "PUT", "PATCH", "DELETE") else b""
+        except ValueError as e:
+            self._send_json(413, {"error": {"message": str(e), "type": "invalid_request_error"}})
+            return
         headers = {}
         for k, v in self.headers.items():
             if k.lower() in HOP_HEADERS:

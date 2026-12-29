@@ -3,8 +3,10 @@
 Kept in this small module so phase2_vault_check.py keeps its existing line
 numbers and old GamePlan line references to it stay valid.
 """
+import json
 import os
 import re
+from pathlib import Path
 
 
 def report_line_refs_past_end_check(ROOT, ref_bt_re, ref_line_re, url_re,
@@ -98,8 +100,24 @@ DOC_TEST_COUNTS = {
     "banned_names_scan_test.py": (1, 1), "pass142e_test.py": (24, 24),
     "pass142f_test.py": (19, 19),
     "pass142g_test.py": (31, 31), "pass142h_test.py": (30, 30), "website_attachments_test.py": (27, 27),
-    "pass142w_test.py": (30, 30),
+    "pass142w_test.py": (31, 31),
 }
+
+
+def load_test_counts(root):
+    """Read test counts from logs/doc-test-counts.json when the release gate wrote it."""
+    counts = dict(DOC_TEST_COUNTS)
+    p = Path(root) / "logs" / "doc-test-counts.json"
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(v, (list, tuple)) and len(v) == 2:
+                        counts[k] = (int(v[0]), int(v[1]))
+        except Exception:
+            pass
+    return counts
 
 
 def _doc_count_line_is_history(line, latest):
@@ -138,6 +156,7 @@ def doc_test_counts_check(ROOT, VAULT):
     count_re = re.compile(r"(?<![0-9])(\d+)\s*/\s*(\d+)(?![0-9])")
     checked = 0
     issues = []
+    counts = load_test_counts(ROOT)
     for p in docs:
         rel_f = os.path.relpath(str(p), str(ROOT)).replace("\\", "/")
         try:
@@ -160,7 +179,7 @@ def doc_test_counts_check(ROOT, VAULT):
             for cs, ce, a, b in cp:
                 best = None
                 for ss, se, name in sp:
-                    if name not in DOC_TEST_COUNTS:
+                    if name not in counts:
                         continue
                     if ss >= ce:
                         gap = ss - ce
@@ -180,7 +199,7 @@ def doc_test_counts_check(ROOT, VAULT):
                 used.add((cs, ce))
                 checked += 1
                 name = best[1]
-                exp = DOC_TEST_COUNTS[name]
+                exp = counts[name]
                 if (a, b) != exp:
                     issues.append({"file": rel_f, "line": i, "script": name,
                                    "claimed": f"{a}/{b}",

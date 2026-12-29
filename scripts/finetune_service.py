@@ -888,7 +888,11 @@ class FinetuneService:
         kwargs = {"cwd": str(self.root), "stdout": log, "stderr": subprocess.STDOUT}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        proc = subprocess.Popen([sys.executable, "-B", str(worker), "--run-dir", str(run_dir)], **kwargs)
+        try:
+            proc = subprocess.Popen([sys.executable, "-B", str(worker), "--run-dir", str(run_dir)], **kwargs)
+        except Exception:
+            log.close()
+            raise
         log.close()
         self._procs[run["run_id"]] = proc
         return proc
@@ -1188,7 +1192,15 @@ class FinetuneService:
         with open(run_dir / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"event": "run_created", "time": now_iso(), "run_id": run_id,
                                 "engine": engine, "target": target_id}, ensure_ascii=False) + "\n")
-        proc = self._spawn(run_dir, run)
+        atomic_json(run_dir / RUN_FILE, run)
+        try:
+            proc = self._spawn(run_dir, run)
+        except Exception as e:
+            run["state"] = "failed"
+            run["error"] = f"The worker could not start: {type(e).__name__}: {e}"
+            run["finished"] = now_iso()
+            self._update_run(run_dir, run)
+            raise RuntimeError(run["error"]) from e
         run["worker_pid"] = proc.pid
         self._update_run(run_dir, run)
         return {"ok": True, "run": self._build_view(run_dir, run)}
@@ -1215,8 +1227,11 @@ class FinetuneService:
             cmd.append("--plan-only")
         if isinstance(body.get("name"), str) and body["name"].strip():
             cmd += ["--name", body["name"].strip()[:80]]
-        with self._export_lock:
-            proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(self.root))
+        try:
+            with self._export_lock:
+                proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(self.root), timeout=1800)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Export timed out after 1800 s. The converter was stopped and the export lock is free; check the export plan and try again.")
         out = (proc.stdout or "").strip()
         parsed = None
         if out.startswith("{"):
