@@ -1,5 +1,7 @@
 # Fix pass 4A — code and no-GPU tests (2026-12-21)
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Scope: close the code WARNs and the safe, small code NOTEs in `GamePlan/12-swarm-round4-a-code.md`, close the test WARNs, NOTEs and stale counts in `GamePlan/12-swarm-round4-b-tests.md`, rerun the nine no-GPU suites, and update the vault in the same pass. The separate docs pass (`GamePlan/13-fix-pass4-b-docs.md`, commit `c3166f7`) landed first and already fixed T1–T3 and T7 in the vault and docs.
 
 Backup before edits: `backups/slot1/2026-12-21` (oldest slot rotated; log `logs/backup-20261220-231306.txt`; all backups 26.9 MB, under 400 GB; main backup kept). No GPU work, no model load, no stack start. No port left open, no test process left running. Temp files removed.
@@ -36,7 +38,7 @@ Backup before edits: `backups/slot1/2026-12-21` (oldest slot rotated; log `logs/
 | --- | --- | --- |
 | T1 vault notes count stale at 41 | **CLOSED** | Fixed by docs pass commit `c3166f7`: `vault/80 Work on the project/Decisions/Decision - Paths and Setup.md:53` no longer quotes mutable totals; it points to `logs/phase2-vault-check.json` (fresh log has 42 notes). |
 | T2 "561 log refs" stale | **CLOSED** | Same docs pass entry removed the mutable total; fresh vault check counts all backslash + forward-slash refs and reports 0 missing. |
-| T3 Phase 8 smoke 31/31 quoted as current | **CLOSED** | Docs pass commit `c3166f7` marks `vault/60 Website/Trainer Website.md:115,123` and `vault/70 Tests and benchmarks/Benchmarks.md:1043` as old count, old log overwritten, current 34/34 (2026-12-21); current log `logs/phase8-smoke.json` has 34/34. |
+| T3 Phase 8 smoke 31/31 quoted as current | **CLOSED** | Docs pass commit `c3166f7` marks `vault/60 Website/Trainer Website.md:115,123` and `vault/70 Tests and benchmarks/Benchmarks and proof/Benchmarks.md:1043` as old count, old log overwritten, current 34/34 (2026-12-21); current log `logs/phase8-smoke.json` has 34/34. |
 | T4 keep download harness in repo | **CLOSED** | `scripts/test_download_scripts.py` kept under `scripts/`; runs 12 synthetic cases (55 assertions, local HTTP server on 127.0.0.1, no external network, temp under `bp.TEMP`); default log `logs/phase9-download-test.txt` (PASS, 55 asserts, 0 failures, 2026-12-20 23:26:19). |
 | T5 parent PID excluded; dummy-parent check | **CLOSED** | Five `scripts/phase9_clean_stop_*.py` helpers exclude the parent PID by reading the parent PID (`os.getppid()`) instead of counting all Python processes; `scripts/phase9_stop_ownership_test.py:206-247` adds `dummy_parent_excluded_from_python_count` and `clean_stop_helpers_parent_pid_read_only`. Stop suite 16 -> 21 checks. |
 | T6 backslash log refs not checked | **CLOSED** | `scripts/phase2_vault_check.py:144-146` matches both separators and normalises `\` to `/` before globbing. Fresh run missing 0; all vault refs resolve (1,436 at docs-pass check; totals in the JSON log). |

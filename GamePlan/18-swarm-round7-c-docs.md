@@ -1,5 +1,7 @@
 # 18 - Swarm audit round 7, part C: Docs, vault, package and publishing
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Date: 2026-12-21. Read-only audit of `the project root`. New files written: this file only, plus the vault-check log `logs/phase2-vault-check.json` (rewritten by the required vault check; gitignored). No commit, no push, no GPU work, no model load, no stack start, no port opened.
 
 Audited: fix pass 6 (`GamePlan/17-fix-pass6.md`), which answered `GamePlan/16-swarm-round6-c-docs.md` (round 6 docs: 2 FAIL / 3 WARN / 4 NOTE). Git at start: branch `main`, HEAD `a1068a4b2606782258066ca63d1ce3749891c778` ("Record the fix pass 6 commit hash in the report and Phase 9 log"), pass commit `18479bacc7d3c463c5b616c12ba67992b6344436`, earlier `75749196e4f75d509764c0d3d3c5715f460a601f`; author and committer `MrBubba <mrbubba@localhost>`; no remote, nothing pushed; tree clean. No partial `18-swarm-round7-c-docs.md` existed at start.

@@ -1,5 +1,7 @@
 # 12 — Swarm Audit B, Round 4: Tests and Evidence
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Date: 2026-12-21. Read-only audit. No model was loaded, no speed test ran, the stack was not started, no live DB was written. The only project file written is this note. I ran the nine no-GPU test scripts, deliberately broken copies in the system temp folder (evidence output redirected to temp), and the vault check with two temporary plants that were removed. All started processes were stopped; no port was left open; `tmp/` holds only the pre-existing `phase9-image-red-square.png`.
 
 Machine log times below are 2026-12-20 (the PC clock); the vault date is 2026-12-21.

@@ -1,5 +1,7 @@
 # 09 — Swarm audit, part C of 3: Docs, vault and publishing readiness
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Date: 2026-12-21. Read-only audit. No GPU, no model load, no service start, no edit except this file.
 Rule used: `VaultTeaching.md` (read first; treated as a hard rule).
 Sources checked: `vault\` (40 notes in 10 numbered folders + 2 root notes), `README.md` (missing), `GamePlan\` (plan, END GOAL, 4 audits, README), `config\*.json`, `config\llama-swap.yaml`, `models\`, `website\`, `scripts\`, `tools\`, git state, file greps for names, paths and licences.

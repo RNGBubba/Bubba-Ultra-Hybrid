@@ -1,5 +1,7 @@
 # 20. Swarm audit round 8 - docs, vault, package, publishing (read-only)
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Audited: fix pass 7 (`GamePlan/19-fix-pass7.md`), pass commit `aa82414a265a5717e35692ba30e1e4d989a7f4d3`, record commit `8247856d7f3cc08dbe9a9db04ff75c21f08c4002`. Work folder `the project root`.
 Read-only audit: no project file was changed by this audit except this report. No model was loaded, no stack was started, no GPU work was done. No `C:` path was read outside the project (the only drive reference in this report is the vault check's drive-letter scan). Git at start: branch `main`, HEAD `8247856`; author and committer of all 23 commits is `MrBubba <mrbubba@localhost>`; no remote, nothing pushed; tree clean. No partial round-8 docs report existed at start.
 

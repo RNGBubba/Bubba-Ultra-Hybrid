@@ -125,4 +125,5 @@ page.
 - [[Memory Update Delete and Re-embed]]
 - [[Decision - Paths and Setup]]
 - [[Release Notes, HF Upload and Public Set]]
+- [[Fine-tune Auto-merge, Rollback and Snapshots]]
 - [[Index]]

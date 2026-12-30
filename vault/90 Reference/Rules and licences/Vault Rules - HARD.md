@@ -60,17 +60,20 @@ In the source, `/vault` means this vault at `<project folder>\vault`.
 4. **No GPU-unlock work:** do not write steps, scripts or notes for unlocking, overclocking or
    bypassing GPU limits. Use the card within its limits.
 5. **Code is the authority:** when a note and the code disagree, read the code, fix the note and
-   report the fix. Never invent a route, flag, test result or benchmark number. See
-   [[Words List]] for terms and the domain glossaries.
+   report the fix. Never invent a route, flag, test result or benchmark number. Term lookup starts
+   with the four domain glossaries ([[Words - Models and Engine]],
+   [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]],
+   [[Words - Training, Benchmarks, Safety and Release]]); [[Words List]] points to them.
 
 ## Vault expansion rules (batch 2)
 
 These rules keep a large vault readable and linked. They apply to every new note and every split.
 
 - **First-use term rule:** define every technical word the first time a note uses it, in plain
-  words in the sentence or a short table. Then link the word to its glossary entry in [[Words List]]
-  or a domain glossary when one exists. Do not assume the reader knows a port, a file format or an
-  acronym.
+  words in the sentence or a short table. Then link the word to its entry in the matching domain
+  glossary ([[Words - Models and Engine]], [[Words - Website, Chat and Coding]],
+  [[Words - Memory, J-Space and Graph]] or [[Words - Training, Benchmarks, Safety and Release]]).
+  Do not assume the reader knows a port, a file format or an acronym.
 - **Plain style:** short sentences. Active voice. One idea per sentence. No em dashes. No "like X"
   comparisons. Show a worked example and a small flow diagram where a process has steps. Keep the
   existing note's front line (Status, Level, Path, Folder) and add a dated line when a batch
@@ -112,9 +115,12 @@ These rules keep a large vault readable and linked. They apply to every new note
 ## How notes link
 
 Every note uses `[[WikiLinks]]` to at least one other note. Start from [[Index]] and
-[[Start Here]]. Term lookup starts at [[Words List]]. Style and live counts are checked by
-`scripts\phase2_vault_check.py`, `scripts\banned_names_scan_test.py`,
-`scripts\no_hardcoded_pc_test.py` and `scripts\doc_truth_checks.py`.
+[[Start Here]]. Term lookup starts with the four domain glossaries; [[Words List]] is only
+the hub that points to them. Style and live counts are checked by `scripts\phase2_vault_check.py`,
+`scripts\banned_names_scan_test.py`, `scripts\no_hardcoded_pc_test.py` and
+`scripts\doc_truth_checks.py`. The vault style guide is [[Vault Maintenance and Style Guide]].
+See also [[Vault Check and Doc Truth]], [[How a Pass Works]], [[Feature Change Walkthrough]],
+[[Public Data and Privacy]] and [[Security Model and Threat Model]].
 
 ## Links
 

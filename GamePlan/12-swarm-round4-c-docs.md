@@ -1,5 +1,7 @@
 # 12 — Swarm audit round 4, part C of 3: Docs, vault, package and publishing
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Date: 2026-12-21. Read-only audit. No GPU, no model load, no stack start or stop, no speed test; one file written (this file).
 Rule used: `VaultTeaching.md` (hard rule for every doc). Earlier audits: `09-swarm-audit-c-docs.md` (round 1), `10-swarm-round2-c-docs.md` (round 2), `11-swarm-round3-c-docs.md` (round 3). The parallel round 4 files `12-swarm-round4-a-code.md` and `12-swarm-round4-b-tests.md` appeared in `git status` during this audit; they were not read or edited.
 Sources checked: root files (`README.md`, `START.md`, `LICENSE`, `NOTICE`, `MODEL-LICENCES.md`, `LICENSES\`, `.gitignore`, `.gitattributes`, `download-bubba.cmd`, `download-bubba.sh`), `config/paths.json`, `config/llama-swap.yaml`, `scripts/` (startup, stop, paths, services, generator), `models\`, `tools\`, `website\`, all 42 `vault\**\*.md` notes, all `GamePlan\*.md` docs, the public Hugging Face model cards and licence links (live checks 2026-12-21), the current JSON logs in `logs\`, and git state. Package test: fresh local clone at `C:\Users\<user>\AppData\Local\Temp\bubba-r4-clone` (HEAD `45f5489`), full Git LFS fetch (33 DLLs), both download scripts run with `--dry-run` in the clone; no model file downloaded.

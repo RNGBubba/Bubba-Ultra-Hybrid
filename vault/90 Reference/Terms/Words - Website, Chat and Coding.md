@@ -3,7 +3,7 @@
 Status: written 2026-12-29 for vault batch 2. Level: User and Builder.
 Folder: `90 Reference\Terms\`. Part of the hub [[Words List]].
 
-This page defines website, API and chat words added or sharpened in vault batch 2. The main table
+This page is the entry point for website, chat and coding words (vault batch 3, 2026-12-30). It defines website, API and chat words added or sharpened in vault batches 2 and 3. The main table
 in [[Words List]] still holds every older term.
 
 | Word | Plain meaning |
@@ -35,6 +35,14 @@ in [[Words List]] still holds every older term.
 | Mission route | One `/api/coding/mission/...` route: start, state, pause, resume, stop or clear the long mission. |
 | Browser route family | The `/api/browser/...` routes for the built-in browser: config, state, shot, keep, undo, close and stop. |
 | Computer route family | The `/api/computer/...` routes for computer use: state, scope, read-only switch, continue, emergency stop and log save. |
+| Trashcan (Skills delete) | The small trashcan button beside a skill box or MCP server box (pass 142r). The first click turns it red and asks for a second click to confirm; the second click deletes that skill or server. Clicking elsewhere, pressing Escape or moving to another box resets it. See [[Skills]]. |
+| SkillsLLM | A public skill search service (skillsllm.com) whose free search API the Skills Marketplace can query for extra skill cards (pass 141g). The website backend makes the call; the API needs no key, the results are cached for 60 seconds, and rate limits get one short retry. See [[Skills]]. |
+| Wallpaper | A background picture behind the page, chosen in Settings > Appearance from the theme editor (theme schema v2). See [[Themes]]. |
+| NDJSON | Newline-delimited JSON: one small JSON object per line. `POST /api/chat/stream` answers with `Content-Type: application/x-ndjson`: `{"type":"delta","text":...}` lines while the reply grows, then one `{"type":"done","result":...}` line, or an `{"type":"error",...}` line. See [[Chat Loop and Streaming]]. |
+| Reply branch | A saved copy of a chat taken before an edit or resend: a JSONL file under `website/data/chat/branches/` for Chat, or `website/data/coding/chat/branches/<project id>/` for Coding, named `<chat id>.<stamp>.<hex>`. Restore puts that copy back. See [[Edit Resend, Branches and Reply Versions]]. |
+| Message queue | A numbered list of messages waiting while a reply runs is shown under the composer in Chat and Coding (pass 142g). Remove deletes one item; the first queued message sends by itself when the reply finishes; the list is kept in browser storage under `bubba-msg-queue-chat-v1` and `bubba-msg-queue-coding-v1`. See [[Message Queue]]. |
+| Pinned folder | A coding project folder pinned to the top of the history list so it stays first. The pin is saved in the project record and the page shows a "Pinned folder:" notice. See [[Coding Projects and File Tree]]. |
+| Attachment (file attachment) | A file added to a chat message: text and code files up to 256 KB each, images up to 1 MB each, at most 10 files and 1.5 MB per message (pass 142h). Stored under `website/data/attachments/<attachment id>/` and placed in the prompt with clear begin and end markers. Images are saved but the model cannot read them yet. See [[Chat Attachments and Images]]. |
 
 ## Links
 

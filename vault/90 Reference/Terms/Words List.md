@@ -1,22 +1,21 @@
 # Words List
 
-This is the plain-word list for the BubbaAI build. It lives in `90 Reference\Terms\`. Every technical word used in a vault note has a plain meaning here or in one of the four domain glossaries below. If a word is missing, add it to the right domain glossary and link it from the note that uses it. See [[Vault Rules - HARD]] for the first-use term rule.
+This is the hub for the plain-word term pages of the BubbaAI build. It lives in `90 Reference\Terms\`. **Term lookup starts with the four domain glossaries, not with this hub.** Open the page for the subject you are reading; each page links back here. If a word is missing, add it to the right domain glossary and link it from the note that uses it. See [[Vault Rules - HARD]] for the first-use term rule.
 
 Sources: `<project folder>\GamePlan\01-gameplan.md` §1, `<project folder>\VaultTeaching.md` and the Phase 0 notes. Numbers marked "estimate" are worked out from reports, not measured on this PC.
 
-## Domain glossaries (vault batch 2)
+## Start here: the four domain glossaries
 
-This hub keeps the full older term table below. Terms added or sharpened in batch 2 live in the four domain pages:
+Term lookup starts with the four domain glossaries. Pick the page for the subject you are reading. Each page links back to this hub.
 
-| Domain page | Covers |
+| Entry point | Covers |
 | --- | --- |
-| [[Words - Models and Engine]] | Training Python, data folder, port block, launchers, fine-tune targets, export plan, auto-merge, snapshots, rollback, quant types, contrastive loss. |
-| [[Words - Website, Chat and Coding]] | Route families, HTTP method, JSON body, same-origin guard, report stream, run folder, run card, saved dataset, coding and mission routes. |
-| [[Words - Memory, J-Space and Graph]] | Memory store, schema version, WAL, FTS5, lexical and vector search, hybrid search, rerank score, fact key, version chain, pruning and graph routes. |
-| [[Words - Training, Benchmarks, Safety and Release]] | Data guard, fail closed, official benchmark data, per-part test, public benchmark, published score, model-only run, public-style suite, code scorer, judge layer, diagnostic suite, release pack, release gate, public set. |
+| [[Words - Models and Engine]] | Models, engine, GGUF, KV cache, modes, ports, launchers, fine-tune targets, export, snapshots, rollback. |
+| [[Words - Website, Chat and Coding]] | Website tabs, chat and coding controls, messages, commands, attachments, skills, MCP, themes, settings, routes. |
+| [[Words - Memory, J-Space and Graph]] | Memory store, tiers, search, recall, J-Space workspaces, graph notes, links, Graph RAG. |
+| [[Words - Training, Benchmarks, Safety and Release]] | Training data, QLoRA, benchmarks, scorers, judges, diagnostics, safety rules, release terms. |
 
-Older terms stay here so nothing is lost. Where a domain page sharpens an older word, the domain page wins for new notes.
-
+This hub keeps the older combined table below for older notes and history. When a domain glossary sharpens an older word, the domain glossary wins for new notes.
 
 | Word | Plain meaning |
 | --- | --- |
@@ -408,30 +407,6 @@ Older terms stay here so nothing is lost. Where a domain page sharpens an older 
 | Role template | The text for a role: Job, What to check, What not to do, How to report, When to hand back, plus general memory, J-Space, graph and extras guidance. |
 | Legacy page link | An old hash such as `#folders`, `#finetune` or `#benchmarks` that now opens the matching section inside Settings. |
 
-## Pass 142u: current terms (2026-12-29)
+## Current terms moved to the domain glossaries
 
-The words below were missing from the list. Each one is defined in plain words and points to the note that uses it.
-
-| Word | Plain meaning |
-| --- | --- |
-| Trashcan (Skills delete) | The small trashcan button beside a skill box or MCP server box (pass 142r). The first click turns it red and asks for a second click to confirm; the second click deletes that skill or server. Clicking elsewhere, pressing Escape or moving to another box resets it. See [[Skills]]. |
-| SkillsLLM | A public skill search service (skillsllm.com) whose free search API the Skills Marketplace can query for extra skill cards (pass 141g). The website backend makes the call; the API needs no key, the results are cached for 60 seconds, and rate limits get one short retry. See [[Skills]]. |
-| Wallpaper | A background picture behind the page, chosen in Settings > Appearance from the theme editor (theme schema v2). See [[Themes]]. |
-| Context limit | The largest context window (input plus output tokens) a model may use, saved per model in `website/data/model-sources/context-limits.json`. Key forms are `front:<app id>`, `local:<model id>` and `endpoint:<base url>/v1|<model id>`; lowest allowed value 256, highest 10,000,000. See [[Context Limits and GGUF Scan]]. |
-| Model source | Any place a model comes from: a shipped front-door model, a local GGUF file or folder, a local model server, or a remote endpoint. Sources are recorded in `website/data/model-sources/registry.json` and mapped in `model-map.json`. See [[Add Model, Model Mapping and Swap]]. |
-| NDJSON | Newline-delimited JSON: one small JSON object per line. `POST /api/chat/stream` answers with `Content-Type: application/x-ndjson`: `{"type":"delta","text":...}` lines while the reply grows, then one `{"type":"done","result":...}` line, or an `{"type":"error",...}` line. See [[Chat Loop and Streaming]]. |
-| Serving key | The optional password that protects the llama-swap front door on 8080. It looks like `sk-` plus 32 hex characters, lives only in the untracked file `config/serving-auth.json`, and clients send it as `Authorization: Bearer <key>`. See [[Serving Front Door and API Key]]. |
-| First start | The one-time setup wizard in `scripts/first_start.py` that runs before the stack starts. It asks for a data folder and offers to install the pinned Python packages, then writes the answers to `config/setup.json` (`first_start_done: true`). Later starts ask nothing. See [[Decision - Paths and Setup]]. |
-| Diagnostic | A plain check or report that helps find why something is not working, such as a service `GET /health` answer on 8080, 8084, 8087, 8088, 8089 or 8090, or a test output line that names the failing part and the next step. See [[Server and Ports]]. |
-| Public-style suite | A benchmark suite built in the style of a public benchmark, stored under `benchmarks/data/` and run by `scripts/public_suites.py`. Three public-style suites ship with 6 sample and manifest files; they are not the official data. See [[Public-Style Suites]]. |
-| Auto-merge | After a completed fine-tune run, the trainer merges the new adapter into a ready model and can swap one active model per part in one step (pass 57, on by default), keeping snapshots and Rollback under `backups/auto-merge`. |
-| PEFT | Parameter-Efficient Fine-Tuning: the Python library (`peft` 0.22.0 in the trainer Python) that adds small trainable adapter matrices (LoRA) to a frozen base model. See [[Own Trainer Design]]. |
-| Served model name | The model id that the front door on 8080 answers to in `/v1/models` and accepts in a chat request. It can be a shipped app id (for example `bubba-4b`), a mapped id or an alias. See [[Models and Endpoints]]. |
-| Slot alias | A second name for a llama-swap model entry, added with `--alias <app id>` and the YAML `aliases:` list by `scripts/front_door_config.py`, so the front door accepts both the source model id and the app id. `includeAliasesInList` makes aliases show in `/v1/models` too. See [[Add Model, Model Mapping and Swap]]. |
-| Reply branch | A saved copy of a chat taken before an edit or resend: a JSONL file under `website/data/chat/branches/` for Chat, or `website/data/coding/chat/branches/<project id>/` for Coding, named `<chat id>.<stamp>.<hex>`. Restore puts that copy back. See [[Edit Resend, Branches and Reply Versions]]. |
-| Leak check | The Fine-tuner guard that compares every dataset row with public benchmark prompts and answers before a run. The official benchmark files do not ship; fetch them with `scripts\fetch_public_benchmarks.py`. The guard fails closed until they exist. See [[Fine-tune Data Guard and Leak Check]]. |
-| Threat model | A short list of what could go wrong and which guard stops it. Here the guards are listed in [[Server and Ports]] and [[Serving Front Door and API Key]]: loopback bind only, Host and Origin checks, JSON required on POST, the `data/` folder blocked, and the serving key kept out of the tracked config. |
-| CSRF | Cross-Site Request Forgery: a trick where another website makes your browser send a request to this local site. The website refuses POSTs unless the Origin is its own page on 8089 and the Content-Type is `application/json`; see [[Server and Ports]]. |
-| Message queue | A numbered list of messages waiting while a reply runs is shown under the composer in Chat and Coding (pass 142g). Remove deletes one item; the first queued message sends by itself when the reply finishes; the list is kept in browser storage under `bubba-msg-queue-chat-v1` and `bubba-msg-queue-coding-v1`. See [[Message Queue]]. |
-| Pinned folder | A coding project folder pinned to the top of the history list so it stays first. The pin is saved in the project record and the page shows a "Pinned folder:" notice. See [[Coding Projects and File Tree]]. |
-| Attachment (file attachment) | A file added to a chat message: text and code files up to 256 KB each, images up to 1 MB each, at most 10 files and 1.5 MB per message (pass 142h). Stored under `website/data/attachments/<attachment id>/` and placed in the prompt with clear begin and end markers. Images are saved but the model cannot read them yet. See [[Chat Attachments and Images]]. |
+The current terms added in pass 142u now live in the four domain glossaries above. Search there for: trashcan, SkillsLLM, wallpaper, context limit, model source, NDJSON, serving key, first start, diagnostic, public-style suite, auto-merge, PEFT, served model name, slot alias, reply branch, leak check, threat model, CSRF, message queue, pinned folder and attachment.

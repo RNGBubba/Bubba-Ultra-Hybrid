@@ -14,7 +14,7 @@ The owner (mrbubba) decided on 2026-12-18: **the rebuild is completely new. The 
 
 1. [[Index]] — the map of the vault: folder tree with links and the reading path.
 2. [[Fresh Project - Stack]] — what we are building, in plain words.
-3. [[Words List]] — plain meanings of the technical words used in this vault.
+3. The term glossaries: [[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]] for plain meanings of every technical word (the hub [[Words List]] points to them).
 4. [[Vault Rules - HARD]] — the rules for writing in this vault.
 5. [[Phase 0 - Log]] — what was done in Phase 0, what was skipped and the test results.
 6. [[Phase 1 - Log]] — what was done in Phase 1, the test results and the failures.

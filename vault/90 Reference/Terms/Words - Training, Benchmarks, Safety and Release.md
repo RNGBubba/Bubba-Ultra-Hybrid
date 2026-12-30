@@ -3,8 +3,8 @@
 Status: written 2026-12-29 for vault batch 2. Level: User, Builder and Maintainer.
 Folder: `90 Reference\Terms\`. Part of the hub [[Words List]].
 
-This page defines training, benchmark, safety and release words added or sharpened in vault batch
-2. The main table in [[Words List]] still holds every older term.
+This page is the entry point for training, benchmark, safety and release words (vault batch 3,
+2026-12-30). It defines words added or sharpened in vault batches 2 and 3. The main table in [[Words List]] still holds every older term.
 
 | Word | Plain meaning |
 | --- | --- |
@@ -47,6 +47,13 @@ This page defines training, benchmark, safety and release words added or sharpen
 | Public clone | A fresh clone of the public repo used to prove release gates. |
 | Stray ninth file | The local test file `models\qwen2.5-0.5b-instruct-q4_k_m.gguf` that is not on the upload list and must never be uploaded. |
 | Owed decision | A release choice only MrBubba can make, such as a licence revenue cap, the repo name or visibility. |
+| Diagnostic | A plain check or report that helps find why something is not working, such as a service `GET /health` answer on 8080, 8084, 8087, 8088, 8089 or 8090, or a test output line that names the failing part and the next step. A diagnostic suite is one of our own hard tests S1 to S8. See [[Server and Ports]] and [[Diagnostic Benchmark Suites]]. |
+| Public-style suite | A benchmark suite built in the style of a public benchmark, stored under `benchmarks/data/` and run by `scripts/public_suites.py`. Three public-style suites ship with 6 sample and manifest files; they are not the official data. See [[Public-Style Suites]]. |
+| Auto-merge | After a completed fine-tune run, the trainer merges the new adapter into a ready model and can swap one active model per part in one step (pass 57, on by default), keeping snapshots and Rollback under `backups/auto-merge`. See [[Fine-tune Auto-merge, Rollback and Snapshots]]. |
+| PEFT | Parameter-Efficient Fine-Tuning: the Python library (`peft` 0.22.0 in the trainer Python) that adds small trainable adapter matrices (LoRA) to a frozen base model. See [[Own Trainer Design]]. |
+| Leak check | The Fine-tuner guard that compares every dataset row with public benchmark prompts and answers before a run. The official benchmark files do not ship; fetch them with `scripts\fetch_public_benchmarks.py`. The guard fails closed until they exist. See [[Fine-tune Data Guard and Leak Check]]. |
+| Threat model | A short list of what could go wrong and which guard stops it. Here the guards are listed in [[Server and Ports]] and [[Serving Front Door and API Key]]: loopback bind only, Host and Origin checks, JSON required on POST, the `data/` folder blocked, and the serving key kept out of the tracked config. See [[Security Model and Threat Model]]. |
+| CSRF | Cross-Site Request Forgery: a trick where another website makes your browser send a request to this local site. The website refuses POSTs unless the Origin is its own page on 8089 and the Content-Type is `application/json`; see [[Server and Ports]] and [[Security Model and Threat Model]]. |
 
 ## Links
 

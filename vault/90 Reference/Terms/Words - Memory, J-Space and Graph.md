@@ -3,7 +3,7 @@
 Status: written 2026-12-29 for vault batch 2. Level: Builder and Maintainer.
 Folder: `90 Reference\Terms\`. Part of the hub [[Words List]].
 
-This page defines memory, J-Space and graph words added or sharpened in vault batch 2. The main
+This page is the entry point for memory, J-Space and graph words (vault batch 3, 2026-12-30). It defines memory, J-Space and graph words added or sharpened in vault batches 2 and 3. The main
 table in [[Words List]] still holds every older term.
 
 | Word | Plain meaning |

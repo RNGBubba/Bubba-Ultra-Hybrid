@@ -107,4 +107,7 @@ website\data\benchmarks\runs\<run_id>\  (run.json, run.md, responses.jsonl)
 - [[Diagnostic Benchmark Suites]]
 - [[Fine-tune Job Lifecycle]]
 - [[Settings]]
+- [[Benchmark Run Controls and Resume]]
+- [[Benchmark Judge and Honesty Rules]]
+- [[Benchmark Data, Runs and Gates]]
 - [[Index]]

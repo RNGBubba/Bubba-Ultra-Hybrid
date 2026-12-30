@@ -38,3 +38,9 @@ CPU training and export are much slower and may not fit the model memory; the no
 ## Pass 142k: first start on newer Python (2026-12-29)
 
 The pinned CUDA torch 2.11.0+cu128 wheel supports Python 3.12 to 3.14. On Python 3.15 the automatic install from first start cannot finish, so the first-start check (pass 142v) leaves the install prompt off by default (no prompt and no pip run) and says plainly that these packages are optional for the Fine-tuner and public benchmarks, that chat and the local services work without them, and that they need Python 3.12 to 3.14 and the command `python -m pip install -r requirements.txt`. Report: `GamePlan/142v-startup-fixes.md`. The full pip output stays in the setup log. Report: `GamePlan\\142k-fresh-clone.md`. See [[Fresh Project - Stack]].
+
+## Vault batch 3 links
+
+- [[Daily Use Guide]]
+- [[Troubleshooting Basics]]
+- [[Index]]

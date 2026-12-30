@@ -390,3 +390,12 @@ Settings -> General -> Listen port saves the new value into `config\website.json
 ## Pass 142w note: one port map owner
 
 `service_guard.port_map_for_base` builds the one 11-port map and `service_guard.apply_port_map` applies it; `phase3_slot_config` now calls `sg.apply_port_map(sg.DEFAULT_PORT_BASE)` instead of writing `sg.PORTS` itself, so the generator, start/stop checks and services share one owner. Fine-tune resume takes the benchmark service lock (`finetune-resume-<run_id>`) and returns 409 while busy. Proof: `scripts/pass142w_test.py` checks `design_notes_single_owners` and `m26_resume_route_busy_lock_refused`.
+
+## Vault batch 3 links
+
+- [[Router and Mode Selection]]
+- [[Service Guard and Request Safety]]
+- [[Backups and Restore]]
+- [[Config Generator and Validation]]
+- [[Front Door, Runtime Config and Endpoint Bridge]]
+- [[Index]]

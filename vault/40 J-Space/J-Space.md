@@ -315,3 +315,4 @@ No code change in J-Space. The heading above now defines `seq` at its first use 
 - [[Index]]
 - [[J-Space Tools and Workspace Format]]
 - [[J-Space Retention and Pruning]]
+- [[J-Space Tests and Proofs]]

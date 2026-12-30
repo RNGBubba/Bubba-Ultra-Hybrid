@@ -75,3 +75,11 @@ Not proven here: the real FreeDive runtime and its pinned wheels are not install
 - `delete_chat_shots` now skips any shot id that is not `[A-Za-z0-9_-]+`, so a traversal id in the shot index deletes nothing outside `shots_dir`; the prune loop in `register_shot` uses the same guard.
 - A website config that omits `data_dir` uses a temp folder under `tmp/`, never the real `website/data/freedive`. A non-shipped config with no `computer-scope.json` copy uses an empty temp scope file and never reads the real `config/computer-scope.json`; a non-shipped bridge config with no data paths stays in its own `data_dir`.
 - Proof: `scripts/pass142o_safety_polish_test.py` 9/9 (temp configs, temp data folders, no live call); `freedive_test.py` 20/20 and `computer_use_extras_test.py` 18/18 stayed green; real files and the live 8090 service were unchanged. Report: `GamePlan/142o-safety-polish.md`.
+
+## Vault batch 3 links
+
+- [[FreeDive Architecture and Setup]]
+- [[FreeDive Orchestrator and Modes]]
+- [[Computer Use Safety, Consent and Emergency Stop]]
+- [[Computer Use API, UI and Testing]]
+- [[Index]]

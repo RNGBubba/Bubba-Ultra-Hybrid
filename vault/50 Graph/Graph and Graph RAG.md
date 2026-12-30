@@ -221,4 +221,7 @@ No model was loaded. The graph service uses the shared request guard, so it pick
 - [[Fresh Project - Stack]]
 - [[Trainer Website]]
 - [[Words List]]
+- [[Graph Data Model and Tools]]
+- [[Graph RAG Algorithm]]
+- [[Graph Tests and Explorer]]
 - [[Index]]

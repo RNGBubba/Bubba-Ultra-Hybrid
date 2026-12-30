@@ -227,4 +227,7 @@ Both fit easily under 11.0 GB usable; the 10.9 GB estimate was high (Phase 2 mea
 - [[Phase 4 - Log]]
 - [[Open Decision - 32k MTP Trade-off and Plan Fixes]]
 - [[Words List]]
+- [[Model Lineup and Front-Door IDs]]
+- [[Modes and Context Budgets]]
+- [[GGUF, KV Cache and Quantization]]
 - [[Index]]

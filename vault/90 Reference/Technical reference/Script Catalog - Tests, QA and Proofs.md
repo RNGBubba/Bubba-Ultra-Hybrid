@@ -125,4 +125,8 @@ commit as MrBubba; never push without MrBubba
 - [[Release Process and Gate]]
 - [[Clean Clone, Git LFS and History Hygiene]]
 - [[Benchmarks Guide]]
+- [[Test Suites and How to Run Them]]
+- [[Regression Map and Test Evidence]]
+- [[Browser QA and Headless Checks]]
+- [[Vault Check and Doc Truth]]
 - [[Index]]

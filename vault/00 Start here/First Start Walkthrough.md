@@ -102,4 +102,6 @@ CUDA and CPU-only install ways.
 - [[Paths and Portability]]
 - [[Server and Ports]]
 - [[Start Here]]
+- [[Daily Use Guide]]
+- [[Troubleshooting Basics]]
 - [[Index]]

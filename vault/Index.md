@@ -2,14 +2,14 @@
 
 This is the map of the vault. A WikiLink (an Obsidian link like `[[Start Here]]`) opens another note. Notes are grouped in numbered folders by project part. The root holds only [[Start Here]] and this Index.
 
-Plan status: draft 4 (`GamePlan\01-gameplan.md`, 2026-12-17) is the planning baseline; the vault does not edit it. Phases 0–9 are complete (Phase 9 complete 2026-12-20). Current state (2026-12-29, HEAD pass 142u): the release pack is written (`GamePlan/RELEASE-NOTES-2026-12-30.md`, `HF-UPLOAD-2026-12-30.md`, `HF-MODEL-CARD.md`, `RELEASE-DAY-CHECKLIST.md`), a fresh clone passed the first-start proof (pass 142k), and Phase 10 publishing waits for the owner's go. Vault batch 1 (2026-12-29) fixed 15 stale or wrong notes and added 18 teaching notes in 3 new sub-folders under `60 Website\`. Reader note: paths like `<project folder>\...` in older notes are the author's install folder; on your PC use the folders from `config\paths.json`.
+Plan status: draft 4 (`GamePlan\01-gameplan.md`, 2026-12-17) is the planning baseline; the vault does not edit it. Phases 0–9 are complete (Phase 9 complete 2026-12-20). Current state (2026-12-29, HEAD pass 142u): the release pack is written (`GamePlan/RELEASE-NOTES-2026-12-30.md`, `HF-UPLOAD-2026-12-30.md`, `HF-MODEL-CARD.md`, `RELEASE-DAY-CHECKLIST.md`), a fresh clone passed the first-start proof (pass 142k), and Phase 10 publishing waits for the owner's go. Vault batch 1 (2026-12-29) fixed 15 stale or wrong notes and added 18 teaching notes in 3 new sub-folders under `60 Website\`. Reader note: paths like `<project folder>\...` in older notes are the author's install folder; on your PC use the folders from `config\paths.json`. Vault batch 3 (2026-12-30) completes the massive vault plan: the vault now holds the planned 180 notes in 20 sub-folders. It adds 65 teaching notes, moves 17 existing notes into their planned sub-folders, and makes the four domain glossaries the entry points for term lookup.
 
 ## Reading path for a total beginner
 
 Read in this order:
 1. [[Start Here]] — what the vault is and what is done.
 2. [[Fresh Project - Stack]] — what we are building, in plain words.
-3. [[Words List]] — plain meanings of every technical word used in this vault.
+3. The term glossaries: [[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]] for plain meanings of every technical word (the hub [[Words List]] points to them).
 4. [[Vault Rules - HARD]] — the rules for writing in this vault.
 5. [[Phase 0 - Log]] — the Phase 0 record: what was created, what was skipped, test results.
 6. [[Phase 1 - Log]] — the Phase 1 record: engine, models, server test results, failures.
@@ -36,6 +36,15 @@ Batch 2 added 30 notes in 6 new sub-folders under `60 Website\`, `80 Work on the
 - **P3 Builder and maintainer:** [[Memory Service API and Tools]], [[Memory Load Policy and Scheduling]], [[Memory Store Schema]], [[Memory Recall and Search Pipeline]], [[Memory Update Delete and Re-embed]], [[J-Space Tools and Workspace Format]], [[J-Space Retention and Pruning]], [[Trainer Engines and Training Data Pipeline]], [[Fine-tune Export, Quantize and Publish]], [[API and Route Reference]], [[Script Catalog - Website and Features]], [[Script Catalog - Tests, QA and Proofs]].
 - **P4 Release, terms and rules:** [[Release Process and Gate]], [[Release Notes, HF Upload and Public Set]], [[Clean Clone, Git LFS and History Hygiene]], [[QoL and Release Log]], [[Words List]], [[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]], [[Vault Rules - HARD]], [[Licences in Plain Words]].
 
+## Vault batch 3 map and reading paths (2026-12-30)
+
+Batch 3 completes the massive vault plan: 65 new notes and 17 moved notes now fill the 20 planned sub-folders. Term lookup starts with the four domain glossaries ([[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]]); [[Words List]] is the hub that points to them.
+
+- **P1 First start, core model, server and graph lessons:** [[Daily Use Guide]], [[Troubleshooting Basics]], [[Model Lineup and Front-Door IDs]], [[Modes and Context Budgets]], [[GGUF, KV Cache and Quantization]], [[Router and Mode Selection]], [[Service Guard and Request Safety]], [[Backups and Restore]], [[Config Generator and Validation]], [[Front Door, Runtime Config and Endpoint Bridge]], [[Graph RAG Algorithm]].
+- **P2 Website user lessons:** [[Agent Roles, Templates and Chat]], [[Agent Editor, Add and Delete]], [[Skills Library, Upload and Trashcan]], [[Skills Marketplace and SkillsLLM]], [[Tool Loop and Tool Services]], [[MCP Setup, Tools and Safety]], [[MCP Marketplace and Private Servers]], [[Browser Safety, Panel and Testing]], [[Benchmark Run Controls and Resume]], [[Benchmark Judge and Honesty Rules]], [[Benchmark Data, Runs and Gates]], [[Settings Pages and Forms]], [[Settings Import, Export and Presets]], [[Appearance, Theme Schema and Editor]], [[Website Troubleshooting and Recovery]], [[FreeDive Orchestrator and Modes]], [[Computer Use Safety, Consent and Emergency Stop]], [[Version and Pass Map]].
+- **P3 Builder lessons:** [[Graph Data Model and Tools]], [[Graph Tests and Explorer]], [[Fine-tune Auto-merge, Rollback and Snapshots]], [[Website Service Architecture]], [[Front End, Static Files and CodeMirror]], [[Website Request Guards and API Surface]], [[Website Config, Data Folders and Privacy]], [[Website QA and Browser Testing]], [[J-Space Tests and Proofs]], [[FreeDive Architecture and Setup]], [[Computer Use API, UI and Testing]], [[Decision - Local-Only Website and Safety]], [[Decision - Modes, Routing and Tool Precedence]], [[How a Pass Works]], [[Feature Change Walkthrough]], [[Config Reference]], [[Script Catalog - Model, Server and Services]], [[Script Catalog - Training, Data and Release]], [[File and Folder Map]], [[Data Formats and Schemas]], [[Environment Variables and Launch Flags]].
+- **P4 Maintainer, safety and proof lessons:** [[Speed Benchmarks - 4B and Slot]], [[Speed Benchmarks - Ornith 9B]], [[Memory, J-Space and Graph Proofs]], [[Website and Launcher Proofs]], [[Benchmark and Test Pass History]], [[Test Suites and How to Run Them]], [[Regression Map and Test Evidence]], [[Browser QA and Headless Checks]], [[Vault Check and Doc Truth]], [[Decision Register]], [[Dropped and Rejected Ideas]], [[Public Data and Privacy]], [[Security Model and Threat Model]], [[POSIX Do-Not-Touch Rules]], [[Vault Maintenance and Style Guide]].
+
 ## Reading paths by role (2026-12-29)
 
 Start with the beginner path above, then pick the path that fits your job. Each note defines its terms at first use.
@@ -43,7 +52,7 @@ Start with the beginner path above, then pick the path that fits your job. Each 
 - **Path A — Chat user:** [[Chat Composer and Controls]], [[Chat Loop and Streaming]], [[Chat History, Projects and Pins]], [[Chat Attachments and Images]], [[Message Queue]], [[Edit Resend, Branches and Reply Versions]], [[Slash Commands]], [[Prompts, Auto Rules and Tool Precedence]], [[Model Picker and Search]], [[Chat Model Choice Votes Panels]], [[Bubba Modes and Stop]], [[Token Limits and Resume]].
 - **Path B — Builder and maintainer:** [[Trainer Website]], [[Coding Workspace]], [[Chat Loop and Streaming]], [[Prompts, Auto Rules and Tool Precedence]], [[Coding Projects and File Tree]], [[Coding Chat and Change Log]], [[Coding Missions]], [[Coding Tools, Paged Reads and API]], [[Chat History, Projects and Pins]].
 - **Path C — Models and serving:** [[Models and Endpoints]], [[Model Reasoning Levels]], [[Models Tab and Fleet Control]], [[Serving Front Door and API Key]], [[Context Limits and GGUF Scan]], [[Add Model, Model Mapping and Swap]], [[Remote Endpoints and Local Model Servers]], [[Engine]], [[Server and Ports]].
-- **Path D — Release and settings:** [[Settings]], [[Fine-tuner and Benchmarks]], [[Words List]], [[Decision - Paths and Setup]].
+- **Path D — Release and settings:** [[Settings]], [[Fine-tuner and Benchmarks]], the four domain glossaries ([[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]]), [[Decision - Paths and Setup]].
 
 ## Folder tree (outline with links)
 
@@ -54,11 +63,16 @@ Start with the beginner path above, then pick the path that fits your job. Each 
   - [[Fresh Project - Stack]]
   - [[Python Requirements]]
   - [[First Start Walkthrough]]
+  - [[Daily Use Guide]]
+  - [[Troubleshooting Basics]]
 - `10 Model\`
   - [[Main Brain - Bubba 4B]]
   - [[Drafter Slot]]
   - [[Get the Models With One Script]]
   - [[Base Model Research]]
+  - [[Model Lineup and Front-Door IDs]]
+  - [[Modes and Context Budgets]]
+  - [[GGUF, KV Cache and Quantization]]
   - `Sidecars\`
     - [[Ornith - Bubba 9B]]
 - `20 Server and engine\`
@@ -66,6 +80,11 @@ Start with the beginner path above, then pick the path that fits your job. Each 
   - [[Engine]]
   - [[Launchers and Start Stop Flow]]
   - [[Paths and Portability]]
+  - [[Router and Mode Selection]]
+  - [[Service Guard and Request Safety]]
+  - [[Backups and Restore]]
+  - [[Config Generator and Validation]]
+  - [[Front Door, Runtime Config and Endpoint Bridge]]
 - `30 Memory\`
   - [[Memory Overview]]
   - [[Embedding and Reranker]]
@@ -79,24 +98,14 @@ Start with the beginner path above, then pick the path that fits your job. Each 
   - [[J-Space]]
   - [[J-Space Tools and Workspace Format]]
   - [[J-Space Retention and Pruning]]
+  - [[J-Space Tests and Proofs]]
 - `50 Graph\`
   - [[Graph and Graph RAG]]
+  - [[Graph Data Model and Tools]]
+  - [[Graph RAG Algorithm]]
+  - [[Graph Tests and Explorer]]
 - `60 Website\`
   - [[Trainer Website]]
-  - [[Fine-tuner and Benchmarks]]
-  - [[Fine-tuning Datasets]]
-  - [[Own Trainer Design]]
-  - [[Trainer Sidecars Design]]
-  - [[Trainer Sidecars Build]]
-  - [[FreeDive Computer Use]]
-  - [[Agent Hub]]
-  - [[Settings]]
-  - [[Themes]]
-  - [[Token Usage Counter]]
-  - [[Agent Concurrency and Resource Guard]]
-  - [[Skills]]
-  - [[MCP Tool Servers]]
-  - [[Built-in Browser]]
   - `Chat and controls\`
     - [[Chat Loop and Streaming]]
     - [[Chat History, Projects and Pins]]
@@ -124,25 +133,79 @@ Start with the beginner path above, then pick the path that fits your job. Each 
     - [[Context Limits and GGUF Scan]]
     - [[Add Model, Model Mapping and Swap]]
     - [[Remote Endpoints and Local Model Servers]]
+  - `Agents and skills\`
+    - [[Agent Hub]]
+    - [[Agent Concurrency and Resource Guard]]
+    - [[Skills]]
+    - [[Agent Roles, Templates and Chat]]
+    - [[Agent Editor, Add and Delete]]
+    - [[Skills Library, Upload and Trashcan]]
+    - [[Skills Marketplace and SkillsLLM]]
+  - `Tools, browser and computer\`
+    - [[Built-in Browser]]
+    - [[FreeDive Computer Use]]
+    - [[MCP Tool Servers]]
+    - [[Tool Loop and Tool Services]]
+    - [[MCP Setup, Tools and Safety]]
+    - [[MCP Marketplace and Private Servers]]
+    - [[Browser Safety, Panel and Testing]]
   - `Fine-tuning\`
+    - [[Fine-tuner and Benchmarks]]
+    - [[Fine-tuning Datasets]]
+    - [[Own Trainer Design]]
+    - [[Trainer Sidecars Design]]
+    - [[Trainer Sidecars Build]]
     - [[Fine-tuner UI Guide]]
     - [[Fine-tune Job Lifecycle]]
     - [[Fine-tune Data Guard and Leak Check]]
+    - [[Fine-tune Auto-merge, Rollback and Snapshots]]
     - [[Trainer Engines and Training Data Pipeline]]
     - [[Fine-tune Export, Quantize and Publish]]
   - `Benchmarks\`
     - [[Benchmarks Guide]]
+    - [[Benchmark Run Controls and Resume]]
     - [[Public Benchmarks and Published Scores]]
     - [[Public-Style Suites]]
     - [[Diagnostic Benchmark Suites]]
+    - [[Benchmark Judge and Honesty Rules]]
+    - [[Benchmark Data, Runs and Gates]]
+  - `Settings and appearance\`
+    - [[Settings]]
+    - [[Themes]]
+    - [[Token Usage Counter]]
+    - [[Settings Pages and Forms]]
+    - [[Settings Import, Export and Presets]]
+    - [[Appearance, Theme Schema and Editor]]
+  - `Site operations and security\`
+    - [[Website Service Architecture]]
+    - [[Front End, Static Files and CodeMirror]]
+    - [[Website Config, Data Folders and Privacy]]
+    - [[Website Request Guards and API Surface]]
+    - [[Website QA and Browser Testing]]
+    - [[Website Troubleshooting and Recovery]]
 - `70 Tests and benchmarks\`
-  - [[Benchmarks]]
-  - [[Llama.cpp Pre-flight]]
+  - `Benchmarks and proof\`
+    - [[Benchmarks]]
+    - [[Llama.cpp Pre-flight]]
+    - [[Speed Benchmarks - 4B and Slot]]
+    - [[Speed Benchmarks - Ornith 9B]]
+    - [[Memory, J-Space and Graph Proofs]]
+    - [[Website and Launcher Proofs]]
+    - [[Benchmark and Test Pass History]]
+  - `Test suites and QA\`
+    - [[Test Suites and How to Run Them]]
+    - [[Regression Map and Test Evidence]]
+    - [[Browser QA and Headless Checks]]
+    - [[Vault Check and Doc Truth]]
 - `80 Work on the project\`
   - `Decisions\`
     - [[Decision - New Build Only]]
-    - [[Open Decision - 32k MTP Trade-off and Plan Fixes]]
     - [[Decision - Paths and Setup]]
+    - [[Open Decision - 32k MTP Trade-off and Plan Fixes]]
+    - [[Decision Register]]
+    - [[Dropped and Rejected Ideas]]
+    - [[Decision - Local-Only Website and Safety]]
+    - [[Decision - Modes, Routing and Tool Precedence]]
   - `Logs\`
     - [[Phase 0 - Log]]
     - [[Phase 1 - Log]]
@@ -156,10 +219,6 @@ Start with the beginner path above, then pick the path that fits your job. Each 
     - [[Phase 9 - Log]]
     - [[Vault Organization Log - 2026-12-18]]
     - [[QoL and Release Log]]
-  - `Releases and publishing\`
-    - [[Release Process and Gate]]
-    - [[Release Notes, HF Upload and Public Set]]
-    - [[Clean Clone, Git LFS and History Hygiene]]
   - `Phases\`
     - [[Phase 1 - Build and Server]]
     - [[Phase 2 - Load Bubba 4B]]
@@ -170,9 +229,23 @@ Start with the beginner path above, then pick the path that fits your job. Each 
     - [[Phase 7 - Graph and Graph RAG]]
     - [[Phase 8 - Website]]
     - [[Phase 9 - Tests and Benchmarks]]
+  - `Releases and publishing\`
+    - [[Release Process and Gate]]
+    - [[Release Notes, HF Upload and Public Set]]
+    - [[Clean Clone, Git LFS and History Hygiene]]
+    - [[Version and Pass Map]]
+  - `Contributing and maintenance\`
+    - [[How a Pass Works]]
+    - [[Feature Change Walkthrough]]
+    - [[Vault Maintenance and Style Guide]]
 - `85 Computer Use\`
   - [[Computer Use Scope and Stop]]
   - [[Do-Not-Touch List]] (Windows pass 110b; Linux and macOS lists pass 110c, report `GamePlan/110c-do-not-touch-linux-macos.md`)
+  - [[FreeDive Architecture and Setup]]
+  - [[FreeDive Orchestrator and Modes]]
+  - [[Computer Use Safety, Consent and Emergency Stop]]
+  - [[POSIX Do-Not-Touch Rules]]
+  - [[Computer Use API, UI and Testing]]
 - `90 Reference\`
   - `Terms\`
     - [[Words List]]
@@ -181,12 +254,20 @@ Start with the beginner path above, then pick the path that fits your job. Each 
     - [[Words - Memory, J-Space and Graph]]
     - [[Words - Training, Benchmarks, Safety and Release]]
   - `Rules and licences\`
-    - [[Vault Rules - HARD]]
     - [[Licences in Plain Words]]
+    - [[Vault Rules - HARD]]
+    - [[Public Data and Privacy]]
+    - [[Security Model and Threat Model]]
   - `Technical reference\`
-    - [[API and Route Reference]]
+    - [[Config Reference]]
+    - [[Script Catalog - Model, Server and Services]]
     - [[Script Catalog - Website and Features]]
     - [[Script Catalog - Tests, QA and Proofs]]
+    - [[Script Catalog - Training, Data and Release]]
+    - [[API and Route Reference]]
+    - [[File and Folder Map]]
+    - [[Data Formats and Schemas]]
+    - [[Environment Variables and Launch Flags]]
 
 A note marked "planned note" is a short stub. It holds the place for a full note that is written in the phase named in the stub.
 

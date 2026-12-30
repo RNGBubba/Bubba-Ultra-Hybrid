@@ -1,5 +1,7 @@
 # 10 — Swarm audit round 2, part C of 3: Docs, vault and start guide re-audit after fix pass 1
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Date: 2026-12-21. Read-only audit. No GPU, no model load, no service start or stop, no edit except this file.
 Rule used: `VaultTeaching.md` (hard rule for every doc).
 Sources read: `START.md`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `scripts/start_bubba.py`, `scripts/stop_bubba.py`, `scripts/bubba_paths.py`, `scripts/phase2_vault_check.py`, `config/paths.json`, `config/*.json`, `config/llama-swap.yaml`, `vault/` (41 notes), `GamePlan/` (all docs), `website/` (4 files), git state. All findings come from reading files.

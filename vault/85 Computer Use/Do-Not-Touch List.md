@@ -209,4 +209,4 @@ The full source list with primary/secondary marks is in the repo copy: [research
 
 ## Links
 
-[[Computer Use Scope and Stop]] · [[FreeDive Computer Use]] · [[Settings]] · [[Words List]] · [[Index]] · [[Start Here]]
+[[Computer Use Scope and Stop]] · [[FreeDive Computer Use]] · [[POSIX Do-Not-Touch Rules]] · [[Computer Use Safety, Consent and Emergency Stop]] · [[Security Model and Threat Model]] · [[Settings]] · [[Words List]] · [[Index]] · [[Start Here]]

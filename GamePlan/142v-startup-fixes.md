@@ -106,7 +106,7 @@ The package folders checked are now the training Python site-packages, the repo 
 
 ### 24. MEDIUM: Stale training website note and missing launcher — FIXED
 
-There is no separate training-website launcher; the Fine-tuner lives in the main site. `vault/60 Website/Trainer Website.md` now says to start with `Start-BubbaAI.cmd` and stop with `Stop-Bubba.cmd`, and to open Settings > Fine-tuner (`vault/60 Website/Trainer Website.md:45`). The old direct `website_service.py` / `phase8_clean_stop.py` steps are gone. Tests check the note text.
+There is no separate training-website launcher; the Fine-tuner lives in the main site. `vault/60 Website/Trainer Website.md` now says to start with `Start-BubbaAI.cmd` and stop with `Stop-Bubba.cmd` (`vault/60 Website/Trainer Website.md:56`), and its hub map points to the Fine-tuner notes (`vault/60 Website/Trainer Website.md:19`). The old direct `website_service.py` / `phase8_clean_stop.py` steps are gone. Tests check the note text.
 
 ### 25 to 37. LOW (10) and NIT (3) — NOT FIXED
 

@@ -722,3 +722,13 @@ Report: `GamePlan/142u-docs-rework.md` (draft notes `GamePlan/Audit-massive-docs
 ## Pass 142w note (2026-12-29)
 
 Code and website audit fixes: Stop keeps partial text in Chat, Coding and Agent Hub; mid-stream reset keeps text; edit-and-resend validates first; Listen port save needs a restart; model picker button stays in sync; status and Fine-tuner polls keep focus and typed input; all-route-failure diagnostics save failed with no score; failed setup releases the GPU lock; MCP, Skills and Browser tests use fake local services; browser suites skip cleanly on a clean clone; owner-only key save removes explicit System/Administrator ACEs; message queue, edit, branches and regenerate have HTTP and Node tests. MEDIUM follow-up fixed 20 of 27 (bounded HTTP/MCP reads, safe backup rotation, incomplete-stream notice, Coding thinking tier, failed service-tool notice, cancel-aware search_files, Escape/popup modal/focus and tablist fixes, clean-install data/MCP tests, settings port test, resume spawn restore, partial-run compare, resume lock, sync-state repair) and implemented three design notes (one port-map owner, one worker-ownership check, one HF base path helper); The finish commits also close M5 (Stop stops waiting for a service tool call and says the server may still finish it), M8 (`state.settingsPage` drives the benchmark poll), M17 (clean-install skip), M18 (Node.js documented), M20 (release-gate writer `scripts/run_test_battery.py` writes Git-ignored `logs/doc-test-counts.json`; `doc_truth_checks.py` reads it and falls back to clean-clone constants), M21 (browser QA runs inside the suite), M23 (temp-DB memory save/recall and J-Space functional test `scripts/pass142w_memory_jspace_test.py` 14/14), L9 (failed reply saves an assistant error record), L11 (paged reads stream in chunks with cancel checks), L16 (bounded memory search and targeted graph queries), and all LOW/NIT items. Live browser walk `scripts\qa_142w_browser.py` 13/13 PASS, including the H7 seeded run detail, H6 save/clear dirty path and M7 real mid-search cancel. See `GamePlan/142w-code-fixes.md`.
+
+## Vault batch 3 links
+
+- [[Website Service Architecture]]
+- [[Front End, Static Files and CodeMirror]]
+- [[Website Config, Data Folders and Privacy]]
+- [[Website Request Guards and API Surface]]
+- [[Website QA and Browser Testing]]
+- [[Website Troubleshooting and Recovery]]
+- [[Index]]

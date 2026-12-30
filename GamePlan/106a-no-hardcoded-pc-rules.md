@@ -11,7 +11,7 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 - `scripts/freedive_helper.py:8` — docstring "never the system drive profile".
 - `website/index.html:1419,1424,1429` (pass-104 wording) — scope rule text with "never touch the system drive".
 - `website/app.js:8580` — label "Private places on this PC".
-- `vault/60 Website/FreeDive Computer Use.md:19,53,62` — scope rule, system-drive wording and private file name.
+- `vault/60 Website/Tools, browser and computer/FreeDive Computer Use.md:19,53,62` — scope rule, system-drive wording and private file name.
 - `vault/85 Computer Use/Computer Use Scope and Stop.md:27` — private file name.
 - `vault/90 Reference/Terms/Words List.md:324` — scope rule row.
 - `GamePlan/104-freedive-build.md:8,9,33` — private file name and old shipped scope wording.
@@ -32,7 +32,7 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 - `scripts/finetune_worker.py:209` — docstring example with a drive path.
 - Other test fixtures that use C: on purpose to prove drive-relative path refusal: `scripts/coding_chat_test.py:608`, `scripts/coding_workspace_test.py:495`, `scripts/phase9_config_validate_test.py:138,154`, `scripts/phase9_service_guard_test.py:2149`, `scripts/phase9_stop_ownership_test.py:391`.
 - `LICENSES/README.md:20` — provenance path `the FreeDive source folder\LICENSE`.
-- `vault/60 Website/Own Trainer Design.md:44,60`, `vault/60 Website/Trainer Sidecars Design.md:90`, `GamePlan/49-trainer-sidecars-design.md:222,261`, `GamePlan/52-trainer-sidecars-build.md:86`, `GamePlan/66-finetuning-datasets.md:5`, `GamePlan/48-own-trainer-design.md:10,95` — historical design notes that assumed any local drive or a system-drive ban.
+- `vault/60 Website/Fine-tuning/Own Trainer Design.md:44,60`, `vault/60 Website/Fine-tuning/Trainer Sidecars Design.md:90`, `GamePlan/49-trainer-sidecars-design.md:222,261`, `GamePlan/52-trainer-sidecars-build.md:86`, `GamePlan/66-finetuning-datasets.md:5`, `GamePlan/48-own-trainer-design.md:10,95` — historical design notes that assumed any local drive or a system-drive ban.
 - Historical vault notes under `vault/00 Start here/`, `vault/20 Server and engine/`, `vault/Start Here.md` list `...` as the author's install folder; `vault/Start Here.md:7` already carries the reader note that these are the author's folder and readers use `config\paths.json`.
 - Private folder names in public tree: `GamePlan/09-swarm-audit-c-docs.md:67` and `GamePlan/10-swarm-round2-c-docs.md:108` quoted the owner's private folder list. `GamePlan/04-research-1.md:46` has the vendor URL `lmstudio.ai` (not a path rule).
 - Not public or not ours: `config/phase*-snapshots/` (ignored snapshots with old E: paths), `website/data/benchmarks/runs/...` (real historical run data with E: paths, untouched), `tools/freedive` upstream source and vendored wheels (external code; `C:\Windows` fallback in its own provider), `tmp/` (ignored).
@@ -44,7 +44,7 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 - `config/freedive.json`: `denyListFile` is now `config/computer-scope.json`; comment says the list is the user's own and empty blocks nothing.
 - `scripts/freedive_bridge.py`, `scripts/freedive_service.py`, `scripts/freedive_helper.py`: load the user list from `denyListFile` (default `config/computer-scope.json`). An optional owner-private list (`private/computer-scope.json`) is read only when it exists on that PC and its rules are merged. No drive or folder is hard-coded in code or config. Fresh install with no private file has an empty deny list.
 - `scripts/freedive_service.py` now accepts an install root (defaults to the repo root), so all FreeDive data, shots, token and deny-list paths resolve under the configured install folder, not an assumed E: folder. Browser candidates in `config/freedive.json` use `%ProgramFiles%` / `%ProgramFiles(x86)%` environment tokens and are expanded at run time.
-- Scope wording is neutral everywhere: `website/index.html`, `website/app.js`, `scripts/freedive_bridge.py`, `vault/60 Website/FreeDive Computer Use.md`, `vault/85 Computer Use/Computer Use Scope and Stop.md`, `vault/90 Reference/Terms/Words List.md`. The text now says the rule is the user's deny list (empty by default; edit it in Settings), not a built-in system-drive ban.
+- Scope wording is neutral everywhere: `website/index.html`, `website/app.js`, `scripts/freedive_bridge.py`, `vault/60 Website/Tools, browser and computer/FreeDive Computer Use.md`, `vault/85 Computer Use/Computer Use Scope and Stop.md`, `vault/90 Reference/Terms/Words List.md`. The text now says the rule is the user's deny list (empty by default; edit it in Settings), not a built-in system-drive ban.
 
 ### Finetune and trainer commands are relative to the install folder
 - New `scripts/command_paths.py`: resolves `{python}` to `config/finetune.json` `trainingPython` (empty means a venv inside the install folder if present, else the Python running the site) and resolves relative script tokens such as `scripts/bubba_trainer.py` against the install root.
@@ -55,7 +55,7 @@ Date: 2026-12-27. Start HEAD: `a89627f` (pass 105b). Owner request: "nothing wri
 ### Guard test and docs
 - New `scripts/no_hardcoded_pc_test.py` (4 checks): (1) shipped config has no drive paths and the deny list ships empty; (2) public tree has no drive-block rule and no owner-private folder name (names come from the private file if present, URLs stripped); (3) fresh install on a fake install root with no private file has an empty deny list, blocks nothing for C/E/F paths and redirects no FreeDive data/deny path to the repo or private folder; (4) when the owner-private list is present, its drive and folder rules still block in bridge and service (skipped cleanly on a fresh install).
 - `scripts/freedive_test.py` no longer requires `private/computer-scope.json` to exist and checks `denyListFile` is `config/computer-scope.json`.
-- Redacted private folder names from `GamePlan/09-swarm-audit-c-docs.md:67` and `GamePlan/10-swarm-round2-c-docs.md:108`; neutralised system-drive wording in `GamePlan/49-trainer-sidecars-design.md`, `GamePlan/66-finetuning-datasets.md`, `GamePlan/Audit-freedive-docs.md`, `vault/60 Website/Own Trainer Design.md`, `vault/60 Website/Trainer Sidecars Design.md`.
+- Redacted private folder names from `GamePlan/09-swarm-audit-c-docs.md:67` and `GamePlan/10-swarm-round2-c-docs.md:108`; neutralised system-drive wording in `GamePlan/49-trainer-sidecars-design.md`, `GamePlan/66-finetuning-datasets.md`, `GamePlan/Audit-freedive-docs.md`, `vault/60 Website/Fine-tuning/Own Trainer Design.md`, `vault/60 Website/Fine-tuning/Trainer Sidecars Design.md`.
 - Updated line refs in `GamePlan/78`, `GamePlan/81` and `GamePlan/89` that pointed at shifted lines in `scripts/finetune_service.py`, `scripts/auto_merge.py` and `scripts/diagnostic_bench.py`.
 
 ## 3. Checks run (light, real results)

@@ -25,4 +25,8 @@ The plan was revised to draft 4: the old restore phase (and old END GOAL section
 - [[Fresh Project - Stack]]
 - [[Phase 1 - Build and Server]]
 - [[Vault Organization Log - 2026-12-18]]
+- [[Decision Register]]
+- [[Dropped and Rejected Ideas]]
+- [[Decision - Local-Only Website and Safety]]
+- [[Decision - Modes, Routing and Tool Precedence]]
 - [[Index]]

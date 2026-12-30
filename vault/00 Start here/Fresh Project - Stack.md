@@ -38,7 +38,7 @@ All memory numbers above are **estimates** from the model reports, as marked in 
 
 ## Words used here
 
-Every technical word in this note has a plain meaning in [[Words List]] (in `90 Reference\`). The list covers stack, context, token, drafter, draft-simple, draft-mtp, router, router decision, group, slot entry, swap time, sidecar, swap-in, VRAM, GGUF, KV cache, fp16, q8_0, MTP, service, tool service, tool call, stdio MCP, knowledge graph, graph service, graph note, graph link, Graph RAG, best_path, two-hop test, six linked tiers, embedding model, reranker and estimate.
+Every technical word in this note has a plain meaning in the four domain glossaries ([[Words - Models and Engine]], [[Words - Website, Chat and Coding]], [[Words - Memory, J-Space and Graph]], [[Words - Training, Benchmarks, Safety and Release]]); [[Words List]] is the hub that points to them. The list covers stack, context, token, drafter, draft-simple, draft-mtp, router, router decision, group, slot entry, swap time, sidecar, swap-in, VRAM, GGUF, KV cache, fp16, q8_0, MTP, service, tool service, tool call, stdio MCP, knowledge graph, graph service, graph note, graph link, Graph RAG, best_path, two-hop test, six linked tiers, embedding model, reranker and estimate.
 
 ## How the parts fit
 
@@ -113,3 +113,9 @@ A real `git clone --no-hardlinks` of the repo into a new folder had no models, l
 ## Pass 142m: release gate 4 fixes (2026-12-29)
 
 The shipped tree no longer prints the PC's machine name: `GamePlan\142l-gate-3-fixes.md` says `the PC's machine name`, and the banned names scan now rejects the machine name in tracked text and paths (proved by a scratch copy that failed while the real tree passed). `GamePlan\README.md` is 80 lines with the joined 142k/142l row split and the drive wording made plain. `MODEL-LICENCES.md` line 8 names the 8 shipped model files with sizes and licences and says a locally added `.gguf` is not part of the download or the licence list. The guard test and the launcher check now isolate the FreeDive config in a temp folder, so running them with the real stack up does not stop FreeDive on 8090. Report: `GamePlan\142m-gate-4-fixes.md`. See [[Decision - Paths and Setup]].
+
+## Vault batch 3 links
+
+- [[Daily Use Guide]]
+- [[Troubleshooting Basics]]
+- [[Index]]

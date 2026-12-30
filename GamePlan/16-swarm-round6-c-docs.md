@@ -1,5 +1,7 @@
 # 16 - Swarm audit round 6, part C: Docs, vault, package and publishing
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Date: 2026-12-21. Read-only audit of the project folder. New files written: this file only. No commit, no push, no GPU work, no model load, no stack start, no port opened.
 
 Git at start: branch `main`, HEAD `7574919` ("Apply post-audit fixes for fix pass 5", 2026-12-21 11:17:29), earlier commits `19dece1` and `ec72a66`, no remote, no upstream, nothing pushed. Untracked at start: `GamePlan/16-swarm-round6-a-code.md` (11:35, round-6 code audit, 26,965 B). While this audit ran, the tests audit wrote `GamePlan/16-swarm-round6-b-tests.md` (11:44, 27,803 B) and ran the vault check at 11:44:19. At the end: three round-6 reports are untracked (code, tests, this docs report); no tracked file changed.

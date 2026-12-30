@@ -259,3 +259,18 @@ The machine name was removed from the tracked pass 142l report and the banned na
 ## Pass 142u: docs rework and vault batch 1 (2026-12-29)
 
 The docs rework replaces root `README.md` with a 79-line, six-section draft and matches START, licence docs, release pack and vault notes to the live code. Vault batch 1 (same day) fixes the 15 stale or wrong notes from `GamePlan/Audit-massive-vault-2026-12-29.md` and adds 18 teaching notes in three new sub-folders under `60 Website\`: `Chat and controls\`, `Coding workspace\` and `Models and serving\`. Existing notes moved into those sub-folders keep their file names, so every WikiLink still resolves. [[Index]] holds the new folder tree and four reading paths. Earlier release-prep passes are recorded in [[Phase 9 - Log]] sections 56 to 61 (142p release pack, 142q model search, 142r skills upload and delete, 142s release pack refresh, 142t README top bar, 142u docs rework). No product code changed in vault batch 1; no model was loaded and no GPU work ran. The Review sub-agent and the Doc Auditor read the full staged diff before commit, and their fixes were applied.
+
+## Vault batch 3 links (2026-12-30)
+
+- [[Decision Register]]
+- [[Dropped and Rejected Ideas]]
+- [[Decision - Local-Only Website and Safety]]
+- [[Decision - Modes, Routing and Tool Precedence]]
+- [[Public Data and Privacy]]
+- [[Security Model and Threat Model]]
+- [[File and Folder Map]]
+- [[Environment Variables and Launch Flags]]
+- [[Backups and Restore]]
+- [[Config Generator and Validation]]
+- [[How a Pass Works]]
+- [[Index]]

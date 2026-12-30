@@ -3,7 +3,7 @@
 Status: written 2026-12-29 for vault batch 2. Level: User and Builder.
 Folder: `90 Reference\Terms\`. Part of the hub [[Words List]].
 
-This page defines model and engine words added or sharpened in vault batch 2. The main table in
+This page is the entry point for model and engine words (vault batch 3, 2026-12-30). It defines model and engine words added or sharpened in vault batches 2 and 3. The main table in
 [[Words List]] still holds every older term. Start here when a note about startup, model files or
 training uses a word you do not know.
 
@@ -35,6 +35,12 @@ training uses a word you do not know.
 | Contrastive loss | A training loss that pulls a query's number list close to its positive text and away from its hard negatives. |
 | Hard negative | A text that looks similar to the right answer but is wrong. It makes the embedder and reranker sharper. |
 | Logits | The raw scores a model gives every next token before it picks one. A full-size logits tensor is what the sliced loss avoids. |
+| Context limit | The largest context window (input plus output tokens) a model may use, saved per model in `website/data/model-sources/context-limits.json`. Key forms are `front:<app id>`, `local:<model id>` and `endpoint:<base url>/v1|<model id>`; lowest allowed value 256, highest 10,000,000. See [[Context Limits and GGUF Scan]]. |
+| Model source | Any place a model comes from: a shipped front-door model, a local GGUF file or folder, a local model server, or a remote endpoint. Sources are recorded in `website/data/model-sources/registry.json` and mapped in `model-map.json`. See [[Add Model, Model Mapping and Swap]]. |
+| Serving key | The optional password that protects the llama-swap front door on 8080. It looks like `sk-` plus 32 hex characters, lives only in the untracked file `config/serving-auth.json`, and clients send it as `Authorization: Bearer <key>`. See [[Serving Front Door and API Key]]. |
+| First start | The one-time setup wizard in `scripts/first_start.py` that runs before the stack starts. It asks for a data folder and offers to install the pinned Python packages, then writes the answers to `config/setup.json` (`first_start_done: true`). Later starts ask nothing. See [[First Start Walkthrough]]. |
+| Served model name | The model id that the front door on 8080 answers to in `/v1/models` and accepts in a chat request. It can be a shipped app id (for example `bubba-4b`), a mapped id or an alias. See [[Models and Endpoints]]. |
+| Slot alias | A second name for a llama-swap model entry, added with `--alias <app id>` and the YAML `aliases:` list by `scripts/front_door_config.py`, so the front door accepts both the source model id and the app id. `includeAliasesInList` makes aliases show in `/v1/models` too. See [[Add Model, Model Mapping and Swap]]. |
 
 ## Links
 

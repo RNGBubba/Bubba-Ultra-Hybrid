@@ -1,5 +1,7 @@
 # 14 — Swarm audit round 5, part C: Docs, vault, package and publishing
 
+Vault batch 3 note (2026-12-30): `vault/60 Website/Trainer Website.md` was split into a hub plus archive in vault batch 2 (2026-12-29). The line references to it in this historical report no longer point at the quoted text and cannot be mapped with certainty; they are kept as history.
+
 Date: 2026-12-21. Read-only audit. No GPU, no model load, no stack start, no model download. One file written (this file). Rule used: `VaultTeaching.md` (hard rule for every doc). Earlier docs audits: `12-swarm-round4-c-docs.md`; fix passes read first: `13-fix-pass4-b-docs.md` (commit `c3166f7`) and `13-fix-pass4-a-code-tests.md` (commit `e223734`). HEAD at audit start: `e223734`, clean `## main`.
 
 Sources checked (all live checks 2026-12-21): root files (`README.md`, `START.md`, `LICENSE`, `NOTICE`, `MODEL-LICENCES.md`, `LICENSES\**`, `.gitignore`, `.gitattributes`, `Start-Bubba.cmd`, `Stop-Bubba.cmd`, `download-bubba.cmd`, `download-bubba.sh`, `VaultTeaching.md`), `config/`, `scripts/` (paths, backup, start, stop, old clean-stop helper), `website/`, `tools/` counts, all 42 vault notes, `GamePlan/README.md` and `GamePlan/00-END-GOAL.md`, the current JSON/text logs in `logs/`, git state and history, and the upstream licence/metadata pages named in the tables below (HF raw LICENSE files, HF API model metadata, GitHub `ornith-ai/Ornith-1` LICENSE and README, GitHub `ggml-org/llama.cpp` tag b13435 LICENSE, Google Gemma 4 licence page).

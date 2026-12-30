@@ -239,3 +239,14 @@ prefixes; this list is exact.
 /api/themes/save /api/themes/upload-asset /api/themes/validate /api/usage /api/usage/model/delete
 /api/words-list
 ```
+
+## Vault batch 3 links
+
+- [[Config Reference]]
+- [[File and Folder Map]]
+- [[Data Formats and Schemas]]
+- [[Environment Variables and Launch Flags]]
+- [[Website Service Architecture]]
+- [[Website Request Guards and API Surface]]
+- [[Website Config, Data Folders and Privacy]]
+- [[Index]]

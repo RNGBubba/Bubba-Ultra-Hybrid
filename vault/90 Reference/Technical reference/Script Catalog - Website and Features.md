@@ -139,4 +139,6 @@ fix the note.
 - [[Fine-tune Export, Quantize and Publish]]
 - [[Benchmarks Guide]]
 - [[Launchers and Start Stop Flow]]
+- [[Script Catalog - Model, Server and Services]]
+- [[Script Catalog - Training, Data and Release]]
 - [[Index]]

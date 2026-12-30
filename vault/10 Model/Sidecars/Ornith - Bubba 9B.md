@@ -161,4 +161,7 @@ Final-build long-read rows (all eight measured in Part 1, 2026-12-19; llama.cpp 
 - [[Open Decision - 32k MTP Trade-off and Plan Fixes]]
 - [[Fresh Project - Stack]]
 - [[Words List]]
+- [[Model Lineup and Front-Door IDs]]
+- [[Modes and Context Budgets]]
+- [[GGUF, KV Cache and Quantization]]
 - [[Index]]

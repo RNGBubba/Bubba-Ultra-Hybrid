@@ -169,4 +169,7 @@ Final-build rows (llama.cpp build 13435, final config unchanged, long-read promp
 - [[Phase 4 - Log]]
 - [[Open Decision - 32k MTP Trade-off and Plan Fixes]]
 - [[Words List]]
+- [[Model Lineup and Front-Door IDs]]
+- [[Modes and Context Budgets]]
+- [[GGUF, KV Cache and Quantization]]
 - [[Index]]
