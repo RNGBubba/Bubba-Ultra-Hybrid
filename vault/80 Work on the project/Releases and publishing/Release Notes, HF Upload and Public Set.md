@@ -103,6 +103,20 @@ release pack (notes, upload list, model card, checklist)
 MrBubba reads, decides, signs: publish
 ```
 
+## HF upload result (2026-12-30)
+
+The upload pass ran as `MrBubbaJ`. The 8 GGUF files (12,707,151,680 bytes) are public,
+verified by size and oid, split across three repos with the model card and licence set
+in each:
+
+- https://huggingface.co/MrBubbaJ/Bubba-4B — 4B main, MTP head, image projector
+- https://huggingface.co/MrBubbaJ/Bubba-9B — 9B coding sidecar
+- https://huggingface.co/MrBubbaJ/Bubba-3B-A1.5B-MoE — 0.8B, 2B, Embed and Rerank
+
+The model card now names the three repos (family overview); the licence and notice
+files went up as at HEAD. The stray 9th GGUF was not uploaded. Full file table, oids
+and open owner items: `GamePlan/hf-upload-result.md`.
+
 ## Links
 
 - [[Release Process and Gate]]
