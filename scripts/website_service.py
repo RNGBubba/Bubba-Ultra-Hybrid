@@ -146,6 +146,7 @@ import mcp_market as mcpmarket  # noqa: E402
 import browser_service as brs  # noqa: E402
 import freedive_orchestrator as fo  # noqa: E402
 import stop_bubba as sb  # noqa: E402
+import process_time as tc  # noqa: E402
 from service_guard import host_allowed, origin_allowed  # noqa: E402,F401
 
 ROOT = bp.ROOT
@@ -1267,7 +1268,8 @@ class FrontDoor:
             return {"ok": False, "http_status": 500,
                     "error": f"Could not start llama-swap: {type(e).__name__}: {e}"}
         entry = {"pid": proc.pid, "port": port, "log": str(self.log_path),
-                 "image": image, "config": config_abs}
+                 "image": image, "config": config_abs,
+                 "created": tc.process_creation_time(proc.pid)}
         try:
             self._record_entry(entry)
         except Exception as e:
@@ -1346,7 +1348,8 @@ class FrontDoor:
             return {"ok": True, "http_status": 200, "stopped": False, "already_stopped": True, "port": port}
         info = sb.process_info(pid)
         if info is not None:
-            ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+            ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"),
+                                         created=entry.get("created"))
             if not ok:
                 return {"ok": False, "http_status": 409,
                         "error": f"llama-swap pid {pid} was not started by this launcher ({why}); not stopped."}
@@ -1707,7 +1710,8 @@ class SiteCloser:
             step["refused"].append({"name": f"{label} (pid {pid_int})",
                                     "why": f"process info unavailable: {info['error']}; not stopped."})
             return
-        ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+        ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"),
+                                     created=entry.get("created"))
         if not ok:
             if sb.port_open(port) or sb.pid_alive(pid_int):
                 step["refused"].append({"name": f"{label} (pid {pid_int})",
@@ -1743,7 +1747,7 @@ class SiteCloser:
         info2 = sb.process_info(pid_int)
         ok2, why2 = (False, "process is gone") if info2 is None else (
             (False, f"process info unavailable: {info2['error']}") if "error" in info2 else
-            sb.matches_process(info2, entry.get("image"), entry.get("script"), entry.get("config")))
+            sb.matches_process(info2, entry.get("image"), entry.get("script"), entry.get("config"), created=entry.get("created")))
         owner2, pstate2 = self._port_owner_checked(port)
         if ok2 and (pstate2 != "open" or owner2 == pid_int):
             self.klog(f"step services: force stop {label} pid {pid_int} on port {port} (shutdown POST did not close it)")
@@ -1854,7 +1858,7 @@ class SiteCloser:
                     res = {"ok": True, "already_stopped": True}
                     self._drop_pid_entry("llama_swap", entry["pid"])
                 else:
-                    ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+                    ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"), created=entry.get("created"))
                     if not ok:
                         res = {"ok": False, "pid": entry["pid"],
                                "error": f"llama-swap pid {entry['pid']} was not started by this launcher ({why}); not stopped."}

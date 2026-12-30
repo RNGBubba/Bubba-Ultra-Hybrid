@@ -19,7 +19,7 @@ import shlex
 import time
 import unicodedata
 import zlib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,11 +94,18 @@ def _contains_path(text, path):
     return False
 
 
-def worker_owned_by_run(pid, run_dir, python_exe, info):
+def process_creation_time(pid):
+    """Return a live PID's start time as UTC ISO text, or '' when unavailable."""
+    import process_time as _process_time
+    return _process_time.process_creation_time(pid)
+
+
+def worker_owned_by_run(pid, run_dir, python_exe, info, created=None):
     """One ownership check for a fine-tune worker PID before Stop kills it.
 
-    info is {'pid','name','exe','cmd'} from the process lookup, None when the PID
-    is gone, or {'error': ...} when the lookup failed. Returns (ok, why).
+    info is {'pid','name','exe','cmd','created'} from the process lookup, None
+    when the PID is gone, or {'error': ...} when the lookup failed. Returns
+    (ok, why). When created is given, the live start time must match it.
     """
     if info is None:
         return False, "process is not running"
@@ -113,6 +120,12 @@ def worker_owned_by_run(pid, run_dir, python_exe, info):
         return False, "command line has no --run-dir"
     if not _contains_path(cmd, run_dir):
         return False, f"--run-dir does not match {run_dir}"
+    if created:
+        got_created = str(info.get("created") or "")
+        if not got_created:
+            return False, "process creation time unavailable"
+        if got_created != str(created):
+            return False, f"process creation time is {got_created!r}, recorded {created!r}"
     return True, "ok"
 
 

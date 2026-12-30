@@ -1157,7 +1157,8 @@ def memory_service_stop(root, port=None):
             _write_memory_pid(root, None)
             return {"ok": True, "stopped": True, "how": "shutdown_post", "http": status, "port": port}
         info = sb.process_info(entry["pid"])
-        ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+        ok, why = sb.matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"),
+                                     created=entry.get("created"))
         if not ok:
             return {"ok": False, "port": port,
                     "error": f"recorded memory service pid {entry['pid']} did not match ({why}); not killed"}
@@ -1206,8 +1207,10 @@ def memory_service_start(root, port=None):
                                 stdout=logf, stderr=subprocess.STDOUT, creationflags=creation)
     finally:
         logf.close()
+    import process_time as tc
     _write_memory_pid(root, {"pid": proc.pid, "port": port, "log": str(log_path),
-                             "image": str(py), "script": str(script), "config": str(cfgp)})
+                             "image": str(py), "script": str(script), "config": str(cfgp),
+                             "created": tc.process_creation_time(proc.pid)})
     return {"ok": True, "started": True, "pid": proc.pid, "port": port}
 
 

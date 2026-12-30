@@ -425,7 +425,14 @@ class FinetuneService:
         py = cmd[0] if isinstance(cmd, list) and cmd else (str(cmd).split()[0].strip('"') if isinstance(cmd, str) and cmd.strip() else "")
         p = Path(str(py)) if py else Path(self.training_python)
         if not p.is_absolute():
-            p = self.root / p
+            if "/" not in str(py) and "\\" not in str(py):
+                found = shutil.which(str(py))
+                if found:
+                    p = Path(found)
+                else:
+                    p = self.root / p
+            else:
+                p = self.root / p
         dirs = []
         if p.name.lower().startswith("python"):
             cands = [p.parent.parent / "Lib" / "site-packages", p.parent / "Lib" / "site-packages"]
@@ -457,6 +464,45 @@ class FinetuneService:
             if d is not None and d.is_dir() and d not in dirs:
                 dirs.append(d)
         return dirs
+
+    def _local_engine_blockers(self):
+        """Plain reasons the local trainer engine cannot start yet (no imports, no GPU)."""
+        if not self.local_command:
+            return ["local_trainer_command is not set in config/finetune.json"]
+        out = []
+        cmd = self.local_command if isinstance(self.local_command, list) else []
+        py_raw = str(cmd[0]) if cmd else str(self.training_python or "")
+        py_path = Path(py_raw) if py_raw else None
+        if py_path is not None and not py_path.is_absolute():
+            if "/" not in py_raw and "\\" not in py_raw:
+                found = shutil.which(py_raw)
+                py_path = Path(found) if found else None
+            else:
+                py_path = self.root / py_path
+        if not py_raw or not _python_file_ok(py_path):
+            out.append(f"training Python was not found or does not run: {py_raw or 'not set'}")
+        dirs = self._training_package_dirs()
+        missing = []
+        for mod in ("torch", "transformers", "peft", "bitsandbytes"):
+            if not _package_ok(dirs, mod):
+                missing.append(mod)
+        if missing:
+            out.append("training packages are missing: " + ", ".join(missing))
+        if self.targets_cfg:
+            bases = [self._base_status(t) for t in self.targets_cfg.values() if isinstance(t, dict)]
+            if not any(b.get("present") for b in bases):
+                out.append("no target base weights are downloaded yet")
+        else:
+            base = self._base_status({})
+            if not base.get("present"):
+                out.append("no target base folder is configured")
+        return out
+
+    def _require_local_engine_ready(self):
+        blockers = self._local_engine_blockers()
+        if blockers:
+            raise ValueError("Local trainer is not ready: " + "; ".join(blockers)
+                             + ". Use the dry run now, or fix these first.")
 
     def _target_blockers(self, tcfg):
         """Plain reasons a target cannot run yet, from its `requires` list (files only, no import)."""
@@ -571,7 +617,9 @@ class FinetuneService:
 
     def options(self):
         sysinfo = {"gpu": gpu_status(), "ram": ram_status()}
-        local_ok = bool(self.local_command); import trainer_data as _td
+        local_blockers = self._local_engine_blockers()
+        local_ok = not local_blockers
+        import trainer_data as _td
         return {
             "targets": self.list_targets(),
             "default_target": self.default_target if self.targets_cfg else "main_4b",
@@ -585,8 +633,11 @@ class FinetuneService:
                 {"id": "dry_run", "name": "Dry run", "available": True, "uses_ram": False,
                  "note": "Loads no model, needs no GPU and no base weights or .gguf file. Writes progress and text checkpoints so you can check the whole flow."},
                 {"id": "local", "name": "Local trainer", "available": local_ok, "uses_ram": True,
+                 "blockers": local_blockers,
                  "note": ("Runs the trainer command from config/finetune.json. Needs the GPU." if local_ok
-                          else "Not set up yet: add local_trainer_command in config/finetune.json. Needs the GPU.")},
+                          else ("Not set up yet: add local_trainer_command in config/finetune.json. Needs the GPU."
+                                if not self.local_command
+                                else "Local trainer is not ready: " + "; ".join(local_blockers) + ". Use the dry run now."))},
             ],
             "context": {"min": self.context_min, "max": self.context_max,
                         "presets": self.context_presets, "default": self.default_context},
@@ -1054,6 +1105,14 @@ class FinetuneService:
         if is_main:
             if engine == "local":
                 model_path, model_bytes = self.resolve_model(body.get("model"))
+                base = self._base_status(tcfg) if tcfg else self._base_status({})
+                if not base["present"]:
+                    if tcfg:
+                        gb = round(int(tcfg.get("base_download_bytes") or 0) / (1024 ** 3), 2)
+                        raise ValueError(f"{target_title}: weights not downloaded yet. Base folder {base['path']} is {base['status']}. "
+                                         f"Download {gb} GB from {tcfg.get('base_url') or 'Hugging Face'} into {tcfg.get('base_hf')} first.")
+                    raise ValueError("Local trainer needs a base folder in config/finetune.json (target main_4b) before a local run.")
+                self._require_local_engine_ready()
             else:
                 model_path, model_bytes = dry_label()
             dataset_path = self.resolve_dataset(body.get("dataset"))
@@ -1069,6 +1128,7 @@ class FinetuneService:
                 blockers = self._target_blockers(tcfg)
                 if blockers:
                     raise ValueError(f"{target_title} cannot start yet: " + "; ".join(blockers) + ".")
+                self._require_local_engine_ready()
                 model_path = Path(base["path"])
                 model_bytes = base["bytes"]
             else:
@@ -1202,6 +1262,7 @@ class FinetuneService:
             self._update_run(run_dir, run)
             raise RuntimeError(run["error"]) from e
         run["worker_pid"] = proc.pid
+        run["worker_created"] = tc.process_creation_time(proc.pid)
         self._update_run(run_dir, run)
         return {"ok": True, "run": self._build_view(run_dir, run)}
 
@@ -1434,7 +1495,7 @@ class FinetuneService:
         view = dict(run)
         state = progress.get("state") or run.get("state") or "stopped"
         view["state"] = state
-        view["progress"] = progress
+        view["progress"] = progress; _sync_view_sessions(view, state, progress)
         view["checkpoints"] = self._checkpoint_list(run)
         view["checkpoint_count"] = len(view["checkpoints"])
         view["run_dir"] = str(run_dir)
@@ -1809,6 +1870,7 @@ class FinetuneService:
                                     "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False) + "\n")
             raise ValueError(f"Could not start the trainer worker: {type(e).__name__}: {e}") from e
         run["worker_pid"] = proc.pid
+        run["worker_created"] = tc.process_creation_time(proc.pid)
         self._update_run(run_dir, run)
         return {"ok": True, "run": self._build_view(run_dir, run)}
 
@@ -1823,7 +1885,9 @@ class FinetuneService:
             # Pass 142w: one worker-stop ownership check shared with Stop-Bubba.
             try:
                 import stop_bubba as sb
-                owned, why_own = tc.worker_owned_by_run(pid, run_dir, sys.executable, sb.process_info(pid))
+                saved = read_json(Path(run_dir) / RUN_FILE, {}) or {}
+                owned, why_own = tc.worker_owned_by_run(pid, run_dir, sys.executable, sb.process_info(pid),
+                                                        created=saved.get("worker_created"))
             except Exception as e:
                 owned, why_own = False, f"ownership check failed: {e}"
             if not owned:
@@ -1873,3 +1937,43 @@ class FinetuneService:
                     if self._kill_pid(pid_before, run_dir=run_dir):
                         stopped.append(run_id)
         return stopped
+
+
+def _python_file_ok(path):
+    """True when the training Python exists and looks runnable (small file check, no run)."""
+    try:
+        if path is None or not path.is_file() or path.stat().st_size <= 0:
+            return False
+        if path.suffix.lower() == ".exe":
+            with open(path, "rb") as f:
+                return f.read(2) == b"MZ"
+        return os.access(path, os.X_OK)
+    except OSError:
+        return False
+
+
+def _package_ok(dirs, mod):
+    """True when a non-empty package folder or module file sits in a package folder."""
+    for d in dirs or []:
+        pkg = d / mod
+        init = pkg / "__init__.py"
+        top = d / (mod + ".py")
+        try:
+            if pkg.is_dir() and init.is_file() and init.stat().st_size > 0:
+                return True
+            if top.is_file() and top.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _sync_view_sessions(view, state, progress):
+    """Keep a view's last session state consistent when a read races a worker update."""
+    sessions = view.get("sessions") or []
+    if not sessions or not state or state == "running":
+        return
+    if sessions[-1].get("state") != state:
+        view["sessions"] = [dict(s) for s in sessions]
+        view["sessions"][-1]["state"] = state
+        view["sessions"][-1]["finished"] = (progress or {}).get("updated") or now_iso()

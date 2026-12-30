@@ -114,6 +114,10 @@ A real `git clone --no-hardlinks` of the repo into a new folder had no models, l
 
 The shipped tree no longer prints the PC's machine name: `GamePlan\142l-gate-3-fixes.md` says `the PC's machine name`, and the banned names scan now rejects the machine name in tracked text and paths (proved by a scratch copy that failed while the real tree passed). `GamePlan\README.md` is 80 lines with the joined 142k/142l row split and the drive wording made plain. `MODEL-LICENCES.md` line 8 names the 8 shipped model files with sizes and licences and says a locally added `.gguf` is not part of the download or the licence list. The guard test and the launcher check now isolate the FreeDive config in a temp folder, so running them with the real stack up does not stop FreeDive on 8090. Report: `GamePlan\142m-gate-4-fixes.md`. See [[Decision - Paths and Setup]].
 
+## Pass 142v leftovers: first-start and wrapper polish (2026-12-29)
+
+First start now warns with a `[note]` when the chosen data folder sits inside the project folder and is not ignored by `.gitignore`; it names the folder and the `.git/info/exclude` line to add. The start script rejects an unknown flag (for example `--no-brower`) with exit code 2 before it writes any config or log file. Before setup, the one-start lock file sits in the system temp folder as `bubba-start-<hash>.lock`; after setup it is `<chosen>\logs\bubba-start.lock`. The config confirmation list now names `llama-swap.yaml`. The `.cmd` wrappers keep their window open only for Explorer double-clicks, so a terminal run does not wait for a key press, and the Python version failure message now says `Python 3.12 or newer was not found or does not run`. Stop prints `Stop FAILED. Read the messages above.` without naming a port it did not check. Download scripts copy the licence bundle with the models (see [[Get the Models With One Script]]). Report: `GamePlan\142v-leftovers.md`. See [[Troubleshooting Basics]].
+
 ## Vault batch 3 links
 
 - [[Daily Use Guide]]

@@ -16,11 +16,11 @@ no GPU: it writes real run files, progress and text checkpoints so the whole flo
 | Dataset | Pick a saved dataset, browse to a `.txt`, `.md`, `.jsonl` or `.json` file, or paste text. Bad pasted JSONL or JSON returns HTTP 400 and leaves no file. |
 | Run form | Context size (4k to 256k presets, default 4k), learning rate, LoRA rank, batch size, gradient accumulation, target steps, checkpoint every N steps, and the checkpoint folder. |
 | Suggested settings | The page fills defaults from the chosen target in `config\finetune.json`. You can change them before Start. |
-| Engine | Dry run is the default. A real local run needs `local_trainer_command` and a training Python with the extra packages. |
+| Engine | Dry run is the default. The local engine is offered only when `local_trainer_command` is set, the training Python exists and looks runnable, each of torch, transformers, peft and bitsandbytes has a non-empty package marker, and at least one target base folder is present (the chosen target base is checked at Start run); otherwise it lists the blockers. |
 | Progress | Step count, loss, checkpoints, session history, and pause, resume and stop buttons. |
 | Saved runs | Every saved run with its state, target, dataset and checkpoint count. Old runs are never overwritten. |
 | Export and Rollback | Export a completed run, and roll back to an earlier active model snapshot. |
-| GPU readiness | A plain note when the GPU or the local trainer is not ready, with the reason. |
+| GPU readiness | A plain note when the GPU or the local trainer is not ready, with the reason. A trainer command that cannot start writes a failed progress record with the real error text. |
 
 The page also shows the **leak guard** status: whether the official benchmark data for the leak
 check has been fetched. When it has not, the page prints the fetch command. See

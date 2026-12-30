@@ -18,6 +18,7 @@ import bubba_paths as bp
 import service_guard as sg
 import serving_auth as sa
 import front_door_config as fdc
+import process_time as tc
 ROOT = bp.ROOT
 LOGS = bp.LOGS
 TMP = bp.TEMP
@@ -236,7 +237,8 @@ def _record_swap_pid(pid, config, log_path):
         except Exception:
             data = {}
         data["llama_swap"] = {"pid": int(pid), "port": sg.PORTS["llama_swap"], "log": str(log_path),
-                              "image": str(SWAP_BIN.resolve()), "config": str(Path(config).resolve())}
+                              "image": str(SWAP_BIN.resolve()), "config": str(Path(config).resolve()),
+                              "created": tc.process_creation_time(pid)}
         tmp = pid_file.with_name(pid_file.name + ".tmp-" + str(os.getpid()))
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         os.replace(tmp, pid_file)

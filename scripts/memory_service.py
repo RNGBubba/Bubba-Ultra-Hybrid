@@ -55,6 +55,7 @@ import phase5_common as p  # noqa: E402
 import bubba_paths as bp  # noqa: E402
 import service_guard as sg  # noqa: E402
 import token_counter as tc_usage  # noqa: E402
+import process_time as tc  # noqa: E402
 
 ROOT = bp.ROOT
 LOGS = bp.LOGS
@@ -447,7 +448,8 @@ class MemoryManager:
 
     def _record_child(self, pid, key, port, model):
         data = self._read_children()
-        data[str(int(pid))] = {"pid": int(pid), "key": key, "port": int(port), "model": str(model)}
+        data[str(int(pid))] = {"pid": int(pid), "key": key, "port": int(port), "model": str(model),
+                               "created": tc.process_creation_time(pid)}
         self._write_children(data)
 
     def _forget_child(self, pid):
@@ -539,6 +541,13 @@ class MemoryManager:
                 if int(ent.get("port", -1)) != int(port):
                     self.log(f"refusing to stop pid {pid} on port {port}: recorded port is {ent.get('port')!r}")
                     continue
+                rec_created = ent.get("created")
+                if rec_created:
+                    live_created = tc.process_creation_time(pid)
+                    if live_created != str(rec_created):
+                        self.log(f"refusing to stop pid {pid} on port {port}: creation time is {live_created!r}, "
+                                 f"recorded {rec_created!r}")
+                        continue
                 model = str(ent.get("model") or "")
                 cmd, exe = self._process_command(pid)
                 want_exe = os.path.normcase(os.path.normpath(str(SERVER_BIN)))

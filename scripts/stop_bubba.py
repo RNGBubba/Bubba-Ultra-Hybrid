@@ -120,6 +120,7 @@ def process_info(pid):
                 info["cmd"] = line[4:].strip()
         if not info["name"] and not info["exe"]:
             return None
+        info["created"] = tc.process_creation_time(pid)
         return info
     return {"error": last_error}
 
@@ -136,8 +137,8 @@ def _contains_path(text, path):
     return needle in hay
 
 
-def matches_process(info, image=None, script=None, config=None):
-    """Check image path (and optional script/config path in the command line)."""
+def matches_process(info, image=None, script=None, config=None, created=None):
+    """Check image path, optional script/config, and process start time."""
     if not info or info.get("error"):
         return False, "process info unavailable"
     exe = info.get("exe") or ""
@@ -150,6 +151,12 @@ def matches_process(info, image=None, script=None, config=None):
         return False, f"command line does not contain script {script}"
     if config and not _contains_path(info.get("cmd"), config):
         return False, f"command line does not contain config {config}"
+    if created:
+        got_created = str(info.get("created") or "")
+        if not got_created:
+            return False, "process creation time unavailable"
+        if got_created != str(created):
+            return False, f"process creation time is {got_created!r}, recorded {created!r}"
     return True, "ok"
 
 
@@ -162,7 +169,8 @@ def recorded_owned(entry):
         return False, "process is gone"
     if "error" in info:
         return False, info["error"]
-    return matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"))
+    return matches_process(info, entry.get("image"), entry.get("script"), entry.get("config"),
+                          created=entry.get("created"))
 
 
 def port_owner(port):
@@ -340,6 +348,13 @@ def stop_memory_children(log=print, children_file=None):
             log(f"[refuse] memory child pid {pid_int}: {info['error']}")
             result["refused"].append({"pid": pid_int, "port": port, "why": f"process info unavailable: {info['error']}"})
             continue
+        rec_created = ent.get("created")
+        if rec_created and str(info.get("created") or "") != str(rec_created):
+            log(f"[refuse] pid {pid_int} on port {port} creation time is {info.get('created')!r}, "
+                f"recorded {rec_created!r}; not killed")
+            result["refused"].append({"pid": pid_int, "port": port,
+                                      "why": "process creation time does not match the recorded child; not killed"})
+            continue
         name = (info.get("name") or "").lower()
         model = ent.get("model") or ""
         ok_model = _contains_path(info.get("cmd"), model) if model else False
@@ -421,11 +436,12 @@ def stop_saved_finetune_workers(log=print):
                 log(f"[refuse] fine-tune worker pid {pid_int}: {info['error']}")
                 result["refused"].append({"name": "finetune_worker", "pid": pid_int, "why": info["error"]})
                 continue
-            owned, why_own = tc.worker_owned_by_run(pid_int, run_dir, sys.executable, info)
+            owned, why_own = tc.worker_owned_by_run(pid_int, run_dir, sys.executable, info,
+                                                    created=run.get("worker_created"))
             if not owned:
                 log(f"[refuse] pid {pid_int} is not the recorded fine-tune worker for {run_dir.name}: {why_own}; not killed")
                 result["refused"].append({"name": "finetune_worker", "pid": pid_int,
-                                          "why": "image or --run-dir does not match the saved run"})
+                                          "why": f"ownership check failed: {why_own}"})
                 continue
             if not kill_and_verify(pid_int, tree=True):
                 log(f"[fail] fine-tune worker pid {pid_int} is still alive after taskkill; record kept")
@@ -496,7 +512,8 @@ def stop_recorded_processes(log=print):
         pinfo = process_info(pid)
         if pinfo is None:
             continue
-        ok, why = matches_process(pinfo, info.get("image"), info.get("script"), info.get("config"))
+        ok, why = matches_process(pinfo, info.get("image"), info.get("script"), info.get("config"),
+                                  created=info.get("created"))
         if not ok:
             log(f"[refuse] {name} pid {pid} was not started by this launcher ({why}); not killed")
             summary["refused"].append({"name": name, "pid": pid, "why": why})
@@ -525,7 +542,8 @@ def stop_recorded_processes(log=print):
     if pid:
         pinfo = process_info(pid)
         if pinfo is not None:
-            ok, why = matches_process(pinfo, swap.get("image"), swap.get("script"), swap.get("config"))
+            ok, why = matches_process(pinfo, swap.get("image"), swap.get("script"), swap.get("config"),
+                                      created=swap.get("created"))
             if not ok:
                 log(f"[refuse] llama-swap pid {pid} was not started by this launcher ({why}); not killed")
                 summary["refused"].append({"name": "llama_swap", "pid": pid, "why": why})

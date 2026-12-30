@@ -143,6 +143,25 @@ if "!FAIL_FLAG!"=="1" (
   call :maybe_pause
   exit /b 1
 )
+if "!DRYRUN!"=="0" (
+  if exist "%SCRIPT_DIR%NOTICE" if exist "%SCRIPT_DIR%LICENSES\models" (
+    if not exist "!TARGET!\LICENSES\models" mkdir "!TARGET!\LICENSES\models" >nul 2>nul
+    set "LIC_OK=1"
+    copy /y "%SCRIPT_DIR%NOTICE" "!TARGET!\NOTICE" >nul 2>nul
+    if errorlevel 1 set "LIC_OK=0"
+    for %%F in ("%SCRIPT_DIR%LICENSES\models\*") do (
+      copy /y "%%~fF" "!TARGET!\LICENSES\models\" >nul 2>nul
+      if errorlevel 1 set "LIC_OK=0"
+    )
+    if "!LIC_OK!"=="1" (
+      echo Licence bundle copied into !TARGET! - LICENSES\models and NOTICE.
+    ) else (
+      echo [note] could not copy the licence bundle into !TARGET!. Copy NOTICE and LICENSES\models from %SCRIPT_DIR% yourself.
+    )
+  ) else (
+    echo [note] licence bundle not found beside the script. Copy NOTICE and LICENSES\models from the project folder yourself.
+  )
+)
 echo RESULT: PASS
 call :maybe_pause
 exit /b 0

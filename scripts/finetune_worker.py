@@ -311,7 +311,17 @@ def run_local(run_dir, run, progress, checkpoints_dir, target, session):
     loss_re = re.compile(r"loss\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)", re.I)
     stopped = None
     with open(log_path, "ab") as logf:
-        proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, cwd=str(run_dir))
+        try:
+            proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, cwd=str(run_dir))
+        except Exception as e:
+            error_text = f"Could not start the trainer command: {type(e).__name__}: {e}"
+            append_event(run_dir, {"event": "error", "error": error_text})
+            atomic_json(run_dir / "progress.json", {
+                "state": "failed", "step": int(progress.get("step") or 0), "target_steps": target,
+                "percent": 0.0, "loss": None, "elapsed_s": 0.0, "session": session,
+                "updated": now_iso(), "message": error_text})
+            clear_control(run_dir)
+            return 1
         try:
             while proc.poll() is None:
                 action = read_control(run_dir)

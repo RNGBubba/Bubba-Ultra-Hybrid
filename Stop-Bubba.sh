@@ -29,7 +29,7 @@ fi
 "$PY" -B scripts/stop_bubba.py "$@"
 rc=$?
 if [ $rc -ne 0 ]; then
-  echo "Stop FAILED: one or more stack ports are still open. See the FAIL lines above."
+  echo "Stop FAILED. Read the messages above."
   exit $rc
 fi
 exit 0

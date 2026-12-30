@@ -133,7 +133,7 @@ def make_sh_copy(dest, items):
 
 
 def make_cmd_copy(dest, items):
-    raw = (ROOT / "download-bubba.cmd").read_text(encoding="utf-8")
+    raw = (ROOT / "download-bubba.cmd").read_bytes().decode("utf-8")
     sep = "\r\n" if "\r\n" in raw else "\n"
     block = sep.join(
         ['set "COUNT=0"'] + [f'call :add "{name}" "{size}" "{sha}" "{url}"' for name, size, sha, url in items]) + sep

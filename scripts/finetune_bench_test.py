@@ -739,7 +739,9 @@ def main():
         rb = (opts or {}).get("ram_budget") or {}
         ck("ft_context_range_4k_256k", ctx.get("min") == 4096 and ctx.get("max") == 262144 and 262144 in (ctx.get("presets") or []), ctx)
         ck("ft_ram_budget_default_and_top_60", rb.get("default_pct") == 60 and rb.get("max_pct") == 60, rb)
-        ck("ft_dry_run_available_local_ready", bool(eng.get("dry_run", {}).get("available")) and bool(eng.get("dry_run", {}).get("uses_ram")) is False and eng.get("local", {}).get("available") is True and bool(eng.get("local", {}).get("uses_ram")), {k: v.get("available") for k, v in eng.items()})
+        _loc = eng.get("local", {}) or {}
+        _loc_blockers = _loc.get("blockers") if isinstance(_loc.get("blockers"), list) else []
+        ck("ft_dry_run_available_local_ready", bool(eng.get("dry_run", {}).get("available")) and bool(eng.get("dry_run", {}).get("uses_ram")) is False and _loc.get("available") == (not _loc_blockers) and isinstance(_loc.get("blockers"), list) and bool(_loc.get("note")) and bool(_loc.get("uses_ram")), {"local": _loc})
         ck("ft_system_detection_present", isinstance((opts or {}).get("system"), dict) and "gpu" in opts["system"] and "ram" in opts["system"], {"gpu_ok": opts["system"]["gpu"].get("ok"), "ram_ok": opts["system"]["ram"].get("ok")})
         cfg_test = TEST_DIR / "finetune-cfg-test.json"
         cfg_test.write_text(json.dumps({"context_min": 8192, "context_max": 65536,
@@ -9664,7 +9666,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
             r76_80 = (ROOT / "GamePlan" / "76-finetuner-honesty-audit.md").read_text(encoding="utf-8")
             r80_80 = (ROOT / "GamePlan" / "80-fix-pass-outside-audit.md").read_text(encoding="utf-8")
             readme80 = (ROOT / "GamePlan" / "README.md").read_text(encoding="utf-8")
-            vault80 = (ROOT / "vault" / "60 Website" / "Fine-tuner and Benchmarks.md").read_text(encoding="utf-8")
+            vault80 = (ROOT / "vault" / "60 Website" / "Fine-tuning" / "Fine-tuner and Benchmarks.md").read_text(encoding="utf-8")
             ck("pb80_reports_readme_and_vault_corrected",
                "78-outsider-audit-of-fine-tuner-honesty.md" in r76_80 and "80-fix-pass-outside-audit.md" in r76_80
                and "Correction (pass 80)" in r76_80 and "958" in r76_80 and "961" in r76_80

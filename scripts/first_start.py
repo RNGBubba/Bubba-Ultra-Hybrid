@@ -699,10 +699,53 @@ def update_configs(install_root, config_dir, data_root, answers=None, backup=Tru
 # Main guided run
 # ---------------------------------------------------------------------------
 
-def _print_folder_summary(home):
+def folder_gitignore_warning(home, install_root):
+    """Warn when a chosen folder inside the project is not covered by .gitignore."""
+    try:
+        root = Path(install_root).resolve()
+        target = Path(home).resolve()
+        if not bp.is_inside(target, root):
+            return ""
+        rel = target.relative_to(root).as_posix().strip("/")
+        if not rel or rel == ".":
+            return ""
+        ignore_file = root / ".gitignore"
+        if not ignore_file.is_file():
+            return ""
+        parts = [p.lower() for p in rel.split("/") if p]
+        rel_low = "/".join(parts)
+        for raw in ignore_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or line.startswith("!") or line.startswith("\\"):
+                continue
+            if any(ch in line for ch in "*?["):
+                continue
+            anchored = line.startswith("/")
+            pat = line.lstrip("/").rstrip("/").lower()
+            if not pat:
+                continue
+            if "/" in pat:
+                if rel_low == pat or rel_low.startswith(pat + "/"):
+                    return ""
+            elif anchored:
+                if parts and parts[0] == pat:
+                    return ""
+            elif pat in parts:
+                return ""
+        return (f"The chosen folder is inside the project folder and is not ignored by .gitignore. "
+                f"Its data files can show as untracked in git. Pick a folder outside the project folder, "
+                f"or add {rel}/ to .git/info/exclude.")
+    except Exception:
+        return ""
+
+
+def _print_folder_summary(home, install_root=None):
     say(f"Folder chosen: {home}")
     say("  Every writable BubbaAI folder goes inside it: models, logs, data, memory, jspace, graph, backups and temp.")
     say("  The shipped tools, website and vault folders stay where they were shipped.")
+    warning = folder_gitignore_warning(home, install_root or Path(__file__).resolve().parent.parent)
+    if warning:
+        say("  [note] " + warning)
 
 
 def python_install_supported():
@@ -738,7 +781,7 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
     home = None
     if "folder" in state["completed"] and state.get("data_root") and Path(state["data_root"]).is_dir():
         home = Path(state["data_root"]).resolve()
-        _print_folder_summary(home)
+        _print_folder_summary(home, install_root)
     else:
         existing = existing_folder(paths_file, install_root)
         chosen = None
@@ -782,7 +825,7 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
             state["completed"].append("folder")
         state["step"] = "requirements"
         save_state(setup_file, state)
-        _print_folder_summary(home)
+        _print_folder_summary(home, install_root)
 
     # 2. Requirements
     if "requirements" not in state["completed"]:
@@ -800,7 +843,9 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
                 for r in missing:
                     if r.get("auto"):
                         auto_pkgs_now.extend(r.get("packages") or [])
-                if auto_pkgs_now and not py_supported:
+                if not auto_pkgs_now:
+                    install_now = False
+                elif not py_supported:
                     ver_now = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
                     say(f"The optional Python packages are pinned for Python 3.12 to 3.14. "
                         f"This PC has Python {ver_now}, so the automatic install is off; install them "
@@ -955,7 +1000,7 @@ def run_setup(install_root=None, paths_file=None, setup_file=None, force=False,
     # 5. Apply config and folders
     if "apply" not in state["completed"]:
         if not state["answers"].get("confirm_config"):
-            existing_cfg = [n for n in CONFIG_FILES if (config_dir / n).is_file()]
+            existing_cfg = [n for n in list(CONFIG_FILES) + ["llama-swap.yaml"] if (config_dir / n).is_file()]
             if existing_cfg:
                 say("Setup will update these config files: " + ", ".join(existing_cfg))
                 say("A copy of each existing config file is kept first in the chosen folder under backups.")

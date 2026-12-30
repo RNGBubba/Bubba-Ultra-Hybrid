@@ -15,11 +15,13 @@ http://127.0.0.1:8089 in the default browser. Pass --no-browser (or set
 BUBBA_NO_BROWSER=1) to skip that; the address is always printed.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import webbrowser
 from pathlib import Path
@@ -30,10 +32,10 @@ import service_guard as sg  # noqa: E402
 import serving_auth as sa  # noqa: E402
 import front_door_config as fdc  # noqa: E402
 import stop_bubba as sb  # noqa: E402
+import process_time as tc  # noqa: E402
 
 ROOT, DIRS, RAW = bp.load_paths()
 LOGS = DIRS["logs"]
-LOGS.mkdir(parents=True, exist_ok=True)
 PID_FILE = LOGS / "bubba-pids.json"
 CONFIG = bp.CONFIG / "llama-swap.yaml"
 def _website_data_dir():
@@ -152,8 +154,21 @@ def write_pids(pids):
     os.replace(tmp, PID_FILE)
 
 
+def _setup_done():
+    """True only when config/setup.json says first start is finished."""
+    try:
+        p = bp.PATHS_FILE.with_name("setup.json")
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return bool(isinstance(data, dict) and data.get("first_start_done"))
+    except Exception:
+        return False
+
+
 def start_lock_path():
-    """Lock file in the current chosen data folder's logs directory (fresh read)."""
+    """Lock file: system temp before setup, chosen logs folder after first start."""
+    if not _setup_done():
+        key = hashlib.sha256(str(Path(bp.INSTALL_ROOT).resolve()).lower().encode("utf-8")).hexdigest()[:16]
+        return Path(tempfile.gettempdir()) / f"bubba-start-{key}.lock"
     try:
         _root, dirs, _raw = bp.load_paths()
         return Path(dirs["logs"]) / "bubba-start.lock"
@@ -214,7 +229,8 @@ def record_skipped(pids, name, script_path, port, log_path):
         ok, _why = sb.matches_process(info, sys.executable, script_path, None)
         if ok:
             pids[name] = {"pid": pid, "port": port, "log": str(log_path),
-                          "image": sys.executable, "script": script_path}
+                          "image": sys.executable, "script": script_path,
+                          "created": (info or {}).get("created") or tc.process_creation_time(pid)}
             return True
     pids.pop(name, None)
     return False
@@ -422,14 +438,19 @@ def missing_files():
     return tool_files_missing() + model_files_missing()
 
 
-def main(argv=None):
+def build_parser():
     ap = argparse.ArgumentParser(description="Start the BubbaAI local stack and open the website.")
     ap.add_argument("--no-browser", action="store_true",
                     help="do not open the website in the default browser (the address is still printed)")
     ap.add_argument("--first-start", "--setup", dest="first_start", action="store_true",
                     help="ask the first-start setup questions again")
     ap.add_argument("--models-dir", help="override the models/data folder and rerun setup")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    LOGS.mkdir(parents=True, exist_ok=True)
     try:
         target = (bp.DATA_ROOT / "python-packages") if bp.DATA_ROOT else None
         if target and target.is_dir():
@@ -517,7 +538,8 @@ def main(argv=None):
         proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=logf, stderr=subprocess.STDOUT,
                                 creationflags=creation)
         pids[name] = {"pid": proc.pid, "port": port, "log": str(log_path),
-                      "image": sys.executable, "script": script_path}
+                      "image": sys.executable, "script": script_path,
+                      "created": tc.process_creation_time(proc.pid)}
         started.append((name, proc.pid))
         write_pids(pids)
         if wait_health(port, proc, svc_name):
@@ -562,7 +584,8 @@ def main(argv=None):
             if cfg_used is not None:
                 pids["llama_swap"] = {"pid": pid, "port": SWAP_PORT,
                                       "log": str(LOGS / "bubba-llama-swap.stdout.log"),
-                                      "image": str(SWAP_BIN.resolve()), "config": cfg_used}
+                                      "image": str(SWAP_BIN.resolve()), "config": cfg_used,
+                                      "created": (info or {}).get("created") or tc.process_creation_time(pid)}
                 write_pids(pids)
             else:
                 pids.pop("llama_swap", None)
@@ -603,7 +626,8 @@ def main(argv=None):
                                 env=fdc.merged_env(ROOT, WEBSITE_DATA),
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         pids["llama_swap"] = {"pid": proc.pid, "port": SWAP_PORT, "log": str(log_path),
-                              "image": swap_bin_abs, "config": config_abs}
+                              "image": swap_bin_abs, "config": config_abs,
+                              "created": tc.process_creation_time(proc.pid)}
         started.append(("llama_swap", proc.pid))
         write_pids(pids)
         if wait_swap_health(proc, api_key=start_key):
@@ -619,34 +643,34 @@ def main(argv=None):
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
-    if "--help" not in argv and "-h" not in argv:
-        lock_path = start_lock_path()
-        if not acquire_start_lock(lock_path):
-            sys.exit(1)
-        own_lock = os.environ.get("BUBBA_START_LOCK_HELD") != "1"
-        try:
-            import first_start as _fs  # noqa: E402
-            _status, _ran = _fs.run_if_needed(argv)
-            if _ran:
-                if _status is None:
-                    _new_lock = start_lock_path()
-                    if own_lock and _new_lock != lock_path:
-                        release_start_lock(lock_path)
-                        if not acquire_start_lock(_new_lock):
-                            sys.exit(1)
-                        lock_path = _new_lock
-                    _env = dict(os.environ)
-                    _env["BUBBA_FIRST_START_JUST_RAN"] = "1"
-                    _env["BUBBA_START_LOCK_HELD"] = "1"
-                    _exe = sys.executable
-                    _script = str(Path(__file__).resolve())
-                    # subprocess.call keeps a spaced script path and spaced
-                    # arguments whole on Windows (os.execve split them).
-                    _rc = subprocess.call([_exe, "-B", _script] + argv, env=_env)
-                    sys.exit(int(_rc))
-                sys.exit(int(_status))
-            sys.exit(main(argv))
-        finally:
-            if own_lock:
-                release_start_lock(lock_path)
-    sys.exit(main(argv))
+    # Reject unknown flags before setup or lock work can write anything.
+    build_parser().parse_args(argv)
+    lock_path = start_lock_path()
+    if not acquire_start_lock(lock_path):
+        sys.exit(1)
+    own_lock = os.environ.get("BUBBA_START_LOCK_HELD") != "1"
+    try:
+        import first_start as _fs  # noqa: E402
+        _status, _ran = _fs.run_if_needed(argv)
+        if _ran:
+            if _status is None:
+                _new_lock = start_lock_path()
+                if own_lock and _new_lock != lock_path:
+                    release_start_lock(lock_path)
+                    if not acquire_start_lock(_new_lock):
+                        sys.exit(1)
+                    lock_path = _new_lock
+                _env = dict(os.environ)
+                _env["BUBBA_FIRST_START_JUST_RAN"] = "1"
+                _env["BUBBA_START_LOCK_HELD"] = "1"
+                _exe = sys.executable
+                _script = str(Path(__file__).resolve())
+                # subprocess.call keeps a spaced script path and spaced
+                # arguments whole on Windows (os.execve split them).
+                _rc = subprocess.call([_exe, "-B", _script] + argv, env=_env)
+                sys.exit(int(_rc))
+            sys.exit(int(_status))
+        sys.exit(main(argv))
+    finally:
+        if own_lock:
+            release_start_lock(lock_path)

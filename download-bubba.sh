@@ -329,5 +329,25 @@ if [ "$FAILED_COUNT" -gt 0 ]; then
   echo "RESULT: FAIL ($FAILED_COUNT file(s) failed)"
   exit 1
 fi
+if [ "$DRYRUN" -eq 0 ]; then
+  SRC_LICENSES="$SCRIPT_DIR/LICENSES/models"
+  SRC_NOTICE="$SCRIPT_DIR/NOTICE"
+  if [ -d "$SRC_LICENSES" ] && [ -f "$SRC_NOTICE" ]; then
+    mkdir -p "$TARGET/LICENSES/models" 2>/dev/null
+    copy_ok=0
+    for f in "$SRC_LICENSES"/*; do
+      [ -f "$f" ] || continue
+      if ! cp -f "$f" "$TARGET/LICENSES/models/" 2>/dev/null; then copy_ok=1; fi
+    done
+    if ! cp -f "$SRC_NOTICE" "$TARGET/NOTICE" 2>/dev/null; then copy_ok=1; fi
+    if [ "$copy_ok" -eq 0 ]; then
+      echo "Licence bundle copied into $TARGET (LICENSES/models and NOTICE)."
+    else
+      echo "[note] could not copy the licence bundle into $TARGET. Copy NOTICE and LICENSES/models from $SCRIPT_DIR yourself."
+    fi
+  else
+    echo "[note] licence bundle not found beside the script (NOTICE and LICENSES/models). Copy them from the project folder yourself."
+  fi
+fi
 echo "RESULT: PASS"
 exit 0
