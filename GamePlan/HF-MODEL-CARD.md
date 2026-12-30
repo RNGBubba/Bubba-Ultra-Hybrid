@@ -32,8 +32,7 @@ file is not part of the download and not in the licence list.
 
 ## How to run with BubbaAI
 
-1. Clone the BubbaAI repo with Git LFS (`git lfs install`, then `git clone <repo-url>`;
-   `<repo-url>` is an **[OWNER ITEM]** placeholder until the owner publishes the project repo).
+1. Clone the BubbaAI repo with Git LFS (`git lfs install`, then `git clone https://github.com/RNGBubba/Bubba-Ultra-Hybrid`).
 2. Put these 8 files in the `models` folder with their exact names, or run the project
    download script (`download-bubba.cmd` on Windows, `bash download-bubba.sh` on
    Linux/macOS).
