@@ -7,7 +7,7 @@ The **release gate** is the set of checks that must pass before the project goes
 people. A **blocker** is a problem that stops the release until it is fixed. The gate gives MrBubba
 one clear "go or no go" answer. Nothing is pushed, uploaded or published without MrBubba's decide.
 
-## Current state (2026-12-29)
+## Current state (2026-12-30)
 
 - Phases 0 to 9 are complete. The release pack is written:
   `GamePlan\RELEASE-NOTES-2026-12-30.md`, `GamePlan\HF-UPLOAD-2026-12-30.md`,
@@ -15,9 +15,13 @@ one clear "go or no go" answer. Nothing is pushed, uploaded or published without
 - The fresh-clone first-start proof passed (pass 142k). Clean-copy dry runs ran in passes 126, 128
   and 130. Release gates and their fixes ran through pass 142u. The release gate audits are the
   `GamePlan\Audit-release-gate-*.md` files.
-- Six release gates passed. Phase 10 publishing itself has not started. It waits for MrBubba's go.
-- The repo stays local until release day. No pass in this vault work pushes to GitHub or Hugging
-  Face.
+- Six release gates passed. Phase 10 publishing started on 2026-12-30: the public GitHub repo
+  `RNGBubba/Bubba-Ultra-Hybrid` holds `main` with full history (published at `65c9de9`, then the
+  model card URL fix `d286aeb`, then the docs sync commit), with 54 real Git LFS DLLs. The README
+  and download scripts match the committed local files byte for byte.
+- The repo is public at `https://github.com/RNGBubba/Bubba-Ultra-Hybrid`. The model card on the
+  four Hugging Face repos carries that URL and no `<repo-url>` placeholder. The two licence
+  confirmations and the revenue cap are still open for MrBubba.
 
 ## The gate sequence
 
@@ -31,7 +35,7 @@ public release:
 | 3 | Final gate | `git status --short` empty; `python -B scripts/phase2_vault_check.py` prints `RESULT: PASS`; `python -B scripts/banned_names_scan_test.py` passes; `python -B scripts/notices_test.py` passes; `git lfs ls-files | wc -l` prints `54`. | MrBubba signs off that no secret or owner file is staged. |
 | 4 | Hugging Face upload | Done 2026-12-30: the 8 GGUF files sit in four public repos named by what each holds (`MrBubbaJ/Bubba-4B`, `MrBubbaJ/Bubba-9B`, `MrBubbaJ/Bubba-Drafters`, `MrBubbaJ/Bubba-Memory`), each with the model card and licence files. File table: `GamePlan/hf-upload-result.md`. | MrBubba confirms the four repo names, visibility and the token rule (never paste a token into a repo file). |
 | 5 | Update download links | Done 2026-12-30: `download-bubba.cmd` and `download-bubba.sh` point at the four public repos; `START.md`, `MODEL-LICENCES.md`, the release-pack docs and the vault notes name the same repos; both dry runs and `python -B scripts/test_download_scripts.py` pass, and the commit is made as MrBubba. | MrBubba approves the new URLs and wording. |
-| 6 | Publish to GitHub | `git lfs install`, add the remote, push `main`, and verify the remote shows 54 real LFS DLLs. | MrBubba creates the repo, chooses visibility, enters credentials and presses publish. |
+| 6 | Publish to GitHub | Done 2026-12-30: public repo `RNGBubba/Bubba-Ultra-Hybrid`, `main` pushed with history (published at `65c9de9`, card URL fix `d286aeb`, docs sync commit on top), 54 real LFS DLLs, README and download scripts verified byte for byte. | MrBubba confirmed the repo name, visibility and credentials. |
 | 7 | Announcement post | Paste the short release text from `RELEASE-NOTES-2026-12-30.md`. | MrBubba chooses the channel and approves the wording. |
 
 ## Gate checklist status at this writing
@@ -48,7 +52,7 @@ public release:
 | Fresh clone first start (pass 142k) | Pass |
 | Test battery runner (`scripts\run_test_battery.py`) | Writes real counts for the docs |
 | 54 LFS DLLs | Present in the local clone |
-| Public release pushed | **Not started. Waits for MrBubba.** |
+| Public release pushed | Done 2026-12-30: `https://github.com/RNGBubba/Bubba-Ultra-Hybrid` (published at `65c9de9`, card URL fix `d286aeb`, docs sync commit on top; public, `main`). |
 
 ## What the gate checks, in plain words
 

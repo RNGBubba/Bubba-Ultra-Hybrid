@@ -54,7 +54,7 @@ has been run yet; the shipped models are the upstream weights as downloaded.
 
 ## Start as a new user
 
-1. **Clone with Git LFS.** Run `git lfs install`, then `git clone <repo-url>` (`<repo-url>` is an **[OWNER ITEM]** placeholder, filled in at release time).
+1. **Clone with Git LFS.** Run `git lfs install`, then `git clone https://github.com/RNGBubba/Bubba-Ultra-Hybrid`.
    Git LFS (Git Large File Storage) is needed because 54 DLLs in `tools\` are stored
    through it. A ZIP download gives small pointer files, not the real DLLs.
 2. **Start.** On Windows, double-click `Start-Bubba.cmd`.
@@ -135,7 +135,7 @@ a guarantee for other hardware.
 - The optional Python package install success path was not run live on this PC (test
   Python 3.15.2; the pinned CUDA torch wheel needs Python 3.12 to 3.14); only its
   failure wording was tested live.
-- No clone from a real remote server was tested (the repo is local only, not pushed).
+- No clone from the GitHub remote was tested (the repo was local only before the 2026-12-30 publish).
 - Attachments are saved but not read by the model yet; image chips show a note that the
   model does not read images yet. Restore saved messages offers only the newest branch.
 

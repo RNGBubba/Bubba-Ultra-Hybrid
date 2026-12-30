@@ -18,8 +18,10 @@ to other people. Everything else stays local.
 | `HF-MODEL-CARD.md` | The public model card for the Hugging Face model repo: files, how to run with BubbaAI, base models and licences, what was tested and what was not. |
 | `RELEASE-DAY-CHECKLIST.md` | The seven step release-day order with the exact command and the decisions only MrBubba can make. |
 
-The HEAD hash lines in the notes and upload list are placeholders until release time. The repo is
-still local and not pushed.
+The HEAD hash lines in the notes and upload list are filled at release time. The public project
+repo is `https://github.com/RNGBubba/Bubba-Ultra-Hybrid`, pushed on 2026-12-30 with `main` and full
+history (`65c9de9`, then the model card URL fix `d286aeb`), public, with 54 real Git LFS DLLs.
+The two licence confirmations and the revenue cap are still open for MrBubba.
 
 ## The two upload targets
 
@@ -120,8 +122,10 @@ The earlier wrongly named repo was renamed to `Bubba-Drafters` and the two memor
 were moved to `Bubba-Memory`; it is gone and no duplicate repo remains.
 No model is MoE. The model card names the four repos (family overview); the licence and
 notice files went up as at HEAD (with `MODEL-LICENCES.md` updated to name the four repos).
-The stray 9th GGUF was not uploaded. Full file table, oids and open owner items:
-`GamePlan/hf-upload-result.md`.
+The stray 9th GGUF was not uploaded. The model card on all four repos was re-uploaded on
+2026-12-30 with the project clone URL `https://github.com/RNGBubba/Bubba-Ultra-Hybrid` in place of
+the `<repo-url>` placeholder; the two open licence confirmations and the unset revenue cap stay in
+the card as owner items. Full file table, oids and open owner items: `GamePlan/hf-upload-result.md`.
 
 ## Links
 

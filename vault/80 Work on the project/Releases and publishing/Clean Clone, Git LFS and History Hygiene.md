@@ -6,7 +6,8 @@ Folder: `80 Work on the project\Releases and publishing\`.
 A **clean clone** is a fresh copy made with `git clone` into an empty folder. **Git LFS** (Large
 File Storage) is a Git add-on that keeps big files outside the normal Git store and swaps them in
 on your disk after clone. Here 54 DLL files travel through Git LFS. **History hygiene** means the
-Git history holds no private name, no machine name and no personal path.
+Git history holds no private name, no machine name and no personal path. The public repo is
+`https://github.com/RNGBubba/Bubba-Ultra-Hybrid` (pushed 2026-12-30).
 
 ## The pointer problem
 
@@ -15,7 +16,7 @@ of the DLLs. The program then cannot start. The fix is:
 
 ```
 git lfs install
-git clone <repo-url> bubba
+git clone https://github.com/RNGBubba/Bubba-Ultra-Hybrid bubba
 cd bubba
 git lfs ls-files | wc -l
 ```
@@ -70,7 +71,7 @@ private names and machine names from history. Do not rewrite published history a
 
 ```
 git lfs install
-git clone <repo-url> bubba-check
+git clone https://github.com/RNGBubba/Bubba-Ultra-Hybrid bubba-check
 cd bubba-check
 git status --short                       # empty
 git lfs ls-files | wc -l                 # 54

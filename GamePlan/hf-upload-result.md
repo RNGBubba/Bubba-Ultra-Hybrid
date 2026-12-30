@@ -115,10 +115,10 @@ for byte.
   and which Ornith upstream Qwen3.5 / Gemma 4 notices apply (`MODEL-LICENCES.md`).
   No licence claim was changed.
 - **Revenue cap:** none set yet; the owner must decide terms before publishing.
-- **`[OWNER ITEM]` left in the model card:** one line, the project clone URL
-  `<repo-url>`; the card also carries the two owner licence confirmations and the
-  revenue-cap owner item.
+- **Model card URL (done 2026-12-30):** the card carries the project clone URL
+  `https://github.com/RNGBubba/Bubba-Ultra-Hybrid` in place of `<repo-url>`; README.md was
+  re-uploaded to the four repos. The two licence confirmations and revenue cap stay open.
 - **Old-name redirect:** Hugging Face keeps a redirect from the old repo name to
   `Bubba-Drafters`; it is not a separate repo. The owner can decide whether that is
   acceptable.
-- **Next passes (not touched here):** GitHub push not done; no showcase doc yet.
+- **Next passes (not touched here):** GitHub publish done 2026-12-30 (public repo `RNGBubba/Bubba-Ultra-Hybrid`); no showcase doc yet.

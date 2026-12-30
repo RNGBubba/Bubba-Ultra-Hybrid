@@ -367,7 +367,7 @@ The first real browser look at both tabs ran on a temp port with sample dry-run 
 - **Test repairs:** renamed `tabs_07_08_present` to `ft_bm_settings_sections_present` for the pass 111 tabs; vision/export/command checks follow the current Pillow, `gguf_dump.py` and `{python}` behavior; GPU-wait and stack-down checks run on an in-process down mini site; pass 70 real-site kills use the new `--swap-config` test seam so the live model ports are not probed; pass 74/96/97 checks follow pass 103a auto memory+graph tools, pass 120 stop wording/batch total and the pass 111 tabs; pass 80/95/96 page checks follow pass 125 (moved auto-merge detail in this vault note, saved public-run form pick, Stop ending a paused run). No check was deleted.
 - **Flaky waits:** `ft_worker_exited` waits up to 5 s for the worker pid to exit; the live progress gate and completion waits in the fine-tune fake run use 30 s; the pass 62 late-answer bound is 10 s for an 8 s start timeout.
 - **Pass 72 invariants:** benchmark count, dropdown lines, no URL or em dash in public JS, and card F remain covered by the passing `pb72_*` and page checks.
-- **Commit:** `e308dc6a138e01985be10ee399b265d5b6f913b1` (local only, not pushed).
+- **Commit:** `e308dc6a138e01985be10ee399b265d5b6f913b1` (in the public history pushed 2026-12-30).
 - **Result:** `scripts/finetune_bench_test.py` PASS 437/437 (`logs/pass121-after8.txt`); all required regressions pass; `phase2_vault_check.py` PASS. No model was loaded and no GPU work was done. Links: [[Benchmarks]], [[Phase 9 - Tests and Benchmarks]], [[Trainer Website]].
 
 ## Pass 129: release gaps 2 fixed
