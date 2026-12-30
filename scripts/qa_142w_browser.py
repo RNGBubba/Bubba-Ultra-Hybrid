@@ -8,7 +8,9 @@ headless browser over the loopback debug port. Walks:
   - M11: Add Model popup traps Tab, closes on Escape and returns focus to its opener.
   - M9: Escape inside the open popup closes only the popup; a later Escape stops a chat stream.
   - H5: reloading a saved chat sets the select from prefs and the visible picker label matches it.
-  - H6: a Models context-limit input keeps focus and typed text across the 5 s poll.
+  - H6: a Models context-limit input keeps focus and typed text across the 5 s poll, and Save limit / Use default clear the dirty flag.
+  - H7: a seeded Fine-tuner run detail keeps its #ft-more-steps input, focus and action button across the 1.4 s poll.
+  - M7: a real slow coding search_files tool call is stopped mid-flight by the Stop button.
 
 Writes logs/qa/pass142w/*.png and logs/pass142w-browser.json.
 """
@@ -29,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import bubba_paths as bp  # noqa: E402
 import browser_service as bs  # noqa: E402
+import coding_workspace as cw  # noqa: E402
 import website_service as web  # noqa: E402
 
 SHOTS = bp.LOGS / "qa" / "pass142w"
@@ -72,17 +75,44 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
             self._send(200, {"object": "list", "data": [
                 {"id": "bubba-4b"}, {"id": "bubba-4b-coding"}, {"id": "bubba-9b"}]})
         elif path == "/tools":
-            self._send(200, {"ok": True, "tools": []})
+            self._send(200, {"ok": True, "tools": [{"type": "function", "function": {
+                "name": "qa_probe", "description": "QA probe tool",
+                "parameters": {"type": "object", "properties": {}}}}]})
         else:
             self._send(404, {"error": "not found"})
+
+    def _send_sse(self, chunks):
+        raw = "".join("data: " + json.dumps(c) + "\n\n" for c in chunks).encode("utf-8") + b"data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except Exception:
+            pass
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         try:
-            self.rfile.read(n)
+            raw_in = self.rfile.read(n)
+            body = json.loads(raw_in.decode("utf-8") or "{}")
         except Exception:
-            pass
+            body = {}
         if self.path.split("?")[0] == "/v1/chat/completions":
+            msgs = body.get("messages") or []
+            blob = json.dumps(msgs, ensure_ascii=False)
+            if "QA_SLOW_SEARCH" in blob:
+                if any(isinstance(m, dict) and m.get("role") == "tool" for m in msgs):
+                    self._send_sse([{"choices": [{"delta": {"content": "Search finished."}}]},
+                                    {"choices": [{"delta": {}, "finish_reason": "stop"}]}])
+                else:
+                    args = json.dumps({"query": "ZZQ_NO_MATCH_QA_142W"})
+                    self._send_sse([{"choices": [{"delta": {"tool_calls": [
+                        {"index": 0, "id": "call_qa_slow_search", "type": "function",
+                         "function": {"name": "search_files", "arguments": args}}]}}]},
+                        {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}])
+                return
             self._send(200, {
                 "id": "qa-142w", "object": "chat.completion",
                 "choices": [{"index": 0, "message": {"role": "assistant", "content": "QA reply ready."},
@@ -128,6 +158,53 @@ def main():
                                  site_kill_log=QA_TMP / "kill.log")
         for key in ("llama_swap", "memory", "jspace", "graph"):
             svc.upstreams[key] = f"http://127.0.0.1:{fake_port}"
+
+        # H7: seed one finished/paused Fine-tuner run on disk in the temp data folder.
+        ft_run_id = "ft-20261229-170001-abc123"
+        ft_dir = svc.finetune.runs_dir / ft_run_id
+        (ft_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
+        ft_ts = "2026-12-29T17:00:01"
+        (ft_dir / "run.json").write_text(json.dumps({
+            "run_id": ft_run_id, "name": "QA seeded run", "target": "main_4b",
+            "target_title": "Main model (Bubba 4B)", "engine": "dry_run", "state": "paused",
+            "created": ft_ts, "updated": ft_ts, "context": 4096, "target_steps": 20,
+            "current_session": 1, "model": {"path": "models/qa.gguf", "name": "qa.gguf", "bytes": 1},
+            "dataset": {"name": "qa.txt", "examples_count": 3, "estimated_tokens": 100},
+            "checkpoints_dir": str(ft_dir / "checkpoints"),
+            "sessions": [{"session": 1, "state": "paused"}],
+            "export_plan": {"title": "QA export plan", "implemented": False, "produces": "none", "note": ""},
+        }, indent=2), encoding="utf-8")
+        (ft_dir / "progress.json").write_text(json.dumps({
+            "state": "paused", "step": 5, "target_steps": 20, "percent": 25.0,
+            "elapsed_s": 1.2, "session": 1, "updated": ft_ts, "loss": 0.5}, indent=2), encoding="utf-8")
+
+        # M7: real project with enough text that the Python content search runs for a few seconds.
+        slow_parent = QA_TMP / "projects"
+        slow_parent.mkdir(parents=True, exist_ok=True)
+        proj = svc.coding.create_project({"name": "qa_slow_search", "parent": str(slow_parent)})["project"]
+        proj_path = Path(proj["path"])
+        line_block = "ordinary line for the QA slow search load 0123456789 abcdefghij\n" * 1000
+        for fi in range(12):
+            (proj_path / f"chunk_{fi:02d}.txt").write_text(line_block * 120, encoding="utf-8")
+        search_trace = {"started": None, "ended": None, "cancel_at_exit": False, "files": 0}
+        orig_py_search = svc.coding._search_with_python
+
+        def traced_py_search(root, pattern, inc, exc, cancel=None):
+            search_trace["started"] = time.monotonic()
+            search_trace["ended"] = None
+            search_trace["cancel_at_exit"] = False
+            hits, trunc, files, skip = orig_py_search(root, pattern, inc, exc, cancel=cancel)
+            search_trace["ended"] = time.monotonic()
+            search_trace["cancel_at_exit"] = bool(cancel is not None and cancel.is_set())
+            search_trace["files"] = files
+            return hits, trunc, files, skip
+
+        svc.coding._search_with_python = traced_py_search
+
+        def force_python_search(*args, **kwargs):
+            raise RuntimeError("QA forces the Python search path")
+
+        svc.coding._search_with_rg = force_python_search
         site_srv = web.sg.LocalHTTPServer(("127.0.0.1", site_port), web.make_handler(svc))
         site_srv.daemon_threads = True
         threading.Thread(target=site_srv.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
@@ -305,6 +382,48 @@ def main():
             out["h6_note"] = "no Models context number input present with fake upstream"
             ck("h6_models_context_input_survives_poll", False, out["h6_note"])
 
+        # ---------- H6 save/clear dirty-flag path (UI interception of the save call) ----------
+        if h6_has:
+            ev("(function(){window.__ctxSaveCalls=[]; var orig=window.fetchJson;"
+               " window.fetchJson=async function(url, opts){ if(url==='/api/context-limits/save'){"
+               " var b=JSON.parse((opts&&opts.body)||'{}'); window.__ctxSaveCalls.push(b);"
+               " return {ok:true,key:b.key,limit:{context:b.context},front_door_action:{notice:''}}; }"
+               " return orig(url, opts); }; return 1;})()")
+            ev("(function(){var inp=document.querySelector('#models-grid input[type=number]');"
+               " var box=inp.closest('.model-ctx'); var btn=Array.from(box.querySelectorAll('button')).find(b=>b.textContent.trim()==='Save limit');"
+               " window.__h6save=btn; btn.click(); return 1;})()")
+            save_ok = wait_js("window.__ctxSaveCalls && window.__ctxSaveCalls.length >= 1", 8)
+            time.sleep(0.3)
+            save_state = json.loads(ev("JSON.stringify({calls: window.__ctxSaveCalls||[],"
+                                       " dirty: (document.querySelector('#models-grid input[type=number]')||{dataset:{}}).dataset.dirty || '',"
+                                       " note: (document.getElementById('model-context-note')||{}).textContent||''})"))
+            ck("h6_save_limit_clears_dirty",
+               save_ok and any(c.get("context") == 3072 for c in save_state.get("calls", []))
+               and save_state.get("dirty") == "" and "Saved" in save_state.get("note", ""), save_state)
+            # Dirty again, call the poll loader directly, and check the typed value is preserved.
+            ev("(function(){var inp=document.querySelector('#models-grid input[type=number]');"
+               " inp.value='4096'; inp.dispatchEvent(new Event('input',{bubbles:true}));"
+               " window.__h6dirty=inp; return 1;})()")
+            ev("loadContextLimits()")
+            time.sleep(0.3)
+            dirty_state = json.loads(ev("JSON.stringify({same: document.contains(window.__h6dirty),"
+                                        " value: window.__h6dirty && window.__h6dirty.value,"
+                                        " dirty: window.__h6dirty && window.__h6dirty.dataset.dirty})"))
+            ev("(function(){var inp=window.__h6dirty; var box=inp.closest('.model-ctx');"
+               " var btn=Array.from(box.querySelectorAll('button')).find(b=>b.textContent.trim()==='Use default');"
+               " btn.click(); return 1;})()")
+            clear_ok = wait_js("window.__ctxSaveCalls && window.__ctxSaveCalls.length >= 2", 8)
+            time.sleep(0.3)
+            clear_state = json.loads(ev("JSON.stringify({calls: window.__ctxSaveCalls||[],"
+                                        " dirty: (document.querySelector('#models-grid input[type=number]')||{dataset:{}}).dataset.dirty || '',"
+                                        " note: (document.getElementById('model-context-note')||{}).textContent||''})"))
+            ck("h6_use_default_clears_dirty",
+               dirty_state.get("same") and dirty_state.get("value") == "4096" and dirty_state.get("dirty") == "1"
+               and clear_ok and any(c.get("context") is None for c in clear_state.get("calls", []))
+               and clear_state.get("dirty") == "" and "Cleared" in clear_state.get("note", ""),
+               {"dirty": dirty_state, "clear": clear_state})
+            shot("h6_save_clear_dirty_path.png")
+
         # ---------- M8: settings page source of truth drives benchmark poll ----------
         ev("document.getElementById('tab-settings').click()")
         time.sleep(0.3)
@@ -319,6 +438,68 @@ def main():
         m12_ok = ev("(async function(){ await loadAgentRun(); const d = await fetchJson('/api/concurrency');"
                     " return !!(d && Array.isArray(d.running) && typeof renderAgentRun === 'function'); })()")
         ck("m12_agent_run_poll", m12_ok is True, m12_ok)
+
+        # ---------- H7: seeded Fine-tuner run detail keeps input, focus and actions across the 1.4 s poll ----------
+        ev("openSettingsPage('page-finetune')")
+        h7_card = wait_js("document.querySelector('#ft-runs .ft-run-card')", 8)
+        if h7_card:
+            ev("document.querySelector('#ft-runs .ft-run-card').click()")
+        h7_detail = wait_js("!document.getElementById('ft-detail-card').hidden && document.getElementById('ft-more-steps')", 8)
+        if h7_detail:
+            ev("(function(){var i=document.getElementById('ft-more-steps'); i.focus(); i.value='15';"
+               " i.dispatchEvent(new Event('input',{bubbles:true})); window.__h7inp=i;"
+               " window.__h7btn=document.querySelector('#ft-detail .ft-run-actions button'); return 1;})()")
+            time.sleep(3.2)
+            h7_state = json.loads(ev("JSON.stringify({same: document.contains(window.__h7inp),"
+                                      " value: window.__h7inp && window.__h7inp.value,"
+                                      " focused: document.activeElement === window.__h7inp,"
+                                      " btnSame: !!(window.__h7btn && document.contains(window.__h7btn)),"
+                                      " btnText: (window.__h7btn||{}).textContent||'',"
+                                      " title: (document.getElementById('ft-detail-title')||{}).textContent||''})"))
+            ck("h7_finetune_run_detail_survives_poll",
+               h7_state.get("same") and h7_state.get("value") == "15" and h7_state.get("focused")
+               and h7_state.get("btnSame") and "Resume" in h7_state.get("btnText", "")
+               and "QA seeded run" in h7_state.get("title", ""), h7_state)
+            shot("h7_finetune_run_detail.png")
+        else:
+            ck("h7_finetune_run_detail_survives_poll", False, {"card": h7_card, "detail": h7_detail})
+
+        # ---------- M7: real slow coding search_files, stopped mid-flight by the Stop button ----------
+        ev("document.getElementById('tab-coding').click()")
+        wait_js("document.getElementById('coding') && !document.getElementById('coding').hidden", 5)
+        ev("cwLoadProjects('" + proj["id"] + "')")
+        wait_js("CW.current && CW.current.id === '" + proj["id"] + "'", 10)
+        ev("(function(){var inp=cwEl('cw-chat-input'); inp.value='QA_SLOW_SEARCH please run a slow search';"
+           " inp.dispatchEvent(new Event('input',{bubbles:true})); cwEl('cw-chat-send').click(); return 1;})()")
+        search_started = wait_js("CW.chatBusy === true", 10)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and search_trace.get("started") is None:
+            time.sleep(0.02)
+        search_started = search_started and search_trace.get("started") is not None
+        if search_started:
+            stop_clicked = time.monotonic()
+            ev("cwEl('cw-chat-stop').click()")
+            # wait until the server-side Python search exits
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and search_trace.get("ended") is None:
+                time.sleep(0.05)
+            stopped_ui = wait_js("CW.chatBusy === false", 15)
+            time.sleep(0.3)
+            m7_hist = json.loads(ev("(async function(){ const r = await fetchJson('/api/coding/chat/history?id=" + proj["id"] + "');"
+                                    " const msgs = (r.messages||[]).filter(m=>m.role==='assistant'); const last=msgs[msgs.length-1]||{};"
+                                    " return JSON.stringify({stopped: !!last.stopped, marker: last.stopped_marker||'',"
+                                    " tools: (last.tool_calls||[]).length, reply: String(last.reply||last.content||'').slice(0,80)}); })()"))
+            elapsed_after_stop = (search_trace.get("ended") - stop_clicked) if search_trace.get("ended") else None
+            ck("m7_mid_search_cancel_stops",
+               search_trace.get("ended") is not None and search_trace.get("cancel_at_exit") is True
+               and elapsed_after_stop is not None and elapsed_after_stop < 5.0
+               and stopped_ui and m7_hist.get("stopped") is True,
+               {"trace": search_trace, "after_stop_s": elapsed_after_stop,
+                "stopped_ui": stopped_ui, "history": m7_hist})
+        else:
+            ck("m7_mid_search_cancel_stops", False, {"started": search_started, "trace": search_trace,
+                                                     "busy": ev("CW.chatBusy"), "note": ev("cwEl('cw-chat-note').textContent")})
+        shot("m7_after_stop.png")
 
         errs = ev("window.__qaErrors || []")
         out["console_errors"] = errs if isinstance(errs, list) else []

@@ -6218,7 +6218,7 @@ def main():
             _fakeitems72 = [{"id": f"x-{i:03d}", "question": "q", "choices": [], "answer_index": 0} for i in range(400)]
             _q1_72, _qi1_72 = _pb72.sample_items("gpqa_diamond", _fakeitems72[:200], "quick")
             _q2_72, _qi2_72 = _pb72.sample_items("gpqa_diamond", _fakeitems72[:200], "quick")
-            _f1_72, _fi1_72 = _pb72.sample_items("gpqa_diamond", _fakeitems72[:200], "full")
+            _f1_72, _fi1_72 = _pb72.sample_items("gpqa_diamond", _fakeitems72[:198], "full")
             _mq_72, _mqi_72 = _pb72.sample_items("mmlu_pro", _fakeitems72, "quick")
             _hq_72, _hqi_72 = _pb72.sample_items("hmmt_feb_2025", _fakeitems72, "quick")
             _iq_72, _iqi_72 = _pb72.sample_items("ifeval", _fakeitems72, "quick")
@@ -6226,7 +6226,7 @@ def main():
             _want72 = {"gpqa_diamond": 198, "mmlu_pro": 12032, "mmlu_redux": 5700, "supergpqa": 26529,
                        "ifeval": 541, "hmmt_feb_2025": 30, "hmmt_nov_2025": 30}
             ck("pb72_quick_vs_full_counts_and_determinism",
-               len(_q1_72) == 50 and len(_f1_72) == 200 and _qi1_72["is_sample"] is True and _fi1_72["is_sample"] is False
+               len(_q1_72) == 50 and len(_f1_72) == 198 and _qi1_72["is_sample"] is True and _fi1_72["is_sample"] is False
                and [x["id"] for x in _q1_72] == [x["id"] for x in _q2_72]
                and {x["id"] for x in _q1_72}.issubset({x["id"] for x in _f1_72})
                and _q1_72 != _f1_72[:50] and len(_mq_72) == 100 and len(_hq_72) == 10 and len(_iq_72) == 100
