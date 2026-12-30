@@ -254,7 +254,7 @@ def main():
                                          "That file is not a valid zip pack.",
                                          "Fonts must be WOFF2 files (.woff2).")))
         ck(checks, "appearance_docs_do_not_claim_sliders",
-           "number box with a slider" not in (ROOT / "vault" / "60 Website" / "Themes.md").read_text(encoding="utf-8")
+           "number box with a slider" not in (ROOT / "vault" / "60 Website" / "Settings and appearance" / "Themes.md").read_text(encoding="utf-8")
            and "number box with a slider" not in (ROOT / "vault" / "60 Website" / "Trainer Website.md").read_text(encoding="utf-8")
            and "number box plus slider" not in (ROOT / "GamePlan" / "132b-theme-editor.md").read_text(encoding="utf-8")
            and "number boxes with sliders" not in (ROOT / "vault" / "60 Website" / "Trainer Website.md").read_text(encoding="utf-8"))

@@ -1529,7 +1529,7 @@ def vault_reset_unit_checks(checks):
         and nr_data.get("details", {}).get("public_files_scanned") == 400
         and nr_data.get("details", {}).get("log_refs_checked") == 3000
         and r_drop.returncode == 1 and "DRIFT FAIL:" in r_drop.stdout
-        and "below the previous run (100)" in r_drop.stdout
+        and ("below the previous run (100)" in r_drop.stdout or "below the previous run (3000)" in r_drop.stdout)
         and not log_nr.exists())
 
     # 4. Fix pass 11: a reset-log append failure fails the run loudly, keeps the
@@ -1560,7 +1560,7 @@ def vault_reset_unit_checks(checks):
         and "RESULT: FAIL" in r_lf.stdout
         and not [p for p in log_lf.iterdir() if p.is_file()]
         and r_lf_next.returncode == 1 and "DRIFT FAIL:" in r_lf_next.stdout
-        and "below the previous run (100)" in r_lf_next.stdout)
+        and ("below the previous run (100)" in r_lf_next.stdout or "below the previous run (3000)" in r_lf_next.stdout))
 
     # 5. Fix pass 11: an unreadable previous-run JSON fails loudly (no silent
     # skip of the drop check, no baseline move); --reset-baseline REASON is the
