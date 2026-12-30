@@ -1,6 +1,6 @@
 # Model licences
 
-Checked 2026-12-29. This file covers the six shipped models, their GGUF download repositories and the like-sized model used for comparison.
+Checked 2026-12-29. This file covers the six shipped models, their GGUF download repositories and the like-sized model used for comparison. The 8 GGUF files download from the four public Bubba Family repos: `MrBubbaJ/Bubba-4B`, `MrBubbaJ/Bubba-9B`, `MrBubbaJ/Bubba-Drafters` and `MrBubbaJ/Bubba-Memory`; the table names each repo beside its upstream GGUF source.
 
 ## Licence texts now stored
 
@@ -20,7 +20,7 @@ Checked 2026-12-29. This file covers the six shipped models, their GGUF download
 
 ## Renamed, files unchanged, changes made
 
-- Bubba 4B is a display name for Qwen3.5-4B. Files: `Qwen3.5-4B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf` and `mmproj-Qwen3.5-4B-Q8_0.gguf` (all from `ggml-org/Qwen3.5-4B-GGUF`, used as downloaded).
+- Bubba 4B is a display name for Qwen3.5-4B. Files: `Qwen3.5-4B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf` and `mmproj-Qwen3.5-4B-Q8_0.gguf` (all from upstream `ggml-org/Qwen3.5-4B-GGUF`, used as downloaded).
 - The other Bubba names are display names for the upstream models listed in `NOTICE` and below.
 - Changes made: display names, prompts, config files and the local services of this project.
 - No changes were made to the weights, architecture, tokenizer or GGUF files.
@@ -29,12 +29,12 @@ Checked 2026-12-29. This file covers the six shipped models, their GGUF download
 
 | Bubba name | Upstream model | Licence listed on the card | Copyright / notice | Licence text on disk | GGUF download repo | Card link |
 | --- | --- | --- | --- | --- | --- | --- |
-| Bubba 4B | Qwen3.5-4B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-4B-APACHE-2.0.txt` | `ggml-org/Qwen3.5-4B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-4B |
-| Bubba 0.8B | Qwen3.5-0.8B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-0.8B-APACHE-2.0.txt` | `unsloth/Qwen3.5-0.8B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-0.8B |
-| Bubba 2B | Qwen3.5-2B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-2B-APACHE-2.0.txt` | `unsloth/Qwen3.5-2B-GGUF` | https://huggingface.co/Qwen/Qwen3.5-2B |
-| Bubba 9B | Ornith-1.5-9B | MIT | Copyright (c) 2026 deepreinforce.ai | Yes: `LICENSES/models/Ornith-1.5-9B-MIT.txt` | `ornith-ai/Ornith-1.5-9B-GGUF` | https://huggingface.co/ornith-ai/Ornith-1.5-9B |
-| Bubba Embed 0.6B | Qwen3-Embedding-0.6B | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model licence) | Yes: `LICENSES/models/Qwen3-Embedding-0.6B-APACHE-2.0.txt` | `Qwen/Qwen3-Embedding-0.6B-GGUF` | https://huggingface.co/Qwen/Qwen3-Embedding-0.6B |
-| Bubba Rerank 0.6B | Qwen3-Reranker-0.6B | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model licence) | Yes: `LICENSES/models/Qwen3-Reranker-0.6B-APACHE-2.0.txt` | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B |
+| Bubba 4B | Qwen3.5-4B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-4B-APACHE-2.0.txt` | `MrBubbaJ/Bubba-4B` (upstream `ggml-org/Qwen3.5-4B-GGUF`) | https://huggingface.co/Qwen/Qwen3.5-4B |
+| Bubba 0.8B | Qwen3.5-0.8B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-0.8B-APACHE-2.0.txt` | `MrBubbaJ/Bubba-Drafters` (upstream `unsloth/Qwen3.5-0.8B-GGUF`) | https://huggingface.co/Qwen/Qwen3.5-0.8B |
+| Bubba 2B | Qwen3.5-2B | Apache-2.0 | Copyright 2026 Alibaba Cloud | Yes: `LICENSES/models/Qwen3.5-2B-APACHE-2.0.txt` | `MrBubbaJ/Bubba-Drafters` (upstream `unsloth/Qwen3.5-2B-GGUF`) | https://huggingface.co/Qwen/Qwen3.5-2B |
+| Bubba 9B | Ornith-1.5-9B | MIT | Copyright (c) 2026 deepreinforce.ai | Yes: `LICENSES/models/Ornith-1.5-9B-MIT.txt` | `MrBubbaJ/Bubba-9B` (upstream `ornith-ai/Ornith-1.5-9B-GGUF`) | https://huggingface.co/ornith-ai/Ornith-1.5-9B |
+| Bubba Embed 0.6B | Qwen3-Embedding-0.6B | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model licence) | Yes: `LICENSES/models/Qwen3-Embedding-0.6B-APACHE-2.0.txt` | `MrBubbaJ/Bubba-Memory` (upstream `Qwen/Qwen3-Embedding-0.6B-GGUF`) | https://huggingface.co/Qwen/Qwen3-Embedding-0.6B |
+| Bubba Rerank 0.6B | Qwen3-Reranker-0.6B | Apache-2.0 | Copyright 2024 Alibaba Cloud (base model licence) | Yes: `LICENSES/models/Qwen3-Reranker-0.6B-APACHE-2.0.txt` | `MrBubbaJ/Bubba-Memory` (upstream `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`) | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B |
 | Gemma 3 4B (comparison only, not shipped) | google/gemma-3-4b-it | Gemma Terms of Use (not Apache 2.0) | — | No (not shipped) | — | https://ai.google.dev/gemma/terms |
 
 ## Notes on the stored texts

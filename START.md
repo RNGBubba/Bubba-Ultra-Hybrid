@@ -55,14 +55,12 @@ Use one script to download all 8 files into one folder of your choice:
 
 The first start asks whether to run this script for your chosen folder (section 6); the startup script calls it and never copies its URLs or file list. Run without a target folder, the script defaults to `models` next to the script; first start always passes your chosen `<data_root>\models` folder and prints the exact quoted command to use later. The script checks free disk space first, resumes a partial `<file>.part`, skips a file that is already complete and matches its SHA-256, checks size and SHA-256 after each download, prints a final table (`OK` / `FAILED` / `SKIPPED`) with the total bytes, and exits nonzero if any file failed. Add `--dry-run` to check free space and existing files without the network; files still to fetch show `PENDING`. On a successful non-dry run both scripts also copy `NOTICE` and `LICENSES\models\` into the target folder beside the model files, so the licence bundle travels with the weights; a `--dry-run` or a failed run copies nothing, and a missing bundle prints a `[note]`.
 
-The 8 files all have a public home on Hugging Face (checked 2026-12-21); no file needs a release asset, and all 8 sit in one list at the top of both scripts:
+The 8 files all have a public home in the four Bubba Family repos on Hugging Face (checked 2026-12-30); no file needs a release asset, and all 8 sit in one list at the top of both scripts:
 
-- `ggml-org/Qwen3.5-4B-GGUF`: `Qwen3.5-4B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf`, `mmproj-Qwen3.5-4B-Q8_0.gguf`
-- `unsloth/Qwen3.5-0.8B-GGUF`: `Qwen3.5-0.8B-Q4_K_M.gguf`
-- `unsloth/Qwen3.5-2B-GGUF`: `Qwen3.5-2B-Q4_K_M.gguf`
-- `ornith-ai/Ornith-1.5-9B-GGUF`: `Ornith-1.5-9B-Q4_K_M.gguf`
-- `Qwen/Qwen3-Embedding-0.6B-GGUF`: `Qwen3-Embedding-0.6B-Q8_0.gguf`
-- `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`: `qwen3-reranker-0.6b-q8_0.gguf`
+- `MrBubbaJ/Bubba-4B`: `Qwen3.5-4B-Q4_K_M.gguf`, `mtp-Qwen3.5-4B-Q4_0.gguf`, `mmproj-Qwen3.5-4B-Q8_0.gguf`
+- `MrBubbaJ/Bubba-9B`: `Ornith-1.5-9B-Q4_K_M.gguf`
+- `MrBubbaJ/Bubba-Drafters`: `Qwen3.5-0.8B-Q4_K_M.gguf`, `Qwen3.5-2B-Q4_K_M.gguf`
+- `MrBubbaJ/Bubba-Memory`: `Qwen3-Embedding-0.6B-Q8_0.gguf`, `qwen3-reranker-0.6b-q8_0.gguf`
 
 The exact URL for each file is in the marked `FILE SOURCES` block at the top of both scripts; edit only that block if the host moves. **Check it worked:** run the script again (or with `--dry-run`); all 8 rows must show `SKIPPED`, `Total bytes: 12707151680` and `RESULT: PASS`. On the first run every row must show `OK` and `RESULT: PASS`. The SHA-256 column in the table below is the same check the script uses.
 
@@ -79,13 +77,11 @@ The exact URL for each file is in the marked `FILE SOURCES` block at the top of 
 
 Hashes come from the author's build logs (not shipped): `logs/phase1-models-sha256.txt` and `logs/phase2-extra-models-sha256.txt` (2026-12-17).
 
-Download pages (match files by name, then check size and SHA-256):
-- Qwen3.5-4B, its MTP head and its image projector: https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF
-- Qwen3.5-0.8B: https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF
-- Qwen3.5-2B: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF
-- Ornith-1.5-9B: https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF
-- Qwen3-Embedding-0.6B: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF
-- Qwen3-Reranker-0.6B: https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF
+Download pages (match files by name, then check size and SHA-256; upstream sources are named in `MODEL-LICENCES.md`):
+- Bubba 4B, its MTP head and its image projector: https://huggingface.co/MrBubbaJ/Bubba-4B
+- Bubba 9B coding sidecar: https://huggingface.co/MrBubbaJ/Bubba-9B
+- Bubba Drafters (Bubba 0.8B and Bubba 2B): https://huggingface.co/MrBubbaJ/Bubba-Drafters
+- Bubba Memory (Bubba Embed 0.6B and Bubba Rerank 0.6B): https://huggingface.co/MrBubbaJ/Bubba-Memory
 
 The launcher tells you if a required file is missing.
 

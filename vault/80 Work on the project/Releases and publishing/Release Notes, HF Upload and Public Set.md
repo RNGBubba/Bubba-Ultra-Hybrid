@@ -23,9 +23,11 @@ still local and not pushed.
 
 ## The two upload targets
 
-1. **Hugging Face model repo:** the 8 shipped `.gguf` files, the model card as `README.md`, and the
-   licence files (`LICENSE`, `NOTICE`, `MODEL-LICENCES.md`, and `LICENSES\models\*` under
-   `licences/`). It holds no project tree and no tool programs.
+1. **Hugging Face model repos:** the 8 shipped `.gguf` files split across the four public Bubba
+   Family repos (`MrBubbaJ/Bubba-4B`, `MrBubbaJ/Bubba-9B`, `MrBubbaJ/Bubba-Drafters`,
+   `MrBubbaJ/Bubba-Memory`), each with the model card as `README.md` and the licence files
+   (`LICENSE`, `NOTICE`, `MODEL-LICENCES.md`, and `LICENSES\models\*` under `licences/`).
+   They hold no project tree and no tool programs.
 2. **GitHub project repo:** the tracked project tree, pushed with Git LFS so the 54 DLLs arrive as
    real files. A GitHub-style ZIP download gives pointer files instead of the DLLs. See
    [[Clean Clone, Git LFS and History Hygiene]].
@@ -106,16 +108,20 @@ MrBubba reads, decides, signs: publish
 ## HF upload result (2026-12-30)
 
 The upload pass ran as `MrBubbaJ`. The 8 GGUF files (12,707,151,680 bytes) are public,
-verified by size and oid, split across three repos with the model card and licence set
-in each:
+verified by size and oid, split across four repos named by what each holds, with the
+model card and licence set in each:
 
 - https://huggingface.co/MrBubbaJ/Bubba-4B — 4B main, MTP head, image projector
 - https://huggingface.co/MrBubbaJ/Bubba-9B — 9B coding sidecar
-- https://huggingface.co/MrBubbaJ/Bubba-3B-A1.5B-MoE — 0.8B, 2B, Embed and Rerank
+- https://huggingface.co/MrBubbaJ/Bubba-Drafters — Bubba 0.8B and Bubba 2B (drafter models)
+- https://huggingface.co/MrBubbaJ/Bubba-Memory — Bubba Embed 0.6B and Bubba Rerank 0.6B (memory models)
 
-The model card now names the three repos (family overview); the licence and notice
-files went up as at HEAD. The stray 9th GGUF was not uploaded. Full file table, oids
-and open owner items: `GamePlan/hf-upload-result.md`.
+The earlier wrongly named repo was renamed to `Bubba-Drafters` and the two memory files
+were moved to `Bubba-Memory`; it is gone and no duplicate repo remains.
+No model is MoE. The model card names the four repos (family overview); the licence and
+notice files went up as at HEAD (with `MODEL-LICENCES.md` updated to name the four repos).
+The stray 9th GGUF was not uploaded. Full file table, oids and open owner items:
+`GamePlan/hf-upload-result.md`.
 
 ## Links
 

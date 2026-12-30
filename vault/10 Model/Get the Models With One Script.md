@@ -14,22 +14,22 @@ The default target folder is `models\` (Windows) or `models/` (Linux/macOS) next
 
 ### What it downloads and where from
 
-All 8 files have a public home on Hugging Face today (checked 2026-12-21 against each repository file list). No file needs a release asset; the 8 entries sit in one list in both scripts.
+All 8 files have a public home in the four Bubba Family repos on Hugging Face today (checked 2026-12-30 against each repository file list). No file needs a release asset; the 8 entries sit in one list in both scripts. Upstream GGUF sources are named in `MODEL-LICENCES.md`.
 
 | File | Bytes | Source repository (Hugging Face) |
 | --- | --- | --- |
-| `Qwen3.5-4B-Q4_K_M.gguf` | 3,032,091,584 | `ggml-org/Qwen3.5-4B-GGUF` |
-| `mtp-Qwen3.5-4B-Q4_0.gguf` | 436,417,984 | `ggml-org/Qwen3.5-4B-GGUF` |
-| `Qwen3.5-0.8B-Q4_K_M.gguf` | 532,517,120 | `unsloth/Qwen3.5-0.8B-GGUF` |
-| `Qwen3.5-2B-Q4_K_M.gguf` | 1,280,835,840 | `unsloth/Qwen3.5-2B-GGUF` |
-| `Ornith-1.5-9B-Q4_K_M.gguf` | 5,780,090,816 | `ornith-ai/Ornith-1.5-9B-GGUF` |
-| `Qwen3-Embedding-0.6B-Q8_0.gguf` | 639,150,592 | `Qwen/Qwen3-Embedding-0.6B-GGUF` |
-| `qwen3-reranker-0.6b-q8_0.gguf` | 639,153,184 | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` |
-| `mmproj-Qwen3.5-4B-Q8_0.gguf` | 366,894,560 | `ggml-org/Qwen3.5-4B-GGUF` |
+| `Qwen3.5-4B-Q4_K_M.gguf` | 3,032,091,584 | `MrBubbaJ/Bubba-4B` |
+| `mtp-Qwen3.5-4B-Q4_0.gguf` | 436,417,984 | `MrBubbaJ/Bubba-4B` |
+| `Qwen3.5-0.8B-Q4_K_M.gguf` | 532,517,120 | `MrBubbaJ/Bubba-Drafters` |
+| `Qwen3.5-2B-Q4_K_M.gguf` | 1,280,835,840 | `MrBubbaJ/Bubba-Drafters` |
+| `Ornith-1.5-9B-Q4_K_M.gguf` | 5,780,090,816 | `MrBubbaJ/Bubba-9B` |
+| `Qwen3-Embedding-0.6B-Q8_0.gguf` | 639,150,592 | `MrBubbaJ/Bubba-Memory` |
+| `qwen3-reranker-0.6b-q8_0.gguf` | 639,153,184 | `MrBubbaJ/Bubba-Memory` |
+| `mmproj-Qwen3.5-4B-Q8_0.gguf` | 366,894,560 | `MrBubbaJ/Bubba-4B` |
 
 Total: 12,707,151,680 bytes. Sizes and SHA-256 values match `START.md` section 4, the files in `models\` on this PC (all 8 re-hashed on 2026-12-20/21), and the Hugging Face LFS entries.
 
-Each URL is a Hugging Face resolve URL, for example `https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf`. The exact URL for each of the 8 files is in the marked **FILE SOURCES** block at the top of both scripts. If the host changes, edit only that block (and the one list below it if a file name changes); the logic stays the same. One URL per file is needed because the 8 files live in 6 different Hugging Face repositories, so a single base URL cannot cover them.
+Each URL is a Hugging Face resolve URL, for example `https://huggingface.co/MrBubbaJ/Bubba-4B/resolve/main/Qwen3.5-4B-Q4_K_M.gguf`. The exact URL for each of the 8 files is in the marked **FILE SOURCES** block at the top of both scripts. If the host changes, edit only that block (and the one list below it if a file name changes); the logic stays the same. One URL per file is needed because the 8 files live in 4 different Hugging Face repositories (the four Bubba Family repos), so a single base URL cannot cover them.
 
 The tools (`tools\`) are already in the repo through Git LFS; these scripts download only the model files, not the tools.
 
@@ -68,7 +68,7 @@ One real bug was caught and fixed by the test: in the Windows `.cmd`, `shift` in
 ### Alternatives not used
 
 - **One Python downloader:** the project already has Python, but the owner asked for a `.cmd` that runs with no extra installs and a `.sh` with only bash and curl.
-- **One base URL:** not possible while the files sit in 6 Hugging Face repositories; one URL per file in one marked block is simpler than a mapping table.
+- **One base URL:** not possible while the files sit in 4 Hugging Face repositories; one URL per file in one marked block is simpler than a mapping table.
 - **Downloading tools too:** not needed; tools travel in the repo through Git LFS.
 
 ## Links

@@ -22,12 +22,12 @@ tokenizer or any GGUF file.
 
 Total: **12,707,151,680 bytes** (8 files, about 12.71 GB).
 
-The 8 model files above are split across three public repositories of the Bubba Family:
+The 8 model files above are split across four public repositories of the Bubba Family:
 `MrBubbaJ/Bubba-4B` (Bubba 4B main model, MTP head and image projector),
-`MrBubbaJ/Bubba-9B` (Bubba 9B coding sidecar) and `MrBubbaJ/Bubba-3B-A1.5B-MoE`
-(the drafter and memory models: Bubba 0.8B, Bubba 2B, Bubba Embed 0.6B and
-Bubba Rerank 0.6B). Each repository holds its listed model files and this same card
-and licence set. No other `.gguf` file is part of this set; any other local `.gguf`
+`MrBubbaJ/Bubba-9B` (Bubba 9B coding sidecar), `MrBubbaJ/Bubba-Drafters`
+(the drafter models: Bubba 0.8B and Bubba 2B) and `MrBubbaJ/Bubba-Memory`
+(the memory models: Bubba Embed 0.6B and Bubba Rerank 0.6B). Each repository
+holds its listed model files and this same card and licence set. No other `.gguf` file is part of this set; any other local `.gguf`
 file is not part of the download and not in the licence list.
 
 ## How to run with BubbaAI

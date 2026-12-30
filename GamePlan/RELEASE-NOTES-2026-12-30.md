@@ -35,8 +35,11 @@ are used as downloaded and are not modified; Bubba names are display names only.
 | `Qwen3-Embedding-0.6B-Q8_0.gguf` | 639,150,592 | Memory embed model |
 | `qwen3-reranker-0.6b-q8_0.gguf` | 639,153,184 | Memory rerank model |
 
-Model files are not in the git repo. The download scripts fetch them from public Hugging
-Face repositories (sources listed in `START.md` section 4 and in both download scripts).
+Model files are not in the git repo. The download scripts fetch them from the four public
+Bubba Family Hugging Face repositories: `MrBubbaJ/Bubba-4B` (Bubba 4B, MTP head, image
+projector), `MrBubbaJ/Bubba-9B` (Bubba 9B), `MrBubbaJ/Bubba-Drafters` (Bubba 0.8B and
+Bubba 2B) and `MrBubbaJ/Bubba-Memory` (Bubba Embed 0.6B and Bubba Rerank 0.6B); the same
+list is in `START.md` section 4 and in both download scripts.
 
 ## The six specialities
 

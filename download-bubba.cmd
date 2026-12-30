@@ -26,16 +26,17 @@ rem ============================================================================
 rem FILE SOURCES - the only place to edit if the host changes.
 rem Each URL is one model file on Hugging Face (resolve/main path).
 rem Change a URL here if a file moves; keep the name, size and SHA-256 below.
-rem All 8 files have a public Hugging Face home (checked 2026-12-21).
+rem All 8 files have a public home in the four Bubba Family repos on Hugging Face
+rem (checked 2026-12-30). Upstream repos: see MODEL-LICENCES.md.
 rem ============================================================================
-set "URL_QWEN35_4B=https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
-set "URL_MTP_QWEN35_4B=https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/mtp-Qwen3.5-4B-Q4_0.gguf"
-set "URL_QWEN35_08B=https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
-set "URL_QWEN35_2B=https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf"
-set "URL_ORNITH_9B=https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf"
-set "URL_EMBED_06B=https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf"
-set "URL_RERANK_06B=https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf"
-set "URL_MMPROJ_4B=https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/mmproj-Qwen3.5-4B-Q8_0.gguf"
+set "URL_QWEN35_4B=https://huggingface.co/MrBubbaJ/Bubba-4B/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+set "URL_MTP_QWEN35_4B=https://huggingface.co/MrBubbaJ/Bubba-4B/resolve/main/mtp-Qwen3.5-4B-Q4_0.gguf"
+set "URL_QWEN35_08B=https://huggingface.co/MrBubbaJ/Bubba-Drafters/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
+set "URL_QWEN35_2B=https://huggingface.co/MrBubbaJ/Bubba-Drafters/resolve/main/Qwen3.5-2B-Q4_K_M.gguf"
+set "URL_ORNITH_9B=https://huggingface.co/MrBubbaJ/Bubba-9B/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf"
+set "URL_EMBED_06B=https://huggingface.co/MrBubbaJ/Bubba-Memory/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf"
+set "URL_RERANK_06B=https://huggingface.co/MrBubbaJ/Bubba-Memory/resolve/main/qwen3-reranker-0.6b-q8_0.gguf"
+set "URL_MMPROJ_4B=https://huggingface.co/MrBubbaJ/Bubba-4B/resolve/main/mmproj-Qwen3.5-4B-Q8_0.gguf"
 
 rem ============================================================================
 rem MODEL LIST - one entry per file: name, bytes, sha256, url
