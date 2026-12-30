@@ -47,6 +47,7 @@ DEFAULT_TESTS = [
     "pass142v_test.py",
     "pass142w_test.py",
     "pass142w_leftovers_test.py",
+    "pass142w_memory_jspace_test.py",
     "website_settings_test.py",
     "website_settings_v2_test.py",
     "website_mcp_test.py",

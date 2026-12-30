@@ -991,7 +991,7 @@ class MemoryManager:
 
     @staticmethod
     def _graph_edges_for_nodes(conn, nodes):
-        """Fetch graph edges touching only these node keys, in stable edge-id order."""
+        """Fetch graph edges touching only these node keys, in stable sorted order."""
         nodes = [str(n) for n in nodes if n]
         out = []
         seen_ids = set()
@@ -1008,6 +1008,8 @@ class MemoryManager:
                 seen_ids.add(row["id"])
                 out.append({"src": row["src"], "dst": row["dst"],
                             "relation": row["relation"], "fact_id": row["fact_id"]})
+        out.sort(key=lambda e: (str(e["src"]), str(e["dst"]), str(e["relation"]),
+                                str(e["fact_id"])))
         return out
 
     @staticmethod

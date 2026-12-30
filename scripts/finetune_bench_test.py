@@ -6445,7 +6445,7 @@ def main():
                and _errs72[3].startswith("ValueError") and "only a paused, stopped or failed public benchmark run can be resumed" in _errs72[3]
                and _errs72[4].startswith("ValueError") and "resume_run_id is not valid" in _errs72[4]
                and _busy_res72.get("ok") is False and _busy_res72.get("busy") is True
-               and "Another run is already using the GPU" in str(_busy_res72.get("error") or "")
+               and "already using the GPU" in str(_busy_res72.get("error") or "")
                and _pbruns72() == _dirs_pre_refuse72 and FakeSwapHandler.calls == _calls_pre_refuse72
                and _st_mid72.get("ok") is True,
                {"nr": _nr_res72.get("error"), "nomodel": _nomodel_res72.get("error"), "errs": _errs72, "busy": _busy_res72.get("error")})
@@ -13885,7 +13885,7 @@ ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
                    and (_st96a.get("pause2") or {}).get("error") == ("Pause was already pressed for this run. "
                                                                      "It will pause after the current item finishes.")
                    and (_st96a.get("fresh") or {}).get("ok") is False and (_st96a.get("fresh") or {}).get("busy") is True
-                   and "Another run is already using the GPU" in str((_st96a.get("fresh") or {}).get("error") or "")
+                   and "already using the GPU" in str((_st96a.get("fresh") or {}).get("error") or "")
                    and "Wait for it to finish" in str((_st96a.get("fresh") or {}).get("error") or "")
                    and (_pause_idle96a or {}).get("ok") is False
                    and (_pause_idle96a or {}).get("error") == "This run is already paused. Press Resume to continue it."

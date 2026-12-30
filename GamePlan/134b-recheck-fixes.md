@@ -9,7 +9,7 @@ Scope: fix the 1 blocker and 6 minors in `GamePlan/Audit-LOOP2-recheck.md` (read
 **What was wrong.** At pass 134 HEAD `scripts/banned_names_scan_test.py` failed with 3 hits (this report was not written yet; the hits were the old claim line in the pass-134 report and the scanner's own two literal patterns). The old scan was case-sensitive on most files, used word boundaries only, and never checked file or folder names. It also scanned 2,537 text files, not the 2,535 it claimed. Real occurrences were still present in vendor runtime text, provider module file names, a test fake class name, and vault links.
 
 **What changed.**
-- `scripts/banned_names_scan_test.py` was rewritten. The banned words are built at run time from short pieces (`:48` `BRAND_RE`), so the scanner has no banned literal of its own. The scan is case-insensitive and matches anywhere in a line, including inside identifiers, environment variables, dotted names, hyphen and underscore forms, URLs and file paths (`:117` `scan_text`). It checks every tracked file name and every tracked folder name (`:76` `tracked_files`, path check in `scan_text`), and it covers vendor folders because it reads every tracked text file.
+- `scripts/banned_names_scan_test.py` was rewritten. The banned words are built at run time from short pieces (`:48` `BRAND_RE`), so the scanner has no banned literal of its own. The scan is case-insensitive and matches anywhere in a line, including inside identifiers, environment variables, dotted names, hyphen and underscore forms, URLs and file paths (`:129` `scan_text`). It checks every tracked file name and every tracked folder name (`:76` `tracked_files`, path check in `scan_text`), and it covers vendor folders because it reads every tracked text file.
 - Only an exact, short, line-level allowlist can pass (`:59` `ALLOWED_LINES`). Each entry is one file, one line number, a required invariant word, and a reason. There is no pattern or folder allowlist.
 - The owner's real first name is checked by SHA-256 word hash (`:34` `OWNER_NAME_SHA256`, `:110` `owner_hit`) with camelCase and separator splitting, on lines and on file/folder paths. The real name is never written in plain text.
 - A self-test (`:149` `selftest`) checks case, identifier, dotted, hyphen, underscore, path and file-name probes before the real scan.
@@ -43,7 +43,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What was wrong.** The old scanner did not catch case variants, embedded identifiers, env vars, dotted/hyphen/underscore names, file paths, file names or folders, and its only "wiring" was a count-table entry.
 
-**What changed.** Same rewrite as Blocker 1: `scripts/banned_names_scan_test.py:48` `BRAND_RE` is case-insensitive substring matching; `:117` `scan_text` scans lines and file paths; `:76` `tracked_files` includes vendored paths; `:59` `ALLOWED_LINES` is the only allowlist; `:149` `selftest` covers the required forms. `scripts/doc_truth_checks.py:76` records the `public_suites_test.py` count as 10/10.
+**What changed.** Same rewrite as Blocker 1: `scripts/banned_names_scan_test.py:48` `BRAND_RE` is case-insensitive substring matching; `:129` `scan_text` scans lines and file paths; `:76` `tracked_files` includes vendored paths; `:59` `ALLOWED_LINES` is the only allowlist; `:149` `selftest` covers the required forms. `scripts/doc_truth_checks.py:76` records the `public_suites_test.py` count as 10/10.
 
 **Test that proves it.** The clean scan prints the five exact allowlisted lines (three licence lines and two read-only audit notes) with their reasons, all other hits fail, and the injected-probe test fails as described above.
 
@@ -59,7 +59,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What was wrong.** The recheck required the owner first name to be checked with the same case-insensitive, file-name-checking scan, with 0 hits and never printed.
 
-**What changed.** `scripts/banned_names_scan_test.py:34` holds only the SHA-256 hash; `:110` `owner_hit` splits camelCase/separators and hashes each word; `:130` `owner_hit(line)` checks lines and `:142` `owner_hit(rel)` checks tracked paths. Earlier vendor metadata author/handle lines were already neutralized without printing the name.
+**What changed.** `scripts/banned_names_scan_test.py:34` holds only the SHA-256 hash; `:122` `owner_hit` splits camelCase/separators and hashes each word; `:122` `owner_hit(line)` checks lines and `:142` `owner_hit(rel)` checks tracked paths. Earlier vendor metadata author/handle lines were already neutralized without printing the name.
 
 **Test that proves it.** The scan passes with 0 owner-name hits in tracked lines and file/folder names. No file and no reply prints the real name.
 
@@ -99,7 +99,7 @@ No base-model allowlist was needed: the base-model research links now use plain 
 
 **What was wrong.** The 8089 row lost its state cell and its description sat inside the 8090 FreeDive row.
 
-**What changed.** `vault/20 Server and engine/Server and Ports.md:35-36` now has a separate 3-cell 8089 website row and a separate 3-cell 8090 FreeDive row, matching `scripts/service_guard.py`; the status line at `:3` records pass 134b. A new `scripts/doc_truth_checks.py:195` `server_ports_table_check` validates the two rows, and `scripts/phase2_vault_check.py:356` calls it with the other doc checks.
+**What changed.** `vault/20 Server and engine/Server and Ports.md:35-36` now has a separate 3-cell 8089 website row and a separate 3-cell 8090 FreeDive row, matching `scripts/service_guard.py`; the status line at `:3` records pass 134b. A new `scripts/doc_truth_checks.py:228` `server_ports_table_check` validates the two rows, and `scripts/phase2_vault_check.py:356` calls it with the other doc checks.
 
 **Test that proves it.** `scripts/phase2_vault_check.py` passes; its server-ports detail shows `row_8089_cells: 3`, `row_8090_cells: 3`, `row_8089: ["8089", "website service"]`, `row_8090: ["8090", "FreeDive computer-use helper"]`. The old merged rows would fail the cell counts.
 

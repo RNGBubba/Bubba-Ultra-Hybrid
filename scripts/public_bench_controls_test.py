@@ -340,7 +340,7 @@ def main():
            got_block and first4.get("ok") is True and (first4.get("run") or {}).get("state") == "complete"
            and second_single.get("ok") is False and second_single.get("busy") is True
            and second_all.get("ok") is False and second_all.get("busy") is True
-           and all("Another run is already using the GPU" in str(x.get("error") or "")
+           and all("Another benchmark run is already using the GPU" in str(x.get("error") or "")
                    and "nothing ran and no run record was made" in str(x.get("error") or "")
                    for x in (second_single, second_all))
            and len(dirs_while) == 1,

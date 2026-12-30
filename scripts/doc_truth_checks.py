@@ -71,10 +71,10 @@ def report_line_refs_past_end_check(ROOT, ref_bt_re, ref_line_re, url_re,
 # pass keep that pass's count as history and are skipped.
 DOC_TEST_COUNTS = {
     "do_not_touch_test.py": (327, 327),
-    "no_hardcoded_pc_test.py": (4, 4),
+    "no_hardcoded_pc_test.py": (5, 5),
     "freedive_test.py": (20, 20),
     "computer_use_extras_test.py": (18, 18),
-    "coding_workspace_test.py": (129, 129),
+    "coding_workspace_test.py": (133, 133),
     "website_settings_v2_test.py": (48, 48),
     "website_settings_test.py": (27, 27),
     "notices_test.py": (16, 16),
@@ -103,7 +103,9 @@ DOC_TEST_COUNTS = {
     "banned_names_scan_test.py": (1, 1), "pass142e_test.py": (24, 24),
     "pass142f_test.py": (19, 19),
     "pass142g_test.py": (31, 31), "pass142h_test.py": (30, 30), "website_attachments_test.py": (27, 27),
-    "pass142w_test.py": (31, 31),
+    "pass142w_test.py": (33, 33), "pass142w_leftovers_test.py": (24, 24),
+    "pass142w_memory_jspace_test.py": (14, 14), "qa_142w_browser.py": (13, 13),
+    "doc_truth_checks.py": (4, 4),
 }
 
 
@@ -240,3 +242,42 @@ def server_ports_table_check(VAULT):
     detail = {"row_8089_cells": len(cells89), "row_8090_cells": len(cells90),
               "row_8089": cells89[:2], "row_8090": cells90[:2]}
     return ok, detail
+
+
+def main():
+    """Standalone CLI: run the doc-truth checks and exit 1 on any failure."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import phase2_vault_check as p2
+    root, vault = p2.ROOT, p2.VAULT
+    past_ok, past_detail = report_line_refs_past_end_check(
+        root, p2.REF_LINE_BT_RE, p2.REF_LINE_RE, p2.REF_URL_RE,
+        p2._resolve_ref_path, p2._parse_ref_ranges)
+    counts_ok, counts_detail = doc_test_counts_check(root, vault)
+    ports_ok, ports_detail = server_ports_table_check(vault)
+    backup_ok, backup_detail = p2.report_backup_paths_check()
+    checks = {
+        "report_line_refs_past_end": past_ok,
+        "doc_test_counts": counts_ok,
+        "server_ports_table": ports_ok,
+        "report_backup_paths": backup_ok,
+    }
+    for name, ok in checks.items():
+        print(("[PASS] " if ok else "[FAIL] ") + name)
+    if not counts_ok:
+        for issue in counts_detail.get("issues", []):
+            print("  DOC COUNT:", issue)
+    if not past_ok:
+        for miss in past_detail.get("misses", [])[:20]:
+            print("  PAST END:", miss)
+    if not ports_ok:
+        print("  PORTS:", ports_detail)
+    if not backup_ok:
+        print("  BACKUPS:", backup_detail)
+    passed = sum(1 for v in checks.values() if v)
+    print(f"doc_truth_checks: {passed}/{len(checks)} checks, result {'PASS' if passed == len(checks) else 'FAIL'}")
+    return 0 if passed == len(checks) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
